@@ -13,8 +13,13 @@ it.each([
   ["\u00a0🙂\ufeff", "&#160;🙂&#65279;"],
   ["\u00a0\u0000\u202f", "&#160;\\\\u0000&#8239;"],
   ["\u00a0\r\n\u202f", "&#160;<br>&#8239;"],
-  ["\v \u00a0x\u202f \f", "\v \u00a0x\u202f \f"],
-  [" \v\u00a0x\u202f\f ", "&#32;\v\u00a0x\u202f\f&#32;"],
+  [
+    "\tx-);-)\r\n&);(\rB-)\nY-) ; ",
+    "&#9;x-&#41;&#59;-)<br>&amp;)&#59;(<br>B-&#41;<br>Y-) ;&#32;",
+  ],
+  ["\v \u00a0x\u202f \f", "\v \u00a0x&#8239;&#32;&#12;"],
+  [" \v\u00a0x\u202f\f ", "&#32;\v\u00a0x&#8239;&#12;&#32;"],
+  ["\fleft\fright", "&#12;left\fright"],
 ])(
   "preserves Markdown table edge spacing in the header and cell for %j",
   (value, expected) => {

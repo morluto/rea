@@ -428,6 +428,32 @@ export const buildSignedProductArchive = (): Buffer =>
     signature: { kind: "signature", algorithm: "RSA" },
   });
 
+export const buildStapledTicketTrailer = (
+  ticket: Buffer,
+  options: {
+    readonly declaredLength?: number;
+    readonly version?: number;
+    readonly terminatorVersion?: number;
+  } = {},
+): Buffer => {
+  const trailer = (type: number, length: number): Buffer => {
+    const bytes = Buffer.alloc(16);
+    bytes.write("t8lr", 0, "latin1");
+    bytes.writeUInt16LE(
+      type === 1 ? (options.terminatorVersion ?? 1) : (options.version ?? 1),
+      4,
+    );
+    bytes.writeUInt16LE(type, 6);
+    bytes.writeUInt32LE(length, 8);
+    return bytes;
+  };
+  return Buffer.concat([
+    trailer(1, 0),
+    ticket,
+    trailer(2, options.declaredLength ?? ticket.length),
+  ]);
+};
+
 export const truncatedPkgHeader = (): Buffer => Buffer.from("xar!fixture");
 
 export const buildTocPastEofPackage = (): Buffer => {

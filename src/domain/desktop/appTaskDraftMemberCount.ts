@@ -13,7 +13,8 @@ export const isMemberCount = (
   key: string | undefined,
 ) => {
   const counter = pointer.replace(/\/children\/\d+$/u, "");
-  const holder = resolvePointer(ends.final, counter, "xml");
+  const holder =
+    key === undefined ? resolvePointer(ends.final, counter, "xml") : undefined;
   const scope =
     key === undefined
       ? counter !== pointer &&
@@ -24,6 +25,7 @@ export const isMemberCount = (
       : /count$/iu.test(key.split(":").at(-1) ?? key)
         ? pointer.split("/").slice(0, -2).join("/")
         : undefined;
+  if (scope === undefined) return false;
   const [before, after] = [ends.baseline, ends.final].map((view) =>
     resolvePointer(view, pointer, "xml"),
   );
@@ -33,7 +35,6 @@ export const isMemberCount = (
       : undefined;
   const [seedCount, endCount] = [number(before), number(after)];
   if (
-    scope === undefined ||
     endCount === undefined ||
     seedCount === endCount ||
     (seedCount === undefined && before !== undefined)

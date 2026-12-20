@@ -2,6 +2,7 @@ import { appendFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  requireQualifiedPackageReleaseTag,
   validateVerifiedPackageEnvelope,
   workflowPackageIdentity,
 } from "./qualified-package-envelope.mjs";
@@ -15,6 +16,7 @@ export async function prepareNpmPublication(request = fetch) {
     directory: ".cache/verified-package",
     ...(await workflowPackageIdentity()),
   });
+  requireQualifiedPackageReleaseTag(manifest);
   const published = await readQualifiedNpmRelease(
     manifest.packageVersion,
     manifest.releaseTag,

@@ -9,6 +9,7 @@ import { cliTest } from "../support/cli/cliFixture.js";
 import { pe } from "../../src/domain/binaryTarget.fixture.js";
 import { expectCliMcpEvidenceParity } from "../fixtures/cliMcpEvidenceParity.js";
 import { lazyLocalToolsMcp } from "../fixtures/localToolsMcp.js";
+// distinct-adapter: CLI checks exit codes and gate behavior across shipped source maps, text markers and retracted script targets. MCP checks CodeView path bytes with unknown encoding and release exposure reads without changing the artifact.
 
 const connectLocalToolsMcp = lazyLocalToolsMcp();
 

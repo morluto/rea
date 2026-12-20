@@ -70,6 +70,68 @@ it.each([
   },
 );
 
+it.each([
+  {
+    position: "after the entry count",
+    cut: 12,
+    offset: 12,
+    availableBytes: 0,
+    requiredBytes: 1,
+  },
+  {
+    position: "inside the bundle ID",
+    cut: 20,
+    offset: 13,
+    availableBytes: 7,
+    requiredBytes: 13,
+  },
+])(
+  "reports a manifest cut $position as truncated",
+  async ({ cut, offset, availableBytes, requiredBytes }) => {
+    const root = await createTestTempDirectory("rea-dotnet-short-manifest-");
+    const path = join(root, "host.exe");
+    const fixture = dotnetBundleFixture();
+    const bytes = fixture.bytes.subarray(0, fixture.headerOffset + cut);
+    await writeFile(path, bytes);
+    const handle = await open(path, "r");
+    try {
+      await expect(
+        readDotnetBundle(handle, bytes.length, fixture.headerOffset),
+      ).rejects.toMatchObject({
+        reason: "truncated",
+        message: "Truncated .NET bundle manifest",
+        parseFailure: {
+          kind: "truncated",
+          format: "dotnet-bundle",
+          offset: fixture.headerOffset + offset,
+          extent: { availableBytes, requiredBytes },
+        },
+      });
+    } finally {
+      await handle.close();
+    }
+  },
+);
+
+it("reports a truncated bundle host through inventory", async () => {
+  const root = await createTestTempDirectory("rea-dotnet-short-host-");
+  const path = join(root, "host.exe");
+  const fixture = dotnetBundleFixture();
+  const bytes = fixture.bytes.subarray(0, fixture.headerOffset + 12);
+  await writeFile(path, bytes);
+  await expect(
+    inventoryArtifact(path, { resourceScope: new ArtifactResourceScope() }),
+  ).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      format: "dotnet-bundle",
+      offset: fixture.headerOffset + 12,
+      extent: { availableBytes: 0, requiredBytes: 1 },
+    },
+  });
+});
+
 it("reports a truncated manifest before the metadata budget", async () => {
   const root = await createTestTempDirectory("rea-dotnet-truncated-field-");
   const path = join(root, "host.exe");
@@ -627,6 +689,15 @@ it.each([
     "unknown version",
     () => dotnetBundleFixture(undefined, 7).bytes,
     "unavailable",
+  ],
+  [
+    "entry count within the limit with no room for its manifest rows",
+    () => {
+      const fixture = dotnetBundleFixture();
+      fixture.bytes.writeInt32LE(1_000, fixture.fields.entryCount);
+      return fixture.bytes;
+    },
+    "malformed",
   ],
   [
     "entry count with no room for its manifest rows",

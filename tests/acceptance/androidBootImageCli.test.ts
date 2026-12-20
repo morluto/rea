@@ -237,7 +237,6 @@ cliTest(
       expect((await readFile(path)).equals(bytes)).toBe(true);
       await call("close_binary", {});
 
-      // The CLI adapter reports the same inventory facts for the same image.
       const cliRun = await cli.run({
         arguments: ["inspect-artifact", path, "--json"],
       });
@@ -257,8 +256,6 @@ cliTest(
         inventory.occurrences.find((row) => row.logical_path === ".")
           ?.format_metadata,
       );
-      // Compare every occurrence fact (ramdisk compression, child source
-      // locations, per-entry metadata) and the node digests.
       const occurrenceFacts = (graph: typeof cliGraph | typeof inventory) =>
         graph.occurrences
           .map(
@@ -296,6 +293,61 @@ cliTest(
     } finally {
       if (outputRoot !== undefined)
         await rm(outputRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+cliTest(
+  "reports truncated Android boot headers and components with byte extents",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-android-boot-cli-short-");
+    const page = 2048;
+    const components = buildBootImage({
+      version: 0,
+      kernel: Buffer.alloc(3000, 1),
+      ramdisk: Buffer.alloc(3000, 2),
+    });
+    const dataEnd = page + 4096 + 3000;
+    const cases = [
+      {
+        name: "header",
+        bytes: components.subarray(0, 100),
+        offset: 0,
+        field: "header",
+        available: 100,
+        required: 1632,
+      },
+      {
+        name: "components",
+        bytes: components.subarray(0, dataEnd - 100),
+        offset: page,
+        field: "components",
+        available: dataEnd - 100 - page,
+        required: dataEnd - page,
+      },
+    ] as const;
+    for (const { name, bytes, offset, field, available, required } of cases) {
+      const source = join(root, `${name}.img`);
+      await writeFile(source, bytes);
+      const reply = await cli.run({
+        arguments: ["inspect-artifact", source, "--json"],
+      });
+      expect(reply.exitCode, reply.stdout + reply.stderr).toBe(1);
+      expect(reply.json).toMatchObject({
+        code: "unsupported_target",
+        category: "unsupported_target",
+        retry_class: "never",
+        details: {
+          operation: "inspect_artifact",
+          path: source,
+          failure_kind: "truncated",
+          format: "android-boot-image",
+          offset,
+          field,
+          available_bytes: available,
+          required_bytes: required,
+        },
+      });
     }
   },
 );

@@ -240,6 +240,68 @@ it.each([
   },
 );
 
+it.each([
+  { name: "nonzero auxiliary gap", fill: 0x5a, status: "unknown" },
+  { name: "verified NUL auxiliary gap", fill: 0, status: "complete" },
+])(
+  "accounts for a $name without losing stored facts",
+  async ({ fill, status }) => {
+    const gap = 4096;
+    const auxiliarySize =
+      Math.ceil(
+        (SAMPLE_PUBLIC_KEY.length + SAMPLE_PUBLIC_KEY_METADATA.length + gap) /
+          64,
+      ) * 64;
+    const built = buildAndroidVbmeta({
+      publicKey: SAMPLE_PUBLIC_KEY,
+      publicKeyMetadata: SAMPLE_PUBLIC_KEY_METADATA,
+      header: {
+        auxiliaryDataBlockSize: auxiliarySize,
+        descriptorsOffset:
+          SAMPLE_PUBLIC_KEY.length + SAMPLE_PUBLIC_KEY_METADATA.length + gap,
+        descriptorsSize: 0,
+      },
+    });
+    const bytes = Buffer.alloc(256 + auxiliarySize, fill);
+    built.copy(bytes, 0);
+    const snapshot = await scanCanonicalArtifactInventory(
+      await writeCarrier("auxiliary-gap.img", bytes),
+    );
+    expect(snapshot.coverage.status).toBe(status);
+    expect(
+      snapshot.occurrences.find((row) => row.logical_path === "public_key"),
+    ).toMatchObject({
+      source_location: { length: SAMPLE_PUBLIC_KEY.length },
+    });
+    if (status === "unknown")
+      expect(snapshot.limitations.join(" ")).toContain(
+        `${String(auxiliarySize - SAMPLE_PUBLIC_KEY.length - SAMPLE_PUBLIC_KEY_METADATA.length)} byte(s) in 1 range(s), the first at file offset ${String(256 + SAMPLE_PUBLIC_KEY.length + SAMPLE_PUBLIC_KEY_METADATA.length)}, inside the vbmeta auxiliary block`,
+      );
+    else
+      expect(snapshot.limitations).toEqual(
+        expect.arrayContaining(Object.values(ANDROID_VBMETA_LIMITATIONS)),
+      );
+  },
+);
+
+it("reports unknown coverage for overlapping auxiliary ranges", async () => {
+  const bytes = buildAndroidVbmeta({
+    publicKey: SAMPLE_PUBLIC_KEY,
+    publicKeyMetadata: SAMPLE_PUBLIC_KEY_METADATA,
+    header: { publicKeyMetadataOffset: 0 },
+  });
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeCarrier("auxiliary-overlap.img", bytes),
+  );
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations.join(" ")).toContain(
+    "1 declared vbmeta auxiliary range(s), the first at file offset 256, overlap bytes already claimed by another declared auxiliary range.",
+  );
+  expect(snapshot.occurrences.map((row) => row.logical_path)).toContain(
+    "public_key",
+  );
+});
+
 it.each([0, 1])(
   "bounds optional padding reads at the selected allowance plus %i",
   async (extra) => {

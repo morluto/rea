@@ -93,6 +93,58 @@ cliTest(
 );
 
 cliTest(
+  "reports optional workspace dependencies without rejecting member opt-ins",
+  async () => {
+    const root = await createTestTempDirectory("rea-cargo-optional-");
+    const path = join(root, "Cargo.toml");
+    await writeFile(
+      path,
+      `[workspace.dependencies]
+serde = { version = "1", optional = true }
+regex = { version = "1", optional = false }
+
+[package]
+name = "demo"
+version = "1.0.0"
+edition = "2021"
+
+[dependencies]
+serde = { workspace = true, optional = true }
+`,
+    );
+    const { call } = await connectLocalToolsMcp({
+      REA_MCP_TOOL_FAMILIES: "application,session",
+    });
+    const response = await call("inspect_cargo_manifest", { path });
+    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    const report = cargoManifestSchema.parse(
+      parseEvidence(response.structuredContent).normalized_result,
+    );
+    expect(report.dependencies).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          source_pointer: "/workspace/dependencies/serde",
+          optional: true,
+        }),
+        expect.objectContaining({
+          source_pointer: "/dependencies/serde",
+          source: "workspace",
+          optional: true,
+        }),
+      ]),
+    );
+    expect(report.diagnostics).toMatchObject([
+      {
+        code: "invalid-dependency-declaration",
+        source_pointer: "/workspace/dependencies/serde",
+        message: expect.stringContaining("optional"),
+      },
+    ]);
+    expect(report.source_coverage.status).toBe("partial");
+  },
+);
+
+cliTest(
   "preserves legacy Cargo default-feature declarations in MCP Evidence",
   async () => {
     const root = await createTestTempDirectory("rea-cargo-legacy-features-");
@@ -133,6 +185,67 @@ cliTest(
         expect.objectContaining({ name: "serde", default_features: false }),
       ]),
     );
+  },
+);
+
+cliTest(
+  "reports legacy dependency table names only where the Cargo edition disallows them",
+  async () => {
+    const root = await createTestTempDirectory("rea-cargo-legacy-table-");
+    const path = join(root, "Cargo.toml");
+    const { call } = await connectLocalToolsMcp({
+      REA_MCP_TOOL_FAMILIES: "application,session",
+    });
+    for (const edition of ["2024", "2021"]) {
+      await writeFile(
+        path,
+        `[package]
+name = "demo"
+version = "1.0.0"
+edition = "${edition}"
+
+[dev_dependencies]
+scope = "1"
+
+[target.'cfg(unix)'.build_dependencies]
+tool = "1"
+
+[build-dependencies]
+helper = "1"
+`,
+      );
+      const response = await call("inspect_cargo_manifest", { path });
+      expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+      const report = cargoManifestSchema.parse(
+        parseEvidence(response.structuredContent).normalized_result,
+      );
+      expect(
+        report.dependencies.map(({ source_pointer }) => source_pointer),
+      ).toEqual([
+        "/dev_dependencies/scope",
+        "/build-dependencies/helper",
+        "/target/cfg(unix)/build_dependencies/tool",
+      ]);
+      expect(
+        report.diagnostics.map(({ code, source_pointer }) => [
+          code,
+          source_pointer,
+        ]),
+      ).toEqual(
+        edition === "2024"
+          ? [
+              ["invalid-dependency-table", "/dev_dependencies"],
+              [
+                "invalid-dependency-table",
+                "/target/cfg(unix)/build_dependencies",
+              ],
+            ]
+          : [],
+      );
+      expect(report.source_coverage.status).toBe(
+        edition === "2024" ? "partial" : "complete-within-scope",
+      );
+    }
   },
 );
 

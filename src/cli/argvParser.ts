@@ -3,6 +3,7 @@ import { z } from "zod";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   declaredOptionType,
+  hasOptionPath,
   isCountOption,
   optionFlagName,
   optionKeysByFlag,
@@ -106,16 +107,6 @@ const rejectedScalarLiteral = (
   return !field.safeParse(coerce(value, schema, name)).success;
 };
 
-const hasPath = (data: unknown, path: readonly PropertyKey[]): boolean => {
-  let current = data;
-  for (const part of path) {
-    if (typeof current !== "object" || current === null) return false;
-    if (!(part in current)) return false;
-    current = (current as Record<PropertyKey, unknown>)[part];
-  }
-  return true;
-};
-
 export const validateCliInputs = (
   schema: z.ZodObject,
   data: Readonly<Record<string, unknown>>,
@@ -130,7 +121,11 @@ export const validateCliInputs = (
       issues.map(({ message }) => message).join("; ") || "Validation failed",
     fieldErrors: issues.map((issue) => ({
       code: issue.code,
-      missing: !hasPath(data, issue.path),
+      missing:
+        "cliOptionPresent" in issue &&
+        typeof issue.cliOptionPresent === "boolean"
+          ? !issue.cliOptionPresent
+          : !hasOptionPath(data, issue.path),
       path: issue.path.join("."),
       expected: stringField(issue, "expected"),
       received: stringField(issue, "received"),
@@ -159,6 +154,25 @@ const unknownFlagFailure = (
     flag,
     documented,
   });
+};
+
+export const cliOptionValueFlags = (
+  schemas: CliArgvSchemas,
+): readonly string[] => {
+  const { options: optionsSchema, alias } = schemas;
+  const takesValue = (name: string): boolean =>
+    fieldOf(optionsSchema, name) !== undefined &&
+    !isBoolean(optionsSchema, name) &&
+    !isCount(optionsSchema, name);
+  const keyOf = optionKeysByFlag(Object.keys(optionsSchema?.shape ?? {}));
+  return [
+    ...[...keyOf]
+      .filter(([, name]) => takesValue(name))
+      .map(([flag]) => `--${flag}`),
+    ...Object.entries(alias ?? {})
+      .filter(([name]) => takesValue(name))
+      .map(([, short]) => `-${short}`),
+  ].sort();
 };
 
 export const parseCliArgv = (
@@ -204,7 +218,7 @@ export const parseCliArgv = (
   const applyBareFlag = (name: string): boolean => {
     if (isCount(optionsSchema, name)) {
       if (!retainedInvalidLiteral.has(name))
-        options[name] = ((options[name] as number | undefined) ?? 0) + 1;
+        options[name] = Number(options[name] ?? 0) + 1;
       return true;
     }
     if (!isBoolean(optionsSchema, name)) return false;

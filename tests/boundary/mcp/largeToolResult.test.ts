@@ -1,4 +1,7 @@
+import { join } from "node:path";
+import { writeFile } from "node:fs/promises";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
@@ -44,6 +47,8 @@ import {
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const delivery = createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE);
 
@@ -398,5 +403,200 @@ describe("oversized Evidence MCP retention", () => {
       "evidence_id",
       evidence.evidence_id,
     );
+  });
+});
+
+describe("oversized retained Evidence without an owner view", () => {
+  it.each([
+    ["session,native", "export_evidence_bundle"],
+    ["native", undefined],
+  ] as const)(
+    "offers retained Evidence recovery available to %s",
+    async (families, next) => {
+      const root = await createTestTempDirectory(
+        "rea-scoped-evidence-recovery-",
+      );
+      const path = join(root, "strings.bin");
+      const strings = Array.from(
+        { length: 256 },
+        (_, index) =>
+          "row " + String(index) + ": " + "readable-text ".repeat(32) + "\0",
+      );
+      await writeFile(path, strings.join(""));
+      const { client, session } = await createApplicationMcpHarness({
+        testDelivery: "budgeted",
+        serverOptions: {
+          environment: { REA_MCP_TOOL_FAMILIES: families },
+          delivery: createToolResultDelivery(64 * 1024),
+        },
+      });
+      const refusal = await client.callTool({
+        name: "inspect_file_strings",
+        arguments: { path, encodings: ["utf-8"], detail: "complete" },
+      });
+      const { error } = parseMcpToolError(refusal);
+      expect(error).toMatchObject({ code: "resource_constraint" });
+      const limits = z
+        .object({
+          evidence_reference: z.object({
+            kind: z.literal("retained-evidence"),
+            evidence_id: z.string(),
+          }),
+          next_operation: z.string().optional(),
+          continuation: z.unknown().optional(),
+        })
+        .parse(error.details?.reported_limits);
+      expect(
+        session.evidenceById(limits.evidence_reference.evidence_id),
+      ).toBeDefined();
+      expect(limits.next_operation).toBe(next);
+      expect(limits.continuation).toBeUndefined();
+      if (next !== undefined) {
+        const exported = await client.callTool({
+          name: next,
+          arguments: { path: join(root, "bundle.json") },
+        });
+        expect(exported.isError).not.toBe(true);
+      }
+    },
+  );
+  it("pages the parent record when a selected view has no smaller page", () => {
+    const parent = createEvidence(unknownTarget("not-observed"), provider, {
+      operation: "analyze_javascript_application",
+      parameters: {},
+      result: { modules: "x".repeat(96 * 1024) },
+    });
+    const view = createEvidence(unknownTarget("not-observed"), provider, {
+      operation: "analyze_javascript_application",
+      parameters: {},
+      result: { modules: "y".repeat(96 * 1024) },
+    });
+    const refusal = createToolResultDelivery(
+      64 * 1024,
+    ).toSelectedViewToolResult(
+      view,
+      {
+        parent,
+        request: {
+          kind: "javascript",
+          collection: "modules",
+          offset: 0,
+          limit: 1,
+        },
+      },
+      toolContract("analyze_javascript_application"),
+      ok("added"),
+    );
+    expect(refusal.isError).toBe(true);
+    expect(refusal.structuredContent).toMatchObject({
+      error: {
+        details: {
+          reported_limits: {
+            evidence_id: view.evidence_id,
+            evidence_reference: {
+              kind: "retained-evidence",
+              evidence_id: parent.evidence_id,
+            },
+            next_operation: "inspect_analysis_view",
+            continuation: {
+              name: "inspect_analysis_view",
+              arguments: {
+                source: {
+                  kind: "retained-evidence",
+                  evidence_id: parent.evidence_id,
+                },
+                view: { kind: "evidence-json", offset: 0 },
+                retain_page: false,
+              },
+            },
+          },
+        },
+      },
+    });
+  });
+
+  it("pages the record as evidence-json with the continuation arguments", async () => {
+    const evidence = createEvidence(unknownTarget("not-observed"), provider, {
+      operation: "trace_javascript_semantics",
+      parameters: {},
+      result: { unknowns: "x".repeat(96 * 1024) },
+    });
+    const refusal = createToolResultDelivery(64 * 1024).toEvidenceToolResult(
+      evidence,
+      toolContract("trace_javascript_semantics"),
+      ok("added"),
+    );
+    expect(refusal.isError).toBe(true);
+    const error = z
+      .object({
+        error: z.object({
+          remediation: z.object({ action: z.string() }),
+          details: z.object({
+            reported_limits: z.object({
+              next_operation: z.string(),
+              continuation: z.strictObject({
+                name: z.string(),
+                arguments: z.strictObject({
+                  source: z.strictObject({
+                    kind: z.string(),
+                    evidence_id: z.string(),
+                  }),
+                  view: z.strictObject({
+                    kind: z.string(),
+                    offset: z.number(),
+                  }),
+                  retain_page: z.boolean(),
+                }),
+              }),
+            }),
+          }),
+        }),
+      })
+      .parse(refusal.structuredContent).error;
+    const { next_operation, continuation } = error.details.reported_limits;
+    expect(next_operation).toBe("inspect_analysis_view");
+    expect(continuation).toEqual({
+      name: "inspect_analysis_view",
+      arguments: {
+        source: {
+          kind: "retained-evidence",
+          evidence_id: evidence.evidence_id,
+        },
+        view: { kind: "evidence-json", offset: 0 },
+        retain_page: false,
+      },
+    });
+    expect(error.remediation.action).toContain("coverage.next_offset");
+
+    const { client, session } = await createApplicationMcpHarness({
+      testDelivery: "budgeted",
+      serverOptions: { environment: {} },
+    });
+    expect(session.recordEvidence(evidence).ok).toBe(true);
+    const chunks: string[] = [];
+    let offset: number | null = 0;
+    do {
+      const result = await client.callTool({
+        name: continuation.name,
+        arguments: {
+          ...continuation.arguments,
+          view: { ...continuation.arguments.view, offset },
+        },
+      });
+      expect(
+        result.isError,
+        JSON.stringify(result.content).slice(0, 1000),
+      ).not.toBe(true);
+      const page = parseEvidence(result.structuredContent);
+      expect(session.evidenceById(page.evidence_id)).toBeUndefined();
+      const view = analysisViewResultSchema.parse(page.normalized_result);
+      if (view.kind !== "evidence-json")
+        throw new Error("Expected a JSON page");
+      expect(view.parent_evidence_id).toBe(evidence.evidence_id);
+      chunks.push(view.text);
+      offset = view.coverage.next_offset;
+    } while (offset !== null);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks.join("")).toBe(JSON.stringify(evidence));
   });
 });

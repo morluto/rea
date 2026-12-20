@@ -1263,6 +1263,35 @@ describe("Ghidra absent installation admission", () => {
       });
     },
   );
+
+  it.each([
+    {
+      name: "missing application properties",
+      readText: () => undefined,
+      reason: "application.properties is unavailable",
+    },
+    {
+      name: "properties without a Java minimum",
+      readText: () => `application.version=${SUPPORTED_GHIDRA_VERSION}\n`,
+      reason: "application.java.min is missing",
+    },
+  ])(
+    "sends doctor to the installation before a JDK for $name",
+    async ({ readText, reason }) => {
+      const result = await inspectGhidraInstallation(
+        installationOptions("linux", "x64"),
+        host({ readText }),
+      );
+      const java = projectGhidraDoctorInspection(result).checks.find(
+        ({ name }) => name === "java",
+      );
+      expect(java).toMatchObject({
+        ok: false,
+        code: "version_unresolved",
+        remediation: `The Ghidra installation's Java bounds could not be read (${reason}), so no JDK can be selected yet. Point GHIDRA_INSTALL_DIR at the root of an extracted official Ghidra release, whose Ghidra/application.properties declares application.java.min, then run doctor again for the JDK range to install.`,
+      });
+    },
+  );
 });
 
 describe("Ghidra configuration paths", () => {

@@ -68,6 +68,12 @@ it("keeps code, stubs and import slots but omits Mach-O data symbols from proced
       pattern: "table",
     });
     expect(executableSearch.result).toEqual([]);
+    expect(searched.limitations).toContainEqual(
+      expect.stringContaining("Regex mode uses ECMAScript Unicode semantics"),
+    );
+    expect(executableSearch.limitations).not.toContainEqual(
+      expect.stringContaining("Regex mode uses ECMAScript Unicode semantics"),
+    );
     expect(executableSearch.limitations).toContain(
       "Kuna's inventory also lists 1 entry in Mach-O data regions (__TEXT,__const: 1): the header, or sections whose attributes declare no instructions. REA leaves it out of the procedure inventory. For entries in sections mapped by executable segments, the absence of instruction flags leaves code status uncertain. address_name and xrefs still accept its address.",
     );

@@ -84,15 +84,38 @@ export const measureMcpResultWithinBudget = (
 };
 
 const escapableJsonCharacters = ['"', "\\"] as const;
-const measureSerializedJsonPart = (part: string) => {
+const ESCAPE_SAMPLE_CODE_UNITS = 256;
+const DENSE_ESCAPE_COUNT = 64;
+
+const countDenseEscapes = (part: string): number => {
   let escapes = 0;
-  for (const character of escapableJsonCharacters)
+  for (let index = 0; index < part.length; index++) {
+    const unit = part.charCodeAt(index);
+    if (unit === 0x22 || unit === 0x5c) escapes += 1;
+  }
+  return escapes;
+};
+
+const serializedEscapeCount = (part: string): number => {
+  let escapes = 0;
+  for (const character of escapableJsonCharacters) {
+    let matches = 0;
     for (
       let index = part.indexOf(character);
       index !== -1;
       index = part.indexOf(character, index + 1)
-    )
-      escapes += 1;
+    ) {
+      matches += 1;
+      if (matches === DENSE_ESCAPE_COUNT && index < ESCAPE_SAMPLE_CODE_UNITS)
+        return countDenseEscapes(part);
+    }
+    escapes += matches;
+  }
+  return escapes;
+};
+
+const measureSerializedJsonPart = (part: string) => {
+  const escapes = serializedEscapeCount(part);
   const rawBytes = Buffer.byteLength(part);
   return {
     rawBytes,
