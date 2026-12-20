@@ -561,6 +561,8 @@
 
 - Speed up architecture checks by skipping comment parsing in files with no comment openers.
 
+- Speed up affected-test selection by recognizing single-character punctuation directly in the source scanner.
+
 - Fetch cache retention scripts and key inputs in one verified request to avoid checkout timeouts.
 
 - Reuse authored page text and prose spans when preparing every website language edition.
