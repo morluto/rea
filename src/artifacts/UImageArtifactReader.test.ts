@@ -3,6 +3,8 @@ import { buffer } from "node:stream/consumers";
 import { expect, it } from "vitest";
 
 import { UImageArtifactReader } from "./UImageArtifactReader.js";
+import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
+import { recognizeArtifactFormat } from "../domain/artifactFormatRecognition.js";
 import { buildMultiPayload, buildUImage } from "../../tests/fixtures/uimage.js";
 import {
   parseMultiImageTable,
@@ -446,3 +448,55 @@ it("rejects an entry that does not match its owning inventory", async () => {
     await reader.close();
   }
 });
+
+it("reports a uImage cut before the last signature byte as a truncated header", async () => {
+  const bytes = buildUImage().subarray(0, 3);
+  expect(classifyArtifactBytesAtPath("firmware.bin", bytes)).toEqual({
+    kind: "container",
+    format: "uimage",
+  });
+  const path = await writeCarrier("uimage-cut-signature", bytes);
+  expect(await parseBinaryTarget(path)).toMatchObject({
+    ok: true,
+    value: { kind: "archive", format: "uimage" },
+  });
+  const reader = new UImageArtifactReader(path);
+  try {
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "uimage",
+        detail: "uImage header is truncated: 3 bytes, expected 64",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: 3, requiredBytes: UIMAGE_HEADER_SIZE },
+      },
+    });
+  } finally {
+    await reader.close();
+  }
+});
+
+it("keeps shorter and different uImage signature prefixes unrecognized", () => {
+  const image = buildUImage();
+  const otherLastByte = Buffer.from(image.subarray(0, 8));
+  otherLastByte[3] = 0x57;
+  for (const bytes of [image.subarray(0, 2), otherLastByte])
+    expect(classifyArtifactBytesAtPath("firmware.bin", bytes).format).toBe(
+      "file",
+    );
+});
+
+it.each([1, 2, 3])(
+  "keeps a %i-byte uImage signature prefix of a longer file unrecognized",
+  (length) => {
+    expect(
+      recognizeArtifactFormat({
+        prefix: buildUImage().subarray(0, length),
+        fileSize: UIMAGE_HEADER_SIZE,
+        espFlashLayout: false,
+      })?.format,
+    ).not.toBe("uimage");
+  },
+);

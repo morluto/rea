@@ -617,6 +617,55 @@ describe("Registration refusals of contract commands", () => {
       expect(schema.safeParse(refused).success, String(refused)).toBe(false);
   });
 
+  it("publishes JVM table conditions with the registered CLI option names", () => {
+    const options = registered.get("inspect-jvm-members")!
+      .options as z.ZodObject;
+    expect(inputJsonSchema(options).allOf).toEqual([
+      {
+        if: { required: ["descriptor"] },
+        then: {
+          required: ["table"],
+          properties: { table: { enum: ["fields", "methods", "references"] } },
+        },
+      },
+      {
+        if: { required: ["owner"] },
+        then: {
+          required: ["table"],
+          properties: { table: { const: "references" } },
+        },
+      },
+      {
+        if: {
+          required: ["includeBytecode"],
+          properties: { includeBytecode: { const: true } },
+        },
+        then: {
+          required: ["table"],
+          properties: { table: { const: "methods" } },
+        },
+      },
+    ]);
+  });
+
+  it("refuses unsupported clauses inside combined input conditions", () => {
+    expect(() =>
+      describeContractCommand(
+        probeContract(
+          z.object({ value: z.string().optional() }).meta({
+            allOf: [
+              {
+                if: { required: ["value"] },
+                then: { not: { required: ["value"] } },
+              },
+            ],
+          }),
+        ),
+        { command: "probe", description: "Probe" },
+      ),
+    ).toThrow("probe object constraint keyword not has no CLI projection");
+  });
+
   it("refuses an input constraint the CLI schema cannot carry", () => {
     expect(() =>
       describeContractCommand(

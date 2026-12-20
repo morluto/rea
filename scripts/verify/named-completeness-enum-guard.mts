@@ -12,7 +12,10 @@ const enumArguments = (file: ts.SourceFile) => {
     argument: ts.Identifier;
     call: ts.CallExpression;
   }[] = [];
+  let hasComplete = false;
   const visit = (node: ts.Node): void => {
+    if (ts.isStringLiteralLike(node) && node.text === "complete")
+      hasComplete = true;
     if (ts.isCallExpression(node)) {
       const { expression } = node;
       const argument = node.arguments[0];
@@ -30,7 +33,7 @@ const enumArguments = (file: ts.SourceFile) => {
     ts.forEachChild(node, visit);
   };
   visit(file);
-  return argumentsWithCalls;
+  return hasComplete ? argumentsWithCalls : [];
 };
 
 const literalTuple = (declaration: ts.Declaration | undefined) => {
@@ -62,6 +65,7 @@ const literalTuple = (declaration: ts.Declaration | undefined) => {
 
 export const namedCompletenessEnumLines = (source: string): number[] => {
   if (!source.includes("enum") && !source.includes("\\u")) return [];
+  if (!source.includes("complete") && !source.includes("\\")) return [];
   const file = ts.createSourceFile(
     "guard-source.ts",
     source,

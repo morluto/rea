@@ -23,9 +23,16 @@ const truncatedHeader = (availableBytes: number, requiredBytes: number) => {
   );
 };
 
+const FDT_MAGIC_BYTES = Buffer.from([0xd0, 0x0d, 0xfe, 0xed]);
+
+const startsWithDevicetreeMagic = (bytes: Buffer): boolean =>
+  bytes.length > 0 &&
+  bytes
+    .subarray(0, FDT_MAGIC_BYTES.length)
+    .equals(FDT_MAGIC_BYTES.subarray(0, bytes.length));
+
 export const hasDevicetreeMagic = (prefix: Buffer): boolean =>
-  prefix.length >= 4 &&
-  new BinaryReader(prefix, false, "devicetree").u32(0) === FDT_MAGIC;
+  prefix.length >= FDT_MAGIC_BYTES.length && startsWithDevicetreeMagic(prefix);
 
 type DevicetreeHeader = Devicetree["header"];
 
@@ -37,7 +44,7 @@ export const readDevicetreeHeader = (
   reservationEnd: number;
 } => {
   if (bytes.length < FDT_MIN_HEADER_BYTES) {
-    if (!hasDevicetreeMagic(bytes))
+    if (!startsWithDevicetreeMagic(bytes))
       malformed("Not a flattened devicetree blob");
     truncatedHeader(bytes.length, FDT_MIN_HEADER_BYTES);
   }

@@ -9,14 +9,12 @@ import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
 from website import (
-    PageMetadata, REDIRECT_ROUTES, SOCIAL_FIGURES, SITE_ORIGIN,
-    head_meta_keys, indexable_pages, page_url, social_image_path, write_download_member,
+    PageMetadata, REDIRECT_ROUTES, REDIRECT_RULES_PATH, SOCIAL_FIGURES, SITE_ORIGIN,
+    head_meta_keys, html_documents, indexable_pages, page_url, write_download_member,
 )
-from website_agents import DISCOVERY_PATHS, prepare_discovery, prepare_markdown
+from website_agents import NOTES_DOWNLOAD_PATH, SITEMAP_PATH, generated_asset_paths, prepare_discovery, prepare_markdown
+from website_references import URL_EDGE_SPACE
 
-
-SITEMAP_PATH = "sitemap.xml"
-NOTES_DOWNLOAD_PATH = "examples/notes-example.zip"
 
 EXAMPLE_FILES = (
     "package.json",
@@ -161,9 +159,14 @@ def breadcrumb_list(source, url):
         cursor = cursor.parent
     following = "".join(parts)
     current = " ".join(following.split()).lstrip("/ ").strip()
+    if not current and len(links) > 1 and (links[-1][0].get("aria-current") or "").lower() == "page":
+        _, current = links.pop()
     if not current:
         return None
-    items = [{"name": name, "item": urljoin(url, link["href"])} for link, name in links]
+    items = [
+        {"name": name, "item": urljoin(url, link["href"].strip(URL_EDGE_SPACE)).replace(" ", "%20")}
+        for link, name in links
+    ]
     items.append({"name": current})
     return {
         "@type": "BreadcrumbList",
@@ -198,15 +201,21 @@ class SharingHeadParser(PageMetadata):
 
 
 def prepare_search_images(site):
-    for path in site.rglob("*.html"):
+    for path in html_documents(site):
         source = path.read_text(encoding="utf-8")
         head = SharingHeadParser(source)
         end = head.head_end_offset(source)
         if end is None:
             continue
-        fields = {key: attrs.get("content", "") for key, attrs in head.meta_tags}
-        if "og:image" not in fields:
+        if "og:image" not in head.properties:
             continue
+        fields = {}
+        for key in ("og:image", "og:url", "og:title", "og:type", "og:description"):
+            values = head.properties.get(key, ())
+            if len(values) > 1:
+                raise ValueError(f"{path.relative_to(site).as_posix()}: duplicate sharing metadata: {key}")
+            if values:
+                fields[key] = values[0]
         missing = [
             key for key in ("og:image", "og:url", "og:title", "og:type")
             if not fields.get(key, "").strip()
@@ -247,7 +256,7 @@ def prepare_redirects(site):
     """Publish permanent Cloudflare redirects and equivalent static Pages links."""
     from bs4 import BeautifulSoup
 
-    redirects = site / "_redirects"
+    redirects = site / REDIRECT_RULES_PATH
     if redirects.exists() or redirects.is_symlink():
         raise FileExistsError(f"Cannot overwrite authored redirect rules: {redirects}")
     rules = []
@@ -278,9 +287,7 @@ def prepare_redirects(site):
 def prepare_assets(site):
     """Finish the shared publish artifact before it replaces the current preview."""
     from rcssmin import cssmin
-    images = {social_image_path(route) for route in SOCIAL_FIGURES}
-    images.update(("favicon.ico", "assets/rea-social-card.png"))
-    for name in (SITEMAP_PATH, NOTES_DOWNLOAD_PATH, *DISCOVERY_PATHS, *sorted(images)):
+    for name in generated_asset_paths():
         target = site / name
         if target.exists() or target.is_symlink():
             raise FileExistsError(f"Generated output would overwrite {name}")

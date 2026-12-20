@@ -9,6 +9,7 @@ import {
   decodeLimit,
   hostRangeErrorKind,
   malformedInput,
+  truncatedInput,
   unrecognizedInput,
   ParseFailureError,
 } from "../domain/parseFailure.js";
@@ -47,7 +48,10 @@ import { countJsonValues } from "../domain/jsonValue.js";
 import { decodeXmlPlistText } from "../domain/propertyListXmlText.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { zipLogicalPath } from "../domain/zipLogicalPath.js";
-import { hasZipSignature } from "../domain/zipPackageFormat.js";
+import {
+  hasZipSignature,
+  zipPackageTruncation,
+} from "../domain/zipPackageFormat.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import { Budget } from "../domain/budget.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
@@ -745,6 +749,17 @@ export const parseVsixPackage = async (
     throw malformedInput(
       VSIX_PACKAGE_FORMAT,
       "Selected artifact length disagrees with the retained bytes.",
+    );
+  const truncation = await zipPackageTruncation(bytes, artifact.bytes);
+  if (truncation !== undefined)
+    throw truncatedInput(
+      VSIX_PACKAGE_FORMAT,
+      `VS Code extension ${truncation.reason}.`,
+      {
+        offset: 0,
+        field: "header",
+        extent: truncation.extent,
+      },
     );
   if (!hasZipSignature(bytes))
     throw unrecognizedInput(

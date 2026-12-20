@@ -1704,7 +1704,14 @@ and their source (`env`, `config`, or `auto`) under
 Hopper and ILSpy. Setup leaves values from the saved file in that file so a
 later edit takes effect at the next MCP start.
 
-An edit to an existing file retains its original contents in
-`rea.json.rea.backup`. If doctor reports malformed or unreadable configuration,
+REA accepts UTF-8 JSON with or without a single leading byte order mark
+(BOM). If `rea config --get NAME --json` reports `configuration_invalid`
+after an editor change, check for a second BOM or one after whitespace.
+Setting a value to its current value leaves the original bytes untouched
+and creates no backup. A change to an existing file preserves its original
+bytes, including any BOM, in `rea.json.rea.backup` and writes UTF-8 JSON
+without a BOM.
+
+If doctor reports malformed or unreadable configuration,
 repair the named file or restore the verified backup. MCP startup reports the
 same file error.

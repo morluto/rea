@@ -4,7 +4,7 @@ import {
   BinaryReader,
   createFileMappingIndex,
   DEFAULT_NATIVE_STRUCTURE_BYTES,
-  hasElfMagic,
+  claimsElfImage,
   imageFileMappings,
 } from "../binaryContainer.js";
 import { readElfImage } from "./elfImage.js";
@@ -36,6 +36,7 @@ const METADATA_FIELDS: Readonly<
 };
 const METADATA_WINDOW_BYTES = 1024;
 const BODY_WINDOW_BYTES = 16;
+const FIRST_CRATE_SCOPED_CONTRACT_VERSION = 24;
 
 // The shared native readers name 32-bit x86 `386`.
 const X86 = new Set(["amd64", "x86_64", "x86", "386", "i386", "i686"]);
@@ -84,15 +85,38 @@ const constantReturn = (
   return null;
 };
 
+const legacyUdlOwner = (
+  contracts: ReadonlyMap<string, number | null>,
+  namespace: string | undefined,
+  crate: string | undefined,
+): string | null | undefined => {
+  const version =
+    namespace === undefined ? undefined : contracts.get(namespace);
+  if (
+    version === undefined ||
+    (version === null && crate === namespace) ||
+    (version !== null && version >= FIRST_CRATE_SCOPED_CONTRACT_VERSION)
+  )
+    return undefined;
+  const crateVersion = crate === undefined ? undefined : contracts.get(crate);
+  if (crateVersion === null) return null;
+  return crateVersion === undefined ||
+    crateVersion < FIRST_CRATE_SCOPED_CONTRACT_VERSION
+    ? namespace
+    : undefined;
+};
+
 /** A uniffi_meta buffer's kind and, for the kinds decoded, its string fields. */
 const metadataBuffer = (
   bytes: Buffer | null,
+  contracts: ReadonlyMap<string, number | null>,
 ): Pick<
   UniffiNamespace["metadata"][number],
   "kind_code" | "kind" | "fields"
 > & {
   /** A buffer that could not be read, or a decoded kind whose fields did not fit. */
   readonly failed: boolean;
+  readonly legacyOwner?: string | null;
 } => {
   if (bytes === null || bytes.length === 0)
     return { kind_code: null, kind: null, fields: {}, failed: true };
@@ -104,6 +128,23 @@ const metadataBuffer = (
   const fields: Record<string, string> = {};
   let at = 1;
   for (const field of known.fields) {
+    if (known.kind === "udl_file" && field === "file_stub") {
+      const { module_path, namespace: file_stub } = fields;
+      const legacyOwner = legacyUdlOwner(contracts, file_stub, module_path);
+      if (
+        legacyOwner !== undefined &&
+        module_path !== undefined &&
+        file_stub !== undefined
+      )
+        return {
+          kind_code: code,
+          kind: known.kind,
+          fields:
+            legacyOwner === null ? { module_path } : { module_path, file_stub },
+          failed: false,
+          legacyOwner,
+        };
+    }
     // Metadata strings are a one-byte length and UTF-8.
     if (at >= bytes.length)
       return { kind_code: code, kind: null, fields: {}, failed: true };
@@ -216,9 +257,18 @@ export const decodeUniffiLibrary = (
     names.add(name);
     namespaceIndex.add(name);
   };
-  for (const { name } of exports) {
-    const contract = /^ffi_(.+)_uniffi_contract_version$/u.exec(name);
-    if (contract?.[1] !== undefined) addNamespace(contract[1]);
+  const contracts = new Map<string, number | null>();
+  let unreadableConstants = 0;
+  for (const { name, address } of exports) {
+    const namespace = /^ffi_(.+)_uniffi_contract_version$/u.exec(name)?.[1];
+    if (namespace === undefined) continue;
+    addNamespace(namespace);
+    const version = constantReturn(
+      bytesAt(address, BODY_WINDOW_BYTES),
+      architecture,
+    );
+    if (version === null) unreadableConstants += 1;
+    contracts.set(namespace, version);
   }
   /**
    * The known namespace `name` starts with after `prefix`: the longest one
@@ -252,12 +302,15 @@ export const decodeUniffiLibrary = (
       addNamespace(scaffolding[1]);
   }
   const ordered = [...names];
+  const knownContracts = new Map(
+    ordered.map((name) => [name, contracts.get(name) ?? null]),
+  );
   /** Upper-cased namespaces, as UNIFFI_META symbol names spell them. */
   const upperNames = new Map(ordered.map((name) => [name.toUpperCase(), name]));
   const upperNamespaces = new PrefixIndex(upperNames.keys());
 
   interface Draft {
-    contract: number | null;
+    readonly contract: number | null;
     metadata: UniffiNamespace["metadata"];
     callables: {
       kind: string;
@@ -273,7 +326,7 @@ export const decodeUniffiLibrary = (
     ordered.map((name) => [
       name,
       {
-        contract: null,
+        contract: contracts.get(name) ?? null,
         metadata: [],
         callables: [],
         checksums: new Map(),
@@ -299,19 +352,30 @@ export const decodeUniffiLibrary = (
   let unreadableMetadata = 0;
   let unsupportedMetadata = 0;
   let unassignedMetadata = 0;
-  let unreadableConstants = 0;
+  let ambiguousMetadata = 0;
   let ambiguousOwners = 0;
 
   for (const { name, address } of exports) {
     if (name.startsWith("UNIFFI_META_")) {
       uniffiExports += 1;
-      const { failed, ...decoded } = metadataBuffer(
+      const { failed, legacyOwner, ...decoded } = metadataBuffer(
         bytesAt(address, METADATA_WINDOW_BYTES),
+        knownContracts,
       );
       if (failed) unreadableMetadata += 1;
       else if (decoded.kind === null) unsupportedMetadata += 1;
-      const owner =
-        decoded.fields.namespace ?? decoded.fields.name ?? metadataOwner(name);
+      const crate = decoded.fields.crate_name ?? decoded.fields.module_path;
+      const legacyAssignment =
+        legacyOwner !== undefined
+          ? legacyOwner
+          : decoded.kind === "namespace"
+            ? legacyUdlOwner(knownContracts, decoded.fields.name, crate)
+            : undefined;
+      if (legacyAssignment === null) {
+        ambiguousMetadata += 1;
+        continue;
+      }
+      const owner = legacyAssignment ?? crate ?? metadataOwner(name);
       const draft = owner === undefined ? undefined : drafts.get(owner);
       if (draft === undefined) {
         unassignedMetadata += 1;
@@ -326,14 +390,7 @@ export const decodeUniffiLibrary = (
     if (namespace === undefined) continue;
     const draft = drafts.get(namespace)!;
     uniffiExports += 1;
-    if (name === `ffi_${namespace}_uniffi_contract_version`) {
-      draft.contract = constantReturn(
-        bytesAt(address, BODY_WINDOW_BYTES),
-        architecture,
-      );
-      if (draft.contract === null) unreadableConstants += 1;
-      continue;
-    }
+    if (name === `ffi_${namespace}_uniffi_contract_version`) continue;
     if (name.startsWith(`ffi_${namespace}_`)) {
       draft.runtime += 1;
       continue;
@@ -453,6 +510,13 @@ export const decodeUniffiLibrary = (
     );
     coverage.recordOmission("undecoded constants");
   }
+  if (ambiguousMetadata > 0) {
+    limitations.push(
+      String(ambiguousMetadata) +
+        " UNIFFI_META symbol(s) could belong to either of two namespaces because a competing contract is missing or unreadable. Their metadata is not listed.",
+    );
+    coverage.recordOmission("ambiguous metadata owners");
+  }
   if (unassignedMetadata > 0) {
     limitations.push(
       `${String(unassignedMetadata)} UNIFFI_META symbol(s) name no namespace found in the exports and are not listed.`,
@@ -535,7 +599,7 @@ export const readUniffiLibrary = (
 ): UniffiLibrary => {
   const structureBytes =
     limits.max_structure_bytes ?? DEFAULT_NATIVE_STRUCTURE_BYTES;
-  const container = hasElfMagic(bytes)
+  const container = claimsElfImage(bytes, bytes.length)
     ? readElfImage(bytes, "inspect_uniffi_library", { structureBytes })
     : readBinaryContainer(bytes, "inspect_uniffi_library");
   if (container.format !== "pe" && container.format !== "elf")

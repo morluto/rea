@@ -28,9 +28,13 @@ function initializeGuideSearch() {
   updateLabels();
 
   const locale = () => document.documentElement.lang || undefined;
-  const normalize = (text) => text.normalize("NFC").toLocaleLowerCase(locale());
+  const normalize = (text) =>
+    text.normalize("NFC").replaceAll(/[‘’]/g, "'").toLocaleLowerCase(locale());
   let revision = 0;
+  let query = "";
   let request;
+  const labels = new Map();
+  let labelLocale;
   async function loadGuides() {
     const response = await fetch(url);
     if (!response.ok) throw new Error(response.statusText);
@@ -46,15 +50,19 @@ function initializeGuideSearch() {
 
   async function update() {
     clearResults();
-    const query = input.value.trim();
+    query = input.value.trim();
     if (!query) return;
-
     const current = revision;
     try {
       request ??= loadGuides();
       const guides = await request;
       if (current !== revision) return;
-      const matches = guideMatcher(query, normalize);
+      const language = locale();
+      if (language !== labelLocale) {
+        labels.clear();
+        labelLocale = language;
+      }
+      const matches = guideMatcher(query, normalize, labels);
 
       for (const guide of guides) {
         const add = (label, fragment = "") => {
@@ -85,6 +93,7 @@ function initializeGuideSearch() {
         setStatus(() => t("No matching guides"));
       }
     } catch {
+      labels.clear();
       request = undefined;
       if (current === revision) {
         clearResults();
@@ -95,9 +104,10 @@ function initializeGuideSearch() {
 
   input.addEventListener("input", update);
   search.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape") return;
+    if (event.defaultPrevented || event.key !== "Escape") return;
     event.preventDefault();
     if (event.isComposing) return;
+    query = "";
     input.value = "";
     clearResults();
     input.focus();
@@ -110,21 +120,28 @@ function initializeGuideSearch() {
     (cause) => console.error("Guide search translation failed", cause),
   );
   document.defaultView?.addEventListener("pageshow", () => {
-    if (revision === 0 && input.value) update();
+    if (input.value.trim() !== query) void update();
   });
 }
 
 initializeGuideSearch();
 
-function guideMatcher(query, normalize) {
+function guideMatcher(query, normalize, labels) {
   const terms = query.split(/\s+/).map((term) => ({
     localized: normalize(term),
     ascii: /^[A-Za-z]+$/.test(term) ? term.toLowerCase() : undefined,
   }));
   return (text) => {
-    const localized = normalize(text);
-    const toolAcronyms =
-      text.match(/(?<![\p{L}\p{N}])[A-Z]{2,}(?![\p{L}\p{N}])/gu) ?? [];
+    let label = labels.get(text);
+    if (!label) {
+      label = {
+        localized: normalize(text),
+        toolAcronyms:
+          text.match(/(?<![\p{L}\p{N}])[A-Z]{2,}(?![\p{L}\p{N}])/gu) ?? [],
+      };
+      labels.set(text, label);
+    }
+    const { localized, toolAcronyms } = label;
     return terms.every(
       (term) =>
         localized.includes(term.localized) ||

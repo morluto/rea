@@ -389,8 +389,8 @@ logic the bundle holds remains unknown, not absent.
 
 When inspecting a standalone bundle with `inspect-artifact`, the Hermes
 reader also needs the four-byte version after the magic. A file ending
-immediately after the magic fails with a `truncated` header at offset 0,
-with 8 bytes available and 12 required. Obtain the complete bundle before
+inside the magic or immediately after it fails with a `truncated` header at
+offset 0, with the bytes it holds available and 12 required. Obtain the complete bundle before
 retrying. Passing this header check does not validate the bytecode body
 or recover JavaScript source.
 

@@ -35,9 +35,12 @@ For MCP, select the absolute file path with `open_binary`, then call
 | `sample_missing_terminal_stage_count`, `sample_duplicate_stage_line_count` | Missing terminal stages and duplicate stage lines within the request sample.    |
 | `depth_limited_line_count`, `trailing_bytes`                               | Lines that reach the JSON depth bound and bytes in the final unterminated line. |
 
-Each sampled request can retain its URI, verb, user, groups, source IPs, user
-agent, resource, namespace, object name and response code. Each entry in
-`stages` identifies the stage, response code and one-based source `line`.
+Each sampled request can retain its URI, verb, user, groups, impersonated
+username and groups, source IPs, user agent, object reference (`api_group`,
+`api_version`, `resource`, `subresource`, `namespace`, `object_name`), and
+response outcome (`response_code`, `response_status`, `response_reason`). Each
+entry in `stages` identifies the stage, response code and one-based source
+`line`.
 
 The request's `response_code` is the first non-null code in file order.
 `response_code_line` identifies its source even if the four-stage sample
@@ -45,7 +48,13 @@ later drops that line. For example, a repeated `ResponseStarted` on line 4
 can supply the first code (201) and then give up its slot to
 `ResponseComplete` on line 5 (500). The request still reports 201 from
 line 4. Check the terminal stage's own code for the outcome and use the
-original log to look up an omitted line.
+original log to look up an omitted line. `impersonated_username` and `impersonated_groups` are taken from the first
+interpreted stage that supplies `impersonatedUser`. `response_status` and
+`response_reason` are taken from the stage that supplies `response_code` (or
+from the first interpreted stage that supplies `responseStatus` when no stage
+supplies a code), so a later `ResponseComplete` stage fills them when earlier
+stages omit them without mixing code and text across different stages or
+overwriting earlier valid facts with `null`.
 
 For a retained stage, use its `source_range.offset` and `source_range.length` to read the line from
 the same log. The offset counts bytes from zero, including skipped lines.
@@ -98,8 +107,22 @@ for shared control semantics.
 
 The inventory retains at most 32 audit IDs, four stage records per ID,
 16 malformed-line diagnostics and 32 verb labels. Distinct stages take
-precedence over repeated stages. Aggregate counters include admitted lines
-beyond these samples.
+precedence over repeated stages. The stage histogram includes admitted
+lines beyond the request sample. The missing-terminal and duplicate-stage
+counters cover only sampled IDs.
+
+For example, start with one `ResponseComplete` for each of 32 distinct IDs.
+Append two `RequestReceived` lines for a new ID, then repeat the first ID's
+`ResponseComplete`. All 35 lines contribute to `event_count`. The new ID
+accounts for both lines in `unsampled_event_line_count`, while the last line
+still updates a sampled request. The result reports
+`sample_duplicate_stage_line_count: 1` and
+`sample_missing_terminal_stage_count: 0` even though the new ID has no
+terminal stage in the file.
+
+Check `unsampled_event_line_count` before drawing conclusions from a zero
+missing-terminal count. To follow an unsampled ID, inspect all its stage
+lines together in a separate local export.
 
 Optional sample text, including timestamp strings, shares a 128 KiB budget.
 ID and verb keys longer than
@@ -127,8 +150,9 @@ later valid records.
 Coverage remains `unknown`. This inventory does not establish capture
 completeness, audit-policy coverage or authenticity.
 
-The reader skips unknown fields, annotations, impersonation details and
+The reader skips unknown fields, annotations, user `uid`/`extra` fields and
 request/response bodies when it interprets valid records. There is no raw-record
 collection or body-inspection control. Diagnostic excerpts can include source
-text. Usernames, groups, source IPs and user agents can remain in the metadata.
+text. Usernames, groups, impersonated identities, source IPs and user agents
+can remain in the metadata.
 This output is not a redacted export. REA does not modify the source file.
