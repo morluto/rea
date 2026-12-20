@@ -116,6 +116,24 @@ database and WAL SHA-256 match; re-inspecting a changed snapshot restarts the
 sequence.
 View, virtual-table and shadow-table row reads are unsupported.
 
+### Distinguish repeated values from repeated rows
+
+An ordered sample can return identical values on consecutive pages when
+the selected columns omit the key. For example, suppose `events` has an
+`id INTEGER PRIMARY KEY` with values 10, 90 and 100. The corresponding
+`value` strings are `ready`, `ready` and `done`. With only `value` selected
+and `--row-limit 1`, offsets 0 and 1 both return `ready`. Keep both rows.
+
+To check the keys, read the same window with both columns selected.
+
+```sh
+rea inspect-sqlite-database ./app.sqlite --table events --column id --column value --row-limit 2 --json
+```
+
+The first two IDs are 10 and 90, but `next_row_offset` is 2. Use
+`--row-offset 2` for the row with ID 100. Passing the first ID as
+`--row-offset 10` skips past all three rows and returns an empty sample.
+
 ### Read more rows when the order is unspecified
 
 Suppose `sample` has two rows, columns named `rowid`, `_rowid_`, `oid` and
