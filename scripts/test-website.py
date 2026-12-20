@@ -358,6 +358,26 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
             self.assertEqual(page.read_text(), "previous")
             self.assertFalse((preview / "report.json").exists())
 
+    def test_link_report_cannot_replace_publication_inputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("locales/languages.json", "locales/fr/messages.po", "templates/page.html",
+                         "artwork/rea-social-preview.png"):
+                target = root / "website" / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(b"original")
+                with (
+                    patch.object(AUDIT, "__file__", str(root / "scripts/audit-website-links.py")),
+                    patch.object(sys, "argv", ["audit", "--report", str(target)]),
+                    patch.object(AUDIT, "external_links", return_value=AUDIT.ExternalLinkDiscovery({}, [])) as discover,
+                    contextlib.redirect_stderr(io.StringIO()),
+                    self.assertRaises(SystemExit) as caught,
+                ):
+                    AUDIT.main()
+                self.assertEqual(caught.exception.code, 2)
+                discover.assert_not_called()
+                self.assertEqual(target.read_bytes(), b"original")
+
     def test_link_report_preserves_authored_markdown_and_symlink_targets(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
