@@ -144,7 +144,12 @@ async function lookupMarkdown(env, markdown, request, useMarkdown) {
   if (metadata !== candidate) await discard(metadata);
   if (!metadata?.ok || mediaType(metadata) === "text/html") {
     await discard(candidate);
-    return { unavailable: !metadata || metadata.status >= 500 };
+    return {
+      unavailable:
+        !metadata ||
+        [408, 429].includes(metadata.status) ||
+        metadata.status >= 500,
+    };
   }
   return { candidate };
 }
@@ -171,15 +176,14 @@ export default {
     }
     const original = await env.ASSETS.fetch(probe);
     const url = new URL(request.url);
+    const page = url.pathname.endsWith("/") || url.pathname.endsWith(".html");
+    if (page && multipartRanges(original) && !probeChanged)
+      return varyOnAccept(new Response(original.body, original));
     const originalType = mediaType(original);
     const isHtml =
       originalType === "text/html" ||
       (originalType === undefined && original.status === 304);
-    if (
-      ![200, 206, 304].includes(original.status) ||
-      !isHtml ||
-      (!url.pathname.endsWith("/") && !url.pathname.endsWith(".html"))
-    )
+    if (!page || ![200, 206, 304].includes(original.status) || !isHtml)
       return htmlFallback(original, request, probeChanged, env);
     const markdown = new URL(url);
     markdown.pathname = url.pathname.endsWith("/")

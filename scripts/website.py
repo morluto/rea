@@ -920,7 +920,10 @@ def main():
             handler = preview_handler(root / "website/_site", prefix)
             with ThreadingHTTPServer(("127.0.0.1", args.port), handler) as server:
                 print(f"Preview: http://127.0.0.1:{server.server_port}{prefix}", flush=True)
-                server.serve_forever()
+                try:
+                    server.serve_forever()
+                except KeyboardInterrupt:
+                    return 0
     except (OSError, ValueError, KeyError) as error:
         print(str(error), file=sys.stderr)
         for note in getattr(error, "__notes__", ()):
@@ -931,7 +934,7 @@ def main():
             print(error.stderr, file=sys.stderr)
         return error.returncode
     except KeyboardInterrupt as error:
-        action = None
+        action = f"Website {args.command}"
         if args.command == "translations" and args.action == "extract":
             action = "Translation extraction"
         elif preview_syncing or args.command == "sync":
@@ -940,12 +943,10 @@ def main():
             action = "Contributor refresh"
         elif args.command == "new-page":
             action = "Draft creation"
-        if action is not None:
-            print(f"{action} interrupted.", file=sys.stderr)
-            for note in getattr(error, "__notes__", ()):
-                print(note, file=sys.stderr)
-            return 130
-        return 0
+        print(f"{action} interrupted.", file=sys.stderr)
+        for note in getattr(error, "__notes__", ()):
+            print(note, file=sys.stderr)
+        return 130
     return 0
 
 

@@ -9,7 +9,11 @@ import {
   parseCliGlobalArguments,
   type CliGlobalArguments,
 } from "../cliBuiltinArguments.js";
-import { CLI_OUTPUT_FORMATS, readCliOutputArguments } from "./cliOutput.js";
+import {
+  CLI_DOCUMENT_OUTPUT_FORMATS,
+  CLI_OUTPUT_FORMATS,
+  readCliOutputArguments,
+} from "./cliOutput.js";
 import {
   bashCompletionInput,
   completeWords,
@@ -58,16 +62,22 @@ export const completionHelpNote = (
   return "Zsh: initialize completion with `autoload -Uz compinit; compinit` before evaluating the zsh hook. If your shell already runs compinit, place the hook after it.\n";
 };
 
-const standardGlobals = (root: boolean): z.ZodObject =>
-  z.object(
+const standardGlobals = (before: readonly string[]): z.ZodObject => {
+  const root = before.length === 0;
+  const registration = before[0] === "mcp" && before[1] === "add";
+  const format = z
+    .enum(registration ? CLI_DOCUMENT_OUTPUT_FORMATS : CLI_OUTPUT_FORMATS)
+    .optional();
+  const valued = [...VALUED_OUTPUT_FLAGS].filter(
+    (flag) => !registration || flag !== "--columns",
+  );
+  return z.object(
     Object.fromEntries([
-      ...[...VALUED_OUTPUT_FLAGS].map(
+      ...valued.map(
         (flag) =>
           [
             flag.slice(2),
-            flag === "--format"
-              ? z.enum(CLI_OUTPUT_FORMATS).optional()
-              : z.string().optional(),
+            flag === "--format" ? format : z.string().optional(),
           ] as const,
       ),
       ...[...CLI_BUILTIN_FLAGS]
@@ -81,6 +91,7 @@ const standardGlobals = (root: boolean): z.ZodObject =>
       ...(root ? [["version", z.boolean().optional()] as const] : []),
     ]),
   );
+};
 
 const completionCommands = (
   cli: CliInstance,
@@ -178,7 +189,7 @@ export const createCliCompletions = (
       : completeWords(completionCommands(cli), input, input.length - 1, {
           schema: doctor
             ? MCP_DOCTOR_OPTIONS.extend({ timings: z.boolean().optional() })
-            : standardGlobals(before.length === 0),
+            : standardGlobals(before),
           alias: doctor ? MCP_DOCTOR_ALIAS : { help: "h" },
         });
     const result = formatCompletions(
