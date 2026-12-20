@@ -10,7 +10,9 @@ import pino from "pino";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 
+import * as canonicalInventory from "../../../src/artifacts/inventory/scanCanonical.js";
 import { JavaScriptJsonDocuments } from "../../../src/application/javascript/JavaScriptJsonDocuments.js";
+import { DirectoryArtifactReader } from "../../../src/resources/index.js";
 import { JavaScriptAnalysisWorker } from "../../../src/javascript/analysis/JavaScriptAnalysisWorker.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
@@ -304,6 +306,62 @@ it("cancels one large source at its first worker boundary through the SDK and se
     expect(test.roots).toHaveLength(1);
     await removed(test.roots);
     await expectRetainedAndServing(test, evidenceId);
+  } finally {
+    await teardown(controller, observed, call);
+  }
+});
+
+it("stops indexing inventoried sources before reopening the directory traversal", async () => {
+  const test = await fixture();
+  const root = await createTestTempDirectory("rea-js-mcp-cancel-index-");
+  const files = 320;
+  for (let start = 0; start < files; start += 32)
+    await Promise.all(
+      Array.from({ length: 32 }, (_, offset) => {
+        const index = start + offset;
+        return writeFile(
+          join(root, `source-${String(index)}.js`),
+          `exports.answer = ${String(index)};`,
+        );
+      }),
+    );
+  const controller = new AbortController();
+  const reason = new Error("cancel during inventoried source indexing");
+  const observed = observeToolCall(TOOL, { kind: "none" });
+  let classifications = 0;
+  const entries = vi.spyOn(DirectoryArtifactReader.prototype, "entries");
+  const scan = canonicalInventory.scanCanonicalArtifactInventoryInScope;
+  vi.spyOn(
+    canonicalInventory,
+    "scanCanonicalArtifactInventoryInScope",
+  ).mockImplementationOnce(async (...args) => {
+    const snapshot = await scan(...args);
+    return {
+      ...snapshot,
+      occurrences: snapshot.occurrences.map((occurrence) => ({
+        ...occurrence,
+        get artifact_format() {
+          if (occurrence.entry_kind === "file" && ++classifications === 1)
+            setImmediate(() => controller.abort(reason));
+          return occurrence.artifact_format;
+        },
+      })),
+    };
+  });
+  const call = startCall(test.client, root, controller.signal);
+  try {
+    expect(await call).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    expect(await test.completion()).toBe("error");
+    await observed.settled(SERVER_SIDE, "cancelled inventory index settlement");
+    expect(classifications).toBeGreaterThan(0);
+    expect(classifications).toBeLessThan(files);
+    expect(entries).toHaveBeenCalledTimes(1);
+    expect(test.roots).toEqual([]);
+    expect(observed.replies).toEqual([]);
+    await expect(test.client.ping()).resolves.toEqual({});
   } finally {
     await teardown(controller, observed, call);
   }

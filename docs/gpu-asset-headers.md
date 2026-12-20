@@ -40,10 +40,13 @@ Detection reads the bytes, so the file name does not matter:
   by its `mimeType` (`images/<n>.png`). An embedded image therefore gets its
   own content hash. The image must fit within both `buffers[0].byteLength`
   and the BIN chunk. Alignment padding remains in the raw chunk region.
-  `external_images` counts images stored outside the GLB,
-  either named by a URI or held in a buffer that has a URI. These are not
-  regions of the file and do not make coverage unknown. An image whose
-  `bufferView` resolves to neither is not listed, and coverage is `unknown`.
+  `external_images` counts images stored outside the GLB, either named by a
+  non-`data:` URI or held in a buffer with a non-`data:` URI. These are not
+  regions of the file and do not make coverage unknown. An image whose `uri`
+  is a `data:` URI, or whose `bufferView` names a buffer with one, is inline in
+  the JSON chunk; it is not counted as external or listed as a region, and
+  coverage stays unchanged. An image whose `bufferView` resolves to neither the
+  BIN chunk nor a URI-backed buffer is not listed, and coverage is `unknown`.
 - **KTX 1.1**: endianness, the GL type and format fields, dimensions, array
   elements, faces, mip levels and key/value byte count. Regions are the
   key/value data and one region per mip level. The level region holds the

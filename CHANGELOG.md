@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Recognize list references such as `tagIDs` and `TAG_IDS` in simulated writes. [#22645](https://github.com/morluto/rea/pull/22645). Thanks @Plastic-time.
+- Have `rea doctor` name the client or shared skill in setup commands for missing registrations or a missing skill. [#22570](https://github.com/morluto/rea/pull/22570). Thanks @Plastic-time.
 
 - Preserve trailing blank lines in YAML output from the CLI. [#22556](https://github.com/morluto/rea/pull/22556). Thanks @Plastic-time.
 
@@ -18,6 +18,8 @@
 
 - Complete enum values for repeatable CLI options such as `rea doctor --provider`, including the `--provider=value` form. [#22433](https://github.com/morluto/rea/pull/22433). Thanks @Plastic-time.
 
+- Recognize list references such as `tagIDs` and `TAG_IDS` in simulated writes. [#22645](https://github.com/morluto/rea/pull/22645). Thanks @Plastic-time.
+
 - Skip formatting selected MCP Evidence views after cancellation reaches delivery. The retained view and its parent remain available.
 
 - Stop encoding a retained Evidence resource when its MCP read is cancelled. The record stays available for another read.
@@ -27,6 +29,8 @@
 - Stop a cancelled jump to a distant JSON page in oversized Evidence. Subsequent pages still return the exact record text.
 
 - Stop a cancelled JavaScript application package-scope scan before starting a source worker.
+
+- Stop cancelled JavaScript artifact inventory indexing before checking source selectors or rereading source files.
 
 - Skip MCP tool input validation when the caller cancels while the runtime is starting. Other requests can keep using the same startup.
 
