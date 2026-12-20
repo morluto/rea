@@ -691,6 +691,8 @@ def runtime_units(root):
                 label = json.loads(call[1])
             except json.JSONDecodeError as error:
                 raise ValueError(f"{script}:{line}: invalid translation literal: {error.msg}") from error
+            if not label.strip() or "\x00" in label or re.search(r"[\ud800-\udfff]", label):
+                raise ValueError(f"{script}:{line}: runtime labels must be nonblank Unicode text without NUL")
             yield script, label, "website/public/" + script, line
 
 
