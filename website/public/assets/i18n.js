@@ -109,6 +109,7 @@ function offerLanguage(link, current) {
   dismiss.setAttribute("aria-label", link.dataset.dismiss ?? "Dismiss");
   if (link.dataset.dismiss === undefined) dismiss.lang = "en";
   dismiss.addEventListener("click", (event) => {
+    if (event.defaultPrevented) return;
     rememberLanguage(current);
     if (event.detail === 0) restorePickerFocus();
   });
