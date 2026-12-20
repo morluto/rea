@@ -62,6 +62,8 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
             ],
             ["پیکربندی", "setup"],
             ["كتاب", "book"],
+            ["الإعداد والتحديثات", "arabic-setup"],
+            ["الأسئلة الشائعة عن REA.", "arabic-faq"],
             ["Bilgisayarınızı hazırlayın", "computer"],
           ],
         },
@@ -132,6 +134,9 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
   assert.deepEqual(await lookup("Export؟"), ["#browser-ar"]);
   assert.deepEqual(await lookup("Export!"), []);
   assert.deepEqual(await lookup("کتاب"), []);
+  assert.deepEqual(await lookup("الاعداد"), ["#arabic-setup"]);
+  assert.deepEqual(await lookup("الاسئلة الشائعة"), ["#arabic-faq"]);
+  assert.deepEqual(await lookup("الاعدادات"), []);
   document.documentElement.lang = "tr";
 
   input.value = "ida";

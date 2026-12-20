@@ -139,6 +139,7 @@ function foldGuideCharacters(text) {
     )
     .replaceAll("\u0d4d\u200c", "\u0d4d")
     .replaceAll(/\s?[?؟]/gu, "?")
+    .replaceAll(/[أإآٱ]/gu, "ا")
     .replaceAll(/[০-৯]/gu, (digit) => String("০১২৩৪৫৬৭৮৯".indexOf(digit)));
 }
 
