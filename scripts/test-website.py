@@ -2132,6 +2132,24 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     page = WEBSITE.new_page(root, route, "Guide", "Example")
                     self.assertTrue(page.is_file())
 
+    def test_new_page_failed_write_leaves_the_route_available(self):
+        with website_project("public", "templates") as root:
+            page = root / "website/public/blog/write-failure/index.html"
+            open_file = Path.open
+
+            def fail_after_prefix(path, mode="r", *args, **kwargs):
+                if path.name == "index.html" and mode in ("w", "x"):
+                    with open_file(path, mode, *args, **kwargs) as output:
+                        output.write("partial")
+                        raise OSError("disk full")
+                return open_file(path, mode, *args, **kwargs)
+
+            with patch.object(Path, "open", fail_after_prefix), self.assertRaisesRegex(OSError, "disk full"):
+                WEBSITE.new_page(root, "blog/write-failure", "Demo", "Example")
+            self.assertFalse(page.exists())
+            self.assertEqual(WEBSITE.new_page(root, "blog/write-failure", "Demo", "Example"), page)
+            self.assertIn("</html>", page.read_text(encoding="utf-8"))
+
     def test_new_page_escapes_metadata_stays_a_draft_and_joins_sitemap_when_ready(self):
         with website_project("public", "templates") as root:
             site = root / "website/public"
