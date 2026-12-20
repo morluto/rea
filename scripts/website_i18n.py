@@ -126,6 +126,8 @@ def languages(root):
             raise ValueError(f"Duplicate README edition: {item['readme']}")
         codes.add(item["code"])
         filenames.add(item["readme"])
+    if data[0]["readme"] != "README.md":
+        raise ValueError("English must use the root README.md")
     if editions and filenames != editions:
         raise ValueError("Website languages must match the README language editions")
     return data
