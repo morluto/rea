@@ -37,10 +37,11 @@ Provides, and Enhances are parsed into groups of alternatives with version
 operators and architecture qualifiers. Missing optional fields stay `null`,
 not empty lists or empty strings.
 
-`conffiles` and `md5sums` report presence and line counts. Maintainer scripts
-(`preinst`, `postinst`, `prerm`, `postrm`, `config`) report only the
-interpreter line and byte length. Script text is not returned and is never
-executed. The `triggers` file is a dpkg directive list, not a maintainer
+`conffiles` and `md5sums` report presence and counts of lines that contain a
+non-whitespace character; blank and whitespace-only lines are not counted.
+Maintainer scripts (`preinst`, `postinst`, `prerm`, `postrm`, `config`) report
+only the interpreter line and byte length. Script text is not returned and is
+never executed. The `triggers` file is a dpkg directive list, not a maintainer
 script, so it is not counted here.
 
 `data_entries` inventories data.tar paths with type, mode, size, owner, and

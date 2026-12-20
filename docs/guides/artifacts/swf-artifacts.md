@@ -52,11 +52,22 @@ script tags, without decoding bytecode or nested sprite timelines.
 
 Each top-level `DefineBinaryData` payload has its own occurrence, with its
 character ID, matching `SymbolClass` names and normalized offsets. Logical
-paths use the character ID. A payload starting with a SWF signature gets a
-`.swf` suffix and reports the observed signature. Other payloads get `.bin`.
-Extract a selected candidate and inspect it separately to validate its
-structure. Artifact comparison compares SymbolClass names at matching
-logical paths.
+paths use the character ID. Artifact comparison compares SymbolClass names
+at matching logical paths.
+
+The `.swf` suffix requires all three signature bytes. A two-byte prefix
+can still identify a truncated SWF when inspected separately. For example,
+a movie containing these two payloads can have complete inventory coverage.
+
+| Payload bytes | Logical path        | `format_metadata.nested_swf_signature` |
+| ------------- | ------------------- | -------------------------------------- |
+| `FW`          | `binary-data/1.bin` | `null`                                 |
+| `FWS`         | `binary-data/2.swf` | `"FWS"`                                |
+
+After extraction, `inspect-artifact` reports both files as truncated SWF
+headers with eight bytes required. The same distinction applies to
+`CW` and `CWS`, and to `ZW` and `ZWS`. If you are looking for incomplete
+movies, include short `.bin` members in your search.
 
 Equal payloads with different character IDs can share a digest and still
 have distinct paths such as `binary-data/7.bin` and `binary-data/8.bin`.

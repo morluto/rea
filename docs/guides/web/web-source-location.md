@@ -200,7 +200,14 @@ For a snippet around the mapped point, use its `original_position.offset` when
 known. The result preserves content digest/size and total code units, returns only
 the selected text, and reports text-page coverage. Unretained or generated-only
 content returns `item: null` and unavailable coverage. An offset splitting a
-surrogate pair is rejected; a page never splits a complete Unicode character.
+surrogate pair is rejected. A page can end early to keep a pair together.
+
+For example, reading `a😀b` at `offset: 0` with `limit: 2` returns only
+`a`. Continue at `coverage.next_offset` (1), keeping the same match and
+limit. The next page returns `😀` and advances to 3. Adding the requested
+limit to the first offset would land at 2, inside the pair, and fail with
+`invalid_request`. If a page starts at the emoji and `limit: 1` fails,
+raise the limit to 2 and retry at the same offset.
 
 Both collections accept `max_bytes` (default 1048576), independently of their
 row/code-unit limit and MCP response limits. A byte refusal names the allowance

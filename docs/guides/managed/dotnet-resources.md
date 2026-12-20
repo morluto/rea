@@ -62,6 +62,23 @@ set:
 | `Null`                                 | Empty                          | `value_kind: "null"`                            |
 | Serialized objects (type codes ≥ 0x40) | The serialized bytes           | `value_kind: "serialized"` and `user_type_name` |
 
+Keep the inventory when extracting a set that contains empty values.
+For example, suppose `Strings.resources` contains a `Null`, an empty
+`String`, an empty `ByteArray` and an empty `Stream` under four distinct
+names.
+
+```sh
+rea inspect-artifact Strings.resources --detail complete --json
+rea extract-artifact Strings.resources --output-root /absolute/new-output --json
+```
+
+Extraction writes four zero-byte files. In the `inventory_artifact`
+substep's `evidence.normalized_result.occurrences`, all four entries
+share the same `artifact_id` and have `declared_size: 0`. Match each
+name to its occurrence and read `format_metadata.value_kind` to recover
+the distinction (`null`, `string`, `bytes` or `stream`). Grouping by
+content digest alone loses it.
+
 Decoded scalars keep JSON-safe forms: 64-bit integers, `Decimal` values and
 `TimeSpan` ticks are decimal text; a `DateTime` is ISO 8601 text with its
 100-nanosecond ticks and `date_time_kind`. `ToBinary` stores a `utc` or

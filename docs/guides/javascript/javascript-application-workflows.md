@@ -119,9 +119,15 @@ Call `analyze_javascript_application` with `detail: "summary"` and omit
 When the reader is loaded and the response has room, the second MCP text
 block contains a JSON `example`. Pass that object's `name` and `arguments`
 to the MCP client to read root package metadata. Keep `arguments.source`
-and change `arguments.view` to ask a different question. An empty page
-can mean `source_paths` excluded `package.json`. Check the source selection
-before interpreting an empty result.
+and change `arguments.view` to ask a different question.
+
+The example filters for `where.kinds: ["package"]`. If it returns an empty
+page, keep `where.paths: ["package.json"]`, remove `where.kinds` and set
+`property_keys: ["text_status", "operation"]`. An `artifact` row with
+`text_status: "outside-analysis-scope"` means REA inventoried the manifest
+but skipped its contents. An `unknown` row can identify the operation
+`select-javascript-sources`. Add `package.json` to `source_paths`, rerun
+the analysis and query the new parent for package metadata.
 
 If the client shows only structured content, use
 `normalized_result.parent_evidence_id` for the complete analysis. The
@@ -219,9 +225,20 @@ and application implementation as MCP.
 ## Feature tracing
 
 Select one literal seed kind: node ID, route, string, API, IPC channel, module,
-or native export. Matching is exact or literal substring matching; regular
-expressions and executable predicates are not accepted. The trace includes all
-matching seeds and the complete graph reachable in the selected direction.
+or native export. A `string` seed defaults to `match: "contains"` (literal
+substring). All other kinds default to `match: "exact"`. Both modes ignore
+case unless you set `case_sensitive: true`. Regular expressions and executable
+predicates are not accepted.
+
+For the [CLI example](#cli-and-verification) below, a `module` seed with
+`value: "MAIN"` misses `main.js` unless you set `match: "contains"`.
+With `value: "MAIN.js"`, the default exact match finds both a
+`javascript-asset` and a `javascript-module` for that file. In
+`normalized_result`, `coverage.total_seed_matches` counts matching graph
+nodes. Check `seed_matches[].kind` to distinguish them.
+
+The trace includes all matching seeds and the complete graph reachable in
+the selected direction.
 `both` follows relationships in either direction, except that a container
 reached through `contains` from one of its children only leads further up its
 containment chain, so a shared asset or artifact root does not pull in its
@@ -508,6 +525,16 @@ incomplete inventory. Definite content, property, or complete topology differenc
 remain `changed` while retaining any separate relationship uncertainty.
 An unknown item with no observed content, property, or relationship difference
 does not emit a `changed_from` edge; its pairing and uncertainty remain in the item.
+
+For an `endpoint` item, read `match.status` separately from `status`.
+Suppose both versions of `main.js` start with
+`fetch(API_BASE, {method: "GET"})` and only a later declaration changes.
+With `API_BASE` unresolved, the comparison can pair the call sites
+(`match.status: "matched"`, `match.basis: "semantic-key"`) while reporting
+`status: "unknown"` even with empty `dimensions`. The destination could
+differ at runtime. Replacing the identifier with the literal `"API_BASE"`
+instead leaves two unmatched endpoints with unknown status. Equal text
+alone cannot establish that one target replaced the other.
 
 Within a valid `file_occurrence`, `container_sha256` records provenance and does
 not by itself count as a semantic property change. The graph retains the original

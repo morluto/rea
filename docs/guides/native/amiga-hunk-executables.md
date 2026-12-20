@@ -61,7 +61,7 @@ record per hunk:
 | `extended_flags`              | Raw flags longword when memory is extended; otherwise null       |
 | `declared_longwords`          | Declared size; null when an object hunk's size word is missing   |
 | `stored_longwords`            | Longword count in the hunk block, including BSS                  |
-| `stored_bytes`, `file_offset` | Stored byte range in the file; null for BSS                      |
+| `stored_bytes`, `file_offset` | File range, null for BSS or a cut payload                        |
 | `name`                        | The `HUNK_NAME` before the hunk, or null                         |
 | `relocations`                 | Counts per kind and target hunk. Offsets are not kept            |
 | `symbols`                     | Names and offsets. A name ends at the first NUL                  |
@@ -80,6 +80,24 @@ record. A header may allocate more longwords than the block stores; the
 loader zero-fills the tail, so that is not a limitation. A block that stores
 more than its header allocates is a `size-mismatch` limitation, and the entry
 still contains the stored bytes when they fit in the file.
+
+### Check whether a partial load file contains the code
+
+`stored_longwords` comes from the block's size word. A nonzero count
+alone cannot tell you whether the file contains those bytes. Check
+`stored_bytes` and `file_offset` in the hunk record.
+
+For example, suppose hunk 0 declares three longwords and its code block
+specifies two. The payload starts at offset 32. Both cuts below report
+`stored_longwords: 2` and `unknown` coverage.
+
+- At 36 bytes, only half the payload is present. Both range fields are
+  `null` and inventory omits `hunk-0-code.bin`.
+- At 40 bytes, the payload is complete. Inventory lists all eight bytes
+  at offset 32 even though `HUNK_END` is missing.
+
+Recover the original file when the payload is cut. The loader's zero
+fill applies only to the third longword in this example.
 
 ## Object files
 

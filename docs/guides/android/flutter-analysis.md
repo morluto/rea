@@ -68,13 +68,15 @@ server; older servers keep the complete request after schema discovery.
 
 `inspect_dart_aot` reads one ABI's `libapp.so` in full and reports:
 
-- **Snapshot sections** — the four `_kDart*Snapshot*` symbols located
-  through the ELF **dynamic symbol table** (ELF32 and ELF64, little-endian,
-  every read bounds-checked), each with file offset, size, and — for data
-  sections, which carry the `f5f5dcdc` magic — the parsed header kind and
-  length (the stored length excludes the four magic bytes). Data headers
-  whose declared snapshot length does not fit their symbol retain their
-  observed fields and report partial coverage. `libapp.snapshot_profile`
+- **Snapshot sections** — recognized `_kDart*Snapshot*` symbols from the ELF
+  **dynamic symbol table** (ELF32 and ELF64, little-endian, every read
+  bounds-checked). The legacy-split profile uses four symbols and the unified
+  profile uses two. The `sections` list also retains observed aliases and
+  exports from the other profile. Each entry reports its file offset, size,
+  and — for data sections, which carry the `f5f5dcdc` magic — the parsed
+  header kind and length (the stored length excludes the four magic bytes).
+  Data headers whose declared snapshot length does not fit their symbol
+  retain their observed fields and report partial coverage. `libapp.snapshot_profile`
   identifies `legacy-split` for the kind 3 FullAOT layout in Dart 2.14 or
   `unified` for the kind 2 FullAOT layout from the VM-isolate removal. It is
   `null` when the data headers leave the profile unresolved. Older Evidence

@@ -14,6 +14,7 @@ import {
   type StandardToolRegistration,
 } from "./EvidenceMcpServerCore.js";
 import { currentMcpRequestSignal } from "./ErrorEvidenceTransport.js";
+import { currentMcpToolRequest } from "./McpToolRequest.js";
 import type { McpToolsListPageBudget } from "../config/mcpToolsListPageBudget.js";
 import { promptArgumentsSchema } from "./promptArguments.js";
 import { SERVER_START_FAILED } from "./serverStartFailure.js";
@@ -116,7 +117,10 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
           vendor: "rea",
           jsonSchema: { input: () => inputSchema, output: () => inputSchema },
           validate: async (value) => {
+            const signal = currentMcpToolRequest()?.cancellation.signal;
+            signal?.throwIfAborted();
             await this.ensureRuntime();
+            signal?.throwIfAborted();
             const canonical = binding.registered.inputSchema;
             if (canonical === undefined || canonical === input)
               throw new Error(SERVER_START_FAILED);

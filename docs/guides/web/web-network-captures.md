@@ -296,7 +296,22 @@ MCP accepts the same choices as `protobuf: {schema: {descriptor_set_path:
 `record_ordinals`. Optional `body_pointers` batch-select exact binary pointers;
 `framing` can explicitly select `raw`, `grpc`, `grpc-web` or `grpc-web-text`
 when MIME metadata is unavailable. CLI exposes `--protobuf-body-pointer` and
-`--protobuf-framing`. Filters never invent bytes excluded by source redaction. Decoding an extra
+`--protobuf-framing`.
+
+For HAR, copy the record-relative pointer from `binary_fields[].pointer`.
+For example, to decode a retained Protobuf response in the second entry, use:
+
+```sh
+rea inspect-web-network-capture session.har har --record 1 \
+  --protobuf-body-pointer /response/content/text --detail complete --json
+```
+
+The record's `location.pointer` is `/log/entries/1`. Prepending it to the
+body pointer selects no matching body. Even then, `protobuf_coverage.status`
+can be `complete` for the selected records. Check the returned record's
+`protobuf[].pointer` to verify which bodies were decoded.
+
+Filters never invent bytes excluded by source redaction. Decoding an extra
 base64 layer also checks explicit exclusions; newly recognized trailer
 credentials exclude the entire affected binary sidecar and its reported
 encoding, preserving a redaction coordinate instead of a credential digest.
@@ -488,6 +503,13 @@ ordinals follow the parent's selected record order and occur once per record.
 For `/products?category=books&page=1` and
 `/products?category=games&sort=price`, names are `category`, `page` and `sort`.
 Query values and fragments are not copied into this inventory.
+
+The name inventory reads the query in `reported.request.url`. It does
+not merge names from the HAR `request.queryString` array. For example,
+suppose record 0 requests `/items?tag=a&tag=b` and record 1 requests
+`/items` on the same origin with the same method. Even if both arrays list
+`page`, the group reports only `{ "name": "tag", "record_ordinals": [0] }`.
+Check the complete parent records for differences between the two fields.
 
 Names use WHATWG `URLSearchParams` form-query decoding: literal `+` becomes
 space, `%2B` becomes `+`, percent escapes decode as UTF-8, and empty names are
@@ -924,6 +946,8 @@ it from the others: the plan lists its latest recordings in
 `projected_record_ordinals` and the keys in `projected_query_keys` (`name`,
 with a `value` or `absent: true`), and serving replays calls matching them and
 calls asking for fields the checked lines do not show.
+Page sizes such as `maxSize`, `max_results` and `maxResults` do not become
+replay keys when an item on another page has extra fields.
 Otherwise the tool is a recorded view
 with reason `envelope-varies`, `fields-differ` or `list-differs`; the other
 reasons are `query-body` (a query `POST`, or one the capture shows only reading),
@@ -948,12 +972,23 @@ exactly what it recorded from the collection's initial entities:
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `filter`    | any other, on a `field` every listed item holds the value in; one not named like the field (`shelf`, or `shelf_id`, for `shelf`) stands only when lines giving it two different values agree on it                                                                       | entities whose field equals the value as text, or whose array field holds it directly or as an object's `id`, `slug` or `name`                                                                                                                       |
 | `search`    | `q`, `query`, `search`, `searchTerm`, `term`, `keyword`(s)                                                                                                                                                                                                               | entities with one of `fields` containing the value, ignoring case; the fields are those it matched in the listed items, URLs only where nothing else matched; a term that matched no field leaves the parameter inert until another line's term does |
-| `sort`      | a name asking for an order in any common spelling: `sort`, `_sort`, `sort[]`, `sort[0][field]`, `sorters[...]`, `sortBy`, `sort-column`, `sortKey`, `order`, `orderBy`, `ordering`                                                                                       | ordered by the field the value names (`name`, `-name`, `name:desc`, `name-ASC`): numbers by value, text ignoring case, null last ascending, ties in state order                                                                                      |
+| `sort`      | a name asking for an order in any common spelling: `sort`, `_sort`, `sort[]`, `sort[0][field]`, `sorters[...]`, `sortBy`, `sort-column`, `sortKey`, `order`, `orderBy`, `ordering`                                                                                       | ordered by the named field (`name`, `-name`, `name:desc`, `name-ASC`) using the rules below                                                                                                                                                          |
 | `direction` | a direction name (`dir`, `direction`, `sortDir`, `sortOrder`, `sortDirection`, `order_direction`, json-server's `_order`, and `order`) given `asc`, `desc`, `ascending` or `descending`; given anything else, `order` is a `sort` and the others are ordinary parameters | the sort's direction                                                                                                                                                                                                                                 |
 | `limit`     | `limit`, `per_page`, `perPage`, `page_size`, `size`, `count`, `take`, `itemsPerPage`, `maxSize`, `max_results`, `maxResults`                                                                                                                                             | page size; zero or a negative value lists every match                                                                                                                                                                                                |
 | `offset`    | `offset`, `start`, `_start`, `skip`                                                                                                                                                                                                                                      | matches skipped before the page                                                                                                                                                                                                                      |
 | `page`      | `page`                                                                                                                                                                                                                                                                   | page number, counted from `first` (1 or 0, whichever explains the line)                                                                                                                                                                              |
 | `inert`     | any that names no order or direction; never a true `reverse`, or a paging value that is not a safe integer                                                                                                                                                               | changes nothing for its recorded `values`; other values are not computed                                                                                                                                                                             |
+
+Sorting uses the matching entities before pagination. If all present keys are
+numbers, sort by numeric value. If any present key has another type, compare
+present keys as case-insensitive text. For example, `10` comes before `2` in
+ascending order when the matches also include a text key. Null or missing keys
+do not affect how the other keys are compared. They sort last in ascending
+order and first in descending order by default. Ties keep their state order.
+
+Indexed `sort` and `sorters` parameters accept `[dir]` or `[direction]` for
+the direction, so `sorters[0][field]=title&sorters[0][dir]=desc` sorts by title
+in descending order.
 
 No two parameters of one call take the same `sort`, `direction` or paging role,
 and a line with more than 12 query parameters is left unexplained. Lines that
