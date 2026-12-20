@@ -297,10 +297,12 @@ def prepare_markdown(site):
         if path.relative_to(site).as_posix() in NOTES_FIXTURES:
             continue
         soup = BeautifulSoup(source, "html.parser")
+        has_payload_id = any(
+            node.find_parent("template") is None for node in soup.find_all(id="section-markdown")
+        )
         for template in soup.find_all("template"):
             if template.parent is not None:
                 template.decompose()
-        has_payload_id = soup.find(id="section-markdown") is not None
         main = soup.select_one(
             'main:not([hidden], [hidden] *, [aria-hidden="true" i], [aria-hidden="true" i] *)'
         )
