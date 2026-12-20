@@ -1,3 +1,6 @@
+import { createIntelHexProgramReader } from "../domain/firmware/intelHexProgramReader.js";
+import { HEX_RECORD_MAX_FILE_BYTES } from "../domain/firmware/hexRecords.js";
+import { intelHexReadError } from "./intelHexRefusal.js";
 import { ANDROID_SUPER_RECOGNITION_BYTES } from "../domain/firmware/androidSuperImage.js";
 import { probeUefiFlashImage } from "../uefi/UefiFormatProbe.js";
 import { BINARY_TARGET_FORMAT_KINDS } from "../domain/targetFormats.js";
@@ -72,6 +75,7 @@ import {
 import { validateDosComLength } from "../domain/dosCom.js";
 import {
   admitRawBinary,
+  parseIntelHexProgramSelection,
   rawBinarySelectionError,
   type NativeLoadSelection,
   type RawBinaryAdmission,
@@ -299,7 +303,7 @@ const readOpenedBinaryTarget = async (
     bundleExecutableSelection,
   } = selected;
   const bundle = bundleInfoPlist === undefined ? {} : { bundleInfoPlist };
-  const identity = async () => ({
+  const identity = async (onChunk?: (bytes: Uint8Array) => void) => ({
     path,
     sourcePath,
     ...(callerInputPath === path ? {} : { callerInputPath }),
@@ -307,7 +311,7 @@ const readOpenedBinaryTarget = async (
     ...(bundleExecutableSelection === undefined
       ? {}
       : { bundleExecutableSelection }),
-    sha256: await sha256Handle(source, path, signal),
+    sha256: await sha256Handle(source, path, signal, onChunk),
   });
   const hostArchitecture =
     options.hostArchitecture ?? HOST_PLATFORM.architecture;
@@ -373,6 +377,47 @@ const readOpenedBinaryTarget = async (
       architecture: admitted.value.architecture,
       availableArchitectures: [admitted.value.architecture],
       rawLoad: admitted.value.load,
+    });
+  }
+  if (formatHint === "intel-hex-program") {
+    if (targetKind !== undefined && targetKind !== "executable")
+      return err(
+        new BinaryTargetError(
+          path,
+          "intel-hex-program requires an executable target kind",
+          { constraint: "load_selection_rejected" },
+        ),
+      );
+    const selection = parseIntelHexProgramSelection(loadSelection);
+    if (!selection.ok)
+      return err(
+        new BinaryTargetError(path, selection.error.message, {
+          constraint: "load_selection_rejected",
+          field: selection.error.field,
+        }),
+      );
+    if (metadata.size > HEX_RECORD_MAX_FILE_BYTES)
+      return err(
+        new BinaryTargetError(
+          path,
+          `Intel HEX input exceeds the ${String(HEX_RECORD_MAX_FILE_BYTES)}-byte reader limit`,
+          { constraint: "file_format_rejected" },
+        ),
+      );
+    const reader = createIntelHexProgramReader(metadata.size, selection.value);
+    const file = await identity(reader.write);
+    const program = reader.finish();
+    if (!program.ok) return err(intelHexReadError(path, program.error));
+    return ok({
+      ...file,
+      kind: "executable",
+      format: formatHint,
+      architecture: "arm",
+      availableArchitectures: ["arm"],
+      bits: 32,
+      byteOrder: "little",
+      intelHex: program.value.program,
+      packedSha256: program.value.packedSha256,
     });
   }
   const pairing = rawBinarySelectionError(loadSelection);
@@ -1043,10 +1088,12 @@ const sha256Handle = async (
   source: StableRegularFileDescriptor,
   path: string,
   signal?: AbortSignal,
+  onChunk?: (bytes: Uint8Array) => void,
 ): Promise<string> => {
   try {
     return (
       await hashStableRegularFileDescriptor(source, path, {
+        ...(onChunk === undefined ? {} : { onChunk }),
         symlinks: "reject",
         ...(signal === undefined ? {} : { signal }),
       })

@@ -16,8 +16,8 @@ import { AnalysisInputError } from "./analysisErrorCore.js";
 import { analysisInputErrorFromIssues } from "./inputIssueProjection.js";
 import { readEvidencePayload } from "./evidenceValidation.js";
 import { nativeAddressInputSchema } from "./native/nativeAddress.js";
-import { functionCoordinateContextsEqual } from "./native/functionCoordinateContext.js";
 import {
+  compatibleFunctionMappings,
   parseFunctionEvidence,
   type FunctionSnapshot,
 } from "./functionDossierEvidence.js";
@@ -282,13 +282,7 @@ const assertCompatible = (
         ["functions"],
         "Call-path Evidence mixes providers",
       );
-    const firstProfile = first.evidence.analysis_profile;
-    const profile = snapshot.evidence.analysis_profile;
-    if (
-      (firstProfile?.parameters.function_coordinate_context !== undefined ||
-        profile?.parameters.function_coordinate_context !== undefined) &&
-      !functionCoordinateContextsEqual(firstProfile, profile)
-    )
+    if (!compatibleFunctionMappings(first, snapshot, "call-path"))
       throw invalidCallPathSelection(
         ["functions"],
         "Call-path Evidence has incompatible or unestablished function coordinate contexts",

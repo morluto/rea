@@ -256,6 +256,48 @@ export const nativeDolLoadImageSchema = z.strictObject({
   limitations: z.array(z.string().min(1)),
 });
 
+const nativeDecodedRegionSchema = z.strictObject({
+  address: nativeAddressObservationSchema,
+  size: integer.min(1),
+  sha256: digest,
+  backing: z.strictObject({
+    kind: z.literal("decoded-region"),
+    ordinal: integer,
+    first_line: integer.min(1),
+    last_line: integer.min(1),
+    record_count: integer.min(1),
+  }),
+});
+
+export const nativeIntelHexLoadImageSchema = z.strictObject({
+  status: z.enum(["verified", "mismatch"]),
+  format: z.literal("intel-hex-program"),
+  target_sha256: digest,
+  packed_sha256: digest,
+  architecture: z.literal("arm"),
+  architecture_variant: architectureVariantSchema,
+  language_id: z.string().min(1),
+  compiler_spec_id: z.string().min(1),
+  decoded_bytes: integer.min(1),
+  regions: z.array(nativeDecodedRegionSchema).min(1),
+  entry: z.strictObject({
+    address: nativeAddressObservationSchema,
+    isa_mode: z.literal("thumb"),
+    role: z.literal("reset"),
+    basis: z.literal("vector-table"),
+  }),
+  vector_table: nativeSegmentsLoadImageSchema.shape.vector_table.unwrap(),
+  observations: nativeLoadImageObservationSchema.extend({
+    mappings: z.array(
+      nativeLoadImageObservationSchema.shape.mappings.element.extend({
+        file_offset: z.null(),
+      }),
+    ),
+  }),
+  checks: z.array(nativeLoadImageCheckSchema.extend({ file_offset: z.null() })),
+  limitations: z.array(z.string().min(1)),
+});
+
 /** Read-only native image verification; verified applies only to declared coverage. */
 export const nativeLoadImageSchema = z.union([
   nativeUnsupportedLoadImageSchema,
@@ -263,6 +305,7 @@ export const nativeLoadImageSchema = z.union([
   nativeRawLoadImageSchema,
   nativeSegmentsLoadImageSchema,
   nativeDolLoadImageSchema,
+  nativeIntelHexLoadImageSchema,
 ]);
 
 export type NativeLoadImage = z.infer<typeof nativeLoadImageSchema>;

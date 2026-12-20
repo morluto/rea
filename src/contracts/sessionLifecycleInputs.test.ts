@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { openBinaryInputSchema } from "./sessionLifecycleInputs.js";
+import { parseIntelHexProgramSelection } from "../domain/rawBinary.js";
+import {
+  openBinaryInputSchema,
+  openBinaryLoadSelection,
+} from "./sessionLifecycleInputs.js";
 
 describe("open_binary raw-binary input contract", () => {
   it("accepts header detection without architecture", () => {
@@ -145,5 +149,63 @@ describe("open_binary load input pairing", () => {
         base_address: "0x08000000",
       }),
     ).toBeUndefined();
+  });
+});
+
+describe("open_binary Intel HEX program selection", () => {
+  const selected = {
+    path: "/tmp/firmware.hex",
+    format: "intel-hex-program",
+    architecture: "arm",
+    architecture_variant: "armv7-m",
+    vector_table_address: "0x08000A80",
+  } as const;
+
+  it("keeps an unhinted Intel HEX path admissible for detection", () => {
+    expect(openBinaryInputSchema.parse({ path: selected.path })).toEqual({
+      path: selected.path,
+    });
+  });
+
+  it.each([
+    ["0x0", 0],
+    ["0x08000A80", 0x0800_0a80],
+    ["0xffffff80", 0xffff_ff80],
+  ])("passes the selected table %s to program admission", (text, address) => {
+    const input = openBinaryInputSchema.parse({
+      ...selected,
+      vector_table_address: text,
+    });
+    expect(input.vector_table_address).toBe(text);
+    expect(
+      parseIntelHexProgramSelection(openBinaryLoadSelection(input)),
+    ).toEqual({
+      ok: true,
+      value: { variant: "armv7-m", vectorAddress: address },
+    });
+  });
+
+  it.each([
+    [{ format: undefined }, "architecture"],
+    [{ architecture: undefined }, "architecture"],
+    [{ architecture: "x86" }, "architecture"],
+    [{ architecture_variant: undefined }, "architecture_variant"],
+    [{ architecture_variant: "cortex-m" }, "architecture_variant"],
+    [{ vector_table_address: undefined }, "vector_table_address"],
+    [{ vector_table_address: "0x08000a81" }, "vector_table_address"],
+    [{ vector_table_address: "0x100000000" }, "vector_table_address"],
+    [{ vector_table_address: "08000a80" }, "vector_table_address"],
+    [{ base_address: "0x08000000" }, "base_address"],
+    [{ entry_point: "0x08000a90" }, "entry_point"],
+    [{ flash_offset: "0x0" }, "flash_offset"],
+    [{ partition_table_offset: "0x8000" }, "partition_table_offset"],
+  ])("rejects %j and names the field to correct", (overrides, field) => {
+    const result = openBinaryInputSchema.safeParse({
+      ...selected,
+      ...overrides,
+    });
+    expect(
+      result.success ? [] : result.error.issues.map(({ path }) => path),
+    ).toContainEqual([field]);
   });
 });

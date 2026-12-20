@@ -28,6 +28,7 @@ import { mkdir, realpath } from "node:fs/promises";
 import { basename, dirname, join, posix, win32 } from "node:path";
 
 import { writeGhidraRuntimeFile } from "./GhidraRuntimeFile.js";
+import { GHIDRA_RAW_ENTRY_CONTEXT } from "./GhidraRawBinaryLanguage.js";
 
 import { windowsPrivateRuntime } from "../windows/WindowsPrivateRuntime.js";
 import {
@@ -249,6 +250,11 @@ export interface GhidraHeadlessLauncherOptions {
   readonly dosMz?: true;
   readonly dosCom?: { readonly loader: "ComLoader" | "BinaryLoader" };
   readonly rawBinary?: GhidraRawBinaryImport;
+  readonly intelHex?: {
+    readonly languageId: string;
+    readonly compilerSpecId: string;
+    readonly plan: string;
+  };
   readonly gamecubeDol?: {
     readonly languageId: string;
     readonly compilerSpecId?: string;
@@ -382,6 +388,16 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
           },
         );
       let seedPath: string | undefined;
+      let intelHexImport: GhidraHeadlessArgumentOptions["intelHex"];
+      if (this.options.intelHex !== undefined) {
+        const { plan, languageId, compilerSpecId } = this.options.intelHex;
+        const planPath = join(
+          dirname(paths.descriptorPath),
+          "intel-hex-regions.txt",
+        );
+        await writeGhidraRuntimeFile(planPath, plan, platform);
+        intelHexImport = { languageId, compilerSpecId, planPath };
+      }
       let gamecubeDolSectionPath: string | undefined;
       let extensions: readonly GhidraExtension[] = [];
       if (
@@ -427,12 +443,17 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
           ...(extensions.length === 0
             ? {}
             : { analysis_extensions: extensions }),
-          ...(this.options.rawBinary?.entryContext === undefined
-            ? {}
-            : {
-                entry_context_register:
-                  this.options.rawBinary.entryContext.register,
-              }),
+          ...(intelHexImport !== undefined
+            ? {
+                target_backing: "derived",
+                entry_context_register: GHIDRA_RAW_ENTRY_CONTEXT.thumb.register,
+              }
+            : this.options.rawBinary?.entryContext === undefined
+              ? {}
+              : {
+                  entry_context_register:
+                    this.options.rawBinary.entryContext.register,
+                }),
         })}\n`,
         platform,
       );
@@ -513,6 +534,7 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
         ...(this.options.elfImageBase === undefined
           ? {}
           : { elfImageBase: this.options.elfImageBase }),
+        ...(intelHexImport === undefined ? {} : { intelHex: intelHexImport }),
         ...(this.options.gamecubeDol === undefined ||
         gamecubeDolSectionPath === undefined
           ? {}
@@ -852,6 +874,11 @@ export interface GhidraHeadlessArgumentOptions {
   readonly dosMz?: true;
   readonly dosCom?: { readonly loader: "ComLoader" | "BinaryLoader" };
   readonly rawBinary?: GhidraRawBinaryImport;
+  readonly intelHex?: {
+    readonly languageId: string;
+    readonly compilerSpecId: string;
+    readonly planPath: string;
+  };
   readonly gamecubeDol?: {
     readonly languageId: string;
     readonly compilerSpecId?: string;
@@ -940,6 +967,25 @@ export const ghidraHeadlessArguments = (
   const rawBinary = options.rawBinary;
   const existing = options.existingProject;
   const gamecubeDol = options.gamecubeDol;
+  const intelHex = options.intelHex;
+  if (
+    intelHex !== undefined &&
+    (existing !== undefined ||
+      options.packedProgramPath !== undefined ||
+      rawBinary !== undefined ||
+      options.dosMz ||
+      options.dosCom !== undefined ||
+      gamecubeDol !== undefined ||
+      override !== undefined ||
+      options.elfImageBase !== undefined ||
+      (options.platform ?? HOST_PLATFORM.platform) !== "linux" ||
+      options.psp === true ||
+      options.mipsSoftFloat === true ||
+      options.xtensaCall0 === true ||
+      options.riscvCallingConvention !== undefined ||
+      options.riscvLoadPreparation !== undefined)
+  )
+    throw new GhidraAdmissionError("intel_hex_combined");
   validateExistingProjectOptions(options);
   if (
     gamecubeDol !== undefined &&
@@ -1029,6 +1075,11 @@ export const ghidraHeadlessArguments = (
     !/^[0-9a-f]{1,8}$/u.test(options.elfImageBase)
   )
     throw new GhidraAdmissionError("elf_image_base_format");
+  const binaryLoader =
+    rawBinary ??
+    (intelHex === undefined
+      ? undefined
+      : { ...intelHex, baseAddr: "0", applyProcessorLabels: false });
   return [
     options.projectRoot,
     existing?.projectName ?? "rea-project",
@@ -1069,7 +1120,7 @@ export const ghidraHeadlessArguments = (
                     "-cspec",
                     "default",
                   ]
-                : rawBinary === undefined
+                : binaryLoader === undefined
                   ? options.psp === true
                     ? [
                         "-loader",
@@ -1102,14 +1153,14 @@ export const ghidraHeadlessArguments = (
                       "-loader",
                       "BinaryLoader",
                       "-loader-baseAddr",
-                      rawBinary.baseAddr,
-                      ...(rawBinary.applyProcessorLabels === false
+                      binaryLoader.baseAddr,
+                      ...(binaryLoader.applyProcessorLabels === false
                         ? ["-loader-applyLabels", "false"]
                         : []),
                       "-processor",
-                      rawBinary.languageId,
+                      binaryLoader.languageId,
                       "-cspec",
-                      rawBinary.compilerSpecId,
+                      binaryLoader.compilerSpecId,
                     ]),
         ]
       : ["-process", existing.programName]),
@@ -1143,6 +1194,17 @@ export const ghidraHeadlessArguments = (
           rawBinary.entryContext === undefined
             ? "language-default"
             : `${rawBinary.entryContext.register}=${rawBinary.entryContext.value}`,
+        ]),
+    ...(intelHex === undefined
+      ? []
+      : [
+          "-preScript",
+          scriptPath.join(
+            bridgeDirectory,
+            GHIDRA_BRIDGE_SOURCES.prepareIntelHex,
+          ),
+          intelHex.languageId,
+          intelHex.planPath,
         ]),
     ...(gamecubeDol === undefined
       ? []

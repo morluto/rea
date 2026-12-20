@@ -17,6 +17,10 @@ import {
   UIMAGE_HEADER_SIZE,
   parseUImageHeaderFields,
 } from "../uimageFormat.js";
+import {
+  armMProfileThumbCodeAddress,
+  decodeArmMProfileVectorWords,
+} from "./armMProfileVectorWords.js";
 import type {
   CortexMLoadBaseCandidate,
   ElfMachineTally,
@@ -477,19 +481,17 @@ const probeVectorTableAt = (
   offset: number,
   totalBytes: number,
 ): CortexMLoadBaseCandidate | null => {
-  const sp = readUint32At(bytes, offset, true);
-  const reset = readUint32At(bytes, offset + 4, true);
+  const [sp, reset] = decodeArmMProfileVectorWords(bytes, offset);
   if (!isCortexMSramPointer(sp)) return null;
-  if ((reset & 1) !== 1 || reset === 0xffffffff) return null;
-  const resetCode = (reset & ~1) >>> 0;
-  if (resetCode >= 0x40000000) return null;
+  const resetCode = armMProfileThumbCodeAddress(reset);
+  if (resetCode === null || resetCode >= 0x40000000) return null;
 
   const resetRegion = (resetCode >>> 24) & 0xff;
   for (const reservedIdx of [8, 9, 10]) {
     const word = readUint32At(bytes, offset + reservedIdx * 4, true);
     if (
       word !== 0 &&
-      ((word & 1) !== 1 ||
+      (armMProfileThumbCodeAddress(word) === null ||
         word === 0xffffffff ||
         ((word >>> 24) & 0xff) !== resetRegion)
     )
@@ -501,8 +503,8 @@ const probeVectorTableAt = (
   for (const idx of [2, 3, 11, 14, 15]) {
     const word = readUint32At(bytes, offset + idx * 4, true);
     if (word === 0) continue;
-    if ((word & 1) !== 1 || word === 0xffffffff) return null;
-    const codeAddr = (word & ~1) >>> 0;
+    const codeAddr = armMProfileThumbCodeAddress(word);
+    if (codeAddr === null || word === 0xffffffff) return null;
     if (((codeAddr >>> 24) & 0xff) !== resetRegion) return null;
     validVectors += 1;
     if (codeAddr < minHandler) minHandler = codeAddr;

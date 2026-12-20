@@ -359,7 +359,7 @@ describe("raw-binary admission results", () => {
   const ADMISSION_GRID_SHA256 =
     "d29b0575d17a09ac26c2fde9cb35bf7513c5825b20ffd20c220656128f5d9486";
   const PAIRING_GRID_SHA256 =
-    "a26d5c49eefdc641524c0f031351778c00c1d367022ffaf40514560507ad9bbb";
+    "a1f282d5978f33d8a2c48b93b9b53c818f1f67bc07280f6fcc8cd473d86b2374";
   const architectures = [
     undefined,
     "x86",
@@ -434,7 +434,10 @@ describe("raw-binary admission results", () => {
   });
 
   it("keeps every format, architecture and entry pairing result", () => {
-    const rows = [undefined, ...TARGET_FORMAT_HINTS].flatMap((format) =>
+    const legacyHints = TARGET_FORMAT_HINTS.filter(
+      (format) => format !== "intel-hex-program",
+    );
+    const rows = [undefined, ...legacyHints].flatMap((format) =>
       [undefined, "arm"].flatMap((architecture) =>
         [undefined, "0x8000000"].map((entryPoint) => [
           format,
@@ -598,6 +601,24 @@ const vectorTableRead = (
     throw new Error("expected a vector-table read");
   return result.value;
 };
+
+it.each([7, 9])(
+  "requires exactly eight vector bytes for admission (got %i)",
+  (size) => {
+    const read = vectorTableRead("armv7-m", {
+      baseAddress: "0x08000000",
+      fileBytes: 0x200,
+    });
+    expect(read.admit(new Uint8Array(size))).toEqual({
+      ok: false,
+      error: {
+        reason:
+          "raw-binary vector table at 0x8000000 could not be read in full",
+        constraint: "file_format_rejected",
+      },
+    });
+  },
+);
 
 describe.each(ARCHITECTURE_VARIANT_NAMES)(
   "raw-binary %s explicit entry admission",

@@ -58,6 +58,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   dmg: "archive",
   pkg: "archive",
   "intel-hex": "archive",
+  "intel-hex-program": "executable",
   srec: "archive",
   "esp-image": "archive",
   uf2: "archive",
@@ -115,6 +116,7 @@ export const TARGET_FORMAT_HINTS = [
   "dos-com",
   "raw-binary",
   "gamecube-dol",
+  "intel-hex-program",
   "esp-flash-image",
   "esp8266-image",
 ] as const satisfies readonly TargetFormat[];

@@ -35,6 +35,16 @@ export const HEX_RECORD_ENCODING_LABELS: Readonly<
   Record<HexRecordEncoding, string>
 > = { "intel-hex": "Intel HEX", srec: "S-record" };
 
+export const intelHexInventorySupportsFlatAddresses = (
+  facts: HexRecordsMetadata,
+): boolean =>
+  facts.encoding === "intel-hex" &&
+  facts.termination === "present" &&
+  (facts.variant === "I8HEX" ||
+    facts.variant === "I32HEX" ||
+    (facts.start_segment_cs !== null &&
+      facts.record_count === facts.data_record_count + 2));
+
 export interface HexRecordRegion {
   readonly start: number;
   readonly end: number;
@@ -46,6 +56,7 @@ export interface HexRecordRegion {
 
 export interface HexRecordImage {
   readonly metadata: HexRecordsMetadata;
+  readonly intel: IntelHexFacts | null;
   readonly regions: readonly HexRecordRegion[];
   readonly terminated: boolean;
   readonly limitations: readonly string[];
@@ -54,6 +65,14 @@ export interface HexRecordImage {
 interface DeclaredValue<Value> {
   readonly value: Value;
   readonly line: number;
+}
+
+interface IntelHexFacts {
+  readonly dataAddressing: "unextended" | "linear" | "segmented" | "mixed";
+  readonly startSegment:
+    | DeclaredValue<readonly [cs: number, ip: number]>
+    | undefined;
+  readonly startLinear: DeclaredValue<number> | undefined;
 }
 
 export const detectHexRecordEncoding = (
@@ -98,8 +117,8 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
   #termination: DeclaredValue<string> | undefined;
   #base = 0;
   #baseRecord: "02" | "04" | undefined;
-  #segmentRecords = false;
-  #linearRecords = false;
+  #segmentBaseSeen = false;
+  #linearBaseSeen = false;
   #start: (DeclaredValue<number> & { readonly record: string }) | undefined;
   #startSegment: DeclaredValue<readonly [number, number]> | undefined;
   #header: DeclaredValue<Uint8Array> | undefined;
@@ -150,6 +169,7 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
     }));
     return ok({
       metadata: this.#metadata(regions, duplicateBytes),
+      intel: this.#encoding === "intel-hex" ? this.#intelFacts() : null,
       regions,
       terminated: this.#termination !== undefined,
       limitations: this.#limitations(),
@@ -207,8 +227,8 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
       case "02":
       case "04": {
         const value = readBigEndian(record.data);
-        this.#segmentRecords ||= record.type === "02";
-        this.#linearRecords ||= record.type === "04";
+        this.#segmentBaseSeen ||= record.type === "02";
+        this.#linearBaseSeen ||= record.type === "04";
         this.#baseRecord = record.type;
         this.#base = record.type === "02" ? value * 16 : value * 0x1_0000;
         return ok(undefined);
@@ -219,7 +239,6 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
       }
       default: {
         const value = readBigEndian(record.data);
-        this.#linearRecords = true;
         return this.#declareStart(value, record.type);
       }
     }
@@ -303,7 +322,6 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
   #declareStartSegment(
     value: readonly [number, number],
   ): Result<void, RegionDecodeFailure> {
-    this.#segmentRecords = true;
     const existing = this.#startSegment;
     if (
       existing !== undefined &&
@@ -353,11 +371,29 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
     return ok(undefined);
   }
 
+  #intelFacts(): IntelHexFacts {
+    const dataAddressing = this.#segmentBaseSeen
+      ? this.#linearBaseSeen
+        ? "mixed"
+        : "segmented"
+      : this.#linearBaseSeen
+        ? "linear"
+        : "unextended";
+    return {
+      dataAddressing,
+      startSegment: this.#startSegment,
+      startLinear: this.#start,
+    };
+  }
+
   #variant(): HexRecordsMetadata["variant"] {
     if (this.#encoding === "intel-hex") {
-      if (this.#segmentRecords && this.#linearRecords) return "mixed";
-      if (this.#linearRecords) return "I32HEX";
-      return this.#segmentRecords ? "I16HEX" : "I8HEX";
+      const segmentRecords =
+        this.#segmentBaseSeen || this.#startSegment !== undefined;
+      const linearRecords = this.#linearBaseSeen || this.#start !== undefined;
+      if (segmentRecords && linearRecords) return "mixed";
+      if (linearRecords) return "I32HEX";
+      return segmentRecords ? "I16HEX" : "I8HEX";
     }
     if (this.#dataTypes.size > 1) return "mixed";
     const [dataType] = this.#dataTypes;

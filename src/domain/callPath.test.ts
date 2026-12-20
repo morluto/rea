@@ -883,6 +883,38 @@ describe("call path evidence admission", () => {
     );
   });
 
+  it("requires a verified coordinate context on both selected HEX programs", () => {
+    const target: EvidenceSubjectTarget = {
+      path: "/tmp/a.hex",
+      sha256: "a".repeat(64),
+      format: "intel-hex-program",
+      architecture: "arm",
+      selection: {
+        kind: "addressed-program",
+        version: 1,
+        architecture_variant: "armv7-m",
+        vector_table_address: "0x0",
+      },
+    };
+    const provider = { id: "rea-workflow", name: "rea-workflow", version: "1" };
+    const mapped = {
+      target,
+      analysisProfile: createAnalysisProfile(provider, {
+        function_coordinate_context: createFunctionCoordinateContext({
+          base: 0,
+        }),
+      }),
+    };
+    const snapshots = (
+      options: typeof mapped | { target: EvidenceSubjectTarget },
+    ) => [
+      observe("0x1000", ["0x4000"], provider.id, options),
+      observe("0x4000", [], provider.id, options),
+    ];
+    expect(() => run(snapshots({ target }))).toThrow(AnalysisInputError);
+    expect(run(snapshots(mapped)).status).toBe("found");
+  });
+
   it("joins M-profile loads with one base, however each chose its entry", () => {
     const load = (
       base: string,

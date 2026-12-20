@@ -178,7 +178,34 @@ cliTest.for(cases)(
           },
         ],
       ]);
+      const programProbe = inspection.next_probes[1];
+      expect(programProbe?.rationale).toContain(
+        "ask the caller to confirm the architecture variant and vector table address",
+      );
+      expect(programProbe?.rationale).toContain(
+        "provider_id ghidra, format intel-hex-program, architecture arm, and the confirmed architecture_variant",
+      );
+      expect(programProbe?.rationale).toContain(
+        "explicit vector_table_address and omit base_address and entry_point",
+      );
+      expect(programProbe?.rationale).toMatch(
+        /inspect_native_load_image.*Reset.*entry\.address/u,
+      );
     }
+    expect(inspection.next_probes).toEqual([
+      expect.objectContaining({
+        operation: "extract_artifact",
+        authority: "artifact-bytes",
+      }),
+      ...(name === "firmware.hex"
+        ? [
+            expect.objectContaining({
+              operation: "open_binary",
+              authority: "native-analysis-provider",
+            }),
+          ]
+        : []),
+    ]);
     const cliRoot = await extractCliRegions(cli, source, directory);
     const call = await cli.sharedMcpCall!();
     await callOk(call, "open_binary", { path: source });
@@ -324,5 +351,76 @@ cliTest(
       const closed = await call("close_binary", {});
       expect(closed.isError, JSON.stringify(closed)).not.toBe(true);
     }
+  },
+);
+
+cliTest.for([
+  {
+    reason: "termination is missing",
+    text: INTEL_HEX_I32_GAP.replace(/:00000001FF\n$/u, ""),
+    status: "unknown",
+    termination: "absent",
+  },
+  {
+    reason: "the file uses segmented data addresses",
+    text: INTEL_HEX_I32_GAP.replace(
+      /^:020000040800F2/u,
+      intelHexRecord(2, 0, [0x08, 0x00]),
+    ),
+    status: "complete",
+    termination: "present",
+  },
+])(
+  "suggests only extraction when $reason",
+  async ({ text, status, termination }, { cli }) => {
+    const directory = await createTestTempDirectory("rea-hex-cli-");
+    const source = join(directory, "firmware.hex");
+    await writeFile(source, text);
+    const response = await cli.run({
+      arguments: ["inspect-artifact", source, "--json"],
+    });
+    const { inspection, graph } = readArtifactInspection(response);
+    expect(graph.manifest.root_format).toBe("intel-hex");
+    expect(graph.coverage.status).toBe(status);
+    expect(
+      graph.occurrences.find((row) => row.logical_path === ".")
+        ?.format_metadata,
+    ).toMatchObject({ kind: "hex-records", region_count: 2, termination });
+    expect(inspection.next_probes).toEqual([
+      expect.objectContaining({
+        operation: "extract_artifact",
+        authority: "artifact-bytes",
+      }),
+    ]);
+  },
+);
+
+cliTest.for([false, true])(
+  "distinguishes type 03 from segmented data when a segment base is present (%s)",
+  async (segmented, { cli }) => {
+    const directory = await createTestTempDirectory("rea-hex-start-");
+    const path = join(directory, "start.hex");
+    const records = [
+      ...(segmented ? [intelHexRecord(2, 0, [0, 0])] : []),
+      intelHexRecord(0, 512, [0, 32, 0, 32, 1, 32, 0, 0]),
+      intelHexRecord(0, 8192, [112, 71]),
+      intelHexRecord(3, 0, [0, 0, 32, 1]),
+      intelHexRecord(1, 0),
+      "",
+    ];
+    await writeFile(path, records.join("\r\n"));
+    const { inspection, graph } = readArtifactInspection(
+      await cli.run({ arguments: ["inspect-artifact", path, "--json"] }),
+    );
+    expect(
+      graph.occurrences.find((r) => r.logical_path === ".")?.format_metadata,
+    ).toMatchObject({
+      variant: "I16HEX",
+      start_segment_cs: 0,
+      start_segment_ip: 8193,
+    });
+    expect(inspection.next_probes.map((probe) => probe.operation)).toEqual(
+      segmented ? ["extract_artifact"] : ["extract_artifact", "open_binary"],
+    );
   },
 );

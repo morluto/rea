@@ -477,7 +477,10 @@ class ArtifactClient implements AnalysisClient {
                 ? this.target.sha256
                 : undefined,
             selectedPath: this.target.artifactSelectedPath,
-            inputFormat: this.target.format,
+            inputFormat:
+              this.target.format === "intel-hex-program"
+                ? "intel-hex"
+                : this.target.format,
             espFlashSelection: espFlashSelection(this.target),
             outputRoot: parsed.output_root,
             ...(parsed.occurrence_ids === undefined

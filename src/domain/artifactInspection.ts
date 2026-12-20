@@ -1,3 +1,5 @@
+import { intelHexInventorySupportsFlatAddresses } from "./firmware/hexRecords.js";
+import { INTEL_HEX_PROGRAM_MAX_REGIONS } from "./firmware/intelHexProgram.js";
 import { readEvidencePayload } from "./evidenceValidation.js";
 import type { EvidenceIntegrityError } from "./evidenceErrors.js";
 import { ok, type Result } from "./result.js";
@@ -39,6 +41,8 @@ import {
 } from "./evidence.js";
 import { offsetText } from "./firmware/espImageStructures.js";
 import type { EspImageMetadata } from "./formatMetadata/firmwareMetadata.js";
+import { ARM_M_PROFILE_VECTOR_PREFIX_BYTES } from "./firmware/armMProfileVectorWords.js";
+import { ARM_M_PROFILE_TABLE_ALIGNMENT_BYTES } from "./firmware/firmwareArmExceptions.js";
 import { jsonValueSchema } from "./jsonValue.js";
 import { prefixedDigestSchema } from "./../domain/digests.js";
 import { nonEmptyTextSchema } from "./textSchemas.js";
@@ -443,6 +447,7 @@ const formatProbes = (
               "For suspected code, try inspect_firmware_architecture_candidates on the extracted file. Confirm the CPU and addresses from device or build information. " +
               "Use the default raw-binary mapping only for a confirmed code entry at offset zero. For Cortex-M, set architecture_variant and base_address. Omit entry_point to derive Reset from a known vector table.",
           ),
+          ...(format === "intel-hex" ? intelHexProgramProbes(inventory) : []),
         ]
       : [];
   if (format === "bflt") return bfltProbes(inventory);
@@ -510,6 +515,42 @@ const cargoManifestProbe = (
       "Read this Cargo.toml with inspect_cargo_manifest: declarations are inventoried offline and no build, registry or network request runs.",
     authority: "artifact-bytes",
   };
+};
+
+const intelHexProgramProbes = (
+  inventory: ArtifactInventoryResult,
+): ArtifactInspectionResult["next_probes"] => {
+  const root = artifactRootOccurrence(inventory)?.format_metadata;
+  if (
+    inventory.coverage.status !== "complete" ||
+    root?.kind !== "hex-records" ||
+    !intelHexInventorySupportsFlatAddresses(root) ||
+    root.region_count < 2 ||
+    root.region_count > INTEL_HEX_PROGRAM_MAX_REGIONS
+  )
+    return [];
+
+  const alignment = ARM_M_PROFILE_TABLE_ALIGNMENT_BYTES;
+  const canBackVectorPrefix = inventory.occurrences.some(
+    ({ format_metadata }) => {
+      if (format_metadata?.kind !== "hex-record-region") return false;
+      const { start_address, end_address } = format_metadata;
+      const aligned = Math.ceil(start_address / alignment) * alignment;
+      return aligned + ARM_M_PROFILE_VECTOR_PREFIX_BYTES - 1 <= end_address;
+    },
+  );
+  return canBackVectorPrefix
+    ? [
+        {
+          operation: "open_binary",
+          rationale:
+            "To follow Cortex-M startup across regions with Ghidra 12.2 on Linux, ask the caller to confirm the architecture variant and vector table address if unknown. " +
+            "If they choose Ghidra, open the original file with provider_id ghidra, format intel-hex-program, architecture arm, and the confirmed architecture_variant. " +
+            "Supply an explicit vector_table_address and omit base_address and entry_point. Use inspect_native_load_image to check the mapping and find where Reset starts (entry.address) for that table.",
+          authority: "native-analysis-provider",
+        },
+      ]
+    : [];
 };
 
 const dotnetResourcesProbes = (

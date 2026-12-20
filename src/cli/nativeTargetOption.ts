@@ -3,17 +3,17 @@ import type { CliSessionTarget } from "./contractCliDescriptionTypes.js";
 
 const NATIVE_OPEN_HELP = {
   format:
-    "Explicit interpretation: dos-com or raw-binary (headerless), or gamecube-dol (GameCube/Wii DOL, never auto-detected); omission preserves header-based detection",
+    "Explicit interpretation: dos-com or raw-binary (headerless), gamecube-dol (GameCube/Wii DOL, never auto-detected), or intel-hex-program (selected ARM M-profile program). Omission preserves header-based detection, which opens Intel HEX as an archive",
   architecture:
-    "Caller-supplied CPU family; required with --target-format raw-binary, must be omitted with gamecube-dol",
+    "Caller-supplied CPU family. Required for raw-binary and intel-hex-program (arm). Omit for other formats",
   entryPoint:
-    "Caller-supplied code entry address (0xhex), also the load address without --base-address; required with --target-format raw-binary unless --architecture-variant is given, optional with gamecube-dol (must equal the DOL header entry)",
+    "Caller-supplied code entry (0xhex). Required for raw-binary unless --architecture-variant is given. The entry also supplies the raw load address unless --base-address is given. Optional for gamecube-dol and must match its header entry. Omit for intel-hex-program",
   baseAddress:
-    "Address of raw file offset 0 (0xhex), separate from --entry-point; only with --architecture-variant",
+    "Address of raw file offset 0 (0xhex), separate from --entry-point. Only with raw-binary and --architecture-variant",
   architectureVariant:
-    "ARM M-profile variant of a raw image, decoded in Thumb state; requires --architecture arm and --base-address",
+    "ARM M-profile variant decoded in Thumb state. Requires --architecture arm. Required for intel-hex-program. With raw-binary it also requires --base-address",
   vectorTableAddress:
-    "Address of the M-profile vector table (0xhex) when --entry-point is omitted and the table is not at --base-address",
+    "Address of the M-profile vector table (0xhex). Required for intel-hex-program as a 32-bit address aligned to 128 bytes. With raw-binary, overrides --base-address as the table location when --entry-point is omitted",
   provider:
     "Bind deep analysis to a provider ID or use deterministic auto selection",
   snapshot: "Load and update a local analysis snapshot",
@@ -39,7 +39,7 @@ export const nativeTarget = (
           }),
       format: {
         name: "target-format",
-        values: ["dos-com", "raw-binary", "gamecube-dol"],
+        values: ["dos-com", "raw-binary", "gamecube-dol", "intel-hex-program"],
         description: NATIVE_OPEN_HELP.format,
       },
       architecture: { description: NATIVE_OPEN_HELP.architecture },

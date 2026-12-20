@@ -1,3 +1,4 @@
+import type { IntelHexProgram } from "./firmware/intelHexProgram.js";
 import type { AnalysisDatabaseEngine } from "./analysisDatabase.js";
 import type { DolHeader } from "./gamecubeDol.js";
 import type {
@@ -384,6 +385,18 @@ export type BinaryTarget =
       readonly rawLoad: RawBinaryLoad;
       readonly executableRole?: never;
       readonly managed?: never;
+    })
+  | (BinaryTargetIdentity & {
+      readonly kind: "executable";
+      readonly format: "intel-hex-program";
+      readonly architecture: "arm";
+      readonly availableArchitectures: readonly ["arm"];
+      readonly bits: 32;
+      readonly byteOrder: "little";
+      readonly intelHex: IntelHexProgram;
+      readonly packedSha256: string;
+      readonly managed?: never;
+      readonly executableRole?: never;
     })
   | (BinaryTargetIdentity & {
       readonly kind: "executable";

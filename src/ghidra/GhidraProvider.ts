@@ -15,6 +15,7 @@ import {
 import {
   existingGhidraAnalysisProfile,
   ghidraPinnedLanguage,
+  ghidraIntelHexUnsupportedReason,
   resolveGhidraAnalysisProfile,
 } from "./GhidraAnalysisProfile.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
@@ -287,6 +288,14 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       executable_role: target.executableRole ?? null,
       managed: target.managed ?? null,
     };
+    const hexReason = ghidraIntelHexUnsupportedReason(target, hostPlatform);
+    if (hexReason !== null)
+      return {
+        status: "unsupported",
+        code: "target_format_unsupported",
+        reason: hexReason,
+        diagnostics,
+      };
     if (target.kind !== "executable")
       return {
         status: "unsupported",
@@ -570,7 +579,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
     const universalSlice =
       "universalSlice" in target ? target.universalSlice : undefined;
     const companionDsymSha256 =
-      installation.platform === "win32"
+      installation.platform === "win32" || target.format === "intel-hex-program"
         ? null
         : await ghidraCompanionDsymDigest(
             target.path,

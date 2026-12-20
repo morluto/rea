@@ -186,6 +186,7 @@ import {
 import { inspectWindowsNativeReadiness } from "../process/WindowsAuthority.js";
 import {
   GHIDRA_RAW_ENTRY_CONTEXT,
+  GHIDRA_VARIANT_LIMITATIONS,
   ghidraRawBinaryLanguage,
   ghidraRawBinaryLimitations,
   GHIDRA_PROCESSOR_LABELS_NOT_APPLIED,
@@ -518,6 +519,9 @@ export const createGhidraProviderClient = (input: {
       }),
     );
   const projection: GhidraProjection = {
+    ...(target.format === "intel-hex-program"
+      ? { backing: "decoded-regions" as const }
+      : {}),
     limits: config,
     programName: project?.program_name,
     source:
@@ -664,6 +668,12 @@ export const createGhidraProviderClient = (input: {
       ? [
           "DOS MZ uses 16-bit x86 real mode with the Ghidra load segment 0x1000. Returned addresses are linear byte coordinates; they do not identify a unique segment:offset alias.",
           "Static DOS analysis does not emulate BIOS, DOS interrupts, device ports, or self-modifying unpacking code. Packed targets require a separately identified unpacked artifact for original-program analysis; appended overlays are not the initialized load module.",
+        ]
+      : []),
+    ...(target.format === "intel-hex-program"
+      ? [
+          "Intel HEX records place the initialized bytes. Gaps remain unmapped. Use memory addresses and original record lines. The packed import has no original file offsets. Writable executable memory is an analysis policy. The file does not declare permissions.",
+          ...GHIDRA_VARIANT_LIMITATIONS[target.intelHex.selection.variant],
         ]
       : []),
     ...(target.format === "gamecube-dol"
@@ -833,16 +843,32 @@ export const createGhidraProviderClient = (input: {
                 : {}),
             },
           }),
-      ...(target.format === "gamecube-dol"
+      ...(target.format === "intel-hex-program"
         ? {
-            gamecubeDol: {
-              ...ghidraDolLanguage(importLanguage),
-              sectionFile: ghidraDolSectionFile(target.dol),
+            intelHex: {
+              ...ghidraRawBinaryLanguage(
+                "arm",
+                target.intelHex.selection.variant,
+              ),
+              plan: [
+                target.intelHex.resetAddress,
+                ...target.intelHex.regions.map(
+                  ({ start, length }) => String(start) + "," + String(length),
+                ),
+                "",
+              ].join("\n"),
             },
           }
-        : importLanguage === undefined
-          ? {}
-          : { languageOverride: importLanguage }),
+        : target.format === "gamecube-dol"
+          ? {
+              gamecubeDol: {
+                ...ghidraDolLanguage(importLanguage),
+                sectionFile: ghidraDolSectionFile(target.dol),
+              },
+            }
+          : importLanguage === undefined
+            ? {}
+            : { languageOverride: importLanguage }),
       ...(config.ghidraDisabledAnalyzers === undefined
         ? {}
         : { disabledAnalyzers: config.ghidraDisabledAnalyzers }),
@@ -859,6 +885,9 @@ export const createGhidraProviderClient = (input: {
         ? (target.sourcePath ?? target.path)
         : target.path,
     targetSha256: target.sha256,
+    ...(target.format === "intel-hex-program"
+      ? { intelHexTarget: target, expectedImageBase: "0x0" }
+      : {}),
     ...(universalSlice === undefined
       ? {}
       : { universalSlice, universalContainerImport }),

@@ -255,6 +255,24 @@ The proposal for a caller-selected Ghidra language and a separate load base
 outside ARM M-profile images remains open in
 [#4246](https://github.com/morluto/rea/issues/4246).
 
+## Static analysis across Intel HEX regions
+
+Use the original inventory for addresses, checksums, line spans and extraction.
+For a Cortex-M question that spans regions, `inspect_artifact` can suggest an
+optional `open_binary` selection for Ghidra on Linux. The hint
+requires complete inventory coverage through Intel EOF, 2 to 1024 decoded
+regions, a region with room for an aligned vector prefix, and inventory facts
+that rule out extended-segment data addressing. A type `03` start declaration
+alone does not change data addresses. The hint also covers files whose only
+non-data records are that declaration and EOF. Admission checks the actual
+addressing records even when the inventory cannot settle the question.
+
+Confirm the Cortex-M variant and vector table address from the firmware's
+documentation or ask the caller. With their choice of Ghidra, use the
+[Intel HEX program selection](providers/raw-binary.md#intel-hex-programs)
+on the original file. Use the unhinted archive view for S-records, incomplete
+HEX files, and questions about the original manifest or decoded data alone.
+
 ## Verification
 
 Fixtures with computed checksums cover supported record types, checksums,

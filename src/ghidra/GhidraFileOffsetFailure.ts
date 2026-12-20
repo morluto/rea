@@ -37,6 +37,7 @@ export const ghidraFileOffsetUnavailable = (
   reason: string,
   address: string | undefined,
   options: AnalysisErrorOptions,
+  derived = false,
 ): AnalysisInputError =>
   new AnalysisInputError(
     operation,
@@ -52,7 +53,9 @@ export const ghidraFileOffsetUnavailable = (
         ],
       },
       userMessage: `${reason.trim().replace(/\.$/u, "")}. REA establishes no single exact original-file offset for this well-formed address and does not derive or choose one.`,
-      remediationAction: REMEDIATION[outcome],
+      remediationAction: derived
+        ? "Intel HEX stores text records. Use inspect_native_load_image to find each decoded memory address and its source lines. No original file offset represents a decoded byte."
+        : REMEDIATION[outcome],
       conformsToInputContract: true,
     },
     [

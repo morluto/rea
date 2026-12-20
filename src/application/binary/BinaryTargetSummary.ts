@@ -29,6 +29,13 @@ export const binaryTargetSummary = (target: BinaryTarget) =>
       : target.format === "gamecube-dol"
         ? { entry_point: target.entryPoint }
         : {}),
+    ...(target.format === "intel-hex-program"
+      ? {
+          architecture_variant: target.intelHex.selection.variant,
+          vector_table_address: `0x${target.intelHex.selection.vectorAddress.toString(16)}`,
+          entry_point: `0x${target.intelHex.resetAddress.toString(16)}`,
+        }
+      : {}),
     ...(target.format === "esp-flash-image"
       ? {
           flash_offset: target.espFlash.flashOffset,

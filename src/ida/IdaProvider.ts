@@ -260,6 +260,14 @@ export class IdaProvider implements AnalysisProviderCandidate {
       target_kind: target.kind,
       target_format: target.format,
     };
+    if (target.format === "intel-hex-program")
+      return {
+        status: "unsupported",
+        code: "target_format_unsupported",
+        reason:
+          "This provider has no verified Intel HEX program import. Omit the format and load fields to inspect the carrier.",
+        diagnostics,
+      };
     if (target.format === "gamecube-dol")
       return {
         status: "unsupported",

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { admittedRawLoad } from "../rawBinary.fixture.js";
 import {
   parseSvdInterruptMap,
   type SvdInterruptMap,
@@ -39,6 +40,96 @@ const SAMPLE_SVD = `<?xml version="1.0" encoding="utf-8"?>
 </device>`;
 
 describe("parseFirmwareVectorTable ARM M-profile", () => {
+  it.each([
+    [0xffff_fffd, "0xfffffffc", "active", true, "0xfffffffc"],
+    [0xffff_ffff, "0xfffffffe", "erased_entry", null, null],
+  ] as const)(
+    "preserves the raw and diagnostic interpretations of Reset word %i",
+    (reset, rawEntry, status, thumbBit, diagnosticEntry) => {
+      const table = Buffer.alloc(0x84).subarray(4);
+      table.writeUInt32LE(0x2000_8000, 0);
+      table.writeUInt32LE(reset, 4);
+      const baseAddress = "0xffffff80";
+      const load = admittedRawLoad(
+        {
+          architecture: "arm",
+          architectureVariant: "armv7-m",
+          entryPoint: undefined,
+          baseAddress,
+          fileBytes: table.length,
+        },
+        table.subarray(0, 8),
+      );
+      expect(load.entryPoint).toBe(rawEntry);
+      expect(load.entrySource).toMatchObject({
+        kind: "vector-table",
+        address: baseAddress,
+        initialStackPointer: "0x20008000",
+        resetVector: `0x${reset.toString(16)}`,
+      });
+      const parsed = parseFirmwareVectorTable({
+        artifact: {
+          path: "/tmp/fw.bin",
+          sha256: "a".repeat(64),
+          bytes: table.length,
+        },
+        architecture: "armv7-m",
+        baseAddressHex: baseAddress,
+        vectorTableOffset: 0,
+        maxEntries: 32,
+        tableBytes: table,
+        ...noSvdInput(),
+      });
+      if (!parsed.ok) throw new Error(parsed.error.message);
+      expect(parsed.value.initial_stack_pointer).toBe("0x20008000");
+      expect(parsed.value.reset_code_address).toBe(diagnosticEntry);
+      expect(parsed.value.arm_entries[1]).toMatchObject({
+        raw_word: `0x${reset.toString(16)}`,
+        target_code_address: diagnosticEntry,
+        thumb_bit_set: thumbBit,
+        status,
+      });
+    },
+  );
+
+  it.each([
+    [8, 1],
+    [7, 2],
+  ])(
+    "keeps InitialSP when only one slot is examined (%i bytes, max_entries %i)",
+    (prefixBytes, maxEntries) => {
+      const table = Buffer.alloc(8);
+      table.writeUInt32LE(0x2000_8002, 0);
+      table.writeUInt32LE(0x0800_0201, 4);
+      const parsed = parseFirmwareVectorTable({
+        artifact: {
+          path: "/tmp/fw.bin",
+          sha256: "a".repeat(64),
+          bytes: table.length,
+        },
+        architecture: "armv7-m",
+        baseAddressHex: "0x08000000",
+        vectorTableOffset: 0,
+        maxEntries,
+        tableBytes: table.subarray(0, prefixBytes),
+        ...noSvdInput(),
+      });
+      if (!parsed.ok) throw new Error(parsed.error.message);
+      expect(parsed.value.initial_stack_pointer).toBe("0x20008002");
+      expect(parsed.value.reset_code_address).toBeNull();
+      expect(parsed.value.arm_entries).toHaveLength(1);
+      expect(parsed.value.arm_entries[0]).toMatchObject({
+        status: "stack_pointer",
+        raw_word: "0x20008002",
+      });
+      expect(parsed.value.coverage).toMatchObject({
+        status: "partial",
+        examined_bytes: 4,
+      });
+      expect(parsed.value.anomalies.join("\n")).toContain("not word-aligned");
+    },
+  );
+
   it("decodes ARMv8-M Mainline exceptions, Thumb bit-0 violations, shared stubs, and CMSIS-SVD IRQs", () => {
     const svd = parseSvdInterruptMap(SAMPLE_SVD);
     expect(svd.ok).toBe(true);

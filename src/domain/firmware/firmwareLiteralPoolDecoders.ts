@@ -3,6 +3,7 @@ import {
   formatHexAddress,
   type FirmwareLiteralPoolArchitecture,
 } from "./firmwareMmio.js";
+import { thumbInstructionBytes } from "./thumbInstruction.js";
 
 export interface DecodedPoolLoadInstruction {
   readonly insnOffset: number;
@@ -238,7 +239,7 @@ const thumbPoolHalfwordLooksLikeLoad = (
 ): boolean => {
   const hw1 = readUint16At(fileBytes, off, true);
   if (hw1 === undefined) return false;
-  if (hw1 >= 0xe800) {
+  if (thumbInstructionBytes(hw1) === 4) {
     if (off + 4 > scanEnd) return false;
     const hw2 = readUint16At(fileBytes, off + 2, true);
     if (hw2 === undefined) return false;
@@ -316,7 +317,7 @@ function* runThumbSinglePassSteps(
     const hw1 = readUint16At(fileBytes, off, true);
     if (hw1 === undefined) break;
 
-    if (hw1 >= 0xe800) {
+    if (thumbInstructionBytes(hw1) === 4) {
       if (off + 4 > scanEnd) break;
       if (poolBytes.overlaps(off, 4)) {
         off += 2;

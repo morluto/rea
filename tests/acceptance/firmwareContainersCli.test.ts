@@ -102,6 +102,7 @@ cliTest.for(cases)(
       arguments: ["inspect-artifact", source, "--json"],
     });
     const { inspection, graph } = readArtifactInspection(inspected);
+    expect(inspection.next_probes).toHaveLength(1);
     expect(graph.manifest.root_format).toBe(format);
     expect(graph.coverage.status).toBe("complete");
     expect(
