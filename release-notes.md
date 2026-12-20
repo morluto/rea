@@ -1537,6 +1537,7 @@
 * **website:** preserve the previous discovery archive when a reference read fails ([#22133](https://github.com/morluto/rea/issues/22133)) ([e5a217f](https://github.com/morluto/rea/commit/e5a217fe4f2eafcf12abf1e819ab6350e5686535))
 * **website:** preserve the previous link audit report on partial writes ([#22212](https://github.com/morluto/rea/issues/22212)) ([7b525a0](https://github.com/morluto/rea/commit/7b525a09d7704556f0f3a2dfe7106aa165cbc609))
 * **website:** preserve the published skill ZIP on partial writes ([#22155](https://github.com/morluto/rea/issues/22155)) ([f800bba](https://github.com/morluto/rea/commit/f800bba4de71b8d9532643d1096882776c12502a))
+* **website:** preserve the saved theme on canceled activation ([#22747](https://github.com/morluto/rea/issues/22747)) ([1c1d998](https://github.com/morluto/rea/commit/1c1d9983ac3e0c78262a7cbd1d2ffaee853beb5f))
 * **website:** preserve the selected response when an unused asset fails to cancel ([#21621](https://github.com/morluto/rea/issues/21621)) ([22e5834](https://github.com/morluto/rea/commit/22e5834e35ad1e32e57470e79d6b65e758ff3a83))
 * **website:** preserve the tab order of home navigation targets ([#21689](https://github.com/morluto/rea/issues/21689)) ([dcd15e2](https://github.com/morluto/rea/commit/dcd15e26152cf252a0e4def5eebb6b23d4557ff4))
 * **website:** preserve trailing hash markers in exported headings ([#21807](https://github.com/morluto/rea/issues/21807)) ([91a8b4e](https://github.com/morluto/rea/commit/91a8b4eed031c5d027de15e03f25573ceb49c89c))
