@@ -3276,6 +3276,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
             (site / "downloads/guide.pdf").touch()
             source = (
                 '<meta http-equiv="refresh" content="5; URL=../downloads/guide.pdf">'
+                '<meta http-equiv="refresh" content=".5; URL=../downloads/guide.pdf">'
                 '<meta http-equiv="refresh" content="0; url=\'../downloads/guide.pdf\'">'
                 '<meta http-equiv="refresh" content="0; url=https://example.com/guide.pdf">'
                 '<meta http-equiv="refresh" content="5">'
@@ -3288,6 +3289,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
         self.assertEqual(
             output,
             '<meta http-equiv="refresh" content="5; URL=../../downloads/guide.pdf">'
+            '<meta http-equiv="refresh" content=".5; URL=../../downloads/guide.pdf">'
             '<meta http-equiv="refresh" content="0; url=&#x27;../../downloads/guide.pdf&#x27;">'
             '<meta http-equiv="refresh" content="0; url=https://example.com/guide.pdf">'
             '<meta http-equiv="refresh" content="5">'

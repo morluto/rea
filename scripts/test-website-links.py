@@ -633,6 +633,24 @@ class WebsiteMetaRefreshReferenceChecks(unittest.TestCase):
             "index.html: missing local target: missing notes.html",
         ])
 
+    def test_refresh_delays_with_leading_and_repeated_decimal_points(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            (site / "index.html").write_text(
+                '<meta http-equiv="refresh" content=".5; url=gone.html">'
+                '<meta http-equiv="refresh" content="1.2.3; url=https://example.org/next">'
+                '<meta http-equiv="refresh" content=".; url=ignored.html">'
+                '<meta http-equiv="refresh" content="..5; url=ignored.html">'
+            )
+            errors = VERIFY.check_site(site)[3]
+            links = AUDIT.external_links(root).links
+        self.assertEqual([error for error in errors if "missing local target" in error], [
+            "index.html: missing local target: gone.html",
+        ])
+        self.assertEqual(list(links), ["https://example.org/next"])
+
     def test_refresh_uses_the_rest_of_an_unclosed_quoted_target(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
