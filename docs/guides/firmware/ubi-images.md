@@ -75,13 +75,28 @@ inventory names that limitation. With no valid copy the image is refused.
 
 Each volume is an occurrence at `volumes/<name>`. Names keep letters, digits,
 `.`, `_` and `-`; other runs become `_`, leading dots are dropped, an empty
-name becomes `volume-<id>`, and a repeated name gets a `-<n>` suffix. Volume
+name becomes `volume-<id>`, and a name that collides with an already used
+occurrence name gets a `-<n>` suffix. Volume
 `format_metadata` (kind `ubi-volume`) records the volume id, name, `dynamic`
 or `static` type, `reserved_pebs`, `alignment`, `data_pad`, the update marker,
 flags (with `autoresize`), the usable LEB size, `used_ebs` for static volumes,
 mapped, stale and missing LEB counts, and the reassembled `data_bytes`.
 Names are decoded as UTF-8; when that replaces invalid bytes,
 `name_bytes_hex` keeps the stored bytes, and it is null otherwise.
+
+### Repeated stored names are refused
+
+A volume table copy whose records repeat the same stored name is a layout
+error. The reason names both record ids, for example
+`records 0 and 1 have the same name`. When the other copy is valid, inventory
+uses it and reports that only one valid volume table copy was found. When
+neither copy is valid, inspection fails as `malformed` and reports each
+copy's reason, such as `no valid volume table (copy 0: ...; copy 1: ...)`.
+
+The `-<n>` suffix instead separates distinct stored names whose sanitized
+occurrence names collide. For example, the table may contain both `a/b` and
+`a_b`: they are written as `volumes/a_b` and `volumes/a_b-1`, while each
+volume's stored `name` keeps its original spelling.
 
 The summary view keeps the root scalars under kind `ubi-image-summary` and
 replaces the `volumes` array with `volume_count` and
