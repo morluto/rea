@@ -953,6 +953,23 @@ class AgentPublishingChecks(unittest.TestCase):
                     ("image", "https://rea.tools/chart.png", "&#65; D:\\"),
                 ])
 
+    def test_markdown_destinations_follow_first_html_attributes(self):
+        from website_references import markdown_references
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<head></head><main><section class="article-section" id="demo">'
+                            '<h2>Guide</h2><a href="/current" HREF="/old">Read</a>'
+                            '<img src="/new.png" SRC="/old.png" alt="Chart"></section></main>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                self.assertEqual(list(markdown_references(content)), [
+                    "https://rea.tools/current", "https://rea.tools/new.png",
+                ])
+
     def test_exported_urls_ignore_edge_spaces_without_losing_filename_spaces(self):
         from website_references import markdown_references
 

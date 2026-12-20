@@ -301,7 +301,8 @@ def prepare_markdown(site):
         if path.relative_to(site).as_posix() in NOTES_FIXTURES:
             continue
         soup = BeautifulSoup(
-            source, "html.parser", preserve_whitespace_tags={"pre", "textarea", "code", "kbd", "samp"},
+            source, "html.parser", on_duplicate_attribute="ignore",
+            preserve_whitespace_tags={"pre", "textarea", "code", "kbd", "samp"},
         )
         has_payload_id = any(
             node.find_parent("template") is None for node in soup.find_all(id="section-markdown")
