@@ -2617,6 +2617,24 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 page.unlink()
                 self.assertFalse((site / "demo/index.html").exists())
 
+    def test_new_page_preserves_future_translated_download_for_mixed_case_html(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            original = site / "guides/index.HtMl"
+            original.parent.mkdir(parents=True)
+            original.write_text("<html><head><title>Guide</title></head><body><main>Guide</main></body></html>")
+            templates = root / "website/templates"
+            templates.mkdir()
+            (templates / "page.html").write_text("<main>$title</main>")
+            with (
+                patch.object(website_i18n, "languages", return_value=[{"code": "en"}, {"code": "fr"}]),
+                patch.object(WEBSITE, "shared_blocks", return_value={}),
+                self.assertRaisesRegex(ValueError, "translation"),
+            ):
+                WEBSITE.new_page(root, "fr/guides", "Guide", "Example")
+            self.assertFalse((site / "fr").exists())
+
     def test_new_page_rejects_a_shared_download_with_mixed_case_html(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
