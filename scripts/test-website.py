@@ -2882,6 +2882,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 {"title": "Demo", "path": "demo.html#intro", "sections": [["Install", "install"], ["More", "more"]]},
                 {"title": "Empty", "path": "demo.html#", "sections": [["Install", "install"]]},
                 {"title": "Query", "path": "demo.html?q=%23", "sections": [["Install", "install"]]},
+                {"title": "Normalized", "path": "demo.html?q=tab", "sections": [["Install", "ins\ttall"]]},
             ]))
             errors = VERIFY.check_site(site)[3]
         self.assertEqual([e for e in errors if e.startswith("guide-search.json:")], [
