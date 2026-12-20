@@ -110,6 +110,82 @@ describe("inspect_firmware_mmio literal-pool CLI and MCP parity", () => {
     );
   });
 
+  it("attributes literal-pool constants to each instance of a CMSIS-SVD peripheral array", async () => {
+    const dir = await createTestTempDirectory("rea-fw-mmio-literal-array-");
+    const fwPath = join(dir, "stm32_array.bin");
+    const image = Buffer.alloc(24, 0x00);
+    image.writeUInt16LE(0x4802, 0x00);
+    image.writeUInt16LE(0x4903, 0x02);
+    for (let p = 0x04; p < 0x0c; p += 2) image.writeUInt16LE(0xbf00, p);
+    image.writeUInt32LE(0x4001_0c0c, 0x0c);
+    image.writeUInt32LE(0x4001_1008, 0x10);
+    await writeFile(fwPath, image);
+    const arraySvd = `<device><peripherals><peripheral>
+      <dim>3</dim><dimIncrement>0x400</dimIncrement>
+      <name>GPIO[%s]</name><baseAddress>0x40010800</baseAddress>
+      <addressBlock><offset>0x0</offset><size>0x400</size><usage>registers</usage></addressBlock>
+    </peripheral></peripherals></device>`;
+
+    const client = await connectFirmwareInspectionClient(
+      "firmware-mmio-literal-pool-array-test",
+    );
+    const mcpRes = await client.callTool({
+      name: "inspect_firmware_mmio",
+      arguments: {
+        path: fwPath,
+        architecture: "arm-thumb",
+        base_address: "0x08000000",
+        svd_xml: arraySvd,
+      },
+    });
+    expect(mcpRes.isError).not.toBe(true);
+    expect(
+      (
+        mcpRes.structuredContent as {
+          normalized_result: { accesses: unknown[] };
+        }
+      ).normalized_result.accesses,
+    ).toMatchObject([
+      {
+        address: "0x40010c0c",
+        peripheral_name: "GPIO[1]",
+        peripheral_base: "0x40010c00",
+        register_offset: "0xc",
+      },
+      {
+        address: "0x40011008",
+        peripheral_name: "GPIO[2]",
+        peripheral_base: "0x40011000",
+        register_offset: "0x8",
+      },
+    ]);
+
+    const namesRes = await client.callTool({
+      name: "inspect_firmware_mmio",
+      arguments: {
+        path: fwPath,
+        architecture: "arm-thumb",
+        base_address: "0x08000000",
+        svd_xml: arraySvd.replace("GPIO[%s]", `${"G".repeat(60)}[%s]`),
+        max_svd_expanded_chars: 128,
+      },
+    });
+    expect(namesRes.isError).toBe(true);
+    expect(
+      JSON.parse((namesRes.content[0] as { type: "text"; text: string }).text),
+    ).toMatchObject({
+      error: {
+        details: {
+          limit: {
+            control_kind: "parameter",
+            parameter: "max_svd_expanded_chars",
+            effective_value: 128,
+          },
+        },
+      },
+    });
+  });
+
   it("retains complete Evidence behind summary delivery and pages accesses via inspect_analysis_view", async () => {
     const dir = await createTestTempDirectory("rea-fw-mmio-literal-pool-view-");
     const fwPath = join(dir, "stm32_view.bin");

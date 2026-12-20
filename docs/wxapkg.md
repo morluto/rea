@@ -22,16 +22,63 @@ Encrypted PC-client packages start with the `V1MMWX` magic instead of the
 plain header. They keep their format identity but report `encrypted`
 directory status with unknown coverage: member identities and bytes remain
 unknown and no decryption is attempted, so extraction refuses with a typed
-error rather than producing ciphertext. Declared tables or data regions
-that exceed the file, truncated rows, invalid UTF-8 names, and counts that
-cannot fit their table are malformed-input errors. All member extents must
-fit the data region declared by one index-length convention.
+error rather than producing ciphertext. A file that ends just before the last
+`V1MMWX` byte is reported as truncated with `field: "magic"` and its available
+and required byte counts.
+
+For a damaged plaintext package, check `details.failure_kind` in the
+`inspect-artifact --json` response.
+
+- `truncated` covers a declared table or data region that extends past
+  the file. A file ending just after the `0xED` mark also reports
+  `truncated`, with 14 bytes available and 18 required for the header.
+  Retrieve the complete package.
+- `malformed` covers a declared index length too small for the declared
+  row count, invalid UTF-8 member names, and inconsistent member extents.
+  All members must fit the data region under the same index-length
+  convention.
 
 Coverage is complete only when the header, the parsed rows and the members
 account for every file byte. Members may share one stored range, so their
 union is measured. Unused index bytes after the last row, gaps between members
 and bytes after the last member belong to no entry. Coverage is then unknown,
 and a limitation gives their total length, range count and first offset.
+
+## Locate the first member when index lengths match
+
+Read the member's `source_location.offset` before seeking into the file.
+Adding `index_length` to 18 can skip the first four data bytes when the
+producer includes the member count in the index length.
+
+For example, a one-byte file named `a.js` needs a 16-byte table row.
+These three packages report `directory_status: "available"` and
+`data_length: 1`.
+
+| What the producer counts  | `index_length` | Member offset | Coverage   |
+| ------------------------- | -------------- | ------------- | ---------- |
+| Row only                  | 16             | 34            | `complete` |
+| Member count and row      | 20             | 34            | `complete` |
+| Row and four unused bytes | 20             | 38            | `unknown`  |
+
+The last two headers give the same lengths. Only the last package has
+a gap. Its limitation identifies four unclaimed bytes starting at offset
+34, immediately after the row.
+
+## Extract members that share a logical path
+
+A producer can prefix a member name with `/`. For example, `/pages/home.js`
+and `pages/home.js` both have the logical path `pages/home.js`. Inventory
+can be complete even though extracting both together fails with a path
+collision.
+
+Run `rea inspect-artifact app.wxapkg --detail complete --json` and compare
+`format_metadata.source_path` and `format_metadata.index` on the two
+occurrences. Set `member_id` to the desired `occurrence_id` and extract it
+into a fresh directory. Use a separate directory for the other occurrence.
+
+```sh
+rea extract-artifact app.wxapkg --occurrence-id "$member_id" --output-root "$PWD/selected" --json
+```
 
 ## Resource bounds
 
@@ -49,6 +96,24 @@ member extent is charged, including aliases that overlap one stored range. A
 separate member-I/O budget, derived from that admission, allows four times the
 larger of 1,024 and the sum of the member count and declared 64 KiB plaintext
 chunks, bounding repeated tiny-member reads independently of output bytes.
+
+### Budget for members that share bytes
+
+Suppose `a.js` and `b.js` both declare four bytes at offset 50 in a
+54-byte package. The first 50 bytes hold the header and both directory
+rows. The shared range accounts for all four remaining bytes, so the
+inventory can have complete coverage. Reading both members still requires
+an eight-byte expansion allowance.
+
+```sh
+rea inspect-artifact alias.wxapkg --artifact-limits '{"expanded_bytes":7}' --json
+rea inspect-artifact alias.wxapkg --artifact-limits '{"expanded_bytes":8}' --json
+```
+
+The first call returns `resource_constraint` and names
+`artifact_limits.expanded_bytes` in `details.reader_limit.parameter`.
+The second lists both members with identical `source_location` ranges.
+Changing the delivery detail alone leaves the admission limit in place.
 
 ## CLI
 

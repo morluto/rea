@@ -15,7 +15,7 @@ it.each(["compact"] as const)(
         Promise.resolve(
           input.pattern === "["
             ? err(
-                new GhidraSessionError(
+                GhidraSessionError.create(
                   "remote",
                   message,
                   {},

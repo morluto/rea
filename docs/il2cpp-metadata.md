@@ -13,10 +13,11 @@ wrote version 24, 2020.3.49f1 version 27, 2022.3.30f1
 wrote version 29, 2022.3.62f3 wrote 31 and 6000.4.2f1 wrote 39; other Unity
 releases that write these numbers have not been checked. Metadata version 108
 starts with Unity 6000.6.0b1 in [Cpp2IL's version mapping](https://github.com/SamboyCoding/Cpp2IL/blob/01c17484266c56bec55d8cca7880b69e897354c8/LibCpp2IL/Metadata/Il2CppMetadata.cs#L197).
-For that version, REA fails with `unsupported-version`. When the assumed header
-and section extents validate, the failure includes partial header facts and a
-bounded metadata string sample. It does not decode type, method, literal or binary layouts,
-and the assumed layout has not been verified against a real producer file. Other
+For version 108, a short header and an unsupported layout produce different
+[failures](#failures). When the assumed header and section extents validate,
+the `unsupported-version` failure includes partial header facts and a bounded
+metadata string sample. REA does not decode type, method, literal or binary
+layouts, and the assumed layout has not been verified against a real producer file. Other
 versions are rejected as unsupported. Version 24 decoding covers the 264-byte header layout
 used by the cited Unity 2019.4 build; earlier 24.x layouts are not inferred from
 the version number and are refused when their header or records differ. The path
@@ -155,6 +156,22 @@ rea inspect-analysis-view --evidence-bundle metadata-evidence.json \
   '{"source":{"kind":"retained-evidence","evidence_id":"<parent_evidence_id>"},"view":{"kind":"il2cpp-metadata","collection":"methods","indices":[9785],"fields":["name","declaring_type"]}}' \
   --json
 ```
+
+Replace `9785` with a method index from the same observation. An
+out-of-range index can produce a successful query with no matches.
+For example, in a bundle with five methods (indices 0 through 4), the
+query above gives the following results under `normalized_result` when
+only the `indices` filter changes.
+
+| `indices`         | Returned `items[].index` | `coverage.status` | `coverage.total` | `counts.methods` |
+| ----------------- | ------------------------ | ----------------- | ---------------- | ---------------- |
+| `[9785]`          | None                     | `empty`           | 0                | 5                |
+| `[1, 0, 0, 9785]` | `0`, `1`                 | `page`            | 2                | 5                |
+
+Both pages have `coverage.exhausted: true`. This means no further
+matches remain. To check whether every requested method was found,
+compare the distinct requested indices with the returned indices across
+all pages. Use `counts.methods` for the size of the original collection.
 
 `--binary PATH` links method addresses, `--architecture arm64|amd64` selects
 exactly one slice of a universal Mach-O and `--generic-instances` adds generic
@@ -478,7 +495,7 @@ Il2CppType byref flag in different bits, so a rendered name could gain or lose
 | --------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------ |
 | `unsupported-container`                 | unsupported | Not a 64-bit little-endian Mach-O, PE or ELF image (ELF: AArch64 or x86-64 with dynamic section).            |
 | `unsupported-pointer-encoding`          | unsupported | Mach-O chained fixups or Android packed (APS2) ELF relocations; pointers not decoded.                        |
-| `malformed-container`                   | malformed   | The container headers are damaged.                                                                           |
+| `malformed-container`                   | malformed   | The container headers are damaged, or the file ends inside the ELF magic.                                    |
 | `code-gen-modules-not-found`            | conflict    | An image has no module record; often a binary from a different build.                                        |
 | `ambiguous-code-gen-module`             | conflict    | More than one module record matches an image.                                                                |
 | `code-registration-not-found`           | conflict    | No unique module table or executable-byte array candidate was resolved.                                      |
@@ -572,10 +589,15 @@ target. The file is atomically published with exclusive creation; an existing de
 
 A file whose magic is not `0xFAB11BAF` fails as an unsupported target with
 `unrecognized-magic`. The file may be encrypted or may not be IL2CPP metadata.
-A version other than 24, 27, 29, 31 or 39 fails as an unsupported target with
-`unsupported-version`. Version 108 fails the same way; when its assumed header
-and sections validate, the failure carries the partial header and bounded string
-observation described above. Other unsupported versions are plain rejections.
+A file of one to three bytes that match the start of the magic reports
+`truncated-header` instead, with the available and required byte counts.
+For version 108, check the file size before interpreting the failure. If the
+magic and version are present but the file ends before the assumed 500-byte
+header is complete, REA reports `truncated-header`. Retrieve the complete
+file and retry. At 500 bytes or more, REA reports `unsupported-version` and
+includes partial observations only when the assumed header and sections
+validate. Other unsupported versions return `unsupported-version` without
+partial observations.
 
 Damaged metadata is refused as a malformed target: an `unsupported_target`
 refusal whose `details.path` is the metadata file, `details.format` is

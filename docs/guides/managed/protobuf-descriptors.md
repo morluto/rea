@@ -14,7 +14,8 @@ Use `rea recover-protobuf-descriptors App.dll --json` or MCP
 assembly without loading or running it. For each static constructor, the
 string literals the CIL loads are joined in order up to each call to
 `System.Convert.FromBase64String`. The result is decoded and kept when it
-parses as a `FileDescriptorProto`, byte for byte.
+parses as a `FileDescriptorProto`, byte for byte, and names a file. A
+`FileDescriptorProto` with an empty `name` is decoded but not recovered.
 
 For each recovered file the report lists:
 
@@ -38,11 +39,56 @@ Identical repeats do not lower coverage. Different decoded bytes make coverage
 `partial` and add a limitation with the number of conflicting copies. Other
 recovered files remain available in the descriptor set.
 
+## Delivery when detail is omitted
+
+`recover_protobuf_descriptors` uses the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
+when you omit `detail`. The CLI returns complete Evidence inline when it fits.
+A larger result can return a per-file summary with `delivery` facts about the
+budget and complete size. The summary omits the `descriptor_set` base64 data.
+If the summary and delivery metadata also exceed the budget, the CLI omits
+`summary` and returns the delivery facts and any bundle receipt.
+
+When the CLI retains the complete record, `evidence_bundle.path` gives the
+bundle path. Follow `delivery.next` when present to page the complete record
+without rescanning. With `--no-retain` or an unavailable cache, delivery reports
+`retained: "not-retained"`. Follow `delivery.rerun` to request the full report
+inline or save it with `--evidence_output`.
+
+An MCP server that retains Evidence and offers `inspect_analysis_view` can
+page the complete report with kind `evidence-json`. If its summary also exceeds
+the budget, look for the paging request at
+`details.reported_limits.agent_budget.next` in the `resource_constraint`
+error. An MCP server without retention returns the complete report when
+`detail` is omitted and refuses explicit summary before scanning.
+
+`--detail complete` / `detail: "complete"` requests the full report inline.
+With `--detail summary` the CLI requires
+`--evidence_output /absolute/path/app.evidence.json` to save the complete
+report at a path you choose.
+
 To decode gRPC or protobuf payloads in
 [web network captures](../web/web-network-captures.md), save the set and use
-its path as `protobuf.schema.descriptor_set_path`. Request complete delivery
-because a summary omits the base64 data. Choose a new output path. This
-example stops before writing if the set is missing or the file already exists.
+its path as `protobuf.schema.descriptor_set_path`. Choose a new output path.
+
+Check `missing_dependencies` before exporting a schema for this workflow.
+For example, if `greeter.proto` imports `google/protobuf/timestamp.proto`
+and an unavailable `vendor/extra.proto`, recovery can return a nonempty
+set containing the first two files. Capture decoding requires all imports.
+Obtain a set that also includes `vendor/extra.proto` before using it for
+schema interpretation.
+
+Check `coverage.status` as well. Two assemblies can produce the same
+`descriptor_set.sha256` with empty `missing_dependencies` and still
+differ in coverage. For example, suppose two decode sites both declare
+`same.proto`. Identical copies give `complete` coverage. If the second
+copy changes a message name, recovery keeps the first copy and reports
+`partial` coverage. Review `limitations` for conflicting copies before
+choosing a schema for the capture.
+
+This example requests `--detail complete` and stops before writing if the set
+is absent, imports are missing, coverage is incomplete or the output file
+already exists.
 
 ```sh
 rea recover-protobuf-descriptors /absolute/App.Client.dll --detail complete --json \
@@ -52,12 +98,18 @@ rea recover-protobuf-descriptors /absolute/App.Client.dll --detail complete --js
     const report = await json(process.stdin)
     const data = report.normalized_result?.descriptor_set?.base64
     if (!data) throw new Error(report.message ?? "No descriptor set recovered")
+    const missing = report.normalized_result.missing_dependencies
+    if (missing.length) throw new Error("Missing descriptor files for " + missing.join(", "))
+    if (report.normalized_result.coverage.status !== "complete") {
+      throw new Error("Review descriptor coverage and limitations before exporting")
+    }
     await writeFile(process.argv[1], data, { encoding: "base64", flag: "wx" })
   ' /absolute/app.pb
 ```
 
-A `FromBase64String` site whose literals are not base64, or do not decode to a
-`FileDescriptorProto`, is listed in `rejected`. Strings that an obfuscator
+A `FromBase64String` site whose literals are not base64, do not decode to a
+`FileDescriptorProto`, or decode to one with an empty `name`, is listed in
+`rejected`. Strings that an obfuscator
 encrypts, or that are built at run time, are out of reach: such an assembly
 reports no descriptors and a limitation. A static constructor that cannot be
 decoded is counted, and coverage is then `partial`.

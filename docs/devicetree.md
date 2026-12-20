@@ -5,8 +5,17 @@ engine, target execution or external tools. It supports FDT versions 16 and 17.
 As [DTSpec §5.1](https://devicetree-specification.readthedocs.io/en/stable/flattened-format.html#versioning)
 requires, a later version whose `last_comp_version` is 17 or lower is read with
 the version 17 header layout. Other versions return `unsupported_target`.
-Corrupt recognized blobs return `invalid_request`, and exhausted budgets return
-`resource_constraint` without partial success.
+Exhausted budgets return `resource_constraint` without partial success.
+
+A damaged DTB also returns `unsupported_target`. Check `details.failure_kind`
+to distinguish the two size errors.
+
+- If a block extends beyond the declared `totalsize` even though the file
+  contains that many bytes, the layout is `malformed`. Select a well-formed DTB.
+- If the header is shorter than the version requires or `totalsize` exceeds
+  the file length, the DTB is `truncated`. A file that ends inside the
+  four-byte FDT magic reports `field: "header"` and `required_bytes: 28`. Compare `details.available_bytes`
+  with `details.required_bytes` and retrieve the complete file.
 
 [DTSpec §5.4.1](https://devicetree-specification.readthedocs.io/en/stable/flattened-format.html#lexical-structure)
 requires zero padding after structure node names and property values. For
@@ -37,6 +46,17 @@ counts above four, invalid counts and incomplete tuples remain undecoded with a
 limitation. Addresses are bus-local; no `ranges` translation is attempted.
 Invalid or ambiguous strings remain raw, rather than being guessed.
 
+Read the cell counts on the immediate parent before interpreting `derived.reg`.
+For example, suppose the root declares one address cell and one size cell,
+and `/bus/dev` has `reg = <0x1000 0>`. The result depends on `/bus`.
+
+- If `/bus` declares neither count, the defaults of two and one apply. The
+  tuple is incomplete, so `derived.reg` is null and coverage is `partial`.
+- With one address cell and one size cell, the tuple gives address
+  `0x1000` and size `0x0`.
+- With one address cell and zero size cells, the same bytes give two
+  addresses, `0x1000` and `0x0`, each with a null size.
+
 The summary is labeled derived and includes root compatible/model, chosen
 bootargs/stdout-path and aliases. An undecodable alias retains its name with a
 null path; it is not silently treated as absent. Single-cell `interrupt-parent`, `remote-endpoint` and `msi-parent`
@@ -47,6 +67,43 @@ adds a limitation, and references to either value stay unresolved. A present
 resolve that node when the canonical declaration is malformed. Binding-specific
 reference arrays and overlays are not resolved; an empty reference list does not
 prove absence of hardware links.
+
+Check `references[].target` before following a link. A complete tree walk
+can leave a reference unresolved. For example, suppose `/consumer` has
+`interrupt-parent = <7>` and only `/provider` declares a phandle.
+
+| Declaration on `/provider`                | Reference target | `coverage.status` |
+| ----------------------------------------- | ---------------- | ----------------- |
+| `phandle = <7>`                           | `/provider`      | `complete`        |
+| `phandle = <9>`                           | `null`           | `complete`        |
+| `phandle = <7>` and `linux,phandle = <9>` | `null`           | `partial`         |
+
+All three reports keep `phandle: 7` on the reference. In the last case,
+`limitations` identifies the conflicting declarations. In the second,
+the tree simply has no declaration for 7.
+
+With `detail` omitted, the CLI returns complete Evidence inline when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget).
+MCP uses the same budget when the session retains Evidence and offers
+`inspect_analysis_view` for paging. Other MCP sessions return complete Evidence
+subject to the transport limit.
+
+Above the budget, REA can return a summary with delivery facts. Follow
+`delivery.next` when present to page the complete report. If the summary is
+withheld, the CLI prints the delivery facts and MCP returns
+`resource_constraint` with its paging call at
+`details.reported_limits.agent_budget.next`.
+
+The CLI normally saves over-budget Evidence in its private cache. When it
+returns a summary and a saved bundle, `evidence_bundle` describes that bundle.
+If `delivery.retained` is `"not-retained"`,
+use `delivery.rerun.retained` to rerun and save the report, or
+`delivery.rerun.complete` to rerun and print it inline.
+
+`detail: "complete"` (CLI `--detail complete`) requests full inline delivery
+subject to the transport limit on MCP. For explicit CLI `--detail summary`,
+pass `--evidence_output /absolute/path/board.evidence.json` to save the complete
+bundle at a chosen path.
 
 MCP `detail: summary` retains complete Evidence in the session. Follow its
 `parent_evidence_id` with `inspect_analysis_view`:

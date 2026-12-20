@@ -466,6 +466,54 @@ it("counts a single contributed command object as one command", async () => {
   expect(report.contributes.keys).toEqual([{ name: "commands", count: 1 }]);
 });
 
+it("counts a single configuration or keybinding object as one entry", async () => {
+  const configuration = {
+    title: "Demo",
+    order: 1,
+    properties: { "demo.a": { type: "string" }, "demo.b": { type: "string" } },
+  };
+  const keybinding = {
+    command: "demo.run",
+    key: "ctrl+d",
+    when: "editorFocus",
+  };
+  const single = await parseFixtureReport(
+    await vsixPackageFixture({
+      packageJson: JSON.stringify({
+        ...basePackageJsonFields(),
+        contributes: {
+          configuration,
+          keybindings: keybinding,
+          menus: {
+            "editor/title": [{ command: "demo.run" }],
+            commandPalette: [],
+          },
+        },
+      }),
+    }),
+  );
+  expect(single.contributes.keys).toEqual([
+    { name: "configuration", count: 1 },
+    { name: "keybindings", count: 1 },
+    { name: "menus", count: 2 },
+  ]);
+  const listed = await parseFixtureReport(
+    await vsixPackageFixture({
+      packageJson: JSON.stringify({
+        ...basePackageJsonFields(),
+        contributes: {
+          configuration: [configuration, configuration],
+          keybindings: [keybinding],
+        },
+      }),
+    }),
+  );
+  expect(listed.contributes.keys).toEqual([
+    { name: "configuration", count: 2 },
+    { name: "keybindings", count: 1 },
+  ]);
+});
+
 it("reports an empty contributes key as a limitation and keeps the report", async () => {
   const bytes = await vsixPackageFixture({
     packageJson: JSON.stringify({
@@ -815,6 +863,42 @@ it("refuses a non-ZIP file without claiming a package inventory", async () => {
       format: "vsix-package",
       detail: "Selected file is not a ZIP archive (VS Code .vsix).",
     },
+  });
+});
+
+it.each(["P", "PK", "PK\x03", "PK\x05"])(
+  "reports a VS Code extension cut inside %j as a truncated ZIP signature header",
+  async (signature) => {
+    const bytes = Buffer.from(signature, "latin1");
+    const failure: unknown = await parseVsixPackage(
+      bytes,
+      artifactOf(bytes),
+      defaults,
+    ).catch((cause: unknown) => cause);
+    expect(failure).toMatchObject({
+      constructor: ParseFailureError,
+      failure: {
+        kind: "truncated",
+        format: "vsix-package",
+        detail: "VS Code extension ends inside its four-byte ZIP signature.",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: bytes.length, requiredBytes: 4 },
+      },
+    });
+  },
+);
+
+it("keeps a longer file beginning with a ZIP signature prefix unrecognized as a VSIX package", async () => {
+  const bytes = Buffer.from("PK example");
+  const failure: unknown = await parseVsixPackage(
+    bytes,
+    artifactOf(bytes),
+    defaults,
+  ).catch((cause: unknown) => cause);
+  expect(failure).toMatchObject({
+    constructor: ParseFailureError,
+    failure: { kind: "unrecognized", format: "vsix-package" },
   });
 });
 

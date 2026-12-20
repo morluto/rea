@@ -29,6 +29,8 @@ import {
   type StandaloneArtifactFormat,
 } from "./artifactFormatRecognition.js";
 import { uniqueSorted } from "./canonicalOrdering.js";
+import { jarLookup } from "./java/jarClassSelection.js";
+import { isZipJvmArchiveFormat } from "./zipPackageFormat.js";
 import {
   evidenceSchema,
   immutableEvidence,
@@ -36,6 +38,7 @@ import {
   type Evidence,
 } from "./evidence.js";
 import { offsetText } from "./firmware/espImageStructures.js";
+import type { EspImageMetadata } from "./formatMetadata/firmwareMetadata.js";
 import { jsonValueSchema } from "./jsonValue.js";
 import { prefixedDigestSchema } from "./../domain/digests.js";
 import { nonEmptyTextSchema } from "./textSchemas.js";
@@ -435,18 +438,18 @@ const formatProbes = (
         row.format_metadata?.kind === "dfuse-element",
     )
       ? [
-          {
-            operation: "open_binary",
-            rationale:
-              "Extract regions with extract_artifact, then open one with format raw-binary, a caller-chosen architecture, and entry_point set to the region start address (raw-binary maps file offset 0 at entry_point).",
-            authority: "native-analysis-provider",
-          },
+          extractionProbe(
+            "Select the region with occurrence_ids. It may contain only data. " +
+              "For suspected code, try inspect_firmware_architecture_candidates on the extracted file. Confirm the CPU and addresses from device or build information. " +
+              "Use the default raw-binary mapping only for a confirmed code entry at offset zero. For Cortex-M, set architecture_variant and base_address. Omit entry_point to derive Reset from a known vector table.",
+          ),
         ]
       : [];
   if (format === "bflt") return bfltProbes(inventory);
-  if (format === "esp-image") return espFlashDumpProbes(inventory);
-  if (format === "esp-flash-image") return espFlashImageProbes(inventory);
-  if (format === "zip") return zipPackageProbes(inventory);
+  if (format === "esp-image" || format === "esp-flash-image")
+    return espImageProbes(inventory);
+  if (format === "zip" || isZipJvmArchiveFormat(format))
+    return zipPackageProbes(inventory);
   if (format === "fit") return fitProbes(inventory);
   if (
     format === "swf" &&
@@ -550,30 +553,68 @@ const bfltProbes = (
   ];
 };
 
+const jvmExtractionHint = (inventory: ArtifactInventoryResult): string => {
+  if (inventory.manifest.root_format !== "jar")
+    return "Use occurrence_ids to extract a class or embedded archive, then open the extracted file separately.";
+  const { storedName } = jarLookup(inventory);
+  const hasClassFile = inventory.occurrences.some(
+    (row) => row.entry_kind === "file" && storedName(row)?.endsWith(".class"),
+  );
+  return hasClassFile
+    ? 'Use jar_class with one or more JVM internal names and a Java release, for example {"internal_name":"app/Main","java_release":17}, or use occurrence_ids for exact stored files. Open the extracted file separately.'
+    : "Use occurrence_ids from the inventory to extract files, then open each extracted file separately.";
+};
+
 const zipPackageProbes = (
   inventory: ArtifactInventoryResult,
-): ArtifactInspectionResult["next_probes"] =>
-  inventory.occurrences.some(
-    ({ logical_path, entry_kind }) =>
-      logical_path === "extension.vsixmanifest" && entry_kind === "file",
+): ArtifactInspectionResult["next_probes"] => {
+  const probes: ArtifactInspectionResult["next_probes"] = [];
+  if (
+    inventory.occurrences.some(
+      ({ logical_path, entry_kind }) =>
+        logical_path === "extension.vsixmanifest" && entry_kind === "file",
+    )
   )
-    ? [
-        {
-          operation: "inspect_vsix_package",
-          rationale:
-            "Decode the VS Code extension manifests, activation events and native members without installing or running the extension.",
-          authority: "artifact-bytes",
-        },
-      ]
-    : [];
+    probes.push({
+      operation: "inspect_vsix_package",
+      rationale:
+        "Decode the VS Code extension manifests, activation events and native members without installing or running the extension.",
+      authority: "artifact-bytes",
+    });
+  const format = inventory.manifest.root_format;
+  if (
+    isZipJvmArchiveFormat(format) &&
+    inventory.coverage.status === "complete" &&
+    inventory.occurrences.some(
+      (row) => row.parent_occurrence_id !== null && row.entry_kind === "file",
+    )
+  )
+    probes.push(extractionProbe(jvmExtractionHint(inventory)));
+  return probes;
+};
 
-const espFlashDumpProbes = (
+const hasBuildDigest = (image: EspImageMetadata | null): boolean => {
+  const descriptor = image?.descriptor;
+  return (
+    descriptor?.kind === "app" &&
+    descriptor.app_elf_sha256 !== null &&
+    descriptor.app_elf_sha256 !== "0".repeat(64)
+  );
+};
+
+const espImageProbes = (
   inventory: ArtifactInventoryResult,
 ): ArtifactInspectionResult["next_probes"] => {
   const root = artifactRootOccurrence(inventory)?.format_metadata;
-  if (root?.kind !== "esp-image") return [];
+  if (root?.kind !== "esp-image" && root?.kind !== "esp-flash-image") return [];
+  if (root.kind === "esp-flash-image") {
+    const nvs = espNvsProbes(inventory);
+    return root.apps.some(({ facts }) => hasBuildDigest(facts.image))
+      ? [...nvs, espBuildProbe]
+      : nvs;
+  }
   const dump = root.flash_dump;
-  if (dump === null) return [];
+  if (dump === null) return hasBuildDigest(root) ? [espBuildProbe] : [];
   const offset = offsetText(dump.flash_offset);
   return [
     {
@@ -584,7 +625,14 @@ const espFlashDumpProbes = (
   ];
 };
 
-const espFlashImageProbes = (
+const espBuildProbe: ArtifactInspectionResult["next_probes"][number] = {
+  operation: "inspect_artifact",
+  rationale:
+    "Skip this step unless you have the build ELF. Supply its absolute path. Compare the ELF result's subject.identity.sha256 with the app's app_elf_sha256. Even if they match, check addresses and bytes before using symbols.",
+  authority: "artifact-bytes",
+};
+
+const espNvsProbes = (
   inventory: ArtifactInventoryResult,
 ): ArtifactInspectionResult["next_probes"] => {
   const nvs = inventory.occurrences.find(
@@ -779,7 +827,11 @@ const probesForFormat = (
         authority: "artifact-bytes",
       },
     ];
-  if (format === "uefi" || isStandaloneArtifactFormat(format))
+  if (
+    format === "jvm-class" ||
+    format === "uefi" ||
+    isStandaloneArtifactFormat(format)
+  )
     return [
       {
         ...STANDALONE_FORMAT_READERS[format],
@@ -790,6 +842,11 @@ const probesForFormat = (
 };
 
 const STANDALONE_FORMAT_READERS = {
+  "jvm-class": {
+    operation: "inspect_jvm_members",
+    rationale:
+      'Open this class with open_binary. Select "fields", "methods" or "interfaces" for declarations, "class_constants" for stored class and array names, or "references" for symbolic member references. Each table includes original byte ranges.',
+  },
   evtx: {
     operation: "inspect_evtx_archive",
     rationale:
@@ -841,7 +898,7 @@ const STANDALONE_FORMAT_READERS = {
       "Inventory RSRC blocks, section codings and heap presence without executing the artifact.",
   },
 } as const satisfies Record<
-  "uefi" | StandaloneArtifactFormat,
+  "jvm-class" | "uefi" | StandaloneArtifactFormat,
   { readonly operation: string; readonly rationale: string }
 >;
 
@@ -950,7 +1007,9 @@ const allUnexploredBranches = (
     ...nextProbes.map((probe) =>
       branch(
         "format-specific-analysis-required",
-        `${probe.operation} was not run by provider-neutral artifact inspection.`,
+        probe.operation === "inspect_artifact"
+          ? "This inspection covered only the selected input."
+          : `${probe.operation} was not run by provider-neutral artifact inspection.`,
         probe,
         evidenceId,
       ),

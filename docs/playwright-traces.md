@@ -15,8 +15,8 @@ The CLI returns complete Evidence inline when it fits the
 [agent result budget](reference/limits-and-recovery.md#agent-result-budget).
 Larger results can return a summary with `delivery` metadata. Pass
 `--detail complete` for the full result inline. `--detail summary` and selected pages
-require an absent `--evidence_output` destination, so later queries can read
-the original parent.
+require `--evidence_output` with a new file path. REA refuses to overwrite
+an existing bundle.
 
 ```json
 {
@@ -34,9 +34,36 @@ the original parent.
 }
 ```
 
-`view` takes precedence over `detail`. The retained parent can be queried with
-`inspect_analysis_view`; CLI can use the same request against an exported
-Evidence bundle with `inspect-analysis-view`.
+On MCP, `view` takes precedence over `detail`. To query the retained parent
+with `inspect_analysis_view`, reuse the `view` object and replace the trace
+`path` with a `source` of kind `retained-evidence` and the returned
+`normalized_result.parent_evidence_id` as its `evidence_id`.
+
+On the CLI, combining `--view` with `--detail complete` returns
+`invalid_request` even with a fresh output path. To get a page and save
+the complete supported Evidence in one pass, supply the inner view
+object with summary delivery.
+
+```sh
+rea inspect-playwright-trace trace.zip --detail summary \
+  --evidence_output /absolute/network.bundle.json \
+  --view '{"kind":"playwright-trace","collection":"events","kinds":["network"],"fields":["method","url","status"],"limit":10}' --json
+```
+
+Read the selected rows at `summary.normalized_result.items`. When querying
+the saved bundle with `inspect-analysis-view`, the same rows appear at
+`normalized_result.items` without the outer `summary` key.
+
+On the CLI, use an `evidence-file` source pointing to the bundle saved above.
+This reads the network events even if the original ZIP has moved:
+
+```sh
+rea inspect-analysis-view '{
+  "source": {"kind": "evidence-file", "path": "/absolute/network.bundle.json"},
+  "view": {"kind": "playwright-trace", "collection": "events", "kinds": ["network"],
+           "fields": ["method", "url", "status"], "limit": 10}
+}' --json
+```
 
 ## Facts, selection and text
 

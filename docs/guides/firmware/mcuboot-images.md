@@ -29,9 +29,10 @@ Root `format_metadata` has kind `mcuboot` and records the 32-byte
 | `unprotected_tlv_size`                   | `it_tlv_tot` of the `0x6907` unprotected TLV area, or `null` when absent                    |
 | `flags`, `flag_names`, `unknown_flags`   | Raw `ih_flags` bitmask, decoded MCUboot flag names, and any unrecognized bits               |
 | `version`                                | `major`, `minor`, `revision`, `build_num` and `major.minor.revision+build_num` text         |
-| `security_counter`, `dependencies`       | Protected/unprotected `SEC_CNT` (`0x50`) and `DEPENDENCY` (`0x40`) records                  |
+| `security_counter`                       | First `SEC_CNT` (`0x50`) value in file order, or `null` if absent                           |
+| `dependencies`                           | Protected and unprotected `DEPENDENCY` (`0x40`) records                                     |
 | `digests`, `signatures`                  | Declared `SHA256`/`SHA384`/`SHA512` check verdicts and `unverified` signature TLV summaries |
-| `encrypted`, `encryption_tlvs`           | Whether header flags or `ENC_*` (`0x30..0x33`) TLVs declare payload encryption              |
+| `encrypted`, `encryption_tlvs`           | Whether header flags or `ENC_*` (`0x30..0x34`) TLVs declare payload encryption              |
 | `compressed`                             | Whether `ih_flags` sets an LZMA1, LZMA2 or ARM Thumb compression flag                       |
 | `tlv_records`, `omitted_tlv_records`     | First 128 TLV record headers (`area`, `index`, `type`, `type_name`, `offset`, `length`)     |
 | `trailing_bytes`, `trailing_erased_only` | Bytes following the last TLV block and whether all of them equal `0xff`                     |
@@ -43,6 +44,57 @@ Inventory exposes up to three byte-range occurrences:
 | `payload.bin`       | `[ih_hdr_size .. ih_hdr_size + ih_img_size)`                  |
 | `protected-tlv.bin` | Optional `0x6908` protected TLV block following `payload.bin` |
 | `tlv.bin`           | Optional `0x6907` unprotected TLV block                       |
+
+### Locate a TLV value after extraction
+
+Use `area` together with `index` to identify a record. Each area starts
+at index 0. The record's `offset` points to its four-byte header in the
+original image. Its `length` counts only the value bytes.
+
+For example, a 32-byte image header and an eight-byte payload followed by
+two 12-byte TLV areas give these locations for their first records.
+
+| Member              | `source_location.offset` | Record `offset` | Value offset in member |
+| ------------------- | ------------------------ | --------------- | ---------------------- |
+| `protected-tlv.bin` | 40                       | 44              | 8                      |
+| `tlv.bin`           | 52                       | 56              | 8                      |
+
+Subtract the member's `source_location.offset` from the record offset,
+then add four. For a protected `sec-cnt` record with `length: 4` and
+value 7, bytes 8 through 11 of `protected-tlv.bin` are `07 00 00 00`.
+
+If both records in the table are `sec-cnt` and the second has value 42,
+`security_counter` still reports 7. Coverage can be `complete` even when
+the values differ. Check the `area` of each record and read the value
+bytes in both members before comparing counters across images. An image
+with only an unprotected counter can also report 7.
+
+### Find a record beyond the inline list
+
+Check `omitted_tlv_records` before using `tlv_records` to decide whether a
+type is absent. Even with complete inventory coverage, the list stops at
+128 headers. The reader can still report fields from later records.
+
+For example, an unprotected block with 128 one-byte values followed by a
+four-byte `SEC_CNT` value of 7 gives `security_counter: 7` and
+`omitted_tlv_records: 1`. No `sec-cnt` row appears in the list. Extract
+`tlv.bin` to inspect the full block. In this example the last record
+starts at offset 644 in that file, after the four-byte block header and
+128 records of five bytes each.
+
+### A cut unprotected TLV header
+
+After the payload and any protected TLVs, a lone `07` byte counts as
+trailing data. Once REA sees both bytes of the unprotected magic
+(`07 69`), it expects the two-byte length that completes `image_tlv_info`.
+If either length byte is missing, inspection fails as `truncated`.
+
+The reported offset identifies the start of the TLV header. The byte
+counts are measured from the start of the file. For example, if the magic
+starts at offset 40 and the file ends immediately after it, 42 bytes are
+available and 44 are required to finish the header. Obtain the complete
+image before retrying. The length field determines how many more bytes
+the TLV area needs.
 
 ## Digest checks, encryption and raw-binary hand-off
 
@@ -66,8 +118,8 @@ P-384 key and SHA-512 under `--sha 512`. A `keyhash` record of any other length
 is malformed.
 
 When `ih_flags` sets `encrypted-aes128` or `encrypted-aes256`, or when either
-TLV area carries an `enc-rsa2048`, `enc-kw`, `enc-ec256`, or `enc-x25519`
-record:
+TLV area carries an `enc-rsa2048`, `enc-kw`, `enc-ec256`, `enc-x25519`, or
+`enc-x25519-sha512` record:
 
 - `encrypted` is `true`, and `encryption_tlvs` names the tag kinds without
   copying wrapped key bytes into metadata.
@@ -80,7 +132,11 @@ record:
 Compressed flags (`compressed-lzma1`, `compressed-lzma2`,
 `compressed-arm-thumb`) leave `payload.bin` stored as compressed bytes with an
 explicit limitation. Trailing `0xff` flash padding keeps inventory coverage
-`complete` with a limitation naming the byte count; non-erased trailing bytes
+`complete` with a limitation naming the byte count when the image is
+unencrypted and every declared digest is valid. An encrypted payload, or an
+invalid digest recorded under `record-and-continue`, leaves coverage `unknown`
+even when all trailing bytes are `0xff`; `trailing_erased_only` still reports
+only whether those bytes equal `0xff`. Non-erased trailing bytes
 (such as an MCUboot swap status trailer) set `trailing_erased_only: false` and
 leave coverage `unknown`.
 

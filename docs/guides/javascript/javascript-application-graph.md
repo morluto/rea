@@ -32,6 +32,21 @@ adds capture-scoped targets, frames, scripts, workers, and inferred
 verification remains a separate later layer. The domain graph itself never
 reaches outward to obtain any of those facts.
 
+For example, `child-process` belongs to the separate semantic graph.
+Using it in `where.kinds` for a `javascript-facts` view returns
+`invalid_request`. To locate retained process creation calls, read the
+complete analysis instead:
+
+```bash
+rea analyze-javascript-application ./app --detail complete --json > analysis.json &&
+  jq '.normalized_result.semantic_graph.nodes[]
+      | select(.kind == "child-process")
+      | {method: .properties.method, path: .identity.module_path, range: .identity.source_range}' analysis.json
+```
+
+For a call to `exec` imported from `node:child_process`, the range locates
+the call in the analyzed source. It does not prove that a process ran.
+
 ## Stored record
 
 A stored graph has this top-level shape:
@@ -122,7 +137,7 @@ static inferences. Dynamic or ambiguous IPC is retained without a pairing edge.
 Runtime entities retain passive-CDP authority, while a successful static/runtime
 correspondence is a separately identified cross-layer inference.
 
-Source module links retain their resolution mode. Static imports in `.ts` and
+Source module links retain their resolution mode. Static ES imports in `.ts` and
 `.tsx` are `compiler-dependent` when compiler options have not been retained.
 REA compares Node import and require resolution: a shared outcome remains
 available with a limitation; divergent outcomes remain unavailable with both
@@ -130,6 +145,15 @@ conditional branches and their limitations. This models source relationships,
 not verified emitted code or execution. A declaration file found only through
 an emitted-extension fallback is retained as a candidate, not a runtime target;
 an explicitly selected path keeps its original identity.
+
+For a TypeScript import assignment such as
+`import value = require("./dep.cjs")` in `main.ts`, look for an `imports`
+edge with `properties.module_link_kind: "require"` and
+`properties.local_name: "value"`. Its `resolution_mode` is `require`
+even when compiler options are absent. Filtering for `compiler-dependent`
+alone misses this dependency. A type-only assignment such as
+`import type Type = require("./dep.cjs")` contributes no runtime import
+edge.
 
 ## Evidence and authority
 

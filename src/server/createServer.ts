@@ -53,6 +53,7 @@ import type { Logger } from "pino";
 import { JavaScriptRecoveryService } from "../application/javascript/JavaScriptRecoveryService.js";
 import { AndroidAnalysisService } from "../application/android/AndroidAnalysisService.js";
 import {
+  createJvmAnalysisService,
   createJebAnalysisService,
   createPcapAnalysisService,
   createApktoolResourceAnalysisService,
@@ -167,14 +168,27 @@ export const createServer = (
     host.platform,
   );
   const baseDelivery = selectToolResultDelivery(environment, options.delivery);
+  const scopedDelivery =
+    advertisedToolFamilies === undefined
+      ? baseDelivery
+      : baseDelivery.withRetainedRecoveryTools({
+          page: isToolFamilyAdvertised(
+            advertisedToolFamilies,
+            toolFamilyId("inspect_analysis_view"),
+          ),
+          exportBundle: isToolFamilyAdvertised(
+            advertisedToolFamilies,
+            toolFamilyId("export_evidence_bundle"),
+          ),
+        });
   const noTargetRecovery = scopedNoTargetRecovery(
     session !== undefined,
     advertisedToolFamilies,
   );
   const delivery =
     noTargetRecovery === undefined
-      ? baseDelivery
-      : baseDelivery.withNoTargetRecovery(noTargetRecovery);
+      ? scopedDelivery
+      : scopedDelivery.withNoTargetRecovery(noTargetRecovery);
   const capabilities = createCapabilityServices({
     environment,
     providerEnvironment,
@@ -184,6 +198,7 @@ export const createServer = (
   });
   const {
     evmInterface,
+    solidityMetadata,
     sqliteDatabase,
     binaryLayout,
     recordedCrash,
@@ -256,6 +271,7 @@ export const createServer = (
     signalRecording,
     webRuntime,
     apktool,
+    jvm,
     jeb,
     adbDevice,
     cutter,
@@ -458,6 +474,7 @@ export const createServer = (
         modelArtifact,
         gpuCodeObjects,
         evmInterface,
+        solidityMetadata,
         goBinary,
         il2cppMetadata,
         rustBinary,
@@ -524,6 +541,7 @@ export const createServer = (
       registerServices({
         apktoolAnalysis: createApktoolResourceAnalysisService(apktool),
       }),
+    jvm: () => registerServices({ jvmAnalysis: createJvmAnalysisService(jvm) }),
     jeb: () => registerServices({ jebAnalysis: createJebAnalysisService(jeb) }),
     adb: () =>
       registerServices({

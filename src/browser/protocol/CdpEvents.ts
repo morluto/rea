@@ -124,6 +124,15 @@ const targetAttached = z.unknown().transform((params) => {
     sessionId: cdpStringValue(record?.sessionId),
     targetId: cdpStringValue(targetInfo?.targetId),
     targetType: cdpStringValue(targetInfo?.type),
+    waitingForDebugger:
+      typeof record?.waitingForDebugger === "boolean"
+        ? record.waitingForDebugger
+        : undefined,
+    browserContextId: cdpStringValue(targetInfo?.browserContextId),
+    canAccessOpener:
+      typeof targetInfo?.canAccessOpener === "boolean"
+        ? targetInfo.canAccessOpener
+        : undefined,
   };
 });
 

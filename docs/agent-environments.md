@@ -763,6 +763,10 @@ every MCP session and `data/get` then see:
 | bulk `update` or `delete` | A `DELETE`, `PUT` or `PATCH` at a collection, or a `POST` to it plus `delete`, `remove` or `destroy`, applies its effect to every entity the body names, as recorded: an array of ids or of objects carrying the id field, at the root or as the body's one array member (`{"IDs": […], "Read": true}`).                                                                                            |
 | `document`                | Merges the body into the plan's document object, or replaces it for `PUT`.                                                                                                                                                                                                                                                                                                                          |
 
+When a document write echoes the request body without returning the full
+updated document, the call must include each recorded member with its
+recorded value. Otherwise the reply would describe a different change.
+
 An update's unsent changes follow the plan's rules. A `held-clock` is a clock
 the client sends back as it read it and the application stamps anew (Ghost's
 `updated_at`): the call must send the entity's value and the field takes the
@@ -778,7 +782,11 @@ there (Miniflux's `PUT /v1/entries/{id}/bookmark` stars and unstars).
 
 Its answer has the status and content type of the plan's recorded response,
 with the written entity or its identity rendered in, no body, or the recorded
-body. A call whose body is not an object, sends a member the capture did not
+body. A bulk write cannot reuse a recorded body that uses target ids as
+object keys (for example, `{"1":"deleted","2":"deleted"}`). A later call
+may name different targets.
+
+A call whose body is not an object, sends a member the capture did not
 show stored, sends a fixed member with another value or a member of another
 JSON type, or lacks a required member is a tool error naming the accepted
 members; so is a call sending query parameters other than the exemplar's (they
@@ -993,7 +1001,7 @@ agent-env run ./grafana-example
 ```text
 grafana-example/
   README.md                                 provenance, what it serves, run command, rights note
-  envs/grafana-example/Dockerfile           pinned image: node:24.22.1-bookworm-slim + rea-agents@<this version>
+  envs/grafana-example/Dockerfile           pinned image: node:24.24.0-bookworm-slim + rea-agents@<this version>
   envs/grafana-example/env.toml             environment_name = "grafana-example"
   envs/grafana-example/manifest.json        byte-exact copy of manifest.json
   envs/grafana-example/evidence.json        byte-exact copy of capture.json
@@ -1028,7 +1036,10 @@ state, in the shape of the serve command's stopped document.
 
 Export uses the shared output-tree owner to check directory identities around
 exclusive creates, verify written bytes, and reject unowned entries before
-reporting success. It does not delete an inspectable partial folder on failure.
+reporting success. Before publication, a failed write attempts to remove the
+partial folder; when that removal is verified the destination can be retried,
+and when it cannot be verified the error reports the incomplete cleanup and
+the destination must be inspected before retrying.
 Node's portable pathname APIs leave a syscall-boundary race, so the output's
 parent directories must be trusted. On POSIX output files use mode `0600`;
 Windows inherits ACLs and REA does not establish owner-only access there. Choose
@@ -1097,6 +1108,8 @@ makes no network call: whoever records the probes drives the application with it
 resets the environment's state, takes the requests in the order they were made (record order when any lacks a start time), matches each to the manifest tool of the
 same method whose path template fits with the most literal segments (a format-rule parameter must fit its format once
 percent-decoded). A path argument is the raw segment, which the environment decodes once.
+For example, `Caf%C3%A9` and `Caf%c3%a9` match the same collection segment.
+Collection selection prefers the exact spelling when both are available.
 It answers the call as the served environment would, and compares that answer with the application's.
 
 A re-seeded application holds the same entities under other ids, so the comparison maps them. Objects in the two answers

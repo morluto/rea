@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { crc32, gzipSync } from "node:zlib";
+import { crc32, gzipSync, zstdCompressSync } from "node:zlib";
 
 import { arArchive, arMemberHeader } from "../domain/arFormat.fixture.js";
 import { writeTarChecksum } from "../../tests/fixtures/tar.js";
@@ -300,6 +300,60 @@ it("refuses a truncated xz control member", async () => {
   expect(error.partial?.control).toBeNull();
 });
 
+it.each(["gzip", "zstd"] as const)(
+  "refuses a truncated %s control member",
+  async (compression) => {
+    const tar = tarArchive([
+      { name: "./control", content: DEFAULT_CONTROL_TEXT },
+    ]);
+    const packed =
+      compression === "gzip" ? gzipSync(tar) : zstdCompressSync(tar);
+    const error = await expectFailure(
+      () =>
+        parse(
+          debPackageFixture({
+            controlCompression: compression,
+            controlMemberBytes: packed.subarray(0, packed.length - 4),
+          }),
+        ),
+      DebPackageFormatFailure,
+    );
+    expect(error.kind).toBe("truncated");
+    expect(error.message).toMatch(
+      new RegExp(
+        `truncated ${compression === "zstd" ? "Zstandard" : "gzip"}`,
+        "u",
+      ),
+    );
+    expect(error.partial?.ar.members.map((member) => member.name)).toEqual([
+      "debian-binary",
+      `control.tar.${compression === "zstd" ? "zst" : "gz"}`,
+      "data.tar.gz",
+    ]);
+    expect(error.partial?.control).toBeNull();
+  },
+);
+
+it("reports a corrupt gzip control member as malformed", async () => {
+  const tar = tarArchive([
+    { name: "./control", content: DEFAULT_CONTROL_TEXT },
+  ]);
+  const corrupt = Buffer.from(gzipSync(tar));
+  corrupt[0] = 0x00;
+  const error = await expectFailure(
+    () =>
+      parse(
+        debPackageFixture({
+          controlCompression: "gzip",
+          controlMemberBytes: corrupt,
+        }),
+      ),
+    DebPackageFormatFailure,
+  );
+  expect(error.kind).toBe("malformed");
+  expect(error.message).toMatch(/not a readable gzip stream/u);
+});
+
 it("refuses an xz control member that expands past max_control_bytes", async () => {
   const error = await expectFailure(
     () =>
@@ -420,6 +474,28 @@ it("refuses bytes that are not an ar archive", async () => {
   expect(error.message).toMatch(/ar magic/u);
   expect(error.partial).toBeUndefined();
 });
+
+it("reports a Debian ar magic cut before its last byte as truncated", async () => {
+  const error = await expectFailure(
+    () => parse(Buffer.from("!<arch>", "latin1")),
+    DebPackageFormatFailure,
+  );
+  expect(error.kind).toBe("truncated");
+  expect(error.message).toMatch(/ar magic is truncated/u);
+  expect(error.partial).toBeUndefined();
+});
+
+it.each(["!", "!<arc", "!<arch>\r"])(
+  "keeps %j as a malformed Debian ar magic",
+  async (magic) => {
+    const error = await expectFailure(
+      () => parse(Buffer.from(magic, "latin1")),
+      DebPackageFormatFailure,
+    );
+    expect(error.kind).toBe("malformed");
+    expect(error.message).toMatch(/ar magic/u);
+  },
+);
 
 it("keeps debian-binary when a later ar member is truncated", async () => {
   const error = await expectFailure(
@@ -543,6 +619,29 @@ it("distinguishes an unreadable control file from a missing one", async () => {
     expect.objectContaining({ kind: "malformed", field: "control" }),
   );
   expect(report.limitations).not.toContain("control.tar held no control file.");
+});
+
+it("flags an unreadable conffiles file instead of reporting complete coverage", async () => {
+  const report = await parse(
+    debPackageFixture({
+      controlEntries: [
+        {
+          name: "./control",
+          content: "Package: hello\nVersion: 1.0\nArchitecture: all\n",
+        },
+        { name: "./conffiles", content: Buffer.from([0xff, 0xfe, 0x0a]) },
+      ],
+    }),
+  );
+  expect(report.control?.conffiles).toEqual({ present: true, count: null });
+  expect(report.coverage.status).toBe("partial");
+  expect(report.issues).toContainEqual(
+    expect.objectContaining({
+      kind: "malformed",
+      field: "conffiles",
+      detail: "conffiles is not valid UTF-8.",
+    }),
+  );
 });
 
 it("reports partial coverage when debian-binary is empty", async () => {
@@ -768,7 +867,15 @@ it("keeps the md5sums cross-check unknown when md5sums is not UTF-8", async () =
       ],
     }),
   );
-  expect(report.control?.md5sums.present).toBe(true);
+  expect(report.control?.md5sums).toEqual({ present: true, count: null });
+  expect(report.coverage.status).toBe("partial");
+  expect(report.issues).toContainEqual(
+    expect.objectContaining({
+      kind: "malformed",
+      field: "md5sums",
+      detail: "md5sums is not valid UTF-8.",
+    }),
+  );
   expect(report.md5sums_cross_check).toBeNull();
   expect(report.limitations).toContain(
     "md5sums is not readable UTF-8 text; the md5sums cross-check is unknown.",
@@ -979,7 +1086,7 @@ it("records one bounded issue for a field with many unreadable alternatives", as
 it("refuses a run of PAX headers with no entry before it costs work", async () => {
   const headers = Array.from({ length: 9 }, (_, index) => ({
     name: `./PaxHeaders/${String(index)}`,
-    type: "x",
+    type: "g",
     content: paxRecord(`key${String(index)}`, "value"),
   }));
   const error = await expectFailure(
@@ -1169,6 +1276,79 @@ it.each(["x", "L", "K"])(
     ]);
   },
 );
+
+const repeatedExtensionTar = (type: string, member: boolean) => {
+  const extension = (name: string) => ({
+    name: "extension",
+    type,
+    content: type === "x" ? paxRecord("path", name) : `${name}\0`,
+  });
+  const bytes = tarArchive([
+    { name: "prior", content: "ok" },
+    extension("first"),
+    extension("second"),
+    ...(member ? [{ name: "member", content: "body" }] : []),
+  ]);
+  return member ? bytes : bytes.subarray(0, 2560);
+};
+
+it("stops at a repeated header before reading its truncated data", async () => {
+  const error = await expectFailure(
+    () => parseDataTar(repeatedExtensionTar("x", false)),
+    DebPackageFormatFailure,
+  );
+  expect(error.kind).toBe("malformed");
+  expect(error.message).toContain("offset 2048 in data.tar.gz");
+});
+
+it("stops at a repeated header in the control tar", async () => {
+  const error = await expectFailure(
+    () =>
+      parse(
+        debPackageFixture({
+          controlMemberBytes: gzipSync(repeatedExtensionTar("x", true)),
+        }),
+      ),
+    DebPackageFormatFailure,
+  );
+  expect(error.kind).toBe("malformed");
+  expect(error.message).toContain("offset 2048 in control.tar.gz");
+});
+
+it.each(["x", "L", "K"])(
+  "stops at a second %s header before its member",
+  async (type) => {
+    const error = await expectFailure(
+      () => parseDataTar(repeatedExtensionTar(type, true)),
+      DebPackageFormatFailure,
+    );
+    expect(error.kind).toBe("malformed");
+    expect(error.message).toContain(
+      "follows another of the same type before its member",
+    );
+    expect(error.partial?.data_entries.map(({ path }) => path)).toEqual([
+      "prior",
+    ]);
+  },
+);
+
+it("reads a long link, a long name and a PAX path that describe one member", async () => {
+  const report = await parseDataTar(
+    tarArchive([
+      { name: "././@LongLink", type: "K", content: "long-target\0" },
+      { name: "././@LongLink", type: "L", content: "gnu-name\0" },
+      {
+        name: "./PaxHeaders/link",
+        type: "x",
+        content: paxRecord("path", "pax-name"),
+      },
+      { name: "link", type: "2", content: "" },
+    ]),
+  );
+  expect(
+    report.data_entries.map(({ path, link_target }) => [path, link_target]),
+  ).toEqual([["pax-name", "long-target"]]);
+});
 
 it("reads an entry whose PAX size record overrides its header size", async () => {
   const control = Buffer.from(DEFAULT_CONTROL_TEXT, "utf8");

@@ -10,6 +10,7 @@ import type { FridaInstrumentationPort } from "../../../src/ports/frida/FridaIns
 import { AnalysisCapabilityUnavailableError } from "../../../src/domain/analysisErrorCore.js";
 import { FridaInstrumentationManager } from "../../../src/frida/FridaInstrumentationManager.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+// distinct-adapter: CLI checks one-shot Frida target/script/duration/remote option mapping, selected capture limits, spawn argument forwarding and invalid UTF-8 script-file identity. MCP boundary checks discovery failure remote-address retention without authentication, status summaries with complete retained Evidence and paged process discovery under changing enumeration order.
 
 it.each([
   {

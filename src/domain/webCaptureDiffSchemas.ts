@@ -39,7 +39,12 @@ const dimensionSchema = z.union([
       status: z.literal("changed"),
       total_changes: z.int().min(1),
       changes: z.array(changeSchema),
-      reason: z.null(),
+      reason: z
+        .string()
+        .nullable()
+        .describe(
+          "Why comparison coverage was incomplete, or null when it was complete. When non-null, total_changes is a lower bound and further changes may be hidden.",
+        ),
     })
     .superRefine((dimension, context) => {
       if (dimension.changes.length !== dimension.total_changes)

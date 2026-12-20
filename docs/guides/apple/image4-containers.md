@@ -15,6 +15,19 @@ rea inspect-artifact ./kernelcache.im4p --json
 rea extract-artifact ./kernelcache.im4p --json
 ```
 
+## Interpret a cut identifier
+
+If the file ends inside the four-byte IA5String, REA can still recognize
+Image4 from one to three matching identifier bytes. For example, a file
+consisting of `30 27 16 04 49 4d 34` declares a four-byte string but
+contains only `IM4`.
+
+For this capture, `inspect-artifact --json` reports `truncated` with
+`details.field` set to `magic` and `details.offset` set to 4. The three
+available bytes and four required bytes refer to the identifier alone.
+Recover the complete file before deciding whether it contains a payload
+or a manifest. The prefix is shared by `IM4P` and `IM4M`.
+
 ## Payload (IM4P)
 
 Root `format_metadata` has kind `apple-img4`. For an IM4P, `magic` is `IM4P`
@@ -22,7 +35,7 @@ and `payload` records:
 
 | Field               | Meaning                                                                                 |
 | ------------------- | --------------------------------------------------------------------------------------- |
-| `type`              | Four-character payload type, such as `krnl`, `ibot` or `sepi`                           |
+| `type`              | Stored type, normally four characters such as `krnl` or `ibot`                          |
 | `description`       | Description string, or null when absent or not decodable as its string type             |
 | `offset`, `length`  | Stored payload bytes inside the file                                                    |
 | `compression`       | `none`, `unknown`, an LZFSE block magic (`bvx2`, `bvx1`, `bvxn`, `bvx-`), or `complzss` |
@@ -31,6 +44,24 @@ and `payload` records:
 | `encrypted`         | True when the payload carries a keybag, decoded or not                                  |
 | `keybag_count`      | Number of keybag entries; 0 with no keybag, null when the keybag isn't decoded          |
 | `keybag_types`      | Entry types that fit in 32 bits; null when the keybag isn't decoded                     |
+
+### Check the type before locating a missing payload
+
+An IM4P can have `payload: null` even when the container holds an OCTET
+STRING. Check the text fields before it. For example, keep the same seven
+payload bytes and change only the strings after `IM4P`.
+
+| Type         | Description  | Inventory result                                                |
+| ------------ | ------------ | --------------------------------------------------------------- |
+| `krnl`       | Empty string | The member is listed with `description: ""`.                    |
+| `krnl`       | Omitted      | The member is listed with `description: null` and a limitation. |
+| `k`          | `demo`       | The member is listed with `type: "k"` and a length limitation.  |
+| Empty string | `demo`       | The root reports `payload: null`. No payload member is listed.  |
+
+For the last case, check `limitations` for the absent type before
+concluding that the original file contains no payload bytes.
+
+### Optional payload fields
 
 Fields are read by position. After the type, description and payload, an
 optional keybag OCTET STRING comes first, then an optional compression
@@ -109,8 +140,16 @@ after a container whose end was found. When the root uses indefinite length
 and is not bounded within 256 KiB, that end was not found and
 `trailing_bytes` is null. Inventory coverage is `unknown`
 when any limitation is present and `complete` otherwise. A truncated value
-fails the read. Manifest and restore entries use PRIVATE-class tags whose
-high-tag number is the entry's four-character code, such as `MANB`, `MANP`
+fails the read with `failure_kind: "truncated"`, `format: "apple-img4"`,
+`offset`, `field`, `available_bytes` and `required_bytes`: a value whose
+declared length extends past its enclosing value or the file reports
+`offset` at that value's start, `field: "value"`, the bytes available from the
+start to the enclosing limit and the declared encoded length; a short
+element header reports `field: "header"` and the minimum bytes needed to
+complete the header; an indefinite value cut at its end-of-contents marker reports
+`field: "value"` and includes the missing marker bytes in its required length.
+Manifest and restore entries use PRIVATE-class tags whose high-tag number
+is the entry's four-character code, such as `MANB`, `MANP`
 or `BNCN`. A tag number whose code does not match the entry name is a
 limitation. A high-tag form that encodes a number below 31, has a leading
 zero octet, or needs more than five octets is malformed.

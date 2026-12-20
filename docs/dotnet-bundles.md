@@ -52,6 +52,46 @@ still records its native PE/ELF/Mach-O format. A file-type declaration or `.dll`
 suffix does not establish a valid assembly. Inspect an extracted component
 explicitly with the managed tools to establish PE/CLI facts.
 
+### Compare a member across compressed and uncompressed hosts
+
+Suppose two version 6 hosts contain the same `sample.dat`, consisting of
+128 ASCII `A` bytes. Run `rea inspect-artifact host.exe --detail complete --json`
+for each host. In the `inventory_artifact` substep, find the member by
+`logical_path` and match its `artifact_id` to a node.
+
+| Storage in this example | `source_location.length` | `compressed_size` | Node `size` |
+| ----------------------- | ------------------------ | ----------------- | ----------- |
+| Uncompressed            | 128                      | `null`            | 128         |
+| Raw DEFLATE             | 6                        | 6                 | 128         |
+
+The two host digests differ. The member nodes have the same SHA-256,
+which also matches both files written by `extract-artifact`. To verify
+the extracted member, use that node digest. Hashing just the six bytes
+at the compressed member's source location checks the encoded stream.
+
+### Diagnose a configuration location mismatch
+
+If `inspect-artifact --json` reports that a configuration location
+disagrees with the file table, check the manifest record before looking
+at the JSON contents. In versions 2 and 6, a configuration offset and
+size of zero together leave that location unspecified. Otherwise REA
+requires an uncompressed member with the same offset, size and file
+type (3 for dependencies, 4 for runtime configuration).
+
+For example, suppose a version 6 bundle declares a dependencies location
+at offset 1024 with size 2. Its only member is `App.deps.json` at that
+offset, containing the two bytes `{}`.
+
+| File type | Storage      | Inspection result |
+| --------- | ------------ | ----------------- |
+| 3         | Uncompressed | Member listed     |
+| 1         | Uncompressed | `malformed`       |
+| 3         | Raw DEFLATE  | `malformed`       |
+
+The compressed member can still be inventoried when the header leaves
+the dependencies location unspecified. The file name alone cannot
+establish that the header points to a readable configuration.
+
 ## Admission and containment
 
 Metadata is range-read in 64 KiB windows, or a larger window when an admitted
@@ -77,6 +117,29 @@ fields preserve defaults; errors name the exact selected control, effective
 value and required minimum when known. No REA restart is needed. Summary
 delivery and paging do not change producer admission, and larger reader
 budgets do not raise MCP response or Node representation limits.
+
+For a compressed member, compare `member_bytes` with both the stored and
+expanded lengths. A small file can grow under raw DEFLATE. For example,
+a v6 bundle containing only the five bytes of `hello` in `tiny.txt` can
+report `declared_size: 5` and `compressed_size: 7`. The stored extent
+occupies seven bytes in the host. A `member_bytes` allowance of five
+therefore fails even though five bytes suffice for the aggregate
+`expanded_bytes` allowance. For this example, use:
+
+```sh
+rea inspect-artifact ./host --artifact-limits '{"dotnet_bundle":{"member_bytes":7,"expanded_bytes":5}}' --json
+```
+
+If a host ends immediately after a valid entry count, the reader cannot
+read the first byte of the bundle ID length. The error reports
+`details.failure_kind: "truncated"` at the absolute host offset 12 bytes
+past the manifest start, with `available_bytes: 0` and `required_bytes: 1`.
+The reader needs one byte for this read alone. Later fields can require
+more bytes. Obtain the complete host and retry without padding it.
+
+If that byte is present but `metadata_bytes` is set to 12, the same read
+returns `resource_constraint` instead. Raise the named allowance for a
+complete host. The reported minimum of 13 bytes only covers this read.
 
 Extraction hashes the whole host again through the same descriptor used to read
 members and compares it with the inventory's root digest before creating an

@@ -75,10 +75,23 @@ fixtures test reader admission. Runtime compatibility remains unverified for a 3
 producer and for a V8 8.8 through 11.7 producer.
 
 `header.source_length` is the producer's recorded source length in UTF-16 code units.
-V8's serializer calls this field the source hash; on the producers measured here its value
-equals the source length exactly, including sources whose UTF-8 byte length differs, so the
-reader reports it under the name the measurement supports. Treat that name as an
-observation, not as a claim about what any other build stores there.
+V8's serializer calls the word at offset 8 the source hash.
+The `header.fields` entry at offset 8 has role `source_length`, but its
+`value` preserves the raw word, including producer flags. Use
+`header.source_length` for the length after masking those flags.
+
+For example, on Node.js 24.24.0, compiling the source `"🍐"` (including
+the quotes, with no newline) gives the following results from
+`rea inspect-v8-code-cache module.jsc --json` under `normalized_result`.
+
+| Cache producer       | Raw word at offset 8     | `header.producer`  | `header.source_length` |
+| -------------------- | ------------------------ | ------------------ | ---------------------- |
+| `vm.Script`          | 4                        | `unknown`          | 4                      |
+| `vm.compileFunction` | 536870916 (`0x20000004`) | `compile_function` | 4                      |
+
+The source occupies six UTF-8 bytes. The two quotes each contribute one
+UTF-16 code unit and the pear character contributes two.
+
 `header.producer` names the producer family from the flag bits in that word. Bit 29
 marks `vm.compileFunction` (`compile_function`); bit 30 marks `vm.SourceTextModule`
 (`module`). V8 before 13.4, including Node 22, marks a module with bit 31 instead,
@@ -98,10 +111,15 @@ Descriptor cleanup remains owned for retry if finalization fails.
 
 ## Embedded byte patterns
 
-`embedded_strings` lists printable runs found in the payload, each with its absolute byte
-offset in the selected file and its observed byte length. `min_string_bytes` (default 4)
-sets the shortest reported run; `max_strings` caps how many may be reported, and exceeding
-it fails without partial success.
+`embedded_strings` lists runs of printable ASCII bytes and tabs in the
+payload, each with its absolute file offset and byte length. The minimum
+run length (`--min-string-bytes`) accepts 4 to 256 bytes and defaults to 4.
+Exceeding the `max_strings` count fails without partial success.
+
+For example, `abc` and `def` separated by one tab form a single seven-byte
+run even across a file read boundary. Replacing the tab with a newline or
+the UTF-8 bytes of `é` leaves two three-byte runs. Neither appears in the
+result, and the CLI rejects `--min-string-bytes 3` before inspection.
 
 These are **byte-pattern observations inside serialized V8 heap data, not parsed heap
 objects**. A reported run is not proof V8 retained it as a string. A literal that is absent
@@ -109,8 +127,14 @@ from the payload is not proof it is absent from the program: V8 may encode a str
 form the run scan does not surface, and a string can be produced at runtime rather than
 retained.
 
-A run longer than 4096 bytes is reported with `truncated: true` and a `retained_bytes`
-prefix.
+A complete scan can return `truncated: true` on an individual run. For
+example, a 4,160-byte run has `bytes: 4160` and `retained_bytes: 4096`.
+The `text` field contains the first 4,096 bytes. To locate the entire run
+in the original file, start at `offset` and read `bytes` bytes.
+
+`--max-strings` controls the number of runs (default 4,096, maximum 65,536).
+Raise it if `resource_constraint` names `max_strings` in `details.limit.parameter`.
+Changing this option leaves the per-run text limit at 4,096 bytes.
 
 ## Limitations
 
@@ -126,10 +150,13 @@ Every result states these, and they are part of the contract:
 
 ## Failure behaviour
 
-An unknown magic is a typed `unsupported_target` failure, because the file is not a V8
-code cache. A short header, a payload-length disagreement, or bytes past the declared
-payload is a typed `invalid_request` failure. Neither produces completed inspection
-Evidence; the stable-read partial observation described above is retained when available.
+These refusals use `unsupported_target` with a specific `details.failure_kind`. Once
+the four-byte magic is available, a foreign magic yields `unsupported`. A file that
+ends before the 24-byte minimum header yields `truncated` with `details.offset: 0`,
+`details.field: "header"`, `details.available_bytes`, and `details.required_bytes: 24`.
+Payload-length disagreements, unadmitted header extents, and bytes past the declared
+payload yield `malformed`. The stable-read partial observation is retained when
+available.
 
 `max_file_bytes` (default 32 MiB, ceiling 64 MiB) is the caller-selected read budget. The
 payload SHA-256 is computed over the declared payload, so two containers with the same
@@ -144,6 +171,13 @@ and identical payload digests.
   **extracted first**: this reader admits a container whose magic is at byte zero, so
   passing the surrounding ELF/PE executable here returns `unsupported_target`. Run
   `extract_artifact` on the application, then pass the extracted `.jsc` path to this tool.
-- `inspect_artifact` inventories the file without decoding V8 structures.
+- For a standalone cache, go directly to `inspect_v8_code_cache`.
+  `inspect_artifact` can return `target_unavailable` for a valid cache
+  because the generic artifact reader does not recognize its format.
+  For example, the same `vm.Script.createCachedData()` output can fail
+  generic inspection as both `module.jsc` and `module.bin` while
+  `rea inspect-v8-code-cache module.jsc --json` reports its header and
+  payload. If only the first 20 bytes survive, the dedicated command
+  reports a truncated header and the 24-byte minimum.
 - This tool is in the same family as `inspect_python_pyc`, `inspect_erlang_beam`, and
   `inspect_kernel_module`: one explicit local file, bounded parsing, no execution.

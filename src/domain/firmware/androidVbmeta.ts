@@ -173,14 +173,22 @@ export type AndroidVbmetaChild = {
 export interface AndroidVbmetaImage {
   readonly metadata: Omit<AndroidVbmetaMetadata, "kind">;
   readonly layoutSupported: boolean;
+  readonly authenticationAccounted: boolean;
   readonly auxiliaryAccounted: boolean;
   readonly children: readonly AndroidVbmetaChild[];
   readonly limitations: readonly string[];
   readonly imageSize: number;
 }
 
-export const hasAndroidVbmetaMagic = (prefix: Buffer): boolean =>
-  prefix.length >= 4 && prefix.subarray(0, 4).equals(AVB_MAGIC_BYTES);
+export const hasAndroidVbmetaMagic = (
+  prefix: Buffer,
+  fileSize: number,
+): boolean =>
+  prefix.length >= AVB_MAGIC_BYTES.length
+    ? prefix.subarray(0, AVB_MAGIC_BYTES.length).equals(AVB_MAGIC_BYTES)
+    : prefix.length > 0 &&
+      prefix.length === fileSize &&
+      AVB_MAGIC_BYTES.subarray(0, prefix.length).equals(prefix);
 
 const caught = <T>(read: () => T): Result<T, AndroidVbmetaParseError> => {
   try {
@@ -198,8 +206,18 @@ const malformed = (detail: string, field?: string, offset?: number): never => {
   });
 };
 
-const truncated = (detail: string, field: string, offset: number): never => {
-  throw truncatedInput(FORMAT, detail, { field, offset });
+const truncated = (
+  detail: string,
+  field: string,
+  offset: number,
+  availableBytes: number,
+  requiredBytes: number,
+): never => {
+  throw truncatedInput(FORMAT, detail, {
+    field,
+    offset,
+    extent: { availableBytes, requiredBytes },
+  });
 };
 
 const capacity = (
@@ -366,9 +384,11 @@ export const androidVbmetaImageExtent = (
       truncated(
         `header is truncated: ${String(bytes.length)} bytes available, 256 required`,
         "header",
+        0,
         bytes.length,
+        AVB_HEADER_SIZE,
       );
-    if (!hasAndroidVbmetaMagic(bytes))
+    if (!hasAndroidVbmetaMagic(bytes, fileSize))
       malformed("magic is not AVB0", "magic", 0);
     const authenticationSize = u64Safe(bytes, 12, "authentication block");
     const auxiliarySize = u64Safe(bytes, 20, "auxiliary block");
@@ -425,13 +445,21 @@ export const androidVbmetaImageExtent = (
       BigInt(AVB_HEADER_SIZE) +
       BigInt(authenticationSize) +
       BigInt(auxiliarySize);
-    if (declaredEnd > BigInt(fileSize))
-      truncated(
-        `image is truncated: vbmeta ends at byte ${declaredEnd.toString()} but the file is ${String(fileSize)} bytes`,
-        "image",
-        fileSize,
+    if (declaredEnd > BigInt(Number.MAX_SAFE_INTEGER))
+      malformed(
+        "the authentication and auxiliary blocks together exceed a safe integer",
+        "authentication block",
+        12,
       );
     const imageSize = Number(declaredEnd);
+    if (imageSize > fileSize)
+      truncated(
+        `image is truncated: vbmeta ends at byte ${String(imageSize)} but the file is ${String(fileSize)} bytes`,
+        "image",
+        AVB_HEADER_SIZE,
+        Math.max(0, fileSize - AVB_HEADER_SIZE),
+        imageSize - AVB_HEADER_SIZE,
+      );
     requireAdmitted(
       authenticationSize,
       12,
@@ -952,19 +980,20 @@ const walkDescriptors = (
   return { descriptors, children, limitations, failure };
 };
 
-const auxiliaryAccounting = (
+const blockAccounting = (
   bytes: Buffer,
-  auxiliaryOffset: number,
-  header: HeaderFields,
+  blockOffset: number,
+  blockSize: number,
+  declaredExtents: readonly {
+    readonly offset: number;
+    readonly size: number;
+  }[],
+  block: {
+    readonly name: "authentication" | "auxiliary";
+    readonly gapDetail: string;
+  },
 ): { readonly accounted: boolean; readonly limitations: string[] } => {
-  const extents = [
-    { offset: header.publicKeyOffset, size: header.publicKeySize },
-    {
-      offset: header.publicKeyMetadataOffset,
-      size: header.publicKeyMetadataSize,
-    },
-    { offset: header.descriptorsOffset, size: header.descriptorsSize },
-  ]
+  const extents = declaredExtents
     .filter((extent) => extent.size > 0)
     .sort((left, right) => left.offset - right.offset);
   const padding: { offset: number; size: number }[] = [];
@@ -973,9 +1002,7 @@ const auxiliaryAccounting = (
   let firstOverlap: number | null = null;
   const accountGap = (end: number): void => {
     if (end <= reach) return;
-    if (
-      !nonzero(bytes.subarray(auxiliaryOffset + reach, auxiliaryOffset + end))
-    )
+    if (!nonzero(bytes.subarray(blockOffset + reach, blockOffset + end)))
       padding.push({ offset: reach, size: end - reach });
   };
   for (const extent of extents) {
@@ -985,23 +1012,20 @@ const auxiliaryAccounting = (
     } else accountGap(extent.offset);
     reach = Math.max(reach, extent.offset + extent.size);
   }
-  accountGap(header.auxiliarySize);
-  const gap = unaccountedBytes(0, header.auxiliarySize, [
-    ...extents,
-    ...padding,
-  ]);
+  accountGap(blockSize);
+  const gap = unaccountedBytes(0, blockSize, [...extents, ...padding]);
   return {
     accounted: gap.firstOffset === null && firstOverlap === null,
     limitations: [
       ...(gap.firstOffset === null
         ? []
         : [
-            `${String(gap.bytes)} byte(s) in ${String(gap.ranges)} range(s), the first at file offset ${String(auxiliaryOffset + gap.firstOffset)}, inside the vbmeta auxiliary block belong to no listed child and contain non-NUL data. They were not exposed as entries.`,
+            `${String(gap.bytes)} byte(s) in ${String(gap.ranges)} range(s), the first at file offset ${String(blockOffset + gap.firstOffset)}, inside the vbmeta ${block.name} block ${block.gapDetail}`,
           ]),
       ...(firstOverlap === null
         ? []
         : [
-            `${String(overlaps)} declared vbmeta auxiliary range(s), the first at file offset ${String(auxiliaryOffset + firstOverlap)}, overlap bytes already claimed by another declared auxiliary range.`,
+            `${String(overlaps)} declared vbmeta ${block.name} range(s), the first at file offset ${String(blockOffset + firstOverlap)}, overlap bytes already claimed by another declared ${block.name} range.`,
           ]),
     ],
   };
@@ -1020,7 +1044,9 @@ export const parseAndroidVbmeta = (
       truncated(
         `image is truncated: vbmeta ends at byte ${String(header.imageSize)} but ${String(bytes.length)} bytes were read`,
         "image",
-        bytes.length,
+        AVB_HEADER_SIZE,
+        bytes.length - AVB_HEADER_SIZE,
+        header.imageSize - AVB_HEADER_SIZE,
       );
     const auxiliaryOffset = AVB_HEADER_SIZE + header.authenticationSize;
     const table = bytes.subarray(
@@ -1041,11 +1067,43 @@ export const parseAndroidVbmeta = (
           );
     const algorithmName =
       ALGORITHM_NAMES[header.algorithmType] ?? ("UNKNOWN" as const);
-    const auxiliary = auxiliaryAccounting(bytes, auxiliaryOffset, header);
+    const authentication = blockAccounting(
+      bytes,
+      AVB_HEADER_SIZE,
+      header.authenticationSize,
+      [
+        { offset: header.hashOffset, size: header.hashSize },
+        { offset: header.signatureOffset, size: header.signatureSize },
+      ],
+      {
+        name: "authentication",
+        gapDetail:
+          "belong to neither the declared hash nor signature range and contain non-NUL data.",
+      },
+    );
+    const auxiliary = blockAccounting(
+      bytes,
+      auxiliaryOffset,
+      header.auxiliarySize,
+      [
+        { offset: header.publicKeyOffset, size: header.publicKeySize },
+        {
+          offset: header.publicKeyMetadataOffset,
+          size: header.publicKeyMetadataSize,
+        },
+        { offset: header.descriptorsOffset, size: header.descriptorsSize },
+      ],
+      {
+        name: "auxiliary",
+        gapDetail:
+          "belong to no listed child and contain non-NUL data. They were not exposed as entries.",
+      },
+    );
     const limitations = [
       ANDROID_VBMETA_LIMITATIONS.unverified,
       ANDROID_VBMETA_LIMITATIONS.untrusted,
       ...walked.limitations,
+      ...authentication.limitations,
       ...auxiliary.limitations,
     ];
     const layoutSupported = header.major === AVB_SUPPORTED_MAJOR;
@@ -1085,6 +1143,7 @@ export const parseAndroidVbmeta = (
     return {
       imageSize: header.imageSize,
       layoutSupported,
+      authenticationAccounted: authentication.accounted,
       auxiliaryAccounted: auxiliary.accounted,
       children,
       limitations,

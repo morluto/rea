@@ -69,6 +69,21 @@ bootloader and the table, is one cause. When a table is found without a
 located bootloader and `flash_offset` is omitted, a limitation says that
 each partition's file offset assumes the dump starts at flash `0x0`.
 
+### A dump cut inside a partition table entry
+
+If the table at the default or selected offset begins with `0x50AA` and
+the dump ends partway through an entry, inspection can report a
+`truncated` failure for `partition_table`. The offset is the start of
+the incomplete entry in the file. The byte counts refer to that entry
+alone. For example, a table starting at `0x8000` in a dump ending at
+`0x802A` has 10 of the required 32 bytes at `0x8020`.
+
+For a shifted dump, subtract `flash_offset` from the table's flash address
+before comparing it with the reported file offset. If the dump starts at
+`0x1000`, the first entry of a table at flash address `0x8000` starts at
+file offset `0x7000`. Recover the missing bytes from the original capture.
+An end exactly between entries does not establish a cut entry.
+
 ## Caller inputs
 
 | Input                     | Meaning                                                                       |
@@ -85,6 +100,24 @@ the target's identity, so reopening the same bytes with other inputs reads
 them again instead of reusing the earlier reading. The `open_binary` summary
 reports them as `flash_offset` and `partition_table_offset`, null when
 omitted.
+
+### Selecting a table in a shifted dump
+
+Suppose a dump starts at flash address `0x1000` and a hex editor shows
+the table at file offset `0x7000`. Add the dump origin to the file offset
+to get the address for `--partition-table-offset`.
+
+```sh
+rea inspect-artifact from-0x1000.bin --target-format esp-flash-image \
+  --flash-offset 0x1000 --partition-table-offset 0x8000 --json
+```
+
+Check `partition_table.flash_address` in the root metadata. It should be
+`32768` (`0x8000`), with `method: "caller"`. Omitting just the table
+option finds the same table by default with `method: "default"`.
+Passing `0x7000` selects file offset `0x6000` and disables fallback.
+An empty first entry there can produce `target_unavailable` even when the
+table at file offset `0x7000` is intact.
 
 ## Layout facts
 
@@ -162,6 +195,25 @@ that begins before the dump's first byte has no entry and is listed in
 others: partitions outside the dump or overlapping another are each reported
 while the rest stay readable.
 
+### Check how much of a partition was captured
+
+Compare the occurrence's `declared_size` with `format_metadata.size`
+before treating a slot as empty. The first counts captured bytes. The
+second comes from the partition table. For example, suppose a dump starts
+at flash address zero and the table places a 65536-byte `ota_1` partition
+at `0x30000`. All captured bytes in that partition are `0xFF`.
+
+| Dump length | `declared_size` for `partitions/ota_1.bin` | `written_bytes` | App facts  |
+| ----------- | ------------------------------------------ | --------------- | ---------- |
+| `0x30000`   | 0                                          | `null`          | No app row |
+| `0x30100`   | 256                                        | 0               | `erased`   |
+| `0x40000`   | 65536                                      | 0               | `erased`   |
+
+All three occurrences have `hash_status: "verified"` and the same
+`format_metadata.size` of 65536. Only the last dump establishes that
+the whole partition contains erased bytes. Check the entry's `limitations`
+for missing bytes before comparing slot contents across dumps.
+
 ### App partitions and the bootloader
 
 Each app partition and the bootloader region carry their entry's `path`
@@ -185,9 +237,32 @@ classification of each segment that is mapped, loaded or unclassified),
 builds apart (an app's `project_name`, `version`, `idf_ver`,
 `secure_version` and `app_elf_sha256`; a bootloader's `version`, `idf_ver`
 and `secure_version`), the `checksum` and `appended_sha256` statuses,
-`coverage` and `limitations`. The default complete detail keeps the full
-facts, every segment included, and the summary's `inventory_evidence_ids`
-name the Evidence that holds them.
+`coverage` and `limitations`. The summary's `inventory_evidence_ids` name the
+Evidence that holds the full facts, every segment included.
+
+To [check a build ELF](esp-image.md#checking-a-build-elf), choose the app
+by partition path and use its `facts.image.descriptor.app_elf_sha256`
+(`summary.descriptor.app_elf_sha256` in the summary). Several slots can
+hold the same build. The digest cannot tell you which slot is running.
+
+With `detail` omitted, the CLI and MCP return complete Evidence inline when it
+fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget),
+which defaults to 32,768 compact JSON bytes. A larger result can use a retained
+summary when the summary fits and can be retained. MCP budgeted delivery
+requires a session with Evidence retention and paging. `detail: "complete"`
+requests the full facts inline, every segment included, even when they exceed
+the agent result budget. The MCP transport limit still applies.
+
+When the summary itself exceeds the budget or cannot be retained, the CLI
+prints the retention and paging details. MCP returns `resource_constraint`
+with the paging call at `details.reported_limits.agent_budget.next`.
+
+```sh
+rea inspect-artifact /absolute/path/to/flash.bin --json
+rea inspect-artifact /absolute/path/to/flash.bin --detail summary \
+  --evidence_output /absolute/path/to/flash.bundle.json --json
+```
 
 `erased` is the bootloader's view: with no image header at the start of the
 slot, it finds no app there. An erased slot can still hold data further in,

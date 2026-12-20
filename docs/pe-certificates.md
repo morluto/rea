@@ -25,8 +25,15 @@ preserve that exact selection:
 
 The inline Evidence result contains the artifact path, SHA-256, and byte length.
 `table` is the file-offset security directory, or `null` when the directory is
-absent or zero. Each `entries[]` item reports `WIN_CERTIFICATE` length,
-revision, type, and the payload SHA-256.
+absent or both its file offset and size are zero. Each `entries[]` item reports
+`WIN_CERTIFICATE` length, revision, type, and the payload SHA-256.
+
+Check both directory fields when diagnosing a missing table. For example,
+a PE32 image can declare a 16-byte table at file offset 512. Clearing
+either field alone produces `unsupported_target` with
+`details.failure_kind` set to `malformed`. With both fields zero,
+inspection reports `table: null` and `coverage.examined_entries: 0` even
+if the original 16 bytes remain in the file.
 
 Type-2 entries may count their zero alignment padding in `dwLength`. The PE
 entry owner accepts only the exact gap to the next eight-byte boundary after
@@ -39,6 +46,21 @@ algorithm OIDs, embedded X.509 serial/issuer/subject/validity fields, and
 signer identifier facts. A signer identified by subject key identifier reports
 that value as `subject_key_identifier_hex`. Other certificate types keep
 `pkcs7` null.
+
+Check `coverage.examined_entries` and `coverage.certificates` separately.
+For example, inspect a PE32 file whose table contains a type-2 entry
+with one embedded certificate followed by a type-1 entry.
+
+```sh
+rea inspect-pe-certificates pair.exe --json
+```
+
+The report can show complete coverage with two entries examined and
+one certificate counted. For the second entry, `certificate_type_name`
+is `x509` and `pkcs7` is `null`. The name comes from the type field.
+The payload range and SHA-256 remain available even if the bytes do
+not encode a valid X.509 certificate. Use `pkcs7.certificates` on each
+type-2 entry to find the decoded certificate fields.
 
 Each name attribute reports `rdn_index`, the zero-based position of its relative
 distinguished name (RDN) in the encoded name. Attributes in the same RDN share
@@ -64,11 +86,33 @@ image is unsigned in every catalog or overlay sense.
 
 ## Limits and failures
 
+With at least two bytes present, a signature other than `MZ` returns
+`unsupported_target` with `details.failure_kind` `unrecognized` and
+`details.format` `native-binary`. Select a reader for the observed format or
+supply the intended PE file.
+
+A file shorter than two bytes, such as one containing only `M`, has an
+incomplete signature. It returns `unsupported_target` with
+`details.failure_kind` `malformed` and `details.format` `native-binary`.
+The same classification covers a truncated DOS header, invalid DOS page
+counts, and invalid PE declarations. `details.partial_observation` carries
+the file size and SHA-256 when the reader hashed the file before refusal.
+
+The distinction is visible in the CLI result:
+
+```sh
+rea inspect-pe-certificates /artifacts/not-pe.bin --json
+rea inspect-pe-certificates /artifacts/truncated-mz.exe --json
+```
+
+The first reports `unrecognized`; the second reports `malformed`.
+
 Confirmed DOS-only MZ files and declared NE, LE, or LX signatures are outside
 this PE32/PE32+ workflow and return `unsupported_target` with target-selection
 recovery. A recognized non-PE signature does not need a PE COFF header to be
-classified. Unrecognized signatures and truncated PE headers remain malformed
-input. Every static PE reader uses the same
+classified.
+
+Every static PE reader uses the same
 [header admission](guides/native/binary-diagnostics.md#pe-header-admission);
 this reader does not need section bytes, so a section whose raw data leaves the
 file is not refused here.
@@ -79,9 +123,32 @@ eight `WIN_CERTIFICATE` entries are examined by default. Malformed PE headers,
 truncated certificate entries, and PKCS#7 that is not structurally signedData
 fail without partial success. A security directory that ends before an entry's
 next eight-byte boundary, or leaves fewer than eight header bytes including
-zeros, is truncated and fails the same way. The
+zeros, is truncated and fails the same way. Truncated refusals report
+`details.offset`, `details.field`, `details.available_bytes` and
+`details.required_bytes`: a certificate table whose declared range leaves the
+file is reported at the table offset with `field: "certificate table"`, a
+short `WIN_CERTIFICATE` header at that entry's start with
+`field: "WIN_CERTIFICATE header"` (8 bytes required), and an incomplete
+eight-byte padding run at the first padding byte with
+`field: "WIN_CERTIFICATE alignment padding"`. The
 [PE format specification](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#the-attribute-certificate-table-image-only)
 requires the sum of the rounded entry lengths to equal the directory size.
+
+Compare the file length with the declared directory size before
+requesting a longer capture. For example, a PE32 file of 528 bytes can
+store one type-1 entry at offset 512 with `dwLength` 11 and five padding
+bytes. The complete 16-byte table yields one examined entry.
+
+| File bytes | Directory size | Result from `inspect-pe-certificates --json`              |
+| ---------- | -------------- | --------------------------------------------------------- |
+| 527        | 16             | `truncated` at offset 512, 15 of 16 table bytes available |
+| 528        | 15             | `truncated` at offset 523, 4 of 5 padding bytes available |
+| 528        | 10             | `malformed` because `dwLength` exceeds the table          |
+
+Only the first case lacks bytes in the file. In the other two, the
+directory ends too early for the entry or its padding. Appending bytes
+to the file would leave that boundary unchanged.
+
 The reader checks the next entry's header and rounded extent before applying
 `max_entries`. Only a framed entry can exhaust the count budget.
 SignedData must contain at least one `SignerInfo`, and each `SignerInfo` must

@@ -172,6 +172,26 @@ file is valid. `bytecode_magic` and graph derivation edges identify synthesized
 headers; member digests cover the resulting derived files. These headers do not
 establish successful execution or decompilation.
 
+To explain a size difference, run
+`rea inspect-artifact ./app --detail complete --json`. In the
+`inventory_artifact` substep's `evidence.normalized_result`, match the
+script occurrence to a node by `artifact_id`. Compare the occurrence's
+`declared_size` and `format_metadata.bytecode_header` with the node's
+`size`.
+
+For example, a four-byte CArchive script named `main` sits beside one PYZ
+with Python 3.9 magic `610d0d0a`. Changing only the cookie version gives
+these results for `main`.
+
+| Root `python_version_raw` | `declared_size` | `bytecode_header` | Node `size` |
+| ------------------------- | --------------- | ----------------- | ----------- |
+| 309                       | 4               | `derived`         | 20          |
+| 310                       | 4               | `unknown`         | 4           |
+
+Both inventories report complete traversal. The PYZ module still receives
+its own header in both cases. Check the script's header status before
+comparing its node digest with the original script bytes.
+
 The nonempty CArchive Python module `pyimod00_crypto_key` (`m`/`M`) is recorded
 as an encryption marker; a same-named data file or script is not. Affected
 PYZ blobs are reported without decoding; extraction refuses encrypted entries.
@@ -182,6 +202,11 @@ The marker also applies to nonempty legacy namespace payloads. Empty namespaces
 have no payload to encrypt and retain a null encryption source.
 
 Detection searches the last 16 MiB for a cookie, allowing a trailing macOS code
-signature within that bound. Member offsets are relative to the archive start:
+signature within that bound. Any trailing bytes after the cookie leave
+traversal coverage unknown, with a limitation naming their count and offset,
+because the reader does not account for a trailing code signature or carrier
+metadata; members are still inventoried. Another valid cookie before the
+selected archive likewise leaves coverage unknown, as does a carrier prefix
+too large to search for one. Member offsets are relative to the archive start:
 cookie position plus cookie size minus package length. Native bootloader
 analysis remains available through the native tools.

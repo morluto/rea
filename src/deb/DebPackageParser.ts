@@ -1,4 +1,5 @@
 import { throwIfCancelled } from "../domain/throwIfCancelled.js";
+import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import { trimTrailing } from "../kernel/trimEdges.js";
 import { matchesMagic } from "../domain/binaryContainer.js";
 import { readArHeader, arInlineName, ArNameTable } from "../domain/arFormat.js";
@@ -22,9 +23,9 @@ import {
   tarStoredDataBytes,
   walkPaxRecords,
 } from "../domain/tarFormat.js";
-import { constants, zstdDecompressSync } from "node:zlib";
+import { constants, gunzipSync, zstdDecompressSync } from "node:zlib";
 
-import { gunzip, isGzip } from "../domain/desktop/gzipDocument.js";
+import { isGzip } from "../domain/desktop/gzipDocument.js";
 import { deb822Paragraphs } from "../domain/desktop/aptRepositories.js";
 import {
   countDebianRelationshipItems,
@@ -196,6 +197,14 @@ type ArParse = {
 };
 
 const parseArMembers = (bytes: Uint8Array, maxMembers: number): ArParse => {
+  if (
+    bytes.length === AR_MAGIC.length - 1 &&
+    AR_MAGIC.subarray(0, bytes.length).equals(bytes)
+  )
+    throw new DebPackageFormatFailure(
+      "truncated",
+      `Debian ar magic is truncated: needs ${String(AR_MAGIC.length)} bytes; the file holds ${String(bytes.length)}.`,
+    );
   if (
     bytes.length < AR_MAGIC.length ||
     !bytes.subarray(0, AR_MAGIC.length).every((byte, i) => byte === AR_MAGIC[i])
@@ -375,6 +384,7 @@ const parseTar = (
   const pax: Partial<Record<(typeof PAX_KEYS)[number], string>> = {};
   let extensionHeaders = 0;
   let pendingMemberHeader: number | undefined;
+  const pendingExtensionTypes = new Set<number>();
   const finish = (): TarParse =>
     pendingMemberHeader === undefined
       ? result
@@ -422,6 +432,14 @@ const parseTar = (
       typeFlag === TAR_TYPEFLAGS.gnuLongLink ||
       typeFlag === TAR_TYPEFLAGS.paxLocal ||
       typeFlag === TAR_TYPEFLAGS.paxGlobal;
+    if (pendingExtensionTypes.has(typeFlag))
+      return {
+        ...result,
+        error: new DebPackageFormatFailure(
+          "malformed",
+          `Tar per-file extension at offset ${String(offset)} in ${memberName} follows another of the same type before its member.`,
+        ),
+      };
     const localSize = pax.size;
     let size: number | null;
     if (!extension && localSize !== undefined && localSize !== "") {
@@ -483,7 +501,10 @@ const parseTar = (
       };
     const payload = bytes.subarray(dataStart, dataStart + storedSize);
     if (extension) {
-      if (typeFlag !== TAR_TYPEFLAGS.paxGlobal) pendingMemberHeader = offset;
+      if (typeFlag !== TAR_TYPEFLAGS.paxGlobal) {
+        pendingExtensionTypes.add(typeFlag);
+        pendingMemberHeader = offset;
+      }
       extensionHeaders += 1;
       if (extensionHeaders > MAX_TAR_EXTENSION_HEADERS)
         return {
@@ -639,6 +660,7 @@ const parseTar = (
     for (const key of PAX_KEYS) delete pax[key];
     extensionHeaders = 0;
     pendingMemberHeader = undefined;
+    pendingExtensionTypes.clear();
     paxUndecodable.clear();
     offset = dataStart + tarPaddedSize(storedSize);
   }
@@ -714,25 +736,17 @@ const expandArchive = async (
     }
     return decoded.value;
   }
-  if (compression === "gzip") {
-    const result = gunzip(member.bytes, limit);
-    if (!result.ok)
-      throw result.error === "too_large"
-        ? oversize(true)
-        : new DebPackageFormatFailure(
-            "malformed",
-            `${member.name} is not a readable gzip stream.`,
-          );
-    return result.value;
-  }
-  if (compression === "zstd") {
+  if (compression === "gzip" || compression === "zstd") {
+    const format = compression === "gzip" ? "gzip" : "Zstandard";
     try {
-      return zstdDecompressSync(member.bytes, {
-        maxOutputLength: Math.max(1, limit),
-        params: { [constants.ZSTD_d_windowLogMax]: ZSTD_WINDOW_LOG_MAX },
-      });
+      return compression === "gzip"
+        ? gunzipSync(member.bytes, { maxOutputLength: limit })
+        : zstdDecompressSync(member.bytes, {
+            maxOutputLength: Math.max(1, limit),
+            params: { [constants.ZSTD_d_windowLogMax]: ZSTD_WINDOW_LOG_MAX },
+          });
     } catch (cause: unknown) {
-      const code = (cause as { readonly code?: unknown }).code;
+      const code = reportedSystemCode(cause);
       if (code === "ERR_BUFFER_TOO_LARGE") throw oversize(true);
       if (code === "ZSTD_error_frameParameter_windowTooLarge")
         throw new DebPackageAllowanceFailure(
@@ -742,9 +756,12 @@ const expandArchive = async (
           undefined,
           { cause },
         );
+      const truncated = code === "Z_BUF_ERROR";
       throw new DebPackageFormatFailure(
-        "malformed",
-        `${member.name} is not a readable Zstandard stream.`,
+        truncated ? "truncated" : "malformed",
+        truncated
+          ? `${member.name} is a truncated ${format} stream.`
+          : `${member.name} is not a readable ${format} stream.`,
         undefined,
         { cause },
       );
@@ -915,6 +932,10 @@ const parseControl = (
   });
   if (bytes !== undefined && text === null)
     addControlIssue("control", "control is not valid UTF-8.");
+  if (conffiles.present && conffiles.text === null)
+    addControlIssue("conffiles", "conffiles is not valid UTF-8.");
+  if (md5sums.present && md5sums.text === null)
+    addControlIssue("md5sums", "md5sums is not valid UTF-8.");
   const redactedHomepage = redactRecordedTransportUrl(textField("homepage"));
   if (redactedHomepage.url_credentials_redacted)
     limitations.push(

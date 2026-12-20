@@ -3,8 +3,16 @@
 Use `inspect-artifact` or `inspect_artifact` to read a local SWF container and
 list its top-level binary-data payloads. The reader recognizes FWS (stored),
 CWS (zlib), and ZWS (LZMA) by their signatures. It inventories FWS and CWS.
-An inventory request for ZWS returns an unsupported-format error. Supply an
-FWS or CWS copy to inspect it.
+If inspection fails, check `details.failure_kind` in the
+`inspect-artifact --json` error before choosing a replacement.
+
+- `truncated` means the reader ran out of bytes. REA checks the eight-byte
+  file header before refusing LZMA compression. Even a file containing only
+  `FW`, `CW`, or `ZW` is recognized as a short SWF file, with
+  `details.available_bytes` of 2 and `details.required_bytes` of 8.
+  Retrieve the complete file.
+- `unsupported` for a ZWS header means the reader cannot inventory LZMA
+  content. Supply an FWS or CWS copy.
 
 To choose a payload, list its logical path and occurrence ID together. A large
 inventory can return a summary without those IDs. Request complete output and
@@ -44,12 +52,42 @@ script tags, without decoding bytecode or nested sprite timelines.
 
 Each top-level `DefineBinaryData` payload has its own occurrence, with its
 character ID, matching `SymbolClass` names and normalized offsets. Logical
-paths use the character ID. A payload starting with a SWF signature gets a
-`.swf` suffix and reports the observed signature. Other payloads get `.bin`.
-Extract a selected candidate and inspect it separately to validate its
-structure. Equal payload bytes can share a digest while their occurrences
-remain distinct. Artifact comparison compares SymbolClass names at matching
-logical paths.
+paths use the character ID. Artifact comparison compares SymbolClass names
+at matching logical paths.
+
+The `.swf` suffix requires all three signature bytes. A two-byte prefix
+can still identify a truncated SWF when inspected separately. For example,
+a movie containing these two payloads can have complete inventory coverage.
+
+| Payload bytes | Logical path        | `format_metadata.nested_swf_signature` |
+| ------------- | ------------------- | -------------------------------------- |
+| `FW`          | `binary-data/1.bin` | `null`                                 |
+| `FWS`         | `binary-data/2.swf` | `"FWS"`                                |
+
+After extraction, `inspect-artifact` reports both files as truncated SWF
+headers with eight bytes required. The same distinction applies to
+`CW` and `CWS`, and to `ZW` and `ZWS`. If you are looking for incomplete
+movies, include short `.bin` members in your search.
+
+Equal payloads with different character IDs can share a digest and still
+have distinct paths such as `binary-data/7.bin` and `binary-data/8.bin`.
+Reusing ID 7 in a second top-level `DefineBinaryData` tag makes the whole
+inventory fail as malformed, even if the payloads match. For this error,
+check each tag's six-byte header inside the tag body. The first two bytes
+must give a nonzero little-endian ID unique among these tags, and the
+remaining four reserved bytes must be zero.
+
+Reusing an ID in `SymbolClass` has a different effect. Suppose one
+`DefineBinaryData` tag declares ID 7 and stores the text `data`. A
+`SymbolClass` tag before it associates ID 7 with `First`, and another
+after it associates ID 7 with `Other`. Look for one occurrence at
+`binary-data/7.bin` with `format_metadata.symbol_names` equal to
+`["First", "Other"]`.
+
+Both tags count toward `artifact_limits.swf.symbol_bytes`. Each payload
+uses two bytes for the count, two for the ID and six for the name and
+its terminating NUL. This example requires 20 bytes even though the
+names contain only ten letters.
 
 The inventory retains the SHA-256 of the original file and a separate
 `normalized_sha256` of its FWS representation. Equivalent FWS and CWS files
@@ -57,6 +95,28 @@ share the normalized digest. Normalized offsets include the eight-byte
 header. Only FWS payloads also have a physical `source_location` in the
 original file. Extraction writes the payload bytes as held in the tag,
 independent of the outer container's compression.
+
+## Follow a character ID into an embedded movie
+
+Character IDs are local to each movie. Suppose the outer movie lists
+`binary-data/7.swf`. Its inventory can be complete without listing the
+embedded movie's own payloads. Set `outer_id` to the occurrence ID for
+that path and extract it into a fresh directory.
+
+```sh
+rea extract-artifact ./movie.swf --occurrence-id "$outer_id" --output-root "$PWD/selected-swf" --json
+rea inspect-artifact ./selected-swf/binary-data/7.swf --detail complete --json
+```
+
+The second inventory can list `binary-data/7.bin`. Both movies use ID 7
+without a duplicate in either movie. Set `inner_id` to the occurrence ID
+from the second inventory and use the extracted movie as the input.
+
+```sh
+rea extract-artifact ./selected-swf/binary-data/7.swf --occurrence-id "$inner_id" --output-root "$PWD/inner" --json
+```
+
+The payload is now at `./inner/binary-data/7.bin`.
 
 ## Limits
 
@@ -72,8 +132,16 @@ Pass `artifact_limits.swf` to adjust reader admission for the next call
 
 The reader checks the declared decoded length before inflation. A CWS body
 also obeys `artifact_limits.expanded_bytes`, and its zlib stream must consume
-the whole compressed body. On a limit refusal, the result reports the active
-parameter, effective value, and the amount needed at that boundary.
+the whole compressed body.
+
+On a limit refusal, check `details.reader_limit` for the active parameter
+and effective value. For `movie_bytes` and CWS `expanded_bytes`,
+`required_value` gives the bytes needed at that boundary. For `tag_count`,
+`binary_data_count` and `symbol_bytes`, the reader stops before it knows
+the total and omits `required_value`. If `can_increase` is true, raise the
+named limit within its range and retry the complete file. Paging the result
+does not raise the reader limit.
+
 REA reports malformed framing and capacity refusals through the artifact
 error contract. Reading and extracting use local bytes and do not execute
 ActionScript.
