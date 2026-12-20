@@ -47,6 +47,13 @@ host's order, and `file_header.byte_order` states which one was used. The two
 header layouts `perf` writes are distinguished by
 `file_header.feature_bitmap`.
 
+For a truncated or unsupported header, the reader keeps each complete
+stride, offset and size field that fits inside both the declared header and
+the file. Missing fields are `null`. A recorded zero stays zero. The
+`within_file` flag is true only when both fields are available and the
+entire extent fits in the file. The reader does not follow these section
+descriptors to decode events from an incomplete or unsupported header.
+
 An empty section or one starting at or beyond the end of the file owns no
 bytes in the recording. If either field exceeds `Number.MAX_SAFE_INTEGER`,
 the inventory reports that field as `null`, retains the other field when

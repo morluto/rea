@@ -127,6 +127,8 @@ describe("parsePerfData rejection diagnostics", () => {
       expect.objectContaining({ code: "not-a-perf-data-file" }),
     ]);
     expect(archive.source_coverage.status).toBe("partial");
+    for (const section of [archive.attribute_section, archive.data_section])
+      expect(section).toEqual({ offset: null, size: null, within_file: false });
     expect(archive.file_header).toEqual({
       magic: null,
       byte_order: null,
@@ -153,30 +155,83 @@ describe("parsePerfData rejection diagnostics", () => {
     ]);
   });
 
-  it.each([
-    [8, null, null],
-    [15, null, null],
-    [16, PERF_HEADER_BYTES, null],
-    [23, PERF_HEADER_BYTES, null],
-    [24, PERF_HEADER_BYTES, PERF_STRIDE],
-    [72, PERF_HEADER_BYTES, PERF_STRIDE],
-    [103, PERF_HEADER_BYTES, PERF_STRIDE],
-  ] as const)(
-    "reports only complete fields in a %i-byte prefix",
-    (length, size, stride) => {
-      const archive = parsed(buildPerfRecording().subarray(0, length));
-      expect(archive.file_header).toEqual({
-        magic: "PERFILE2",
-        byte_order: "little-endian",
-        header_bytes: size,
-        attribute_bytes: stride,
-        feature_bitmap: null,
-      });
-      expect(archive.diagnostics).toEqual([
-        expect.objectContaining({ code: "truncated-header" }),
-      ]);
+  it.each([true, false])(
+    "retains only whole header fields before EOF (little endian: %s)",
+    (little) => {
+      const bytes = buildPerfRecording({ little });
+      for (let end = 8; end < PERF_HEADER_BYTES; end++) {
+        const archive = parsed(bytes.subarray(0, end));
+        expect(archive.file_header, `prefix of ${end} bytes`).toEqual({
+          magic: "PERFILE2",
+          byte_order: little ? "little-endian" : "big-endian",
+          header_bytes: end >= 16 ? PERF_HEADER_BYTES : null,
+          attribute_bytes: end >= 24 ? PERF_STRIDE : null,
+          feature_bitmap: null,
+        });
+        expect(archive.attribute_section).toEqual({
+          offset: end >= 32 ? PERF_HEADER_BYTES : null,
+          size: end >= 40 ? PERF_STRIDE : null,
+          within_file: false,
+        });
+        expect(archive.data_section).toEqual({
+          offset: end >= 48 ? bytes.length - 8 : null,
+          size: end >= 56 ? 8 : null,
+          within_file: false,
+        });
+        expect(archive.diagnostics).toEqual([
+          expect.objectContaining({ code: "truncated-header" }),
+        ]);
+        expect(archive.events).toEqual([]);
+      }
     },
   );
+
+  it.each([true, false])(
+    "ignores payload after a short declared header (little endian: %s)",
+    (little) => {
+      const bytes = buildPerfRecording({ little });
+      for (let end = 16; end < PERF_HEADER_BYTES_WITHOUT_FEATURES; end++) {
+        if (little) bytes.writeBigUInt64LE(BigInt(end), 8);
+        else bytes.writeBigUInt64BE(BigInt(end), 8);
+        const archive = parsed(bytes);
+        expect(
+          archive.file_header.attribute_bytes,
+          `declared size ${end}`,
+        ).toBe(end >= 24 ? PERF_STRIDE : null);
+        expect(archive.attribute_section).toEqual({
+          offset: end >= 32 ? PERF_HEADER_BYTES : null,
+          size: end >= 40 ? PERF_STRIDE : null,
+          within_file: end >= 40,
+        });
+        expect(archive.data_section).toEqual({
+          offset: end >= 48 ? bytes.length - 8 : null,
+          size: end >= 56 ? 8 : null,
+          within_file: end >= 56,
+        });
+        expect(archive.diagnostics).toEqual([
+          expect.objectContaining({ code: "unsupported-header" }),
+        ]);
+        expect(archive.events).toEqual([]);
+      }
+    },
+  );
+
+  it("distinguishes an observed empty section from unreadable and unsafe fields", () => {
+    const bytes = buildPerfRecording().subarray(0, 56);
+    bytes.fill(0, 24, 40);
+    bytes.writeBigUInt64LE(1n << 60n, 40);
+    const archive = parsed(bytes);
+    expect(archive.attribute_section).toEqual({
+      offset: 0,
+      size: 0,
+      within_file: true,
+    });
+    expect(archive.data_section).toEqual({
+      offset: null,
+      size: 8,
+      within_file: false,
+    });
+  });
 
   it("names a missing size field as truncation, not an unsafe value", () => {
     const archive = parsed(buildPerfRecording().subarray(0, 0x0c));

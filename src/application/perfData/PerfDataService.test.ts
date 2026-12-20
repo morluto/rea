@@ -64,9 +64,8 @@ it("binds the published source bytes to complete Evidence", async () => {
 });
 
 it("retains readable big-endian header fields in partial Evidence", async () => {
-  const { path } = await inputFile(
-    buildPerfRecording({ little: false }).subarray(0, 72),
-  );
+  const recording = buildPerfRecording({ little: false });
+  const { path } = await inputFile(recording.subarray(0, 72));
   const resources = new ArtifactResourceScope();
   try {
     const result = await inspectPerfDataEvidence({ path }, resources);
@@ -78,6 +77,16 @@ it("retains readable big-endian header fields in partial Evidence", async () => 
       header_bytes: PERF_HEADER_BYTES,
       attribute_bytes: PERF_STRIDE,
       feature_bitmap: null,
+    });
+    expect(value.attribute_section).toEqual({
+      offset: PERF_HEADER_BYTES,
+      size: PERF_STRIDE,
+      within_file: false,
+    });
+    expect(value.data_section).toEqual({
+      offset: recording.length - 8,
+      size: 8,
+      within_file: false,
     });
     expect(value.source_coverage.status).toBe("partial");
   } finally {

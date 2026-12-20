@@ -98,7 +98,11 @@ const swapBitfield = (word: bigint): bigint => {
   return swapped;
 };
 
-const INERT_SECTION: Section = { offset: 0, size: 0, within_file: false };
+const UNKNOWN_SECTION: Section = {
+  offset: null,
+  size: null,
+  within_file: false,
+};
 
 type Section = PerfData["data_section"];
 type InFileSection = Extract<Section, { within_file: true }>;
@@ -124,6 +128,29 @@ const sectionAt = (
             size: safeInteger(size),
             within_file: false,
           },
+  };
+};
+
+const headerPrefix = (read: BinaryReader) => {
+  const sizePresent = read.bytes.length >= HEADER_SIZE_FIELD + 8;
+  const declared = sizePresent ? read.word(HEADER_SIZE_FIELD, 64) : null;
+  const end =
+    declared === null
+      ? 0
+      : declared < BigInt(read.bytes.length)
+        ? Number(declared)
+        : read.bytes.length;
+  const word = (field: number) =>
+    field + 8 <= end ? safeInteger(read.word(field, 64)) : null;
+  const section = (field: number): Section =>
+    field + PERF_FILE_SECTION_BYTES <= end
+      ? sectionAt(read, field).report
+      : { offset: word(field), size: null, within_file: false };
+  return {
+    sizePresent,
+    headerBytes: declared === null ? null : safeInteger(declared),
+    stride: word(ATTR_SIZE_FIELD),
+    section,
   };
 };
 
@@ -348,20 +375,25 @@ const LIMITATIONS = [
 const emptyRecording = (
   artifact: PerfDataArtifact,
   diagnostics: Diagnostic[],
-  fileHeader: PerfData["file_header"] = {
-    magic: null,
-    byte_order: null,
-    header_bytes: null,
-    attribute_bytes: null,
-    feature_bitmap: null,
+  header: Pick<
+    PerfData,
+    "file_header" | "attribute_section" | "data_section"
+  > = {
+    file_header: {
+      magic: null,
+      byte_order: null,
+      header_bytes: null,
+      attribute_bytes: null,
+      feature_bitmap: null,
+    },
+    attribute_section: UNKNOWN_SECTION,
+    data_section: UNKNOWN_SECTION,
   },
 ): PerfData => ({
   recording_id: digest("perf_data", artifact.sha256),
   format: "perf-data",
   artifact,
-  file_header: fileHeader,
-  attribute_section: INERT_SECTION,
-  data_section: INERT_SECTION,
+  ...header,
   events: [],
   diagnostics: withIds(diagnostics, artifact.sha256, 0, 0),
   summary: {
@@ -417,21 +449,19 @@ export const parsePerfData = (
       null,
       truncatedMagic ? "truncated-header" : "not-a-perf-data-file",
       truncatedMagic
-        ? `The file ends after ${bytes.length} of the 8 magic bytes, so its sections were not read.`
+        ? `The file ends after ${bytes.length} of the 8 magic bytes, so event attributes were not read.`
         : "The file does not start with the PERFILE2 magic in either byte order.",
     );
     return ok(emptyRecording(artifact, state.diagnostics));
   }
   const read = new BinaryReader(bytes, little, PERF_DATA_READER_FORMAT);
   const order = little ? "little-endian" : "big-endian";
-  const headerSizePresent = bytes.length >= HEADER_SIZE_FIELD + 8;
-  const headerBytes = headerSizePresent
-    ? safeInteger(read.word(HEADER_SIZE_FIELD, 64))
-    : null;
-  const rawStride =
-    bytes.length >= ATTR_SIZE_FIELD + 8
-      ? safeInteger(read.word(ATTR_SIZE_FIELD, 64))
-      : null;
+  const {
+    sizePresent: headerSizePresent,
+    headerBytes,
+    stride: rawStride,
+    section,
+  } = headerPrefix(read);
   const headerUnrepresentable = headerSizePresent && headerBytes === null;
   const headerTruncated =
     !headerSizePresent || (headerBytes !== null && bytes.length < headerBytes);
@@ -445,20 +475,24 @@ export const parsePerfData = (
       null,
       headerTruncated ? "truncated-header" : "unsupported-header",
       !headerSizePresent
-        ? `The file ends before its ${HEADER_SIZE_FIELD + 8}-byte header size field, so its sections were not read.`
+        ? `The file ends before the header size field is complete at byte ${HEADER_SIZE_FIELD + 8}.`
         : headerUnrepresentable
-          ? "The header size exceeds Number.MAX_SAFE_INTEGER, so the declared layout cannot be compared and its sections were not read."
+          ? "The header size exceeds Number.MAX_SAFE_INTEGER, so event attributes were not read."
           : headerTruncated
-            ? `The header declares ${headerBytes} bytes but the file ends at ${bytes.length}, so its sections were not read.`
+            ? `The header declares ${headerBytes} bytes but the file ends at ${bytes.length}, so event attributes were not read.`
             : `The header declares ${headerBytes} bytes; this inventory accepts the ${HEADER_BYTES_WITHOUT_FEATURES}- and ${HEADER_BYTES_WITH_FEATURES}-byte layouts.`,
     );
     return ok(
       emptyRecording(artifact, state.diagnostics, {
-        magic: "PERFILE2",
-        byte_order: order,
-        header_bytes: headerBytes,
-        attribute_bytes: rawStride,
-        feature_bitmap: null,
+        file_header: {
+          magic: "PERFILE2",
+          byte_order: order,
+          header_bytes: headerBytes,
+          attribute_bytes: rawStride,
+          feature_bitmap: null,
+        },
+        attribute_section: section(ATTRS_SECTION_FIELD),
+        data_section: section(DATA_SECTION_FIELD),
       }),
     );
   }
