@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Speed up `npm run verify:module-boundaries` by reading each source file synchronously before parsing it. Thanks @Plastic-time.
+- Speed up `npm run verify:module-boundaries` by reading each source file synchronously before parsing it. [#22590](https://github.com/morluto/rea/pull/22590). Thanks @Plastic-time.
 
 - Preserve trailing blank lines in YAML output from the CLI. [#22556](https://github.com/morluto/rea/pull/22556). Thanks @Plastic-time.
 
