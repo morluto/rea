@@ -120,6 +120,10 @@ REA checks bytes outside these slots.
 Observed non-NUL bytes leave coverage unknown, with their count and first
 offset reported. NUL bytes add no limitation. This is REA's coverage policy;
 the sampled layout does not establish the meaning of all zero-filled gaps.
-The optional scan borrows `artifact_limits.expanded_bytes` as its byte
-allowance and uses bounded chunks. Unchecked bytes leave coverage unknown
-without refusing the file or changing the stored members.
+REA also charges the declared body and resource stored lengths together
+against `artifact_limits.expanded_bytes` before building entries; exceeding it
+refuses the inspection even when no gap scan is needed. The optional gap scan
+then uses the selected allowance, or the file-size-derived allowance when the
+limit is omitted, as its own byte budget and reads bounded chunks. Unchecked
+bytes leave coverage unknown without refusing the file or changing the stored
+members.
