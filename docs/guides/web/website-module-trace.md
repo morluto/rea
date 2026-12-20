@@ -26,6 +26,13 @@ directory. To use an import map, supply both `--import-map-path` with an
 absolute local path and `--import-map-base-url` with the HTTP(S) base used
 to resolve entries. Omit both flags to trace without a map.
 
+The trailing slash matters when the map base names a directory. With the
+example above and `{"imports":{"lib":"./lib.js"}}`, `import "lib"` resolves
+to `https://example.test/maps/lib.js`. Changing only the map base to
+`https://example.test/maps` resolves it to `https://example.test/lib.js`.
+In both cases, an unmapped `import "./local.js"` resolves against the
+importer URL to `https://example.test/app/local.js`.
+
 In MCP, use absolute local paths for `manifest_path` and `import_map.path`:
 
 ```json

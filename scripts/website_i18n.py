@@ -127,6 +127,8 @@ def languages(root):
             raise ValueError(f"Duplicate README edition: {item['readme']}")
         codes.add(item["code"])
         filenames.add(item["readme"])
+    if data[0]["readme"] != "README.md":
+        raise ValueError("English must use the root README.md")
     if editions and filenames != editions:
         raise ValueError("Website languages must match the README language editions")
     return data
@@ -689,6 +691,8 @@ def runtime_units(root):
                 label = json.loads(call[1])
             except json.JSONDecodeError as error:
                 raise ValueError(f"{script}:{line}: invalid translation literal: {error.msg}") from error
+            if not label.strip() or "\x00" in label or re.search(r"[\ud800-\udfff]", label):
+                raise ValueError(f"{script}:{line}: runtime labels must be nonblank Unicode text without NUL")
             yield script, label, "website/public/" + script, line
 
 

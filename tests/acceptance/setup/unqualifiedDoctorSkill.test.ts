@@ -120,7 +120,16 @@ cliTest(
       expect(empty.exitCode).toBe(1);
       expect(empty.json).toMatchObject({
         healthy: false,
-        identity: { skill: { state: "missing" } },
+        identity: {
+          skill: {
+            state: "missing",
+            remediation: expect.stringContaining(
+              arguments_.includes("--client")
+                ? "rea setup --skill-client claude_code --skill"
+                : "rea setup --skill-client shared --skill",
+            ),
+          },
+        },
       });
     }
 
