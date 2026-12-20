@@ -244,6 +244,24 @@ reached through `contains` from one of its children only leads further up its
 containment chain, so a shared asset or artifact root does not pull in its
 other children.
 
+To find both ends of an Electron IPC channel, follow the edges **into**
+the channel. For example, analyze `website/public/examples/notes-electron`
+from the repository and use these fields alongside `application` in the
+trace request.
+
+```json
+{
+  "seed": { "kind": "channel", "value": "notes:export" },
+  "direction": "incoming"
+}
+```
+
+The seed matches one `ipc-channel` node. Both the caller's `invokes` edge
+and the handler's `handles` edge point to that node. With `outgoing`, the
+same seed matches and coverage is still `complete-within-source`, but the
+trace has no edges. Switch to `incoming` or `both` before concluding that
+the graph lacks a handler.
+
 When a string seed has no application match and the supplied Evidence has a
 semantic graph, `semantic_discovery` lists matching retained semantic node
 labels and direct string call arguments using the same matching mode and case
