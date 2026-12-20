@@ -301,6 +301,23 @@ seed and its complete reachable subgraph within the admitted graph. Callers
 do not choose node, relation, depth, function, module, seed-match, or page
 budgets. Extraction limits and unknowns can still leave coverage partial.
 
+A backward trace can be `ambiguous` even when the particular dependency
+you need is resolved. For example, start from the `mode` binding in:
+
+```js
+const config = { mode: "strict" };
+const { mode } = config;
+config.mode = "loose";
+```
+
+With a `semantic-node` seed for that binding and
+`direction: "backward-provenance"`, the default trace also reaches the
+later write through the shared property slot. To check just the binding's
+source slot, add `"allowed_relations": ["destructures"]` to `query`.
+The filtered trace reports `found` with one resolved relation. It excludes
+the `defines` edges and the literal, so keep the original trace when you
+need to inspect values too.
+
 The extractor covers lexical definitions and reads, literal seeds, static
 property slots, object reads/writes/spreads/destructuring, closure captures,
 uniquely resolved local calls, argument/return flow, and explicit Promise
