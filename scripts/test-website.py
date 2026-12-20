@@ -2268,6 +2268,19 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertCountEqual([e.split(":")[0] for e in errors if "guide-search.json: invalid JSON" in e],
                                   ["guide-search.json", "fr/guide-search.json"])
 
+    def test_guide_search_rejects_ambiguous_fields_and_empty_section_links(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text('<head><meta name="guide-search" content="guide-search.json"></head>')
+            (site / "demo.html").write_text('<h2 id="step">Step</h2>')
+            for fields in ('"path":"gone.html","path":"demo.html","sections":[]',
+                           '"path":"demo.html","sections":[[" ","step"]]',
+                           '"path":"demo.html","sections":[["Step",""]]'):
+                with self.subTest(fields=fields):
+                    (site / "guide-search.json").write_text('[{"title":"Demo",' + fields + '}]')
+                    errors = VERIFY.check_site(site)[3]
+                    self.assertEqual(sum(e.startswith("guide-search.json: invalid") for e in errors), 1)
+
     def test_guide_search_reports_invalid_data_once_per_edition(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

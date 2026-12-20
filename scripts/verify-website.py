@@ -611,13 +611,22 @@ def reject_json_constant(value):
     raise ValueError(f"invalid JSON constant {value}")
 
 
+def guide_object(pairs):
+    fields = {}
+    for key, value in pairs:
+        if key in fields:
+            raise ValueError(f"duplicate guide field {key!r}")
+        fields[key] = value
+    return fields
+
+
 def check_guide_index(path, site, errors, check_local_reference, check_fragment):
     label = path.relative_to(site).as_posix()
     source = read_utf8(path, label, errors)
     if source is None:
         return
     try:
-        guides = json.loads(source, parse_constant=reject_json_constant)
+        guides = json.loads(source, parse_constant=reject_json_constant, object_pairs_hook=guide_object)
     except ValueError as error:
         errors.append(f"{label}: invalid JSON: {error}")
         return
@@ -629,7 +638,7 @@ def check_guide_index(path, site, errors, check_local_reference, check_fragment)
             isinstance(guide, dict)
             and all(isinstance(guide.get(key), str) and guide[key].strip() for key in ("title", "path"))
             and isinstance(guide.get("sections"), list)
-            and all(isinstance(pair, list) and len(pair) == 2 and all(isinstance(s, str) for s in pair)
+            and all(isinstance(pair, list) and len(pair) == 2 and all(isinstance(s, str) and s.strip() for s in pair)
                     for pair in guide["sections"])
         ):
             errors.append(f"{label}: invalid guide at position {position}")
