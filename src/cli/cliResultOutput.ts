@@ -608,11 +608,15 @@ export const createCliResultOutput = (
       containsUnrepresentableMarkdown(selected)
     )
       return refuseUnrepresentableText();
+    const ownsSuccessfulTokenWindow =
+      !failureReported &&
+      options.tokenWindow &&
+      !options.tokenCount &&
+      format !== "json" &&
+      format !== "jsonl";
     if (format === "toon") {
       const usesRawString =
-        typeof selected === "string" &&
-        !failureReported &&
-        (options.tokenCount ? !options.fullOutput : options.tokenWindow);
+        typeof selected === "string" && ownsSuccessfulTokenWindow;
       if (!usesRawString && containsUnpairedSurrogate(selected))
         return refuseUnrepresentableText();
     }
@@ -622,12 +626,6 @@ export const createCliResultOutput = (
       Array.isArray(selected)
         ? normalizeJsonArrayValues(selected)
         : selected;
-    const ownsSuccessfulTokenWindow =
-      !failureReported &&
-      options.tokenWindow &&
-      !options.tokenCount &&
-      format !== "json" &&
-      format !== "jsonl";
     if (format === "jsonl")
       return writeOwnedOutput(async () => {
         error = await writeCliJsonLines(

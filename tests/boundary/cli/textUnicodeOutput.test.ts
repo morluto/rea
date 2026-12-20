@@ -137,6 +137,10 @@ it("only refuses malformed code units in selected TOON output", async () => {
 it.each([
   { flags: ["--token-limit", "1000"], selected: { value: "\ud800" } },
   { flags: ["--token-count"], selected: { ["\udc00"]: "value" } },
+  {
+    flags: ["--filter-output", "value", "--token-count"],
+    selected: { value: "\ud800" },
+  },
   { flags: ["--full-output", "--token-limit", "1000"], selected: "\ud800" },
 ])("reports a typed TOON refusal for $flags", async ({ flags, selected }) => {
   const { output } = await writeCaptured("toon", selected, ...flags);
