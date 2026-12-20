@@ -949,7 +949,6 @@ def check_site(site, *, edition_codes=None, rtl_codes=None):
         for reference, checks_fragment, imported in svg_css_targets(root_element):
             check_reference(path, label, reference, checks_fragment, document_links=False, stylesheet=imported)
 
-    # Fragment-only CSS URLs use the consumer's IDs, even through imports.
     for path in (*pages, *svg_ids):
         pending = sorted(stylesheet_links.get(path, ()), reverse=True)
         seen = set()
