@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Recognize bracketed directions such as `sorters[0][dir]` in simulated list queries. Thanks @Plastic-time.
+- Recognize bracketed directions such as `sorters[0][dir]` in simulated list queries. [#22502](https://github.com/morluto/rea/pull/22502). Thanks @Plastic-time.
 
 - Sort mixed numeric and text values consistently across simulated list pages. [#22481](https://github.com/morluto/rea/pull/22481). Thanks @Plastic-time.
 
