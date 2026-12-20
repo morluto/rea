@@ -66,8 +66,9 @@ changes invalidate profile-bound snapshots. The support-lane identity
 (`elf32-be-exec-generic` or `elf64-elfv2-exec-isa3`) is versioned independently
 of file identity. Evidence, lifecycle outputs and saved snapshots preserve the
 `powerpc` family. Hopper and IDA adapters do not implicitly gain PowerPC
-support. Windows Ghidra P0 admits x86, x86-64, ARMNT and ARM64 PE targets, DOS
-MZ images, and raw NMOS 6502 images, but no PowerPC target.
+support. Use the POSIX-hosted Ghidra lane for PowerPC. The
+[Windows Ghidra P0 guide](providers/windows-ghidra-p0.md#supported-boundary)
+lists the targets supported on Windows.
 
 ## ELFv2 entry points
 
