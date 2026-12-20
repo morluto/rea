@@ -307,7 +307,7 @@ const ADVANCED = { version: 4, revision: "10", updatedAt: NOW };
 it.each([
   ["002", "009", "010"],
   ["002", "999", "1000"],
-  ["2", "009", "10"],
+  ["1000", "009", "010"],
   ["002", "9", "10"],
 ])(
   "replays recorded revision %s on %s as %s",

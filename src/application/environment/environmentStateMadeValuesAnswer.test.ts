@@ -101,6 +101,53 @@ describe("served creates that count and make values", () => {
   });
 });
 
+it.each([
+  ["999", "1000"],
+  ["099", "100"],
+])("keeps another book's padding after %s becomes %s", (before, after) => {
+  const first = { id: 1, title: "Sun", version: before };
+  const second = { id: 2, title: "Moon", version: "009" };
+  const sky = { ...first, title: "Sky", version: after };
+  const cloud = { ...second, title: "Cloud", version: "010" };
+  const books = servedFrom([
+    ["GET", "/api/books", [first, second]],
+    ["GET", "/api/books/1", first],
+    ["GET", "/api/books/2", second],
+    ["PATCH", "/api/books/1", sky, 200, { title: sky.title }],
+    ["GET", "/api/books/1", sky],
+    ["GET", "/api/books", [sky, second]],
+    ["PATCH", "/api/books/2", cloud, 200, { title: cloud.title }],
+    ["GET", "/api/books/2", cloud],
+    ["GET", "/api/books", [sky, cloud]],
+  ]);
+  const update = books.answer("patch_books_by_id", {
+    id: "2",
+    body: { title: "Star" },
+  });
+  expect(update.body).toEqual({ ...cloud, title: "Star" });
+  expect(books.answer("get_books_by_id", { id: "2" }).body).toEqual(
+    update.body,
+  );
+});
+
+it("withholds an update that removes padding from a counter", () => {
+  const first = { id: 1, title: "Sun", version: "009" };
+  const second = { id: 2, title: "Moon", version: "001" };
+  const changed = { ...first, title: "Sky", version: "10" };
+  const books = servedFrom([
+    ["GET", "/api/books", [first, second]],
+    ["GET", "/api/books/1", first],
+    ["GET", "/api/books/2", second],
+    ["PATCH", "/api/books/1", changed, 200, { title: changed.title }],
+    ["GET", "/api/books/1", changed],
+    ["GET", "/api/books", [changed, second]],
+  ]);
+  expect(books.state.writes.get("patch_books_by_id")).toMatchObject({
+    served: false,
+    reason: "unexplained-change",
+  });
+});
+
 it("reads a created book by its zero-padded sequence id", () => {
   const a = { id: "001", title: "Sun" };
   const b = { id: "002", title: "Moon" };

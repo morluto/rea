@@ -493,17 +493,13 @@ export const updatedFields = (
       if (value.value !== undefined)
         setOwnMember(written, rule.field, value.value);
     } else if (rule.rule === "increment") {
-      const current = ownMember(before, rule.field);
-      const was = integerOf(current);
-      if (was === undefined) continue;
-      const recorded = ownMember(observed, rule.field);
-      const exemplar =
-        typeof current === "string" &&
-        typeof recorded === "string" &&
-        !recorded.startsWith("0")
-          ? recorded
-          : current!;
-      setOwnMember(written, rule.field, spelledLike(exemplar, was + 1));
+      const was = integerOf(ownMember(before, rule.field));
+      if (was !== undefined)
+        setOwnMember(
+          written,
+          rule.field,
+          spelledLike(ownMember(before, rule.field)!, was + 1),
+        );
     } else if (
       regenerated(rule) ||
       (rule.rule === "renewed" && Object.hasOwn(before, rule.field))
