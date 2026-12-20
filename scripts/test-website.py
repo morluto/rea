@@ -905,6 +905,35 @@ class WebsiteSearchChecks(unittest.TestCase):
             PREPARE.prepare_redirects(site)
             self.assertTrue((site / "_redirects").is_file())
 
+    def test_redirect_write_failure_preserves_retry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for target, _ in PREPARE.REDIRECT_ROUTES.values():
+                page = site / target / "index.html"
+                page.parent.mkdir(parents=True, exist_ok=True)
+                page.write_text("<html><head></head></html>")
+            rules = site / "_redirects"
+            replace = Path.replace
+            write = Path.write_text
+
+            def fail_replace(path, destination):
+                if destination == rules:
+                    raise OSError("locked")
+                return replace(path, destination)
+
+            def fail_write(path, *args, **kwargs):
+                if path == rules:
+                    raise OSError("locked")
+                return write(path, *args, **kwargs)
+
+            with patch.object(Path, "replace", fail_replace), patch.object(Path, "write_text", fail_write):
+                with self.assertRaisesRegex(OSError, "locked"):
+                    PREPARE.prepare_redirects(site)
+            self.assertFalse(rules.exists())
+            self.assertFalse(any((site / alias).exists() for alias in PREPARE.REDIRECT_ROUTES))
+            PREPARE.prepare_redirects(site)
+            self.assertTrue(rules.is_file())
+
     def test_late_redirect_failure_leaves_no_partial_aliases(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
