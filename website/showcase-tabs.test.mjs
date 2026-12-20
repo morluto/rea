@@ -603,6 +603,12 @@ await test("RTL percent results keep the equation in reading order and restore l
       t.after(() => page.close());
       const key = (name) => page.locator(`[data-percent-key="${name}"]`);
       const status = page.locator("[data-percent-status]");
+      const prompt = "Press % to see what happens to 10.";
+      const messages = JSON.parse(
+        await page.locator("#website-messages").textContent(),
+      );
+      const translated = messages[prompt];
+      assert.ok(translated && translated !== prompt);
       for (const operation of ["add", "multiply"]) {
         await page.locator(`[data-percent-operation="${operation}"]`).click();
         await key("percent").click();
@@ -624,11 +630,22 @@ await test("RTL percent results keep the equation in reading order and restore l
           `First digit at ${first}, final period at ${last}`,
         );
         await key("reset").click();
-        assert.equal(
-          await status.evaluate(
-            (element) => getComputedStyle(element).direction,
-          ),
-          "rtl",
+        assert.equal(await status.innerText(), translated);
+        assert.ok(
+          await status.evaluate((element) => {
+            const walker = document.createTreeWalker(
+              element,
+              NodeFilter.SHOW_TEXT,
+            );
+            for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+              if (
+                text.data.trim() &&
+                getComputedStyle(text.parentElement).direction !== "rtl"
+              )
+                return false;
+            }
+            return true;
+          }),
         );
       }
     });
