@@ -285,6 +285,8 @@ def prepare_markdown(site):
     def excluded(tag):
         return (
             tag.name in excluded_tags
+            or tag.has_attr("data-contributors-search")
+            or tag.has_attr("data-contributors-empty")
             or "home-page-nav" in tag.get("class", ())
             or tag.get("aria-hidden", "").lower() == "true"
         )
