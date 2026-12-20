@@ -99,7 +99,8 @@ def checked_contributors(data):
     if not isinstance(data.get("updated"), str):
         raise ValueError("Contributors need an ISO update date")
     date.fromisoformat(data["updated"])
-    if not re.fullmatch(r"[0-9a-f]{40}", str(data.get("revision", ""))):
+    revision = data.get("revision")
+    if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("Contributors need the source commit SHA")
     people = data.get("contributors")
     if not isinstance(people, list) or not people:
