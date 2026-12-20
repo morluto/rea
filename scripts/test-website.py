@@ -3279,6 +3279,24 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             "https://example.test/palette.css", "https://example.test/actual.svg",
         ])
 
+    def test_guide_index_rejects_duplicate_section_destinations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            guide = site / "guides/index.html"
+            guide.parent.mkdir()
+            source = ('<html><head><title>Guide</title></head><body><main><h1>Guide</h1>'
+                      '<section id="same"><h2>Setup</h2></section>'
+                      '<section id="same"><h2>Usage</h2></section></main></body></html>')
+            guide.write_text(source)
+            with self.assertRaisesRegex(ValueError, "Duplicate guide section ID"):
+                PREPARE.prepare_markdown(site)
+            self.assertEqual(guide.read_text(), source)
+            self.assertFalse(guide.with_suffix(".md").exists())
+            guide.write_text(source.replace('</section><section id="same">', ''))
+            PREPARE.prepare_markdown(site)
+            results = json.loads((site / "guide-search.json").read_text())
+            self.assertEqual(results[0]["sections"], [["Setup", "same"]])
+
     def test_guide_search_rejects_drafts_even_with_valid_headings(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
