@@ -19,6 +19,7 @@ async function initializeAegisDemo() {
   };
 
   const showExample = () => {
+    clock.value = example.seconds;
     demo.querySelector("[data-aegis-seconds]").textContent = example.seconds;
     demo.querySelector("[data-aegis-block]").textContent = example.block;
     demo.querySelector("[data-aegis-division]").textContent = example.division;

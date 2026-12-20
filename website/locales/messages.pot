@@ -15312,37 +15312,37 @@ msgctxt "runtime"
 msgid "Dismiss"
 msgstr ""
 
-#: website/public/assets/aegis-demo.js:35
+#: website/public/assets/aegis-demo.js:36
 #, python-brace-format
 msgctxt "runtime"
 msgid "{start}–{end} seconds"
 msgstr ""
 
-#: website/public/assets/aegis-demo.js:41
+#: website/public/assets/aegis-demo.js:42
 #, python-brace-format
 msgctxt "runtime"
 msgid "{seconds} seconds, time block {block}"
 msgstr ""
 
-#: website/public/assets/aegis-demo.js:45
+#: website/public/assets/aegis-demo.js:46
 msgctxt "runtime"
 msgid ""
 "Interactive calculation is unavailable in this browser. The example shows the code at "
 "59 seconds."
 msgstr ""
 
-#: website/public/assets/aegis-demo.js:109
+#: website/public/assets/aegis-demo.js:110
 msgctxt "runtime"
 msgid "Checking…"
 msgstr ""
 
-#: website/public/assets/aegis-demo.js:125
+#: website/public/assets/aegis-demo.js:126
 #, python-brace-format
 msgctxt "runtime"
 msgid "{passed} / {total} checks passed (six reference cases, at six and eight digits)."
 msgstr ""
 
-#: website/public/assets/aegis-demo.js:133
+#: website/public/assets/aegis-demo.js:134
 msgctxt "runtime"
 msgid "Could not run the reference checks. Try again."
 msgstr ""
