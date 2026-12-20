@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer";
 import { expect, it } from "vitest";
 
+import { buildFv } from "../../tests/fixtures/uefiImage.js";
 import { FV_HEADER_LAYOUT } from "./UefiCodeTables.js";
 import { scanUefiImage } from "./UefiImageScan.js";
 
@@ -46,4 +47,17 @@ it("keeps diverging and continuing bytes classified as no-fv-magic", async () =>
       { classification: "no-fv-magic" },
     ]);
   }
+});
+
+it("retains a short tail when the implied volume header would overlap a mapped volume", async () => {
+  const volume = buildFv({ files: [] }).buffer;
+  const image = Buffer.concat([volume, Buffer.from("_")]);
+  const summary = await scan(image);
+  expect(summary.volumes).toMatchObject([{ offset: 0, length: volume.length }]);
+  expect(summary.unknownRegions.at(-1)).toMatchObject({
+    offset: volume.length,
+    length: 1,
+    classification: "no-fv-magic",
+    erasure: "none",
+  });
 });

@@ -43,14 +43,18 @@ import {
 
 const FVH_SIGNATURE = Buffer.from("_FVH", "ascii");
 
-const truncatedFvhSignature = (region: ScanRegion) => {
+const truncatedFvhSignature = (region: ScanRegion, mappedThrough: number) => {
   for (
     let length = Math.min(3, region.end - region.start);
     length > 0;
     length -= 1
   ) {
     const at = region.end - length;
-    if (at - FV_HEADER_LAYOUT.signatureOffset < region.start) continue;
+    const headerStart = absoluteOffset(
+      region,
+      at - FV_HEADER_LAYOUT.signatureOffset,
+    );
+    if (headerStart < mappedThrough) continue;
     if (
       !region.buffer
         .subarray(at, region.end)
@@ -260,7 +264,9 @@ const scanVolumesInRegion = async (
       mappedThrough,
       regionEnd,
       parentLogicalPath,
-      mode === "embedded-probe" ? undefined : truncatedFvhSignature(region),
+      mode === "embedded-probe"
+        ? undefined
+        : truncatedFvhSignature(region, mappedThrough),
     );
   }
   return {
