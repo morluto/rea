@@ -9,8 +9,9 @@ import {
   lzma2DictionaryBytes,
   replaceXzBindingForTests,
   XZ_DICTIONARY_MAX_BYTES,
+  XzInputChangedError,
   xzUncompressedSize,
-} from "./xzDecoder.js";
+} from "../compression/xzDecoder.js";
 
 afterEach(() => {
   replaceXzBindingForTests(undefined);
@@ -107,6 +108,24 @@ it("decodes a valid xz stream within the selected limit", async () => {
   expect(decoded.ok).toBe(true);
   if (!decoded.ok) throw new Error("Expected xz decode");
   expect(Buffer.from(decoded.value).equals(payload)).toBe(true);
+});
+
+it("rejects a ranged input that changed after preflight", async () => {
+  const payload = Buffer.from("stable XZ example\n");
+  const compressed = compressXz(payload);
+  let reads = 0;
+  const input = {
+    length: compressed.length,
+    async read(offset: number, length: number) {
+      const chunk = Buffer.from(compressed.subarray(offset, offset + length));
+      if (++reads > 1) chunk.fill(0, 0, 1);
+      return chunk;
+    },
+  };
+  await expect(decodeXz(input, payload.length)).rejects.toBeInstanceOf(
+    XzInputChangedError,
+  );
+  expect(reads).toBe(2);
 });
 
 it("decodes concatenated xz streams and sums their declared sizes", async () => {
