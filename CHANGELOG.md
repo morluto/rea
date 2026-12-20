@@ -49,6 +49,8 @@
 
 - Resolve mixed-case Windows environment references in `HERMES_HOME` for both Hermes configuration and skill paths. [#22304](https://github.com/morluto/rea/pull/22304). Thanks @Plastic-time.
 
+- Keep package verification from selecting client configurations and skill directories outside its temporary home through inherited environment variables. [#22509](https://github.com/morluto/rea/pull/22509). Thanks @Plastic-time.
+
 - Honor explicit `--threads` and `--type-aware` options in `npm run lint:typed` without passing duplicate flags to Oxlint. [#22383](https://github.com/morluto/rea/pull/22383). Thanks @Plastic-time.
 
 - Keep the generated product catalog and its provider digest stable across build locales. [#22325](https://github.com/morluto/rea/pull/22325). Thanks @Plastic-time.
