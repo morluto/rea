@@ -149,7 +149,7 @@ def breadcrumb_list(source, url):
         line_break.replace_with(" ")
     links = [
         (link, name) for link in trail.find_all("a", href=True)
-        if (name := " ".join(link.get_text().split()))
+        if (name := " ".join(link.get_text().split()) or " ".join(link.get("aria-label", "").split()))
     ]
     if not links:
         return None
@@ -287,10 +287,21 @@ def prepare_redirects(site):
             f'{sharing}\n<meta http-equiv="refresh" content="0; url=../{target}/"></head>\n'
             f'<body><h1><a href="../{target}/">{title}</a></h1></body></html>\n'
         )
-    for directory, markup in pages.items():
-        directory.mkdir()
-        (directory / "index.html").write_text(markup, encoding="utf-8")
-    redirects.write_text("\n".join(rules) + "\n", encoding="utf-8")
+    from website_i18n import publish_files
+
+    pending = {directory / "index.html": markup.encode("utf-8") for directory, markup in pages.items()}
+    pending[redirects] = ("\n".join(rules) + "\n").encode("utf-8")
+    try:
+        publish_files(site, pending, label="Redirect", prefix=".redirect-")
+    except BaseException as error:
+        for directory in pages:
+            try:
+                directory.rmdir()
+            except FileNotFoundError:
+                pass
+            except OSError as cleanup:
+                error.add_note(f"Redirect directory retained at {directory}: {cleanup}")
+        raise
 
 
 def prepare_assets(site):

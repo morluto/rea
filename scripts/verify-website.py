@@ -15,9 +15,10 @@ import xml.etree.ElementTree as ET
 from zipfile import BadZipFile, ZipFile
 from zlib import error as DeflateError
 
+import html5lib
 import yaml
 
-from website_references import html_named_anchors, render_markdown, valid_html_id
+from website_references import HTML_IDREF_TOKENS, html_named_anchors, render_markdown, valid_html_id
 from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, guide_edition, html_documents, link_relations, page_url, ranked_contributors, read_contributors, reject_json_constant, social_image_path, sync_pages
 from website_i18n import is_language_code, languages
 from website_references import (
@@ -44,7 +45,6 @@ from website_references import (
 INLINE_FRAGMENT_TAGS = frozenset(tag.lower() for tag in SVG_FRAGMENT_ELEMENTS)
 INLINE_FILE_TAGS = frozenset(tag.lower() for tag in SVG_FILE_ELEMENTS)
 LEGACY_ORIGIN = "morluto.github.io"
-HTML_IDREF_TOKENS = re.compile(r"[^ \t\n\r\f]+")
 RAW_REPOSITORY_ROUTES = {
     "raw.githubusercontent.com": "/morluto/rea/",
     "github.com": "/morluto/rea/raw/",
@@ -330,7 +330,7 @@ class HtmlReferences(PageMetadata):
         if tag == "a" and attributes.get("name"):
             self.has_named_anchors = True
         identifier = attributes.get("id")
-        if namespace == "html" and "id" in attributes and not valid_html_id(identifier):
+        if "id" in attributes and not valid_html_id(identifier):
             self.invalid_ids.append(identifier or "")
         if identifier is not None:
             if identifier in self.ids:
@@ -358,7 +358,8 @@ class HtmlReferences(PageMetadata):
                          or namespace == "svg" and tag in INLINE_FILE_TAGS and attribute in {"href", "xlink:href"}
                          or attribute == "href" and tag == "link"
                          and link_requires_file(attributes))
-                self.references.append((reference, attribute == selected_fragment_href, not asset))
+                svg_target = attribute == selected_fragment_href
+                self.references.append((reference, svg_target, not (asset or svg_target)))
         candidate_attribute = srcset_attribute(tag, attributes)
         if candidate_attribute is not None and candidate_attribute in attributes:
             found_candidate = False
@@ -428,14 +429,6 @@ class HtmlReferences(PageMetadata):
                     self.form_targets.append(("input[list]", target))
         if "data-copy" in attributes:
             self.copy_targets.append(attributes["data-copy"] or "")
-        if owns := attributes.get("aria-owns"):
-            for target in dict.fromkeys(HTML_IDREF_TOKENS.findall(owns)):
-                if target == identifier:
-                    self.ownership_errors.append(f"aria-owns references its own element: {target}")
-                elif target in self.owner_by_id:
-                    self.ownership_errors.append(f"multiple aria-owns owners for: {target}")
-                else:
-                    self.owner_by_id[target] = identifier
         if active := attributes.get("aria-activedescendant"):
             self.aria_targets.append(("aria-activedescendant", active))
         for attribute in (
@@ -445,6 +438,29 @@ class HtmlReferences(PageMetadata):
             if value := attributes.get(attribute):
                 for target in HTML_IDREF_TOKENS.findall(value):
                     self.aria_targets.append((attribute, target))
+
+    def collect_ownership(self, source):
+        if not any(name == "aria-owns" for name, _ in self.aria_targets):
+            return
+        parents = {}
+        pending = [(html5lib.parse(source, scripting=False), None)]
+        while pending:
+            node, ancestor = pending.pop()
+            identifier = node.get("id")
+            if identifier and ancestor:
+                parents[identifier] = ancestor
+            owner = identifier or ancestor
+            for target in dict.fromkeys(HTML_IDREF_TOKENS.findall(node.get("aria-owns") or "")):
+                if target == identifier:
+                    self.ownership_errors.append(f"aria-owns references its own element: {target}")
+                elif target in self.owner_by_id:
+                    self.ownership_errors.append(f"multiple aria-owns owners for: {target}")
+                else:
+                    self.owner_by_id[target] = owner
+            if node.tag != "{http://www.w3.org/1999/xhtml}template":
+                pending.extend((child, owner) for child in reversed(node))
+        for child, parent in parents.items():
+            self.owner_by_id.setdefault(child, parent)
 
     def ownership_cycles(self):
         visited = set()
@@ -705,6 +721,8 @@ def guide_fragment(page, value):
     fragment, directive = split_browser_fragment(value)
     if page and fragment not in page.ids and fragment not in page.named_anchors:
         fragment = unquote(fragment)
+        if fragment.lower() == "top" and fragment not in page.ids and fragment not in page.named_anchors:
+            fragment = ""
     return fragment, directive
 
 
@@ -856,7 +874,7 @@ def check_site(site, *, edition_codes=None, rtl_codes=None):
             return
         if stylesheet and target.suffix.lower() == ".css":
             stylesheet_links.setdefault(path, set()).add(target)
-        if checks_svg_fragment and url.fragment and (url.path or not url.query):
+        if checks_svg_fragment and url.fragment:
             check_svg_fragment(target, label, reference, unquote(url.fragment), document_links=document_links)
 
     for path in html_documents(site):
@@ -868,6 +886,7 @@ def check_site(site, *, edition_codes=None, rtl_codes=None):
         parser = HtmlReferences()
         parser.feed(source)
         parser.close()
+        parser.collect_ownership(source)
         pages[path] = parser
         if parser.has_named_anchors:
             parser.named_anchors = html_named_anchors(source)
@@ -996,7 +1015,7 @@ def check_site(site, *, edition_codes=None, rtl_codes=None):
             identifier = element.get("id")
             if identifier is None:
                 continue
-            if not HTML_IDREF_TOKENS.fullmatch(identifier):
+            if not valid_html_id(identifier):
                 errors.append(f"{label}: invalid SVG ID {identifier!r}")
             if identifier in identifiers:
                 errors.append(f"{label}: duplicate SVG ID {identifier!r}")
@@ -1030,6 +1049,11 @@ def check_site(site, *, edition_codes=None, rtl_codes=None):
 
 
 class WorkflowLoader(yaml.SafeLoader):
+    yaml_implicit_resolvers = {
+        initial: [rule for rule in rules if rule[0] not in ("tag:yaml.org,2002:bool", "tag:yaml.org,2002:null")]
+        for initial, rules in yaml.SafeLoader.yaml_implicit_resolvers.items()
+    }
+
     def compose_mapping_node(self, anchor):
         node = super().compose_mapping_node(anchor)
         seen = set()

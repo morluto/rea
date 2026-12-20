@@ -499,6 +499,66 @@ await test("printing Aegis keeps the calculation and captions without the intera
   assert.equal(await controls.filter({ visible: true }).count(), 6);
 });
 
+await test("printing omits interactive buttons and keeps the home demo result", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  const body =
+    '<!doctype html><html lang="en"><head>' +
+    '<link rel="stylesheet" href="/assets/styles.css"></head><body>' +
+    '<main class="home-page">' +
+    '<div class="showcase-tabs" data-showcase-tabs>' +
+    '<div class="showcase-tablist" role="tablist">' +
+    '<button type="button" role="tab" aria-selected="true">Hopper</button>' +
+    '<button type="button" role="tab" aria-selected="false" tabindex="-1">Aegis</button>' +
+    "</div></div>" +
+    '<figure class="percent-figure" data-percent-demo>' +
+    '<div class="percent-operation" role="group">' +
+    '<button type="button">200 + 10%</button>' +
+    '<button type="button">200 × 10%</button></div>' +
+    '<div class="percent-display">' +
+    '<span class="percent-expression">200 + 20 =</span>' +
+    "<strong data-percent-display>220</strong></div>" +
+    '<div class="percent-controls">' +
+    '<button type="button" class="percent-key">%</button>' +
+    '<button type="button" class="percent-key">=</button>' +
+    '<button type="button" class="percent-reset">Reset</button></div>' +
+    '<p class="percent-status" data-percent-status>' +
+    "10% of 200 is 20. Press = to add it.</p>" +
+    "</figure>" +
+    '<div class="step-selector">' +
+    '<button type="button" aria-pressed="true">Decode branches</button>' +
+    '<button type="button">Trace calls</button></div>' +
+    "</main></body></html>";
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === "/")
+      return route.fulfill({ contentType: "text/html", body });
+    if (url.pathname === "/assets/styles.css") {
+      return route.fulfill({
+        contentType: "text/css",
+        path: fileURLToPath(
+          new URL("public/assets/styles.css", import.meta.url),
+        ),
+      });
+    }
+    return route.abort();
+  });
+  await page.emulateMedia({ media: "print" });
+  await page.goto(origin + "/");
+  assert.equal(await page.locator("button:visible").count(), 0);
+  assert.equal(await page.locator(".showcase-tablist").isVisible(), false);
+  assert.equal(await page.locator(".percent-display").isVisible(), true);
+  assert.equal(await page.locator(".percent-status").isVisible(), true);
+  await page.emulateMedia({ media: "screen" });
+  assert.equal(await page.locator("button:visible").count(), 9);
+  assert.equal(await page.locator(".showcase-tablist").isVisible(), true);
+});
+
 await test("canceling a theme switch leaves the page and saved choice intact", async (t) => {
   const page = await openThemePage(t, (route) => route.abort());
   await page.goto(origin);

@@ -1,8 +1,8 @@
 import { z } from "zod";
 
 import type { CliArgvSchemas } from "./argvParser.js";
-import { CLI_OUTPUT_FORMATS } from "./cliOutput.js";
-import type { CliCommandEntry } from "./commandRegistry.js";
+import { CLI_OUTPUT_FORMATS, isTableFormat } from "./cliOutput.js";
+import { reportFormatsFor, type CliCommandEntry } from "./commandRegistry.js";
 import { declaredOptionType, optionFlagName } from "./optionFields.js";
 
 export const CLI_CUSTOM_GLOBAL_OPTIONS = z.object({
@@ -136,7 +136,7 @@ const globalOptionRows = ({
       "Filter output by key paths (e.g. foo,bar.baz,a[0,3])",
     ),
     optionRow(`format <${formats.join("|")}>`, "Output format"),
-    ...(formats.some((format) => format === "csv" || format === "tsv")
+    ...(formats.some(isTableFormat)
       ? [
           optionRow(
             "columns <fields>",
@@ -217,7 +217,10 @@ export const formatRegisteredCommandHelp = (
     args: definition.args,
     options: definition.options,
     alias: definition.alias,
-    globalOptions: commandGlobalOptions,
+    globalOptions: {
+      ...commandGlobalOptions,
+      formats: reportFormatsFor(definition) ?? CLI_OUTPUT_FORMATS,
+    },
   });
 
 export const formatCommandListHelp = (

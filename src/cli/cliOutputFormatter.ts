@@ -141,7 +141,18 @@ const loadYaml = (): Yaml =>
 
 const formatYaml = (value: unknown): string => {
   const { Document, isMap, isScalar, Scalar } = loadYaml();
-  const document = new Document(value);
+  const document = new Document(value, (_key: unknown, item: unknown) => {
+    if (
+      typeof item !== "string" ||
+      !item.endsWith("\n") ||
+      !item.includes(" ") ||
+      /[^ \t\n]/u.test(item)
+    )
+      return item;
+    const scalar = new Scalar(item);
+    scalar.type = Scalar.QUOTE_DOUBLE;
+    return scalar;
+  });
   const root = document.contents;
   const first = isMap(root) ? root.items[0]?.key : root;
   if (
@@ -150,7 +161,7 @@ const formatYaml = (value: unknown): string => {
     (first.value.startsWith("\ufeff") || first.value.includes("\n"))
   )
     first.type = Scalar.QUOTE_DOUBLE;
-  return document.toString();
+  return document.toString({ doubleQuotedAsJSON: true });
 };
 
 const formatDocument = (
@@ -369,7 +380,7 @@ const markdownHeadingKey = (key: string): string =>
 const markdownHeading = (path: readonly string[]): string =>
   `## ${escapeMarkdownText(path.join("."))}\n\n`;
 
-const markdownEdgeWhitespace = /[\t\f \p{Z}\ufeff]/u;
+const markdownEdgeWhitespace = /\s/u;
 
 const encodeMarkdownTableCell = (value: string): string =>
   encodeMarkdownEdges(escapeTableCell(value));

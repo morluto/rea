@@ -107,7 +107,7 @@ await test(
     t.mock.getter(globalThis, "navigator", () => ({
       clipboard: { writeText: denied },
     }));
-    headings[0].children[0].click();
+    headings[0].children[0].click({ defaultPrevented: false });
     assert.equal(toast.textContent, "Link added to address bar");
     assert.equal(
       window.history.replaceState.mock.calls[0].arguments[2],

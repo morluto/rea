@@ -161,5 +161,6 @@ export const discoverJavaScriptPreloadPaths = async (
       throw scope.cleanupFailure(outcome, [cleanup]);
     }
   }
+  assertJavaScriptAnalysisActive(signal);
   return { paths, limitations };
 };

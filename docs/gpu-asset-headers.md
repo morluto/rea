@@ -68,9 +68,10 @@ Detection reads the bytes, so the file name does not matter:
 `extent_check` is `consistent`, `truncated` or `trailing-bytes`. A
 disagreement is reported as a fact, not a refusal:
 
-- A truncated DDS keeps its partial `payload.bin` and reports
-  `payload_bytes` next to `expected_payload_bytes`. A DDS that ends at its
-  payload offset is `truncated` even when its size is not derived.
+- A DDS that ends at its payload offset reports `truncated` even when
+  its expected size is unknown. There is no `payload.bin` in this case.
+  When bytes follow the header, extraction keeps them all, including
+  any bytes beyond `expected_payload_bytes`.
 - A GLB, KTX or KTX2 region that ends past the file is not listed. A region
   is never clipped. A limitation names the region and the file end.
 - Bytes after every declared region are counted in a limitation.
@@ -84,6 +85,20 @@ disagreement is reported as a fact, not a refusal:
   Declared regions that fit within the file still list.
 
 Coverage is `complete` only when `extent_check` is `consistent`.
+
+For example, a 4×4 BC7 texture with a DX10 header, one layer and one
+mip needs one 16-byte block at offset 148. Check `payload_bytes` before
+selecting the region for extraction.
+
+| File length | `payload_bytes` | `extent_check`   | Extracted `payload.bin` |
+| ----------- | --------------- | ---------------- | ----------------------- |
+| 148         | 0               | `truncated`      | Absent                  |
+| 163         | 15              | `truncated`      | 15 bytes                |
+| 164         | 16              | `consistent`     | 16 bytes                |
+| 165         | 17              | `trailing-bytes` | 17 bytes                |
+
+The last file still reports `expected_payload_bytes: 16`. Its extra
+byte stays inside the extracted file.
 
 A short KTX header stops inspection before `extent_check` is available.
 Even a file of 6 to 11 bytes identifies KTX or KTX2 if every byte matches

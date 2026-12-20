@@ -214,6 +214,19 @@ for (const detail of [0, 1]) {
   });
 }
 
+await test("a canceled suggestion dismissal keeps the offer and its language", async (t) => {
+  const { notices, focusPicker, remember } = setupLanguageTest(t, ["hi"]);
+  await import("./public/assets/i18n.js?dismiss-canceled");
+  const click = Object.assign(new Event("click", { cancelable: true }), {
+    detail: 0,
+  });
+  click.preventDefault();
+  notices[0].children[1].click(click);
+  assert.equal(notices.length, 1);
+  assert.equal(remember.mock.callCount(), 0);
+  assert.equal(focusPicker.mock.callCount(), 0);
+});
+
 for (const focusInside of [true, false]) {
   await test(`a language choice in another tab dismisses the offer with focus ${focusInside ? "inside" : "outside"}`, async (t) => {
     const { notices, focusPicker, remember } = setupLanguageTest(t, ["hi"]);

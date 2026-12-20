@@ -938,6 +938,22 @@ class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
             "valid.svg: missing local target: missing.png",
         ])
 
+    def test_inline_foreign_ids_follow_document_token_rules(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<svg><g id="two words"/><path id/><path id="icon&#160;"/></svg>'
+                '<math><mi id="bad&#9;tab">x</mi></math>'
+                '<template><svg><g id="not active"/></svg></template>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "invalid HTML ID" in error], [
+            "index.html: invalid HTML ID 'two words'",
+            "index.html: invalid HTML ID ''",
+            "index.html: invalid HTML ID 'bad\\ttab'",
+        ])
+
     def test_standalone_svg_ids_must_be_nonempty_tokens(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -967,6 +983,24 @@ class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
                 "sprite.svg: missing SVG fragment: #gone",
                 "sprite.svg: missing SVG fragment: #missing",
             ])
+
+    def test_svg_filter_inheritance_requires_live_fragment_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "diagram.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" '
+                'xmlns:xlink="http://www.w3.org/1999/xlink">'
+                '<filter id="base"/><filter href="#base"/><filter href="#missing"/>'
+                '<filter xlink:href="#missing-xlink"/></svg>', encoding="utf-8")
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1></body></html>', encoding="utf-8")
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if error.startswith("diagram.svg:")], [
+            "diagram.svg: missing SVG fragment: #missing",
+            "diagram.svg: missing SVG fragment: #missing-xlink",
+        ])
 
     def test_svg_asset_href_and_xlink_targets_are_local_references(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1038,6 +1072,39 @@ class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
             ],
         )
         self.assertEqual(references, 5)
+
+    def test_svg_foreign_html_styles_check_local_urls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "present.png").touch()
+            (site / "diagram.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" '
+                'xmlns:h="http://www.w3.org/1999/xhtml">'
+                '<defs><filter id="blur"/></defs>'
+                '<foreignObject width="80" height="40">'
+                '<h:div style="background-image:url(present.png); filter:url(#blur)">A</h:div>'
+                '<h:div style="background:url(missing-style.png); filter:url(#missing)">B</h:div>'
+                '<h:style>.sheet { background: url(missing-sheet.png) }</h:style>'
+                '<h:style type="text/plain">.plain { background: url(ignored-plain.png) }</h:style>'
+                '<h:div fill="url(ignored-fill.svg)"></h:div>'
+                '</foreignObject></svg>',
+                encoding="utf-8",
+            )
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1></body></html>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual(
+            [error for error in errors if error.startswith("diagram.svg:")],
+            [
+                "diagram.svg: missing local target: missing-style.png",
+                "diagram.svg: missing local target: missing-sheet.png",
+                "diagram.svg: missing SVG fragment: #missing",
+            ],
+        )
 
 
 class WebsiteSitemapStructureChecks(unittest.TestCase):
