@@ -163,6 +163,7 @@ it("reuses a complete shared source graph without weakening missing-source check
 it("checks a shared broken source path once without rejecting its healthy siblings", () => {
   const missing = `ev_${"0".repeat(64)}`;
   const healthy = observation("/healthy");
+  const waiting = observation("/waiting", [healthy.evidence_id]);
   const shared = observation("/shared", [missing]);
   const branch = observation("/branch", [shared.evidence_id]);
   const other = observation("/other", [
@@ -170,7 +171,7 @@ it("checks a shared broken source path once without rejecting its healthy siblin
     healthy.evidence_id,
   ]);
   const records = new Map(
-    [healthy, shared, branch, other].map((record) => [
+    [healthy, waiting, shared, branch, other].map((record) => [
       record.evidence_id,
       record,
     ]),
@@ -185,7 +186,9 @@ it("checks a shared broken source path once without rejecting its healthy siblin
   expect(check([branch.evidence_id, healthy.evidence_id])).toBe(false);
   expect(check([other.evidence_id])).toBe(false);
   expect(check([healthy.evidence_id])).toBe(true);
-  expect(check([healthy.evidence_id, shared.evidence_id])).toBe(false);
+  expect(check([waiting.evidence_id, shared.evidence_id])).toBe(false);
+  expect(reads).not.toContain(waiting.evidence_id);
+  expect(check([waiting.evidence_id])).toBe(true);
   expect(reads.filter((id) => id === shared.evidence_id)).toHaveLength(1);
   expect(reads.filter((id) => id === missing)).toHaveLength(1);
 });
