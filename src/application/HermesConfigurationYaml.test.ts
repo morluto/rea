@@ -851,3 +851,26 @@ describe("Hermes registration refresh through inherited merges", () => {
     });
   });
 });
+
+it("preserves aliased keys when a refresh renames their surviving anchor", () => {
+  const source = [
+    "field: &field env",
+    "mcp_servers:",
+    "  rea: &server",
+    "    command: old",
+    "    *field : {A: '1'}",
+    "later: &field other",
+    "observer: *server",
+    "",
+  ].join("\n");
+  const updated = editReaRegistration(source, {
+    command: "new",
+    env: { A: "2" },
+  });
+  expect(parseHermesConfigurationYaml(updated)).toEqual({
+    field: "env",
+    mcp_servers: { rea: { command: "new", env: { A: "2" } } },
+    later: "other",
+    observer: { command: "old", env: { A: "1" } },
+  });
+});
