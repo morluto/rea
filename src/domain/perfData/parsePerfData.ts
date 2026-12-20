@@ -345,20 +345,21 @@ const LIMITATIONS = [
   "Callchains, sampled instruction addresses, module build identities and symbol names are absent; resolved functions require a later step.",
 ];
 
-const noHeaderRecording = (
+const emptyRecording = (
   artifact: PerfDataArtifact,
   diagnostics: Diagnostic[],
-): PerfData => ({
-  recording_id: digest("perf_data", artifact.sha256),
-  format: "perf-data",
-  artifact,
-  file_header: {
+  fileHeader: PerfData["file_header"] = {
     magic: null,
     byte_order: null,
     header_bytes: null,
     attribute_bytes: null,
     feature_bitmap: null,
   },
+): PerfData => ({
+  recording_id: digest("perf_data", artifact.sha256),
+  format: "perf-data",
+  artifact,
+  file_header: fileHeader,
   attribute_section: INERT_SECTION,
   data_section: INERT_SECTION,
   events: [],
@@ -371,21 +372,6 @@ const noHeaderRecording = (
   },
   source_coverage: coverage(false),
   limitations: LIMITATIONS,
-});
-
-const emptyRecording = (
-  artifact: PerfDataArtifact,
-  diagnostics: Diagnostic[],
-  byteOrder: "little-endian" | "big-endian",
-): PerfData => ({
-  ...noHeaderRecording(artifact, diagnostics),
-  file_header: {
-    magic: "PERFILE2",
-    byte_order: byteOrder,
-    header_bytes: 0,
-    attribute_bytes: 0,
-    feature_bitmap: "absent",
-  },
 });
 
 const withIds = (
@@ -434,7 +420,7 @@ export const parsePerfData = (
         ? `The file ends after ${bytes.length} of the 8 magic bytes, so its sections were not read.`
         : "The file does not start with the PERFILE2 magic in either byte order.",
     );
-    return ok(noHeaderRecording(artifact, state.diagnostics));
+    return ok(emptyRecording(artifact, state.diagnostics));
   }
   const read = new BinaryReader(bytes, little, PERF_DATA_READER_FORMAT);
   const order = little ? "little-endian" : "big-endian";
@@ -442,6 +428,10 @@ export const parsePerfData = (
   const headerBytes = headerSizePresent
     ? safeInteger(read.word(HEADER_SIZE_FIELD, 64))
     : null;
+  const rawStride =
+    bytes.length >= ATTR_SIZE_FIELD + 8
+      ? safeInteger(read.word(ATTR_SIZE_FIELD, 64))
+      : null;
   const headerUnrepresentable = headerSizePresent && headerBytes === null;
   const headerTruncated =
     !headerSizePresent || (headerBytes !== null && bytes.length < headerBytes);
@@ -462,9 +452,16 @@ export const parsePerfData = (
             ? `The header declares ${headerBytes} bytes but the file ends at ${bytes.length}, so its sections were not read.`
             : `The header declares ${headerBytes} bytes; this inventory accepts the ${HEADER_BYTES_WITHOUT_FEATURES}- and ${HEADER_BYTES_WITH_FEATURES}-byte layouts.`,
     );
-    return ok(emptyRecording(artifact, state.diagnostics, order));
+    return ok(
+      emptyRecording(artifact, state.diagnostics, {
+        magic: "PERFILE2",
+        byte_order: order,
+        header_bytes: headerBytes,
+        attribute_bytes: rawStride,
+        feature_bitmap: null,
+      }),
+    );
   }
-  const rawStride = safeInteger(read.word(ATTR_SIZE_FIELD, 64));
   const stride = rawStride ?? 0;
   if (rawStride === null)
     diagnose(

@@ -8,6 +8,8 @@ import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { perfDataSchema } from "../../domain/perfData/perfData.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import {
+  PERF_HEADER_BYTES,
+  PERF_STRIDE,
   buildPerfRecording,
   perfEntry,
 } from "../../../tests/fixtures/perfData.js";
@@ -56,6 +58,28 @@ it("binds the published source bytes to complete Evidence", async () => {
     ]);
     expect(value.summary).toMatchObject({ events: 2, identifiers: 2 });
     expect(result.value.observation).toEqual(value.artifact);
+  } finally {
+    await resources.close();
+  }
+});
+
+it("retains readable big-endian header fields in partial Evidence", async () => {
+  const { path } = await inputFile(
+    buildPerfRecording({ little: false }).subarray(0, 72),
+  );
+  const resources = new ArtifactResourceScope();
+  try {
+    const result = await inspectPerfDataEvidence({ path }, resources);
+    if (!result.ok) throw result.error;
+    const value = perfDataSchema.parse(result.value.evidence.normalized_result);
+    expect(value.file_header).toEqual({
+      magic: "PERFILE2",
+      byte_order: "big-endian",
+      header_bytes: PERF_HEADER_BYTES,
+      attribute_bytes: PERF_STRIDE,
+      feature_bitmap: null,
+    });
+    expect(value.source_coverage.status).toBe("partial");
   } finally {
     await resources.close();
   }

@@ -153,12 +153,30 @@ describe("parsePerfData rejection diagnostics", () => {
     ]);
   });
 
-  it("reports a header shorter than the fixed layout", () => {
-    const archive = parsed(buildPerfRecording().subarray(0, 0x40));
-    expect(archive.diagnostics).toEqual([
-      expect.objectContaining({ code: "truncated-header" }),
-    ]);
-  });
+  it.each([
+    [8, null, null],
+    [15, null, null],
+    [16, PERF_HEADER_BYTES, null],
+    [23, PERF_HEADER_BYTES, null],
+    [24, PERF_HEADER_BYTES, PERF_STRIDE],
+    [72, PERF_HEADER_BYTES, PERF_STRIDE],
+    [103, PERF_HEADER_BYTES, PERF_STRIDE],
+  ] as const)(
+    "reports only complete fields in a %i-byte prefix",
+    (length, size, stride) => {
+      const archive = parsed(buildPerfRecording().subarray(0, length));
+      expect(archive.file_header).toEqual({
+        magic: "PERFILE2",
+        byte_order: "little-endian",
+        header_bytes: size,
+        attribute_bytes: stride,
+        feature_bitmap: null,
+      });
+      expect(archive.diagnostics).toEqual([
+        expect.objectContaining({ code: "truncated-header" }),
+      ]);
+    },
+  );
 
   it("names a missing size field as truncation, not an unsafe value", () => {
     const archive = parsed(buildPerfRecording().subarray(0, 0x0c));
@@ -176,11 +194,17 @@ describe("parsePerfData rejection diagnostics", () => {
     expect(archive.diagnostics).toEqual([
       expect.objectContaining({ code: "unsupported-header" }),
     ]);
+    expect(archive.file_header.header_bytes).toBeNull();
     expect(archive.diagnostics[0]?.message).toContain("MAX_SAFE_INTEGER");
   });
 
   it("distinguishes a complete unsupported header from missing bytes", () => {
     const archive = parsed(buildPerfRecording({ headerBytes: 112 }));
+    expect(archive.file_header).toMatchObject({
+      header_bytes: 112,
+      attribute_bytes: PERF_STRIDE,
+      feature_bitmap: null,
+    });
     expect(archive.diagnostics).toEqual([
       expect.objectContaining({ code: "unsupported-header" }),
     ]);
