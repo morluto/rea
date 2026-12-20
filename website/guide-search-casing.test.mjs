@@ -47,6 +47,10 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
           path: "/tr/guides/setup/",
           sections: [
             ["IDA kurulumu", "ida"],
+            ["Where does “Export notes” go?", "english"],
+            ["Wohin führt „Notizen exportieren“?", "german"],
+            ["Où va « Exporter les notes » ?", "french"],
+            ["「Export notes」（匯出筆記）最終做了什麼？", "chinese"],
             ["Ｇｈｉｄｒａのセットアップ", "ja-ghidra"],
             ["پیکربندی", "setup"],
             ["كتاب", "book"],
@@ -81,6 +85,14 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
   assert.deepEqual(await lookup("IDA kurulumu"), ["#ida"]);
   assert.deepEqual(await lookup("ida kurulumu"), ["#ida"]);
   assert.deepEqual(await lookup("ｉｄａ kurulumu"), ["#ida"]);
+  assert.deepEqual(await lookup('"Export notes"'), [
+    "#english",
+    "#french",
+    "#chinese",
+  ]);
+  assert.deepEqual(await lookup('"Notizen exportieren"'), ["#german"]);
+  assert.deepEqual(await lookup('"Exporter les notes"'), ["#french"]);
+  assert.deepEqual(await lookup("'Export notes'"), []);
   document.documentElement.lang = "ja";
   assert.deepEqual(await lookup("Ｇｈｉｄｒａ セットアップ"), ["#ja-ghidra"]);
   assert.deepEqual(await lookup("Ghidra セットアップ"), ["#ja-ghidra"]);
