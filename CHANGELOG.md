@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preserve SystemRoot in isolated client verification environments so Node.js can start on Windows. Thanks @Plastic-time.
+
 - Preserve spaces in YAML fields that contain only blank lines. [#22860](https://github.com/morluto/rea/pull/22860). Thanks @Plastic-time.
 
 - Reject a doubled opening bracket in a single `--filter-output` index before running the command. [#22827](https://github.com/morluto/rea/pull/22827). Thanks @Plastic-time.
