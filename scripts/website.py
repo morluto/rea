@@ -793,6 +793,9 @@ def new_page(root, route, title, description):
         if original in reading_pages(site):
             raise ValueError(f"{route}/ is a generated translation of {original.relative_to(site)}")
     path = site.joinpath(*parts.parts, "index.html")
+    for parent in path.relative_to(site).parents:
+        if (site / parent).is_symlink():
+            raise ValueError(f"Cannot create a page through a linked directory: {parent}")
     if not path.resolve().is_relative_to(site.resolve()):
         raise ValueError("The new page must stay inside website/public.")
     if path.exists() or path.is_symlink():
@@ -802,7 +805,9 @@ def new_page(root, route, title, description):
         edition = site / localized_path(path.relative_to(site), language["code"])
         for parent in edition.relative_to(site).parents:
             directory = site / parent
-            if not directory.is_dir() and (directory.exists() or directory.is_symlink()):
+            if directory.is_symlink():
+                raise ValueError(f"Cannot publish a page through a linked directory: {parent}")
+            if not directory.is_dir() and directory.exists():
                 raise ValueError(f"Publishing this page needs a directory at {parent.as_posix()}")
         if edition.exists() or edition.is_symlink():
             raise ValueError(f"Publishing this page would overwrite {edition.relative_to(site).as_posix()}")

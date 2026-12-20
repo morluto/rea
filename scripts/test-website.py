@@ -2460,6 +2460,27 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 WEBSITE.new_page(root, "demo", "Demo", "Guide")
             self.assertEqual(page.read_text(), "Another author's draft")
 
+    def test_new_page_rejects_linked_route_directories(self):
+        for route in ("demo", "fr/demo"):
+            with self.subTest(route=route), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                site = root / "website/public"
+                target = site / "other"
+                target.mkdir(parents=True)
+                link = site / route
+                link.parent.mkdir(exist_ok=True)
+                link.symlink_to(target, target_is_directory=True)
+                templates = root / "website/templates"
+                templates.mkdir()
+                (templates / "page.html").write_text("<main>$title</main>")
+                inventory = [{"code": "en"}, {"code": "fr"}]
+                with patch.object(website_i18n, "languages", return_value=inventory), patch.object(
+                    WEBSITE, "shared_blocks", return_value={}
+                ), self.assertRaisesRegex(ValueError, "link"):
+                    WEBSITE.new_page(root, "demo", "Demo", "Guide")
+                self.assertFalse((target / "index.html").exists())
+                self.assertFalse((site / "demo/index.html").exists())
+
     def test_new_page_preserves_dangling_html_links(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
