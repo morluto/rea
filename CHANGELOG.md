@@ -1131,6 +1131,8 @@
 
 - Save analysis snapshots faster by reusing validation while preserving their canonical bytes.
 
+- Keep one exportable snapshot binding per query when results switch between provider and workflow execution. [#22359](https://github.com/morluto/rea/pull/22359). Thanks @MalikAhed.
+
 - Point Objective-C class-label refusals to dispatch metadata when the current session has an available reader. [#8185](https://github.com/morluto/rea/issues/8185).
 
 - Avoid copying Kubernetes audit log text that will only contribute to aggregate counts, keeping sampled fields and source ranges intact.
