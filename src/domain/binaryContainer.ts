@@ -25,6 +25,15 @@ export const hasElfMagic = (bytes: Uint8Array): boolean =>
   bytes[2] === 0x4c &&
   bytes[3] === 0x46;
 
+const ELF_MAGIC = [0x7f, 0x45, 0x4c, 0x46] as const;
+
+export const claimsElfImage = (bytes: Uint8Array, fileSize: number): boolean =>
+  hasElfMagic(bytes) ||
+  (bytes.length > 0 &&
+    bytes.length === fileSize &&
+    bytes.length < ELF_MAGIC.length &&
+    bytes.every((byte, index) => byte === ELF_MAGIC[index]));
+
 export const hasXarMagic = (bytes: Uint8Array): boolean =>
   bytes.length >= 4 &&
   bytes[0] === 0x78 &&
