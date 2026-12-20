@@ -587,7 +587,7 @@ const readOpenedBinaryTarget = async (
       ))
     ) {
       const format = await zipRootFormatByContent(
-        classificationPath,
+        artifactNameForClassification(classifiedAs, path),
         metadata.size,
         (position, length) => readHandleRange(handle, position, length, signal),
       );
