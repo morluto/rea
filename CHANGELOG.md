@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Preserve leading zeros in string counters when replaying recorded creates and updates. Thanks @Plastic-time.
+- Preserve leading zeros in string counters when replaying recorded creates and updates. [#22851](https://github.com/morluto/rea/pull/22851). Thanks @Plastic-time.
 
 - Preserve emoji and single-space lines in long double-quoted YAML output. [#22779](https://github.com/morluto/rea/pull/22779). Thanks @Plastic-time.
 
