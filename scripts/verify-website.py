@@ -17,7 +17,7 @@ from zlib import error as DeflateError
 import yaml
 
 from website_references import html_named_anchors, render_markdown, valid_html_id
-from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, html_documents, link_relations, page_url, ranked_contributors, read_contributors, social_image_path, sync_pages
+from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, html_documents, link_relations, page_url, ranked_contributors, read_contributors, reject_json_constant, social_image_path, sync_pages
 from website_i18n import is_language_code, languages
 from website_references import (
     css_references,
@@ -615,10 +615,6 @@ def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None, ed
         except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as error:
             errors.append(f"Social preview PNG is invalid: {preview}: {error}")
     return len(indexable), errors
-
-
-def reject_json_constant(value):
-    raise ValueError(f"invalid JSON constant {value}")
 
 
 def guide_object(pairs):

@@ -1606,6 +1606,27 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, f"duplicate contributor field: {field}"):
                         WEBSITE.contributor_block(root)
 
+    def test_contributor_snapshot_rejects_non_json_numbers_in_extra_fields(self):
+        data = json.loads((ROOT / "website/public/contributors/people.json").read_text())
+        data["contributors"] = data["contributors"][:1]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "website/public/contributors/people.json"
+            path.parent.mkdir(parents=True)
+            for value in ("NaN", "Infinity", "-Infinity"):
+                with self.subTest(value=value):
+                    data["contributors"][0]["extra"] = float(value)
+                    path.write_text(json.dumps(data))
+                    with self.assertRaisesRegex(ValueError, "invalid JSON constant"):
+                        WEBSITE.read_contributors(path)
+            path.write_text("previous")
+            with patch.object(WEBSITE, "collect_contributors", return_value=data), \
+                    patch("website_contributor_grid.write_avatar_grid", side_effect=lambda _, dest: dest.touch()) as render:
+                with self.assertRaises(ValueError):
+                    WEBSITE.refresh_contributors(root)
+                render.assert_not_called()
+            self.assertEqual(path.read_text(), "previous")
+
     def test_contributor_snapshot_rejects_malformed_identity_and_unsafe_links(self):
         original = json.loads((ROOT / "website/public/contributors/people.json").read_text())
         for field, value in (("commits", 0), ("id", True), ("id", 0), ("login", ""), ("type", "unknown"),
