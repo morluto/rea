@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+import { parseCliGlobalArguments } from "../cliBuiltinArguments.js";
+import { cliCommand } from "./commandRegistry.js";
+import type { CliInstance } from "./types.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   declaredOptionType,
@@ -174,6 +177,17 @@ export const cliOptionValueFlags = (
       .map(([, short]) => `-${short}`),
   ].sort();
 };
+
+export const parseRegisteredCliArguments = (
+  cli: CliInstance,
+  arguments_: readonly string[],
+) =>
+  parseCliGlobalArguments(arguments_, (name) => {
+    const entry = cliCommand(cli, name);
+    return entry === undefined
+      ? undefined
+      : new Set(cliOptionValueFlags(entry.definition));
+  });
 
 export const parseCliArgv = (
   argv: readonly string[],
