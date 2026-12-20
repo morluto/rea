@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Mark created, deleted, unreadable, format-change and binary desktop state
+  changes incomplete instead of reporting them complete with zero counts.
+
 - Preserve an independent recovery snapshot when the first setup backup path is a hard link, instead of accepting the shared inode as the backup and restricting the live file's mode.
 
 - Report an NTFS MFT file cut inside its four-byte `FILE` magic as truncated.
