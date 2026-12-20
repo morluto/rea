@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Keep Unicode letters, marks, numbers, pictographs and currency symbols when matching list filters, sort keys and write references. Thanks @Plastic-time.
+- Keep Unicode letters, marks, numbers, pictographs and currency symbols when matching list filters, sort keys and write references. [#22882](https://github.com/morluto/rea/pull/22882). Thanks @Plastic-time.
 
 - Preserve spaces in YAML fields that contain only blank lines. [#22860](https://github.com/morluto/rea/pull/22860). Thanks @Plastic-time.
 
