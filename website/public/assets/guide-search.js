@@ -29,7 +29,7 @@ function initializeGuideSearch() {
 
   const locale = () => document.documentElement.lang || undefined;
   const normalize = (text) =>
-    text.normalize("NFC").replaceAll("’", "'").toLocaleLowerCase(locale());
+    text.normalize("NFC").replaceAll(/[‘’]/g, "'").toLocaleLowerCase(locale());
   let revision = 0;
   let query = "";
   let request;

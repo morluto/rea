@@ -308,3 +308,46 @@ await test("guide labels are normalized once per locale across searches", async 
   await links.first().waitFor({ timeout: 3000 });
   assert.equal(await page.evaluate(() => window.titleReads), 2);
 });
+
+await test("typed straight quotes match an opening single quotation mark", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const origin = "https://rea.tools";
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/")
+      return route.fulfill({
+        contentType: "text/html",
+        body: '<!doctype html><html lang="nl"><meta charset="utf-8"><meta name="guide-search" content="/index.json"><div class="page-heading"><p class="breadcrumb"></p></div><script src="/guide-search.js"></script></html>',
+      });
+    if (url.pathname === "/guide-search.js")
+      return route.fulfill({
+        path: fileURLToPath(
+          new URL("public/assets/guide-search.js", import.meta.url),
+        ),
+      });
+    if (url.pathname === "/i18n.js")
+      return route.fulfill({
+        path: fileURLToPath(new URL("public/assets/i18n.js", import.meta.url)),
+      });
+    if (url.pathname === "/index.json")
+      return route.fulfill({
+        json: [
+          {
+            title: "Waar gaat ‘Export notes’ naartoe?",
+            path: "/export-notes/",
+            sections: [],
+          },
+        ],
+      });
+    return route.abort();
+  });
+  await page.goto(origin);
+  await page.getByRole("searchbox").fill("'Export notes'");
+  await page
+    .getByRole("link", { name: "Waar gaat ‘Export notes’ naartoe?" })
+    .waitFor({ timeout: 3000 });
+});
