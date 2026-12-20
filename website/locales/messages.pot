@@ -15415,18 +15415,18 @@ msgctxt "runtime"
 msgid "Search guides"
 msgstr ""
 
-#: website/public/assets/guide-search.js:88
+#: website/public/assets/guide-search.js:92
 #, python-brace-format
 msgctxt "runtime"
 msgid "Results ({count})"
 msgstr ""
 
-#: website/public/assets/guide-search.js:93
+#: website/public/assets/guide-search.js:97
 msgctxt "runtime"
 msgid "No matching guides"
 msgstr ""
 
-#: website/public/assets/guide-search.js:100
+#: website/public/assets/guide-search.js:104
 msgctxt "runtime"
 msgid "Guide search unavailable"
 msgstr ""
@@ -15452,53 +15452,53 @@ msgctxt "runtime"
 msgid "REA on GitHub ({count})"
 msgstr ""
 
-#: website/public/assets/main.js:84 website/public/assets/main.js:251
+#: website/public/assets/main.js:104 website/public/assets/main.js:271
 msgctxt "runtime"
 msgid "Copied"
 msgstr ""
 
-#: website/public/assets/main.js:86
+#: website/public/assets/main.js:106
 msgctxt "runtime"
 msgid "Code copied to clipboard."
 msgstr ""
 
-#: website/public/assets/main.js:96
+#: website/public/assets/main.js:116
 msgctxt "runtime"
 msgid "Selected"
 msgstr ""
 
-#: website/public/assets/main.js:98
+#: website/public/assets/main.js:118
 msgctxt "runtime"
 msgid "Code selected. Use your keyboard to copy it."
 msgstr ""
 
-#: website/public/assets/main.js:240
+#: website/public/assets/main.js:260
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr ""
 
-#: website/public/assets/main.js:264
+#: website/public/assets/main.js:284
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr ""
 
-#: website/public/assets/page.js:109
+#: website/public/assets/page.js:110
 #, python-brace-format
 msgctxt "runtime"
 msgid "Copy link to section: {heading}"
 msgstr ""
 
-#: website/public/assets/page.js:123
+#: website/public/assets/page.js:124
 msgctxt "runtime"
 msgid "Link copied"
 msgstr ""
 
-#: website/public/assets/page.js:127 website/public/assets/page.js:131
+#: website/public/assets/page.js:128 website/public/assets/page.js:132
 msgctxt "runtime"
 msgid "Link added to address bar"
 msgstr ""
 
-#: website/public/assets/page.js:150 website/public/assets/page.js:155
+#: website/public/assets/page.js:151 website/public/assets/page.js:156
 msgctxt "runtime"
 msgid "On this page"
 msgstr ""

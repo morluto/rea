@@ -144,7 +144,7 @@ against the ELF before applying names.
 
 ## Segments
 
-Each header-declared segment is one entry named `segment-<index>.bin`, for
+Each complete segment header yields an entry named `segment-<index>.bin`, for
 example `segment-00.bin`, so two builds pair segments by position. Its
 `source_location` is the segment data in the image file. `format_metadata`
 (`esp-image-segment`) records `index`, `load_addr`, `data_len`,
@@ -185,8 +185,19 @@ supports and esptool builds for) to 64 KiB, segments from `0x42200000` to
 `0x43000000` are `unknown`. Ranges follow ESP-IDF's `should_map`, not esptool's
 wider placement ranges.
 
-A segment cut short by the end of the file is the bytes the file holds, with
-an entry limitation that gives the declared length.
+For a short capture, compare the root's `header.segment_count` with the
+number of segment entries. Then compare each entry's
+`format_metadata.data_len` with `source_location.length`. The first gives
+the length in the segment header. The second counts captured bytes and
+can agree with `declared_size` even when the segment is incomplete.
+
+For example, an ESP32 header can declare two segments in a 36-byte
+capture. The first segment header at offset 24 declares 16 bytes, but
+only four bytes remain at offset 32. Inspection lists just
+`segment-00.bin` with `declared_size: 4` and `data_len: 16`. Extraction
+succeeds and writes four bytes. A capture ending at offset 28 lacks even
+the first complete segment header, so it lists no segments. Both
+inventories report unknown coverage.
 
 Artifact comparison uses each segment's `load_addr` and `data_len` as its
 declaration, so a segment that moves with unchanged bytes is `changed` in

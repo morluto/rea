@@ -829,3 +829,43 @@ await test("a short home page starts navigation at its first section", async (t)
     .locator('[data-home-nav] a[href="#deeper"][aria-current="location"]')
     .waitFor({ state: "attached" });
 });
+
+await test("navigation menus leave a canceled Escape to the active control", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html>
+    <details class="language-picker">
+      <summary>Language</summary><a href="/en/" data-language="en">English</a>
+    </details>
+    <details data-home-nav>
+      <summary><span data-home-nav-current>Contents</span></summary>
+      <a href="#entry">Entry</a>
+    </details>
+    <section id="entry">Entry</section>
+    <script type="module" src="i18n.js"></script>
+    <script type="module" src="home.js"></script>`,
+  );
+  for (const selector of [".language-picker", "[data-home-nav]"]) {
+    await t.test(selector, async () => {
+      const menu = page.locator(selector);
+      const summary = menu.locator("summary");
+      const link = menu.locator("a");
+      await summary.press("Enter");
+      await link.evaluate((node) => {
+        node.addEventListener("keydown", (event) => event.preventDefault(), {
+          once: true,
+        });
+      });
+      await link.press("Escape");
+      assert.ok(await menu.evaluate((el) => el.open));
+      assert.ok(await link.evaluate((el) => el === document.activeElement));
+      await page.keyboard.press("Escape");
+      assert.equal(await menu.evaluate((el) => el.open), false);
+      assert.ok(await summary.evaluate((el) => el === document.activeElement));
+    });
+  }
+});

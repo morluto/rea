@@ -29,7 +29,11 @@ function initializeGuideSearch() {
 
   const locale = () => document.documentElement.lang || undefined;
   const normalize = (text) =>
-    text.normalize("NFC").replaceAll(/[‘’]/g, "'").toLocaleLowerCase(locale());
+    (/^fa(?:-|$)/i.test(locale()) ? text.replaceAll("\u200c", "") : text)
+      .normalize("NFC")
+      .replaceAll(/[\u064b-\u0652]/gu, "")
+      .replaceAll(/[‘’]/g, "'")
+      .toLocaleLowerCase(locale());
   let revision = 0;
   let query = "";
   let request;
@@ -98,6 +102,7 @@ function initializeGuideSearch() {
       if (current === revision) {
         clearResults();
         setStatus(() => t("Guide search unavailable"));
+        query = undefined;
       }
     }
   }
@@ -131,6 +136,7 @@ function guideMatcher(query, normalize, labels) {
     localized: normalize(term),
     ascii: /^[A-Za-z]+$/.test(term) ? term.toLowerCase() : undefined,
   }));
+  if (terms.every((term) => !term.localized)) return () => false;
   return (text) => {
     let label = labels.get(text);
     if (!label) {

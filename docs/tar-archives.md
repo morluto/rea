@@ -41,14 +41,24 @@ The root occurrence's `format_metadata` (`kind: "tar"`) records:
 
 Each member's `format_metadata` (`kind: "tar-entry"`) records its header and
 data offsets in the tar stream, typeflag, permission bits, uid, gid, user and
-group names, mtime and link target. `compare-artifacts` compares the
-typeflag, mode and link target. Owners and times vary between otherwise
-equal builds, so it does not compare them. For stored tar,
+group names, mtime and decoded link name. `compare-artifacts` compares the
+typeflag, mode and stored link target. Owners and times vary between
+otherwise equal builds, so it does not compare them. For stored tar,
 `source_location` is the member's byte range in the file. For gzip, offsets
 are positions in the decompressed stream, so `source_location` is null.
 
 Coverage is `complete` only when the walk reached the end-of-archive marker
 and only zero bytes follow it.
+
+## Compare symlinks with matching display names
+
+For a symbolic link, check `link_target.hex` on the occurrence when
+`format_metadata.link_name` looks identical across two archives. For
+example, a pax `linkpath` containing `e92e78` in hex displays as `é.x`
+after Latin-1 decoding. Its `link_target.text` is `null` because the bytes
+are invalid UTF-8. A UTF-8 target of `é.x` has the same display name but
+stores `c3a92e78`. For otherwise identical symlinks at the same path,
+`compare-artifacts` reports a `content` change.
 
 ## Check for a second archive after the end marker
 

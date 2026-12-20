@@ -7,9 +7,12 @@ const FIXED_CEILING_HELPERS = new Map([
   ["artifactFixedLimitFailure", 0],
 ]);
 
+const FIXED_ALLOWANCE = "fixedAllowance";
+const DECLARATION_NAMES = [FIXED_ALLOWANCE, ...FIXED_CEILING_HELPERS.keys()];
+
 const OWNER_KEYS = new Set([
   "limit",
-  "fixedAllowance",
+  FIXED_ALLOWANCE,
   "hostCapacity",
   "measuredExhaustion",
 ]);
@@ -117,17 +120,23 @@ const authoredOnly = (options) => {
  * @param {string} path
  */
 export const fixedCeilingFacts = (content, path) => {
+  const countAuthored =
+    content.includes("AnalysisResourceConstraintError") ||
+    content.includes("parseLimitConstraint");
+  const declarations = new Map();
+  let authoredOnlyRefusals = 0;
+  if (
+    !countAuthored &&
+    !content.includes("\\") &&
+    !DECLARATION_NAMES.some((name) => content.includes(name))
+  )
+    return { declarations, authoredOnlyRefusals };
   const source = ts.createSourceFile(
     path,
     content,
     ts.ScriptTarget.Latest,
     true,
   );
-  const countAuthored =
-    content.includes("AnalysisResourceConstraintError") ||
-    content.includes("parseLimitConstraint");
-  const declarations = new Map();
-  let authoredOnlyRefusals = 0;
   const record = (allowance, node) => {
     const text = allowanceText(allowance, source);
     if (!declarations.has(text))
@@ -155,7 +164,7 @@ export const fixedCeilingFacts = (content, path) => {
         authoredOnlyRefusals += authoredOnly(options);
     } else if (
       ts.isPropertyAssignment(node) &&
-      propertyName(node) === "fixedAllowance" &&
+      propertyName(node) === FIXED_ALLOWANCE &&
       ts.isObjectLiteralExpression(node.initializer)
     ) {
       record(node.initializer, node);

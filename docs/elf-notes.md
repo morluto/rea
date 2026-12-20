@@ -86,7 +86,33 @@ keep `fdo` null. Table coverage describes the notes examined and includes
 entries whose FDO metadata could not be decoded.
 
 `PT_NOTE` and `SHT_NOTE` are examined independently. The same file range may
-appear twice when both tables declare it.
+appear twice when both tables declare it. Both entries count toward
+`--max-entries`. For example, suppose both tables point to a single
+four-byte-aligned GNU build ID note at file offset 312. Its 12-byte header
+and four-byte `GNU\0` owner precede a 20-byte build ID.
+
+An entry limit of one produces `resource_constraint`. Allow two entries
+and compare the results with the
+[ELF debug file inspection](guides/native/elf-debug-link.md):
+
+```sh
+rea inspect-elf-notes ./program --max-entries 2 --json
+rea inspect-elf-debug-link ./program --json
+```
+
+In both entries, `location` covers the full 36-byte note at offset 312.
+`descriptor.location` covers only the 20-byte build ID at offset 328.
+The entries differ in `table_kind` (`program` and `section`). The debug
+file report lists both sources in `build_id.sources` but only one
+identifier in `build_id.ids`.
+
+When two FDO entries have matching `descriptor.sha256` values but only one
+has decoded metadata, compare `descriptor.location` and `fdo.issue`.
+For example, a package note with a 33,000-character ASCII `name` shared by
+`PT_NOTE` and `SHT_NOTE` is decoded once. The second entry exceeds the
+64 KiB projected JSON allowance. Two copies of the same note at different
+file offsets instead exhaust the 64 KiB descriptor decode allowance on the
+second copy. Both cases can have `complete` table coverage.
 
 A missing table list is observed absence of those declarations. It is not proof
 the image never carried notes in another container or overlay.
