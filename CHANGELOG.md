@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep package verification from selecting client configurations and skill directories outside its temporary home through inherited environment variables. Thanks @Plastic-time.
+
 - Sort mixed numeric and text values consistently across simulated list pages. [#22481](https://github.com/morluto/rea/pull/22481). Thanks @Plastic-time.
 
 - Keep recorded list membership in simulated environments when `hasNextPage: true` or `isLastPage: false` indicates more results. [#22454](https://github.com/morluto/rea/pull/22454). Thanks @Plastic-time.
