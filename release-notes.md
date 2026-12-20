@@ -2074,6 +2074,7 @@
 * **jvm:** select multiple classes in one JAR inventory ([#20911](https://github.com/morluto/rea/issues/20911)) ([c588cfd](https://github.com/morluto/rea/commit/c588cfdcd08ac433d6821c0f83a176e81347c648))
 * **jvm:** select references by exact symbolic owner ([#20910](https://github.com/morluto/rea/issues/20910)) ([6186677](https://github.com/morluto/rea/commit/6186677be64bdc57d0b7371853a88b3346f21a46))
 * **jvm:** summarize source exports with retained Evidence ([#22029](https://github.com/morluto/rea/issues/22029)) ([e04221d](https://github.com/morluto/rea/commit/e04221dd605fd89aba18deaf41762bc7233d1fd6))
+* **lint:** read changed comment sources in one Git batch ([#22633](https://github.com/morluto/rea/issues/22633)) ([9f73707](https://github.com/morluto/rea/commit/9f73707760a49f5ca752ef77a187d516bf151ae6))
 * **managed:** index method locks during reconstruction imports ([#19520](https://github.com/morluto/rea/issues/19520)) ([d21d1a4](https://github.com/morluto/rea/commit/d21d1a42d5100e9abf17e0d22777b8638743ead4))
 * **managed:** index native symbols for P/Invoke matching ([#20069](https://github.com/morluto/rea/issues/20069)) ([4c0002f](https://github.com/morluto/rea/commit/4c0002f8c390f8b027408f10f699131dfcbc996f))
 * **mcp:** count dense reply escapes in a single scan ([#20753](https://github.com/morluto/rea/issues/20753)) ([8e9173d](https://github.com/morluto/rea/commit/8e9173d9a1c4fcb88d8d20654c504bdd4fbe6949))
