@@ -43,6 +43,8 @@
 
 - Check titled and reference-style Markdown links in installed skills and ignore link examples in code. [#22271](https://github.com/morluto/rea/pull/22271). Thanks @Plastic-time.
 
+- Report stale optional dependency declarations before a build without requiring optional packages to be installed. [#22331](https://github.com/morluto/rea/pull/22331). Thanks @Plastic-time.
+
 - Skip parsing files that lack the text `extends` when checking for local limit error classes. [#22233](https://github.com/morluto/rea/pull/22233). Thanks @Plastic-time.
 
 - Stop suggesting CSV, TSV and `--columns` in shell completions for `rea mcp add`. [#22292](https://github.com/morluto/rea/pull/22292). Thanks @Plastic-time.
