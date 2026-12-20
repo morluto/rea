@@ -1200,7 +1200,7 @@
 - Recover CI run attribution through bounded exact-head lookups when the open pull request scan is incomplete.
 
 - Run Go binary verification on GitHub-hosted Linux ARM64 to reduce runner waits.
-- Run full qualification's deep static checks on Linux ARM64 and retain that runner's validated snapshots.
+- Run full qualification's deep static checks on Linux ARM64 and retain that runner's validated snapshots. Cache retention now skips the retired x64 snapshots for this job.
 
 - Keep the forced daily full qualification in its own Actions concurrency group so routine sweeps cannot replace it while it waits.
 
