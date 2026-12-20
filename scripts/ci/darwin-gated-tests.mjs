@@ -162,6 +162,8 @@ const processImport = (path) => {
 const readsNodeProcess = (path) => {
   const binding = path.scope.getBinding("process");
   if (binding === undefined) return true;
+  if (binding.path.isImportSpecifier())
+    return processImport(path) === "default";
   if (
     !binding.path.isImportDefaultSpecifier() &&
     !binding.path.isImportNamespaceSpecifier()
@@ -170,6 +172,7 @@ const readsNodeProcess = (path) => {
   const declaration = binding.path.parentPath.node;
   return (
     declaration.type === "ImportDeclaration" &&
+    declaration.importKind !== "type" &&
     ["node:process", "process"].includes(declaration.source.value)
   );
 };

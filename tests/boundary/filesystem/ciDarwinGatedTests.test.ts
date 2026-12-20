@@ -119,6 +119,20 @@ it("ignores platform gates that read a shadowed process object", () => {
   expect(isWindowsX64GatedTestSource(windows)).toBe(false);
 });
 
+it("discovers platform gates that import the Node process default by name", () => {
+  const imported = `import { default as process } from "node:process";`;
+  expect(
+    isDarwinGatedTestSource(
+      `${imported}\nit.runIf(process.platform === "darwin")("selected", () => {});`,
+    ),
+  ).toBe(true);
+  expect(
+    isWindowsX64GatedTestSource(
+      `${imported}\nit.runIf(process.platform === "win32")("selected", () => {});`,
+    ),
+  ).toBe(true);
+});
+
 it("evaluates shared gate constants independently for Linux and macOS", async () => {
   const path = `${DIRECTORY}/sharedGate.test.ts`;
   const source = [
