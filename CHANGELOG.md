@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Recognize list references such as `tagIDs` and `TAG_IDS` in simulated writes. Thanks @Plastic-time.
+- Recognize list references such as `tagIDs` and `TAG_IDS` in simulated writes. [#22645](https://github.com/morluto/rea/pull/22645). Thanks @Plastic-time.
 
 - Preserve trailing blank lines in YAML output from the CLI. [#22556](https://github.com/morluto/rea/pull/22556). Thanks @Plastic-time.
 
