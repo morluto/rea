@@ -169,8 +169,8 @@ rather than replaced by the default.
 - `max_file_bytes` bounds the scanned file and each rule file.
 - At most 64 rule files can be passed in one call.
 
-`fast_scan` passes `--fast-scan`, which stops at the first match of each
-string; string match counts are then lower bounds.
+`fast_scan` passes `-f` to YARA 4.x or `--fast-scan` to YARA-X, which stops
+at the first match of each string; string match counts are then lower bounds.
 
 ## Errors
 
