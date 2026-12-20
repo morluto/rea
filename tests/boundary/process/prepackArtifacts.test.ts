@@ -41,8 +41,12 @@ it("rejects incomplete artifacts when repacking without source", async () => {
     spawnSync(process.execPath, [script], { cwd: root, encoding: "utf8" });
   expect(pack().status).toBe(0);
   await writeFile(join(root, "dist/main.js"), "");
-  expect(pack().stderr).toContain("dist/main.js");
+  const emptyArtifact = pack();
+  expect(emptyArtifact.status).toBe(1);
+  expect(emptyArtifact.stderr).toContain("dist/main.js");
   await writeFile(join(root, "dist/main.js"), "restored");
   await rm(join(root, "scripts/rea.mjs"));
-  expect(pack().stderr).toContain("rea.mjs");
+  const missingLauncher = pack();
+  expect(missingLauncher.status).toBe(1);
+  expect(missingLauncher.stderr).toContain("rea.mjs");
 });
