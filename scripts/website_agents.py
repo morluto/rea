@@ -280,7 +280,7 @@ def prepare_markdown(site):
         return (
             tag.name in excluded_tags
             or "home-page-nav" in tag.get("class", ())
-            or tag.get("aria-hidden") == "true"
+            or tag.get("aria-hidden", "").lower() == "true"
         )
 
     indexes = {}
