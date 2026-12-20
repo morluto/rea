@@ -334,6 +334,8 @@ displayed signatures. It reuses one bounded prototype inventory for the exact
 class/method selection in the current APK session; replacing the session or
 selection invalidates that retained result.
 
+Each method in `inspect_android_class` and `inspect_android_method` reports `access_flags`: the subset of `abstract`, `bridge`, `native`, `static` and `synthetic` declared for that method, so native JNI entry points and compiler-generated methods are identifiable without decompiling each one. An empty list means none of those five flags is declared; visibility and other modifiers are not reported.
+
 `inspect_android_class` also reports `dex_static_value` for each `static final`
 field whose class definition encodes a value in its DEX static values, so
 compile-time constants are readable even when the class has no `<clinit>`.

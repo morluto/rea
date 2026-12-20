@@ -33,6 +33,7 @@ const method = {
   reported_signature: "chooseAlias(int): int",
   overload_index: 1,
   is_constructor: false,
+  access_flags: [],
   dex_descriptor: "(I)I",
 };
 const mapping = {
