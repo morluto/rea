@@ -829,6 +829,81 @@ it("diagnoses malformed response containers without losing usable references", (
   expect(value.source_coverage.status).toBe("partial");
 });
 
+it("diagnoses an inline response with an invalid status without inventorying it", () => {
+  const value = report(
+    document({
+      "/x": {
+        get: {
+          responses: {
+            "200": { description: "ok" },
+            banana: { description: "ok" },
+          },
+        },
+      },
+    }),
+  );
+  expect(
+    value.diagnostics.map(({ code, source_pointer }) => [code, source_pointer]),
+  ).toEqual([
+    ["invalid-operation-responses", "/paths/~1x/get/responses/banana"],
+  ]);
+  expect(value.response_references).toEqual([]);
+  expect(value.source_coverage.status).toBe("partial");
+});
+
+it("diagnoses a shadowed shared operation's responses", () => {
+  const value = report({
+    ...document({
+      "/first": {
+        $ref: "#/components/pathItems/Container",
+        get: { responses: { "200": { description: "Inline" } } },
+      },
+      "/second": {
+        $ref: "#/components/pathItems/Entry",
+        get: { responses: { "200": { description: "Inline" } } },
+      },
+    }),
+    components: {
+      pathItems: {
+        Container: { get: { responses: [] } },
+        Entry: { get: { responses: { banana: { description: "ok" } } } },
+      },
+    },
+  });
+  expect(
+    value.diagnostics.map(({ code, source_pointer }) => [code, source_pointer]),
+  ).toEqual([
+    [
+      "invalid-operation-responses",
+      "/components/pathItems/Container/get/responses",
+    ],
+    [
+      "invalid-operation-responses",
+      "/components/pathItems/Entry/get/responses/banana",
+    ],
+  ]);
+  expect(value.response_references).toEqual([]);
+  expect(value.source_coverage.status).toBe("partial");
+});
+
+it("bounds an expanded inline response key before retaining its pointer", () => {
+  const result = parse(
+    document({
+      "/x": {
+        get: {
+          responses: { ["/".repeat(2_000_000)]: { description: "ok" } },
+        },
+      },
+    }),
+  );
+  expect(result.ok).toBe(false);
+  if (result.ok) throw new Error("Expected a retained-facts refusal");
+  const partial = apiContractSchema.parse(result.error.partialObservation);
+  expect(partial.operations.map((row) => row.path)).toEqual(["/x"]);
+  expect(partial.diagnostics).toEqual([]);
+  expect(partial.source_coverage.status).toBe("partial");
+});
+
 it("bounds a resolved response description before retaining it", () => {
   const result = parse({
     ...document({

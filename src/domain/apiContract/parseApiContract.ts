@@ -277,10 +277,11 @@ class ContractInventory {
       );
       if (!diagnosed.ok) return diagnosed;
     }
-    if (recorded.value !== undefined && Object.hasOwn(object, "responses"))
+    if (Object.hasOwn(object, "responses"))
       return yield* collectResponseReferences(
         object.responses,
         recorded.value,
+        slot.pointer,
         this,
         slot.referenced,
       );
@@ -491,11 +492,12 @@ const reserveResponseBinding = (
 
 function* collectResponseReferences(
   value: unknown,
-  operation: ApiContractOperation,
+  operation: ApiContractOperation | undefined,
+  operationPointer: string,
   inventory: ContractInventory,
   referenced: boolean,
 ): Generator<void, Result<void, AnalysisError>> {
-  const pointer = `${operation.source_pointer}/responses`;
+  const pointer = `${operationPointer}/responses`;
   const responses = asRecord(value);
   if (responses === undefined)
     return inventory.diagnostic(
@@ -504,10 +506,11 @@ function* collectResponseReferences(
       "Operation responses must be an object mapping status codes to Response or Reference Objects; its references could not be inventoried.",
     );
   const rows = inventory.responseReferences;
-  const cached = referenced
-    ? inventory.sharedResponseRanges.get(operation.source_pointer)
-    : undefined;
-  if (cached !== undefined) {
+  const cached =
+    referenced && operation !== undefined
+      ? inventory.sharedResponseRanges.get(operationPointer)
+      : undefined;
+  if (cached !== undefined && operation !== undefined) {
     for (let index = cached.start; index < cached.end; index++) {
       if ((index - cached.start) % 128 === 0) yield;
       const row = rows[index]!;
@@ -535,26 +538,24 @@ function* collectResponseReferences(
   for (const status in responses) {
     if (!Object.hasOwn(responses, status) || status.startsWith("x-")) continue;
     if (examined++ % 128 === 0) yield;
-    const source = `${pointer}/${escapeJsonPointerToken(status)}`;
+    const examinedAdmission = inventory.reserve(512 + status.length * 24);
+    if (!examinedAdmission.ok) return examinedAdmission;
     const response = asRecord(responses[status]);
-    if (response === undefined) {
+    let source: string | undefined;
+    if (response === undefined || !responseStatus.test(status)) {
+      source = `${pointer}/${escapeJsonPointerToken(status)}`;
       const diagnosed = inventory.diagnostic(
         "invalid-operation-responses",
         source,
-        "A responses entry must be a Response or Reference Object.",
+        response === undefined
+          ? "A responses entry must be a Response or Reference Object."
+          : "A response status must be default, a status code, or a range such as 2XX.",
       );
       if (!diagnosed.ok) return diagnosed;
-      continue;
+      if (response === undefined) continue;
     }
-    if (!Object.hasOwn(response, "$ref")) continue;
-    if (!responseStatus.test(status)) {
-      const diagnosed = inventory.diagnostic(
-        "invalid-operation-responses",
-        source,
-        "A response status must be default, a status code, or a range such as 2XX; its reference is still inventoried.",
-      );
-      if (!diagnosed.ok) return diagnosed;
-    }
+    if (operation === undefined || !Object.hasOwn(response, "$ref")) continue;
+    source ??= `${pointer}/${escapeJsonPointerToken(status)}`;
     const reference = response.$ref;
     const admitted = reserveResponseBinding(
       inventory,
@@ -576,8 +577,8 @@ function* collectResponseReferences(
       ...resolved.value,
     });
   }
-  if (referenced)
-    inventory.sharedResponseRanges.set(operation.source_pointer, {
+  if (referenced && operation !== undefined)
+    inventory.sharedResponseRanges.set(operationPointer, {
       start,
       end: rows.length,
     });
