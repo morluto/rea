@@ -1440,6 +1440,94 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "^Incomplete GitHub commit history$"):
                 WEBSITE.collect_contributors()
 
+    def test_interrupted_refresh_restores_grid_before_propagating_cancel(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            snapshot = root / "website/public/contributors/people.json"
+            snapshot.parent.mkdir(parents=True)
+            grid = snapshot.with_name("avatars.png")
+            replace = Path.replace
+
+            def interrupt_snapshot(source, destination):
+                if destination == interrupt_at and source.name != "previous.png":
+                    if completed:
+                        replace(source, destination)
+                    raise KeyboardInterrupt
+                return replace(source, destination)
+
+            for interrupt_at, completed, previous in (
+                (snapshot, True, b"previous"),
+                (grid, False, b"previous"), (grid, True, b"previous"), (grid, True, None),
+                (snapshot, False, None), (snapshot, False, b"previous"),
+            ):
+                snapshot.write_bytes(b"old snapshot")
+                grid.unlink(missing_ok=True)
+                committed = interrupt_at == snapshot and completed
+                if previous is not None:
+                    grid.write_bytes(previous)
+                with (
+                    self.subTest(previous=previous, target=interrupt_at, completed=completed),
+                    patch.object(WEBSITE, "collect_contributors", return_value={"contributors": []}),
+                    patch("website_contributor_grid.write_avatar_grid", side_effect=lambda people, path: path.write_bytes(b"new")),
+                    patch.object(Path, "replace", interrupt_snapshot),
+                    self.assertRaises(KeyboardInterrupt),
+                ):
+                    WEBSITE.refresh_contributors(root)
+                if committed:
+                    self.assertEqual(json.loads(snapshot.read_text()), {"contributors": []})
+                    self.assertEqual(grid.read_bytes(), b"new")
+                else:
+                    self.assertEqual(snapshot.read_bytes(), b"old snapshot")
+                    self.assertEqual(grid.read_bytes() if grid.exists() else None, previous)
+
+    def test_interrupted_refresh_reports_retained_stage(self):
+        for during_cleanup in (False, True):
+            with self.subTest(during_cleanup=during_cleanup), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                snapshot = root / "website/public/contributors/people.json"
+                snapshot.parent.mkdir(parents=True)
+                snapshot.write_bytes(b"old snapshot")
+                grid = snapshot.with_name("avatars.png")
+                grid.write_bytes(b"old grid")
+                replace = Path.replace
+                remove = shutil.rmtree
+
+                def interrupt_publication(source, destination):
+                    if not during_cleanup:
+                        if source.name == "previous.png":
+                            raise PermissionError("restore locked")
+                        if destination == snapshot:
+                            raise KeyboardInterrupt
+                    return replace(source, destination)
+
+                def interrupt_cleanup(path, *args, **kwargs):
+                    if during_cleanup and Path(path).name.startswith(".people.json-"):
+                        raise KeyboardInterrupt
+                    return remove(path, *args, **kwargs)
+
+                with (
+                    patch.object(sys, "argv", ["website.py", "contributors"]),
+                    patch.object(WEBSITE, "__file__", str(root / "scripts/website.py")),
+                    patch.object(WEBSITE, "collect_contributors", return_value={"contributors": []}),
+                    patch("website_contributor_grid.write_avatar_grid", side_effect=lambda people, path: path.write_bytes(b"new")),
+                    patch.object(Path, "replace", interrupt_publication),
+                    patch.object(shutil, "rmtree", interrupt_cleanup),
+                    contextlib.redirect_stderr(io.StringIO()) as error,
+                ):
+                    self.assertEqual(WEBSITE.main(), 130)
+
+                staging, = (root / "website").glob(".people.json-*")
+                self.assertEqual((staging / "previous.png").read_bytes(), b"old grid")
+                self.assertEqual(grid.read_bytes(), b"new")
+                self.assertEqual(list((root / "website/public").rglob(".people.json-*")), [])
+                self.assertIn(str(staging), error.getvalue())
+                if during_cleanup:
+                    self.assertEqual(json.loads(snapshot.read_text()), {"contributors": []})
+                    self.assertIn("Contributor files were published", error.getvalue())
+                else:
+                    self.assertEqual(snapshot.read_bytes(), b"old snapshot")
+                    self.assertIn("restore locked", error.getvalue())
+
     def test_failed_refresh_preserves_the_directory_and_readme_grid(self):
         data = json.loads((ROOT / "website/public/contributors/people.json").read_text())
         with tempfile.TemporaryDirectory() as directory:
@@ -1698,6 +1786,37 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     self.assertIn("Translation sources changed:", error.getvalue())
                     self.assertIn("messages.po", error.getvalue())
                     self.assertNotIn("untranslated/fuzzy", error.getvalue())
+
+    def test_strict_check_reports_all_selected_catalogs_and_later_successes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            inventory = [{"code": code} for code in ("en", "de", "fr", "es")]
+            template = polib.POFile()
+            template.append(polib.POEntry(msgctxt="page", msgid="Read"))
+            with (
+                patch.object(WEBSITE, "__file__", str(root / "scripts/website.py")),
+                patch.object(website_i18n, "languages", return_value=inventory),
+                patch.object(website_i18n, "source_catalog", return_value=template),
+            ):
+                extract_catalogs(root)
+                locales = root / "website/locales"
+                spanish = locales / "es/messages.po"
+                catalog = polib.pofile(spanish, encoding="utf-8")
+                catalog[0].msgstr = "Leer"
+                catalog.save(spanish)
+                for options, failures in (([], ["de", "fr"]), (["--language", "fr"], ["fr"])):
+                    with (
+                        self.subTest(options=options),
+                        patch.object(sys, "argv", ["website.py", "translations", "check", "--strict", *options]),
+                        contextlib.redirect_stdout(io.StringIO()) as output,
+                        contextlib.redirect_stderr(io.StringIO()) as error,
+                    ):
+                        self.assertEqual(WEBSITE.main(), 1)
+                        lines = error.getvalue().splitlines()
+                        self.assertEqual(len(lines), len(failures))
+                        for code, line in zip(failures, lines, strict=True):
+                            self.assertIn(str(locales / code / "messages.po"), line)
+                        self.assertEqual("es: 1/1 translated" in output.getvalue(), not options)
 
     def test_blank_language_selector_does_not_check_every_catalog(self):
         for action in ("status", "check"):
@@ -3358,6 +3477,14 @@ class WebsiteTranslationChecks(unittest.TestCase):
                          [("First", 1), ("Second", 2), ("Third", 4)])
         self.assertEqual(source.scans, 0)
 
+    def test_standalone_prose_keeps_character_references_in_the_sentence(self):
+        source = "<div> R&#233;sum&#233; &amp; notes <code>EX</code> Next&nbsp;step </div>"
+        messages = {("page:guide", "Résumé & notes"): "Notes et résumé",
+                    ("page:guide", "Next step"): "Étape suivante"}
+        self.assertEqual([unit[:2] for unit in prose_units(source, "guide")], list(messages))
+        self.assertEqual(website_i18n.render_prose(source, "guide", messages),
+                         "<div> Notes et résumé <code>EX</code> Étape suivante </div>")
+
     def test_entity_spans_stop_before_the_next_source_character(self):
         source = "<p>Go &#65! &copy, &#x42<b>now</b> &amp; wait</p>"
         context, text, slots, *_ = prose_units(source, "guide")[0]
@@ -3505,6 +3632,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 '<meta http-equiv="refresh" content="0; url=\'../downloads/guide.pdf\'">'
                 '<meta http-equiv="refresh" content="0; url=https://example.com/guide.pdf">'
                 '<meta http-equiv="refresh" content="5">'
+                '<meta http-equiv="refresh " content="5; URL=../downloads/guide.pdf">'
                 '<meta name="description" content="5; URL=../downloads/guide.pdf">'
                 '<meta property="og:description" content="5; URL=../downloads/guide.pdf">'
             )
@@ -3518,6 +3646,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
             '<meta http-equiv="refresh" content="0; url=&#x27;../../downloads/guide.pdf&#x27;">'
             '<meta http-equiv="refresh" content="0; url=https://example.com/guide.pdf">'
             '<meta http-equiv="refresh" content="5">'
+            '<meta http-equiv="refresh " content="5; URL=../downloads/guide.pdf">'
             '<meta name="description" content="5; URL=../downloads/guide.pdf">'
             '<meta property="og:description" content="Localized description">',
         )
@@ -4493,6 +4622,28 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertEqual(read_runtime(root, page), ["Pause"])
             self.assertEqual(required_messages(root, page, []), {("runtime", "Pause")})
 
+    def test_inline_svg_scripts_use_href_for_runtime_translations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            assets = root / "website/public/assets"
+            assets.mkdir(parents=True)
+            for name in ("Play", "Pause", "Unused", "Reset"):
+                (assets / f"{name}.js").write_text(f't("{name}");')
+            page = assets.parent / "index.html"
+            page.write_text(
+                '<svg><script href="assets/Play.js?v=2" xlink:href="assets/Unused.js"></script>'
+                '<script xlink:href="assets/Pause.js"></script><script src="assets/Unused.js"></script>'
+                '<script type="application/json" href="assets/Unused.js"></script>'
+                '<script href="" xlink:href="assets/Unused.js"></script>'
+                '<foreignObject><script src="assets/Reset.js"></script></foreignObject></svg>'
+                '<math><script src="assets/Unused.js"></script></math>'
+                '<template><svg><script href="assets/Unused.js"></script></svg></template>'
+            )
+            self.assertCountEqual(read_runtime(root, page), ["Play", "Pause", "Reset"])
+            self.assertEqual(required_messages(root, page, []), {
+                ("runtime", "Play"), ("runtime", "Pause"), ("runtime", "Reset"),
+            })
+
     def test_script_data_blocks_do_not_require_runtime_translations(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -4825,6 +4976,101 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 self.assertIn(f"website/public/{route}", str(failure.exception))
                 self.assertEqual((destination / "index.html").read_text(), "Previous")
                 self.assertEqual(authored.read_text(), original)
+
+    def test_publish_interrupt_keeps_cleanup_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/_site"
+            site.mkdir(parents=True)
+            (root / "website/public").mkdir()
+            rename = Path.rename
+            remove = shutil.rmtree
+
+            def interrupt(path, target):
+                result = rename(path, target)
+                if target == site:
+                    raise KeyboardInterrupt
+                return result
+
+            def locked(path, *args, **kwargs):
+                if str(path).endswith("-previous"):
+                    raise PermissionError("locked")
+                return remove(path, *args, **kwargs)
+
+            with (
+                patch("website_i18n.extract_catalogs", return_value=[]),
+                patch("website_i18n.languages", return_value=[{"code": "en"}]),
+                patch.object(Path, "rename", interrupt),
+                patch.object(shutil, "rmtree", locked),
+                self.assertRaises(KeyboardInterrupt) as caught,
+            ):
+                build_translations(root, site)
+            backup, = site.parent.glob(".i18n-*-previous")
+            self.assertIn(str(backup), caught.exception.__notes__[0])
+            self.assertIn("Preview published", caught.exception.__notes__[0])
+            self.assertTrue(site.is_dir())
+
+    def test_publish_interrupt_preserves_a_complete_preview(self):
+        for committed in (False, True):
+            with self.subTest(committed=committed), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                site = root / "website/_site"
+                site.mkdir(parents=True)
+                (site / "version").write_text("old")
+                public = root / "website/public"
+                public.mkdir()
+                (public / "version").write_text("new")
+                rename = Path.rename
+
+                def interrupt(path, target):
+                    result = rename(path, target)
+                    if (not committed and path == site) or (committed and target == site):
+                        raise KeyboardInterrupt
+                    return result
+
+                with (
+                    patch("website_i18n.extract_catalogs", return_value=[]),
+                    patch("website_i18n.languages", return_value=[{"code": "en"}]),
+                    patch.object(Path, "rename", interrupt),
+                    self.assertRaises(KeyboardInterrupt),
+                ):
+                    build_translations(root, site)
+                self.assertEqual((site / "version").read_text(), "new" if committed else "old")
+                self.assertEqual(list(site.parent.glob(".i18n-*")), [])
+
+    def test_publish_interrupt_during_final_cleanup_reports_backup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/_site"
+            site.mkdir(parents=True)
+            (site / "version").write_text("old")
+            (site / "discarded").touch()
+            public = root / "website/public"
+            public.mkdir()
+            (public / "version").write_text("new")
+            remove = shutil.rmtree
+
+            def interrupt_cleanup(path, *args, **kwargs):
+                if Path(path).name.endswith("-previous"):
+                    (Path(path) / "discarded").unlink()
+                    raise KeyboardInterrupt
+                return remove(path, *args, **kwargs)
+
+            with (
+                patch("website_i18n.extract_catalogs", return_value=[]),
+                patch("website_i18n.languages", return_value=[{"code": "en"}]),
+                patch.object(shutil, "rmtree", interrupt_cleanup),
+                self.assertRaises(KeyboardInterrupt) as caught,
+            ):
+                build_translations(root, site)
+
+            backup, = site.parent.glob(".i18n-*-previous")
+            self.assertEqual((site / "version").read_text(), "new")
+            self.assertEqual((backup / "version").read_text(), "old")
+            self.assertFalse((backup / "discarded").exists())
+            notes = "\n".join(getattr(caught.exception, "__notes__", ()))
+            self.assertIn("Preview published", notes)
+            self.assertIn(str(backup), notes)
 
     def test_failed_publish_rename_restores_previous_preview(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -237,26 +237,51 @@ def collect_contributors():
 def refresh_contributors(root):
     """Replace the snapshot only after both sources have been collected and checked."""
     data = collect_contributors()
-    path = root / "website/public/contributors/people.json"
-    with tempfile.TemporaryDirectory(dir=path.parent, prefix=f".{path.name}-") as directory:
-        staged = Path(directory) / path.name
+    site = root / "website"
+    path = site / "public/contributors/people.json"
+    directory = Path(tempfile.mkdtemp(dir=site, prefix=f".{path.name}-"))
+    discard_staging = True
+    primary_error = None
+    try:
+        staged = directory / path.name
         staged.write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
         from website_contributor_grid import write_avatar_grid
-        grid = Path(directory) / "avatars.png"
+        grid = directory / "avatars.png"
         write_avatar_grid(data["contributors"], grid)
         destination = path.with_name(grid.name)
-        previous = Path(directory) / "previous.png"
+        previous = directory / "previous.png"
         if destination.exists():
             shutil.copyfile(destination, previous)
-        grid.replace(destination)
         try:
+            grid.replace(destination)
             staged.replace(path)
-        except OSError:
-            if previous.exists():
-                previous.replace(destination)
+        except BaseException as error:
+            if grid.exists() or not staged.exists():
+                raise
+            discard_staging = False
+            try:
+                if previous.exists():
+                    previous.replace(destination)
+                else:
+                    destination.unlink()
+            except (OSError, KeyboardInterrupt) as restore:
+                error.add_note(f"Contributor grid restore failed. Recovery files at {directory}: {restore!r}")
             else:
-                destination.unlink()
+                discard_staging = True
             raise
+    except BaseException as error:
+        primary_error = error
+        raise
+    finally:
+        if discard_staging:
+            try:
+                shutil.rmtree(directory)
+            except (OSError, KeyboardInterrupt) as cleanup:
+                detail = f"Contributor staging cleanup stopped at {directory}: {cleanup!r}"
+                if primary_error is None:
+                    cleanup.add_note(f"Contributor files were published. {detail}")
+                    raise
+                primary_error.add_note(detail)
     print(f"Refreshed {len(data['contributors'])} contributors.")
 
 
@@ -826,25 +851,24 @@ def main():
                 extract_catalogs(root)
                 return 0
             reports = []
-            validation_error = None
+            validation_errors = []
 
             def inspect_catalog(language, template, catalog):
-                nonlocal validation_error
                 code = language["code"]
-                if validation_error is not None or (args.language and code != args.language):
+                if args.language and code != args.language:
                     return
                 try:
                     messages, missing = checked_catalog(root, language, template, strict=args.strict, catalog=catalog)
                 except ValueError as error:
-                    validation_error = str(error)
+                    validation_errors.append(str(error))
                     return
                 reports.append(f"{code}: {len(messages)}/{len(template)} translated; {len(missing)} missing or fuzzy")
 
             extract_catalogs(root, check=True, inspect_catalog=inspect_catalog)
             for report in reports:
                 print(report)
-            if validation_error is not None:
-                raise ValueError(validation_error)
+            if validation_errors:
+                raise ValueError("\n".join(validation_errors))
             if args.language and not reports:
                 raise ValueError(f"Unknown translation language: {args.language}")
         elif args.command == "new-page":
@@ -896,11 +920,13 @@ def main():
             print(error.stderr, file=sys.stderr)
         return error.returncode
     except KeyboardInterrupt as error:
-        extracting = args.command == "translations" and args.action == "extract"
-        if preview_syncing or args.command == "sync" or extracting:
-            action = "Translation extraction" if extracting else "HTML sync"
-        else:
-            action = f"Website {args.command}"
+        action = f"Website {args.command}"
+        if args.command == "translations" and args.action == "extract":
+            action = "Translation extraction"
+        elif preview_syncing or args.command == "sync":
+            action = "HTML sync"
+        elif args.command == "contributors":
+            action = "Contributor refresh"
         print(f"{action} interrupted.", file=sys.stderr)
         for note in getattr(error, "__notes__", ()):
             print(note, file=sys.stderr)

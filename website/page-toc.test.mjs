@@ -541,3 +541,42 @@ await test("contents skip closed disclosure headings and keep summary headings",
   );
   assert.equal(await page.locator("#summary > h2 .anchor-btn").count(), 0);
 });
+
+await test("contents track sections displaced by a disclosure without scrolling", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route(origin + "/", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><html style="overflow-anchor:none"><body>
+        <main id="main"><article class="article">
+          <section class="article-section" id="first"><h2>First</h2>
+            <div style="height:300px"></div>
+            <details><summary>More</summary><div style="height:500px"></div></details>
+          </section>
+          <section class="article-section" id="second" style="height:300px"><h2>Second</h2></section>
+          <section class="article-section" id="third" style="height:1500px"><h2>Third</h2></section>
+        </article></main>`,
+    }),
+  );
+  await page.route(origin + "/i18n.js", (route) => route.abort());
+  await page.goto(origin + "/");
+  await page.addScriptTag({
+    path: fileURLToPath(new URL("public/assets/page.js", import.meta.url)),
+  });
+  await page.evaluate(() => window.scrollTo(0, 300));
+  const expectCurrent = async (id) => {
+    await page
+      .locator(`.toc a[href="#${id}"][aria-current]`)
+      .waitFor({ timeout: 2000 });
+    assert.equal(await page.evaluate(() => scrollY), 300);
+  };
+  await expectCurrent("second");
+  await page.locator("summary").click();
+  await expectCurrent("first");
+  await page.locator("summary").click();
+  await expectCurrent("second");
+});

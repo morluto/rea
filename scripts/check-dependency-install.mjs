@@ -7,7 +7,10 @@ const REMEDIATION = "Run `npm ci --include=dev`, then retry.";
 const LOCKFILE_REMEDIATION =
   "If the dependency changes are intentional, run `npm install --include=dev` to update the lockfile. Otherwise restore a matching package.json and package-lock.json, then retry.";
 
-const readJson = async (path) => JSON.parse(await readFile(path, "utf8"));
+const parsePackageJson = (contents) =>
+  JSON.parse(contents.replace(/^\uFEFF/u, ""));
+
+const readJson = async (path) => parsePackageJson(await readFile(path, "utf8"));
 
 const directDeclarationProblems = (manifest, lockedRoot) =>
   ["dependencies", "devDependencies"].flatMap((kind) => {
@@ -79,7 +82,7 @@ const dependencyInstallProblems = (
       const contents = readFileSync(manifestPath, "utf8");
       let installedVersion;
       try {
-        installedVersion = JSON.parse(contents)?.version;
+        installedVersion = parsePackageJson(contents)?.version;
       } catch {
         return [`${name}: installed package.json is not valid JSON`];
       }
