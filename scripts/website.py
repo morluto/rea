@@ -659,6 +659,8 @@ class SyncMetadata(PageMetadata):
         self.markers = set()
         self.feed(source)
         self.close()
+        for values in (self.titles, self.descriptions):
+            values[:] = [value.replace("\r\n", "\n").replace("\r", "\n") for value in values]
 
     def handle_comment(self, data):
         if not self.template_depth and data.startswith(" website:"):
@@ -725,9 +727,8 @@ def sync_pages(root, check=False):
         with path.open(encoding="utf-8", newline="") as stream:
             original = stream.read()
         source = original
-        normalized = source.replace("\r\n", "\n").replace("\r", "\n")
         metadata = SyncMetadata(original)
-        blocks = shared_blocks(root, path, normalized, templates=templates, inventory=inventory, metadata=metadata)
+        blocks = shared_blocks(root, path, original, templates=templates, inventory=inventory, metadata=metadata)
         if relative in FIXTURE_REGIONS:
             blocks = {name: blocks[name] for name in FIXTURE_REGIONS[relative]}
         regions = []

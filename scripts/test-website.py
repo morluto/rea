@@ -2444,6 +2444,27 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         self.assertEqual(error.getvalue(), "")
         self.assertIn("Preview: http://127.0.0.1:4173/", output.getvalue())
 
+    def test_sync_multiline_metadata(self):
+        with website_project("templates") as root:
+            page = root / "website/public/index.html"
+            page.parent.mkdir(parents=True)
+            regions = {
+                name: f"    <!-- website:{name}:start -->\nOld\n    <!-- website:{name}:end -->\n"
+                for name in ("sharing", "theme", "header", "footer")
+            }
+            source = (
+                '<html><head><title>First\nSecond</title>\n<meta name="description" content="Third\nFourth">\n'
+                f'{regions["sharing"]}{regions["theme"]}</head><body>\n'
+                f'{regions["header"]}{regions["footer"]}</body></html>\n'
+            )
+            page.write_bytes(source.replace("\n", "\r\n").encode())
+            self.assertEqual(WEBSITE.sync_pages(root), [page])
+            result = page.read_bytes()
+            self.assertNotIn(b"\r\r\n", result)
+            self.assertIn(b'property="og:title" content="First\r\n    Second"', result)
+            self.assertIn(b'property="og:description" content="Third\r\n    Fourth"', result)
+            self.assertEqual(WEBSITE.sync_pages(root, check=True), [])
+
     def test_sync_leaves_marker_examples_untouched(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
