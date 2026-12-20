@@ -692,7 +692,10 @@ def check_guide_index(path, site, pages, errors, check_local_reference, check_fr
                     or (language and edition != path.parent)):
                 errors.append(f"{label}: expected an edition-relative HTML guide: {route}")
                 continue
-            destination = (target, url.query, url.fragment)
+            fragment = url.fragment
+            if page and fragment not in page.ids and fragment not in page.named_anchors and ":~:" not in fragment:
+                fragment = unquote(fragment)
+            destination = (target, url.query, fragment)
             if destination in targets and not repeated:
                 errors.append(f"{label}: duplicate guide path: {route}")
             targets.add(destination)
