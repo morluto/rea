@@ -180,6 +180,17 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
             with self.subTest(data=data), patch.object(AUDIT, "github_api", return_value=data):
                 self.assertEqual(audit_fixture_url(url)["status"], status)
 
+    def test_github_draft_release_pages_are_not_public_links(self):
+        base = "https://github.com/example/project/"
+        for route in ("releases/tag/v1", "releases/latest"):
+            for draft, status in ((True, "broken"), (False, "ok")):
+                with self.subTest(route=route, draft=draft), patch.object(
+                    AUDIT, "github_api", return_value={"draft": draft}
+                ):
+                    self.assertEqual(audit_fixture_url(base + route)["status"], status)
+        with patch.object(AUDIT, "github_api", return_value={"draft": True}):
+            self.assertEqual(audit_fixture_url(base + "pull/42")["status"], "ok")
+
     def test_uploaded_asset_in_a_draft_is_not_a_public_download(self):
         url = "https://github.com/example/project/releases/download/v1/tool.zip"
         release = {"draft": True, "assets": [{"name": "tool.zip", "state": "uploaded"}]}
@@ -950,6 +961,39 @@ class WebsiteSearchChecks(unittest.TestCase):
             page.write_text("<html><head></head><body>Unlisted</body></html>")
             PREPARE.prepare_search_images(site)
             self.assertNotIn("application/ld+json", page.read_text())
+
+    def test_sharing_batch_can_retry_after_late_metadata_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            first = site / "a.html"
+            last = site / "z.html"
+
+            def page(name):
+                return ('<html lang="en"><head><meta property="og:image" content="card.png">'
+                        f'<meta property="og:url" content="https://rea.tools/{name}">'
+                        '<meta property="og:title" content="Notes"><meta property="og:type" content="website">'
+                        '</head><body>Notes</body></html>')
+
+            first.write_text(page(first.name))
+            last.write_text('<html lang="en"><head><meta property="og:image" content="card.png"></head></html>')
+            with self.assertRaisesRegex(ValueError, "z.html.*incomplete"):
+                PREPARE.prepare_search_images(site)
+            self.assertEqual(first.read_text(), page(first.name))
+            last.write_text(page(last.name))
+            replace = Path.replace
+
+            def fail_last(path, target):
+                if target == last:
+                    raise OSError("locked")
+                return replace(path, target)
+
+            with patch.object(Path, "replace", fail_last), self.assertRaisesRegex(OSError, "locked"):
+                PREPARE.prepare_search_images(site)
+            for path in (first, last):
+                self.assertEqual(path.read_text(), page(path.name))
+            PREPARE.prepare_search_images(site)
+            for path in (first, last):
+                self.assertEqual(path.read_text().count("application/ld+json"), 1)
 
     def test_duplicate_sharing_url_does_not_publish_conflicting_json_ld(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -2975,6 +3019,22 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 "chart.svg: missing local target: palette/#blur",
             ])
 
+    def test_svg_animation_targets_check_the_selected_href(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<h1>Home</h1><img src="motion.svg"><svg><animate href="motion.svg#inline"/></svg>')
+            (site / "motion.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
+                '<rect id="box"/><animate href="#lost"/><set xlink:href="#state"/>'
+                '<animateTransform href="#box" xlink:href="#ignored"/><animateMotion href="#path"/>'
+                '<animateTransform href="#shape"/><a href="#box">Go</a></svg>')
+            errors = VERIFY.check_site(site)[3]
+            self.assertCountEqual([e for e in errors if "missing SVG fragment" in e], [
+                "index.html: missing SVG fragment: motion.svg#inline",
+                *(f"motion.svg: missing SVG fragment: #{target}" for target in ("lost", "state", "path", "shape")),
+            ])
+
     def test_svg_geometry_and_inline_paint_check_selected_fragments(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -3394,6 +3454,21 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 [error for error in errors if "guide-search.json:" in error],
                 [f"guide-search.json: duplicate guide path: {routes[2]}"],
             )
+
+    def test_guide_sections_reject_duplicate_destinations_and_keep_distinct_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text('<head><meta name="guide-search" content="guide-search.json"></head>')
+            (site / "demo.html").write_text('<h2 id="step">Step</h2><h2 id="%73tep">Literal</h2>')
+            (site / "guide-search.json").write_text(json.dumps([
+                {"title": "Demo", "path": "demo.html", "sections": [
+                    ["Step", "step"], ["Alias", "s%74ep"], ["Literal", "%73tep"], ["Missing", "old"],
+                ]},
+            ]))
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "duplicate guide section" in e],
+                             ["guide-search.json: duplicate guide section: demo.html#s%74ep"])
+            self.assertIn("guide-search.json: missing HTML fragment: demo.html#old", errors)
 
     def test_guide_results_report_duplicate_routes_and_keep_checking_sections(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -4391,6 +4466,20 @@ class WebsiteTranslationChecks(unittest.TestCase):
         self.assertEqual([unit[1] for unit in units], ["Amount"])
         self.assertEqual(website_i18n.render_attributes(source, "guide", messages),
                          source.replace("Amount", "Montant", 1))
+
+    def test_prose_context_uses_only_active_shared_comments(self):
+        messages = {("page:guide", "Home"): "Accueil", ("shared", "Home"): "Sommaire"}
+        for name in ("header", "footer", "sharing"):
+            with self.subTest(region=name):
+                start = f"<!-- website:{name}:start -->"
+                end = f"<!-- website:{name}:end -->"
+                example = f'<script>const example = "{start}";</script><template>{start}</template>'
+                region = f'{start}<a>Home</a><template>{end}</template>Home{end}'
+                source = f'<body>{example}<p>Home</p>{region}<p>Home</p></body>'
+                self.assertEqual(
+                    website_i18n.render_prose(source, "guide", messages),
+                    f'<body>{example}<p>Accueil</p>{region.replace("Home", "Sommaire")}<p>Accueil</p></body>',
+                )
 
     def test_attribute_context_ignores_header_examples_in_script_and_template(self):
         source = ('<script>const example = "<!-- website:header:start -->";</script>'

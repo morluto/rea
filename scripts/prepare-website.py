@@ -206,6 +206,9 @@ class SharingHeadParser(PageMetadata):
 
 
 def prepare_search_images(site):
+    from website_i18n import publish_files
+
+    pending = {}
     for path in html_documents(site):
         source = path.read_text(encoding="utf-8")
         head = SharingHeadParser(source)
@@ -254,7 +257,8 @@ def prepare_search_images(site):
         data = {"@context": "https://schema.org", **data}
         payload = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
         markup = f'<script type="application/ld+json">{payload}</script>\n  '
-        path.write_text(source[:end] + markup + source[end:], encoding="utf-8")
+        pending[path] = (source[:end] + markup + source[end:]).encode("utf-8")
+    publish_files(site, pending, label="Search metadata", prefix=".search-")
 
 
 def prepare_redirects(site):
