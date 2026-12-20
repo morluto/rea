@@ -165,6 +165,27 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
             self.assertIn("cannot read", item["reason"])
             self.assertNotIn(str(root), item["reason"])
 
+    def test_audit_report_survives_an_interrupted_write(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            report = root / "report.json"
+            report.write_text("[]")
+            write = Path.write_text
+
+            def partial_write(path, text, **kwargs):
+                write(path, text[:1], **kwargs)
+                raise OSError("disk full")
+
+            with (
+                patch.object(AUDIT.sys, "argv", ["audit-website-links.py", "--report", str(report)]),
+                patch.object(AUDIT, "external_links", return_value=AUDIT.ExternalLinkDiscovery({}, [])),
+                patch.object(Path, "write_text", partial_write),
+                self.assertRaisesRegex(OSError, "disk full"),
+            ):
+                AUDIT.main()
+            self.assertEqual(report.read_text(), "[]")
+            self.assertEqual(list(root.iterdir()), [report])
+
     def test_audit_report_keeps_skipped_sources(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
