@@ -60,6 +60,20 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
             "index.html: missing image map: #Named",
         ])
 
+    def test_image_maps_report_ambiguous_names_but_allow_matching_id_and_name(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<img usemap="#chart"><map id="chart" name="chart"></map>'
+                '<template><map name="chart"></map></template><map name="Chart"></map>'
+                '<map name="chart"></map><img usemap="#missing">'
+            )
+            errors = VERIFY.check_site(site)[3]
+            self.assertCountEqual([e for e in errors if "image map" in e], [
+                "index.html: duplicate image map: #chart",
+                "index.html: missing image map: #missing",
+            ])
+
     def test_image_maps_require_a_nonempty_local_hash_reference(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
