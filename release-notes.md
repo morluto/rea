@@ -3345,6 +3345,7 @@
 * **jvm:** find array fields absent from the class constants table ([#23019](https://github.com/morluto/rea/issues/23019)) ([59ecb1d](https://github.com/morluto/rea/commit/59ecb1de66601edb1846c2a076bd0fef31d169e8))
 * **jvm:** locate the selected class in a multi-release JAR ([#22703](https://github.com/morluto/rea/issues/22703)) ([91e4f41](https://github.com/morluto/rea/commit/91e4f41394257a00877e233cb2402b0e231e1659))
 * **jvm:** report invalid Code exception tables as unavailable bytecode ([#22935](https://github.com/morluto/rea/issues/22935)) ([48a8259](https://github.com/morluto/rea/commit/48a8259bd31b99bf43c9c83167cf567feb845296))
+* **jvm:** restore PATH lookup after a saved Vineflower launcher moves ([#23024](https://github.com/morluto/rea/issues/23024)) ([5bc602c](https://github.com/morluto/rea/commit/5bc602cd50ef4e70b1ca47d98c714b93f88a10c0))
 * **jvm:** state that a malformed exception table hides method bytecode ([#22934](https://github.com/morluto/rea/issues/22934)) ([2223f50](https://github.com/morluto/rea/commit/2223f5093df456e8bfad90f9445a507c577dbe9e))
 * **kernel:** account for a zero setup_sects byte in bzImage offsets ([#22812](https://github.com/morluto/rea/issues/22812)) ([edcea80](https://github.com/morluto/rea/commit/edcea80626fc9cff62ed98c6cdacfb240170b328))
 * **kernel:** account for truncated bzImage setup signatures ([#21919](https://github.com/morluto/rea/issues/21919)) ([ef56d0c](https://github.com/morluto/rea/commit/ef56d0ca7625bed02df1b721052ec72ce1a3995e))
