@@ -1445,7 +1445,6 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             root = Path(directory)
             snapshot = root / "website/public/contributors/people.json"
             snapshot.parent.mkdir(parents=True)
-            snapshot.write_bytes(b"old snapshot")
             grid = snapshot.with_name("avatars.png")
             replace = Path.replace
 
@@ -1457,9 +1456,11 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 return replace(source, destination)
 
             for interrupt_at, completed, previous in (
+                (snapshot, True, b"previous"),
                 (grid, False, b"previous"), (grid, True, b"previous"), (grid, True, None),
-                (snapshot, False, None), (snapshot, False, b"previous"), (snapshot, True, b"previous"),
+                (snapshot, False, None), (snapshot, False, b"previous"),
             ):
+                snapshot.write_bytes(b"old snapshot")
                 grid.unlink(missing_ok=True)
                 committed = interrupt_at == snapshot and completed
                 if previous is not None:
@@ -1478,6 +1479,54 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 else:
                     self.assertEqual(snapshot.read_bytes(), b"old snapshot")
                     self.assertEqual(grid.read_bytes() if grid.exists() else None, previous)
+
+    def test_interrupted_refresh_reports_retained_stage(self):
+        for during_cleanup in (False, True):
+            with self.subTest(during_cleanup=during_cleanup), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                snapshot = root / "website/public/contributors/people.json"
+                snapshot.parent.mkdir(parents=True)
+                snapshot.write_bytes(b"old snapshot")
+                grid = snapshot.with_name("avatars.png")
+                grid.write_bytes(b"old grid")
+                replace = Path.replace
+                remove = shutil.rmtree
+
+                def interrupt_publication(source, destination):
+                    if not during_cleanup:
+                        if source.name == "previous.png":
+                            raise PermissionError("restore locked")
+                        if destination == snapshot:
+                            raise KeyboardInterrupt
+                    return replace(source, destination)
+
+                def interrupt_cleanup(path, *args, **kwargs):
+                    if during_cleanup and Path(path).name.startswith(".people.json-"):
+                        raise KeyboardInterrupt
+                    return remove(path, *args, **kwargs)
+
+                with (
+                    patch.object(sys, "argv", ["website.py", "contributors"]),
+                    patch.object(WEBSITE, "__file__", str(root / "scripts/website.py")),
+                    patch.object(WEBSITE, "collect_contributors", return_value={"contributors": []}),
+                    patch("website_contributor_grid.write_avatar_grid", side_effect=lambda people, path: path.write_bytes(b"new")),
+                    patch.object(Path, "replace", interrupt_publication),
+                    patch.object(shutil, "rmtree", interrupt_cleanup),
+                    contextlib.redirect_stderr(io.StringIO()) as error,
+                ):
+                    self.assertEqual(WEBSITE.main(), 130)
+
+                staging, = (root / "website").glob(".people.json-*")
+                self.assertEqual((staging / "previous.png").read_bytes(), b"old grid")
+                self.assertEqual(grid.read_bytes(), b"new")
+                self.assertEqual(list((root / "website/public").rglob(".people.json-*")), [])
+                self.assertIn(str(staging), error.getvalue())
+                if during_cleanup:
+                    self.assertEqual(json.loads(snapshot.read_text()), {"contributors": []})
+                    self.assertIn("Contributor files were published", error.getvalue())
+                else:
+                    self.assertEqual(snapshot.read_bytes(), b"old snapshot")
+                    self.assertIn("restore locked", error.getvalue())
 
     def test_failed_refresh_preserves_the_directory_and_readme_grid(self):
         data = json.loads((ROOT / "website/public/contributors/people.json").read_text())
@@ -1850,6 +1899,106 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             other.write_text("jobs: [")
             self.assertIn("examples.yaml", VERIFY.check_publisher(root)[0])
 
+    def test_sync_mixed_case_html_matches_sitemap_verification(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            page = site / "Guide.HtMl"
+            page.write_text("    <!-- website:footer:start -->\n    <!-- website:footer:end -->")
+            with patch.object(website_i18n, "languages", return_value=[]), patch.object(
+                WEBSITE, "shared_blocks", return_value={"footer": "Updated\n"}
+            ):
+                with self.assertRaisesRegex(ValueError, "Guide.HtMl"):
+                    WEBSITE.sync_pages(root, check=True)
+                self.assertEqual(WEBSITE.sync_pages(root), [page])
+                self.assertIn("Updated", page.read_text())
+                self.assertEqual(WEBSITE.sync_pages(root), [])
+            PREPARE.prepare_sitemap(site)
+            self.assertIn("Guide.HtMl", (site / "sitemap.xml").read_text())
+            self.assertFalse(any(e.startswith("sitemap.xml:") for e in VERIFY.check_site(site)[3]))
+
+    def test_sync_rolls_back_earlier_pages_when_a_later_page_is_locked(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            first, last = site / "a.html", site / "z.html"
+            original = "    <!-- website:footer:start -->\nOld\n    <!-- website:footer:end -->"
+            for page in (first, last):
+                page.write_text(original)
+            replace = Path.replace
+
+            def fail_last(path, destination):
+                if destination == last:
+                    raise PermissionError("page locked")
+                return replace(path, destination)
+
+            with (
+                patch.object(website_i18n, "languages", return_value=[]),
+                patch.object(WEBSITE, "shared_blocks", return_value={"footer": "New\n"}),
+                patch.object(Path, "replace", fail_last),
+                self.assertRaisesRegex(PermissionError, "page locked"),
+            ):
+                WEBSITE.sync_pages(root)
+            self.assertEqual(first.read_text(), original)
+            self.assertEqual(last.read_text(), original)
+            self.assertEqual(list(site.parent.iterdir()), [site])
+
+    def test_interrupted_sync_reports_retained_staging(self):
+        for command in ("sync", "serve"):
+            for after_publish in (False, True):
+                with self.subTest(command=command, after_publish=after_publish), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    site = root / "website/public"
+                    site.mkdir(parents=True)
+                    first, last = site / "a.html", site / "z.html"
+                    original = "    <!-- website:footer:start -->\nOld\n    <!-- website:footer:end -->"
+                    for page in (first, last):
+                        page.write_text(original, encoding="utf-8")
+                    replace = Path.replace
+
+                    def replace_page(path, destination):
+                        if not after_publish and destination == last:
+                            raise KeyboardInterrupt
+                        return replace(path, destination)
+
+                    cleanup = KeyboardInterrupt() if after_publish else OSError("staging locked")
+                    with (
+                        patch.object(sys, "argv", ["website.py", command]),
+                        patch.object(WEBSITE, "__file__", str(root / "scripts/website.py")),
+                        patch.object(website_i18n, "languages", return_value=[]),
+                        patch.object(WEBSITE, "shared_blocks", return_value={"footer": "New\n"}),
+                        patch.object(Path, "replace", replace_page),
+                        patch.object(website_i18n.shutil, "rmtree", side_effect=cleanup),
+                        contextlib.redirect_stderr(io.StringIO()) as error,
+                    ):
+                        self.assertEqual(WEBSITE.main(), 130)
+
+                    staging, = site.parent.glob(".sync-*")
+                    expected = original.replace("Old", "New") if after_publish else original
+                    for page in (first, last):
+                        self.assertEqual(page.read_text(encoding="utf-8"), expected)
+                    self.assertEqual(list(site.glob(".sync-*")), [])
+                    self.assertIn(str(staging), error.getvalue())
+                    self.assertIn("Pages were published." if after_publish else "staging locked", error.getvalue())
+
+    def test_preview_stops_quietly_after_startup(self):
+        with (
+            patch.object(sys, "argv", ["website.py", "serve"]),
+            patch.object(WEBSITE, "sync_pages"),
+            patch.object(WEBSITE, "run_script"),
+            patch.object(WEBSITE, "ThreadingHTTPServer") as serve,
+            contextlib.redirect_stdout(io.StringIO()) as output,
+            contextlib.redirect_stderr(io.StringIO()) as error,
+        ):
+            server = serve.return_value.__enter__.return_value
+            server.server_port = 4173
+            server.serve_forever.side_effect = KeyboardInterrupt
+            self.assertEqual(WEBSITE.main(), 0)
+        self.assertEqual(error.getvalue(), "")
+        self.assertIn("Preview: http://127.0.0.1:4173/", output.getvalue())
+
     def test_sync_rejects_nested_shared_regions_before_writing(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2176,6 +2325,28 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             (site / "cursor.png").touch()
             self.assertEqual(VERIFY.check_repository_links(root), [])
 
+    def test_svg_style_paint_in_inline_svg_checks_element_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<svg><g id="ok"/><path style="fill:url(#missing);stroke:url(#ok)"/></svg>')
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "missing HTML fragment" in e],
+                             ["index.html: missing HTML fragment: #missing"])
+
+    def test_svg_style_paint_checks_local_and_external_fragment_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "colors.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><g id="ok"/></svg>')
+            (site / "icon.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg"><path style="fill:url(#missing);'
+                'stroke:url(colors.svg#lost);filter:url(colors.svg#ok);cursor:url(colors.svg#point),auto"/></svg>')
+            errors = VERIFY.check_site(site)[3]
+            self.assertCountEqual([e for e in errors if e.startswith("icon.svg:")], [
+                "icon.svg: missing SVG fragment: #missing",
+                "icon.svg: missing SVG fragment: colors.svg#lost",
+            ])
+
     def test_svg_presentation_urls_check_paint_and_filter_fragments(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -2393,6 +2564,28 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             "https://example.test/palette.css", "https://example.test/actual.svg",
         ])
 
+    def test_guide_search_depth_failure_keeps_other_edition_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for lang, edition in (("en", site), ("fr", site / "fr")):
+                edition.mkdir(exist_ok=True)
+                (edition / "index.html").write_text(
+                    f'<html lang="{lang}"><head><meta name="guide-search" content="guide-search.json"></head></html>'
+                )
+            (site / "guide-search.json").write_text("{}")
+            (site / "fr/guide-search.json").write_text("[]")
+            decode = json.loads
+
+            def limited_decode(source, **kwargs):
+                if source == "[]":
+                    raise RecursionError
+                return decode(source, **kwargs)
+
+            with patch.object(VERIFY.json, "loads", side_effect=limited_decode):
+                errors = VERIFY.check_site(site)[3]
+            self.assertTrue(any(e.startswith("fr/guide-search.json:") and "nesting" in e for e in errors))
+            self.assertIn("guide-search.json: expected a list of guides", errors)
+
     def test_guide_search_checks_each_language_index(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -2439,6 +2632,41 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             (site / "demo/index.html").write_text('<h2 id="step">Step</h2>')
             index.write_text('[{"title":"Demo","path":"demo/","sections":[["Step","step"]]}]')
             self.assertFalse(any("guide-search.json:" in e for e in VERIFY.check_site(site)[3]))
+
+    def test_root_search_cannot_send_readers_to_a_translated_guide(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<html lang="en"><head><meta name="guide-search" content="guide-search.json"></head></html>')
+            for route, lang in (("fr", "fr"), ("ai", "en")):
+                (site / route).mkdir()
+                (site / route / "index.html").write_text(f'<html lang="{lang}"><h1>Guide</h1></html>')
+            (site / "guide-search.json").write_text(json.dumps([
+                {"title": "Guide", "path": route, "sections": []} for route in ("fr/", "ai/")
+            ]))
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if e.startswith("guide-search.json:")], [
+                "guide-search.json: expected an edition-relative HTML guide: fr/",
+            ])
+
+    def test_guide_results_reject_external_cross_edition_and_asset_routes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            edition = site / "fr"
+            edition.mkdir()
+            (site / "index.html").write_text("<main>English</main>")
+            (edition / "index.html").write_text(
+                '<html lang="fr"><head><meta name="guide-search" content="guide-search.json"></head></html>')
+            (edition / "notes.html").write_text("<main>Notes</main>")
+            (edition / "chart.png").touch()
+            invalid = ["../index.html", "https://example.org/", "chart.png"]
+            (edition / "guide-search.json").write_text(json.dumps([
+                {"title": "Notes", "path": route, "sections": []} for route in [*invalid, "notes.html"]
+            ]))
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if e.startswith("fr/guide-search.json:")], [
+                f"fr/guide-search.json: expected an edition-relative HTML guide: {route}" for route in invalid
+            ])
 
     def test_guide_results_resolve_to_real_pages_and_headings(self):
         with tempfile.TemporaryDirectory() as directory:

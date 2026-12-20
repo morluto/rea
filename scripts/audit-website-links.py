@@ -7,8 +7,10 @@ from http.client import HTTPException, InvalidURL
 import json
 from pathlib import Path
 import re
+from stat import S_IMODE
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import xml.etree.ElementTree as ET
 from typing import NamedTuple
 from urllib.error import HTTPError, URLError
@@ -337,12 +339,19 @@ def main():
     discovered = external_links(root)
     results = audit_links(discovered.links)
     if args.report:
-        if args.report.resolve().is_relative_to(root / "website/public"):
+        destination = args.report.resolve()
+        if destination.is_relative_to(root / "website/public"):
             parser.error("Keep audit reports outside website/public.")
-        args.report.write_text(
-            json.dumps(results + discovered.skipped_sources, indent=2) + "\n",
-            encoding="utf-8",
-        )
+        with TemporaryDirectory(dir=destination.parent) as directory:
+            staged = Path(directory) / destination.name
+            staged.write_text(json.dumps(results + discovered.skipped_sources, indent=2) + "\n", encoding="utf-8")
+            try:
+                mode = S_IMODE(destination.stat().st_mode)
+            except FileNotFoundError:
+                pass
+            else:
+                staged.chmod(mode)
+            staged.replace(destination)
     counts = {status: sum(item["status"] == status for item in results) for status in ("ok", "broken", "unknown")}
     print(f"External links: {counts['ok']} reachable, {counts['broken']} broken, {counts['unknown']} need manual verification.")
     print("GitHub checks establish target existence; external fragment IDs are not checked.")

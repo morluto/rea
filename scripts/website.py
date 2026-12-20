@@ -237,28 +237,51 @@ def collect_contributors():
 def refresh_contributors(root):
     """Replace the snapshot only after both sources have been collected and checked."""
     data = collect_contributors()
-    path = root / "website/public/contributors/people.json"
-    with tempfile.TemporaryDirectory(dir=path.parent, prefix=f".{path.name}-") as directory:
-        staged = Path(directory) / path.name
+    site = root / "website"
+    path = site / "public/contributors/people.json"
+    directory = Path(tempfile.mkdtemp(dir=site, prefix=f".{path.name}-"))
+    discard_staging = True
+    primary_error = None
+    try:
+        staged = directory / path.name
         staged.write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
         from website_contributor_grid import write_avatar_grid
-        grid = Path(directory) / "avatars.png"
+        grid = directory / "avatars.png"
         write_avatar_grid(data["contributors"], grid)
         destination = path.with_name(grid.name)
-        previous = Path(directory) / "previous.png"
+        previous = directory / "previous.png"
         if destination.exists():
             shutil.copyfile(destination, previous)
         try:
             grid.replace(destination)
             staged.replace(path)
-        except BaseException:
+        except BaseException as error:
             if grid.exists() or not staged.exists():
                 raise
-            if previous.exists():
-                previous.replace(destination)
+            discard_staging = False
+            try:
+                if previous.exists():
+                    previous.replace(destination)
+                else:
+                    destination.unlink()
+            except (OSError, KeyboardInterrupt) as restore:
+                error.add_note(f"Contributor grid restore failed. Recovery files at {directory}: {restore!r}")
             else:
-                destination.unlink()
+                discard_staging = True
             raise
+    except BaseException as error:
+        primary_error = error
+        raise
+    finally:
+        if discard_staging:
+            try:
+                shutil.rmtree(directory)
+            except (OSError, KeyboardInterrupt) as cleanup:
+                detail = f"Contributor staging cleanup stopped at {directory}: {cleanup!r}"
+                if primary_error is None:
+                    cleanup.add_note(f"Contributor files were published. {detail}")
+                    raise
+                primary_error.add_note(detail)
     print(f"Refreshed {len(data['contributors'])} contributors.")
 
 
@@ -557,7 +580,7 @@ class HeadTitleParser(HTMLParser):
 
 def indexable_pages(site, excluded=()):
     """Yield indexable HTML and its parsed head in path order."""
-    for path in sorted(site.rglob("*.html")):
+    for path in html_documents(site):
         if path.relative_to(site).as_posix() in excluded:
             continue
         source = path.read_text(encoding="utf-8")
@@ -593,6 +616,12 @@ class PageMetadata(HeadTitleParser):
             self.noindex |= bool(
                 set(content.lower().replace(",", " ").split()) & {"noindex", "none"}
             )
+
+
+def guide_edition(site, path, language):
+    parts = path.parent.relative_to(site).parts
+    language = (language or "").lower()
+    return site / parts[0] if parts and language not in ("", "en") and parts[0].lower() == language else site
 
 
 def page_route(site, path):
@@ -660,7 +689,7 @@ def sync_pages(root, check=False):
     inventory = languages(root)
     changes = []
     templates = {}
-    for path in sorted(site.rglob("*.html")):
+    for path in html_documents(site):
         relative = path.relative_to(site).as_posix()
         if relative in NOTES_FIXTURES and relative not in FIXTURE_REGIONS:
             continue
@@ -692,8 +721,9 @@ def sync_pages(root, check=False):
         names = ", ".join(str(path.relative_to(site)) for path, _ in changes)
         raise ValueError(f"Shared HTML is stale: {names}. Run python3 scripts/website.py sync and commit the updated pages.")
     if not check:
-        for path, source in changes:
-            path.write_text(source, encoding="utf-8")
+        from website_i18n import publish_files
+        publish_files(site.parent, {path: source.encode("utf-8") for path, source in changes},
+                      label="Page", prefix=".sync-")
     print(f"{'Checked' if check else 'Synced'} shared HTML ({len(changes)} pages changed).")
     return [path for path, _ in changes]
 
@@ -809,6 +839,7 @@ def main():
     serve.add_argument("--base-path", choices=("/", "/rea/"), default="/")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
+    preview_syncing = False
     try:
         if args.command == "translations":
             if args.action == "extract" and (args.language is not None or args.strict):
@@ -867,7 +898,9 @@ def main():
         elif args.command == "links":
             run_script(root, "audit-website-links.py", ["--report", args.report] if args.report else [])
         else:
+            preview_syncing = True
             sync_pages(root)
+            preview_syncing = False
             run_script(root, "prepare-website.py")
             prefix = args.base_path
 
@@ -885,8 +918,15 @@ def main():
             print(error.stderr, file=sys.stderr)
         return error.returncode
     except KeyboardInterrupt as error:
+        action = None
         if args.command == "translations" and args.action == "extract":
-            print("Translation extraction interrupted.", file=sys.stderr)
+            action = "Translation extraction"
+        elif preview_syncing or args.command == "sync":
+            action = "HTML sync"
+        elif args.command == "contributors":
+            action = "Contributor refresh"
+        if action is not None:
+            print(f"{action} interrupted.", file=sys.stderr)
             for note in getattr(error, "__notes__", ()):
                 print(note, file=sys.stderr)
             return 130

@@ -17,7 +17,7 @@ from zlib import error as DeflateError
 import yaml
 
 from website_references import html_named_anchors, render_markdown, valid_html_id
-from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, html_documents, link_relations, page_url, ranked_contributors, read_contributors, reject_json_constant, social_image_path, sync_pages
+from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, guide_edition, html_documents, link_relations, page_url, ranked_contributors, read_contributors, reject_json_constant, social_image_path, sync_pages
 from website_i18n import is_language_code, languages
 from website_references import (
     css_references,
@@ -32,6 +32,7 @@ from website_references import (
     srcset_candidates,
     svg_css_targets,
     svg_presentation_targets,
+    svg_style_targets,
     SVG_FRAGMENT_ELEMENTS, svg_reference_attributes,
 )
 
@@ -323,7 +324,10 @@ class HtmlReferences(PageMetadata):
         if namespace == "svg":
             self.presentation_targets.extend(svg_presentation_targets(attributes))
         if style := attributes.get("style"):
-            self.style_references.extend(declaration_urls(style))
+            if namespace == "svg":
+                self.presentation_targets.extend(svg_style_targets(style))
+            else:
+                self.style_references.extend(declaration_urls(style))
         if namespace == "html":
             if identifier and (tag == "template" or tag in self._elements.HTML_VOID_ELEMENTS):
                 self.textless_ids[identifier] = tag
@@ -626,13 +630,16 @@ def guide_object(pairs):
     return fields
 
 
-def check_guide_index(path, site, errors, check_local_reference, check_fragment):
+def check_guide_index(path, site, pages, errors, check_local_reference, check_fragment):
     label = path.relative_to(site).as_posix()
     source = read_utf8(path, label, errors)
     if source is None:
         return
     try:
         guides = json.loads(source, parse_constant=reject_json_constant, object_pairs_hook=guide_object)
+    except RecursionError:
+        errors.append(f"{label}: JSON nesting exceeds the decoder limit")
+        return
     except ValueError as error:
         errors.append(f"{label}: invalid JSON: {error}")
         return
@@ -657,8 +664,19 @@ def check_guide_index(path, site, errors, check_local_reference, check_fragment)
         checked = checked_reference(route, label, errors)
         if checked is None:
             continue
+        url = checked[1]
+        if url.scheme or url.netloc:
+            errors.append(f"{label}: expected an edition-relative HTML guide: {route}")
+            continue
         target = check_local_reference(path, label, *checked, document_links=True)
         if target is not None:
+            page = pages.get(target)
+            language = page.lang if page else None
+            edition = guide_edition(site, target, language)
+            if (not target.is_relative_to(path.parent) or target.suffix.lower() != ".html"
+                    or (language and edition != path.parent)):
+                errors.append(f"{label}: expected an edition-relative HTML guide: {route}")
+                continue
             for _, fragment in guide["sections"]:
                 check_fragment(target, label, f"{route}#{fragment}", fragment)
 
@@ -754,9 +772,7 @@ def check_site(site, *, edition_codes=None):
     for path, page in pages.items():
         label = path.relative_to(site).as_posix()
         if "guide-search" in page.meta:
-            parts = path.parent.relative_to(site).parts
-            language = (page.lang or "").lower()
-            edition = site / parts[0] if parts and language != "en" and parts[0].lower() == language else site
+            edition = guide_edition(site, path, page.lang)
             expected = edition / "guide-search.json"
             values = page.meta["guide-search"]
             if len(values) != 1 or not values[0].strip():
@@ -767,7 +783,7 @@ def check_site(site, *, edition_codes=None):
                     errors.append(f"{label}: guide-search must point to {expected.relative_to(site).as_posix()}")
                 elif expected not in checked_indexes:
                     checked_indexes.add(expected)
-                    check_guide_index(expected, site, errors, check_local_reference, check_fragment)
+                    check_guide_index(expected, site, pages, errors, check_local_reference, check_fragment)
         for identifier in page.invalid_ids:
             errors.append(f"{label}: invalid HTML ID {identifier!r}")
         for identifier in page.duplicate_ids:
@@ -870,9 +886,8 @@ def check_site(site, *, edition_codes=None):
     for label, reference, target, fragment in sprite_links:
         if target in svg_ids and fragment not in svg_ids[target]:
             errors.append(f"{label}: missing SVG fragment: {reference}")
-    search_pages = {path: page for path, page in pages.items() if path.suffix == ".html"}
     indexable, metadata_errors = check_search_metadata(
-        site, search_pages, unreadable, resolve_target=resolve_target, edition_codes=edition_codes,
+        site, pages, unreadable, resolve_target=resolve_target, edition_codes=edition_codes,
     )
     errors.extend(metadata_errors)
     return len(pages), references, indexable, errors

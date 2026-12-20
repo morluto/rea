@@ -90,6 +90,26 @@ unavailable. Publication never overwrites an existing file. CLI preserves its
 original path spelling in `caller_input_path`; analysis locations and MCP inputs
 use absolute filesystem paths.
 
+### Select one path when several share an operation
+
+Suppose `/first` and `/second` both reference `#/components/pathItems/Shared`
+and its GET operation declares `operationId: listItems`. Filtering by
+`declared_ids` alone returns two rows. Both have the same `source_pointer`
+of `/components/pathItems/Shared/get`, but their paths, operation keys
+and operation IDs differ.
+
+To select the declaration as used at `/second`, combine the declared ID
+and path in the same view. Choose a fresh bundle path.
+
+```sh
+rea inspect-api-contract ./openapi.json --detail summary \
+  --view '{"kind":"api-contract","collection":"operations","declared_ids":["listItems"],"paths":["/second"]}' \
+  --evidence_output ./second.evidence.json --json
+```
+
+The view now has one match. Deduplicating by source pointer would lose
+one of the two paths from the inventory.
+
 ## Identity, provenance and coverage
 
 Each operation has an artifact-scoped `operation_id`, an exact method/path

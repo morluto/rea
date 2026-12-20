@@ -133,10 +133,24 @@ REA interprets familiar fields using the 1.1 rules and reports the limitation.
 Complete byte coverage means the whole file was examined. Declarations specific
 to an unfamiliar format version may still be unreported.
 
-`unresolved` names every property reference in the coordinates, packaging, and
-each dependency's scope, type, classifier, and optional, plus missing
+`unresolved` lists property references from the declarations REA reads,
+including coordinates, packaging and each dependency's version, scope,
+type, classifier and optional, plus missing
 coordinates that a parent would normally supply and other missing coordinates. These are explicit
 unknowns, not guesses.
+
+### Check whether a missing dependency moved into a Maven profile
+
+Suppose a POM with literal project coordinates declares one dependency,
+`org.example:demo`, with version `${demo.version}`. At project level,
+the dependency appears in `dependencies` and its version produces an
+`unresolved` row with `owner: "dependency"`, `index: 0` and `field: "version"`.
+
+Move that declaration into a profile with `<activeByDefault>true</activeByDefault>`
+and both lists can be empty while `coverage.status` remains `complete`.
+When comparing revisions, check `limitations` for unread profiles and
+inspect the original `<profile>` blocks before concluding that a dependency
+was removed or its version resolved.
 
 ### Locating an unresolved Gradle version
 
