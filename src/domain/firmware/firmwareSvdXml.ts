@@ -72,3 +72,37 @@ export const createSvdExpansionCharge = (
           required: budget.used + chars,
         });
 };
+
+export const svdDimIndexToken = (
+  dim: number,
+  dimIndexRaw: string | null,
+): ((index: number) => string) => {
+  if (dimIndexRaw !== null && dimIndexRaw.length > 0) {
+    if (dimIndexRaw.includes(",")) {
+      const parts = dimIndexRaw.split(",", dim + 1);
+      if (parts.length === dim) return (index) => parts[index]!.trim();
+    }
+    const numMatch = /^(\d+)-(\d+)$/u.exec(dimIndexRaw.trim());
+    if (numMatch?.[1] && numMatch[2]) {
+      const start = Number(numMatch[1]);
+      const end = Number(numMatch[2]);
+      if (end >= start && end - start + 1 === dim) {
+        return (index) => String(start + index);
+      }
+    }
+    const alphaMatch = /^([A-Za-z])-([A-Za-z])$/u.exec(dimIndexRaw.trim());
+    if (alphaMatch?.[1] && alphaMatch[2]) {
+      const start = alphaMatch[1].codePointAt(0)!;
+      const end = alphaMatch[2].codePointAt(0)!;
+      if (end >= start && end - start + 1 === dim) {
+        return (index) => String.fromCodePoint(start + index);
+      }
+    }
+  }
+  return (index) => String(index);
+};
+
+export const formatSvdDimName = (rawName: string, token: string): string =>
+  rawName.includes("%s")
+    ? rawName.replaceAll("%s", () => token)
+    : `${rawName}${token}`;

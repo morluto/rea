@@ -1058,6 +1058,44 @@ describe("firmwareLiteralPools domain scanner", () => {
     }
   });
 
+  it("expands CMSIS-SVD peripheral arrays, resolves derivedFrom by the array name, and bounds instances by max_svd_xml_nodes", () => {
+    const parsed = parseSvdPeripheralSpans(`<device><peripherals>
+      <peripheral>
+        <dim>2</dim><dimIncrement>0x400</dimIncrement>
+        <name>SPI[%s]</name><baseAddress>0x40013000</baseAddress>
+        <addressBlock><offset>0x0</offset><size>0x100</size></addressBlock>
+      </peripheral>
+      <peripheral derivedFrom="SPI[%s]">
+        <name>I2S</name><baseAddress>0x40020000</baseAddress>
+      </peripheral>
+    </peripherals></device>`);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.peripheralCount).toBe(3);
+    expect(classifyThumbConstant(0x4001_3404, parsed.value)).toMatchObject({
+      svdPeripheral: "SPI[1]",
+      svdRegisterOffset: "0x4",
+    });
+    expect(classifyThumbConstant(0x4002_0010, parsed.value)).toMatchObject({
+      svdPeripheral: "I2S",
+      svdRegisterOffset: "0x10",
+    });
+
+    const oversized = parseSvdPeripheralSpans(
+      `<device><peripherals><peripheral><dim>4294967295</dim><dimIncrement>4</dimIncrement><name>P[%s]</name><baseAddress>0</baseAddress></peripheral></peripherals></device>`,
+      1_000,
+    );
+    expect(oversized).toMatchObject({
+      ok: false,
+      error: {
+        failure: {
+          kind: "limit",
+          limit: { name: "max_svd_xml_nodes", maximum: 1_000 },
+        },
+      },
+    });
+  });
+
   it("keeps literal-pool constants that competing equal-width SVD peripherals cover, unnamed with an anomaly", () => {
     const image = Buffer.alloc(12, 0x00);
     image.writeUInt32LE(0xe59f_0000, 0);

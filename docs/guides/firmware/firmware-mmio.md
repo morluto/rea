@@ -70,7 +70,9 @@ established; an access's basis follows from its `region_kind` and whether
 `peripheral_name` is set:
 
 - `explicit_profile`: the address is inside a `<peripheral>` declared by
-  caller-supplied `svd_xml`, with `derivedFrom` inheritance. `peripheral_name`,
+  caller-supplied `svd_xml`, with `derivedFrom` inheritance. A peripheral
+  array (`<dim>` and `<dimIncrement>`) expands to one peripheral per instance,
+  such as `UART[0]` and `UART[1]` for `UART[%s]`. `peripheral_name`,
   `peripheral_base` and `register_offset` are set; split-immediate
   architectures also bind the exact `<register>` name. Evidence records
   `parameters.svd_xml_sha256` instead of the XML text. Competing declarations
