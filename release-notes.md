@@ -1347,6 +1347,7 @@
 * **website:** preserve guide search text when Escape cancels IME composition ([#21201](https://github.com/morluto/rea/issues/21201)) ([0ebf7ad](https://github.com/morluto/rea/commit/0ebf7ad91a04946770f570c9a10a6f534c5c8dc1))
 * **website:** preserve history state when copying section links ([#21787](https://github.com/morluto/rea/issues/21787)) ([8c8bd28](https://github.com/morluto/rea/commit/8c8bd28abb56e165193fc7f90632493e9bbad4a1))
 * **website:** preserve HTML comments inside translated prose ([#21314](https://github.com/morluto/rea/issues/21314)) ([2ab93a5](https://github.com/morluto/rea/commit/2ab93a5bd4af0cd67856137e51495146db790be3))
+* **website:** preserve keyboard focus after delayed clipboard denial ([#22270](https://github.com/morluto/rea/issues/22270)) ([eb36bc5](https://github.com/morluto/rea/commit/eb36bc57202952b5476a483012efab2e751ad551))
 * **website:** preserve keyboard focus when the home sidebar collapses ([#21547](https://github.com/morluto/rea/issues/21547)) ([974123b](https://github.com/morluto/rea/commit/974123b8294fee222dccb4bb9c9f31e6aae4409e))
 * **website:** preserve labeled icon links in guide Markdown exports ([#21892](https://github.com/morluto/rea/issues/21892)) ([30ee778](https://github.com/morluto/rea/commit/30ee77848926754580c52963753153b475bf7cc4))
 * **website:** preserve leading greater-than signs in Markdown prose ([#21527](https://github.com/morluto/rea/issues/21527)) ([ccb24d7](https://github.com/morluto/rea/commit/ccb24d7d1b6a3e0c31686f13443c4258e0d8bba9))
