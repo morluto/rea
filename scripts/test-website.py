@@ -214,6 +214,12 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
                 ):
                     self.assertEqual(audit_fixture_url(url)["status"], status)
 
+    def test_latest_download_requires_one_asset_name(self):
+        with patch.object(AUDIT, "github_api") as api:
+            report = audit_fixture_url("https://github.com/example/project/releases/latest/download/dist/tool.zip")
+            self.assertEqual(report["status"], "broken")
+            api.assert_not_called()
+
     def test_release_routes_check_the_requested_tag_and_asset(self):
         cases = (
             ('tag/series/v1', 'tags/series%2Fv1', 'ok'),
@@ -1911,6 +1917,43 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         ):
             WEBSITE.collect_contributors()
 
+    @unittest.skipUnless(shutil.which("jq"), "requires jq for the REST projection")
+    def test_rest_projection_distinguishes_false_from_null(self):
+        run = subprocess.run
+
+        def project(command, **kwargs):
+            expression = command[command.index("--jq") + 1]
+            rows = [{"sha": str(index), "author": value} for index, value in enumerate((False, None))]
+            result = run(["jq", "-r", expression], input=json.dumps(rows), **kwargs)
+            authors = [json.loads(line)["author"] for line in result.stdout.splitlines()]
+            self.assertIs(authors[0], False)
+            self.assertIsNone(authors[1])
+            raise StopIteration
+
+        with (
+            patch.object(WEBSITE, "github_json", return_value={"object": {"sha": "a" * 40}}),
+            patch.object(WEBSITE.subprocess, "run", side_effect=project),
+            self.assertRaises(StopIteration),
+        ):
+            WEBSITE.collect_contributors()
+
+    def test_malformed_contributor_profiles_are_not_anonymous(self):
+        sha = "a" * 40
+        author = {"id": 1, "login": "main", "type": "User", "html_url": "https://github.com/main",
+                  "avatar_url": "https://avatars.githubusercontent.com/u/1"}
+        for primary, secondary in ((author, {}), ({}, author), (author, False), (False, author), ([], author)):
+            with self.subTest(primary=primary, secondary=secondary):
+                commit = json.dumps({"sha": sha, "author": primary})
+                authors = {"totalCount": 1, "nodes": [{"user": secondary}]}
+                history = {"pageInfo": {"hasNextPage": False}, "nodes": [{"oid": sha, "authors": authors}]}
+                page = {"data": {"repository": {"object": {"history": history}}}}
+                with (
+                    patch.object(WEBSITE, "github_json", side_effect=[{"object": {"sha": sha}}, [page]]),
+                    patch.object(WEBSITE.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, commit)),
+                    self.assertRaisesRegex(ValueError, "Contributor"),
+                ):
+                    WEBSITE.collect_contributors()
+
     def test_partial_graphql_errors_cannot_silently_drop_coauthors(self):
         sha = "a" * 40
         author = {"id": 1, "login": "main", "type": "User", "html_url": "https://github.com/main",
@@ -1966,6 +2009,17 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             for route in ("u/42?v=4", "in/15368?v=4"):
                 record = {**person, "avatar_url": "https://avatars.githubusercontent.com/" + route}
                 WEBSITE.checked_contributors({**snapshot, "contributors": [record]})
+
+    def test_snapshot_revision_preserves_commit_identity(self):
+        snapshot = {
+            "repository": "morluto/rea", "updated": "2026-01-01", "revision": "1" * 40,
+            "contributors": [{"id": 1, "login": "example", "type": "User", "commits": 1,
+                              "html_url": "https://github.com/example",
+                              "avatar_url": "https://avatars.githubusercontent.com/u/1"}],
+        }
+        WEBSITE.checked_contributors(snapshot)
+        with self.assertRaisesRegex(ValueError, "source commit SHA"):
+            WEBSITE.checked_contributors({**snapshot, "revision": int(snapshot["revision"])})
 
     def test_contributor_avatar_matches_user_id_without_rejecting_app_images(self):
         snapshot = json.loads((ROOT / "website/public/contributors/people.json").read_text())
@@ -3262,6 +3316,24 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             "https://example.test/palette.css", "https://example.test/actual.svg",
         ])
 
+    def test_guide_index_rejects_duplicate_section_destinations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            guide = site / "guides/index.html"
+            guide.parent.mkdir()
+            source = ('<html><head><title>Guide</title></head><body><main><h1>Guide</h1>'
+                      '<section id="same"><h2>Setup</h2></section>'
+                      '<section id="same"><h2>Usage</h2></section></main></body></html>')
+            guide.write_text(source)
+            with self.assertRaisesRegex(ValueError, "Duplicate guide section ID"):
+                PREPARE.prepare_markdown(site)
+            self.assertEqual(guide.read_text(), source)
+            self.assertFalse(guide.with_suffix(".md").exists())
+            guide.write_text(source.replace('</section><section id="same">', ''))
+            PREPARE.prepare_markdown(site)
+            results = json.loads((site / "guide-search.json").read_text())
+            self.assertEqual(results[0]["sections"], [["Setup", "same"]])
+
     def test_guide_search_rejects_drafts_even_with_valid_headings(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -4047,6 +4119,24 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 self.assertNotIn(f"index.html: missing HTML fragment: #{target}", errors)
             self.assertIn("index.html: missing copy target: old link", errors)
 
+    def test_inline_svg_references_require_ids_even_for_navigation_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<a name="legacy"></a><a href="#legacy">Jump</a><a href="#top">Top</a>'
+                '<svg><use href="#top"/><use xlink:href="#legacy"/>'
+                '<linearGradient id="paint" href="#%74op"/>'
+                '<g id="icon-1"/><use href="#icon%2D1"/>'
+                '<use href="?v=1#missing"/><use href="?v=1#icon-1"/></svg>'
+            )
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "missing HTML fragment" in e], [
+                "index.html: missing HTML fragment: #top",
+                "index.html: missing HTML fragment: #legacy",
+                "index.html: missing HTML fragment: #%74op",
+                "index.html: missing HTML fragment: ?v=1#missing",
+            ])
+
     def test_top_navigation_does_not_require_an_explicit_id(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -4466,6 +4556,20 @@ class WebsiteTranslationChecks(unittest.TestCase):
         self.assertEqual([unit[1] for unit in units], ["Amount"])
         self.assertEqual(website_i18n.render_attributes(source, "guide", messages),
                          source.replace("Amount", "Montant", 1))
+
+    def test_prose_context_uses_only_active_shared_comments(self):
+        messages = {("page:guide", "Home"): "Accueil", ("shared", "Home"): "Sommaire"}
+        for name in ("header", "footer", "sharing"):
+            with self.subTest(region=name):
+                start = f"<!-- website:{name}:start -->"
+                end = f"<!-- website:{name}:end -->"
+                example = f'<script>const example = "{start}";</script><template>{start}</template>'
+                region = f'{start}<a>Home</a><template>{end}</template>Home{end}'
+                source = f'<body>{example}<p>Home</p>{region}<p>Home</p></body>'
+                self.assertEqual(
+                    website_i18n.render_prose(source, "guide", messages),
+                    f'<body>{example}<p>Accueil</p>{region.replace("Home", "Sommaire")}<p>Accueil</p></body>',
+                )
 
     def test_attribute_context_ignores_header_examples_in_script_and_template(self):
         source = ('<script>const example = "<!-- website:header:start -->";</script>'
@@ -4937,6 +5041,25 @@ class WebsiteTranslationChecks(unittest.TestCase):
                     extract_catalogs(root)
                 self.assertEqual(path.read_bytes(), original)
                 self.assertFalse((root / "website/locales/messages.pot").exists())
+
+    def test_extract_preserves_plural_translations_before_merge(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "website/locales/fr/messages.po"
+            path.parent.mkdir(parents=True)
+            catalog = polib.POFile()
+            catalog.metadata = {"Language": "fr"}
+            catalog.append(polib.POEntry(msgctxt="page", msgid="File", msgid_plural="Files",
+                                         msgstr_plural={0: "Fichier", 1: "Fichiers"}))
+            catalog.save(path)
+            original = path.read_bytes()
+            template = polib.POFile()
+            template.append(polib.POEntry(msgctxt="page", msgid="File"))
+            with patch.object(website_i18n, "source_catalog", return_value=template):
+                with self.assertRaisesRegex(ValueError, "plural"):
+                    extract_catalogs(root, inventory=[{"code": "en"}, {"code": "fr"}])
+            self.assertEqual(path.read_bytes(), original)
+            self.assertFalse(path.parent.parent.joinpath("messages.pot").exists())
 
     def test_extract_does_not_relabel_another_languages_translations(self):
         with tempfile.TemporaryDirectory() as directory:

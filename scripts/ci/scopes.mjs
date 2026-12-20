@@ -129,6 +129,7 @@ const PATH_SCOPES = {
     "src/ports/signals/**",
     "src/contracts/signals/**",
     "src/composition/signals.ts",
+    "src/server/signals/**",
     "src/cli/signalCommands.ts",
     ...CAPTURE_SHARED_INPUTS,
     "scripts/verify-signal-recording.mjs",

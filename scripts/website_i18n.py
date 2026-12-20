@@ -3,7 +3,7 @@
 from bisect import bisect_right
 from collections import Counter
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, cached_property
 from html import escape, unescape
 from xml.parsers import expat
 from html.parser import HTMLParser, attrfind_tolerant, tagfind_tolerant
@@ -471,6 +471,22 @@ class Document(HTMLParser):
         node.parent.children.append(node)
         self.nodes.append(node)
 
+    @cached_property
+    def shared_regions(self):
+        starts, regions = {}, {}
+        for node in self.nodes:
+            if node.tag != "!--" or node.in_template:
+                continue
+            marker = re.fullmatch(r"<!-- website:(sharing|header|footer):(start|end) -->",
+                                  self.source[node.start:node.open_end])
+            if marker:
+                name, edge = marker.groups()
+                if edge == "start":
+                    starts[name] = node.start
+                elif name in starts:
+                    regions[name] = (starts.pop(name), node.start)
+        return regions
+
     def _open_head(self):
         node = self.stack[-1]
         return node if node.tag == "head" and node.namespace == "html" else None
@@ -563,16 +579,10 @@ def prose_units(source, path):
 def document_prose_units(document, path):
     source = document.source
     units = []
-    shared_bounds = [
-        (
-            source.find(f"<!-- website:{name}:start -->"),
-            source.find(f"<!-- website:{name}:end -->"),
-        )
-        for name in ("sharing", "header", "footer")
-    ]
+    shared_bounds = document.shared_regions.values()
 
     def context(start):
-        if any(0 <= begin < start < end for begin, end in shared_bounds):
+        if any(begin < start < end for begin, end in shared_bounds):
             return "shared"
         return "page:" + path
 
@@ -638,18 +648,9 @@ def attribute_units(source, path, *, track_attribute_spans=False):
 
 def document_attribute_units(document, path):
     from website import DEFAULT_IMAGE_ALT, head_meta_keys
-    source = document.source
     units = []
-    in_header = False
+    header_start, header_end = document.shared_regions.get("header", (-1, -1))
     for node in document.nodes:
-        if node.tag == "!--":
-            if not node.in_template:
-                marker = source[node.start:node.open_end]
-                if marker == "<!-- website:header:start -->":
-                    in_header = True
-                elif marker == "<!-- website:header:end -->":
-                    in_header = False
-            continue
         if skipped(node):
             continue
         names = set(ATTRIBUTES)
@@ -670,7 +671,7 @@ def document_attribute_units(document, path):
                 continue
             text = node.attrs.get(name)
             if text and translatable(text):
-                context = "shared" if in_header else "page:" + path
+                context = "shared" if header_start < node.start < header_end else "page:" + path
                 if text == DEFAULT_IMAGE_ALT and name == "content":
                     context = "shared"
                 units.append((context, text, {}, node, name))
@@ -836,6 +837,8 @@ def unique_catalog_entries(catalog, path):
         key = entry.msgctxt, entry.msgid
         if key in seen:
             raise ValueError(f"{path}: Duplicate message: {key!r}")
+        if not entry.obsolete and (entry.msgid_plural or entry.msgstr_plural):
+            raise ValueError(f"{path}: use the declared named-count messages, not undeclared plural forms")
         seen.add(key)
         yield key, entry
 
@@ -1000,8 +1003,6 @@ def checked_catalog(root, language, template, strict=False, *, catalog=None):
         active_keys.add(key)
         if key not in source:
             raise ValueError(f"{path}: obsolete source still active: {entry.msgid[:80]}")
-        if entry.msgid_plural or entry.msgstr_plural:
-            raise ValueError(f"{path}: use the declared named-count messages, not undeclared plural forms")
         if not entry.msgstr.strip() or "fuzzy" in entry.flags:
             missing.append(key)
             continue
