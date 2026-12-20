@@ -69,6 +69,13 @@ entries with different embedded contents. Missing source names retain a null
 resolved URL. Original coordinates outside embedded text retain the reported
 coordinates and a null offset.
 
+An `ignored: true` match still includes its mapping and any embedded source.
+Check the section-local `source_index` against that map's `ignoreList`.
+For example, with `sources: ["same.ts", "same.ts"]` and `ignoreList: [1]`,
+only the second entry is marked ignored. If the map also declares
+`x_google_ignoreList: [0]`, REA uses that list only when `ignoreList` is
+absent. An explicit `ignoreList: []` leaves both entries unmarked.
+
 Embedded content hashes identify the UTF-8 encoding of the decoded
 `sourcesContent` string, including its line endings. They do not identify an
 independently captured original file. Raw map text is retained in Evidence's
