@@ -132,12 +132,14 @@ function initializeGuideSearch() {
 
 initializeGuideSearch();
 
-function foldFullwidthAscii(text) {
-  return text.replaceAll(/[\uFF01-\uFF5E]+/gu, (run) => run.normalize("NFKC"));
+function foldGuideCharacters(text) {
+  return text
+    .replaceAll(/[\uFF01-\uFF5E]+/gu, (run) => run.normalize("NFKC"))
+    .replaceAll(/[০-৯]/gu, (digit) => String("০১২৩৪৫৬৭৮৯".indexOf(digit)));
 }
 
 function guideMatcher(query, normalize, labels) {
-  const terms = foldFullwidthAscii(query)
+  const terms = foldGuideCharacters(query)
     .split(/\s+/)
     .map((term) => ({
       localized: normalize(term),
@@ -147,7 +149,7 @@ function guideMatcher(query, normalize, labels) {
   return (text) => {
     let label = labels.get(text);
     if (!label) {
-      const folded = foldFullwidthAscii(text);
+      const folded = foldGuideCharacters(text);
       label = {
         localized: normalize(folded),
         toolAcronyms:

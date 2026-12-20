@@ -55,6 +55,22 @@ other provider tools for a database at the file's base. For a rebased database,
 such as an IDA database moved before REA attached, add `iat_rva` to the base
 that provider reports for the image instead; REA does not observe that base
 from the file.
+
+For example, compare two PE32+ files that differ only in the optional
+header's image base. Run `rea inspect-pe-imports sample.exe --json`
+on each and find the second function in the first DLL. In this example
+its lookup entry is at RVA 4144 and its IAT slot is at RVA 4168.
+
+| `image_base`  | `ilt_rva` | `iat_rva` | `iat_va`      |
+| ------------- | --------- | --------- | ------------- |
+| `0x140000000` | 4144      | 4168      | `0x140001048` |
+| `0x180000000` | 4144      | 4168      | `0x180001048` |
+
+The JSON RVAs are decimal numbers. Convert 4168 to `0x1048` when
+checking the sum in hexadecimal. Using 4144 (`0x1030`) would locate
+the lookup entry instead. In these files, the change in `iat_va` comes
+entirely from the declared base.
+
 `import_directory` and `delay_import_directory` report the data directory RVA
 and size, or `null` when a directory is absent or zero. Their `locations` are
 the file spans actually read for the descriptor array and its terminator. When
