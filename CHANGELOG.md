@@ -1046,6 +1046,8 @@
 
 - Report iNES ROMs with recognized magic and an incomplete header as truncated. [#21466](https://github.com/morluto/rea/pull/21466). Thanks @XiaoBinGan.
 
+- Report a truncated iNES header when a `.nes` file ends inside the NES signature. [#22842](https://github.com/morluto/rea/pull/22842). Thanks @XiaoBinGan.
+
 - Preserve Markdown link destinations and visible labels when link text contains brackets or backslashes. [#21070](https://github.com/morluto/rea/pull/21070). Thanks @ShuaixinHuang.
 
 - Preserve download and image destinations when website Markdown exports trim URL edge spaces. [#21518](https://github.com/morluto/rea/pull/21518). Thanks @ShuaixinHuang.

@@ -96,6 +96,27 @@ it.each(["N", "NE", "NES"])(
   },
 );
 
+it.each(["N", "NE", "NES"])(
+  "keeps %j in a text file or a partial read out of the iNES reader",
+  async (magic) => {
+    const bytes = Buffer.from(magic, "latin1");
+    const resource = { kind: "resource", format: "file" };
+    expect(classifyArtifactBytesAtPath("note.txt", bytes)).toEqual(resource);
+    expect(classifyArtifactBytesAtPath("prefix.nes", bytes, 16)).toEqual(
+      resource,
+    );
+    expect(
+      classifyArtifactBytesAtPath("other.nes", Buffer.from("NEZ")),
+    ).toEqual(resource);
+
+    const root = await createTestTempDirectory("rea-ines-short-text-");
+    const path = join(root, "note.txt");
+    await writeFile(path, bytes);
+    expect(await parseBinaryTarget(path)).toMatchObject({ ok: false });
+    expect((await inventoryArtifact(path)).manifest.root_format).toBe("file");
+  },
+);
+
 it("reuses scanned iNES region bytes for reconstruction without another full read", async () => {
   const root = await createTestTempDirectory("rea-ines-read-budget-");
   const path = join(root, "large-tail.nes");

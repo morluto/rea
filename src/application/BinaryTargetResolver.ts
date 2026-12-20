@@ -92,6 +92,7 @@ import {
   isTruncatedQualcommMbnSelection,
   recognizeArtifactFormat,
 } from "../domain/artifactFormatRecognition.js";
+import { isTruncatedInesSelection } from "../domain/inesContainer.js";
 import { amigaHunkPrefixGrowth } from "../domain/amigaHunk.js";
 import { isTruncatedRiffXma2Selection } from "../domain/mediaAssetFormats.js";
 import { parseGitLfsPointer } from "../domain/gitLfsPointer.js";
@@ -937,6 +938,8 @@ const detectArtifactFormat = async (
       recognition.index,
     );
   }
+  if (isTruncatedInesSelection(path, recognitionPrefix, initial.size))
+    return "ines";
   if (isTruncatedQualcommMbnSelection(path, recognitionPrefix, initial.size))
     return "qualcomm-mbn";
   const named = namedArtifactFormat(lower);
