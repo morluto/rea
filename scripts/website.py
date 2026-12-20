@@ -66,6 +66,10 @@ def social_image_path(route):
     return f"assets/share/{Path(source).stem}.png" if source else "assets/rea-social-card.png"
 
 
+def reject_json_constant(value):
+    raise ValueError(f"invalid JSON constant {value}")
+
+
 def read_contributors(path):
     def unique_fields(pairs):
         fields = {}
@@ -75,7 +79,9 @@ def read_contributors(path):
             fields[key] = value
         return fields
 
-    data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
+    data = json.loads(
+        path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields, parse_constant=reject_json_constant,
+    )
     return checked_contributors(data)
 
 
@@ -234,7 +240,7 @@ def refresh_contributors(root):
     path = root / "website/public/contributors/people.json"
     with tempfile.TemporaryDirectory(dir=path.parent, prefix=f".{path.name}-") as directory:
         staged = Path(directory) / path.name
-        staged.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        staged.write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
         from website_contributor_grid import write_avatar_grid
         grid = Path(directory) / "avatars.png"
         write_avatar_grid(data["contributors"], grid)
