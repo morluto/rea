@@ -2682,6 +2682,7 @@
 * **firmware:** explain unreadable romfs entries inside padded carriers ([#22163](https://github.com/morluto/rea/issues/22163)) ([bccd52f](https://github.com/morluto/rea/commit/bccd52f9a1b0959216afa45fc25821edd3edd870))
 * **firmware:** explain when REA recognizes a truncated DfuSe update ([#21372](https://github.com/morluto/rea/issues/21372)) ([d25d22b](https://github.com/morluto/rea/commit/d25d22bf2a09a5d767965084d7760b6ccbf997da))
 * **firmware:** interpret a truncated GBA header in inspect-artifact ([#21505](https://github.com/morluto/rea/issues/21505)) ([d8cf849](https://github.com/morluto/rea/commit/d8cf849740010efb71257938a1cfcb46a08c05a2))
+* **firmware:** locate MCUboot records beyond the inline header list ([#22171](https://github.com/morluto/rea/issues/22171)) ([92830a3](https://github.com/morluto/rea/commit/92830a34b533316096fc64eac39f841c1b58774f))
 * **firmware:** map ARM vector tables after an image header ([#21966](https://github.com/morluto/rea/issues/21966)) ([e6c648b](https://github.com/morluto/rea/commit/e6c648b086d209c1650409712b1cd7c99d0def11))
 * **firmware:** state budgeted delivery for firmware vector tables ([#21301](https://github.com/morluto/rea/issues/21301)) ([a251cb6](https://github.com/morluto/rea/commit/a251cb6b1b61f38c64b07985fea6fda2a410baaa))
 * **firmware:** state budgeted delivery for inspect_firmware_mmio ([#21156](https://github.com/morluto/rea/issues/21156)) ([dd89782](https://github.com/morluto/rea/commit/dd89782d71b65b4b3410506fa6c76b977a3b1964))
