@@ -592,6 +592,66 @@ await test("aegis demo keeps working without translations and applies them when 
   }
 });
 
+await test("RTL percent results keep the equation in reading order and restore localized prompts", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  for (const route of ["/ar/", "/fa/"]) {
+    await t.test(route, async (t) => {
+      const page = await openShowcase(browser, route);
+      t.after(() => page.close());
+      const key = (name) => page.locator(`[data-percent-key="${name}"]`);
+      const status = page.locator("[data-percent-status]");
+      const prompt = "Press % to see what happens to 10.";
+      const messages = JSON.parse(
+        await page.locator("#website-messages").textContent(),
+      );
+      const translated = messages[prompt];
+      assert.ok(translated && translated !== prompt);
+      for (const operation of ["add", "multiply"]) {
+        await page.locator(`[data-percent-operation="${operation}"]`).click();
+        await key("percent").click();
+        await key("equals").click();
+        const [first, last] = await status.evaluate((element) => {
+          const text = document
+            .createTreeWalker(element, NodeFilter.SHOW_TEXT)
+            .nextNode();
+          const range = document.createRange();
+          const left = (offset) => {
+            range.setStart(text, offset);
+            range.setEnd(text, offset + 1);
+            return range.getBoundingClientRect().left;
+          };
+          return [left(0), left(text.length - 1)];
+        });
+        assert.ok(
+          first < last,
+          `First digit at ${first}, final period at ${last}`,
+        );
+        await key("reset").click();
+        assert.equal(await status.innerText(), translated);
+        assert.ok(
+          await status.evaluate((element) => {
+            const walker = document.createTreeWalker(
+              element,
+              NodeFilter.SHOW_TEXT,
+            );
+            for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+              if (
+                text.data.trim() &&
+                getComputedStyle(text.parentElement).direction !== "rtl"
+              )
+                return false;
+            }
+            return true;
+          }),
+        );
+      }
+    });
+  }
+});
+
 await test("aegis demo restores the 59-second example when a later calculation fails", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
