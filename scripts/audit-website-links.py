@@ -342,7 +342,7 @@ def main():
         destination = args.report.resolve()
         if destination.is_relative_to(root / "website/public"):
             parser.error("Keep audit reports outside website/public.")
-        if destination.suffix.lower() == ".md" and destination in authored_markdown(root):
+        if any(path.resolve() == destination for path in authored_markdown(root)):
             parser.error("Choose a report path outside authored website Markdown.")
     discovered = external_links(root)
     results = audit_links(discovered.links)

@@ -323,7 +323,8 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
             target.write_bytes(b"original")
             alias = root / "report.json"
             alias.symlink_to(target)
-            for path in (guide, alias):
+            (guide.parent / "linked.md").symlink_to(target)
+            for path in (guide, alias, target):
                 with (
                     patch.object(AUDIT, "__file__", str(root / "scripts/audit-website-links.py")),
                     patch.object(sys, "argv", ["audit", "--report", str(path)]),
