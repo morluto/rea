@@ -27,6 +27,8 @@
 
 - Resolve mixed-case Windows environment references in `HERMES_HOME` for both Hermes configuration and skill paths. [#22304](https://github.com/morluto/rea/pull/22304). Thanks @Plastic-time.
 
+- Honor explicit `--threads` and `--type-aware` options in `npm run lint:typed` without passing duplicate flags to Oxlint. Thanks @Plastic-time.
+
 - Keep the generated product catalog and its provider digest stable across build locales. [#22325](https://github.com/morluto/rea/pull/22325). Thanks @Plastic-time.
 
 - Keep NuGet package members ending in `.rels` in their folder role unless they sit directly in a `_rels/` folder or under `package/`. Thanks @mvanhorn.
