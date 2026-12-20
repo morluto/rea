@@ -3011,6 +3011,7 @@
 * **cli:** correct default output for API, model and IL2CPP inventories ([#20658](https://github.com/morluto/rea/issues/20658)) ([63465a7](https://github.com/morluto/rea/commit/63465a7ef39aa90ad00ebc7c85b3d13f875dcf11))
 * **cli:** describe budgeted default delivery for Rust binaries ([#21239](https://github.com/morluto/rea/issues/21239)) ([49edcbc](https://github.com/morluto/rea/commit/49edcbc3b2223add6b07f65c3c3a5a8f0afe652f))
 * **cli:** disambiguate request filenames in inspect-analysis-view ([#21223](https://github.com/morluto/rea/issues/21223)) ([1cc30c5](https://github.com/morluto/rea/commit/1cc30c57288625e1d3b4f745425f2d40ace8c834))
+* **cli:** distinguish complete TOON strings from zero-offset windows ([#22962](https://github.com/morluto/rea/issues/22962)) ([c463db0](https://github.com/morluto/rea/commit/c463db0899dd8c4de88d9c49d2b9540e668b966e))
 * **cli:** distinguish Evidence bundle files from redirected inspection output ([#22390](https://github.com/morluto/rea/issues/22390)) ([d6eb612](https://github.com/morluto/rea/commit/d6eb612006cd62974ad6071d96a338114d5255f9))
 * **cli:** distinguish missing output keys from null settings ([#22342](https://github.com/morluto/rea/issues/22342)) ([4a43985](https://github.com/morluto/rea/commit/4a43985199e92c320fc3b3ba7ac64772f2358507))
 * **cli:** distinguish zero token offsets from zero limits ([#20686](https://github.com/morluto/rea/issues/20686)) ([4f276ff](https://github.com/morluto/rea/commit/4f276ff26c95e7c46ec7b1cba97f1ecfd06ded1c))
