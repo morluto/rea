@@ -154,6 +154,104 @@ await test("copy one guide section and recover from a denied clipboard write", a
   );
 });
 
+await test("code and section copy work while translations are still loading", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const origin = "https://rea.tools";
+  const translationRequested = Promise.withResolvers();
+  const releaseTranslation = Promise.withResolvers();
+  t.after(releaseTranslation.resolve);
+  await page.route(origin + "/", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><html lang="de"><meta charset="utf-8">
+        <button data-copy="command">Befehl kopieren</button>
+        <code id="command">rea doctor</code>
+        <button data-copy="help">Hilfe kopieren</button>
+        <code id="help">rea --help</code>
+        <p id="copy-status" role="status"></p>
+        <section id="start"><h2>Setup</h2></section>
+        <section id="more"><h2>Hilfe</h2></section>
+        <script type="application/json" id="section-markdown">{"start":"## Setup","more":"## Hilfe"}</script>
+        <script type="application/json" id="website-messages">{"Copy section as Markdown":"Abschnitt kopieren","Copied":"Kopiert","Selected":"Ausgewählt","Copy manually":"Manuell kopieren","Code selected. Use your keyboard to copy it.":"Code ausgewählt."}</script>
+        <script src="/main.js" defer></script>`,
+    }),
+  );
+  await page.route(origin + "/main.js", (route) =>
+    route.fulfill({
+      path: fileURLToPath(new URL("public/assets/main.js", import.meta.url)),
+    }),
+  );
+  await page.route(origin + "/i18n.js", async (route) => {
+    translationRequested.resolve();
+    await releaseTranslation.promise;
+    await route.fulfill({
+      path: fileURLToPath(new URL("public/assets/i18n.js", import.meta.url)),
+    });
+  });
+  await page.addInitScript(() => {
+    window.copied = [];
+    navigator.clipboard.writeText = async (text) => {
+      if (text === "rea --help" || text === "## Hilfe")
+        throw new Error("Denied");
+      window.copied.push(text);
+    };
+  });
+  await page.clock.install({ time: new Date("2026-01-01T00:00:00Z") });
+  await page.clock.pauseAt(new Date("2026-01-01T00:00:01Z"));
+  await page.goto(origin + "/", { waitUntil: "domcontentloaded" });
+  await translationRequested.promise;
+  const command = page.locator('[data-copy="command"]');
+  await command.press("Enter");
+  const section = page.locator("#start .section-copy");
+  assert.deepEqual(
+    {
+      copied: await page.evaluate(() => window.copied),
+      sectionButton: await section.count(),
+    },
+    { copied: ["rea doctor"], sectionButton: 1 },
+  );
+
+  await section.press("Enter", { timeout: 3000 });
+  assert.deepEqual(await page.evaluate(() => window.copied), [
+    "rea doctor",
+    "## Setup",
+  ]);
+  const help = page.locator('[data-copy="help"]');
+  await help.press("Enter");
+  await page.locator("#more .section-copy").press("Enter");
+  const field = page.getByRole("textbox", { name: "Copy manually" });
+  await field.waitFor({ timeout: 3000 });
+  await page.clock.runFor(1500);
+  releaseTranslation.resolve();
+  await section.and(page.getByRole("button", { name: "Kopiert" })).waitFor();
+  assert.equal(await command.textContent(), "Kopiert");
+  assert.equal(await help.textContent(), "Ausgewählt");
+  assert.equal(
+    await page.getByRole("status").textContent(),
+    "Code ausgewählt.",
+  );
+  const translatedField = page.getByRole("textbox", {
+    name: "Manuell kopieren",
+  });
+  assert.deepEqual(
+    await translatedField.evaluate((field) => [
+      field === document.activeElement,
+      field.value,
+      field.selectionStart,
+      field.selectionEnd,
+    ]),
+    [true, "## Hilfe", 0, "## Hilfe".length],
+  );
+  await page.clock.runFor(500);
+  assert.equal(await section.textContent(), "Abschnitt kopieren");
+  assert.equal(await command.textContent(), "Befehl kopieren");
+  assert.equal(await help.textContent(), "Hilfe kopieren");
+});
+
 await test("a stale code copy cannot replace another button's announcement or selection", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,

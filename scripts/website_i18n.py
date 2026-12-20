@@ -12,13 +12,13 @@ from pathlib import Path
 import re
 import shutil
 from string import Formatter
-from tempfile import TemporaryDirectory, mkdtemp
+from tempfile import mkdtemp
 from urllib.parse import quote, unquote, urlunsplit
 
 import html5lib
 import polib
 
-from website import ElementContext, HeadTitleParser, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES, SITE_ORIGIN, first_attributes, is_css_style
+from website import ElementContext, HeadTitleParser, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES, SITE_ORIGIN, first_attributes, is_css_style, remove_publication_staging
 from website_references import (
     css_references, rewrite_stylesheet_urls,
     declaration_urls, local_reference, reference_attributes, refresh_target, rewrite_declaration_urls,
@@ -1512,8 +1512,10 @@ def build_translations(root, destination, finalize=None):
         offer, dismiss = (messages.get(("runtime", text)) for text in (SUGGESTION_OFFER, SUGGESTION_DISMISS))
         if offer and dismiss:
             suggestions[code] = offer, dismiss
-    with TemporaryDirectory(prefix=".i18n-", dir=root / "website") as directory:
-        staging = Path(directory) / "site"
+    directory = Path(mkdtemp(prefix=".i18n-", dir=root / "website"))
+    primary_error = None
+    try:
+        staging = directory / "site"
         shutil.copytree(site, staging, ignore=shutil.ignore_patterns("__pycache__"))
         for path in pages:
             relative = path.relative_to(site).as_posix()
@@ -1571,7 +1573,7 @@ def build_translations(root, destination, finalize=None):
         if not has_previous:
             staging.rename(destination)
             return
-        previous = destination.with_name(Path(directory).name + "-previous")
+        previous = destination.with_name(directory.name + "-previous")
         try:
             destination.rename(previous)
             staging.rename(destination)
@@ -1594,3 +1596,8 @@ def build_translations(root, destination, finalize=None):
             raise
         except OSError as error:
             raise OSError(f"Preview published. Cannot remove backup at {previous}: {error}") from error
+    except BaseException as error:
+        primary_error = error
+        raise
+    finally:
+        remove_publication_staging(directory, primary_error, "Preview", "Preview published.")

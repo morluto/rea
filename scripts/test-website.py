@@ -329,6 +329,27 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
         self.assertEqual(reports[0]["authored_references"][0]["url"], "//example.org/guide#first")
         self.assertNotIn("authored_references", reports[-1])
 
+    def test_link_report_stays_out_of_the_served_preview(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            preview = root / "website/_site"
+            preview.mkdir(parents=True)
+            page = preview / "index.html"
+            page.write_text("previous")
+            for path in (page, preview / "report.json"):
+                with (
+                    patch.object(AUDIT, "__file__", str(root / "scripts/audit-website-links.py")),
+                    patch.object(sys, "argv", ["audit", "--report", str(path)]),
+                    patch.object(AUDIT, "external_links", return_value=AUDIT.ExternalLinkDiscovery({}, [])) as discover,
+                    contextlib.redirect_stderr(io.StringIO()),
+                    self.assertRaises(SystemExit) as caught,
+                ):
+                    AUDIT.main()
+                self.assertEqual(caught.exception.code, 2)
+                discover.assert_not_called()
+            self.assertEqual(page.read_text(), "previous")
+            self.assertFalse((preview / "report.json").exists())
+
     def test_link_report_preserves_authored_markdown_and_symlink_targets(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2300,6 +2321,25 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 sibling = WEBSITE.new_page(root, "guides/other", "Other", "Guide")
                 self.assertTrue(sibling.is_file())
 
+    def test_new_page_cannot_turn_a_published_markdown_download_into_a_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            (site / "guides").mkdir(parents=True)
+            (site / "guides/index.html").write_text("<main>Guide</main>")
+            templates = root / "website/templates"
+            templates.mkdir()
+            (templates / "page.html").write_text("<main>$title</main>")
+            with (
+                patch.object(website_i18n, "languages", return_value=[{"code": "en"}, {"code": "fr"}]),
+                patch.object(WEBSITE, "shared_blocks", return_value={}),
+            ):
+                for route in ("guides/index.md/demo", "fr/guides/index.md/demo"):
+                    with self.subTest(route=route), self.assertRaisesRegex(ValueError, "guides/index.md"):
+                        WEBSITE.new_page(root, route, "Demo", "Guide")
+                    self.assertFalse((site / route).parent.exists())
+                self.assertTrue(WEBSITE.new_page(root, "guides/other.md/demo", "Demo", "Guide").is_file())
+
     def test_new_page_preserves_guide_index_routes_across_editions(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2870,6 +2910,25 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 "fr/guide-search.json: missing HTML fragment: notes.html#old",
                 "fr/guide-search.json: missing local target: gone/",
             ])
+
+    def test_guide_sections_use_the_fragment_of_the_combined_link(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text('<head><meta name="guide-search" content="guide-search.json"></head>')
+            (site / "demo.html").write_text(
+                '<h2 id="intro">Intro</h2><h2 id="install">Install</h2><h2 id="intro#more">More</h2>'
+            )
+            (site / "guide-search.json").write_text(json.dumps([
+                {"title": "Demo", "path": "demo.html#intro", "sections": [["Install", "install"], ["More", "more"]]},
+                {"title": "Empty", "path": "demo.html#", "sections": [["Install", "install"]]},
+                {"title": "Query", "path": "demo.html?q=%23", "sections": [["Install", "install"]]},
+                {"title": "Normalized", "path": "demo.html?q=tab", "sections": [["Install", "ins\ttall"]]},
+            ]))
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([e for e in errors if e.startswith("guide-search.json:")], [
+            "guide-search.json: missing HTML fragment: demo.html#intro#install",
+            "guide-search.json: missing HTML fragment: demo.html##install",
+        ])
 
     def test_guide_search_must_resolve_to_the_current_edition(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -5314,6 +5373,25 @@ class WebsiteTranslationChecks(unittest.TestCase):
             notes = "\n".join(getattr(caught.exception, "__notes__", ()))
             self.assertIn("Preview published", notes)
             self.assertIn(str(backup), notes)
+
+    def test_preview_cleanup_keeps_the_build_error_and_recovery_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/_site"
+            site.mkdir(parents=True)
+            (site / "version").write_text("previous")
+            (root / "website/public").mkdir()
+            with (
+                patch.object(website_i18n, "extract_catalogs", return_value=[]),
+                patch.object(website_i18n, "languages", return_value=[{"code": "en"}]),
+                patch.object(shutil, "rmtree", side_effect=PermissionError("cleanup denied")),
+                self.assertRaisesRegex(ValueError, "invalid page") as caught,
+            ):
+                build_translations(root, site, finalize=unittest.mock.Mock(side_effect=ValueError("invalid page")))
+            retained, = site.parent.glob(".i18n-*")
+            self.assertIn(str(retained), caught.exception.__notes__[0])
+            self.assertIn("cleanup denied", caught.exception.__notes__[0])
+            self.assertEqual((site / "version").read_text(), "previous")
 
     def test_failed_publish_rename_restores_previous_preview(self):
         with tempfile.TemporaryDirectory() as directory:

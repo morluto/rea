@@ -113,7 +113,15 @@ A structurally invalid header returns `unsupported_target` with
 `details`. Examples are a DDS_PIXELFORMAT
 whose size is not 32, a GLB whose first chunk is not JSON or whose chunk
 length is not 4-byte aligned, a KTX endianness marker that is neither byte
-order, and a level count above 32. The GLB JSON chunk is parsed for counts
+order, and a KTX or KTX2 level count above 32.
+
+For example, a count of 33 fails at offset 56 in KTX and offset 40 in KTX2.
+DDS retains `mip_map_count: 33` and leaves `expected_payload_bytes` null.
+A 256×256 BC7 DDS with that count and 65,536 stored payload bytes can
+report `extent_check: "consistent"` and complete coverage. Check whether
+the expected size was derived before concluding that all mips fit.
+
+The GLB JSON chunk is parsed for counts
 only up to 16 MiB. A larger or invalid JSON chunk stays a region, and
 `json_status` says why no counts were read.
 

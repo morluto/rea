@@ -690,8 +690,9 @@ def check_guide_index(path, site, pages, errors, check_local_reference, check_fr
                     or (language and edition != path.parent)):
                 errors.append(f"{label}: expected an edition-relative HTML guide: {route}")
                 continue
-            for _, fragment in guide["sections"]:
-                check_fragment(target, label, f"{route}#{fragment}", fragment)
+            section_links = (f"{route}#{fragment}" for _, fragment in guide["sections"])
+            for reference, section_url, _ in checked_references(section_links, label, errors):
+                check_fragment(target, label, reference, section_url.fragment)
 
 
 def check_site(site, *, edition_codes=None):

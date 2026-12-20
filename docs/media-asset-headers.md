@@ -7,7 +7,7 @@ facts, and each declared byte region is a member that can be hashed,
 classified and extracted. Audio frames, video frames and vendor-private
 pipeline-cache bodies stay opaque.
 
-Detection reads the bytes, so the file name does not matter:
+Detection uses the following signatures for complete headers.
 
 | Format                  | Signature                                                  | Specification                                |
 | ----------------------- | ---------------------------------------------------------- | -------------------------------------------- |
@@ -24,10 +24,16 @@ with 7 available bytes and 32 required bytes. Longer files need both
 signature words for recognition.
 Inspection reports a file cut off after its signature as truncated with its
 available and required byte counts. A Bink 2 file containing only `KB2`, for
-example, needs 44 bytes for its fixed header. For a selected `.xma` or `.xma2`
-file, inspection also reports a short RIFF/XMA2 header when the bytes end
-before the format tag and the observed fields match. A generic RIFF prefix
-does not establish an XMA2 codec.
+example, needs 44 bytes for its fixed header.
+
+The filename can affect the diagnosis of a short RIFF header. For example,
+suppose a WAVE file ends at 16 bytes just after the first `fmt ` chunk ID,
+with the declared form extending past the file. When selected as `.xma` or
+`.xma2`, `inspect-artifact --json` reports `truncated` at offset 12 with
+4 of the 8 chunk header bytes available. The same bytes selected as `.wav`
+give `target_unavailable` with `details.constraint: "file_format_rejected"`.
+The format tag is still missing in either case. Recover the rest of the
+header before identifying the codec.
 
 ## What each format reports
 

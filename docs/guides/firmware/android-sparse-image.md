@@ -74,6 +74,18 @@ The image has one child, `image.raw`, written in chunk order:
 classified like any other member: a boot image becomes `android-boot-image`,
 and ext4 or EROFS partitions stay `file`.
 
+## Check a zero-byte expansion
+
+A zero-byte `image.raw` can come from a complete inventory. Check
+`total_blocks` and `chunk_counts` before assuming the chunk table is empty.
+For example, a 28-byte header declaring zero blocks and no chunks produces
+an empty file. A 44-byte image declaring zero blocks and one CRC32 chunk
+also produces an empty file. In the latter case `crc32_chunks` still records
+the chunk at offset 28 and its stored value.
+
+A zero `block_size` is a separate error. Both examples use a block size of
+4,096 bytes and an `expanded_size` of zero.
+
 ## When two expanded images match
 
 Before treating matching `image.raw` hashes as evidence of identical

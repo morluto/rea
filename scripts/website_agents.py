@@ -125,6 +125,11 @@ class ReadingMarkdown(MarkdownConverter):
     def convert_td(self, el, text, parent_tags):
         return super().convert_td(el, text.replace("|", r"\|"), parent_tags)
 
+    def process_text(self, el, parent_tags=None):
+        if parent_tags and "pre" not in parent_tags and not parent_tags.isdisjoint(("code", "kbd", "samp")):
+            return str(el)
+        return super().process_text(el, parent_tags)
+
     def convert_code(self, el, text, parent_tags):
         if "_noformat" in parent_tags or text == text.strip(" "):
             return super().convert_code(el, text, parent_tags)
@@ -290,7 +295,9 @@ def prepare_markdown(site):
         for template in soup.find_all("template"):
             if template.parent is not None:
                 template.decompose()
-        main = soup.select_one("main:not([hidden], [hidden] *)")
+        main = soup.select_one(
+            'main:not([hidden], [hidden] *, [aria-hidden="true" i], [aria-hidden="true" i] *)'
+        )
         if main is None:
             continue
         for node in main.find_all(excluded):

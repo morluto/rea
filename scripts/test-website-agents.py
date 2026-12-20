@@ -271,13 +271,16 @@ class AgentPublishingChecks(unittest.TestCase):
             page.parent.mkdir(parents=True)
             page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
                             '<h2>Patterns</h2><p>Match <code> foo </code> or <code> a`b </code>.</p>'
+                            '<p>Run <code>echo "a  b"</code> and compare <samp>  a   b  </samp>.</p>'
                             '<p>Use <code> </code> as a delimiter.</p><pre><code>  x</code></pre>'
                             '</section></main></body></html>')
             prepare_markdown(site)
             payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
             for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
                 rendered = BeautifulSoup(render_markdown(parse_markdown(content)), "html.parser")
-                self.assertEqual([node.text for node in rendered.select("p code")], [" foo ", " a`b ", " "])
+                self.assertEqual([node.text for node in rendered.select("p code")], [
+                    " foo ", " a`b ", 'echo "a  b"', "  a   b  ", " ",
+                ])
                 self.assertEqual(rendered.select_one("pre code").text, "  x\n")
 
     def test_markdown_tables_keep_pipes_inside_evidence_cells(self):
@@ -480,7 +483,9 @@ class AgentPublishingChecks(unittest.TestCase):
             page.parent.mkdir(parents=True)
             page.write_text('<html><head></head><body><main hidden><h1>Inactive</h1></main>'
                             '<div hidden><main><h1>Archived</h1></main></div>'
-                            '<main><h1>Current</h1><section class="article-section" id="live">'
+                            '<main aria-hidden="TRUE"><h1>Obsolete</h1></main>'
+                            '<div aria-hidden="True"><main aria-hidden="false"><h1>Stale</h1></main></div>'
+                            '<main aria-hidden="false"><h1>Current</h1><section class="article-section" id="live">'
                             '<h2>Details</h2><p>Live guide</p></section></main></body></html>')
             prepare_markdown(site)
             markdown = page.with_suffix(".md").read_text()
