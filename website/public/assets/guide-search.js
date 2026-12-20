@@ -96,6 +96,7 @@ function initializeGuideSearch() {
       labels.clear();
       request = undefined;
       if (current === revision) {
+        query = "";
         clearResults();
         setStatus(() => t("Guide search unavailable"));
       }

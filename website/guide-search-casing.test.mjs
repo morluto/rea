@@ -35,7 +35,9 @@ await test("Turkish guide search preserves casing and reconciles restored input"
     createElement: makeElement,
   };
   t.after(() => delete globalThis.document);
+  let attempts = 0;
   t.mock.method(globalThis, "fetch", async (url) => {
+    if (++attempts === 1) return { ok: false, statusText: "Offline" };
     assert.equal(url.pathname, "/tr/guide-search.json");
     return {
       ok: true,
@@ -59,6 +61,13 @@ await test("Turkish guide search preserves casing and reconciles restored input"
     return list.children.map((item) => item.children[0].href.hash);
   };
 
+  assert.deepEqual(await lookup("IDA kurulumu"), []);
+  assert.equal(search.children[1].textContent, "Guide search unavailable");
+  view.events.pageshow();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(attempts, 2);
+  assert.equal(list.childElementCount, 1);
+  assert.equal(list.children[0].children[0].href.hash, "#ida");
   assert.deepEqual(await lookup("IDA kurulumu"), ["#ida"]);
   assert.deepEqual(await lookup("ida kurulumu"), ["#ida"]);
   assert.deepEqual(await lookup("BİLGİSAYARINIZI"), ["#computer"]);
