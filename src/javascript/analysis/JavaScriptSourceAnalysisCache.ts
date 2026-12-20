@@ -133,6 +133,7 @@ export class JavaScriptSourceAnalysisCache {
   #dir: string | undefined;
   #pendingTemporaryFile: string | undefined;
   #closed = false;
+  #retainedBytes = 0;
   #mutationQueue: Promise<void> = Promise.resolve();
 
   constructor(options: JavaScriptSourceAnalysisCacheOptions = {}) {
@@ -245,7 +246,7 @@ export class JavaScriptSourceAnalysisCache {
       const existing = this.#entries.get(key);
       if (existing !== undefined && !(await this.#evictNow(key, existing)))
         return;
-      while (this.#retainedBytes() + encoded.length > this.#maxTotalBytes) {
+      while (this.#retainedBytes + encoded.length > this.#maxTotalBytes) {
         const oldest = this.#entries.entries().next();
         if (oldest.done) return;
         const [oldestKey, oldestMeta] = oldest.value;
@@ -267,6 +268,7 @@ export class JavaScriptSourceAnalysisCache {
           graphBytes,
           graphRecords,
         });
+        this.#retainedBytes += encoded.length;
       } catch {
         if (!(await removeCacheFile(tempPath)))
           this.#pendingTemporaryFile = tempPath;
@@ -278,6 +280,7 @@ export class JavaScriptSourceAnalysisCache {
     await this.#enqueue(async () => {
       this.#closed = true;
       this.#entries.clear();
+      this.#retainedBytes = 0;
       const dir = this.#dir;
       if (dir === undefined) return;
       await rm(dir, { recursive: true, force: true });
@@ -295,12 +298,6 @@ export class JavaScriptSourceAnalysisCache {
     return run;
   }
 
-  #retainedBytes(): number {
-    let total = 0;
-    for (const meta of this.#entries.values()) total += meta.bytes;
-    return total;
-  }
-
   async #ensureDir(): Promise<string> {
     if (this.#dir !== undefined) return this.#dir;
     this.#dir = await mkdtemp(join(tmpdir(), "rea-js-source-cache-"));
@@ -314,6 +311,7 @@ export class JavaScriptSourceAnalysisCache {
     if (this.#entries.get(key) !== meta) return true;
     if (!(await removeCacheFile(meta.path))) return false;
     this.#entries.delete(key);
+    this.#retainedBytes -= meta.bytes;
     return true;
   }
 
