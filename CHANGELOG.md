@@ -30,6 +30,8 @@
 
 - Require the recorded values for a simulated document write when its reply echoes only the request body. [#22650](https://github.com/morluto/rea/pull/22650). Thanks @Plastic-time.
 
+- Avoid choosing a simulated slug source by request field order when several fields yield the same slug. [#22785](https://github.com/morluto/rea/pull/22785). Thanks @Plastic-time.
+
 - Complete enum values for repeatable CLI options such as `rea doctor --provider`, including the `--provider=value` form. [#22433](https://github.com/morluto/rea/pull/22433). Thanks @Plastic-time.
 
 - Recognize list references such as `tagIDs` and `TAG_IDS` in simulated writes. [#22645](https://github.com/morluto/rea/pull/22645). Thanks @Plastic-time.
