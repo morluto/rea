@@ -120,6 +120,17 @@ selected dependency files. First-party priority applies only to unscoped analysi
 Recovered syntax or incomplete semantic examination keeps Electron coverage
 partial even when useful windows or IPC facts were retained.
 
+When both `browser_windows` and `ipc.operations` are zero, check
+`normalized_result.summary.electron_semantics`. Three single-file examples
+give the same two counts:
+
+- With only `require("node:path")`, the field is absent.
+- With only `require("electron")`, it is `empty`. REA found an Electron
+  reference but recovered no boundary facts.
+- If that file also exposes a literal API through Electron's
+  `contextBridge.exposeInMainWorld`, it can report `recovered` with
+  `context_bridge_apis: 1`. The two zero counts alone would miss that API.
+
 For a question about known entry sources, supply exact artifact-relative file
 paths in `source_paths`, or repeat `--source-path` on either CLI route:
 
@@ -165,6 +176,15 @@ count at zero and adds no unselected-source caveat. Every relevant file keeps it
 original inventory identity; unselected files report `text_status:
 "outside-analysis-scope"`. Application coverage is partial while any file
 remains outside scope.
+
+To inventory Electron bridge APIs across a large application, try
+`--semantic-analysis structure-only` without a path filter first. Suppose
+`preload.cjs` and `extra.cjs` each call `contextBridge.exposeInMainWorld`
+with a different literal key. Adding `--source-path preload.cjs` leaves
+only the first `context-bridge-api` node in `normalized_result.graph.nodes`.
+If `source_selection.unselected_files` is positive, widen the selection
+before treating the list as complete. Switching to full semantic analysis
+with the same path filter still skips the second file.
 
 An import from a selected source can still resolve to an unselected file.
 For example, suppose `main.js` imports `./dep.js` and `dep.js` imports
@@ -561,6 +581,14 @@ Selected bounded text is then parsed as inert data to recover:
 - utility-process entrypoints and native `.node` binding requests without
   parsing or executing the add-on.
 
+Two `storage` nodes can name the same SQLite database. For example,
+`new Database("shared")` with `import Database from "better-sqlite3"` yields
+an `observed` constructor call with `exact` confidence. Inside a function
+whose parameter shadows `Database`, the same expression yields a separate
+`inferred` observation with `low` confidence and
+`properties.interpretation: "candidate"`. Check the binding and evidence
+before counting databases. Neither observation proves that a file was opened.
+
 Electron's `net.fetch` and `net.request` contribute network endpoint
 observations when Electron API identity proves the `net` export at the call
 site; the same method on another receiver remains a candidate. `net.fetch`
@@ -772,6 +800,16 @@ truncated before its line terminator. If a newline follows the prefix
 and the remaining text is just `{`, REA reports invalid JSON instead.
 Retrieve the complete map before drawing conclusions about original
 sources. Both cases leave the map unavailable in the application graph.
+
+An Electron `handles` edge records a registration call in source. For
+example, with `protocol` and `session` imported from Electron, both
+`protocol.handle("omitted")` and
+`session.defaultSession.protocol.handle("missing", null)` contribute to
+`normalized_result.summary.protocol_registrations` even though neither
+supplies a callable handler. The legacy call
+`protocol.registerStringProtocol("legacy", null)` contributes no edge.
+Check the `url-scheme` observation's `evidence.limitations` before treating
+a scheme as reachable or successfully registered.
 
 Only explicitly present BrowserWindow values are observations. REA does not
 substitute version-dependent Electron defaults for omitted `webPreferences`.

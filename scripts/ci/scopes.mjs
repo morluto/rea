@@ -74,6 +74,13 @@ const CHROME_VERIFICATION_ACTIONS = [
   HOST_APT_PACKAGES_ACTION,
 ];
 
+const WEB_SCRIPT_EXPORT_INPUTS = [
+  "src/cli/browserScenarioCommands.ts",
+  "src/cli/webScriptCommands.ts",
+  "src/application/PublishWebScripts.ts",
+  "src/application/WebScriptExportService.ts",
+];
+
 const CLI_LAUNCHER_INPUTS = [
   "scripts/rea.mjs",
   "scripts/lib/cli-compiled-runtime.mjs",
@@ -108,6 +115,7 @@ const PATH_SCOPES = {
     "src/ports/captures/**",
     "src/contracts/captures/**",
     "src/composition/captures.ts",
+    "src/server/captures/**",
     "src/cli/captureCommands.ts",
     ...CAPTURE_SHARED_INPUTS,
     "scripts/verify-packet-capture.mjs",
@@ -124,6 +132,7 @@ const PATH_SCOPES = {
     "src/ports/signals/**",
     "src/contracts/signals/**",
     "src/composition/signals.ts",
+    "src/server/signals/**",
     "src/cli/signalCommands.ts",
     ...CAPTURE_SHARED_INPUTS,
     "scripts/verify-signal-recording.mjs",
@@ -562,13 +571,12 @@ const PATH_SCOPES = {
     "src/composition/webModules.ts",
     "src/resources/readStableArtifact.ts",
     "src/resources/ArtifactPaths.ts",
-    "src/application/WebScriptExportService.ts",
+    ...WEB_SCRIPT_EXPORT_INPUTS,
     "src/contracts/webScriptToolContracts.ts",
     "src/server/serviceToolBindings.ts",
     "src/server/browserToolBindings.ts",
     "src/server/createServer.ts",
     "src/cli/webModuleCommands.ts",
-    "src/cli/browserScenarioCommands.ts",
     "src/application/BrowserEvidence.ts",
     "src/contracts/browserToolContracts.ts",
     "src/cli/browserAdvancedCommands.ts",
@@ -576,7 +584,6 @@ const PATH_SCOPES = {
     "src/cli.ts",
     "src/contracts/cliCommandNames.ts",
     "src/contracts/toolEffects.ts",
-    "src/cli/webScriptCommands.ts",
   ],
   binary_layout: [
     ".github/workflows/real-binary-layout.yml",
@@ -717,7 +724,8 @@ const PATH_SCOPES = {
     "src/domain/analysisError*.ts",
     "src/contracts/errorSchemas.ts",
     "src/domain/explicitSensitive*.ts",
-    "src/application/WebNetworkCapture*",
+    "src/application/WebNetworkCaptureService.ts",
+    "src/ports/WebNetworkCapturePort.ts",
     "src/composition/webNetworkCaptures.ts",
     "src/cli/webNetworkCaptureCommands.ts",
     "src/server/serviceToolBindings.ts",
@@ -784,6 +792,7 @@ const PATH_SCOPES = {
     "src/application/WebSourceLocation*.ts",
     "src/ports/WebSourceLocation*.ts",
     "src/application/ValidateSelectedWebScript.ts",
+    ...WEB_SCRIPT_EXPORT_INPUTS,
     "src/composition/webSourceLocations.ts",
     "src/server/createServer.ts",
     "src/contracts/webScriptToolContracts.ts",

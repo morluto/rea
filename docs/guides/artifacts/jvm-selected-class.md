@@ -53,6 +53,26 @@ you which JDK ran the decompiler or why a method is missing. If inspection
 also fails, keep the diagnostic and the original digest. A short name or
 a failed export alone does not establish that the input is protected.
 
+### Check which release supplied the class
+
+Suppose a JAR contains `Hello.class` and
+`META-INF/versions/11/Hello.class`. Request the class by its internal
+name and check `normalized_result.artifacts[0].relative_path`.
+
+```sh
+rea extract-artifact demo.jar --jar-class '{"internal_name":"Hello","java_release":17}' \
+  --output-root /work/selected --json
+```
+
+| Main manifest setting  | `java_release` | Extracted relative path            |
+| ---------------------- | -------------- | ---------------------------------- |
+| `Multi-Release: true`  | 8              | `Hello.class`                      |
+| `Multi-Release: true`  | 17             | `META-INF/versions/11/Hello.class` |
+| `Multi-Release: false` | 17             | `Hello.class`                      |
+
+For the second row, inspect `/work/selected/META-INF/versions/11/Hello.class`.
+The output keeps the stored path even though the selector names release 17. Use a fresh output root for each comparison.
+
 ## Find the method
 
 For example, `sample/Example` has two methods called `read`. Select the

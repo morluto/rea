@@ -239,6 +239,23 @@ selects a universal Mach-O slice.
 | Distinct rustc hashes     | 64                                            | `max_rustc_hashes`                                              |
 | WebAssembly sections      | 65,536 (at most 16,777,216)                   | `max_wasm_sections`                                             |
 
+For a `resource_constraint` during inflation, check
+`details.limit.parameter` before adjusting either limit. For example,
+a WebAssembly module with a 94-byte zlib stream that expands to 1,092
+bytes needs both a sufficient ratio and enough output bytes.
+
+```sh
+rea inspect-rust-binary sample.wasm --max-dependency-inflate-ratio 12 --max-inflated-dependency-bytes 1092 --json
+```
+
+| Ratio | Inflated byte limit | Result                                                         |
+| ----- | ------------------- | -------------------------------------------------------------- |
+| 11    | 1092                | `max_dependency_inflate_ratio` limits output to 1,034 bytes    |
+| 12    | 1091                | `max_inflated_dependency_bytes` stops inflation one byte short |
+| 12    | 1092                | Success with `auditable_metadata.uncompressed_bytes: 1092`     |
+
+Raising the compressed byte limit alone leaves both checks in place.
+
 If the `.dep-v0` zlib stream ends inside its header, compressed data or
 checksum trailer, `inspect-rust-binary --json` reports `unsupported_target`
 with `details.format` set to `rust-auditable` and `details.failure_kind` set

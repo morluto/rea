@@ -24,15 +24,23 @@ function initializePercentDemo() {
       stage === "input" ? current : stage === "percent" ? percent : result,
     );
     equals.disabled = stage !== "percent";
-    status.textContent =
+    status.replaceChildren(
       stage === "input"
         ? t("Press % to see what happens to 10.")
         : stage === "percent"
           ? adding
             ? t("10% of 200 is 20. Press = to add it.")
             : t("For multiplication, 10 becomes 0.1. Press = to multiply.")
-          : `200 ${operator} ${percent} = ${result}.`;
+          : equation(`200 ${operator} ${percent} = ${result}.`),
+    );
   };
+
+  function equation(text) {
+    const value = document.createElement("bdi");
+    value.dir = "ltr";
+    value.textContent = text;
+    return value;
+  }
 
   operations.forEach((button) => {
     button.addEventListener("click", () => {

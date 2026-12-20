@@ -2080,6 +2080,9 @@ backing up client settings or starting registration. Its `--agent` and
 `--command`/`-c` options accept spaced and equals forms. Values must be nonempty; a following flag does not satisfy a spaced option's
 missing value.
 
+Registration reports and schemas are complete documents. Use `--format json`,
+`yaml`, `md`, or `toon`. REA rejects JSONL, CSV and TSV before writing settings.
+
 Registration command text is a launcher format, not a shell program. ASCII spaces
 separate words; single and double quotes delimit adjacent fragments of a word.
 Backslashes, tabs, variables and shell punctuation are literal data. Quoted empty

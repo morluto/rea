@@ -165,7 +165,7 @@
     "lint:comments": "node scripts/lint/new-comments.mjs",
     "lint:details": "npm run lint:comments && oxlint && npm run verify:module-boundaries",
     "lint:fix": "oxlint --fix && npm run lint:comments && npm run verify:module-boundaries",
-    "knip": "knip --cache",
+    "knip": "node scripts/check-knip-build.mjs && knip --cache --cache-location node_modules/.cache/knip/built",
     "jscpd": "node scripts/ci/static-check-report.mjs duplicates",
     "jscpd:details": "jscpd src/ tests/ --no-tips",
     "scan:todos": "node scripts/scan-todos.mjs",
