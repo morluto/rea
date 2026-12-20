@@ -1,7 +1,9 @@
 """Exercise how external website links are prepared for transport."""
 
 import importlib.util
+import os
 from pathlib import Path
+from stat import S_IMODE
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -185,6 +187,25 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
                 AUDIT.main()
             self.assertEqual(report.read_text(), "[]")
             self.assertEqual(list(root.iterdir()), [report])
+
+    @unittest.skipIf(os.name == "nt", "requires POSIX file permissions")
+    def test_audit_replacement_keeps_existing_report_permissions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "report.json"
+            report.write_text('[{"status": "old"}]', encoding="utf-8")
+            report.chmod(0o600)
+            previous_umask = os.umask(0o022)
+            try:
+                with (
+                    patch.object(AUDIT.sys, "argv", ["audit-website-links.py", "--report", str(report)]),
+                    patch.object(AUDIT, "external_links", return_value=AUDIT.ExternalLinkDiscovery({}, [])),
+                ):
+                    self.assertEqual(AUDIT.main(), 0)
+            finally:
+                os.umask(previous_umask)
+
+            self.assertEqual(report.read_text(encoding="utf-8"), "[]\n")
+            self.assertEqual(S_IMODE(report.stat().st_mode), 0o600)
 
     def test_audit_report_keeps_skipped_sources(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -7,6 +7,7 @@ from http.client import HTTPException, InvalidURL
 import json
 from pathlib import Path
 import re
+from stat import S_IMODE
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -342,6 +343,12 @@ def main():
         with TemporaryDirectory(dir=destination.parent) as directory:
             staged = Path(directory) / destination.name
             staged.write_text(json.dumps(results + discovered.skipped_sources, indent=2) + "\n", encoding="utf-8")
+            try:
+                mode = S_IMODE(destination.stat().st_mode)
+            except FileNotFoundError:
+                pass
+            else:
+                staged.chmod(mode)
             staged.replace(destination)
     counts = {status: sum(item["status"] == status for item in results) for status in ("ok", "broken", "unknown")}
     print(f"External links: {counts['ok']} reachable, {counts['broken']} broken, {counts['unknown']} need manual verification.")
