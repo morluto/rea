@@ -1132,7 +1132,8 @@ pre code {
   margin-bottom: 0;
 }
 .aegis-demo .button:disabled,
-[data-aegis-check]:disabled {
+[data-aegis-check]:disabled,
+[data-aegis-check][aria-disabled="true"] {
   opacity: 0.6;
   cursor: default;
 }

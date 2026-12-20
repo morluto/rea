@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 
 import { KubernetesAuditLogArtifactReader } from "./KubernetesAuditLogArtifactReader.js";
+import { kubernetesAuditLogMetadataSchema } from "../domain/formatMetadata/androidAndSystemMetadata.js";
 import {
   KUBERNETES_AUDIT_INLINE_DIAGNOSTIC_LIMIT,
   KUBERNETES_AUDIT_INLINE_EVENT_LIMIT,
@@ -17,18 +18,34 @@ interface EventOverrides {
   readonly requestURI?: string;
   readonly username?: string;
   readonly groups?: readonly string[];
+  readonly impersonatedUser?: {
+    readonly username?: string | null;
+    readonly groups?: readonly string[] | null;
+  } | null;
   readonly sourceIPs?: readonly string[];
   readonly userAgent?: string;
+  readonly apiGroup?: string | null;
+  readonly apiVersion?: string | null;
   readonly resource?: string;
+  readonly subresource?: string | null;
   readonly namespace?: string;
   readonly name?: string;
   readonly responseCode?: number;
+  readonly responseStatus?: string | null;
+  readonly responseReason?: string | null;
   readonly responseBody?: unknown;
   readonly requestReceivedTimestamp?: string;
 }
 
-const auditEvent = (overrides: EventOverrides = {}): string =>
-  JSON.stringify({
+const auditEvent = (overrides: EventOverrides = {}): string => {
+  const responseStatus: Record<string, unknown> = {};
+  if (overrides.responseCode !== undefined)
+    responseStatus.code = overrides.responseCode;
+  if (overrides.responseStatus !== undefined)
+    responseStatus.status = overrides.responseStatus;
+  if (overrides.responseReason !== undefined)
+    responseStatus.reason = overrides.responseReason;
+  return JSON.stringify({
     kind: "Event",
     apiVersion: "audit.k8s.io/v1",
     auditID: overrides.auditID ?? "00000000-0000-4000-8000-000000000001",
@@ -42,22 +59,33 @@ const auditEvent = (overrides: EventOverrides = {}): string =>
         "system:authenticated",
       ],
     },
+    ...(overrides.impersonatedUser === undefined
+      ? {}
+      : { impersonatedUser: overrides.impersonatedUser }),
     sourceIPs: overrides.sourceIPs ?? ["10.0.0.7"],
     userAgent: overrides.userAgent ?? "kubectl/v1.30.0",
     objectRef: {
+      ...(overrides.apiGroup === undefined
+        ? {}
+        : { apiGroup: overrides.apiGroup }),
+      ...(overrides.apiVersion === undefined
+        ? {}
+        : { apiVersion: overrides.apiVersion }),
       resource: overrides.resource ?? "pods",
+      ...(overrides.subresource === undefined
+        ? {}
+        : { subresource: overrides.subresource }),
       namespace: overrides.namespace ?? "default",
       name: overrides.name ?? "web-0",
     },
-    ...(overrides.responseCode === undefined
-      ? {}
-      : { responseStatus: { code: overrides.responseCode } }),
+    ...(Object.keys(responseStatus).length === 0 ? {} : { responseStatus }),
     ...(overrides.responseBody === undefined
       ? {}
       : { responseObject: overrides.responseBody }),
     requestReceivedTimestamp:
       overrides.requestReceivedTimestamp ?? "2026-11-20T10:00:00.000000Z",
   });
+};
 
 const writeLog = (name: string, text: string): Promise<string> =>
   createTestTempFile("rea-kubernetes-audit-", name, text);
@@ -1062,4 +1090,387 @@ it("fills request fields from a readable stage after a depth-cut first one", asy
     response_code: 403,
     depth_limited: true,
   });
+});
+
+it("retains impersonation, object reference coordinates and response status facts", async () => {
+  const metadata = await metadataOf(
+    [
+      auditEvent({
+        impersonatedUser: {
+          username: "alice@example.com",
+          groups: ["system:masters", "ops"],
+        },
+        apiGroup: "apps",
+        apiVersion: "v1",
+        resource: "deployments",
+        subresource: "scale",
+        responseCode: 403,
+        responseStatus: "Failure",
+        responseReason: "Forbidden",
+      }),
+      auditEvent({
+        auditID: "00000000-0000-4000-8000-000000000099",
+        impersonatedUser: { username: "bob", groups: [] },
+      }),
+    ].join("\n"),
+  );
+  expect(metadata.events[0]).toMatchObject({
+    impersonated_username: "alice@example.com",
+    impersonated_groups: ["system:masters", "ops"],
+    api_group: "apps",
+    api_version: "v1",
+    resource: "deployments",
+    subresource: "scale",
+    response_code: 403,
+    response_status: "Failure",
+    response_reason: "Forbidden",
+    request_fields_omitted: false,
+  });
+  expect(metadata.events[1]).toMatchObject({
+    impersonated_username: "bob",
+    impersonated_groups: [],
+    api_group: null,
+    api_version: null,
+    subresource: null,
+    response_status: null,
+    response_reason: null,
+  });
+});
+
+it("merges late impersonation and response status without overwriting earlier valid facts", async () => {
+  const oversized = "x".repeat(65_536);
+  const metadata = await metadataOf(
+    [
+      auditEvent({
+        auditID: "merge-facts",
+        stage: "RequestReceived",
+        apiGroup: "",
+        apiVersion: "v1",
+        subresource: "log",
+      }),
+      auditEvent({
+        auditID: "merge-facts",
+        stage: "ResponseComplete",
+        impersonatedUser: { username: "carol", groups: ["viewers"] },
+        responseCode: 403,
+        responseStatus: "Failure",
+        responseReason: "Forbidden",
+      }),
+      auditEvent({
+        auditID: "merge-facts",
+        stage: "Panic",
+      }),
+      auditEvent({
+        auditID: "merge-facts",
+        stage: "ResponseComplete",
+        impersonatedUser: { username: "mallory", groups: ["admins"] },
+        responseCode: 500,
+        responseStatus: "Failure",
+        responseReason: "InternalError",
+      }),
+      auditEvent({
+        auditID: "no-chimera",
+        stage: "RequestReceived",
+      }),
+      auditEvent({
+        auditID: "no-chimera",
+        stage: "ResponseStarted",
+        responseCode: 200,
+      }),
+      auditEvent({
+        auditID: "no-chimera",
+        stage: "ResponseComplete",
+        responseCode: 403,
+        responseStatus: "Failure",
+        responseReason: "Forbidden",
+      }),
+      auditEvent({
+        auditID: "budget-no-overwrite",
+        stage: "RequestReceived",
+        impersonatedUser: { username: oversized },
+      }),
+      auditEvent({
+        auditID: "budget-no-overwrite",
+        stage: "ResponseComplete",
+        impersonatedUser: { username: "mallory", groups: ["admins"] },
+      }),
+      auditEvent({
+        auditID: "no-chimera-reverse-full",
+        stage: "RequestReceived",
+        responseStatus: "Success",
+      }),
+      auditEvent({
+        auditID: "no-chimera-reverse-full",
+        stage: "ResponseComplete",
+        responseCode: 403,
+        responseStatus: "Failure",
+        responseReason: "Forbidden",
+      }),
+      auditEvent({
+        auditID: "no-chimera-reverse-code-only",
+        stage: "RequestReceived",
+        responseStatus: "Success",
+      }),
+      auditEvent({
+        auditID: "no-chimera-reverse-code-only",
+        stage: "ResponseComplete",
+        responseCode: 403,
+      }),
+    ].join("\n"),
+  );
+  expect(metadata.events[0]).toMatchObject({
+    audit_id: "merge-facts",
+    api_group: "",
+    api_version: "v1",
+    subresource: "log",
+    impersonated_username: "carol",
+    impersonated_groups: ["viewers"],
+    response_code: 403,
+    response_code_line: 2,
+    response_status: "Failure",
+    response_reason: "Forbidden",
+    request_fields_omitted: false,
+  });
+  expect(metadata.events[1]).toMatchObject({
+    audit_id: "no-chimera",
+    response_code: 200,
+    response_code_line: 6,
+    response_status: null,
+    response_reason: null,
+    request_fields_omitted: false,
+  });
+  expect(metadata.events[2]).toMatchObject({
+    audit_id: "budget-no-overwrite",
+    impersonated_username: null,
+    impersonated_groups: null,
+    request_fields_omitted: true,
+  });
+  expect(metadata.events[3]).toMatchObject({
+    audit_id: "no-chimera-reverse-full",
+    response_code: 403,
+    response_code_line: 11,
+    response_status: "Failure",
+    response_reason: "Forbidden",
+    request_fields_omitted: false,
+  });
+  expect(metadata.events[4]).toMatchObject({
+    audit_id: "no-chimera-reverse-code-only",
+    response_code: 403,
+    response_code_line: 13,
+    response_status: null,
+    response_reason: null,
+    request_fields_omitted: false,
+  });
+});
+
+it("does not interpret impersonation, object coordinates or response status on unsupported versions", async () => {
+  const metadata = await metadataOf(
+    [
+      JSON.stringify({
+        apiVersion: "audit.k8s.io/v9",
+        auditID: "unsupported-only",
+        stage: "ResponseComplete",
+        impersonatedUser: { username: "ghost", groups: ["admins"] },
+        objectRef: {
+          apiGroup: "apps",
+          apiVersion: "v1",
+          resource: "secrets",
+          subresource: "status",
+        },
+        responseStatus: { code: 403, status: "Failure", reason: "Forbidden" },
+      }),
+      auditEvent({
+        auditID: "mixed-ignore-late",
+        stage: "RequestReceived",
+      }),
+      JSON.stringify({
+        apiVersion: "audit.k8s.io/v9",
+        auditID: "mixed-ignore-late",
+        stage: "ResponseComplete",
+        impersonatedUser: { username: "ghost", groups: ["admins"] },
+        responseStatus: {
+          code: 500,
+          status: "Failure",
+          reason: "InternalError",
+        },
+      }),
+    ].join("\n"),
+  );
+  expect(metadata.events[0]).toMatchObject({
+    audit_id: "unsupported-only",
+    unsupported_version: true,
+    impersonated_username: null,
+    impersonated_groups: null,
+    api_group: null,
+    api_version: null,
+    subresource: null,
+    response_status: null,
+    response_reason: null,
+  });
+  expect(metadata.events[1]).toMatchObject({
+    audit_id: "mixed-ignore-late",
+    unsupported_version: true,
+    impersonated_username: null,
+    impersonated_groups: null,
+    response_status: null,
+    response_reason: null,
+  });
+});
+
+it("charges the sample field budget for impersonation, object coordinates and response status", async () => {
+  const filler = "x".repeat(65_056);
+  const metadata = await metadataOf(
+    [
+      auditEvent({
+        auditID: "budget-hit",
+        stage: "RequestReceived",
+        userAgent: filler,
+      }),
+      auditEvent({
+        auditID: "budget-hit",
+        stage: "ResponseComplete",
+        impersonatedUser: { username: "alice", groups: ["ops"] },
+        responseCode: 403,
+        responseStatus: "Failure",
+        responseReason: "Forbidden",
+      }),
+      auditEvent({
+        auditID: "budget-obj",
+        stage: "ResponseComplete",
+        apiGroup: "apps",
+        apiVersion: "v1",
+        subresource: "scale",
+        responseStatus: "Failure",
+        responseReason: "Forbidden",
+      }),
+      auditEvent({
+        auditID: "budget-hit",
+        stage: "Panic",
+      }),
+      auditEvent({
+        auditID: "budget-late",
+        stage: "RequestReceived",
+      }),
+      auditEvent({
+        auditID: "budget-late",
+        stage: "ResponseComplete",
+        impersonatedUser: { username: "bob", groups: ["ops"] },
+        responseStatus: "Failure",
+        responseReason: "Forbidden",
+      }),
+    ].join("\n"),
+  );
+  expect(metadata.events[0]).toMatchObject({
+    audit_id: "budget-hit",
+    user_agent: filler,
+    impersonated_username: "alice",
+    impersonated_groups: ["ops"],
+    response_status: "Failure",
+    response_reason: "Forbidden",
+    request_fields_omitted: false,
+  });
+  expect(metadata.events[1]).toMatchObject({
+    audit_id: "budget-obj",
+    api_group: null,
+    api_version: null,
+    subresource: null,
+    response_status: null,
+    response_reason: null,
+    request_fields_omitted: true,
+  });
+  expect(metadata.events[2]).toMatchObject({
+    audit_id: "budget-late",
+    impersonated_username: null,
+    impersonated_groups: null,
+    response_status: null,
+    response_reason: null,
+    request_fields_omitted: true,
+  });
+});
+
+it("clears replaced impersonation and response status fields and keeps nested omission keys distinct", async () => {
+  const huge = "x".repeat(200_000);
+  const metadata = await metadataOf(
+    [
+      `{"apiVersion":"audit.k8s.io/v1","auditID":"replaced-imp","stage":"ResponseComplete","impersonatedUser":{"username":"${huge}","groups":["g"]},"impersonatedUser":null,"responseStatus":{"code":403,"status":"Failure","reason":"${huge}"},"responseStatus":{"code":200}}`,
+      `{"apiVersion":"audit.k8s.io/v1","auditID":"nested-imp","stage":"ResponseComplete","impersonatedUser":{"username":"${huge}"},"impersonatedUser.username":null,"responseStatus":{"reason":"${huge}"},"responseStatus.reason":null}`,
+      `{"apiVersion":"audit.k8s.io/v1","auditID":"imp-groups-limit","stage":"RequestReceived","impersonatedUser":{"groups":${JSON.stringify(Array.from({ length: 5000 }, () => "group-name"))}}}`,
+      `{"apiVersion":"audit.k8s.io/v1","auditID":"obj-sub-null","stage":"RequestReceived","objectRef":{"subresource":"${huge}","subresource":null}}`,
+    ].join("\n"),
+  );
+  expect(metadata.events[0]).toMatchObject({
+    audit_id: "replaced-imp",
+    impersonated_username: null,
+    impersonated_groups: null,
+    response_code: 200,
+    response_status: null,
+    response_reason: null,
+    request_fields_omitted: false,
+  });
+  expect(metadata.events[1]).toMatchObject({
+    audit_id: "nested-imp",
+    impersonated_username: null,
+    response_reason: null,
+    request_fields_omitted: true,
+  });
+  expect(metadata.events[2]).toMatchObject({
+    audit_id: "imp-groups-limit",
+    impersonated_groups: null,
+    request_fields_omitted: true,
+  });
+  expect(metadata.events[3]).toMatchObject({
+    audit_id: "obj-sub-null",
+    subresource: null,
+    request_fields_omitted: false,
+  });
+});
+
+it("keeps kubernetesAuditLogMetadataSchema compatible with saved metadata lacking the new event fields", () => {
+  const legacy = {
+    kind: "kubernetes-audit-log",
+    line_count: 1,
+    event_count: 1,
+    oversized_line_count: 0,
+    line_bytes_limit: 4 * 1024 * 1024,
+    malformed_line_count: 0,
+    malformed_lines: [],
+    omitted_malformed_lines: 0,
+    sample_missing_terminal_stage_count: 0,
+    sample_duplicate_stage_line_count: 0,
+    stage_counts: [{ label: "ResponseComplete", count: 1 }],
+    verb_counts: [{ label: "get", count: 1 }],
+    unlisted_verb_line_count: 0,
+    events: [
+      {
+        audit_id: "legacy",
+        request_uri: "/api/v1/pods",
+        verb: "get",
+        username: "ada",
+        user_groups: ["system:authenticated"],
+        source_ips: ["10.0.0.1"],
+        user_agent: "kubectl",
+        resource: "pods",
+        namespace: "default",
+        object_name: "web-0",
+        response_code: 200,
+        response_code_line: 1,
+        stages: [
+          {
+            stage: "ResponseComplete",
+            line: 1,
+            request_received_timestamp: null,
+            response_code: 200,
+          },
+        ],
+        omitted_stage_lines: 0,
+        request_fields_omitted: false,
+        depth_limited: false,
+        unsupported_version: false,
+      },
+    ],
+    unsampled_event_line_count: 0,
+    depth_limited_line_count: 0,
+    trailing_bytes: 0,
+  };
+  expect(kubernetesAuditLogMetadataSchema.parse(legacy)).toEqual(legacy);
 });

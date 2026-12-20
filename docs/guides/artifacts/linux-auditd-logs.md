@@ -25,3 +25,23 @@ fails with `details.format: "auditd-log"` and
 `details.failure_kind: "truncated"`. Recover the original log segment
 before relying on the final event. Adding a delimiter cannot restore
 the missing fields.
+
+## Check the event count on large captures
+
+The `events` array samples up to 32 events. The reader retains up to
+4,096 distinct event identities for grouping. Beyond that window,
+consecutive records for the same new identity count as one event.
+
+For example, after 4,096 distinct events, three records for two new
+identities in the order A, A, B bring `event_count` to 4,098. In the
+order A, B, A the reader counts A twice and reports 4,099. Both captures
+have the same `record_count` of 4,099.
+
+Check `event_count_identity_omitted` first. If it is true, the reader
+ran out of space to track new identities beyond the grouping window.
+It sets neither bound flag, so `event_count_upper_bound: false` does
+not establish an exact count.
+
+When `event_count_upper_bound` is true, a split event may have inflated
+both `event_count` and `omitted_events`. Use the original records to
+confirm the number of distinct events in either case.

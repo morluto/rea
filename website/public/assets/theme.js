@@ -23,19 +23,30 @@
   };
 
   applyTheme();
+  let savedChoice = choice;
+  const syncTheme = () => {
+    if (storage === null) return;
+    let next;
+    try {
+      next = parseChoice(storage.getItem(storageKey));
+    } catch {
+      return;
+    }
+    if (next === savedChoice) return;
+    savedChoice = next;
+    choice = next;
+    applyTheme();
+  };
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) syncTheme();
+  });
   window.addEventListener("storage", (event) => {
     if (
       storage !== null &&
       event.storageArea === storage &&
       (event.key === storageKey || event.key === null)
-    ) {
-      try {
-        choice = parseChoice(storage.getItem(storageKey));
-      } catch {
-        return;
-      }
-      applyTheme();
-    }
+    )
+      syncTheme();
   });
 
   const initializeToggle = async (button) => {
@@ -53,6 +64,7 @@
       choice = root.dataset.theme === "dark" ? "light" : "dark";
       try {
         storage?.setItem(storageKey, choice);
+        savedChoice = choice;
       } catch {
         // Retain the choice for this page even if it cannot be saved.
       }

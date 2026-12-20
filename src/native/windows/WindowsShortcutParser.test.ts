@@ -539,6 +539,36 @@ it.each([20, 40, 75])(
   },
 );
 
+it.each(Array.from({ length: 19 }, (_, index) => index + 1))(
+  "reports a file cut to %i bytes inside the HeaderSize and CLSID signature as truncated",
+  async (length) => {
+    const bytes = windowsShortcutBytes({ extraData: [] }).subarray(0, length);
+    await expect(parse(bytes)).rejects.toMatchObject({
+      failure: {
+        kind: "truncated",
+        format: "windows-shortcut",
+        detail: `ShellLinkHeader needs 76 bytes; the file holds ${String(length)}`,
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: length, requiredBytes: 76 },
+      },
+    });
+  },
+);
+
+it("keeps a short file that leaves the HeaderSize and CLSID signature malformed", async () => {
+  const wrongClsid = windowsShortcutBytes({ extraData: [] }).subarray(0, 20);
+  wrongClsid.writeUInt8(wrongClsid.readUInt8(19) ^ 0xff, 19);
+  for (const bytes of [wrongClsid, Buffer.from([0x4c, 0, 0, 1])])
+    await expect(parse(bytes)).rejects.toMatchObject({
+      failure: {
+        kind: "malformed",
+        format: "windows-shortcut",
+        detail: `File is ${String(bytes.length)} bytes, below the 76-byte ShellLinkHeader`,
+      },
+    });
+});
+
 it("keeps a short file whose HeaderSize or CLSID is wrong malformed", async () => {
   await expect(
     parse(
