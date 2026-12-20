@@ -949,8 +949,8 @@ def check_site(site, *, edition_codes=None, rtl_codes=None):
                 errors.append(f"{label}: duplicate SVG ID {identifier!r}")
             identifiers.add(identifier)
         svg_ids[path] = identifiers
-        for reference, checks_svg_fragment in svg_reference_attributes(root_element):
-            check_reference(path, label, reference, checks_svg_fragment)
+        for reference, checks_svg_fragment, asset in svg_reference_attributes(root_element):
+            check_reference(path, label, reference, checks_svg_fragment, document_links=not asset)
         for reference, checks_fragment, imported in svg_css_targets(root_element):
             check_reference(path, label, reference, checks_fragment, document_links=False, stylesheet=imported)
 
