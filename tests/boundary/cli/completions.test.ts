@@ -170,6 +170,55 @@ it("completes one enum value per occurrence of a repeatable option", () => {
   expect(completeInstructions("--labels=desk")).toEqual([]);
 });
 
+it("distinguishes enum flags from values consumed by a previous option", () => {
+  for (const flag of ["--target-format", "-f"]) {
+    expect(completeInstructions("--procedure", flag, "r")).toEqual([]);
+    expect(completeInstructions("--procedure", flag, flag, "r")).toEqual([
+      "raw-binary",
+    ]);
+  }
+});
+
+it.each(["--help", "-h", "--timings", "--format=json", "--format", "--"])(
+  "keeps %s when it belongs to a command option",
+  (value) => {
+    expect(
+      completeInstructions("--procedure", value, "--target-format", "r"),
+    ).toEqual(["raw-binary"]);
+    expect(
+      completeInstructions("--procedure", value, "--target-format=r"),
+    ).toEqual(["--target-format=raw-binary"]);
+  },
+);
+
+it("does not offer output formats after --format was consumed as text", () => {
+  expect(completeInstructions("--procedure", "--format", "j")).toEqual([]);
+  expect(completeInstructions("--format", "j")).toEqual(["json", "jsonl"]);
+});
+
+it("still removes actual global options before resolving the pending flag", () => {
+  expect(
+    complete([
+      "rea",
+      "--format",
+      "json",
+      "instructions",
+      "--help",
+      "--target-format",
+      "r",
+    ]),
+  ).toEqual(["raw-binary"]);
+  expect(
+    completeInstructions(
+      "--format",
+      "json",
+      "--timings",
+      "--target-format",
+      "r",
+    ),
+  ).toEqual(["raw-binary"]);
+});
+
 it("completes whole-word inline values with their option spelling", () => {
   expect(
     JSON.parse(

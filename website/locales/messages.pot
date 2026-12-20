@@ -15447,18 +15447,18 @@ msgctxt "runtime"
 msgid "Search guides"
 msgstr ""
 
-#: website/public/assets/guide-search.js:92
+#: website/public/assets/guide-search.js:93
 #, python-brace-format
 msgctxt "runtime"
 msgid "Results ({count})"
 msgstr ""
 
-#: website/public/assets/guide-search.js:97
+#: website/public/assets/guide-search.js:98
 msgctxt "runtime"
 msgid "No matching guides"
 msgstr ""
 
-#: website/public/assets/guide-search.js:104
+#: website/public/assets/guide-search.js:105
 msgctxt "runtime"
 msgid "Guide search unavailable"
 msgstr ""
@@ -15484,7 +15484,7 @@ msgctxt "runtime"
 msgid "REA on GitHub ({count})"
 msgstr ""
 
-#: website/public/assets/main.js:115 website/public/assets/main.js:295
+#: website/public/assets/main.js:115 website/public/assets/main.js:300
 msgctxt "runtime"
 msgid "Copied"
 msgstr ""
@@ -15504,12 +15504,12 @@ msgctxt "runtime"
 msgid "Code selected. Use your keyboard to copy it."
 msgstr ""
 
-#: website/public/assets/main.js:284
+#: website/public/assets/main.js:289
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr ""
 
-#: website/public/assets/main.js:310
+#: website/public/assets/main.js:315
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr ""

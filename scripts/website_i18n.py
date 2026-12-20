@@ -3,7 +3,7 @@
 from bisect import bisect_right
 from collections import Counter
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, cached_property
 from html import escape, unescape
 from xml.parsers import expat
 from html.parser import HTMLParser, attrfind_tolerant, tagfind_tolerant
@@ -471,6 +471,22 @@ class Document(HTMLParser):
         node.parent.children.append(node)
         self.nodes.append(node)
 
+    @cached_property
+    def shared_regions(self):
+        starts, regions = {}, {}
+        for node in self.nodes:
+            if node.tag != "!--" or node.in_template:
+                continue
+            marker = re.fullmatch(r"<!-- website:(sharing|header|footer):(start|end) -->",
+                                  self.source[node.start:node.open_end])
+            if marker:
+                name, edge = marker.groups()
+                if edge == "start":
+                    starts[name] = node.start
+                elif name in starts:
+                    regions[name] = (starts.pop(name), node.start)
+        return regions
+
     def _open_head(self):
         node = self.stack[-1]
         return node if node.tag == "head" and node.namespace == "html" else None
@@ -563,16 +579,15 @@ def prose_units(source, path):
 def document_prose_units(document, path):
     source = document.source
     units = []
-    shared_bounds = [
-        (
-            source.find(f"<!-- website:{name}:start -->"),
-            source.find(f"<!-- website:{name}:end -->"),
-        )
-        for name in ("sharing", "header", "footer")
-    ]
+    shared_bounds = document.shared_regions.values()
+    submitted_lists = {
+        node.attrs["list"] for node in document.nodes
+        if node.namespace == "html" and node.tag == "input" and not node.in_template
+        and node.attrs.get("name") and node.attrs.get("list")
+    }
 
     def context(start):
-        if any(0 <= begin < start < end for begin, end in shared_bounds):
+        if any(begin < start < end for begin, end in shared_bounds):
             return "shared"
         return "page:" + path
 
@@ -605,10 +620,12 @@ def document_prose_units(document, path):
             return
         if node.namespace == "html" and node.tag == "option" and "value" not in node.attrs:
             owner = node.parent
-            while owner and owner.tag not in {"select", "datalist"}:
+            while owner:
+                if owner.tag == "datalist" and owner.attrs.get("id") in submitted_lists:
+                    return
+                if owner.tag == "select" and owner.attrs.get("name"):
+                    return
                 owner = owner.parent
-            if owner and owner.tag == "select" and owner.attrs.get("name"):
-                return
         if node.tag in PROSE and inline(node) and node.children:
             text, slots = unit_text(document, node)
             if translatable(PLACEHOLDER.sub("", text).strip()):
@@ -638,18 +655,9 @@ def attribute_units(source, path, *, track_attribute_spans=False):
 
 def document_attribute_units(document, path):
     from website import DEFAULT_IMAGE_ALT, head_meta_keys
-    source = document.source
     units = []
-    in_header = False
+    header_start, header_end = document.shared_regions.get("header", (-1, -1))
     for node in document.nodes:
-        if node.tag == "!--":
-            if not node.in_template:
-                marker = source[node.start:node.open_end]
-                if marker == "<!-- website:header:start -->":
-                    in_header = True
-                elif marker == "<!-- website:header:end -->":
-                    in_header = False
-            continue
         if skipped(node):
             continue
         names = set(ATTRIBUTES)
@@ -670,7 +678,7 @@ def document_attribute_units(document, path):
                 continue
             text = node.attrs.get(name)
             if text and translatable(text):
-                context = "shared" if in_header else "page:" + path
+                context = "shared" if header_start < node.start < header_end else "page:" + path
                 if text == DEFAULT_IMAGE_ALT and name == "content":
                     context = "shared"
                 units.append((context, text, {}, node, name))
@@ -836,6 +844,8 @@ def unique_catalog_entries(catalog, path):
         key = entry.msgctxt, entry.msgid
         if key in seen:
             raise ValueError(f"{path}: Duplicate message: {key!r}")
+        if not entry.obsolete and (entry.msgid_plural or entry.msgstr_plural):
+            raise ValueError(f"{path}: use the declared named-count messages, not undeclared plural forms")
         seen.add(key)
         yield key, entry
 
@@ -1000,8 +1010,6 @@ def checked_catalog(root, language, template, strict=False, *, catalog=None):
         active_keys.add(key)
         if key not in source:
             raise ValueError(f"{path}: obsolete source still active: {entry.msgid[:80]}")
-        if entry.msgid_plural or entry.msgstr_plural:
-            raise ValueError(f"{path}: use the declared named-count messages, not undeclared plural forms")
         if not entry.msgstr.strip() or "fuzzy" in entry.flags:
             missing.append(key)
             continue
@@ -1129,7 +1137,7 @@ def is_language_picker(node):
     return node.tag == "details" and "language-picker" in re.split(r"[ \t\r\n\f]+", node.attrs.get("class") or "")
 
 
-def replace_language_markup(source, root, relative, code, available, suggestions=None, *, head_content="", inventory=None):
+def replace_language_markup(source, root, relative, code, available, suggestions=None, *, head_content="", inventory=None, reserved_id=None):
     """Derive selectors and alternates from the same page-level completeness decision."""
     selector, alternates = language_markup(root, relative, code, available, suggestions, inventory=inventory)
     document = LanguageDocument(source)
@@ -1141,6 +1149,11 @@ def replace_language_markup(source, root, relative, code, available, suggestions
         raise ValueError(f"{relative}: expected one language picker, found {len(pickers)}")
     picker = pickers[0]
     edits = [(picker.start, picker.end, selector)]
+    if reserved_id and any(
+        node.attrs.get("id") == reserved_id and not (node.parent and node.parent.in_template)
+        for node in document.nodes
+    ):
+        raise ValueError(f"{relative}: duplicate {reserved_id} ID")
     if head_content:
         head = next(node for node in document.nodes if node.tag == "head")
         edits.append((head.end_start, head.end_start, head_content))
@@ -1303,8 +1316,12 @@ def render_page(root, source_path, language, messages, available, figures, page_
             f"""<link rel="preload" as="style" fetchpriority="low" href="{href}" onload="this.onload=null;this.rel='stylesheet'" />"""
             f'<noscript><link rel="stylesheet" href="{href}" /></noscript>\n  '
         )
-    content = f'{font_stylesheet}<script id="website-messages" type="application/json">{payload}</script>\n  '
-    return replace_language_markup(source, root, relative, code, page_languages, suggestions, head_content=content, inventory=inventory)
+    payload_id = "website-messages"
+    content = f'{font_stylesheet}<script id="{payload_id}" type="application/json">{payload}</script>\n  '
+    return replace_language_markup(
+        source, root, relative, code, page_languages, suggestions,
+        head_content=content, inventory=inventory, reserved_id=payload_id,
+    )
 
 
 @dataclass(frozen=True)
@@ -1319,7 +1336,7 @@ def required_messages(root, path, template, *, runtime_labels=None):
     return inspect_page_translation(root, path, template, runtime_labels=runtime_labels).required
 
 
-def inspect_page_translation(root, path, template, *, runtime_labels=None, units=None):
+def inspect_page_translation(root, path, template, *, runtime_labels=None, units=None, figure_documents=None):
     """Collect required keys and ordered runtime labels from the same page document."""
     site = root / "website/public"
     relative = path.relative_to(site).as_posix()
@@ -1354,6 +1371,27 @@ def inspect_page_translation(root, path, template, *, runtime_labels=None, units
                 target = (path.parent / unquote(reference.path)).resolve()
                 if target.parent == figure_root:
                     figures.add("figure:" + target.name)
+    if figure_documents is None:
+        figure_documents = {}
+    pending = list(figures)
+    while pending:
+        figure = figure_root / pending.pop().removeprefix("figure:")
+        if figure.suffix.lower() != ".svg" or not figure.is_file():
+            continue
+        if figure not in figure_documents:
+            figure_documents[figure] = FigureDocument(figure.read_text(encoding="utf-8"))
+        for node in figure_documents[figure].nodes:
+            if node.tag != "use" or has_xml_base(node):
+                continue
+            value = node.attrs.get("href", node.attrs.get("xlink:href", ""))
+            reference = local_reference(value)
+            if reference is None:
+                continue
+            target = (figure_root / unquote(reference.path)).resolve()
+            context = "figure:" + target.name
+            if target.parent == figure_root and context not in figures:
+                figures.add(context)
+                pending.append(context)
     if figures:
         required.update((entry.msgctxt, entry.msgid) for entry in template if entry.msgctxt in figures)
     return PageTranslation(source, prose, required, runtime_labels)
@@ -1482,6 +1520,14 @@ FIGURE_HREF_ELEMENTS = frozenset(name.lower() for name in SVG_FILE_ELEMENTS) | {
 }
 
 
+def has_xml_base(node):
+    while node is not None:
+        if "xml:base" in node.attrs:
+            return True
+        node = node.parent
+    return False
+
+
 def figure_resource_edits(document, path, site, code, figures, *, resolve_target=None):
     output = site / localized_figure_path(path.relative_to(site), code)
     if resolve_target is None:
@@ -1500,10 +1546,7 @@ def figure_resource_edits(document, path, site, code, figures, *, resolve_target
         paints = SVG_URL_PRESENTATION_ATTRIBUTES.intersection(node.attribute_spans) if node.namespace == "svg" else set()
         if not has_href and not style and not paints:
             continue
-        ancestor = node
-        while ancestor and "xml:base" not in ancestor.attrs:
-            ancestor = ancestor.parent
-        if ancestor:
+        if has_xml_base(node):
             continue
         if style:
             updated = rewrite_declaration_urls(style, lambda value: relative_reference(
@@ -1559,7 +1602,11 @@ def build_translations(root, destination, finalize=None):
             if (site / route).exists() or (site / route).is_symlink():
                 raise ValueError(f"Translation would overwrite website/public/{route.as_posix()}")
     units = list(runtime_units(root))
-    authored = {path: inspect_page_translation(root, path, template, units=units) for path in pages}
+    figure_documents = {}
+    authored = {
+        path: inspect_page_translation(root, path, template, units=units, figure_documents=figure_documents)
+        for path in pages
+    }
     page_languages = {
         path.relative_to(site).as_posix(): {"en"} | {
             code for code, messages in catalogs.items() if page.required <= messages.keys()
@@ -1584,8 +1631,10 @@ def build_translations(root, destination, finalize=None):
         figure_routes = {path.relative_to(site).as_posix() for path in figure_paths}
         resolve_target = reference_target(site)
         for path in figure_paths:
-            source = path.read_text(encoding="utf-8")
-            document = FigureDocument(source)
+            document = figure_documents.pop(path.resolve(), None)
+            if document is None:
+                document = FigureDocument(path.read_text(encoding="utf-8"))
+            source = document.source
             resources = list(figure_resource_edits(document, path, site, editions[0]["code"], figure_routes, resolve_target=resolve_target))
             if resources:
                 source = apply_edits(source, resources)
