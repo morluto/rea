@@ -43,6 +43,54 @@ it.for([["setup", "--yes"], ["update"]])(
   },
 );
 
+cliTest.for([
+  ["evidence-export", "toon|json|yaml|md"],
+  ["update", "toon|json|yaml|md|csv|tsv"],
+  ["config", "toon|json|yaml|md|jsonl|csv|tsv"],
+  ["setup", "toon|json|yaml|md|jsonl|csv|tsv"],
+] as const)(
+  "advertises the supported report formats for %s",
+  async ([command, formats], { cli }) => {
+    const help = await cli.run({ arguments: [command, "--help"] });
+    expect(help.exitCode, help.stderr).toBe(0);
+    expect(help.stdout).toContain(`--format <${formats}>`);
+    const tables = formats.includes("csv");
+    expect(help.stdout.includes("--columns")).toBe(tables);
+    const complete = async (...words: string[]) => {
+      const reply = await cli.run({
+        arguments: ["--", "rea", command, ...words],
+        environment: { COMPLETE: "bash" },
+      });
+      expect(reply.exitCode, reply.stderr).toBe(0);
+      return reply.stdout;
+    };
+    expect(await complete("--format", "")).toBe(formats.split("|").join("\v"));
+    expect(await complete("--col")).toBe(tables ? "--columns" : "");
+  },
+);
+
+cliTest(
+  "completes spaced and inline --format values for --update",
+  async ({ cli }) => {
+    const formats = ["toon", "json", "yaml", "md", "csv", "tsv"];
+    for (const inline of [false, true]) {
+      const reply = await cli.run({
+        arguments: [
+          "--",
+          "rea",
+          "--update",
+          ...(inline ? ["--format="] : ["--format", ""]),
+        ],
+        environment: { COMPLETE: "bash" },
+      });
+      expect(reply.exitCode, reply.stderr).toBe(0);
+      expect(reply.stdout.split("\v")).toEqual(
+        inline ? formats.map((format) => "--format=" + format) : formats,
+      );
+    }
+  },
+);
+
 const shell = () =>
   createCliShell({
     selectedEnvironment: {},

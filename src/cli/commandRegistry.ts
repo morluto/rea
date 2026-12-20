@@ -37,9 +37,9 @@ export interface CliCommandDefinition<
   readonly options?: Options;
   readonly alias?: Readonly<Record<string, string>> | undefined;
   readonly outputPolicy?: "all" | "agent-only" | undefined;
-  readonly reportFormats?: (
-    options: Inputs<Options>,
-  ) => readonly CliOutputFormat[] | undefined;
+  readonly reportFormats?:
+    | readonly CliOutputFormat[]
+    | ((options: Inputs<Options>) => readonly CliOutputFormat[] | undefined);
   readonly run: (
     context: CliCommandRunContext<Args, Options>,
   ) => CliOutcome | Promise<CliOutcome>;
@@ -66,6 +66,14 @@ export interface CliCommandEntry {
   readonly operations: readonly CliCommandOperation[];
   readonly source: CliCommandSource;
 }
+
+export const reportFormatsFor = (
+  { reportFormats }: CliCommandEntry["definition"],
+  options?: Record<string, unknown>,
+) => {
+  if (typeof reportFormats !== "function") return reportFormats;
+  return options === undefined ? undefined : reportFormats(options);
+};
 
 interface CliRegistry {
   readonly entries: CliCommandEntry[];

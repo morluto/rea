@@ -32,7 +32,6 @@ import {
   readCliOutputArguments,
   renderCliDocument,
   renderCliOutputArgumentError,
-  CLI_SINGLE_REPORT_FORMATS,
   validateReportOutput,
 } from "./cliOutput.js";
 import { homeDirectoryFromEnvironment } from "../config/homeDirectory.js";
@@ -52,7 +51,10 @@ import { redactExplicitText } from "../domain/explicitSensitiveValues.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { createCliResultOutput } from "./cliResultOutput.js";
-import { isMcpRegistrationCommand } from "./mcpBuiltinCommands.js";
+import {
+  isMcpRegistrationCommand,
+  MCP_ADD_GLOBAL_OPTIONS,
+} from "./mcpBuiltinCommands.js";
 import { formatCommandHelp } from "./help.js";
 import { withCommandCancellation } from "./commandCancellation.js";
 import type { CliInstance } from "./types.js";
@@ -143,7 +145,7 @@ const createRegistrationPresentation = (
   const formats =
     discovery === "bypass" || discovery === "version"
       ? CLI_DOCUMENT_OUTPUT_FORMATS
-      : CLI_SINGLE_REPORT_FORMATS;
+      : MCP_ADD_GLOBAL_OPTIONS.formats;
   const validation = validateReportOutput(output, formats);
   if (!validation.ok) {
     write(renderCliOutputArgumentError(validation));
@@ -208,7 +210,7 @@ const serveRegistrationDiscovery = async (
         options: mcpRegistrationOptionsSchema,
         alias: { command: "c" },
         hint: "No package acquisition or server execution. --no-global never writes global settings.",
-        globalOptions: { formats: CLI_SINGLE_REPORT_FORMATS },
+        globalOptions: MCP_ADD_GLOBAL_OPTIONS,
       })}\n`,
     );
     return true;

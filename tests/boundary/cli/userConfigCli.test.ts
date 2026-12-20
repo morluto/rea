@@ -65,6 +65,7 @@ cliTest(
       expect(await readFile(file, "utf8")).toBe(original);
       expect(result.json).toMatchObject({
         error: { code: "UNSUPPORTED_OUTPUT_COMBINATION" },
+        remediation: { action: expect.stringContaining("--format json") },
       });
     }
     const retry = await run("json");

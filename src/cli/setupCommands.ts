@@ -253,7 +253,7 @@ const registerMaintenanceCommands = (
   registerCliCommand(cli, CLI_COMMANDS.update, {
     description:
       "Update this REA installation and verify the installed release",
-    reportFormats: () => CLI_REPORT_WITH_TABLES_FORMATS,
+    reportFormats: CLI_REPORT_WITH_TABLES_FORMATS,
     run: ({ structuredOutput }) =>
       logCliCommand(
         logger,

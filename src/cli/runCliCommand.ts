@@ -29,7 +29,11 @@ import {
 } from "./argumentErrors.js";
 import { parseCliArgv } from "./argvParser.js";
 import { commandCancellationStatus } from "./commandCancellation.js";
-import { cliCommand, cliCommands } from "./commandRegistry.js";
+import {
+  cliCommand,
+  cliCommands,
+  reportFormatsFor,
+} from "./commandRegistry.js";
 import {
   withCliEvidencePublication,
   type CliPublicationInvocation,
@@ -164,7 +168,7 @@ export const runCliCommand = async (
     }
     const validation = validateReportOutput(
       controls,
-      entry.definition.reportFormats?.(parsed.value.options),
+      reportFormatsFor(entry.definition, parsed.value.options),
     );
     if (!validation.ok) {
       writer(options)(renderCliOutputArgumentError(validation));
