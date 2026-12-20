@@ -116,18 +116,24 @@ class AgentPublishingChecks(unittest.TestCase):
                 self.assertFalse((site / "guide-search.json").exists())
 
     def test_section_payload_preserves_authored_id(self):
-        with tempfile.TemporaryDirectory() as directory:
-            site = Path(directory)
-            page = site / "guides/demo/index.html"
-            page.parent.mkdir(parents=True)
-            source = ('<html><head><script id="section-markdown"></script></head><body><main>'
-                      '<section class="article-section" id="part"><h2>Demo</h2></section>'
-                      '</main></body></html>')
-            page.write_text(source)
-            with self.assertRaisesRegex(ValueError, "section-markdown"):
-                prepare_markdown(site)
-            self.assertEqual(page.read_text(), source)
-            self.assertFalse(page.with_suffix(".md").exists())
+        cases = (
+            ('<script id="section-markdown"></script>', ""),
+            ("", '<button id="section-markdown">Example</button>'),
+        )
+        for head, content in cases:
+            with self.subTest(head=head, content=content), tempfile.TemporaryDirectory() as directory:
+                site = Path(directory)
+                page = site / "guides/demo/index.html"
+                page.parent.mkdir(parents=True)
+                source = (f'<html><head>{head}</head><body><main>'
+                          f'<section class="article-section" id="part"><h2>Demo</h2>{content}</section>'
+                          '</main></body></html>')
+                page.write_text(source)
+                with self.assertRaisesRegex(ValueError, "section-markdown"):
+                    prepare_markdown(site)
+                self.assertEqual(page.read_text(), source)
+                self.assertFalse(page.with_suffix(".md").exists())
+                self.assertFalse((site / "guide-search.json").exists())
 
     def test_duplicate_copy_sections_fail_before_writing_the_page(self):
         with tempfile.TemporaryDirectory() as directory:
