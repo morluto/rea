@@ -3589,6 +3589,140 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertEqual(path.read_bytes(), original)
             self.assertFalse((root / "website/locales/messages.pot").exists())
 
+    def test_catalog_write_failure_restores_previous_files_and_removes_new_ones(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            locales = root / "website/locales"
+            target = locales / "messages.pot"
+            first, new, last = [locales / code / "messages.po" for code in ("fr", "it", "de")]
+            for path in (first, last):
+                path.parent.mkdir(parents=True)
+                path.write_text('msgid "Read"\nmsgstr "Existing"\n', encoding="utf-8")
+            target.write_bytes(b"Previous template")
+            before = {p: p.read_bytes() for p in (target, first, last)}
+            inventory = [{"code": code} for code in ("en", "fr", "it", "de")]
+            template = polib.POFile()
+            template.append(polib.POEntry(msgid="Read"))
+            replace = Path.replace
+
+            def fail_last(path, destination):
+                if destination == last:
+                    raise PermissionError("locked catalog")
+                return replace(path, destination)
+
+            with patch.object(website_i18n, "source_catalog", return_value=template):
+                with patch.object(Path, "replace", fail_last), self.assertRaisesRegex(PermissionError, "locked"):
+                    extract_catalogs(root, inventory=inventory)
+                self.assertEqual({p: p.read_bytes() for p in before}, before)
+                self.assertFalse(new.exists())
+                extract_catalogs(root, inventory=inventory)
+                extract_catalogs(root, check=True, inventory=inventory)
+            self.assertEqual(polib.pofile(first).find("Read").msgstr, "Existing")
+
+    def test_blocked_locale_directory_does_not_replace_template(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            locales = root / "website/locales"
+            locales.mkdir(parents=True)
+            target = locales / "messages.pot"
+            target.write_bytes(b"Previous template")
+            (locales / "de").write_bytes(b"not a directory")
+            inventory = [{"code": code} for code in ("en", "fr", "de")]
+            with patch.object(website_i18n, "source_catalog", return_value=polib.POFile()):
+                with self.assertRaises(OSError):
+                    extract_catalogs(root, inventory=inventory)
+            self.assertEqual(target.read_bytes(), b"Previous template")
+            self.assertFalse((locales / "fr/messages.po").exists())
+
+    def test_failed_catalog_restore_preserves_backup_and_continues_rollback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            locales = Path(directory)
+            first, blocked, last = [locales / name for name in ("messages.pot", "fr.po", "de.po")]
+            for path in (first, blocked, last):
+                path.write_bytes(b"original")
+            replace = Path.replace
+
+            def fail_publish_and_restore(path, destination):
+                if destination == last or (destination == blocked and path.read_bytes() == b"original"):
+                    raise PermissionError("locked")
+                return replace(path, destination)
+
+            pending = {path: b"updated" for path in (first, blocked, last)}
+            with patch.object(Path, "replace", fail_publish_and_restore):
+                with self.assertRaisesRegex(OSError, "fr.po") as failure:
+                    website_i18n.publish_catalogs(locales, pending)
+            self.assertEqual(first.read_bytes(), b"original")
+            self.assertEqual(last.read_bytes(), b"original")
+            self.assertEqual(blocked.read_bytes(), b"updated")
+            backup, = locales.glob(".extract-*/previous/fr.po")
+            self.assertIn(str(backup.parent), str(failure.exception))
+            self.assertEqual(backup.read_bytes(), b"original")
+
+    def test_catalog_interrupt_after_replace_rolls_back_the_current_write(self):
+        with tempfile.TemporaryDirectory() as directory:
+            locales = Path(directory)
+            first, last = [locales / name for name in ("messages.pot", "fr.po")]
+            for path in (first, last):
+                path.write_bytes(b"original")
+            replace = Path.replace
+
+            def interrupt_after_replace(path, destination):
+                result = replace(path, destination)
+                if path.name == "1" and destination == last:
+                    raise KeyboardInterrupt
+                return result
+
+            with patch.object(Path, "replace", interrupt_after_replace), self.assertRaises(KeyboardInterrupt):
+                website_i18n.publish_catalogs(locales, {first: b"updated", last: b"updated"})
+            self.assertEqual([first.read_bytes(), last.read_bytes()], [b"original", b"original"])
+            self.assertEqual(list(locales.glob(".extract-*")), [])
+
+    def test_interrupted_extraction_reports_cleanup_and_returns_failure(self):
+        interrupted = KeyboardInterrupt()
+        interrupted.add_note("Catalog cleanup failed at retained-directory")
+        with (
+            patch.object(sys, "argv", ["website.py", "translations", "extract"]),
+            patch.object(website_i18n, "extract_catalogs", side_effect=interrupted),
+            contextlib.redirect_stderr(io.StringIO()) as error,
+        ):
+            self.assertEqual(WEBSITE.main(), 130)
+        self.assertIn("interrupted", error.getvalue())
+        self.assertIn("retained-directory", error.getvalue())
+
+    def test_catalog_cleanup_preserves_the_primary_write_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            locales = Path(directory)
+            path = locales / "messages.pot"
+            path.write_bytes(b"original")
+            with (
+                patch.object(Path, "replace", side_effect=PermissionError("catalog locked")),
+                patch.object(website_i18n.shutil, "rmtree", side_effect=OSError("staging locked")),
+                self.assertRaisesRegex(PermissionError, "catalog locked") as caught,
+            ):
+                website_i18n.publish_catalogs(locales, {path: b"updated"})
+            self.assertIn("staging locked", caught.exception.__notes__[0])
+            with (
+                patch.object(sys, "argv", ["website.py", "translations", "extract"]),
+                patch.object(website_i18n, "extract_catalogs", side_effect=caught.exception),
+                contextlib.redirect_stderr(io.StringIO()) as error,
+            ):
+                self.assertEqual(WEBSITE.main(), 1)
+            self.assertIn("catalog locked", error.getvalue())
+            self.assertIn("staging locked", error.getvalue())
+            self.assertEqual(path.read_bytes(), b"original")
+
+    def test_catalog_cleanup_reports_a_completed_publication(self):
+        with tempfile.TemporaryDirectory() as directory:
+            locales = Path(directory)
+            path = locales / "messages.pot"
+            path.write_bytes(b"original")
+            with (
+                patch.object(website_i18n.shutil, "rmtree", side_effect=OSError("staging locked")),
+                self.assertRaisesRegex(OSError, "Catalogs were published.*staging locked"),
+            ):
+                website_i18n.publish_catalogs(locales, {path: b"updated"})
+            self.assertEqual(path.read_bytes(), b"updated")
+
     def test_extraction_prepares_every_catalog_before_writing(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

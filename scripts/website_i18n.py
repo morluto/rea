@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 import shutil
 from string import Formatter
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkdtemp
 from urllib.parse import quote, unquote, urlunsplit
 
 import html5lib
@@ -780,6 +780,73 @@ def unique_catalog_entries(catalog, path):
         yield key, entry
 
 
+def publish_catalogs(directory, pending):
+    if not pending:
+        return
+    directory.mkdir(parents=True, exist_ok=True)
+    staging = Path(mkdtemp(dir=directory, prefix=".extract-"))
+    backups = staging / "previous"
+    discard_staging = True
+    primary_error = None
+    try:
+        staged = {}
+        for index, (path, content) in enumerate(pending.items()):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if path.is_symlink():
+                raise ValueError(f"Refusing to replace a catalog link: {path}")
+            previous = None
+            if path.exists():
+                if path.read_bytes() == content:
+                    continue
+                previous = backups / path.relative_to(directory)
+                previous.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(path, previous)
+            output = staging / str(index)
+            output.write_bytes(content)
+            if previous is not None:
+                shutil.copymode(previous, output)
+            staged[path] = output, previous
+
+        attempted = []
+        discard_staging = False
+        try:
+            for path, (output, previous) in staged.items():
+                attempted.append((path, output, previous))
+                output.replace(path)
+        except BaseException as error:
+            failures = []
+            for path, output, previous in reversed(attempted):
+                try:
+                    if output.exists():
+                        continue
+                    if previous is None:
+                        path.unlink(missing_ok=True)
+                    else:
+                        previous.replace(path)
+                except BaseException as failure:
+                    failures.append(f"{path}: {failure}")
+            if failures:
+                detail = ", ".join(failures)
+                raise OSError(
+                    f"{error}. Catalog rollback incomplete: {detail}. Recovery files: {staging} (backups: {backups})"
+                ) from error
+            discard_staging = True
+            raise
+        discard_staging = True
+    except BaseException as error:
+        primary_error = error
+        raise
+    finally:
+        if discard_staging:
+            try:
+                shutil.rmtree(staging)
+            except OSError as cleanup:
+                detail = f"Catalog cleanup failed at {staging}: {cleanup}"
+                if primary_error is None:
+                    raise OSError(f"Catalogs were published. {detail}") from cleanup
+                primary_error.add_note(detail)
+
+
 def extract_catalogs(root, check=False, *, inspect_catalog=None, inventory=None):
     """Refresh standard catalogs, preserving translations/comments and archiving removed text."""
     if inventory is None:
@@ -811,9 +878,7 @@ def extract_catalogs(root, check=False, *, inspect_catalog=None, inventory=None)
             catalog.metadata.update(template.metadata)
             catalog.metadata["Language"] = language["code"]
             pending[path] = str(catalog).encode("utf-8")
-    for path, content in pending.items():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(content)
+    publish_catalogs(directory, pending)
     if check and changed:
         raise ValueError("Translation sources changed: " + ", ".join(str(path.relative_to(root)) for path in changed[:8]) + ". Run python3 scripts/website.py translations extract, then update the affected msgstr entries.")
     print(f"{'Checked' if check else 'Extracted'} {len(template)} source messages for {len(inventory) - 1} translation catalogs.")
