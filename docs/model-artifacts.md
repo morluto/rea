@@ -95,6 +95,23 @@ directory, it is the directory end; no tensor payload is implied. A partial
 alignment gap is rejected as `truncated`. `header_length` still ends at the
 directory, before any padding.
 
+For example, compare three GGUF v3 files with zero metadata rows,
+zero tensors and the default 32-byte alignment. Each directory ends
+at byte 24. Running `rea inspect-model-artifact sample.gguf --json`
+on each file distinguishes an absent padding region from a short one.
+
+| File size | Result                             | `tensor_data_offset` |
+| --------- | ---------------------------------- | -------------------- |
+| 24 bytes  | Accepted at the directory end      | 24                   |
+| 28 bytes  | Truncated inside the alignment gap | No completed result  |
+| 32 bytes  | Accepted at the aligned boundary   | 32                   |
+
+For the 28-byte file, the message compares whole-file sizes (28 of 32).
+The structured error counts bytes from `details.offset: 24`, so
+`details.available_bytes` is 4 and `details.required_bytes` is 8.
+Both describe the same four-byte shortfall. Recover the original file
+before retrying. Adding or removing padding would change the evidence.
+
 `hash: "full"` additionally streams the remaining file bytes through SHA-256.
 It returns a full-file digest and Evidence subject, while retaining the same
 header digest. It uses bounded buffers and does not interpret tensor data, but
