@@ -288,14 +288,35 @@ function initializeSectionCopy(t, beginCopy, setCopyLabel) {
   const data = document.getElementById("section-markdown");
   if (!data) return;
   const sections = JSON.parse(data.textContent);
+  const labels = import("./heading-text.js").catch((cause) => {
+    console.error("Section heading labels unavailable", cause);
+  });
   for (const [id, markdown] of Object.entries(sections)) {
     const heading = document.getElementById(id)?.querySelector(":scope > h2");
     if (!heading) continue;
     const button = document.createElement("button");
     button.type = "button";
     button.className = "section-copy";
+    let title;
+    const updateName = (action) => {
+      if (title) button.setAttribute("aria-label", `${action}: ${title}`);
+    };
+    labels.then((module) => {
+      if (!module) return;
+      title = module.headingText(heading, (node) =>
+        node.matches("button, .anchor-btn"),
+      );
+      updateName(button.textContent);
+    });
+    const setLabel = (getText) => {
+      setCopyLabel(button, () => {
+        const action = getText();
+        updateName(action);
+        return action;
+      });
+    };
     const idleLabel = () => t("Copy section as Markdown");
-    setCopyLabel(button, idleLabel);
+    setLabel(idleLabel);
     button.setAttribute("aria-live", "polite");
     heading.after(button);
 
@@ -306,15 +327,15 @@ function initializeSectionCopy(t, beginCopy, setCopyLabel) {
       try {
         await navigator.clipboard.writeText(markdown);
         if (!isCurrent()) return;
-        setCopyLabel(button, () => t("Copied"));
+        setLabel(() => t("Copied"));
         window.clearTimeout(reset);
         reset = window.setTimeout(() => {
-          setCopyLabel(button, idleLabel);
+          setLabel(idleLabel);
         }, 2000);
       } catch {
         if (!canSelect()) return;
         window.clearTimeout(reset);
-        setCopyLabel(button, idleLabel);
+        setLabel(idleLabel);
         const field = document.createElement("textarea");
         field.className = "section-selection";
         field.readOnly = true;

@@ -14,6 +14,7 @@ await test("copy one guide section and recover from a denied clipboard write", a
   const files = new Map([
     ["/get-started/", "get-started/index.html"],
     ["/assets/main.js", "assets/main.js"],
+    ["/assets/heading-text.js", "assets/heading-text.js"],
     ["/assets/i18n.js", "assets/i18n.js"],
     ["/assets/styles.css", "assets/styles.css"],
   ]);
@@ -31,8 +32,28 @@ await test("copy one guide section and recover from a denied clipboard write", a
     .grantPermissions(["clipboard-read", "clipboard-write"], { origin });
   await page.goto(`${origin}/get-started/?preview=1#choose-agent`);
   const button = page.locator("#choose-agent .section-copy");
+  await page
+    .locator("#choose-agent .section-copy[aria-label]")
+    .waitFor({ timeout: 3000 });
+  const namedAction = (name) => page.getByRole("button", { name, exact: true });
+  assert.equal(
+    await namedAction(
+      "Copy section as Markdown: 2. Choose a coding agent",
+    ).count(),
+    1,
+  );
+  assert.equal(
+    await namedAction(
+      "Copy section as Markdown: 1. Prepare your computer",
+    ).count(),
+    1,
+  );
   await button.press("Enter");
   await page.locator("#choose-agent .section-copy:text-is('Copied')").waitFor();
+  assert.equal(
+    await namedAction("Copied: 2. Choose a coding agent").count(),
+    1,
+  );
   const text = await page.evaluate(() => navigator.clipboard.readText());
   assert.match(text, /^## 2\. Choose a coding agent/);
   assert.doesNotMatch(text, /## 3\. Connect REA/);
@@ -173,18 +194,19 @@ await test("code and section copy work while translations are still loading", as
         <button data-copy="help">Hilfe kopieren</button>
         <code id="help">rea --help</code>
         <p id="copy-status" role="status"></p>
-        <section id="start"><h2>Setup</h2></section>
+        <section id="start"><h2>Set<span hidden>Draft</span><span aria-hidden="TRUE">★</span>up<br><img alt="Guide"><button class="anchor-btn">#</button></h2></section>
         <section id="more"><h2>Hilfe</h2></section>
         <script type="application/json" id="section-markdown">{"start":"## Setup","more":"## Hilfe"}</script>
         <script type="application/json" id="website-messages">{"Copy section as Markdown":"Abschnitt kopieren","Copied":"Kopiert","Selected":"Ausgewählt","Copy manually":"Manuell kopieren","Code selected. Use your keyboard to copy it.":"Code ausgewählt."}</script>
         <script src="/main.js" defer></script>`,
     }),
   );
-  await page.route(origin + "/main.js", (route) =>
-    route.fulfill({
-      path: fileURLToPath(new URL("public/assets/main.js", import.meta.url)),
-    }),
-  );
+  for (const file of ["main.js", "heading-text.js"])
+    await page.route(origin + "/" + file, (route) =>
+      route.fulfill({
+        path: fileURLToPath(new URL("public/assets/" + file, import.meta.url)),
+      }),
+    );
   await page.route(origin + "/i18n.js", async (route) => {
     translationRequested.resolve();
     await releaseTranslation.promise;
@@ -215,6 +237,12 @@ await test("code and section copy work while translations are still loading", as
     { copied: ["rea doctor"], sectionButton: 1 },
   );
 
+  await page
+    .getByRole("button", {
+      name: "Copy section as Markdown: Setup Guide",
+      exact: true,
+    })
+    .waitFor({ timeout: 3000 });
   await section.press("Enter", { timeout: 3000 });
   assert.deepEqual(await page.evaluate(() => window.copied), [
     "rea doctor",
@@ -247,6 +275,10 @@ await test("code and section copy work while translations are still loading", as
     [true, "## Hilfe", 0, "## Hilfe".length],
   );
   await page.clock.runFor(500);
+  assert.equal(
+    await section.getAttribute("aria-label"),
+    "Abschnitt kopieren: Setup Guide",
+  );
   assert.equal(await section.textContent(), "Abschnitt kopieren");
   assert.equal(await command.textContent(), "Befehl kopieren");
   assert.equal(await help.textContent(), "Hilfe kopieren");
@@ -271,7 +303,7 @@ await test("a stale code copy cannot replace another button's announcement or se
         <script src="main.js"></script>`,
     }),
   );
-  for (const file of ["main.js", "i18n.js"]) {
+  for (const file of ["main.js", "heading-text.js", "i18n.js"]) {
     await page.route(new URL(file, origin).href, (route) =>
       route.fulfill({
         path: fileURLToPath(new URL("public/assets/" + file, import.meta.url)),
@@ -632,10 +664,10 @@ await test("canceled copy actions preserve the clipboard and the page address", 
         <section class="article-section" id="guide"><h2>Guide</h2></section>
         <script type="application/json" id="section-markdown">{"guide":"# Guide"}</script>
         <button data-copy="code">Copy</button><code id="code">example</code>
-        <script src="main.js"></script><script src="page.js"></script>`,
+        <script src="main.js"></script><script type="module" src="page.js"></script>`,
     }),
   );
-  for (const file of ["main.js", "page.js", "i18n.js"]) {
+  for (const file of ["main.js", "page.js", "heading-text.js", "i18n.js"]) {
     await page.route("https://rea.tools/" + file, (route) =>
       route.fulfill({
         path: fileURLToPath(new URL("public/assets/" + file, import.meta.url)),
