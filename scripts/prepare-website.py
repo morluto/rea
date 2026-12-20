@@ -149,7 +149,7 @@ def breadcrumb_list(source, url):
         line_break.replace_with(" ")
     links = [
         (link, name) for link in trail.find_all("a", href=True)
-        if (name := " ".join(link.get_text().split()))
+        if (name := " ".join(link.get_text().split()) or " ".join(link.get("aria-label", "").split()))
     ]
     if not links:
         return None
