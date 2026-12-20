@@ -147,6 +147,7 @@ async function initializeWebsite() {
   initializeStepComparisons();
 
   const isPlainClick = (event) =>
+    !event.currentTarget.hasAttribute("download") &&
     !event.defaultPrevented &&
     (
       event.currentTarget.getAttribute("target") ??
