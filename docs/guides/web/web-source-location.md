@@ -42,6 +42,28 @@ and the pinned codec do. Absolute virtual or file contexts can be selected as we
 does not prove deployment authenticity or execution. Use
 [import tracing](website-module-trace.md) to inspect outgoing native module edges.
 
+Check `matches[].reported_source_root` even when `reported_source` looks
+like an absolute URL. For a map at `https://example.test/maps/app.js.map`
+with `sourceRoot: "../src"`, a source named `https://static.test/util.ts`
+has `resolved_url: "https://example.test/src/https://static.test/util.ts"`.
+With an empty root the same source resolves to `https://static.test/util.ts`.
+Use the reported name to find the original map entry and the resolved URL
+to compare source identities.
+
+To reproduce a successful `analyze-web-bundle --fetch-source-maps` result
+locally, find the matching script's map in
+`normalized_result.observations.source_maps.items`. Pass its
+`effective_url` as the fourth positional argument to
+`trace-web-source-location`. After a redirect, `declared_url` can give
+a different source identity even with the same map bytes.
+
+For example, suppose `/src/app.js.map` redirects to
+`/maps/v1/app.js.map?revision=2` on the same origin. With no `sourceRoot`,
+`../src/original.js` resolves to `/maps/src/original.js`. Passing the
+original request URL instead gives `/src/original.js`. Both traces can
+succeed, so compare `matches[].resolved_url` with the browser result's
+`original_sources[].source`.
+
 ## Meaning of the evidence
 
 REA checks the requested position against the retained script before looking
@@ -240,8 +262,22 @@ use `details.reported_limits.evidence_reference` as the source for the next
 `inspect-analysis-view` call. It points to the saved bundle. If the bundle could
 not be written, use `details.partial_observation` as the Evidence in an inline
 source instead. `view` with complete delivery is rejected before artifact
-acquisition. Summary also refuses before acquisition when session retention or
-the CLI Evidence output is unavailable.
+acquisition. Summary also refuses before acquisition when MCP session
+retention is unavailable. Omitting the CLI `--evidence_output` option prevents
+acquisition. Supplying an occupied path can instead fail at publication,
+leaving the existing file untouched. Do not use that file as the parent.
+
+For example, if a 1024-byte initial matches page failed with
+`resource_constraint`, save the JSON error as `error.json`. When either
+source above is present, retry the view with a larger allowance.
+
+```sh
+jq -e '{source: (.details.reported_limits.evidence_reference //
+                 {kind:"inline", evidence:.details.partial_observation}),
+        view: {kind:"source-location", collection:"matches", max_bytes:65536}}' \
+  error.json > retry.json &&
+  rea inspect-analysis-view retry.json --json
+```
 
 These views read retained facts even after the original map is removed. CLI can read
 the saved parent with `inspect-analysis-view` and an `evidence-file` source pointing

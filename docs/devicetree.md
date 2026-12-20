@@ -33,11 +33,16 @@ The complete Evidence includes the artifact SHA-256, validated header fields,
 64-bit memory reservations as exact hexadecimal strings, and a flat node tree
 with explicit parent paths. Each property retains its file offset, byte length,
 and up to 256 raw bytes as hex. `truncated` qualifies the preview only; parsing
-coverage includes the entire declared tree. Bytes beyond the declared
-`totalsize` are never examined; a parse over a longer artifact reports
-`coverage.status: "partial"` with their count as `coverage.trailing_bytes` and a
-limitation naming the declared extent. Version 16 has no declared structure
-size, so `header.size_dt_struct` is null.
+coverage includes the entire declared tree. Version 16 has no declared
+structure size, so `header.size_dt_struct` is null.
+
+The tree parser stops at `header.totalsize`, but `artifact.sha256` covers
+the whole file. For example, append one byte to a complete 502-byte DTB
+without changing its header. The report still lists the same nodes and
+properties, with `artifact.bytes: 503`, `coverage.status: "partial"` and
+`coverage.trailing_bytes: 1`. Changing only that last byte changes the
+digest again. Check the trailing extent before attributing a digest
+difference to a change in the tree.
 
 Derived fields carry `confidence: derived`: standard ASCII string lists, scalar
 phandles and cell counts, and `reg` tuples using the parent's `#address-cells`
@@ -63,8 +68,12 @@ null path; it is not silently treated as absent. Single-cell `interrupt-parent`,
 references resolve through phandle declarations. Missing or duplicate targets
 have null target paths. A node whose `phandle` and `linux,phandle` disagree
 adds a limitation, and references to either value stay unresolved. A present
-`phandle` that is not one cell also adds a limitation; `linux,phandle` cannot
-resolve that node when the canonical declaration is malformed. Binding-specific
+`phandle` or `linux,phandle` that is not one cell also adds a limitation and
+leaves that node's reference identity unresolved. A malformed `linux,phandle`
+prevents a valid `phandle` from resolving references, just as a malformed
+`phandle` prevents `linux,phandle` from doing so. For example, a `/provider`
+with `phandle = <7>` and a two-cell `linux,phandle` leaves
+`interrupt-parent = <7>` unresolved. Binding-specific
 reference arrays and overlays are not resolved; an empty reference list does not
 prove absence of hardware links.
 

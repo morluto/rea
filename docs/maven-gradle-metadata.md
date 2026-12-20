@@ -108,6 +108,15 @@ in `thirdPartyCompatibility.artifactSelector`. REA copies the selector's
 `<classifier>` and `<type>` in a POM. The selector must be an object. The
 `classifier` and `type` must be strings when present.
 
+Before merging apparent duplicates in `normalized_result.dependencies`,
+compare `classifier` and `type` even within one variant. For example,
+`rea inspect-maven-gradle-metadata demo.module --json` can report two
+`runtimeElements` rows for `org.lwjgl:lwjgl:3.3.3` with type `jar`.
+The classifiers `natives-linux` and `natives-macos-arm64` distinguish
+two platform requests. Removing both artifact selectors leaves two
+rows with `null` in both fields. The row count alone cannot tell you
+how many different artifacts the declarations request.
+
 The same string requirement applies to `createdBy.gradle.version`,
 `available-at.url`, `org.gradle.category` and `org.gradle.usage`. Other
 variant attributes are not interpreted.

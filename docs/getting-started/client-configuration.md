@@ -216,6 +216,20 @@ To advertise all tools in the selected families upfront, use
 `--tool-catalog-profile full`, then reconnect. Omitting the option preserves
 the saved profile and keeps `full` for a new registration.
 
+If setup reports `VALIDATION_ERROR` for `toolCatalogProfile` even though the
+last value is valid, check whether a wrapper supplied an earlier value.
+For example, this dry run fails before producing a plan.
+
+```sh
+rea setup --client codex --no-skill --dry-run --json \
+  --tool-catalog-profile=auto --tool-catalog-profile hot-cold
+```
+
+Remove `--tool-catalog-profile=auto` from the wrapper. Setup accepts only
+`full` and `hot-cold` for this option. When every occurrence is valid,
+the last one determines the profile. Check `REA_MCP_TOOL_CATALOG_PROFILE`
+in the planned action before applying it.
+
 Changing the profile leaves the family selection in place. For example, if you
 previously selected `--tool-families session`, switching to `full` still exposes
 only session tools. To restore all families, remove `REA_MCP_TOOL_FAMILIES`

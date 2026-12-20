@@ -214,6 +214,8 @@ def probe_url(value):
                     return dict(result, status="broken", reason=f"{label} points to a directory")
                 if isinstance(data, dict) and (kind == "submodule" or data.get("submodule_git_url")):
                     return dict(result, status="broken", reason=f"{label} points to a submodule")
+                if target.source_route == "tree" and kind == "symlink":
+                    return dict(result, status="unknown", reason=f"{label} points to a symlink, directory unconfirmed")
                 if target.source_route == "tree" and kind == "file":
                     return dict(result, status="broken", reason=f"{label} points to a file")
             if target.is_release and data.get("draft") is True:

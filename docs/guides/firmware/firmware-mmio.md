@@ -90,6 +90,15 @@ established; an access's basis follows from its `region_kind` and whether
   maps and stay unclassified without `svd_xml`.
 - `unclassified`: none of the above.
 
+Use the instance's position in the array to check its base address.
+For example, take `GPIO%s` with base `0x40010800`, three instances and
+`dimIncrement` of `0x400`. With `<dimIndex>3-5</dimIndex>`, the second
+instance is `GPIO4`, one increment from the base. An access at
+`0x40010c0c` therefore reports `peripheral_base: "0x40010c00"` and
+`register_offset: "0xc"`. Changing the labels to
+`<dimIndex>A,B,C</dimIndex>` changes the name to `GPIOB` and leaves
+both addresses and the offset unchanged.
+
 ## Budgets, views, and limitations
 
 - `max_file_bytes` (default 32 MiB, maximum 64 MiB), `max_scan_bytes` (default

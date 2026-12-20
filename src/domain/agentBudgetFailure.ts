@@ -7,7 +7,7 @@ import {
 import type { AnalysisErrorProjection } from "./analysisErrorProjection.js";
 import { analysisErrorProjectionSchema } from "./analysisErrorProjectionSchema.js";
 import { createEvidence, type Evidence } from "./evidence.js";
-import { excerptEnd } from "./excerpt.js";
+import { jsonStringCharacterByteLength } from "./jsonStringByteLength.js";
 import type { JsonValue } from "./jsonValue.js";
 import { jsonValueByteLength } from "./jsonValueByteLength.js";
 import { unknownTarget } from "./targetIdentity.js";
@@ -39,6 +39,7 @@ export const failureEvidence = (
 };
 
 const ELLIPSIS = "…";
+const ELLIPSIS_BYTES = jsonValueByteLength(ELLIPSIS);
 const EMPTY_STRING_BYTES = jsonValueByteLength("");
 
 const shortened = (
@@ -47,17 +48,16 @@ const shortened = (
 ): { readonly text: string; readonly truncated: boolean } => {
   const originalBytes = jsonValueByteLength(text);
   if (originalBytes <= bytes) return { text, truncated: false };
-  let low = 0;
-  let high = Math.max(0, text.length - 1);
-  while (low < high) {
-    const length = Math.ceil((low + high) / 2);
-    if (jsonValueByteLength(text.slice(0, length) + ELLIPSIS) <= bytes)
-      low = length;
-    else high = length - 1;
+  let end = 0;
+  let used = ELLIPSIS_BYTES;
+  while (end < text.length) {
+    const size = jsonStringCharacterByteLength(text, end);
+    if (used + size > bytes) break;
+    used += size;
+    end += size === 4 ? 2 : 1;
   }
-  const candidate = text.slice(0, excerptEnd(text, low)) + ELLIPSIS;
-  return jsonValueByteLength(candidate) < originalBytes
-    ? { text: candidate, truncated: true }
+  return used < originalBytes
+    ? { text: text.slice(0, end) + ELLIPSIS, truncated: true }
     : { text, truncated: false };
 };
 

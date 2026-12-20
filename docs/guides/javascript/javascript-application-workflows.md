@@ -244,6 +244,24 @@ reached through `contains` from one of its children only leads further up its
 containment chain, so a shared asset or artifact root does not pull in its
 other children.
 
+To find both ends of an Electron IPC channel, follow the edges **into**
+the channel. For example, analyze `website/public/examples/notes-electron`
+from the repository and use these fields alongside `application` in the
+trace request.
+
+```json
+{
+  "seed": { "kind": "channel", "value": "notes:export" },
+  "direction": "incoming"
+}
+```
+
+The seed matches one `ipc-channel` node. Both the caller's `invokes` edge
+and the handler's `handles` edge point to that node. With `outgoing`, the
+same seed matches and coverage is still `complete-within-source`, but the
+trace has no edges. Switch to `incoming` or `both` before concluding that
+the graph lacks a handler.
+
 When a string seed has no application match and the supplied Evidence has a
 semantic graph, `semantic_discovery` lists matching retained semantic node
 labels and direct string call arguments using the same matching mode and case
@@ -327,6 +345,15 @@ registrations/removals and dispatch, Node timers and cancellation handles, async
 `node:child_process` creation and ownership, configuration sources and direct
 defaults, request construction and response consumers, parse/coercion/
 validation boundaries, and built-in resource acquisition/release.
+
+For `net.connect` from `node:net`, compare the `call-site` nodes with
+the `acquires` relations in `normalized_result.semantic_graph`. For
+example, `net.connect({ host: "example.org", port: -1 })` retains the
+call site but has no acquisition because the literal port is invalid.
+Changing the port to either `443` or `process.env.PORT` produces a
+`resolved` acquisition in this example. The resolution identifies the
+resource operation. It does not establish that the environment supplied
+a valid port or that a connection succeeded.
 
 For a `spawn` imported from `node:child_process`, check the order of
 option spreads before relying on a literal `stdio` value. With an unknown
@@ -543,6 +570,14 @@ does not prove that an access is slotless. New access nodes record
 `property_slot_resolution` independently of whether capacity permitted retaining
 the resolved slot node or its relations.
 
+For an unresolved read, set the property seed's `name` to the last
+element of `properties.property_path`. For example, use
+`{"kind":"property","name":"ACCELERATION"}` for `this.config.ACCELERATION`.
+The name `config.ACCELERATION` selects a literal key such as
+`this["config.ACCELERATION"]` instead. If several reads end in the same
+key, check the full path and source range of each seed node before
+attributing a read to a particular receiver.
+
 ## Version comparison
 
 REA pairs entities only when a tier produces one unique candidate on each side.
@@ -557,6 +592,16 @@ facts. Each item is `unchanged`, `added`, `removed`, `changed`, or `unknown`,
 and the result includes its basis, candidates, changed dimensions, Evidence
 links, limitations, and a `changed_from` graph containing all compared nodes,
 their observations, and relationships.
+
+Check source selection before interpreting an exact digest match.
+Suppose `main.js` imports `lib.js`. Analyze the same directory once
+without a filter and once with `--source-path main.js`. In either
+comparison direction, the `javascript-asset` item for `lib.js` can have
+`match.basis: "exact-content-digest"` with `status: "unknown"` and
+`coverage` in `dimensions`. Its `limitations` explain that source analysis
+was incomplete. The digest establishes that the bytes match, but the
+narrower analysis did not examine the library's relationships. Include
+`lib.js` on both sides to compare those relationships.
 
 A matched pair whose only differing dimension is `location` counts as
 `unchanged` when both input graphs have complete coverage and its neighboring
@@ -836,6 +881,19 @@ which defaults to 32,768 compact JSON bytes. Larger results can return a summary
 when it fits. Other MCP sessions deliver complete Evidence within the transport
 limit. Use `detail: "complete"` to request full inline delivery. On the CLI,
 `--detail summary` requires `--evidence_output` to save the complete Evidence.
+
+When building a `trace-javascript-semantics` request from a complete
+`analyze-javascript-application --detail complete --json` reply, put the
+whole reply in `application` alongside `query`. Passing only the reply's
+`normalized_result` or its `semantic_graph` can cause
+`evidence_integrity_mismatch` at `evidence_id` even if the source files
+have not changed.
+
+To verify the trace of a directory, compare its
+`normalized_result.source_evidence_id` with the analysis record's
+`evidence_id`. The trace has its own `evidence_id` but preserves the
+verified directory's `subject.identity.sha256`. That digest identifies
+the artifact, so it cannot distinguish two analyses of the same bytes.
 
 The summary's `normalized_result.parent_evidence_id` identifies the complete
 record. In the same MCP session, use that ID in a

@@ -1022,8 +1022,11 @@ exception handlers and nested attributes. The digest covers only the code
 array. These bytes are observations. REA does not verify instructions or
 infer Java source. An `absent` result means no `Code` attribute was found.
 An `unavailable` result reports duplicate attributes, an unreadable
-attribute name or malformed body framing. Other declarations remain
-available. Omit this option for declarations alone.
+attribute name, malformed body framing, or an invalid exception-table entry.
+Each entry must satisfy `start_pc < end_pc <= code_length` and
+`handler_pc < code_length`. A nonzero `catch_type` must name a
+`CONSTANT_Class` entry. Other declarations remain available. Omit this option
+for declarations alone.
 
 The default limit is 32. A page uses the analysis-view row byte budget and
 retains at least one remaining row. `byte_limited` reports an early page end.
@@ -1860,6 +1863,18 @@ than running beside it. Host and port come from the flags, then `MCP_HOST` and
 as one JSON log line on stderr (`"msg":"MCP transport listening"` with `url`)
 at every `REA_LOG_LEVEL`, because an ephemeral port is otherwise unreachable;
 stdout stays unused.
+
+For IPv6 loopback, pass the bare address to `--host` or `MCP_HOST`.
+
+```sh
+rea mcp --http --host ::1 --port 0
+```
+
+The announced URL includes brackets around the address, for example
+`http://[::1]:62892/mcp`. Give the client the full URL with the actual
+port from stderr. Copying `[::1]` or the entire URL back into `--host`
+fails validation before the listener starts. To request a specific port,
+pass it separately with `--port`.
 
 This endpoint uses plain HTTP without TLS or client authentication. Use it only
 within a trusted local or isolated environment; an explicit non-loopback bind

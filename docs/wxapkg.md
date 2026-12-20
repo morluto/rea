@@ -128,6 +128,30 @@ Detection is byte-based on the `0xBE`/`0xED` marks or the `V1MMWX` magic, so
 `wxapkg` containers. Compact delivery keeps complete Evidence in the
 requested bundle.
 
+## Delivery budget
+
+`inspect_artifact` and `extract_artifact` are agent-budget operations. With
+`detail` omitted, the CLI returns complete Evidence inline when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget)
+and delivery facts for larger results. A summary accompanies those facts when
+it fits. Follow `delivery.next` to page the saved result with
+`rea inspect-analysis-view`. To save an inspection result that has no retained
+copy, rerun the inspection with `--evidence_output PATH`. When a completed
+extraction cannot cache its Evidence, it returns the complete Evidence inline.
+`--detail complete` returns the complete result inline
+within the transport limit. On the CLI, `--detail summary` requires
+`--evidence_output PATH` to keep the complete Evidence in the requested bundle.
+
+On MCP, a session that retains Evidence and offers `inspect_analysis_view`
+returns the summary above the budget; other sessions return complete Evidence
+within the transport limit. If the summary is withheld, the
+`resource_constraint` error carries the paging call at
+`details.reported_limits.agent_budget.next`. `detail: "summary"` retains the
+complete Evidence and returns its summary, then page it with
+`inspect_analysis_view` kind `inventory` for inspection or
+`artifact-extraction` for extraction. `detail: "complete"` requests full
+inline Evidence within the transport limit.
+
 ## Verification scope
 
 Synthetic fixtures cover plaintext headers, multiple members, empty members,

@@ -96,6 +96,20 @@ can be retained. If MCP reports `resource_constraint` with
 again. This automatic summary requires a retaining session that offers
 `inspect_analysis_view`. It does not reduce the work or memory of decompilation.
 
+### Resume a short pseudocode page
+
+A page can end early to keep a UTF-16 surrogate pair together. For example,
+take a pseudocode observation containing `A😀B` and request
+`{"kind":"native","facet":"pseudocode","offset":0,"limit":2}`.
+The first page returns only `A` and `coverage.next_offset: 1`. Starting
+at 1 returns `😀` and advances to 3. Starting at 3 returns `B` and a null
+continuation.
+
+Adding the requested limit to the first offset would start at 2, inside
+the pair. If `inspect-analysis-view --json` reports `invalid_request` with
+`details.issues[0].path` equal to `["view","offset"]` for this split,
+retry with the preceding page's `coverage.next_offset` on the same Evidence.
+
 ## Exact CLI selectors
 
 `function`, `instructions` and `decompile` accept `--procedure=<name-or-address>`;
@@ -831,11 +845,27 @@ images receives the generic unsupported-format refusal, including JVM class
 files larger than the bounded admission probe. This does not identify a partial
 prefix as a validated JVM class. When the shared header fields form a plausible
 JVM version, target admission and the Mach-O image reader check complete JVM
-framing up to 16 MiB. A complete class remains
-unsupported even if its constant pool resembles a known FAT CPU declaration.
+framing up to 16 MiB. A complete JVM class does not qualify as a Mach-O
+image even if its constant pool resembles a known FAT CPU declaration.
 Above that bound, a malformed FAT interpretation remains unresolved if the
 prefix could still belong to a JVM class. A header that rules out a JVM class
 allows the reader to report a recognized FAT range error directly.
+
+To distinguish an unsupported operation from an incomplete capture,
+inspect the file before choosing a reader.
+
+```sh
+rea inspect-artifact ./Demo.class --detail complete --json
+rea inspect-jvm-members ./Demo.class --table methods --json
+```
+
+For example, a complete `Demo.class` compiled with `javac --release 8`
+can give `capability_unavailable` from `inspect-macho`. Its inventory
+reports `artifact_format: "jvm-class"` and `major_version: 52` on the root
+occurrence, and the second command lists its methods. If the file contains
+only `ca fe ba`, the CLI can instead stop at `file_format_rejected` with
+`details.file_bytes: 3`. Recover the complete file before choosing between
+the JVM and Mach-O readers.
 
 `inspect_artifact` and `extract_artifact` retain universal Mach-O slices under
 their exact `lipo` names, including 32-bit ARM implementations such as `armv7`,
@@ -931,8 +961,11 @@ allowances, and the unchanged request fails the same way.
 
 On macOS, `rea inspect-plist <path> --json` can return `target_unavailable`
 when the file is readable but cannot be decoded. For example, a file
-containing only `bplist00` has a complete binary header and no object data.
-Check the decoding message before changing the selected path. A missing or
+containing only `bplist00` or `bplist01` has a complete binary header and no
+object data. The eighth byte accepts revisions `00` and `01`; a `bplist01`
+header is normalized in copied bytes before its object table is decoded.
+Other eighth-byte values are not a binary plist signature. Check the decoding
+message before changing the selected path. A missing or
 unreadable default plist of another target reports `capability_unavailable`.
 Permission failures remain `access_denied`; output and cleanup failures retain
 their own error categories.
@@ -2203,6 +2236,13 @@ app bundle refuses an `Info.plist` that may declare `CFBundleExecutable` more
 than once, because which declaration names the program is ambiguous. JSON
 sources and plists decoded through a `plutil` conversion are not checked:
 those parsers keep one value per key before REA sees the result.
+
+When two XML keys look identical, check their line endings before
+normalizing the file. For example, `rea inspect-plist file.plist --json`
+preserves both `"a\r\nb"` and `"a\nb"` in `normalized_result.value` when
+the source keys contain a literal CRLF and LF respectively. Converting
+the CRLF to LF before inspection collapses the two keys. The last
+value survives and `limitations` reports the duplicate.
 
 Known non-finite reals are reported as
 `{ "$plist_type": "real", "value": "nan" | "+infinity" | "-infinity" }`.

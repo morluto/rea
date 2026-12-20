@@ -80,6 +80,46 @@ describe("objects that repeat the entity a member names", () => {
     });
   });
 
+  const pairs = [
+    ["标签", "作者"],
+    ["卷१", "卷२"],
+    ["क", "का"],
+    ["📚", "📖"],
+    ["€", "¥"],
+  ] as const;
+  it.each(pairs)(
+    "distinguishes %s from %s when choosing a reference",
+    (field, other) => {
+      const named = () => [held("/api/shelves", "2", SHELF)];
+      const member = `${field}_id`;
+      const foreign = `${other}_id`;
+      expect(
+        referenceRule(field, SHELF, { [member]: 2, [foreign]: 2 }, named),
+      ).toMatchObject({ member });
+    },
+  );
+
+  it.each(pairs)("matches %s lists independently of %s", (field, other) => {
+    const named = () => [held("/api/shelves", "2", SHELF)];
+    const list = `${field}Ids`;
+    const unrelated = `${other}Ids`;
+    expect(
+      referenceRule(field, [SHELF], { [unrelated]: [2] }, named),
+    ).toBeUndefined();
+    expect(
+      referenceRule(field, [SHELF], { [list]: [2], [unrelated]: [2] }, named),
+    ).toMatchObject({ member: list, many: true });
+    expect(
+      referenceRule(
+        field,
+        [SHELF],
+        { [list]: [2], [`${field}_ids`]: [2] },
+        named,
+      ),
+    ).toBeUndefined();
+    expect(referenceRule(field, [], { [list]: [] }, named)).toBeUndefined();
+  });
+
   it("names the member whose entity the object repeats, the one named like the field when several do", () => {
     const named = (id: string) =>
       id === "2"

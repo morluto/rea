@@ -109,6 +109,18 @@ rea inspect-web-event-listeners http://127.0.0.1:9222 TARGET_ID '#submit' --json
 
 MCP: `inspect_web_event_listeners` with the same scope and an explicit CSS `selector`. Native DOM selection inspects the first matching node in the main document.
 
+When setting `--allowed-origins`, include the page origin. For example, a
+page at `http://127.0.0.1:3000` can load a classic script from
+`http://127.0.0.1:4000` that registers a click listener on `#submit`.
+Passing only `--allowed-origins http://127.0.0.1:4000` returns
+`target_unavailable` with `details.reason: "target_not_allowed"`.
+
+With the default page scope, the listener can still have
+`location.url` on port 4000 and a matching `sources` entry with
+`source.state: "captured"`. The script ran in the main document's
+default world. Join `location.script_id` to `sources[].script_id`
+even when the script and page origins differ.
+
 If `normalized_result.listeners` is empty, check `selected_node.match` in
 the same result:
 

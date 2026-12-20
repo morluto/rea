@@ -1,3 +1,4 @@
+import { clientSystemEnvironment } from "./verify/clients/system-environment.mjs";
 import assert from "node:assert/strict";
 import {
   createOpenAiModelFixture,
@@ -97,6 +98,7 @@ await withVerifierCleanup(async () => {
       mkdir(workspace),
     ]);
     const baseEnvironment = {
+      ...clientSystemEnvironment,
       PATH: process.env.PATH ?? "",
       HOME: account,
       USERPROFILE: account,

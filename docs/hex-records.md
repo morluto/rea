@@ -217,8 +217,7 @@ and stores only written addresses. The decoder retains at most 65,536
 address-discontiguous record runs before merging them into regions. A run is a
 sequence of consecutive records whose addresses continue each other. Both are
 fixed resource bounds, not format limits, and fail as limits (`file-size` and
-`capacity`) with no runtime override. Configurable ceilings are tracked in
-[#6176](https://github.com/morluto/rea/issues/6176). The line-length limits are
+`capacity`) with no runtime override. The line-length limits are
 the one-byte record count: Intel HEX allows 255 data bytes, while S-record
 counts include address and checksum bytes.
 

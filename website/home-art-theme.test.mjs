@@ -141,6 +141,8 @@ await test("showcase rotation respects focus present at startup", async (t) => {
       selector === "[data-showcase-tabs]" ? root : null,
   };
   globalThis.window = {
+    location: { hash: "" },
+    addEventListener() {},
     matchMedia: () => ({ matches: false, addEventListener() {} }),
   };
   t.after(() => {

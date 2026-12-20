@@ -590,6 +590,21 @@ await test("language links honor cancellation and carry the fragment on a middle
     assert.equal(await link.getAttribute("href"), "/hi/");
   }
 
+  await link.click({ button: "right" });
+  assert.equal(await link.getAttribute("href"), "https://rea.tools/hi/#entry");
+  assert.equal(
+    await page.evaluate(() => localStorage.getItem("rea-language")),
+    null,
+  );
+  await page.evaluate(() => {
+    history.replaceState(null, "", "/");
+  });
+  await link.click({ button: "right" });
+  assert.equal(await link.getAttribute("href"), "https://rea.tools/hi/");
+  await page.evaluate(() => {
+    location.hash = "entry";
+  });
+
   const choice = await link.evaluate((node) => {
     document.addEventListener("auxclick", (event) => event.preventDefault(), {
       once: true,
