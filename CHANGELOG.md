@@ -611,6 +611,8 @@
 
 - Report short standalone and embedded Godot PCK headers as truncated with the available and required byte counts. [#21133](https://github.com/morluto/rea/pull/21133). Thanks @2SinceJuly.
 
+- Report a Godot pack cut inside its four-byte `GDPC` magic as truncated.
+
 - Report PE files cut inside the declared optional header as truncated, with the available and required bytes. [#21165](https://github.com/morluto/rea/pull/21165). Thanks @XiaoBinGan.
 
 - Report a recognized ESP flash partition table cut inside an entry as truncated, with its offset and byte counts. [#21410](https://github.com/morluto/rea/pull/21410). Thanks @XiaoBinGan.
