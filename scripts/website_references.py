@@ -151,7 +151,7 @@ def srcset_references(tag, attributes):
 
 
 def refresh_target(tag, attrs):
-    if tag != "meta" or (attrs.get("http-equiv") or "").strip().lower() != "refresh":
+    if tag != "meta" or (attrs.get("http-equiv") or "").lower() != "refresh":
         return None
     content = attrs.get("content") or ""
     delay_pattern = r"[ \t\n\f\r]*\.?[0-9][0-9.]*[ \t\n\f\r]*"
