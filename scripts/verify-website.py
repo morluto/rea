@@ -87,8 +87,13 @@ def markdown_ids(source):
     return parser.ids.union(named_anchors, next_suffix)
 
 
+def split_browser_fragment(fragment):
+    literal, _, directive = fragment.partition(":~:")
+    return literal, directive or None
+
+
 def browser_fragment_ids(fragment):
-    literal = fragment.partition(":~:")[0]
+    literal, _ = split_browser_fragment(fragment)
     decoded = unquote(literal)
     return {literal, decoded} if literal and decoded.lower() != "top" else set()
 
@@ -449,7 +454,9 @@ def checked_png_info(path, label, kind, *, expected_size=None):
 
 def check_contributor_grid(directory):
     people = ranked_contributors(read_contributors(directory / "people.json"))
-    info = checked_png_info(directory / "avatars.png", "contributors/avatars.png", "Contributor grid")
+    from website_contributor_grid import grid_size
+    info = checked_png_info(directory / "avatars.png", "contributors/avatars.png", "Contributor grid",
+                            expected_size=grid_size(len(people)))
     if info.get("contributor_ids") != ",".join(str(p["id"]) for p in people):
         raise ValueError("Contributor grid differs from the directory; refresh contributors.")
 
@@ -544,7 +551,7 @@ def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None, ed
             if page.alternates.get(page_language) != url:
                 errors.append(f"{label}: hreflang must include its own canonical")
             english_url = page_url(site, site / relative)
-            if page_language != "en" and "en" in page.alternates and page.alternates["en"] != english_url:
+            if page_language != "en" and page.alternates.get("en") != english_url:
                 errors.append(f"{label}: hreflang=en must point to {english_url}")
             if "x-default" in page.alternates and page.alternates["x-default"] != page.alternates.get("en"):
                 errors.append(f"{label}: hreflang x-default must match the English edition")
@@ -662,6 +669,7 @@ def check_guide_index(path, site, pages, errors, check_local_reference, check_fr
         errors.append(f"{label}: expected a list of guides")
         return
     routes = set()
+    targets = set()
     for position, guide in enumerate(guides, 1):
         if not (
             isinstance(guide, dict)
@@ -673,7 +681,8 @@ def check_guide_index(path, site, pages, errors, check_local_reference, check_fr
             errors.append(f"{label}: invalid guide at position {position}")
             continue
         route = guide["path"]
-        if route in routes:
+        repeated = route in routes
+        if repeated:
             errors.append(f"{label}: duplicate guide path: {route}")
         routes.add(route)
         checked = checked_reference(route, label, errors)
@@ -692,6 +701,13 @@ def check_guide_index(path, site, pages, errors, check_local_reference, check_fr
                     or (language and edition != path.parent)):
                 errors.append(f"{label}: expected an edition-relative HTML guide: {route}")
                 continue
+            fragment, directive = split_browser_fragment(url.fragment)
+            if page and fragment not in page.ids and fragment not in page.named_anchors:
+                fragment = unquote(fragment)
+            destination = (target, url.query, fragment, directive)
+            if destination in targets and not repeated:
+                errors.append(f"{label}: duplicate guide path: {route}")
+            targets.add(destination)
             section_links = (f"{route}#{fragment}" for _, fragment in guide["sections"])
             for reference, section_url, _ in checked_references(section_links, label, errors):
                 check_fragment(target, label, reference, section_url.fragment)
@@ -977,6 +993,9 @@ def check_example_archive(site):
             errors = []
             for name, original in expected.items():
                 try:
+                    member = archive.getinfo(name)
+                    if member.create_system == 3 and not S_ISREG(member.external_attr >> 16):
+                        errors.append(f"Notes example ZIP needs a regular file: {name}")
                     archived = archive.read(name)
                 except (DeflateError, LZMAError, EOFError, OSError, UnicodeDecodeError) as error:
                     archived = None

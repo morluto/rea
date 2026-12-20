@@ -981,6 +981,16 @@ class WebsiteSearchChecks(unittest.TestCase):
                 errors = VERIFY.check_site(site, edition_codes={"ckb"}, rtl_codes={"ckb"})[3]
                 self.assertEqual("ckb/index.html: needs dir=rtl" in errors, direction == "ltr")
 
+    def test_translated_page_cannot_form_an_isolated_hreflang_group(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory).resolve()
+            (site / "fr").mkdir()
+            page = VERIFY.HtmlReferences()
+            page.feed('<html lang="fr"><head><link rel="alternate" hreflang="fr" '
+                      'href="https://rea.tools/fr/"></head></html>')
+            _, errors = VERIFY.check_search_metadata(site, {site / "fr/index.html": page})
+            self.assertIn("fr/index.html: hreflang=en must point to https://rea.tools/", errors)
+
     def test_english_short_routes_keep_their_prefix_in_search_metadata(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory).resolve()
@@ -1053,6 +1063,10 @@ class WebsiteSearchChecks(unittest.TestCase):
                 Image.new("RGBA", (42, 42)).save(grid, pnginfo=info)
                 VERIFY.check_contributor_grid(folder)
                 original = grid.read_bytes()
+                Image.new("RGBA", (1, 1)).save(grid, pnginfo=info)
+                with self.assertRaisesRegex(ValueError, "42 × 42"):
+                    VERIFY.check_contributor_grid(folder)
+                grid.write_bytes(original)
                 for broken in (original[:original.index(b"IDAT") + 7], original[:-1]):
                     grid.write_bytes(broken)
                     with self.assertRaisesRegex(ValueError, "avatars.png"):
@@ -1313,6 +1327,27 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         self.assertEqual([node.tag for node in menus], ["details"])
         self.assertNotIn("open", menus[0].attrs)
         self.assertIn("data-home-nav", menus[0].attrs)
+
+    def test_notes_download_rejects_non_file_members_with_matching_bytes(self):
+        from zipfile import ZipFile
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            source = site / "examples/notes-electron"
+            source.mkdir(parents=True)
+            for name in PREPARE.EXAMPLE_FILES:
+                (source / name).write_bytes(b"same")
+            PREPARE.prepare_notes_example(site)
+            path = site / "examples/notes-example.zip"
+            with ZipFile(path) as archive:
+                members = archive.infolist()
+            members[0].external_attr = 0o120777 << 16
+            with ZipFile(path, "w") as archive:
+                for member in members:
+                    archive.writestr(member, b"same")
+            self.assertEqual(VERIFY.check_example_archive(site), [
+                f"Notes example ZIP needs a regular file: {members[0].filename}",
+            ])
 
     def test_damaged_compressed_member_preserves_later_download_diagnostics(self):
         from zipfile import ZipFile
@@ -2968,6 +3003,27 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             page.write_text('<html lang="zh-CN"><head><meta name="guide-search" content="../../guide-search.json"></head></html>')
             self.assertTrue(any("guide-search" in e for e in VERIFY.check_site(site)[3]))
 
+    def test_guide_results_keep_text_directives_separate_from_element_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text('<head><meta name="guide-search" content="guide-search.json"></head>')
+            (site / "demo.html").write_text(
+                '<h2 id="intro">Intro</h2><h2 id="intro:~:text=hello">Literal</h2>'
+            )
+            routes = [
+                "demo.html#intro:~:text=hello",
+                "demo.html#intro%3A~%3Atext=hello",
+                "./demo.html#%69ntro:~:text=hello",
+            ]
+            (site / "guide-search.json").write_text(json.dumps([
+                {"title": route, "path": route, "sections": []} for route in routes
+            ]))
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual(
+                [error for error in errors if "guide-search.json:" in error],
+                [f"guide-search.json: duplicate guide path: {routes[2]}"],
+            )
+
     def test_guide_results_report_duplicate_routes_and_keep_checking_sections(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -2976,9 +3032,14 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             (site / "guide-search.json").write_text(json.dumps([
                 {"title": "Demo", "path": "demo.html", "sections": []},
                 {"title": "Other", "path": "demo.html", "sections": [["Old", "old"]]},
+                {"title": "Alias", "path": "./d%65mo.html", "sections": []},
+                {"title": "Step", "path": "demo.html#step", "sections": []},
+                {"title": "Encoded", "path": "./demo.html#%73tep", "sections": []},
             ]))
             errors = VERIFY.check_site(site)[3]
             self.assertIn("guide-search.json: duplicate guide path: demo.html", errors)
+            self.assertIn("guide-search.json: duplicate guide path: ./d%65mo.html", errors)
+            self.assertIn("guide-search.json: duplicate guide path: ./demo.html#%73tep", errors)
             self.assertIn("guide-search.json: missing HTML fragment: demo.html#old", errors)
 
     def test_inline_svg_style_urls_are_checked_outside_templates(self):
@@ -4193,10 +4254,15 @@ class WebsiteTranslationChecks(unittest.TestCase):
             shutil.copyfile(ROOT / "website/_site/assets/rea-social-card.png", site / "assets/rea-social-card.png")
             shutil.copyfile(ROOT / "website/public/robots.txt", site / "robots.txt")
             pages = {}
-            for code in ("ur-Latn", "ur-Latn-PK"):
-                path = site / code / "index.html"
-                path.parent.mkdir()
-                url = f"https://rea.tools/{code}/"
+            editions = {"en": "", "ur-Latn": "ur-Latn/", "ur-Latn-PK": "ur-Latn-PK/"}
+            alternates = "".join(
+                f'<link rel="alternate" hreflang="{code}" href="https://rea.tools/{route}" />'
+                for code, route in editions.items()
+            )
+            for code, route in editions.items():
+                path = site / route / "index.html"
+                path.parent.mkdir(exist_ok=True)
+                url = f"https://rea.tools/{route}"
                 source = dedent(f'''\
                     <!doctype html>
                     <html lang="{code}" dir="ltr">
@@ -4204,7 +4270,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
                       <title>REA ka ta'aruf</title>
                       <meta name="description" content="REA ko samjhein." />
                       <link rel="canonical" href="{url}" />
-                      <link rel="alternate" hreflang="{code}" href="{url}" />
+                      {alternates}
                       <meta property="og:type" content="website" />
                       <meta property="og:site_name" content="REA" />
                       <meta property="og:title" content="REA ka ta'aruf" />
@@ -4231,7 +4297,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 self.assertFalse(page.noindex)
                 pages[path] = page
             PREPARE.prepare_sitemap(site)
-            self.assertEqual(VERIFY.check_search_metadata(site, pages), (2, []))
+            self.assertEqual(VERIFY.check_search_metadata(site, pages), (len(editions), []))
 
     @contextlib.contextmanager
     def translated_project(self):
@@ -4771,6 +4837,40 @@ class WebsiteTranslationChecks(unittest.TestCase):
             edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
             self.assertEqual(website_i18n.apply_edits(source, list(edits)), source.replace("../data", "../../../data"))
 
+    def test_translated_figure_label_keeps_rebased_tspan_paint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            figures = root / "website/public/assets/figures"
+            figures.mkdir(parents=True)
+            source = ('<svg xmlns="http://www.w3.org/2000/svg"><text>Read '
+                      '<tspan fill="url(../palette.svg#blue)">more</tspan></text></svg>')
+            (figures / "flow.svg").write_text(source)
+            messages = {("figure:flow.svg", "Read {ph0}more{ph1}"): "Lire {ph0}plus{ph1}"}
+            site = root / "website/_site"
+            with (
+                patch.object(website_i18n, "languages", return_value=[{"code": "en"}, {"code": "fr"}]),
+                patch.object(website_i18n, "extract_catalogs", side_effect=self.inspect_empty_catalogs),
+                patch.object(website_i18n, "checked_catalog", return_value=(messages, [])),
+            ):
+                build_translations(root, site)
+            label = ET.parse(site / "assets/localized/fr/figures/flow.svg").getroot()[0]
+            self.assertEqual("".join(label.itertext()), "Lire plus")
+            self.assertEqual(label[0].get("fill"), 'url("../../../palette.svg#blue")')
+
+    def test_localized_figure_rebases_external_paint_and_keeps_local_filters(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            path = site / "assets/figures/demo.svg"
+            path.parent.mkdir(parents=True)
+            source = ('<svg xmlns="http://www.w3.org/2000/svg">'
+                      '<rect fill="url(../palette.svg#blue)" filter="url(#local)"/>'
+                      '<g xml:base="https://example.org/"><path stroke="url(colors.svg#red)"/></g></svg>')
+            edits = website_i18n.figure_resource_edits(website_i18n.FigureDocument(source), path, site, "fr", set())
+            rendered = ET.fromstring(website_i18n.apply_edits(source, edits))
+            self.assertEqual(rendered[0].get("fill"), 'url("../../../palette.svg#blue")')
+            self.assertEqual(rendered[0].get("filter"), "url(#local)")
+            self.assertEqual(rendered[1][0].get("stroke"), "url(colors.svg#red)")
+
     def test_localized_svg_images_still_resolve_to_shared_assets(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -4924,6 +5024,18 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertEqual(paths.count(site), 1)
             page.write_text('<script src="assets/toolbar.js"></script>')
             self.assertEqual(read_runtime(root, page), ["Reset"])
+
+    def test_same_origin_script_aliases_require_their_runtime_labels(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            (site / "assets").mkdir(parents=True)
+            (site / "assets/player.js").write_text('t("Pause");')
+            page = site / "index.html"
+            for origin in ("//rea.tools", "https://REA.tools", "https://rea.tools:443", "https://rea.tools:444"):
+                with self.subTest(origin=origin):
+                    page.write_text(f'<script src="{origin}/assets/player.js"></script>')
+                    self.assertEqual(read_runtime(root, page), [] if origin.endswith(":444") else ["Pause"])
 
     def test_absolute_site_scripts_contribute_runtime_translation_requirements(self):
         with tempfile.TemporaryDirectory() as directory:

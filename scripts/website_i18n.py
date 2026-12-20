@@ -20,7 +20,7 @@ import polib
 
 from website import ElementContext, HeadTitleParser, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES, SITE_ORIGIN, first_attributes, is_css_style, remove_publication_staging
 from website_references import (
-    css_references, rewrite_stylesheet_urls,
+    css_references, rewrite_stylesheet_urls, SVG_URL_PRESENTATION_ATTRIBUTES,
     declaration_urls, local_reference, reference_attributes, refresh_target, rewrite_declaration_urls,
     preserve_empty_delimiters, split_reference, srcset_attribute, srcset_candidates, srcset_references,
 )
@@ -723,7 +723,8 @@ def document_runtime(root, page, document, units):
             except ValueError:
                 continue
             if reference.scheme or reference.netloc:
-                if f"{reference.scheme}://{reference.netloc}" == SITE_ORIGIN:
+                if (reference.scheme in ("", "https") and reference.hostname == split_reference(SITE_ORIGIN).hostname
+                        and reference.port in (None, 443) and reference.username is None):
                     paths[site / unquote(reference.path).lstrip("/")] = None
             elif reference.path:
                 paths[page.parent / unquote(reference.path)] = None
@@ -1443,7 +1444,8 @@ def figure_resource_edits(document, path, site, code, figures):
         has_href = node.tag in ("a", "image", "feimage", "use", "lineargradient", "radialgradient", "pattern",
                                 "textpath", "mpath")
         style = node.attrs.get("style") if node.tag != "tspan" and "style" in node.attribute_spans else None
-        if not has_href and not style:
+        paints = SVG_URL_PRESENTATION_ATTRIBUTES.intersection(node.attribute_spans) if node.namespace == "svg" else set()
+        if not has_href and not style and not paints:
             continue
         ancestor = node
         while ancestor and "xml:base" not in ancestor.attrs:
@@ -1456,6 +1458,13 @@ def figure_resource_edits(document, path, site, code, figures):
             ))
             if updated != style:
                 yield attribute_edit(node, "style", updated)
+        for name in sorted(paints):
+            declaration = f"{name}:{node.attrs[name]}"
+            updated = rewrite_declaration_urls(declaration, lambda value: relative_reference(
+                value, path, output, site, (), code, (),
+            ))
+            if updated != declaration:
+                yield attribute_edit(node, name, updated.partition(":")[2])
         if not has_href:
             continue
         for name in ("href", "xlink:href"):
@@ -1527,16 +1536,19 @@ def build_translations(root, destination, finalize=None):
             source = path.read_text(encoding="utf-8")
             document = FigureDocument(source)
             resources = list(figure_resource_edits(document, path, site, editions[0]["code"], figure_routes))
+            if resources:
+                source = apply_edits(source, resources)
+                document = FigureDocument(source)
             spans = [
                 (key, node.open_end, node.end_start, slots)
                 for key, node, slots in figure_units(source, path.name, document=document)
             ]
-            figure_sources[path] = source, spans, resources
+            figure_sources[path] = source, spans
         for language in editions:
             messages = catalogs[language["code"]]
             available = {relative for relative, codes in page_languages.items() if language["code"] in codes}
-            for path, (source, spans, resources) in figure_sources.items():
-                edits = resources + [
+            for path, (source, spans) in figure_sources.items():
+                edits = [
                     (start, end, restore_inline(messages[key], slots))
                     for key, start, end, slots in spans
                     if key in messages
