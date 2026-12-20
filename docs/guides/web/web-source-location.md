@@ -3,8 +3,9 @@
 `trace_web_source_location` maps one selected position in a script retained by
 `export_web_scripts` through one explicitly paired local source map. The shared
 CLI/MCP workflow verifies actual manifest, script and map byte identities and
-returns the original position and embedded source inline. It acquires no browser,
-fetches no URL and executes no application code.
+reports the matching segments. A mapped segment can supply an original
+position even when the map omits the source text. The trace acquires no
+browser, fetches no URL and executes no application code.
 
 ```bash
 rea trace-web-source-location \
@@ -57,6 +58,17 @@ It includes generated-only mappings. This follows
 [ECMA-426 GetOriginalPositions](https://tc39.es/ecma426/#sec-getoriginalpositions),
 with one-based lines in REA's public contract. A point result does not establish
 coverage of a source range, execution or UI causality.
+
+A successful lookup can return no original position. For example, with
+`mappings: "CAAA,C"` and one source, inspect the complete `normalized_result`
+on generated line 1:
+
+- At column 0, `lookup.matched_generated_position` is null and `matches` is
+  empty. The first segment starts at column 1.
+- Column 1 maps to the original source.
+- Columns 2 and 3 both select the segment at column 2. Its state is
+  `generated-only`, so neither point inherits the original position from
+  column 1.
 
 Adjacent indexed sections may contribute mappings at the same generated
 position. Those candidates are retained together, with their own section,
