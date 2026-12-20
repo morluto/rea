@@ -141,6 +141,22 @@ are complete on their own. The reader preserves their bytes and payload regions
 and explains this exception in a limitation. A group containing an ordinary
 absolute block still needs its declared block numbers.
 
+### Distinguish repeated numbers from repeated writes
+
+Compare `repeated_block_count` with `duplicate_bytes` before discarding
+a block as a resend. Suppose two main-flash blocks in one family each
+declare a block count of two and carry the same four bytes.
+
+| Block numbers | Target addresses   | `repeated_block_count` | `duplicate_bytes` | `data_bytes` |
+| ------------- | ------------------ | ---------------------- | ----------------- | ------------ |
+| 0, 0          | `0x1000`, `0x1004` | 1                      | 0                 | 8            |
+| 0, 1          | `0x1000`, `0x1000` | 0                      | 4                 | 4            |
+
+In the first case, dropping the second block would lose four bytes.
+Coverage is unknown because number 1 is missing. In the second case
+both numbers are present and coverage can be complete even though the
+second block adds no new bytes.
+
 ## UF2 facts, limitations and failures
 
 | Situation                                                     | Outcome                                                                                        |
@@ -182,11 +198,19 @@ read.
 
 ## DfuSe regions and metadata
 
-Each element is one entry at its own file range, named
+Each nonempty element is one entry at its own file range, named
 `target-<t>/element-<e>-0x<start>-0x<end>.bin` with zero-based target and
 element indexes, for example `target-0/element-0-0x08000000-0x0800ffff.bin`.
 Elements are never merged. Each occurrence's `source_location` is the byte range
 of the element data in the file.
+
+Empty elements retain their positions in the numbering. For example,
+if target 0 starts with an empty element followed by two bytes at address
+`0x10`, inspection and extraction both use
+`target-0/element-1-0x00000010-0x00000011.bin`. The root reports
+`element_count: 2` and `empty_element_count: 1`. Coverage can be
+`complete` with just that one file, or even with no files when every
+element is empty.
 
 Element `format_metadata` (`dfuse-element`) records `target_index`,
 `alternate_setting`, `target_name`, `element_index`, `start_address`,

@@ -324,6 +324,11 @@ const endsArgument = (tokens, index, allowAdditionalArguments = true) => {
   );
 };
 
+const moduleUrlPath = (specifier) => {
+  const suffix = specifier.search(/[?#]/u);
+  return suffix < 0 ? specifier : specifier.slice(0, suffix);
+};
+
 const moduleSpecifiers = function* (source, tokens, literals, commonJs) {
   for (const [index, path] of literals) {
     const previous = tokens[index - 1]?.text;
@@ -347,12 +352,16 @@ const moduleSpecifiers = function* (source, tokens, literals, commonJs) {
           ![".", "?."].includes(tokens[index - 3]?.text)) ||
         (callee === "URL" && tokens[index - 3]?.text === "new"));
     if (call) {
-      if (endsArgument(tokens, index, !resolvesPath)) yield path;
+      if (!endsArgument(tokens, index, !resolvesPath)) continue;
+      const requirePath =
+        callee === "require" ||
+        (resolvesPath && tokens[index - 4]?.text === "require");
+      yield requirePath ? path : moduleUrlPath(path);
     } else if (
       source[tokens[index].start] !== "`" &&
       (previous === "from" || previous === "import")
     ) {
-      yield path;
+      yield moduleUrlPath(path);
     }
   }
 };
@@ -368,7 +377,7 @@ const vitestSpecifiers = function* (source, tokens, literals) {
     const open = callOpenAfterTypeArguments(tokens, index + 3);
     if (open === undefined || !endsArgument(tokens, open + 1)) continue;
     const specifier = literals.get(open + 1);
-    if (specifier !== undefined) yield specifier;
+    if (specifier !== undefined) yield moduleUrlPath(specifier);
   }
 };
 

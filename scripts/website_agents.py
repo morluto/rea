@@ -125,6 +125,11 @@ class ReadingMarkdown(MarkdownConverter):
     def convert_td(self, el, text, parent_tags):
         return super().convert_td(el, text.replace("|", r"\|"), parent_tags)
 
+    def process_text(self, el, parent_tags=None):
+        if parent_tags and "pre" not in parent_tags and not parent_tags.isdisjoint(("code", "kbd", "samp")):
+            return str(el)
+        return super().process_text(el, parent_tags)
+
     def convert_code(self, el, text, parent_tags):
         if "_noformat" in parent_tags or text == text.strip(" "):
             return super().convert_code(el, text, parent_tags)
@@ -229,6 +234,20 @@ def prepare_discovery(root, site):
     print("Prepared agent skill archive, discovery index, AI Catalog and ARD manifest.")
 
 
+def label_text(node, *, visible_only=False):
+    if node.name == "img":
+        return node.get("alt", "")
+    if node.select_one("br, [hidden], img[alt]"):
+        node = copy(node)
+        if visible_only:
+            remove_hidden_descendants(node)
+        for image in node.select("img[alt]"):
+            image.replace_with(image["alt"])
+        for line_break in node.find_all("br"):
+            line_break.replace_with(" ")
+    return " ".join(node.get_text().split())
+
+
 def index_guide(site, edition, path, main, indexes):
     """Return the index URL relative to this guide, including on project Pages."""
     parts = path.parent.relative_to(edition).parts
@@ -238,17 +257,7 @@ def index_guide(site, edition, path, main, indexes):
     if not title:
         return ""
 
-    def heading_text(node):
-        if node.select_one("br, [hidden], img[alt]"):
-            node = copy(node)
-            remove_hidden_descendants(node)
-            for image in node.select("img[alt]"):
-                image.replace_with(image["alt"])
-            for line_break in node.find_all("br"):
-                line_break.replace_with(" ")
-        return " ".join(node.get_text().split())
-
-    title_text = heading_text(title)
+    title_text = label_text(title, visible_only=True)
     if not title_text:
         return ""
     target = edition / GUIDE_INDEX_PATH
@@ -257,7 +266,7 @@ def index_guide(site, edition, path, main, indexes):
     route = page_route(edition, path)
     sections = [
         [label, quote(heading.parent["id"], safe="")]
-        for heading in main.select("section[id] > h2:not([hidden], [hidden] *)") if heading.parent["id"] and (label := heading_text(heading))
+        for heading in main.select("section[id] > h2:not([hidden], [hidden] *)") if heading.parent["id"] and (label := label_text(heading, visible_only=True))
     ]
     indexes.setdefault(edition, []).append({
         "title": title_text, "path": route, "sections": sections,
@@ -290,9 +299,28 @@ def prepare_markdown(site):
         for template in soup.find_all("template"):
             if template.parent is not None:
                 template.decompose()
-        main = soup.select_one("main:not([hidden], [hidden] *)")
+        main = soup.select_one(
+            'main:not([hidden], [hidden] *, [aria-hidden="true" i], [aria-hidden="true" i] *)'
+        )
         if main is None:
             continue
+        labelled_links = main.select("a[href][aria-labelledby]")
+        if labelled_links:
+            requested = {key for link in labelled_links for key in link["aria-labelledby"].split()}
+            labels = {node["id"]: label_text(node) for node in soup.select("[id]") if node["id"] in requested}
+            for link in labelled_links:
+                names = (labels.get(key) for key in dict.fromkeys(link["aria-labelledby"].split()))
+                if label := " ".join(filter(None, names)):
+                    link["aria-label"] = label
+        for link in main.select("a[href]"):
+            if (link.get("aria-label") or "").strip():
+                continue
+            icon = link.select_one(
+                ':scope svg > title:not([hidden], [hidden] *, [aria-hidden="true" i], [aria-hidden="true" i] *)'
+            )
+            label = icon.get_text(strip=True) if icon else ""
+            if label or link.get("title"):
+                link["aria-label"] = label or link["title"]
         for node in main.find_all(excluded):
             if node.parent is not None:
                 node.decompose()

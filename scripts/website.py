@@ -697,22 +697,25 @@ def sync_pages(root, check=False):
         relative = path.relative_to(site).as_posix()
         if relative in NOTES_FIXTURES and relative not in FIXTURE_REGIONS:
             continue
-        original = path.read_text(encoding="utf-8")
+        with path.open(encoding="utf-8", newline="") as stream:
+            original = stream.read()
         source = original
-        blocks = shared_blocks(root, path, source, templates=templates, inventory=inventory)
+        normalized = source.replace("\r\n", "\n").replace("\r", "\n")
+        blocks = shared_blocks(root, path, normalized, templates=templates, inventory=inventory)
         if relative in FIXTURE_REGIONS:
             blocks = {name: blocks[name] for name in FIXTURE_REGIONS[relative]}
         regions = []
         for name, block in blocks.items():
-            start = f"    <!-- website:{name}:start -->\n"
+            start = re.compile(rf"    <!-- website:{name}:start -->(\r\n|\r|\n)")
             end = f"    <!-- website:{name}:end -->"
-            if source.count(start) != 1 or source.count(end) != 1:
+            markers = list(start.finditer(source))
+            if len(markers) != 1 or source.count(end) != 1:
                 raise ValueError(f"{path.relative_to(site)}: needs one {name} region; use new-page for a new reading page")
-            before, _, remaining = source.partition(start)
-            _, found, after = remaining.partition(end)
-            if not found:
+            marker = markers[0]
+            right = source.find(end, marker.end())
+            if right < 0:
                 raise ValueError(f"{path.relative_to(site)}: {name} region is out of order")
-            regions.append((len(before) + len(start), len(original) - len(after) - len(end), block))
+            regions.append((marker.end(), right, block.replace("\n", marker[1])))
         boundary = len(original)
         for left, right, block in sorted(regions, reverse=True):
             if right > boundary:
@@ -760,6 +763,15 @@ def new_page(root, route, title, description):
     inventory = languages(root)
     edition_codes = {language["code"].casefold() for language in inventory[1:]}
     edition_route = PurePosixPath(*folded.parts[1:]) if alias in edition_codes else folded
+    markdown_parents = {
+        parent for route_path in (folded, edition_route)
+        for parent in route_path.parents if parent.suffix == ".md"
+    }
+    if markdown_parents:
+        for page in reading_pages(site):
+            download = page.relative_to(site).with_suffix(".md")
+            if PurePosixPath(download.as_posix().casefold()) in markdown_parents:
+                raise ValueError(f"{download.as_posix()} is a generated Markdown file. Choose another route.")
     if edition_route.is_relative_to(GUIDE_INDEX_PATH):
         raise ValueError(f"{GUIDE_INDEX_PATH} is a generated file. Choose another route.")
     if alias in edition_codes:
@@ -911,14 +923,15 @@ def main():
         elif args.command == "links":
             run_script(root, "audit-website-links.py", ["--report", args.report] if args.report else [])
         else:
-            preview_syncing = True
-            sync_pages(root)
-            preview_syncing = False
-            run_script(root, "prepare-website.py")
+            if not 0 <= args.port <= 65535:
+                parser.error("--port must be between 0 and 65535")
             prefix = args.base_path
-
             handler = preview_handler(root / "website/_site", prefix)
             with ThreadingHTTPServer(("127.0.0.1", args.port), handler) as server:
+                preview_syncing = True
+                sync_pages(root)
+                preview_syncing = False
+                run_script(root, "prepare-website.py")
                 print(f"Preview: http://127.0.0.1:{server.server_port}{prefix}", flush=True)
                 try:
                     server.serve_forever()

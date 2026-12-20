@@ -21,14 +21,22 @@ record in both text and structured content. Read
 `structuredContent.normalized_result` for the
 operation result and `structuredContent.evidence_id` for its identity.
 `raw_result` holds a provider representation distinct from that result, such
-as an upstream tool's original report, and is `null` when there is none. The same
-record is retained in the session bundle. `analysis_profile` is always present:
+as an upstream tool's original report, and is `null` when there is none.
+When REA retains the result, the session bundle contains the same record.
+`analysis_profile` is always present:
 a concrete profile object or `null`; either value participates in semantic
 identity. Records omitting this field are rejected. Pass the returned Evidence
 directly to a compatible comparison tool: complete `analyze_function` Evidence
 can be passed directly to `compare_functions`, and `inspect_artifact` Evidence
 to `compare_artifacts`. Use `get_evidence_bundle` when the task needs broader
 retained session history or an explicit bundle for transfer.
+
+To page through retained Evidence without adding page records to the bundle,
+call `inspect_analysis_view` with a `retained-evidence` source, an
+`evidence-json` view and `retain_page: false`. The reply carries the page's own
+Evidence ID. For the next request, keep the parent ID in `source.evidence_id`
+and copy `normalized_result.coverage.next_offset` into `view.offset`. A null
+offset ends the sequence.
 
 Every successful result an REA tool returns puts all of its facts in
 `structuredContent`, and its first text block is the serialization of that
@@ -1837,8 +1845,10 @@ initial target or loading optional providers. Shutdown cancels the initial open,
 waits for late startup handles, and closes them through the same retryable owner
 as a running server, retaining provider documents. Incoming stdio bytes during
 startup are staged without parsing, within the installed SDK's stdio buffer
-capacity, then handed unchanged to its single framing owner. Exceeding that
-startup capacity ends startup with a transport resource constraint; it has no
+capacity, then sent to its single framing owner before live input. An orderly
+EOF with buffered input lets the server finish startup and drain complete
+requests. EOF with no input to drain cancels startup. Exceeding the startup
+capacity ends startup with a transport resource constraint; it has no
 runtime override. HTTP startup never reads stdin.
 
 stdio is the default transport and the only one that client registrations,

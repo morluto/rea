@@ -195,6 +195,14 @@ requests, `_s.txt` responses, and `_m.xml` metadata by filename stem. Archive
 member names identify the source; zero-based ordinals follow each session's
 first member in ZIP directory order, not its numeric ID or capture time.
 
+If a request and response appear in separate records, compare their
+`reported.session_id` strings. REA preserves leading zeros in the decimal
+filename stem. For example, `raw/01_c.txt` and `raw/1_s.txt` produce two
+records, each missing the other half. Pairing `raw/01_c.txt` with
+`raw/01_s.txt` produces one record. An unrecognized file under `raw/`,
+such as `raw/notes.txt`, causes the entire archive to be rejected even
+when you select a single record.
+
 HTTP fields and ordered duplicate headers are retained, with stored body bytes
 in binary sidecars. Bodies are not dechunked or decompressed. Metadata is an
 XML node tree; optional `_w.txt` and `_g.txt` files retain opaque WebSocket and
@@ -480,6 +488,13 @@ ordinals follow the parent's selected record order and occur once per record.
 For `/products?category=books&page=1` and
 `/products?category=games&sort=price`, names are `category`, `page` and `sort`.
 Query values and fragments are not copied into this inventory.
+
+The name inventory reads the query in `reported.request.url`. It does
+not merge names from the HAR `request.queryString` array. For example,
+suppose record 0 requests `/items?tag=a&tag=b` and record 1 requests
+`/items` on the same origin with the same method. Even if both arrays list
+`page`, the group reports only `{ "name": "tag", "record_ordinals": [0] }`.
+Check the complete parent records for differences between the two fields.
 
 Names use WHATWG `URLSearchParams` form-query decoding: literal `+` becomes
 space, `%2B` becomes `+`, percent escapes decode as UTF-8, and empty names are
@@ -916,6 +931,8 @@ it from the others: the plan lists its latest recordings in
 `projected_record_ordinals` and the keys in `projected_query_keys` (`name`,
 with a `value` or `absent: true`), and serving replays calls matching them and
 calls asking for fields the checked lines do not show.
+Page sizes such as `maxSize`, `max_results` and `maxResults` do not become
+replay keys when an item on another page has extra fields.
 Otherwise the tool is a recorded view
 with reason `envelope-varies`, `fields-differ` or `list-differs`; the other
 reasons are `query-body` (a query `POST`, or one the capture shows only reading),
@@ -940,12 +957,19 @@ exactly what it recorded from the collection's initial entities:
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `filter`    | any other, on a `field` every listed item holds the value in; one not named like the field (`shelf`, or `shelf_id`, for `shelf`) stands only when lines giving it two different values agree on it                                                                       | entities whose field equals the value as text, or whose array field holds it directly or as an object's `id`, `slug` or `name`                                                                                                                       |
 | `search`    | `q`, `query`, `search`, `searchTerm`, `term`, `keyword`(s)                                                                                                                                                                                                               | entities with one of `fields` containing the value, ignoring case; the fields are those it matched in the listed items, URLs only where nothing else matched; a term that matched no field leaves the parameter inert until another line's term does |
-| `sort`      | a name asking for an order in any common spelling: `sort`, `_sort`, `sort[]`, `sort[0][field]`, `sorters[...]`, `sortBy`, `sort-column`, `sortKey`, `order`, `orderBy`, `ordering`                                                                                       | ordered by the field the value names (`name`, `-name`, `name:desc`, `name-ASC`): numbers by value, text ignoring case, null last ascending, ties in state order                                                                                      |
+| `sort`      | a name asking for an order in any common spelling: `sort`, `_sort`, `sort[]`, `sort[0][field]`, `sorters[...]`, `sortBy`, `sort-column`, `sortKey`, `order`, `orderBy`, `ordering`                                                                                       | ordered by the named field (`name`, `-name`, `name:desc`, `name-ASC`) using the rules below                                                                                                                                                          |
 | `direction` | a direction name (`dir`, `direction`, `sortDir`, `sortOrder`, `sortDirection`, `order_direction`, json-server's `_order`, and `order`) given `asc`, `desc`, `ascending` or `descending`; given anything else, `order` is a `sort` and the others are ordinary parameters | the sort's direction                                                                                                                                                                                                                                 |
 | `limit`     | `limit`, `per_page`, `perPage`, `page_size`, `size`, `count`, `take`, `itemsPerPage`, `maxSize`, `max_results`, `maxResults`                                                                                                                                             | page size; zero or a negative value lists every match                                                                                                                                                                                                |
 | `offset`    | `offset`, `start`, `_start`, `skip`                                                                                                                                                                                                                                      | matches skipped before the page                                                                                                                                                                                                                      |
 | `page`      | `page`                                                                                                                                                                                                                                                                   | page number, counted from `first` (1 or 0, whichever explains the line)                                                                                                                                                                              |
 | `inert`     | any that names no order or direction; never a true `reverse`, or a paging value that is not a safe integer                                                                                                                                                               | changes nothing for its recorded `values`; other values are not computed                                                                                                                                                                             |
+
+Sorting uses the matching entities before pagination. If all present keys are
+numbers, sort by numeric value. If any present key has another type, compare
+present keys as case-insensitive text. For example, `10` comes before `2` in
+ascending order when the matches also include a text key. Null or missing keys
+do not affect how the other keys are compared. They sort last in ascending
+order and first in descending order by default. Ties keep their state order.
 
 No two parameters of one call take the same `sort`, `direction` or paging role,
 and a line with more than 12 query parameters is left unexplained. Lines that
@@ -1326,6 +1350,15 @@ by null; there is no single events pointer shared by all traces.
 | FIN final sizes                     | Reported offset plus length where FIN is true; multiple conflicting sizes remain visible. A final size does not establish complete coverage or a received body.                                                                                                               |
 | Incomplete fact records             | Ordinals with omitted/redacted interpretable frame metadata, including an unknown STREAM FIN; usable fields such as known ranges in that record survive. An empty list does not establish complete logging or capture.                                                        |
 | HTTP bodies and causality           | `body_bytes: "not-reported"`; lengths and headers are metadata, with no reconstructed body, hash, timing causality or live process attribution.                                                                                                                               |
+
+If a STREAM frame appears in an event but its stream is missing from
+`qlog.traces[].streams`, check the event ordinal in `incomplete_fact_records`.
+For example, a frame with length 10 and no offset contributes no range or
+byte count. If it is the only frame for that stream and direction, there is
+no stream row. A zero-length frame with offset 12 and FIN set does produce a
+row. On its own it has `covered_ranges: []`, `unique_bytes: "0"` and
+`reported_final_sizes: ["12"]`. None of the first 12 bytes were observed
+in that frame.
 
 QUIC integer fields interpreted here accept exact nonnegative JSON integer
 values through `2^62 - 1`, including equivalent exponent notation. Offsets plus

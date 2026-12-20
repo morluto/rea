@@ -462,3 +462,39 @@ await test("the dinosaur demo controls are omitted from printed output", async (
     "on-screen demo controls stay available",
   );
 });
+
+await test("printing Aegis keeps the calculation and captions without the interactive controls", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (
+      url.origin !== origin ||
+      !["/showcase/aegis/index.html", "/assets/styles.css"].includes(
+        url.pathname,
+      )
+    )
+      return route.abort();
+    return route.fulfill({
+      path: fileURLToPath(new URL("public" + url.pathname, import.meta.url)),
+    });
+  });
+  await page.goto(origin + "/showcase/aegis/index.html");
+  const controls = page.locator(
+    ".aegis-clock-controls label, #aegis-clock, .aegis-clock-scale, [data-aegis-time], [data-aegis-check]",
+  );
+  await page.emulateMedia({ media: "print" });
+  assert.equal(await controls.filter({ visible: true }).count(), 0);
+  for (const selector of [
+    "[data-aegis-code]",
+    ".aegis-clock-controls .caption:first-of-type",
+    "[data-aegis-check-result]",
+    'a[href$="/aegis-otp.js"]',
+  ])
+    assert.ok(await page.locator(selector).isVisible(), selector);
+  await page.emulateMedia({ media: "screen" });
+  assert.equal(await controls.filter({ visible: true }).count(), 6);
+});
