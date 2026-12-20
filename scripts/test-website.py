@@ -1618,6 +1618,24 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             for person in people:
                 self.assertFalse(any(person["login"] in unit for unit in translated_units))
 
+    def test_commit_authors_reject_colliding_non_integer_ids_before_deduplication(self):
+        sha = "a" * 40
+        author = {"id": 1, "login": "main", "type": "User", "html_url": "https://github.com/main",
+                  "avatar_url": "https://avatars.githubusercontent.com/u/1"}
+        commit = json.dumps({"sha": sha, "author": author})
+        for identity in (True, 1.0):
+            other = {**author, "id": identity, "login": "other"}
+            authors = {"totalCount": 1, "nodes": [{"user": other}]}
+            history = {"pageInfo": {"hasNextPage": False}, "nodes": [{"oid": sha, "authors": authors}]}
+            page = {"data": {"repository": {"object": {"history": history}}}}
+            with (
+                self.subTest(identity=identity),
+                patch.object(WEBSITE, "github_json", side_effect=[{"object": {"sha": sha}}, [page]]),
+                patch.object(WEBSITE.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, commit)),
+                self.assertRaisesRegex(ValueError, "Contributor ID"),
+            ):
+                WEBSITE.collect_contributors()
+
     def test_commit_authors_from_both_sources_are_credited_once_per_commit(self):
         people = json.loads((ROOT / "website/public/contributors/people.json").read_text())["contributors"][:3]
         a, b, c = ({k: v for k, v in person.items() if k != "commits"} for person in people)

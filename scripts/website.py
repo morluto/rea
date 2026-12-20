@@ -85,6 +85,13 @@ def read_contributors(path):
     return checked_contributors(data)
 
 
+def contributor_id(person):
+    identity = person.get("id")
+    if type(identity) is not int or identity <= 0:
+        raise ValueError("Contributor IDs must be unique positive integers")
+    return identity
+
+
 def checked_contributors(data):
     """Validate the public snapshot once, before rendering or replacing it."""
     if not isinstance(data, dict) or data.get("repository") != "morluto/rea":
@@ -101,8 +108,8 @@ def checked_contributors(data):
     for person in people:
         if not isinstance(person, dict):
             raise ValueError("Invalid contributor record")
-        identity, login = person.get("id"), person.get("login")
-        if type(identity) is not int or identity <= 0 or identity in ids:
+        identity, login = contributor_id(person), person.get("login")
+        if identity in ids:
             raise ValueError("Contributor IDs must be unique positive integers")
         if not isinstance(login, str) or not login.strip() or login.casefold() in logins:
             raise ValueError("Contributor usernames must be nonempty and unique")
@@ -215,10 +222,10 @@ def collect_contributors():
             sha, authors = commit["oid"], commit["authors"]
             if sha not in primary or authors["totalCount"] != len(authors["nodes"]):
                 raise ValueError(f"Incomplete GitHub commit attribution at {sha}")
-            profiles = {node["user"]["id"]: node["user"] for node in authors["nodes"] if node["user"]}
+            profiles = {contributor_id(node["user"]): node["user"] for node in authors["nodes"] if node["user"]}
             author = primary.pop(sha)
             if author:
-                profiles[author["id"]] = author
+                profiles[contributor_id(author)] = author
             for identity, profile in profiles.items():
                 person = people.setdefault(identity, {**profile, "commits": 0})
                 if author and identity == author["id"]:
