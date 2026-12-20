@@ -43,7 +43,8 @@ function initializePercentDemo() {
   }
 
   operations.forEach((button) => {
-    button.addEventListener("click", () => {
+    button.addEventListener("click", (event) => {
+      if (event.defaultPrevented) return;
       operation = button.getAttribute("data-percent-operation");
       stage = "input";
       operations.forEach((candidate) => {
@@ -53,7 +54,8 @@ function initializePercentDemo() {
     });
   });
   demo.querySelectorAll("[data-percent-key]").forEach((button) => {
-    button.addEventListener("click", () => {
+    button.addEventListener("click", (event) => {
+      if (event.defaultPrevented) return;
       const key = button.getAttribute("data-percent-key");
       stage =
         key === "reset" ? "input" : key === "percent" ? "percent" : "result";
@@ -76,6 +78,18 @@ function initializePercentDemo() {
   );
 }
 
+function homeFragmentTarget(hash) {
+  const fragment = hash.slice(1).split(":~:", 1)[0];
+  if (!fragment) return null;
+  const exact = document.getElementById(fragment);
+  if (exact) return exact;
+  try {
+    return document.getElementById(decodeURIComponent(fragment));
+  } catch {
+    return null;
+  }
+}
+
 function initializeHomeNavigation() {
   const menu = document.querySelector("[data-home-nav]");
   if (menu === null) return;
@@ -83,16 +97,10 @@ function initializeHomeNavigation() {
   if (currentLabel === null) return;
   const entries = Array.from(menu.querySelectorAll('a[href^="#"]'))
     .filter((link) => window.isSameDocumentFragment?.(link))
-    .map((link) => {
-      const fragment = link.getAttribute("href").slice(1).split(":~:", 1)[0];
-      let target = document.getElementById(fragment);
-      if (target === null) {
-        try {
-          target = document.getElementById(decodeURIComponent(fragment));
-        } catch {}
-      }
-      return { link, target };
-    })
+    .map((link) => ({
+      link,
+      target: homeFragmentTarget(link.getAttribute("href")),
+    }))
     .filter((entry) => entry.target !== null);
   if (entries.length === 0) return;
 
@@ -295,7 +303,20 @@ function initializeShowcaseTabs() {
     else play();
   });
   document.addEventListener("visibilitychange", syncVisibility);
+  const revealPanel = () => {
+    const panel = homeFragmentTarget(window.location.hash);
+    if (!panel || !root.contains(panel)) return;
+    const index = tabs.findIndex(
+      (tab) => tab.getAttribute("aria-controls") === panel.id,
+    );
+    if (index < 0) return;
+    stopForInteraction();
+    select(index, false);
+    panel.scrollIntoView({ block: "nearest" });
+  };
+  window.addEventListener("hashchange", revealPanel);
   tablist.hidden = false;
+  revealPanel();
   play();
 }
 

@@ -782,6 +782,33 @@ await test("aegis demo restores the 59-second example when a later calculation f
   });
 });
 
+await test("canceled percentage controls leave the pending calculation intact", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser);
+  const demo = page.locator("[data-percent-demo]");
+  const equals = demo.locator('[data-percent-key="equals"]');
+  const multiply = demo.locator('[data-percent-operation="multiply"]');
+  const display = demo.locator("[data-percent-display]");
+  await demo.locator('[data-percent-key="percent"]').press("Enter");
+  for (const button of [multiply, equals]) {
+    await demo.evaluate((root) => {
+      root.addEventListener("click", (event) => event.preventDefault(), {
+        capture: true,
+        once: true,
+      });
+    });
+    await button.press("Enter");
+    assert.equal(await multiply.getAttribute("aria-pressed"), "false");
+    assert.equal(await display.textContent(), "20");
+    assert.ok(await equals.isEnabled());
+  }
+  await equals.press("Enter");
+  assert.equal(await display.textContent(), "220");
+});
+
 await test("finishing a keyboard calculation moves focus from disabled equals to reset", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,

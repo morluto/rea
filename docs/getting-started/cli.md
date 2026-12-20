@@ -2082,6 +2082,8 @@ missing value.
 
 Registration reports and schemas are complete documents. Use `--format json`,
 `yaml`, `md`, or `toon`. REA rejects JSONL, CSV and TSV before writing settings.
+For successful TOON output, a token window over a missing field prints
+no report or schema.
 
 Registration command text is a launcher format, not a shell program. ASCII spaces
 separate words; single and double quotes delimit adjacent fragments of a word.
