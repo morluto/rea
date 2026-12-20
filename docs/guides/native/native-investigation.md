@@ -2237,6 +2237,13 @@ than once, because which declaration names the program is ambiguous. JSON
 sources and plists decoded through a `plutil` conversion are not checked:
 those parsers keep one value per key before REA sees the result.
 
+When two XML keys look identical, check their line endings before
+normalizing the file. For example, `rea inspect-plist file.plist --json`
+preserves both `"a\r\nb"` and `"a\nb"` in `normalized_result.value` when
+the source keys contain a literal CRLF and LF respectively. Converting
+the CRLF to LF before inspection collapses the two keys. The last
+value survives and `limitations` reports the duplicate.
+
 Known non-finite reals are reported as
 `{ "$plist_type": "real", "value": "nan" | "+infinity" | "-infinity" }`.
 These are canonical numeric labels, not a claim about original source spelling.
