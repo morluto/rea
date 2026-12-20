@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Run Windows package checks for changes to supported client definitions, shared configuration paths, MSIX storage and the helpers used by the Windows package verifier. Thanks @Plastic-time.
+- Run Windows package checks for changes to supported client definitions, shared configuration paths, MSIX storage and the helpers used by the Windows package verifier. [#22799](https://github.com/morluto/rea/pull/22799). Thanks @Plastic-time.
 
 - Preserve vertical tabs at the edges of Markdown table headers and cells. [#22678](https://github.com/morluto/rea/pull/22678). Thanks @Plastic-time.
 
