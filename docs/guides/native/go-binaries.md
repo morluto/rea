@@ -145,7 +145,7 @@ module record and no dependency records has an observed empty dependency list.
 When `include_string_literals: true` (CLI `--include-string-literals`, optional
 `max_string_literals` / `--max-string-literals`, default `2000`)
 is selected, `string_literals` reports `evidence_kind: "inferred"` alongside
-deduplicated printable UTF-8 literals referenced by word-aligned two-word
+printable UTF-8 literals referenced by word-aligned two-word
 `(ptr, len)` string headers in non-executable initialized data. Because Go packs
 read-only string data contiguously without NUL terminators, slicing by `(ptr, len)`
 recovers exact literal boundaries instead of concatenated C-string runs. Each
@@ -163,6 +163,20 @@ retained-candidate budget. Their CLI flags use hyphens, for example
 increase those controls for a new inspection of the same complete artifact. Compiler-inlined or
 stack-constructed strings without static headers, unapplied relocation addends
 and Mach-O `LC_DYLD_CHAINED_FIXUPS` pointer encodings are noted in `limitations`.
+
+### Count string locations and references
+
+REA groups headers by the file offset and byte length of the referenced
+slice. Equal text can therefore appear in several rows. For example, suppose
+two headers point to the four bytes `ping` at offset 8192 and a third points
+to another copy at offset 8196. The result has two `items` with the same
+`value` and respective `reference_count` values of 2 and 1.
+
+Check `limits_reached` when `truncated` is true. In this example,
+`--max-string-literals 1` returns one row with `discovered_count: 2`.
+Using `--max-string-candidates 1` instead also returns one row, but
+`discovered_count` is 1 because the second location was excluded during
+discovery. Raise the candidate limit before comparing location counts.
 
 ## Supported boundary
 

@@ -61,6 +61,9 @@ def escape_dash_lines(text):
 
 
 class ReadingMarkdown(MarkdownConverter):
+    class Options(MarkdownConverter.Options):
+        autolinks = False
+
     def escape(self, text, parent_tags):
         if text and ("\\" in text or "[" in text or "]" in text):
             text = escape_markdown_label(text)
