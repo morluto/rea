@@ -8,6 +8,8 @@
 
 - Report a MetaTrader MQL program cut inside its three-byte `EX-` or `EX5` magic as truncated.
 
+- Report a DDS texture cut inside its four-byte `DDS ` magic as truncated.
+
 - Report a VS Code extension (.vsix) cut inside its four-byte ZIP signature as truncated.
 
 - Report a macOS package CPIO payload cut inside its odc magic as truncated.
