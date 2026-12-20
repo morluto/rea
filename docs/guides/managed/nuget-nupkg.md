@@ -59,6 +59,25 @@ element is absent or holds other text. Missing fields are `null`. In
 the `.nuspec` and OPC relationships, XML end-of-line handling maps CRLF and
 lone CR to LF. When no `.nuspec` can be selected, `identity` is `null`.
 
+A missing package ID can occur after successful manifest selection.
+For example, inspect a package whose only member is `Demo.nuspec`
+with `rea inspect-nuget-nupkg mixed.nupkg --detail complete --json`.
+
+```xml
+<package><metadata>
+  <Id>Demo</Id>
+  <version>1.2.3</version>
+  <Authors>Me</Authors>
+  <Description>Test</Description>
+</metadata></package>
+```
+
+The result has `coverage.status: "complete"`, `nuspec.path: "Demo.nuspec"`
+and `identity.id: null`. Both `identity.authors` and `identity.description`
+contain their text. Changing just the opening and closing `Id` tags to
+`id` gives `identity.id: "Demo"`. Check the selected XML before falling
+back to a package ID inferred from a filename.
+
 `license` reports the `.nuspec` license element. `type` is `expression` or
 `file` after a case-insensitive match, and `null` for missing or unrecognized
 types. `value` is the element text. `repository` reports `type`, `url`, `commit`,

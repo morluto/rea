@@ -57,6 +57,26 @@ above the declared volume set size names no volume and is malformed. Another
 volume within the set returns `unsupported_target`, because REA reads one
 image and does not follow references to other volumes.
 
+### Check the offset byte when a date is null
+
+A valid calendar date can still give `null` for the volume's
+`creation_date` or a file's `recording_date`. Both fields end with a
+signed UTC offset in 15-minute units. REA accepts offsets from -48
+through 52 and preserves the local clock time in the result.
+
+For example, take the volume creation digits `2024010203040500` and
+the directory record bytes `7c 01 02 03 04 05`. Append the same offset
+byte to each field.
+
+| Offset byte | `creation_date`                | `recording_date`            |
+| ----------- | ------------------------------ | --------------------------- |
+| `fc`        | `2024-01-02T03:04:05.00-01:00` | `2024-01-02T03:04:05-01:00` |
+| `34`        | `2024-01-02T03:04:05.00+13:00` | `2024-01-02T03:04:05+13:00` |
+| `35`        | `null`                         | `null`                      |
+
+All three inventories can have complete coverage. Check the original
+field before interpreting a missing date as an unrecorded timestamp.
+
 ## Entries
 
 REA walks one directory tree, and every file and directory in that tree

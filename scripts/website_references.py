@@ -239,6 +239,9 @@ def render_markdown(tokens):
 SVG_FRAGMENT_ELEMENTS = ("use", "linearGradient", "radialGradient", "pattern", "textPath", "mpath", "feImage")
 SVG_FRAGMENT_TAGS = frozenset(f"{{http://www.w3.org/2000/svg}}{tag}" for tag in SVG_FRAGMENT_ELEMENTS)
 
+SVG_FILE_ELEMENTS = ("image", "feImage", "script")
+SVG_FILE_TAGS = frozenset(f"{{http://www.w3.org/2000/svg}}{tag}" for tag in SVG_FILE_ELEMENTS)
+
 
 def svg_reference_attributes(root):
     xlink_href = "{http://www.w3.org/1999/xlink}href"
@@ -246,14 +249,15 @@ def svg_reference_attributes(root):
         selected_href = None
         if element.tag in SVG_FRAGMENT_TAGS:
             selected_href = "href" if "href" in element.attrib else xlink_href
+        asset = element.tag in SVG_FILE_TAGS
         for name, value in element.attrib.items():
             if name in ("href", xlink_href, "src") and value:
-                yield value, name == selected_href
+                yield value, name == selected_href, asset
 
 
 def svg_references(root):
     """Yield URL-bearing href and src attributes from a parsed SVG document."""
-    for value, _ in svg_reference_attributes(root):
+    for value, _, _ in svg_reference_attributes(root):
         yield value
 
 

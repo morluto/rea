@@ -859,6 +859,34 @@ sorted canonically before application, making the same policy reproducible
 regardless of input order. Rules operate only on already-redacted durable
 capture fields and are preserved in the result.
 
+Rules run in ascending `rule_id` order. A later rule can match text inserted
+by an earlier one. For example, pass this policy with `--normalization-json`
+when comparing two DOM captures that differ only in their build label:
+
+```json
+{
+  "rules": [
+    {
+      "rule_id": "a",
+      "artifacts": ["dom"],
+      "match": "build-before",
+      "replacement": "build-after"
+    },
+    {
+      "rule_id": "b",
+      "artifacts": ["dom"],
+      "match": "build-after",
+      "replacement": "build"
+    }
+  ]
+}
+```
+
+Both labels become `build`, even if you reverse the array. Swapping the IDs
+instead runs the second replacement first. The labels then become
+`build-after` and `build`, so the comparison reports a change. Check
+`normalized_result.normalization.rules` for the applied order.
+
 Cookies, local storage, and session storage are compared as unordered inventories
 after caller literal rules apply. Enumeration order alone does not establish a
 storage change. Canonical ordering uses the complete entry, preserving cookie

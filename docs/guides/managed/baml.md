@@ -131,6 +131,25 @@ element. A reader version other than 0.96 and an exhausted budget also fail
 without partial success. A budget failure names the
 parameter to raise.
 
+### When the text allowance exceeds the file size
+
+Check `details.limit.parameter` if a small document returns
+`resource_constraint`. The report can repeat a long assembly name for
+every type that refers to the same assembly ID.
+
+For example, a 1,211-byte document declares a 1,032-byte ASCII assembly
+name once and references it from eight types. A 4,096-byte text allowance
+works for a document with just one of those types but fails for all eight.
+With `max_text_bytes` named in the error, this retry returns all eight
+types for the example.
+
+```sh
+rea inspect-baml ./app.baml --max-text-bytes 16384 --json
+```
+
+Raising `max_file_bytes` or requesting a summary leaves the decoding
+allowance unchanged.
+
 The record layouts follow dotnet/wpf
 [BamlRecords.cs](https://github.com/dotnet/wpf/blob/bddc4298f5d714c9bc5d8a7441a14ef415c4be32/src/Microsoft.DotNet.Wpf/src/PresentationFramework/System/Windows/Markup/BamlRecords.cs)
 and

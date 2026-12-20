@@ -20,6 +20,7 @@ import {
   callOf,
   fail,
   refuse,
+  retainFixed,
   UNKNOWN,
   type EffectContext,
   type EffectResult,
@@ -125,15 +126,31 @@ export const applyDocument = (
     return UNKNOWN;
   }
   const { ordinal } = step.record;
-  draft.plan.response ??= context.io.withBody(ordinal, (response) => ({
-    ordinal,
-    shape: context.io.emptyResponse(ordinal)
+  draft.plan.response ??= context.io.withBody(ordinal, (response) => {
+    const shape = context.io.emptyResponse(ordinal)
       ? "empty"
       : response !== undefined && same(response, written.value)
         ? "entity"
-        : "recorded",
-    pointer: null,
-  }));
+        : "recorded";
+    if (
+      shape === "recorded" &&
+      response !== undefined &&
+      same(response, body!)
+    ) {
+      const fixed = Object.entries(body!).map(([member, sent]) => ({
+        member,
+        sent,
+      }));
+      retainFixed(context.io, fixed);
+      draft.plan.body = {
+        ...draft.plan.body!,
+        accepted: [],
+        fixed,
+        required: Object.keys(body!),
+      };
+    }
+    return { ordinal, shape, pointer: null };
+  });
   context.io.retain(64 + jsonTextCodeUnits(written.value) * 2);
   context.state.setDocument(tool, written.value);
   const fields = writtenPointers(draft, body!, {

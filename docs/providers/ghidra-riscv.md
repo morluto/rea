@@ -29,8 +29,8 @@ lanes:
   in `Tag_RISCV_arch`. Soft-float PIE images remain refused.
 - ELF32 `ET_EXEC` images that declare `EF_RISCV_FLOAT_ABI_SINGLE` (ilp32f)
   use REA's [ilp32f calling-convention policy](#ilp32f). They must declare an
-  RV32I base, the F extension, only decoded extensions, and not the D
-  extension. Single-float PIE images remain refused.
+  RV32I base, the F extension, only decoded extensions, and neither the D
+  nor the Zcd compressed-double extension. Single-float PIE images remain refused.
 
 These are header declarations, not proof that every instruction conforms to
 that ISA.
@@ -43,11 +43,11 @@ guessing a compatible profile:
 | Little-endian ELF64 `ET_EXEC` or PIE (`ET_DYN`), double-float ABI                     | admitted, `RISCV:LE:64:default` + `gcc`, lane `elf64-exec-le-double-float-generic-v1` or `elf64-pie-le-double-float-generic-v1` |
 | Little-endian ELF32 `ET_EXEC` or PIE (`ET_DYN`), double-float ABI                     | admitted, `RISCV:LE:32:default` + `gcc`, lane `elf32-exec-le-double-float-generic-v1` or `elf32-pie-le-double-float-generic-v1` |
 | Little-endian ELF32 `ET_EXEC`, soft-float ABI, decoded extensions only                | admitted, `RISCV:LE:32:default` + `gcc` with the `__rea_ilp32` prototype, lane `elf32-exec-le-soft-float-generic-v1`            |
-| Little-endian ELF32 `ET_EXEC`, single-float ABI, F and decoded extensions             | admitted, `RISCV:LE:32:default` + `gcc` with the `__rea_ilp32f` prototype, lane `elf32-exec-le-single-float-generic-v1`         |
+| Little-endian ELF32 `ET_EXEC`, single-float ABI, F and decoded extensions, not D/Zcd  | admitted, `RISCV:LE:32:default` + `gcc` with the `__rea_ilp32f` prototype, lane `elf32-exec-le-single-float-generic-v1`         |
 | ELF32 soft-float PIE (`ET_DYN`)                                                       | refused; soft-float position-independent executables need separate load verification                                            |
 | ELF32 soft- or single-float ABI without `Tag_RISCV_arch`, or with any other extension | refused; the reason names the extensions outside the decoded set                                                                |
 | ELF32 single-float ABI without the F extension                                        | refused; the ABI needs F                                                                                                        |
-| ELF32 single-float ABI with the D extension                                           | refused; Ghidra's model preserves more of `fs0`–`fs11` than the ABI does                                                        |
+| ELF32 single-float ABI with the D or Zcd extension                                    | refused; Ghidra's model preserves more of `fs0`–`fs11` than the ABI does                                                        |
 | ELF32 single-float image whose signatures `__rea_ilp32f` cannot express               | refused after analysis; the reason names the signatures ([ilp32f](#ilp32f))                                                     |
 | ELF32 single-float PIE (`ET_DYN`)                                                     | refused; single-float position-independent executables need separate load verification                                          |
 | ELF64 soft- or single-float ABI (lp64, lp64f), or the quad-float ABI                  | refused; no verified calling-convention policy                                                                                  |
