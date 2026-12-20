@@ -9,6 +9,8 @@
 
 - Preserve emoji and single-space lines in long double-quoted YAML output. [#22779](https://github.com/morluto/rea/pull/22779). Thanks @Plastic-time.
 
+- Report measured durations for `rea mcp add` and honor `--timings` on registration success and failure. Thanks @Plastic-time.
+
 - Preserve vertical tabs at the edges of Markdown table headers and cells. [#22678](https://github.com/morluto/rea/pull/22678). Thanks @Plastic-time.
 
 - Prevent Knip from caching unresolved CLI and worker imports in an unbuilt checkout. [#22673](https://github.com/morluto/rea/pull/22673). Thanks @Plastic-time.

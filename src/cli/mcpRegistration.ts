@@ -50,6 +50,7 @@ import { ConfigurationError } from "../domain/configurationErrors.js";
 import { redactExplicitText } from "../domain/explicitSensitiveValues.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
+import { startCommandTiming } from "./commandTiming.js";
 import { createCliResultOutput } from "./cliResultOutput.js";
 import {
   isMcpRegistrationCommand,
@@ -102,34 +103,44 @@ export const serveMcpRegistration = (
   if (!isMcpRegistrationCommand(global)) return undefined;
   const offset = global.command[0] === PRODUCT_IDENTITY.cliBinary ? 1 : 0;
   return (async () => {
-    const presentation = createRegistrationPresentation(global, options);
+    const timing = startCommandTiming(global.timings);
+    const presentation = createRegistrationPresentation(
+      global,
+      options,
+      timing.duration,
+    );
     if (
       presentation === undefined ||
       (await serveRegistrationDiscovery(global.flags, presentation))
     )
       return Promise.resolve();
-    const request = readRegistrationRequest(
-      global.command.slice(offset + 2),
-      environment,
-    );
-    if (!request.ok) {
-      await presentation.validation(
-        request.error.message,
-        request.error.field,
-        undefined,
-        request.error.code,
+    try {
+      const request = readRegistrationRequest(
+        global.command.slice(offset + 2),
+        environment,
       );
-      return Promise.resolve();
+      if (!request.ok) {
+        await presentation.validation(
+          request.error.message,
+          request.error.field,
+          undefined,
+          request.error.code,
+        );
+        return Promise.resolve();
+      }
+      await withCommandCancellation((signal) =>
+        executeRegistration(request.value, environment, signal, presentation),
+      );
+    } finally {
+      timing.finish();
     }
-    return withCommandCancellation((signal) =>
-      executeRegistration(request.value, environment, signal, presentation),
-    );
   })();
 };
 
 const createRegistrationPresentation = (
   global: CliGlobalArguments,
   options: ServeOptions,
+  duration: () => string,
 ): RegistrationPresentation | undefined => {
   const write =
     options.stdout ?? ((text: string) => process.stdout.write(text));
@@ -157,7 +168,7 @@ const createRegistrationPresentation = (
   const document = async (value: unknown, failure = false) => {
     const handled = await result?.write(value, {
       command: "mcp add",
-      duration: "0ms",
+      duration: duration(),
       failure,
     });
     if (!handled)

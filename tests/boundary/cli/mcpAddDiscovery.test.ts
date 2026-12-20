@@ -162,9 +162,11 @@ cliTest(
         "--agent",
         "amp",
         "--no-global",
+        "--timings",
         flag,
       ]);
       expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.stderr).not.toContain("rea_timings");
       expect(await readFile(path, "utf8")).toBe(original);
     }
     const registered = await run(["mcp", "add", "--agent", "amp", "--json"]);
@@ -230,6 +232,7 @@ cliTest(
     const path = join(home, ".config", "amp", "settings.json");
     await writeFile(path, "{malformed");
     const partial = await run([
+      "--timings",
       "mcp",
       "add",
       "--agent",
@@ -239,6 +242,9 @@ cliTest(
       "ok",
     ]);
     expect(partial.exitCode).toBe(1);
+    expect(JSON.parse(partial.stderr)).toMatchObject({
+      rea_timings: { version: 1, command_ms: expect.any(Number) },
+    });
     expect(partial.json).toMatchObject({
       ok: false,
       clients: [
@@ -271,5 +277,58 @@ cliTest(
     expect(windowed.stdout).toMatch(
       /\[truncated: showing tokens 0–2 of \d+\]/u,
     );
+  },
+);
+
+cliTest(
+  "mcp add reports timing on stderr for registration and validation failures",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-mcp-timing-");
+    const clock = "let tick = 0; performance.now = () => ++tick;";
+    const environment = await registrationEnvironment(home, {
+      NODE_OPTIONS: `--import=data:text/javascript;base64,${Buffer.from(clock).toString("base64")}`,
+    });
+    const run = (...flags: string[]) =>
+      cli.run({
+        arguments: [
+          "mcp",
+          "add",
+          "--agent",
+          "cursor",
+          "--command",
+          "node example.js",
+          "--json",
+          "--timings",
+          ...flags,
+        ],
+        cwd: home,
+        environment,
+      });
+    const success = await run("--full-output");
+    expect(success.exitCode, success.stderr).toBe(0);
+    expect(success.json).toMatchObject({
+      ok: true,
+      meta: {
+        command: "mcp add",
+        duration: expect.stringMatching(/^[1-9]\d*ms$/u),
+      },
+    });
+    const failed = await run("--bad-flag");
+    expect(failed.exitCode).toBe(1);
+    expect(failed.json).toMatchObject({ code: "VALIDATION_ERROR" });
+    const disabled = await run("--bad-flag", "--no-timings");
+    expect(disabled).toMatchObject({
+      exitCode: 1,
+      stdout: failed.stdout,
+      stderr: "",
+    });
+    for (const result of [success, failed]) {
+      expect(result.stderr.trim().split("\n")).toHaveLength(1);
+      const record = JSON.parse(result.stderr);
+      expect(record).toMatchObject({
+        rea_timings: { version: 1, command_ms: expect.any(Number) },
+      });
+      expect(record.rea_timings.command_ms).toBeGreaterThan(0);
+    }
   },
 );

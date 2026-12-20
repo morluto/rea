@@ -100,7 +100,9 @@ stdout as a parseable result and writes
 measures CLI command dispatch and result delivery; it is not provider-only or
 analysis-only time. The flag is off by default, and the record omits stages
 that REA did not measure. Root version reporting does not dispatch a command
-and has no command timing record.
+and has no command timing record. `rea mcp add --timings` reports the time
+for a registration attempt, including one that fails argument validation.
+Help, version and schema requests do not attempt registration.
 
 Commands such as `analyze-javascript-application` can also write
 `rea_progress` records to stderr. Keep stderr separate from the result and
