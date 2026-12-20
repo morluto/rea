@@ -163,6 +163,7 @@ export const reconstructJavaScriptArtifact = async (
           kind: "artifact-inventory",
           inventory: snapshot,
         });
+      assertReconstructionActive(signal);
       if (javaScriptApplicationInputPresence(files, snapshot) === "absent")
         throw unrecognizedTarget(
           OPERATION,

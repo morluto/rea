@@ -105,6 +105,20 @@ the same result:
 
 A malformed selector such as `[` returns `invalid_request`.
 
+Two `click` rows can share the same callback location. Check `use_capture`
+before counting them as duplicates. For example, a button can register the
+same function twice:
+
+```js
+button.addEventListener("click", handle, { capture: true, once: true });
+button.addEventListener("click", handle);
+```
+
+Repeated inspections leave both registrations in place. After a click that
+invokes both, only the row with `use_capture: false` remains. Its
+`execution` is still `unknown` because the listener list records only
+current registrations.
+
 The result contains directly registered listener types/flags, callback coordinates, source identity/text/digest and execution unknowns. REA uses native DOM/DOMDebugger operations and releases its own remote object group. It never invokes a listener or dispatches an event. Delegated ancestor listeners, descendants, closed shadow roots and framework registries are not enumerated.
 
 ## Bounds and verification

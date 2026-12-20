@@ -124,6 +124,30 @@ Extraction writes stored XAR files and expanded members from raw or
 gzip-compressed odc cpio into the existing contained output tree. pbzx payload
 contents are not decoded.
 
+## Extract duplicate XAR paths separately
+
+Two TOC records can have the same name and different contents. For
+example, an uncompressed package can store `dup.txt` twice, with one
+six-byte range and one seven-byte range. Coverage can be `complete`
+even though extracting both records together fails with a path collision.
+
+```sh
+rea inspect-artifact ./sample.pkg --detail complete --json
+```
+
+Find both occurrences whose `logical_path` is `dup.txt` in the inventory.
+Use `source_location.offset` and `source_location.length` to distinguish
+the stored ranges. Set `first_id` and `second_id` to the corresponding
+`occurrence_id` values and choose two new output directories.
+
+```sh
+rea extract-artifact ./sample.pkg --occurrence-id "$first_id" --output-root "$PWD/first" --json
+rea extract-artifact ./sample.pkg --occurrence-id "$second_id" --output-root "$PWD/second" --json
+```
+
+Each output contains its own `dup.txt`, so you can compare the two
+records without assigning either one precedence.
+
 ## Delivery
 
 `inspect_artifact` is an

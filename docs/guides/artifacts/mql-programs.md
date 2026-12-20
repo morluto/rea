@@ -92,6 +92,24 @@ bytes match. The body declares nothing beyond its bytes.
 independently, without requiring it to exceed the stored count. The encoding
 is unknown. Use the `.stored` file to examine the payload as stored.
 
+### Match extracted files to resource records
+
+Use `table_index` to match a stored file to its resource record. Two
+records can declare the same name, and `record_index` can differ from
+their position in the table. For example, an EX5 program can contain
+these two records:
+
+| `name`     | `table_index` | `record_index` | Extracted path          |
+| ---------- | ------------- | -------------- | ----------------------- |
+| `icon.bmp` | 0             | 1              | `resources/0000.stored` |
+| `icon.bmp` | 1             | 0              | `resources/0001.stored` |
+
+If the first record points beyond the payload area but the section
+itself fits, the second file keeps its path. Extraction can succeed
+with only `resources/0001.stored` in that directory. The root still
+reports `resource_count: 2` and coverage becomes `unknown`. Check
+`limitations` for the omitted record before counting usable resources.
+
 ## Failures and limitations
 
 Check `resource_count` before interpreting a resource table offset. With a
