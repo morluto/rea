@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Prevent Knip from caching unresolved CLI and worker imports in an unbuilt checkout. Thanks @Plastic-time.
+
 - Have `rea doctor` name the client or shared skill in setup commands for missing registrations or a missing skill. [#22570](https://github.com/morluto/rea/pull/22570). Thanks @Plastic-time.
 
 - Preserve trailing blank lines in YAML output from the CLI. [#22556](https://github.com/morluto/rea/pull/22556). Thanks @Plastic-time.
