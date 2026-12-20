@@ -848,6 +848,18 @@ class WebsiteSearchChecks(unittest.TestCase):
                 PREPARE.prepare_search_images(site)
             self.assertEqual(page.read_text(), source)
 
+    def test_mixed_extension_page_gets_sharing_data(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "Notes.HtMl"
+            page.write_text('<html lang="en"><head><meta property="og:image" content="card.png">'
+                            '<meta property="og:url" content="https://rea.tools/Notes.HtMl">'
+                            '<meta property="og:title" content="Notes"><meta property="og:type" content="website">'
+                            '</head><body><main>Notes</main></body></html>')
+            PREPARE.prepare_search_images(site)
+            self.assertIn('application/ld+json', page.read_text())
+            self.assertIn('"url": "https://rea.tools/Notes.HtMl"', page.read_text())
+
     def test_mixed_case_sharing_fields_reach_search_and_redirect_pages(self):
         from bs4 import BeautifulSoup
 
