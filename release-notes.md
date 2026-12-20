@@ -500,6 +500,7 @@
 * **cli:** keep empty rows in single-column CSV and TSV exports ([#20511](https://github.com/morluto/rea/issues/20511)) ([80461af](https://github.com/morluto/rea/commit/80461af70740fc2db1fd9f2f08de2991cb5bc2ee))
 * **cli:** keep JSON-looking strings as strings in JSON output ([#19091](https://github.com/morluto/rea/issues/19091)) ([1f3d418](https://github.com/morluto/rea/commit/1f3d41814098e9edc1626f95cc20afb62cbe2650))
 * **cli:** limit Markdown table padding and empty cells ([#19318](https://github.com/morluto/rea/issues/19318)) ([95856c7](https://github.com/morluto/rea/commit/95856c7d43da0f48d0a879583f38f0e1b397f4bf))
+* **cli:** match Markdown edge whitespace to JavaScript trim ([#22678](https://github.com/morluto/rea/issues/22678)) ([e41b303](https://github.com/morluto/rea/commit/e41b3036c1d10a052af99c2bdc66b476ab90908c))
 * **cli:** preserve command status after complete pipe reads ([#4038](https://github.com/morluto/rea/issues/4038)) ([fe128d5](https://github.com/morluto/rea/commit/fe128d518b0fc887d15d43cf9e40e520164134c6))
 * **cli:** preserve exit status for cancelled commands ([#20011](https://github.com/morluto/rea/issues/20011)) ([1a4b499](https://github.com/morluto/rea/commit/1a4b499840cadba673bd9c1dfbff73f8779802c6))
 * **cli:** preserve form feeds at Markdown text edges ([#20630](https://github.com/morluto/rea/issues/20630)) ([fde94f9](https://github.com/morluto/rea/commit/fde94f953ec8bcc1308b95bc0106ba51f219508e))
