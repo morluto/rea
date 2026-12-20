@@ -1773,6 +1773,44 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     self.assertEqual(snapshot.read_bytes(), b"old snapshot")
                     self.assertIn("restore locked", error.getvalue())
 
+    def test_linked_refresh_parents_cannot_redirect_writes(self):
+        assets = Path("website/public/contributors")
+        for parent in (Path("website"), Path("website/public"), assets):
+            with self.subTest(parent=parent), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory) / "checkout"
+                outside = Path(directory) / "outside"
+                target = outside / assets.relative_to(parent)
+                target.mkdir(parents=True)
+                snapshot = target / "people.json"
+                grid = target / "avatars.png"
+                snapshot.write_bytes(b"old snapshot")
+                grid.write_bytes(b"old grid")
+                link = root / parent
+                link.parent.mkdir(parents=True)
+                link.symlink_to(outside, target_is_directory=True)
+                with patch.object(WEBSITE, "collect_contributors") as collect:
+                    with self.assertRaisesRegex(ValueError, "link"):
+                        WEBSITE.refresh_contributors(root)
+                    collect.assert_not_called()
+                self.assertEqual(snapshot.read_bytes(), b"old snapshot")
+                self.assertEqual(grid.read_bytes(), b"old grid")
+
+    def test_linked_refresh_destinations_are_preserved(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            assets = root / "website/public/contributors"
+            assets.mkdir(parents=True)
+            for link in (assets / "avatars.png", assets / "people.json", assets):
+                if link == assets:
+                    assets.rmdir()
+                link.symlink_to("missing")
+                with patch.object(WEBSITE, "collect_contributors") as collect:
+                    with self.assertRaisesRegex(ValueError, "link"):
+                        WEBSITE.refresh_contributors(root)
+                    collect.assert_not_called()
+                self.assertTrue(link.is_symlink())
+                link.unlink()
+
     def test_failed_refresh_preserves_the_directory_and_readme_grid(self):
         data = json.loads((ROOT / "website/public/contributors/people.json").read_text())
         with tempfile.TemporaryDirectory() as directory:
