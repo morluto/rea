@@ -274,6 +274,7 @@ await test("a future GitHub star timestamp cannot suppress cache refresh", async
     return route.abort();
   });
   await page.addInitScript(() => {
+    delete AbortSignal.timeout;
     if (!localStorage.getItem("rea-github-stars"))
       localStorage.setItem(
         "rea-github-stars",
