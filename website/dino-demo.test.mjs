@@ -39,6 +39,28 @@ async function dinoPage(t, translations) {
   return page;
 }
 
+await test("the visible speed label names the slider on both dinosaur pages", async (t) => {
+  const page = await dinoPage(t, (route) => route.abort());
+  for (const path of ["/", "/examples/dino-lab/"]) {
+    await page.route(origin + path, (route) =>
+      route.fulfill({
+        path: fileURLToPath(
+          new URL(`public${path}index.html`, import.meta.url),
+        ),
+      }),
+    );
+    await page.goto(origin + path);
+    const slider = page.locator("[data-dino-slider]");
+    await slider.waitFor({ timeout: 5000 });
+    assert.equal(
+      await page.getByRole("slider", { name: "Speed", exact: true }).count(),
+      1,
+    );
+    await page.locator(".dino-speed-label label").click();
+    assert.ok(await slider.evaluate((el) => document.activeElement === el));
+  }
+});
+
 await test("the dinosaur demo stays playable when translations fail", async (t) => {
   const page = await dinoPage(t, (route) => route.abort());
   const failureHandled = page.waitForEvent("console", {
