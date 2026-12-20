@@ -245,6 +245,47 @@ await test("home navigation resolves fragment targets in browser order", async (
   }
 });
 
+await test("home navigation follows encoded fragments at the bottom of the page", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html>
+    <details data-home-nav>
+      <summary><span data-home-nav-current>Sections</span></summary>
+      <a href="#try-rea">Try REA</a><a href="#analyze">Go deeper</a>
+    </details>
+    <div style="height:150vh"></div>
+    <section id="try-rea">Try REA</section>
+    <section id="analyze">Go deeper</section>
+    <script type="module" src="home.js"></script>`,
+  );
+  const expectCurrent = async (href, label) => {
+    await page
+      .locator(`a[href="${href}"][aria-current="location"]`)
+      .waitFor({ state: "attached", timeout: 2000 });
+    assert.equal(
+      await page.locator("[data-home-nav-current]").textContent(),
+      label,
+    );
+  };
+  const bottom = await page.evaluate(() => {
+    const end = document.documentElement.scrollHeight - innerHeight;
+    window.scrollTo(0, end);
+    return end;
+  });
+  await expectCurrent("#analyze", "Go deeper");
+  assert.equal(await page.evaluate(() => scrollY), bottom);
+  await page.evaluate(() => {
+    location.hash = "#try%2Drea";
+  });
+  assert.equal(await page.locator(":target").getAttribute("id"), "try-rea");
+  await expectCurrent("#try-rea", "Try REA");
+  assert.equal(await page.evaluate(() => scrollY), bottom);
+});
+
 await test("tabbing out closes the home navigation overlay but keeps the sidebar open", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
