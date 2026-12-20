@@ -128,8 +128,8 @@ container format, architecture, word size and byte order. A recognized
 - `go_version`, preserved as embedded UTF-8 text rather than forced into a
   semantic version, or `null` when the embedded bytes are not UTF-8;
 - `go_version_bytes_base64`, preserving the exact compiler-string bytes;
-- exact file offsets and byte lengths for the header, compiler string and module
-  string;
+- the header's exact file offset, and exact file offsets and byte lengths for the
+  compiler string and module string;
 - `module_text`, the decoded module-information body, or `null` when the complete
   body cannot be represented as UTF-8;
 - `module_bytes_base64`, the original module-string bytes including Go framing;
