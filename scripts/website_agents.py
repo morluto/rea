@@ -358,6 +358,8 @@ def prepare_markdown(site):
         parts = path.relative_to(edition).parts
         index = index_guide(site, edition, path, main, indexes)
         canonical = page_url(site, path)
+        for description in main.select(".reading-list li > span"):
+            description.name = "div"
         for node in main.find_all(True):
             if node.name == "span" and not flow_classes.isdisjoint(node.get("class", ())):
                 node.name = "div"
