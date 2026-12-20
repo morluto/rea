@@ -233,6 +233,32 @@ it.each(["inspect_android_class", "inspect_android_method"] as const)(
   },
 );
 
+it.each(["inspect_android_class", "inspect_android_method"] as const)(
+  "preserves historical %s omission of access_flags as unknown",
+  (operation) => {
+    const { access_flags: _flags, ...historicalMethod } = method;
+    const facts =
+      operation === "inspect_android_class"
+        ? {
+            ...classReport(),
+            methods: classReport().methods.map(
+              ({ access_flags: _methodFlags, ...entry }) => entry,
+            ),
+          }
+        : { ...methodReport(), method: historicalMethod };
+    const { parent } = fixture(operation, facts);
+    const result = projectAnalysisView(parent, { kind: "summary" });
+    if (!result.ok) throw result.error;
+    const view =
+      operation === "inspect_android_class"
+        ? androidClassSummaryViewResultSchema.parse(result.value)
+        : androidMethodSummaryViewResultSchema.parse(result.value);
+    expect(JSON.stringify(view.summary)).not.toContain("access_flags");
+    if ("method" in view.summary)
+      expect(Object.hasOwn(view.summary.method, "access_flags")).toBe(false);
+  },
+);
+
 it.each([
   {
     markers: ["native_method"],

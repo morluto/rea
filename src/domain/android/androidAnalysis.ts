@@ -229,7 +229,7 @@ const method = z.strictObject({
   reported_signature: z.string(),
   overload_index: z.int().nonnegative(),
   is_constructor: z.boolean(),
-  access_flags: z.array(androidMethodAccessFlagSchema),
+  access_flags: z.array(androidMethodAccessFlagSchema).exactOptional(),
   dex_descriptor: dexDescriptorSchema,
 });
 export const androidMethodSelectorSchema = z.strictObject({

@@ -830,7 +830,7 @@ public class ReaJadxMetadataRegression {
         bridgeFlagged = method.getAsJsonArray("access_flags")
             .equals(JsonParser.parseString("[\"synthetic\"]"));
     }
-    require(bridgeFlagged, Synthetic method lost its access flags: " + mergedSummary);
+    require(bridgeFlagged, "Synthetic method lost its access flags: " + mergedSummary);
     JsonObject overloaded = methodArguments("fixture.MergedMethod", "highlightText");
     overloaded.addProperty("overload_index", 1);
     JsonObject other = call(handle, bridge, "get_method_body", overloaded);
