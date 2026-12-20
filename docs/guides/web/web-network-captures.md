@@ -296,7 +296,22 @@ MCP accepts the same choices as `protobuf: {schema: {descriptor_set_path:
 `record_ordinals`. Optional `body_pointers` batch-select exact binary pointers;
 `framing` can explicitly select `raw`, `grpc`, `grpc-web` or `grpc-web-text`
 when MIME metadata is unavailable. CLI exposes `--protobuf-body-pointer` and
-`--protobuf-framing`. Filters never invent bytes excluded by source redaction. Decoding an extra
+`--protobuf-framing`.
+
+For HAR, copy the record-relative pointer from `binary_fields[].pointer`.
+For example, to decode a retained Protobuf response in the second entry, use:
+
+```sh
+rea inspect-web-network-capture session.har har --record 1 \
+  --protobuf-body-pointer /response/content/text --detail complete --json
+```
+
+The record's `location.pointer` is `/log/entries/1`. Prepending it to the
+body pointer selects no matching body. Even then, `protobuf_coverage.status`
+can be `complete` for the selected records. Check the returned record's
+`protobuf[].pointer` to verify which bodies were decoded.
+
+Filters never invent bytes excluded by source redaction. Decoding an extra
 base64 layer also checks explicit exclusions; newly recognized trailer
 credentials exclude the entire affected binary sidecar and its reported
 encoding, preserving a redaction coordinate instead of a credential digest.
