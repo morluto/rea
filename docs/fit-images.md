@@ -122,6 +122,8 @@ configuration-level diagnostic while every original reference remains available.
 | Unsupported, algorithm-less or value-less hashes                                               | Unverified, reported as a limitation |
 | Malformed `description`, `type`, `arch`, `os`, `compression`, `load`, `entry` or `timestamp`   | `null`, reported as a limitation     |
 | Dangling configuration reference, missing default configuration                                | Reported as a limitation             |
+| Unexplained bytes between the devicetree and external image data                               | Coverage unknown, with a limitation  |
+| Zero bytes at a mkimage padding or fill position                                               | Not an entry; may stay complete      |
 | Bytes after the devicetree and its external image data                                         | Coverage unknown, with a limitation  |
 
 Failures apply to the whole file and return no partial inventory.
@@ -132,6 +134,13 @@ entries remain available. A zero-filled tail counts as `mkimage -E` padding
 when its length matches the final external image's default alignment. Four
 bytes is the default for all image types in older versions. Newer versions
 use eight bytes for `flat_dt` images.
+
+Unexplained bytes can also lie inside the FIT, between the devicetree, the
+aligned external-data store and later images. REA reports each interior gap
+with its size and starting offset; the image entries and their declared offsets
+remain available, and coverage becomes `unknown`. A gap stays complete only
+when its position and length match mkimage padding or `-p` fill and every byte
+in it is zero. REA reads the whole gap before accepting that fill.
 
 ## Limits
 
