@@ -3,7 +3,10 @@
 `inspect-artifact` and `extract-artifact` recognize an Image4 DER container
 (`.im4p`, `.img4`, `.im4m` and the same bytes under any name) when the file
 is a DER SEQUENCE whose first element is the IA5String `IM4P`, `IMG4` or
-`IM4M`.
+`IM4M`. A file that ends inside that magic, after one to three bytes matching
+a known magic, is also claimed as `apple-img4`; inspection then reports it as
+`truncated` at the magic offset. Shorter prefixes, a mismatched magic byte, or
+a cut magic followed by more file bytes stay unrecognized.
 
 REA reads the container offline. It reports the payload type and description,
 whether a keybag is present, and the manifest properties it can decode. It
