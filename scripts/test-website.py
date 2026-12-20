@@ -5587,6 +5587,29 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertIn(("figure:flow.svg", "Start"), keys)
             self.assertNotIn(("figure:other.svg", "Start"), keys)
 
+    def test_inline_svg_paints_follow_edition_and_require_figure_labels(self):
+        from website_references import html_references
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/guide/index.html"
+            page.parent.mkdir(parents=True)
+            source = ('<svg><rect fill="url(../assets/figures/map.svg#key)" filter="url(#local)"/>'
+                      '<path stroke="url(../assets/colors.svg#red)"/></svg>'
+                      '<template><svg><g fill="url(../assets/figures/old.svg)"/></svg></template>')
+            page.write_text(source)
+            template = [polib.POEntry(msgctxt="figure:" + name, msgid="Key") for name in ("map.svg", "old.svg")]
+            keys = required_messages(root, page, template, runtime_labels=[])
+            self.assertIn(("figure:map.svg", "Key"), keys)
+            self.assertNotIn(("figure:old.svg", "Key"), keys)
+            result = website_i18n.rewrite_edition_tags(
+                root, page, source, {"code": "fr"}, figures={"assets/figures/map.svg"},
+            )
+            self.assertCountEqual(html_references(result, include_css=True), [
+                "../../assets/localized/fr/figures/map.svg#key", "#local", "../../assets/colors.svg#red",
+            ])
+            self.assertIn("url(../assets/figures/old.svg)", result)
+
     def test_inline_svg_stylesheet_uses_translated_figures_and_shared_assets(self):
         from website_references import html_references
 
