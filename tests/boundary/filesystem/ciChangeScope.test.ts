@@ -528,6 +528,15 @@ it.each(["src/domain/webCaptureDiffSchemas.ts", "src/domain/webScreenshot.ts"])(
   },
 );
 
+it("selects the packet-capture lane for its MCP bindings", async () => {
+  expect(
+    await classifyPaths(["src/server/captures/packetCaptureToolBindings.ts"]),
+  ).toMatchObject({
+    packet_capture: true,
+    signal_recording: false,
+  });
+});
+
 it("selects only the signal capture lane for its MCP bindings", async () => {
   expect(
     await classifyPaths(["src/server/signals/signalRecordingToolBindings.ts"]),

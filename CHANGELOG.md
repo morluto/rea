@@ -56,6 +56,8 @@
 
 - Run the real-browser and browser source-map checks when browser script export changes.
 
+- Run the packet-capture verifier when its MCP tool bindings change.
+
 - Run the signal-recording verifier when its MCP tool bindings change.
 
 - Include tests that reference a changed file through a module URL with a query or fragment in CI test selection. [#22368](https://github.com/morluto/rea/pull/22368). Thanks @Plastic-time.

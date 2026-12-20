@@ -113,6 +113,7 @@ const PATH_SCOPES = {
     "src/ports/captures/**",
     "src/contracts/captures/**",
     "src/composition/captures.ts",
+    "src/server/captures/**",
     "src/cli/captureCommands.ts",
     ...CAPTURE_SHARED_INPUTS,
     "scripts/verify-packet-capture.mjs",
