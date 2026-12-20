@@ -1437,10 +1437,14 @@ def build_translations(root, destination, finalize=None):
             staging.rename(destination)
             return
         previous = destination.with_name(Path(directory).name + "-previous")
-        destination.rename(previous)
         try:
+            destination.rename(previous)
             staging.rename(destination)
-        except OSError:
-            previous.rename(destination)
+        except BaseException:
+            if previous.exists():
+                if not staging.exists() and destination.is_dir():
+                    shutil.rmtree(previous)
+                elif not destination.exists():
+                    previous.rename(destination)
             raise
         shutil.rmtree(previous)
