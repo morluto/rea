@@ -29,7 +29,7 @@ function initializeGuideSearch() {
 
   const locale = () => document.documentElement.lang || undefined;
   const normalize = (text) =>
-    (/^fa(?:-|$)/i.test(locale()) ? text.replaceAll("\u200c", "") : text)
+    (/^fa(?:-|$)/i.test(locale()) ? persianSearchText(text) : text)
       .normalize("NFC")
       .replaceAll(/[\u064b-\u0652]/gu, "")
       .replaceAll(/[‘’]/g, "'")
@@ -161,4 +161,9 @@ function guideMatcher(query, normalize, labels) {
 
 function englishLabel(message, { count } = {}) {
   return message.replace("{count}", () => count);
+}
+
+function persianSearchText(text) {
+  const joined = text.replaceAll("\u200c", "");
+  return joined.replaceAll("ي", "ی").replaceAll("ك", "ک");
 }
