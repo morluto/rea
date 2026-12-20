@@ -2163,6 +2163,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     cleanup = KeyboardInterrupt() if after_publish else OSError("staging locked")
                     with (
                         patch.object(sys, "argv", ["website.py", command]),
+                        patch.object(WEBSITE, "ThreadingHTTPServer"),
                         patch.object(WEBSITE, "__file__", str(root / "scripts/website.py")),
                         patch.object(website_i18n, "languages", return_value=[]),
                         patch.object(WEBSITE, "shared_blocks", return_value={"footer": "New\n"}),
@@ -2179,6 +2180,19 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     self.assertEqual(list(site.glob(".sync-*")), [])
                     self.assertIn(str(staging), error.getvalue())
                     self.assertIn("Pages were published." if after_publish else "staging locked", error.getvalue())
+
+    def test_preview_bind_failure_does_not_rewrite_sources_or_publish(self):
+        with (
+            patch.object(sys, "argv", ["website.py", "serve"]),
+            patch.object(WEBSITE, "sync_pages") as sync,
+            patch.object(WEBSITE, "run_script") as build,
+            patch.object(WEBSITE, "ThreadingHTTPServer", side_effect=OSError("address in use")),
+            contextlib.redirect_stderr(io.StringIO()) as error,
+        ):
+            self.assertEqual(WEBSITE.main(), 1)
+        self.assertIn("address in use", error.getvalue())
+        sync.assert_not_called()
+        build.assert_not_called()
 
     def test_preview_stops_quietly_after_startup(self):
         with (
@@ -4536,6 +4550,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 self.subTest(command=command),
                 patch.object(sys, "argv", ["website.py", command]),
                 patch.object(WEBSITE, "sync_pages"),
+                patch.object(WEBSITE, "ThreadingHTTPServer"),
                 patch.object(WEBSITE, operation, side_effect=interrupted),
                 contextlib.redirect_stderr(io.StringIO()) as error,
             ):
