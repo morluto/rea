@@ -882,6 +882,41 @@ await test("navigation menus leave a canceled Escape to the active control", asy
   }
 });
 
+await test("back-to-top clears the old section before changing editions", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html><link rel="stylesheet" href="styles.css">
+     <body id="top">
+     <details class="language-picker"><summary>Language</summary>
+       <a href="/de/" data-language="de">Deutsch</a>
+     </details>
+     <section id="entry" style="margin-top:1200px">Entry</section>
+     <a class="back-to-top" href="#top">Top</a>
+     <script src="main.js"></script>`,
+  );
+  await page.route("https://rea.tools/de/", (route) =>
+    route.fulfill({ body: "Deutsch" }),
+  );
+  const length = await page.evaluate(() => {
+    history.replaceState({ preview: true }, "", "?preview=1#entry");
+    document.getElementById("entry").scrollIntoView();
+    return history.length;
+  });
+  await page.locator(".back-to-top").click({ timeout: 3000 });
+  await page.waitForFunction(() => window.scrollY === 0);
+  assert.deepEqual(
+    await page.evaluate(() => [location.search, history.state, history.length]),
+    ["?preview=1", { preview: true }, length],
+  );
+  await page.locator("summary").click();
+  await page.getByText("Deutsch").click();
+  assert.equal(page.url(), "https://rea.tools/de/");
+});
+
 await test("back-to-top follows a fragment resolved against another document", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
