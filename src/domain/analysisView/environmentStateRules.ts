@@ -631,10 +631,12 @@ export const recordedItemCount = (
 export const formatItemCount = (
   count: number,
   observed: JsonValue,
-): JsonValue =>
-  typeof observed === "string"
+): JsonValue => {
+  if (typeof observed !== "string") return count;
+  return observed.startsWith("0")
     ? String(count).padStart(observed.length, "0")
-    : count;
+    : String(count);
+};
 
 export const renderStateEntity = (
   entity: StateEntity,
