@@ -55,6 +55,11 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
             ["「Export notes」（匯出筆記）最終做了什麼？", "chinese"],
             ["Ｇｈｉｄｒａのセットアップ", "ja-ghidra"],
             ["ഡെസ്\u200cക്\u200cടോപ്പ് ആപ്പിനായി ഒരു പരിസ്ഥിതി നിർമ്മിക്കുക", "desktop"],
+            ["ماذا يحدث عندما تنقر Export؟", "browser-ar"],
+            [
+              "Que se passe-t-il quand vous cliquez sur Exporter ?",
+              "browser-fr",
+            ],
             ["پیکربندی", "setup"],
             ["كتاب", "book"],
             ["Bilgisayarınızı hazırlayın", "computer"],
@@ -119,7 +124,13 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
   document.documentElement.lang = "fa-IR";
   assert.deepEqual(await lookup("پيكربندي"), ["#setup"]);
   assert.deepEqual(await lookup("کتاب"), ["#book"]);
+  document.documentElement.lang = "fr";
+  assert.deepEqual(await lookup("Exporter?"), ["#browser-fr"]);
+  assert.deepEqual(await lookup("Exporter ?"), ["#browser-fr"]);
   document.documentElement.lang = "ar";
+  assert.deepEqual(await lookup("Export?"), ["#browser-ar"]);
+  assert.deepEqual(await lookup("Export؟"), ["#browser-ar"]);
+  assert.deepEqual(await lookup("Export!"), []);
   assert.deepEqual(await lookup("کتاب"), []);
   document.documentElement.lang = "tr";
 
