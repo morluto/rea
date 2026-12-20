@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Keep recorded list membership in simulated environments when `hasNextPage: true` or `isLastPage: false` indicates more results. Thanks @Plastic-time.
+- Keep recorded list membership in simulated environments when `hasNextPage: true` or `isLastPage: false` indicates more results. [#22454](https://github.com/morluto/rea/pull/22454). Thanks @Plastic-time.
 
 - Skip formatting selected MCP Evidence views after cancellation reaches delivery. The retained view and its parent remain available.
 
