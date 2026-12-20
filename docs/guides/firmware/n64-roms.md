@@ -123,10 +123,16 @@ a five-byte file starting with `37 80 40 12` reports `field: "header"`,
 `available_bytes: 5` and `required_bytes: 64`. Obtain the complete dump
 before checking its swap alignment.
 
-With a complete header, an odd `.v64` length or an `.n64` length that is
-not a multiple of 4 is malformed because its byte order cannot be normalized.
-A `.z64` image needs no swap. A boot address outside KSEG0/KSEG1, or one
-that is not 4-byte aligned, is malformed.
+With a complete header, `inspect-artifact --json` rejects an odd v64
+length or an n64 length that is not a multiple of 4 during format
+selection. Check for `code: "target_unavailable"` and
+`details.constraint: "file_format_rejected"`. The same refusal applies
+to a boot address outside KSEG0/KSEG1 or without four-byte alignment.
+
+For example, a 63-byte v64 capture reports a truncated header, while
+a 65-byte capture with an otherwise valid header fails the swap alignment
+check. Read `details.reason` to identify the failed check. A 65-byte z64
+capture needs no swap and can reach inventory.
 
 Retail cartridge masks stop at 64 MiB (512 Mbit, 67,108,864 bytes). A larger
 file is refused before its bytes are swapped. The refusal is the fixed
