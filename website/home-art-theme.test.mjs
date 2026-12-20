@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 await test("hero video pauses when the light theme hides its scene and resumes in dark", async (t) => {
@@ -120,4 +121,40 @@ await test("hero video pauses when the light theme hides its scene and resumes i
     callsBeforeBlockedReturns,
     "an ended scene does not restart",
   );
+});
+
+await test("showcase rotation respects focus present at startup", async (t) => {
+  const animate = t.mock.fn(() => ({ pause() {}, cancel() {} }));
+  const tab = { addEventListener() {} };
+  const list = { querySelectorAll: () => [tab, tab] };
+  let focused = true;
+  const root = {
+    matches: (selector) => selector === ":focus-within" && focused,
+    addEventListener() {},
+    querySelector: (selector) =>
+      selector === ".showcase-progress" ? { animate } : list,
+  };
+  globalThis.document = {
+    hidden: false,
+    addEventListener() {},
+    querySelector: (selector) =>
+      selector === "[data-showcase-tabs]" ? root : null,
+  };
+  globalThis.window = {
+    matchMedia: () => ({ matches: false, addEventListener() {} }),
+  };
+  t.after(() => {
+    delete globalThis.document;
+    delete globalThis.window;
+  });
+
+  const source = new URL("./public/assets/home.js", import.meta.url);
+  const code = readFileSync(source, "base64");
+  await import(`data:text/javascript;base64,${code}#focused`);
+  assert.equal(animate.mock.callCount(), 0);
+  assert.equal(list.hidden, false);
+
+  focused = false;
+  await import(`data:text/javascript;base64,${code}#unfocused`);
+  assert.equal(animate.mock.callCount(), 1);
 });
