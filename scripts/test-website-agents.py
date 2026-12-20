@@ -271,6 +271,20 @@ class AgentPublishingChecks(unittest.TestCase):
                 self.assertEqual(rendered.select_one("pre code").text, "run \\\n  --flag\n\ndone\n")
                 self.assertIsNotNone(rendered.select_one("p br"))
 
+    def test_word_break_between_code_spans_does_not_insert_backticks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<head></head><main><section class="article-section" id="demo">'
+                            '<h2>Demo</h2><p><code>long</code><wbr><code>_name</code></p>'
+                            '<p><kbd>Ctrl</kbd><wbr><kbd>+C</kbd></p></section></main>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                rendered = BeautifulSoup(MarkdownIt().render(content), "html.parser")
+                self.assertEqual([code.text for code in rendered.select("p code")], ["long_name", "Ctrl+C"])
+
     def test_adjacent_code_spans_in_download_and_section_copy(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
