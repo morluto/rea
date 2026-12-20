@@ -4752,6 +4752,20 @@ class WebsiteTranslationChecks(unittest.TestCase):
             edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
             self.assertEqual(website_i18n.apply_edits(source, list(edits)), source.replace("../data", "../../../data"))
 
+    def test_localized_figure_rebases_external_paint_and_keeps_local_filters(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            path = site / "assets/figures/demo.svg"
+            path.parent.mkdir(parents=True)
+            source = ('<svg xmlns="http://www.w3.org/2000/svg">'
+                      '<rect fill="url(../palette.svg#blue)" filter="url(#local)"/>'
+                      '<g xml:base="https://example.org/"><path stroke="url(colors.svg#red)"/></g></svg>')
+            edits = website_i18n.figure_resource_edits(website_i18n.FigureDocument(source), path, site, "fr", set())
+            rendered = ET.fromstring(website_i18n.apply_edits(source, edits))
+            self.assertEqual(rendered[0].get("fill"), 'url("../../../palette.svg#blue")')
+            self.assertEqual(rendered[0].get("filter"), "url(#local)")
+            self.assertEqual(rendered[1][0].get("stroke"), "url(colors.svg#red)")
+
     def test_localized_svg_images_still_resolve_to_shared_assets(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

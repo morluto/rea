@@ -20,7 +20,7 @@ import polib
 
 from website import ElementContext, HeadTitleParser, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES, SITE_ORIGIN, first_attributes, is_css_style, remove_publication_staging
 from website_references import (
-    css_references, rewrite_stylesheet_urls,
+    css_references, rewrite_stylesheet_urls, SVG_URL_PRESENTATION_ATTRIBUTES,
     declaration_urls, local_reference, reference_attributes, refresh_target, rewrite_declaration_urls,
     preserve_empty_delimiters, split_reference, srcset_attribute, srcset_candidates, srcset_references,
 )
@@ -1443,7 +1443,8 @@ def figure_resource_edits(document, path, site, code, figures):
         has_href = node.tag in ("a", "image", "feimage", "use", "lineargradient", "radialgradient", "pattern",
                                 "textpath", "mpath")
         style = node.attrs.get("style") if node.tag != "tspan" and "style" in node.attribute_spans else None
-        if not has_href and not style:
+        paints = SVG_URL_PRESENTATION_ATTRIBUTES.intersection(node.attribute_spans) if node.namespace == "svg" else set()
+        if not has_href and not style and not paints:
             continue
         ancestor = node
         while ancestor and "xml:base" not in ancestor.attrs:
@@ -1456,6 +1457,13 @@ def figure_resource_edits(document, path, site, code, figures):
             ))
             if updated != style:
                 yield attribute_edit(node, "style", updated)
+        for name in sorted(paints):
+            declaration = f"{name}:{node.attrs[name]}"
+            updated = rewrite_declaration_urls(declaration, lambda value: relative_reference(
+                value, path, output, site, (), code, (),
+            ))
+            if updated != declaration:
+                yield attribute_edit(node, name, updated.partition(":")[2])
         if not has_href:
             continue
         for name in ("href", "xlink:href"):
