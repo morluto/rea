@@ -559,6 +559,8 @@
 
 - Hash the release archive once per package update check and reuse its digest for repeated npm metadata requests.
 
+- Speed up architecture checks by skipping comment parsing in files with no comment openers.
+
 - Fetch cache retention scripts and key inputs in one verified request to avoid checkout timeouts.
 
 - Reuse authored page text and prose spans when preparing every website language edition.

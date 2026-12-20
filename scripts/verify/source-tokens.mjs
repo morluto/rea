@@ -441,8 +441,11 @@ export const tokenize = (source) => scan(source, true);
  */
 export const blankComments = (
   source,
-  comments = scan(source, false).comments,
+  comments = source.includes("//") || source.includes("/*")
+    ? scan(source, false).comments
+    : [],
 ) => {
+  if (comments.length === 0) return source;
   const parts = [];
   let last = 0;
   for (const { text, end } of comments) {
