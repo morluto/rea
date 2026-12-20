@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Refresh the CLI update notice when the selected npm registry changes. Thanks @Plastic-time.
+
 - Reject a doubled opening bracket in a single `--filter-output` index before running the command. [#22827](https://github.com/morluto/rea/pull/22827). Thanks @Plastic-time.
 
 - Preserve emoji and single-space lines in long double-quoted YAML output. [#22779](https://github.com/morluto/rea/pull/22779). Thanks @Plastic-time.
