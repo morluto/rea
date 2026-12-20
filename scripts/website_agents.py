@@ -310,7 +310,10 @@ def prepare_markdown(site):
         labelled_links = main.select("a[href][aria-labelledby]")
         if labelled_links:
             requested = {key for link in labelled_links for key in link["aria-labelledby"].split()}
-            labels = {node["id"]: label_text(node) for node in soup.select("[id]") if node["id"] in requested}
+            labels = {
+                node["id"]: (node.get("aria-label") or "").strip() or label_text(node)
+                for node in soup.select("[id]") if node["id"] in requested
+            }
             for link in labelled_links:
                 names = (labels.get(key) for key in dict.fromkeys(link["aria-labelledby"].split()))
                 if label := " ".join(filter(None, names)):
