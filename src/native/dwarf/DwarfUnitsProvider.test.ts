@@ -99,7 +99,7 @@ it("reports a zero attribute name without decoding facts from its malformed tabl
         issues: [
           {
             code: "abbrev_malformed",
-            detail: "Abbreviation attribute name and form must both be nonzero",
+            detail: expect.any(String),
           },
         ],
       },

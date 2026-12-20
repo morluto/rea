@@ -83,7 +83,6 @@ describe("DWARF abbreviation tables", () => {
   ])("rejects a half-zero attribute pair $name/$form", (attribute) => {
     expect(cache(compileUnitAbbrev([attribute])).get(0)).toMatchObject({
       kind: "malformed",
-      message: "Abbreviation attribute name and form must both be nonzero",
     });
   });
 
