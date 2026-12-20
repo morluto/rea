@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Complete enum values for repeatable CLI options such as `rea doctor --provider`, including the `--provider=value` form.
+
 - Keep a website draft route available after a failed write and report whether the page was created if staging cleanup fails. [#22283](https://github.com/morluto/rea/pull/22283). Thanks @ShuaixinHuang.
 
 - Report Python analysis-efficiency tests that unittest would silently skip because of their filenames. [#22348](https://github.com/morluto/rea/pull/22348). Thanks @Plastic-time.
