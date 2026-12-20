@@ -347,3 +347,54 @@ await test("the home page navigation is omitted from printed output", async (t) 
     "on-screen navigation stays available",
   );
 });
+
+await test("the contributor search is omitted from printed output", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  const body =
+    '<!doctype html><html lang="en"><head>' +
+    '<link rel="stylesheet" href="/assets/styles.css"></head><body>' +
+    '<div class="contributors-toolbar"><h2 id="contributors-title">Contributors</h2>' +
+    '<div class="contributors-search"><label for="contributor-search">Find a contributor</label>' +
+    '<input id="contributor-search" type="search" placeholder="GitHub username" /></div></div>' +
+    '<ul class="contributors-grid"><li><a class="contributor-card" href="/person">@person</a></li></ul>' +
+    "</body></html>";
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === "/")
+      return route.fulfill({ contentType: "text/html", body });
+    if (url.pathname === "/assets/styles.css") {
+      return route.fulfill({
+        contentType: "text/css",
+        path: fileURLToPath(
+          new URL("public/assets/styles.css", import.meta.url),
+        ),
+      });
+    }
+    return route.abort();
+  });
+  await page.emulateMedia({ media: "print" });
+  await page.goto(origin + "/");
+  const search = page.locator(".contributors-search");
+  const display = () =>
+    search.evaluate((element) => getComputedStyle(element).display);
+  assert.equal(await display(), "none");
+  assert.equal(
+    await page
+      .locator(".contributors-grid")
+      .evaluate((element) => getComputedStyle(element).display),
+    "grid",
+    "the contributor directory remains printable",
+  );
+  await page.emulateMedia({ media: "screen" });
+  assert.equal(
+    await display(),
+    "grid",
+    "on-screen contributor search stays available",
+  );
+});
