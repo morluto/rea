@@ -28,7 +28,9 @@ export const mcpHttpHostSchema = z
   .trim()
   .min(1)
   .refine(
-    (host) => isIPv6(host) || normalizeHttpHostname(host) !== undefined,
+    (host) =>
+      isIPv6(host) ||
+      (!host.startsWith("[") && normalizeHttpHostname(host) !== undefined),
     "Expected a host name or IP address without URL components or ports",
   );
 
