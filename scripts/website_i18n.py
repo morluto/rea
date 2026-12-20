@@ -1203,13 +1203,23 @@ def render_fallback(root, path, language, page_languages, messages, suggestions=
 def figure_resource_edits(document, path, site, code, figures):
     output = site / localized_figure_path(path.relative_to(site), code)
     for node in document.nodes:
-        if node.tag not in ("a", "image", "feimage", "use", "lineargradient", "radialgradient", "pattern",
-                            "textpath", "mpath"):
+        has_href = node.tag in ("a", "image", "feimage", "use", "lineargradient", "radialgradient", "pattern",
+                                "textpath", "mpath")
+        style = node.attrs.get("style") if node.tag != "tspan" else None
+        if not has_href and not style:
             continue
         ancestor = node
         while ancestor and "xml:base" not in ancestor.attrs:
             ancestor = ancestor.parent
         if ancestor:
+            continue
+        if style:
+            updated = rewrite_declaration_urls(style, lambda value: relative_reference(
+                value, path, output, site, (), code, (),
+            ))
+            if updated != style:
+                yield attribute_edit(node, "style", updated)
+        if not has_href:
             continue
         for name in ("href", "xlink:href"):
             value = node.attrs.get(name)
