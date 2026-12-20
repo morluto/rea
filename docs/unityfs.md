@@ -48,6 +48,19 @@ encryption/padding flag is interpreted by producer revision, and ambiguous
 revisions retain unknown layout coverage. Unread block counts and data offsets
 are null, never invented zeroes.
 
+When an inventory lists only the root, read `directory_status` alongside
+`engine_version` in the root's `format_metadata`. For example, a format 8
+bundle with `flags` 579 (`0x243`) can give three different results depending
+on the declared revision.
+
+- `2019.4.20f1` gives `encrypted`.
+- `0.0.0` gives `unsupported-layout` because the flag meaning is ambiguous.
+- `2021.3.32f1c1` uses the bit for padding. A readable directory gives
+  `available` and exposes its members.
+
+In the first two cases, `block_count`, `data_start` and `data_hash` are
+`null`. The inventory leaves the bundle's contents unknown.
+
 These are malformed-input errors: a declared size that excludes the bundle's
 header, directory or data blocks; node paths outside the block stream; and
 counts that cannot fit their table. A header cut off by the end of the file,
