@@ -14,8 +14,8 @@ from markdownify import MarkdownConverter
 import yaml
 
 from website import (
-    NOTES_FIXTURES, SITE_ORIGIN, available_markdown_sidecar, indexable_pages,
-    page_route, page_url, write_download_member,
+    NOTES_FIXTURES, SITE_ORIGIN, SOCIAL_FIGURES, available_markdown_sidecar, indexable_pages,
+    page_route, page_url, social_image_path, write_download_member,
 )
 from website_references import URL_EDGE_SPACE, valid_html_id
 
@@ -27,6 +27,16 @@ SKILL_INDEX_PATH = f"{DISCOVERY_DIRECTORY}/index.json"
 AI_CATALOG_PATH = ".well-known/ai-catalog.json"
 ARD_PATH = ".well-known/ard.json"
 DISCOVERY_PATHS = (SKILL_ARCHIVE_PATH, SKILL_INDEX_PATH, AI_CATALOG_PATH, ARD_PATH)
+
+
+SITEMAP_PATH = "sitemap.xml"
+NOTES_DOWNLOAD_PATH = "examples/notes-example.zip"
+
+
+def generated_asset_paths():
+    images = {social_image_path(route) for route in SOCIAL_FIGURES}
+    images.update(("favicon.ico", "assets/rea-social-card.png"))
+    return (SITEMAP_PATH, NOTES_DOWNLOAD_PATH, *DISCOVERY_PATHS, *sorted(images))
 
 
 def write_json(path, value):
