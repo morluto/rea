@@ -1631,6 +1631,7 @@
 * **ci:** score shard placements without copying every candidate schedule ([#21750](https://github.com/morluto/rea/issues/21750)) ([c26f7c0](https://github.com/morluto/rea/commit/c26f7c051497cae0853df5d4c94bde394575a199))
 * **ci:** select CodeQL languages on Linux ARM64 ([#20203](https://github.com/morluto/rea/issues/20203)) ([7630ef0](https://github.com/morluto/rea/commit/7630ef0aeaf9600bda016acce38eab5b5e70fd39))
 * **ci:** select workflow-policy tests for title changes ([#20607](https://github.com/morluto/rea/issues/20607)) ([2fc7144](https://github.com/morluto/rea/commit/2fc7144a8570d378e5820b7fda0e206aded97e17))
+* **ci:** skip comment scanning when source has no comment openers ([#22104](https://github.com/morluto/rea/issues/22104)) ([2fcd42e](https://github.com/morluto/rea/commit/2fcd42eee8d824dab38afd2c0e9ac3d20b35231a))
 * **ci:** skip duplicate npm audits on matching test shards ([#20774](https://github.com/morluto/rea/issues/20774)) ([29f9216](https://github.com/morluto/rea/commit/29f9216ff8800a454403e0289829fa3da9d3870c))
 * **ci:** skip main evidence downloads for empty PR diagnostics ([#21677](https://github.com/morluto/rea/issues/21677)) ([5c5b024](https://github.com/morluto/rea/commit/5c5b024cdc4efa01c14b9dbad28e6e15f211277b))
 * **ci:** skip main run lookups without PR failures ([#20719](https://github.com/morluto/rea/issues/20719)) ([3be6007](https://github.com/morluto/rea/commit/3be60073eb94a687b88ab4a108a910ebdc6f9542))
