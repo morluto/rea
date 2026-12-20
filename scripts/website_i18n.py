@@ -563,13 +563,18 @@ def prose_units(source, path):
 def document_prose_units(document, path):
     source = document.source
     units = []
-    shared_bounds = [
-        (
-            source.find(f"<!-- website:{name}:start -->"),
-            source.find(f"<!-- website:{name}:end -->"),
-        )
-        for name in ("sharing", "header", "footer")
-    ]
+    shared_bounds = []
+    starts = {}
+    for node in document.nodes:
+        if node.tag != "!--" or node.in_template:
+            continue
+        marker = re.fullmatch(r"<!-- website:(sharing|header|footer):(start|end) -->", source[node.start:node.open_end])
+        if marker:
+            name, boundary = marker.groups()
+            if boundary == "start":
+                starts[name] = node.start
+            elif name in starts:
+                shared_bounds.append((starts.pop(name), node.start))
 
     def context(start):
         if any(0 <= begin < start < end for begin, end in shared_bounds):

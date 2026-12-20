@@ -4476,6 +4476,16 @@ class WebsiteTranslationChecks(unittest.TestCase):
         self.assertEqual(website_i18n.render_attributes(source, "guide", messages),
                          source.replace('alt="Local"', 'alt="Page"').replace('alt="Shared"', 'alt="Commun"'))
 
+    def test_prose_context_ignores_marker_examples(self):
+        for region in ("sharing", "header", "footer"):
+            with self.subTest(region=region):
+                start = f"<!-- website:{region}:start -->"
+                end = f"<!-- website:{region}:end -->"
+                source = (f'<body><script>const marker = "{start}"</script><p>Local</p>'
+                          f'<template>{end}</template>{start}<p>Common</p>{end}<p>After</p></body>')
+                self.assertEqual([(unit[0], unit[1]) for unit in website_i18n.prose_units(source, "guide")],
+                                 [("page:guide", "Local"), ("shared", "Common"), ("page:guide", "After")])
+
     def test_attribute_context_tracks_shared_header_boundaries(self):
         source = ('<img alt="Before"><!-- website:header:start -->'
                   '<img alt="Inside" title="Label"><!-- website:header:end --><img alt="After">')
