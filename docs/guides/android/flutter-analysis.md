@@ -68,9 +68,10 @@ server; older servers keep the complete request after schema discovery.
 
 `inspect_dart_aot` reads one ABI's `libapp.so` in full and reports:
 
-- **Snapshot sections** — the four `_kDart*Snapshot*` symbols located
+- **Snapshot sections** — the profile's `_kDart*Snapshot*` symbols located
   through the ELF **dynamic symbol table** (ELF32 and ELF64, little-endian,
-  every read bounds-checked), each with file offset, size, and — for data
+  every read bounds-checked): four for legacy-split and two for unified,
+  each with file offset, size, and — for data
   sections, which carry the `f5f5dcdc` magic — the parsed header kind and
   length (the stored length excludes the four magic bytes). Data headers
   whose declared snapshot length does not fit their symbol retain their
