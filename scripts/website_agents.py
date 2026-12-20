@@ -73,6 +73,17 @@ class ReadingMarkdown(MarkdownConverter):
                 text = escape_dash_lines(text)
         return text.replace("<", "&lt;")
 
+    def convert_soup(self, main):
+        if main.select_one("code[hidden]") is not None:
+            main = copy(main)
+        for code in main.find_all("code"):
+            if code.parent is None or code.find_parent("pre") is not None:
+                continue
+            while getattr(code.next_sibling, "name", None) == "code":
+                sibling = code.next_sibling.extract()
+                code.extend(list(sibling.contents))
+        return super().convert_soup(main)
+
     def convert_p(self, el, text, parent_tags):
         if "_inline" not in parent_tags:
             text = escape_dash_lines(text)
@@ -270,12 +281,6 @@ def prepare_markdown(site):
             parts = parts[1:]
         index = index_guide(site, edition, path, main, indexes)
         canonical = page_url(site, path)
-        for code in main.find_all("code"):
-            if code.parent is None or code.find_parent("pre") is not None:
-                continue
-            while getattr(code.next_sibling, "name", None) == "code":
-                sibling = code.next_sibling.extract()
-                code.extend(list(sibling.contents))
         for node in main.find_all(True):
             if node.name == "span" and not flow_classes.isdisjoint(node.get("class", ())):
                 node.name = "div"
