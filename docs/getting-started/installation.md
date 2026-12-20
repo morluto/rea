@@ -464,6 +464,21 @@ A scoped report has `scope.mode: "explicit"`. Its `scope_checks` determine
 `environment_healthy` summarizes the full audit. `--target` adds a target check,
 but the report remains audit-wide unless a scope option is also supplied.
 
+If a workflow requires both an agent registration and Ghidra, check them
+together. For example, a working Qwen Code registration can pass the first
+check even when its saved `GHIDRA_INSTALL_DIR` points to a missing directory.
+
+```sh
+rea doctor --client qwen_code --json
+rea doctor --client qwen_code --provider ghidra --json
+```
+
+In that case, the second command exits 1. Look through `scope_checks` for
+`ghidra-installation`. The row named `ghidra` can show the configured path
+and `ok: true` while `ghidra-installation` reports `config_drift`. Verify
+the installation directory recorded by the client before changing its
+registration.
+
 Without a scope option, `healthy` also counts clients and providers you never
 set up, so a working setup can report `healthy: false`. The audit-wide report
 then includes `configured_scope`: the registered clients (any registration state
