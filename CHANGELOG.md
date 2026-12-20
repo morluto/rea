@@ -20,6 +20,8 @@
 
 - Keep simulated list pages that use `maxSize`, `maxResults` or `max_results` when later items add optional fields. [#22491](https://github.com/morluto/rea/pull/22491). Thanks @Plastic-time.
 
+- Require the recorded values for a simulated document write when its reply echoes only the request body. [#22650](https://github.com/morluto/rea/pull/22650). Thanks @Plastic-time.
+
 - Complete enum values for repeatable CLI options such as `rea doctor --provider`, including the `--provider=value` form. [#22433](https://github.com/morluto/rea/pull/22433). Thanks @Plastic-time.
 
 - Skip formatting selected MCP Evidence views after cancellation reaches delivery. The retained view and its parent remain available.

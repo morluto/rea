@@ -763,6 +763,10 @@ every MCP session and `data/get` then see:
 | bulk `update` or `delete` | A `DELETE`, `PUT` or `PATCH` at a collection, or a `POST` to it plus `delete`, `remove` or `destroy`, applies its effect to every entity the body names, as recorded: an array of ids or of objects carrying the id field, at the root or as the body's one array member (`{"IDs": […], "Read": true}`).                                                                                            |
 | `document`                | Merges the body into the plan's document object, or replaces it for `PUT`.                                                                                                                                                                                                                                                                                                                          |
 
+When a document write echoes the request body without returning the full
+updated document, the call must include each recorded member with its
+recorded value. Otherwise the reply would describe a different change.
+
 An update's unsent changes follow the plan's rules. A `held-clock` is a clock
 the client sends back as it read it and the application stamps anew (Ghost's
 `updated_at`): the call must send the entity's value and the field takes the
