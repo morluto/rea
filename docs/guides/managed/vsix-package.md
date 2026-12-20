@@ -68,8 +68,19 @@ manifests.
 `engines.vscode` range, with `disagreement` when both are present and differ.
 `target_platform` is the vsixmanifest Identity `TargetPlatform`.
 `entry_points.main` and `entry_points.browser` report the lookup results
-under `extension/`. When `present` is true, use the returned `path` to find
-the selected file in `contents`. It can differ from the manifest spelling.
+under `extension/`. When `present` is true, find every row in `contents` with
+the returned `path`. It can differ from the manifest spelling.
+
+For example, if `main` is `"./entry.js"`, both `extension/entry.js` and
+`./extension/entry.js` have the logical path `extension/entry.js`. The
+report can show `present: true` and complete inventory coverage even when
+those two members contain different bytes. Compare their stored `name`
+and `uncompressed_size` and check `limitations` before attributing code to
+a single member.
+
+The same collision on `extension/package.json` has a different effect.
+REA requires a unique package manifest, so `package_identity` and
+`entry_points.main` are both null even when one copy declares a main file.
 
 For example, suppose `extension/package.json` declares `"main": "./out"`
 and the archive contains both `extension/out/start.js` and
