@@ -17,8 +17,11 @@ configuration state:
   `illegal` slots). Page `state` is ESP-IDF's `PageState`: `empty`, `active`,
   `full`, `freeing`, `corrupt` (0xfffffff0, written by firmware), `invalid` (0)
   or `unknown`. `header_crc_valid` is reported separately, and
-  `entries_decoded` says whether the page's entries were walked: only a valid
-  header in the `active`, `full` or `freeing` state is.
+  `entries_decoded` says whether the page's entries were walked. It is true
+  only for a page whose header CRC32 is valid, whose format byte is v1
+  (`0xff`) or v2 (`0xfe`), and whose state is `active`, `full` or `freeing`;
+  an active page with a valid header CRC32 but any other format byte has
+  `entries_decoded: false` and increments `undecoded_page_count`.
 - Reconstruct namespace tables (`ns_index = 0`), primitive settings (`u8`..`u64`,
   `i8`..`i64`, and `float`/`double` as `value_float`), UTF-8 strings (`sz`), v1
   single-page blobs, and v2 multi-chunk `BLOB_IDX` + `BLOB_DATA` payloads with
@@ -30,8 +33,11 @@ configuration state:
   header, 32-byte item header, and variable-length payload, and apply ESP-IDF's
   item-header consistency rules (`Item::checkHeaderConsistency`): span per
   type, chunk index, and a variable item's span matching its length. An item
-  that fails either is not trusted; the walk advances one slot so later intact
-  keys remain visible, and the page's `inconsistent_item_count` counts it.
+  header that fails its CRC32 or a consistency rule is not trusted; the walk
+  advances one slot so later intact keys remain visible, and the page's
+  `inconsistent_item_count` counts it. A payload that fails its CRC32 is still
+  reported, with `crc_valid: false` and `completeness: "crc_mismatch"`, and does
+  not move the walk by itself.
 
 Check `completeness` before using `superseded` to choose a value. For example,
 if a newer copy of the string `host` fails its data CRC, both rows can show
@@ -99,10 +105,15 @@ summary. Read retained entries, pages, namespaces or anomalies through
   bytes as a blob digest and preview, and a key is shown byte-for-byte as
   Latin-1, each with an anomaly.
 - Orphan `BLOB_DATA` chunks without a matching `BLOB_IDX` record are surfaced
-  with `data_type: "blob_data_orphan"` and `completeness: "missing_chunks"`.
+  with `data_type: "blob_data_orphan"`. They carry
+  `completeness: "missing_chunks"` when their own payload CRC32 is valid, and
+  `completeness: "crc_mismatch"` otherwise.
   An older copy of a chunk whose newer copy a recovered blob used, which an
-  interrupted page move leaves, is `data_type: "blob_data_copy"` with
-  `superseded: true`, and does not make coverage partial.
+  interrupted page move leaves, is `data_type: "blob_data_copy"`. It is
+  `superseded: true` only when the newer copy's payload CRC32 is valid; when
+  that newer copy is damaged, the intact older copy reads `superseded: false`.
+  A copy whose own payload fails CRC32 reads `completeness: "crc_mismatch"`,
+  and that mismatch makes coverage `partial` even when the copy is superseded.
 
 ## Sources
 
