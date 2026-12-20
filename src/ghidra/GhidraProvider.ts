@@ -853,12 +853,39 @@ const inspectWindowsP0TargetSupport = (
         "GameCube DOL analysis is not part of Windows Ghidra P0; it is verified on POSIX hosts only.",
       diagnostics,
     };
+  // Mach-O imports through the same host-neutral Ghidra loader lane as PE;
+  // the Windows native ownership boundary is format-agnostic. Admission
+  // mirrors the POSIX slice/architecture rules.
+  if (target.format === "mach-o" || target.format === "mach-o-universal") {
+    if (!GHIDRA_ARCHITECTURES[target.architecture])
+      return {
+        status: "unsupported",
+        code: "architecture_unsupported",
+        reason: `Ghidra v1 has no ${target.architecture} lane. ${admittedArchitecturesText()}`,
+        diagnostics,
+      };
+    // A universal Mach-O is thinned to its admitted slice before import. Any
+    // other multi-architecture Mach-O has no slice range Ghidra can enforce.
+    if (
+      target.format === "mach-o-universal"
+        ? !target.availableArchitectures.includes(target.architecture)
+        : target.availableArchitectures.length > 1
+    )
+      return {
+        status: "unsupported",
+        code: "architecture_unsupported",
+        reason:
+          "Ghidra v1 can import only the admitted slice of a universal Mach-O, and this target has no admitted slice for its selected architecture; analyze a thinned Mach-O slice instead.",
+        diagnostics,
+      };
+    return { status: "supported", code: null, reason: null, diagnostics };
+  }
   if (target.format !== "pe")
     return {
       status: "unsupported",
       code: "target_format_unsupported",
       reason:
-        "Windows Ghidra P0 accepts native PE, DOS MZ, and explicitly selected raw 6502 targets only.",
+        "Windows Ghidra P0 accepts native PE, Mach-O, DOS MZ, and explicitly selected raw 6502 targets only.",
       diagnostics,
     };
   if (!WINDOWS_P0_NATIVE_PE_ARCHITECTURES.includes(target.architecture))

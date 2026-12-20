@@ -926,6 +926,34 @@ describe("Ghidra Mach-O slice support", () => {
         },
       });
   });
+  it("admits Mach-O targets on Windows P0 through the host-neutral loader lane", () => {
+    const windows = provider(installationHost("win32"));
+    expect(
+      windows.inspectTargetSupport(executableTarget("mach-o", "arm64")),
+    ).toMatchObject({ status: "supported" });
+    const universal: BinaryTarget = {
+      path: "/tmp/fixture",
+      sha256: "a".repeat(64),
+      kind: "executable",
+      format: "mach-o-universal",
+      architecture: "arm64",
+      availableArchitectures: ["x86_64", "arm64"],
+      universalSlice: { offset: 0, size: 32 },
+    };
+    expect(windows.inspectTargetSupport(universal)).toMatchObject({
+      status: "supported",
+    });
+    expect(
+      windows.inspectTargetSupport({
+        ...universal,
+        availableArchitectures: ["x86_64"] as const,
+      }),
+    ).toMatchObject({
+      status: "unsupported",
+      code: "architecture_unsupported",
+      reason: expect.stringContaining("universal Mach-O"),
+    });
+  });
   it("opens a selected project's universal Program under its container digest", async () => {
     const root = await createTestTempDirectory("rea-universal-project-");
     await mkdir(join(root, "selected.rep"));
