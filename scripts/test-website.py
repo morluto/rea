@@ -2991,6 +2991,22 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             errors = VERIFY.check_site(site)[3]
             self.assertEqual(len([e for e in errors if "invalid HTML ID" in e]), 4)
 
+    def test_preload_assets_require_files(self):
+        asset_types = ("audio", "font", "image", "script", "style", "track", "video")
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "docs").mkdir()
+            (site / "docs/index.html").write_text("<h1>Docs</h1>")
+            (site / "asset.dat").write_bytes(b"asset")
+            for asset_type in asset_types:
+                with self.subTest(asset_type=asset_type):
+                    (site / "index.html").write_text(
+                        f'<link rel="PRELOAD" as="{asset_type.title()}" href="docs/?{asset_type}">'
+                        f'<link rel="preload" as="{asset_type}" href="asset.dat">'
+                        '<link rel="preload" as="fetch" href="docs/?fetch">')
+                    errors = [e for e in VERIFY.check_site(site)[3] if "missing local target" in e]
+                    self.assertEqual(errors, [f"index.html: missing local target: docs/?{asset_type}"])
+
     def test_assets_cannot_resolve_to_a_directory_index(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
