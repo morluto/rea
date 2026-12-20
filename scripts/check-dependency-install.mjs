@@ -80,19 +80,25 @@ const dependencyInstallProblems = (
       if (!manifest?.isFile())
         return [`${name}: installed package.json is missing`];
       const contents = readFileSync(manifestPath, "utf8");
-      let installedVersion;
+      let installedManifest;
       try {
-        installedVersion = parsePackageJson(contents)?.version;
+        installedManifest = parsePackageJson(contents);
       } catch {
         return [`${name}: installed package.json is not valid JSON`];
       }
+      const installedVersion = installedManifest?.version;
       if (typeof installedVersion !== "string" || installedVersion.length === 0)
         return [`${name}: installed package.json has no version`];
-      return installedVersion === expected
-        ? []
-        : [
-            `${name}: installed package.json version ${JSON.stringify(installedVersion)}, expected ${expected}`,
-          ];
+      if (installedVersion !== expected)
+        return [
+          `${name}: installed package.json version ${JSON.stringify(installedVersion)}, expected ${expected}`,
+        ];
+      const expectedName = rootLock.packages[key].name ?? name;
+      if (installedManifest.name !== expectedName)
+        return [
+          `${name}: installed package.json name ${JSON.stringify(installedManifest.name) ?? "(missing)"}, expected ${expectedName}`,
+        ];
+      return [];
     });
 };
 
