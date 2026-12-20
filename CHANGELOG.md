@@ -51,6 +51,8 @@
 
 - Report a macOS package CPIO payload cut inside its odc magic as truncated.
 
+- Verify whether a caller-selected Solidity metadata file matches the IPFS commitment in local EVM bytecode. [#14967](https://github.com/morluto/rea/pull/14967). Thanks @akshad-exe.
+
 - Report an HFS+ or HFSX volume header cut before its version as truncated.
 
 - Report an Electron executable that ends inside its fuse sentinel as a truncated fuse wire.
