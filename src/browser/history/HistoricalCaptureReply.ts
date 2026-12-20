@@ -39,7 +39,12 @@ const replySchema = z.discriminatedUnion("ok", [
       ]),
       ...failureFields,
     }),
-    // A fixed ceiling the decoder's reader named, carried with its value.
+    z.strictObject({
+      ok: z.literal(false),
+      reason: z.literal("member-count"),
+      ...failureFields,
+      member_count: z.int().positive(),
+    }),
     z.strictObject({
       ok: z.literal(false),
       reason: z.literal("fixed-limit"),
@@ -56,7 +61,6 @@ const replySchema = z.discriminatedUnion("ok", [
   ]),
 ]);
 
-/** Decode a bounded reply while keeping its completed read and descriptor finalization distinct. */
 export const readHistoricalCaptureReply = async (
   path: string,
   capturePath: string,
@@ -132,7 +136,6 @@ const replyFailureReason = (cause: unknown): string => {
   return "Reply could not be validated.";
 };
 
-/** The bridge excludes producer literals; this boundary owns their JavaScript spelling. */
 const excludeNormalizedNumbers = (
   projection: Pick<
     WebNetworkCaptureRecord,
@@ -160,7 +163,6 @@ const excludeNormalizedNumbers = (
     }
     return value;
   };
-  // The schema-validated reply is exclusively owned here, before Evidence retention.
   projection.reported = visit(projection.reported, "");
   if (excluded.size === 0) return;
   projection.numeric_literals = projection.numeric_literals.filter(

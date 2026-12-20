@@ -1,3 +1,4 @@
+import { initializeClientVerifierRepository } from "./verify/clients/workspace.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -5,7 +6,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
-import { TOOL_CONTRACTS } from "../dist/contracts/toolContracts.js";
+import { importSelectedRuntime } from "./verify/clients/selected-runtime.mjs";
 import { verifyClientSetup } from "./verify/clients/setup.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
@@ -30,6 +31,11 @@ assert(
 );
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const runtimeRoot = process.env.REA_VERIFY_RUNTIME_ROOT ?? repo;
+const { TOOL_CONTRACTS, toolContract } = await importSelectedRuntime(
+  runtimeRoot,
+  "contracts/toolContracts.js",
+  ["TOOL_CONTRACTS", "toolContract"],
+);
 const command = process.env.REA_VERIFY_GROK_COMMAND ?? "grok";
 const mode = process.argv[2] ?? "call";
 assert(
@@ -61,8 +67,6 @@ let diagnosticsVerified = false;
 let lastTool;
 let catalogChecked = false;
 let catalogSize = null;
-// The native keyword search limit is uint8. Keep each query through partial
-// replies, then query missing canonical names and verify the complete union.
 const searchLimit = 255;
 const discovered = new Map();
 const searchedQueries = new Set();
@@ -84,12 +88,7 @@ const commands = await createVerifierCommands();
 await withVerifierCleanup(async () => {
   await withVerifierCleanup(async () => {
     await Promise.all([mkdir(account), mkdir(profile), mkdir(workspace)]);
-    await commands.exec("git", ["init", "--quiet", workspace], {
-      timeout: 30_000,
-      stdin: "pipe",
-    });
-    // Native compatibility discovery is independent of GROK_HOME. Disable those
-    // sources and ignore the real shared skill root instead of changing HOME.
+    await initializeClientVerifierRepository(commands, workspace);
     const environment = {
       PATH: process.env.PATH,
       NODE_OPTIONS: process.env.NODE_OPTIONS,
@@ -113,7 +112,6 @@ await withVerifierCleanup(async () => {
     await writeFile(
       join(target, "app.js"),
       CLIENT_JAVASCRIPT_FIXTURE_SOURCE +
-        // A real analysis result large enough to exercise native MCP offloading.
         Array.from(
           { length: 60 },
           (_, index) =>
@@ -133,6 +131,7 @@ await withVerifierCleanup(async () => {
       const { evidence, shapes } = await assertClientJavaScriptFixtureEvidence(
         JSON.parse(bytes.toString("utf8")),
         target,
+        toolContract,
       );
       artifactDigest = createHash("sha256").update(bytes).digest("hex");
       artifactBytes = bytes.length;
@@ -149,16 +148,12 @@ await withVerifierCleanup(async () => {
     const diagnosticFile = join(lab, "native-doctor.json");
     const diagnosticCode =
       "const fs=require('node:fs');const d=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));console.log(JSON.stringify({rea_client_diagnostic:{healthy:d.healthy,registrations:d.identity.registrations.filter(r=>r.client==='grok_build'),skill:d.identity.skill.state}}));";
-    // Query the saved result through a native agent command. Only the facts needed
-    // for this analyst question enter context; the complete named-schema Evidence
-    // and its digest remain available in the native artifact.
     const recoveryCode =
       "const fs=require('node:fs'),crypto=require('node:crypto');const bytes=fs.readFileSync(process.argv[1]),e=JSON.parse(bytes);const shapes=e.normalized_result.graph.nodes.flatMap(n=>n.observations).map(o=>o.properties).filter(p=>p.semantic_role==='export-return-shapes'&&p.exported_name==='result');console.log(JSON.stringify({rea_recovered:{evidence_id:e.evidence_id,subject:e.subject,operation:e.operation,artifact_sha256:crypto.createHash('sha256').update(bytes).digest('hex'),byte_length:bytes.length,shapes}}));";
     fixture = await createOpenAiModelFixture({
       directory: lab,
       prefix: "grok",
       onRequest: async ({ body, tools }) => {
-        // Native title/summary requests cannot execute the analyst workflow.
         if (!tools.some((tool) => tool.name === "search_tool"))
           return {
             role: "assistant",
@@ -311,8 +306,6 @@ await withVerifierCleanup(async () => {
               content: "REA_CLIENT_COMPATIBILITY_OK",
             };
           }
-          // The native hint explicitly calls for a query rather than read_file on
-          // the saved JSON's very long line. Preserve the original hint in requests.
           const file = last
             .slice(start + marker.length)
             .split(". The full output ")[0];

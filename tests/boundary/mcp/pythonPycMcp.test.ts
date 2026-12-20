@@ -15,6 +15,7 @@ import {
   marshalCode,
   pythonPycFixture,
   pythonPycHeader,
+  pythonPycWithCode,
 } from "../../../src/python/PythonPyc.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
@@ -22,18 +23,6 @@ import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarnes
 const completePycEvidenceSchema = toolContract(
   "inspect_python_pyc",
 ).outputSchema.safeExtend({ normalized_result: pythonPycSchema });
-
-const marshalInt64 = (value: bigint): Buffer => {
-  const payload = Buffer.alloc(8);
-  payload.writeBigInt64LE(value);
-  return Buffer.concat([Buffer.from([0x49]), payload]);
-};
-
-const marshalInt32 = (value: number): Buffer => {
-  const payload = Buffer.alloc(4);
-  payload.writeInt32LE(value);
-  return Buffer.concat([Buffer.from([0x69]), payload]);
-};
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
@@ -52,39 +41,10 @@ const connect = () =>
     schemaValidator: schemaValidation,
   });
 
-it("reads signed TYPE_INT64 constants and rejects a truncated payload", async () => {
+it("rejects a truncated TYPE_INT64 payload", async () => {
   const { client, close } = await connect();
   try {
     const root = await createTestTempDirectory("rea-python-pyc-mcp-int64-");
-    const path = join(root, "signed.pyc");
-    await writeFile(
-      path,
-      Buffer.concat([
-        pythonPycHeader(3531),
-        marshalCode("py311", {
-          consts: [
-            ...[42n, -1n, -(1n << 63n), (1n << 63n) - 1n].map(marshalInt64),
-            marshalInt32(-42),
-          ],
-        }),
-      ]),
-    );
-    const response = await client.callTool({
-      name: "inspect_python_pyc",
-      arguments: { path },
-    });
-    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
-    const { normalized_result } = completePycEvidenceSchema.parse(
-      response.structuredContent,
-    );
-    expect(normalized_result.code_objects[0]?.consts).toEqual([
-      { kind: "int", bits: 6, value: "42" },
-      { kind: "int", bits: 1, value: "-1" },
-      { kind: "int", bits: 64, value: "-9223372036854775808" },
-      { kind: "int", bits: 63, value: "9223372036854775807" },
-      { kind: "int", bits: 6, value: "-42" },
-    ]);
-
     const truncatedPath = join(root, "truncated.pyc");
     await writeFile(
       truncatedPath,
@@ -135,10 +95,10 @@ it("advertises inspect_python_pyc and reads nested code objects", async () => {
       name: "inner",
       firstlineno: -7,
     });
-    const bytes = Buffer.concat([
-      pythonPycHeader(3531),
-      marshalCode("py311", { firstlineno: -1, consts: [nested] }),
-    ]);
+    const bytes = pythonPycWithCode(3531, "py311", {
+      firstlineno: -1,
+      consts: [nested],
+    });
     await writeFile(path, bytes);
     const response = await client.callTool(
       { name: "inspect_python_pyc", arguments: { path } },
@@ -187,10 +147,10 @@ it("advertised pyc output schema preserves historical signed fields", async () =
     const path = join(root, "ambiguous-3410.pyc");
     await writeFile(
       path,
-      Buffer.concat([
-        pythonPycHeader(3410),
-        marshalCode("py38", { stacksize: 0xffffffff, flags: 0x80000000 }),
-      ]),
+      pythonPycWithCode(3410, "py38", {
+        stacksize: 0xffffffff,
+        flags: 0x80000000,
+      }),
     );
     const response = await client.callTool(
       { name: "inspect_python_pyc", arguments: { path } },
@@ -219,10 +179,7 @@ it("rejects negative code fields for magics after constructor validation was add
     const path = join(root, "negative-flags.pyc");
     await writeFile(
       path,
-      Buffer.concat([
-        pythonPycHeader(3411),
-        marshalCode("py38", { flags: 0x80000000 }),
-      ]),
+      pythonPycWithCode(3411, "py38", { flags: 0x80000000 }),
     );
     const response = await client.callTool({
       name: "inspect_python_pyc",

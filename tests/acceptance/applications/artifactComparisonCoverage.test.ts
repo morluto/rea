@@ -7,6 +7,7 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { expect } from "vitest";
+import { createSingleEntryZip } from "../../fixtures/zipNames.js";
 import { machoImage } from "../../../src/artifacts/apple/MachoImage.fixture.js";
 
 import {
@@ -24,10 +25,13 @@ import {
   connectArtifactComparisonMcp,
   inventoryEvidence,
 } from "../../fixtures/artifactComparisonMcp.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
+import {
+  cliTest,
+  type TestCli,
+  type SharedMcpCall,
+} from "../../support/cli/cliFixture.js";
 
 const plist = (message: string) =>
   `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>message</key><string>${message}</string></dict></plist>\n`;
@@ -57,8 +61,6 @@ const assertCoverageControls = async ({
   inventory: ArtifactInventoryResult;
   compare: (left: Evidence, right: Evidence) => Promise<Evidence>;
 }) => {
-  // Authenticated derived controls isolate missing members and genuine coverage
-  // gaps; they do not claim that the complete plist producer omitted children.
   const derive = (result: unknown) =>
     createEvidence(
       {
@@ -120,23 +122,36 @@ const assertCoverageControls = async ({
   });
 
   const { coverage: _coverage, ...withoutCoverage } = inventory;
-  expect(() => artifactInventoryResultSchema.parse(withoutCoverage)).toThrow();
+  expect(() => artifactInventoryResultSchema.parse(withoutCoverage)).toThrow(
+    expect.objectContaining({
+      issues: [
+        expect.objectContaining({ code: "invalid_type", path: ["coverage"] }),
+      ],
+    }),
+  );
   expect(() =>
     artifactInventoryResultSchema.parse({
       ...inventory,
       coverage_status: "complete",
     }),
-  ).toThrow();
+  ).toThrow(
+    expect.objectContaining({
+      issues: [
+        expect.objectContaining({
+          code: "unrecognized_keys",
+          keys: ["coverage_status"],
+        }),
+      ],
+    }),
+  );
 };
 
 const assertMalformedImportsRejected = async (
   left: Evidence,
   right: Evidence,
   inventory: ArtifactInventoryResult,
-  call: Awaited<ReturnType<typeof connectLocalToolsMcp>>["call"],
+  call: SharedMcpCall,
 ) => {
-  // Reauthenticate an imported malformed carrier; this does not claim that
-  // the real inventory producer emitted members beyond its commitment.
   const sha256 = "f".repeat(64);
   const oversized = createEvidence(
     {
@@ -171,8 +186,6 @@ const assertMalformedImportsRejected = async (
   expect(parseMcpToolError(rejected)).toMatchObject({
     error: { code: "evidence_integrity_mismatch" },
   });
-  // Missing members do not prevent checking identities whose complete inputs
-  // are already present on an imported page.
   for (const result of [
     ...[
       { occurrence_id: `occ_${"f".repeat(64)}` },
@@ -279,7 +292,8 @@ cliTest(
           authority: "shipped-artifact",
         },
       );
-    const { call } = await connectLocalToolsMcp();
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
     const valid = await call("compare_artifacts", {
       left: derive(partial),
       right: derive(partial),
@@ -318,7 +332,6 @@ cliTest(
     expect(parseMcpToolError(nullChild)).toMatchObject({
       error: { code: "evidence_integrity_mismatch" },
     });
-    // Without the referenced occurrence, the digest cannot yet be checked.
     const unresolved = await call("compare_artifacts", {
       left: derive(partial),
       right: derive({
@@ -420,9 +433,7 @@ cliTest(
     });
 
     const zipPaths = [join(root, "left.zip"), join(root, "right.zip")] as const;
-    const writer = new ZipWriter(new Uint8ArrayWriter());
-    await writer.add("same.txt", new TextReader("same"));
-    const bytes = await writer.close();
+    const bytes = await createSingleEntryZip("same.txt", "same");
     await Promise.all(zipPaths.map((path) => writeFile(path, bytes)));
     const zip = await compare(
       await inspect(zipPaths[0]),
@@ -493,7 +504,6 @@ cliTest.skipIf(process.platform === "win32")(
         writeFile(join(path, "target.txt"), "target"),
       ]),
     );
-    // The file holds the bytes the link stores: its target path.
     await writeFile(join(leftPath, "current"), "target.txt");
     await chmod(join(leftPath, "current"), 0o644);
     await symlink("target.txt", join(rightPath, "current"));
@@ -506,7 +516,6 @@ cliTest.skipIf(process.platform === "win32")(
       entry_kind: "file",
       executable: false,
     });
-    // The host gives the link permission bits of its own; they mark nothing.
     expect(current(right)).toMatchObject({
       entry_kind: "symlink",
       executable: false,

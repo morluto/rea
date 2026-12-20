@@ -40,7 +40,6 @@ const cases = [
     metadata: { bytecodeHash: "bzzr1" },
   },
   {
-    // Metadata over 256 KiB spans several IPFS chunks.
     name: "multi-chunk-metadata",
     optimizer: false,
     viaIR: false,

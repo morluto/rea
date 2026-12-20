@@ -1,5 +1,63 @@
+async function initializeGitHubStars(t) {
+  const link = document.querySelector(".nav-github");
+  const count = link?.querySelector(".nav-github-count");
+  if (count === null || count === undefined) return;
+  const key = "rea-github-stars";
+  const show = (stars) => {
+    const formatted = new Intl.NumberFormat(
+      document.documentElement.lang || undefined,
+    ).format(stars);
+    const label = t("REA on GitHub ({count})", { count: formatted });
+    count.textContent = formatted;
+    count.hidden = false;
+    link.setAttribute("aria-label", label);
+    link.setAttribute("title", label);
+  };
+  const valid = (stars) => Number.isSafeInteger(stars) && stars >= 0;
+  let savedStars = null;
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) ?? "null");
+    if (valid(saved?.stars)) savedStars = saved;
+  } catch {
+    // Without storage the count appears once GitHub answers.
+  }
+  if (savedStars !== null) {
+    show(savedStars.stars);
+    if (valid(savedStars.time)) {
+      const age = Date.now() - savedStars.time;
+      if (age >= 0 && age < 3_600_000) return;
+    }
+  }
+
+  let timeout;
+  try {
+    const controller = new AbortController();
+    timeout = setTimeout(() => controller.abort(), 5000);
+    const response = await fetch("https://api.github.com/repos/morluto/rea", {
+      headers: { Accept: "application/vnd.github+json" },
+      credentials: "omit",
+      signal: controller.signal,
+    });
+    if (!response.ok) return;
+    const { stargazers_count: stars } = await response.json();
+    if (!valid(stars)) return;
+    show(stars);
+    localStorage.setItem(key, JSON.stringify({ stars, time: Date.now() }));
+  } catch {
+    return;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 async function initializeWebsite() {
-  const { t } = await import("./i18n.js");
+  const { t } = await import("./i18n.js").catch(englishLabels);
+
+  let copyRevision = 0;
+  function beginCopy() {
+    const current = ++copyRevision;
+    return () => current === copyRevision;
+  }
 
   function initializeCopyButtons() {
     document.querySelectorAll("[data-copy]").forEach((button) => {
@@ -13,6 +71,7 @@ async function initializeWebsite() {
         );
         if (target === null) return;
 
+        const isCurrent = beginCopy();
         const status = document.getElementById("copy-status");
         const content = target.textContent.trim();
         const text =
@@ -21,10 +80,12 @@ async function initializeWebsite() {
             : content.replace(/\s+/g, " ");
         try {
           await navigator.clipboard.writeText(text);
+          if (!isCurrent()) return;
           button.textContent = t("Copied");
           if (status !== null)
             status.textContent = t("Code copied to clipboard.");
         } catch {
+          if (!isCurrent()) return;
           const range = document.createRange();
           range.selectNodeContents(target);
           const selection = window.getSelection();
@@ -48,6 +109,7 @@ async function initializeWebsite() {
   }
 
   initializeCopyButtons();
+  initializeSectionCopy(t, beginCopy);
 
   function initializeStepComparisons() {
     document
@@ -84,16 +146,37 @@ async function initializeWebsite() {
 
   initializeStepComparisons();
 
+  const isPlainClick = (event) =>
+    !event.currentTarget.hasAttribute("download") &&
+    !event.defaultPrevented &&
+    (
+      event.currentTarget.getAttribute("target") ??
+      document.querySelector("base[target]")?.target
+    )?.toLowerCase() !== "_blank" &&
+    event.button === 0 &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.shiftKey &&
+    !event.altKey;
+
   function initializeLinkedDetails() {
+    const findTarget = (name) =>
+      document.getElementById(name) ??
+      Array.from(document.getElementsByName(name)).find(
+        (element) => element instanceof HTMLAnchorElement,
+      );
+
     const revealTarget = (fragment) => {
-      if (!fragment.startsWith("#")) return;
-      let id;
-      try {
-        id = decodeURIComponent(fragment.slice(1));
-      } catch {
-        return;
+      const name = fragment.slice(1).split(":~:", 1)[0];
+      if (!fragment.startsWith("#") || !name) return;
+      let target = findTarget(name);
+      if (!target) {
+        try {
+          target = findTarget(decodeURIComponent(name));
+        } catch {
+          return;
+        }
       }
-      const target = document.getElementById(id);
       let opened = false;
       for (let element = target; element; element = element.parentElement) {
         if (element instanceof HTMLDetailsElement && !element.open) {
@@ -107,9 +190,9 @@ async function initializeWebsite() {
       revealTarget(window.location.hash),
     );
     document.querySelectorAll('a[href^="#"]').forEach((link) => {
-      link.addEventListener("click", () =>
-        revealTarget(link.getAttribute("href")),
-      );
+      link.addEventListener("click", (event) => {
+        if (isPlainClick(event)) revealTarget(link.hash);
+      });
     });
     revealTarget(window.location.hash);
   }
@@ -127,6 +210,7 @@ async function initializeWebsite() {
     updateVisibility();
 
     link.addEventListener("click", (event) => {
+      if (!isPlainClick(event)) return;
       event.preventDefault();
       const reduceMotion = window.matchMedia(
         "(prefers-reduced-motion: reduce)",
@@ -140,38 +224,63 @@ async function initializeWebsite() {
 
   initializeBackToTop();
 
-  async function initializeGitHubStars() {
-    const link = document.querySelector(".nav-github");
-    const count = link?.querySelector(".nav-github-count");
-    if (count === null || count === undefined) return;
+  return initializeGitHubStars(t);
+}
 
-    try {
-      const response = await fetch("https://api.github.com/repos/morluto/rea", {
-        headers: { Accept: "application/vnd.github+json" },
-        credentials: "omit",
-        signal: AbortSignal.timeout(5000),
-      });
-      if (!response.ok) return;
-      const repository = await response.json();
-      const stars = repository.stargazers_count;
-      if (!Number.isSafeInteger(stars) || stars < 0) return;
+function initializeSectionCopy(t, beginCopy) {
+  const data = document.getElementById("section-markdown");
+  if (!data) return;
+  const sections = JSON.parse(data.textContent);
+  for (const [id, markdown] of Object.entries(sections)) {
+    const heading = document.getElementById(id)?.querySelector(":scope > h2");
+    if (!heading) continue;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "section-copy";
+    const label = t("Copy section as Markdown");
+    button.textContent = label;
+    button.setAttribute("aria-live", "polite");
+    heading.after(button);
 
-      const formatted = new Intl.NumberFormat(
-        document.documentElement.lang,
-      ).format(stars);
-      const label = t("REA on GitHub ({count})", { count: formatted });
-      count.textContent = formatted;
-      count.hidden = false;
-      link.setAttribute("aria-label", label);
-      link.setAttribute("title", label);
-    } catch {
-      // Keep the repository link usable when GitHub is unavailable.
-    }
+    let reset;
+    button.addEventListener("click", async () => {
+      const isCurrent = beginCopy();
+      try {
+        await navigator.clipboard.writeText(markdown);
+        if (!isCurrent()) return;
+        button.textContent = t("Copied");
+        window.clearTimeout(reset);
+        reset = window.setTimeout(() => {
+          button.textContent = label;
+        }, 2000);
+      } catch {
+        if (!isCurrent()) return;
+        window.clearTimeout(reset);
+        button.textContent = label;
+        const field = document.createElement("textarea");
+        field.className = "section-selection";
+        field.readOnly = true;
+        field.value = markdown;
+        field.setAttribute("aria-label", t("Copy manually"));
+        field.addEventListener("blur", () => field.remove());
+        field.addEventListener("keydown", (event) => {
+          if (event.key === "Escape") button.focus();
+        });
+        button.after(field);
+        field.focus();
+        field.select();
+      }
+    });
   }
-
-  return initializeGitHubStars();
 }
 
 initializeWebsite().catch((cause) => {
   console.error("Website initialization failed", cause);
 });
+
+function englishLabels(cause) {
+  console.error("Website label translation failed", cause);
+  return {
+    t: (message, { count } = {}) => message.replace("{count}", () => count),
+  };
+}

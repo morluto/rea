@@ -142,7 +142,11 @@ const releaseSeed = (versioning?: string): Promise<ReleaseSeed> => {
       "2026-01-03T00:00:00Z",
     );
     const releasedSha = await git(directory, ["rev-parse", "HEAD"]);
-    await git(directory, ["tag", "rea-agents-5.0.0"]);
+    await git(directory, ["config", "--local", "tag.gpgsign", "true"]);
+    await git(directory, ["-c", "core.editor=true", "tag", "rea-agents-5.0.0"]);
+    expect(
+      await git(directory, ["cat-file", "-t", "refs/tags/rea-agents-5.0.0"]),
+    ).toBe("commit");
     await git(directory, ["switch", "main"]);
     return { directory, releasedSha };
   })();
@@ -368,15 +372,19 @@ it.each([
   },
 );
 
+const missingMigrationNotes = () => ({
+  code: 1,
+  stderr: expect.stringContaining(
+    "migration notes omit unreleased breaking changes",
+  ),
+});
+
 it("still requires migration notes for breaking minor releases", async () => {
   const f = await fixture(undefined, "", { versioning: "always-bump-minor" });
   await candidate(f, "5.1.0", "### Bug Fixes\n\nSee #948.");
-  await expect(verify(f, "5.1.0")).rejects.toMatchObject({
-    code: 1,
-    stderr: expect.stringContaining(
-      "migration notes omit unreleased breaking changes",
-    ),
-  });
+  await expect(verify(f, "5.1.0")).rejects.toMatchObject(
+    missingMigrationNotes(),
+  );
 });
 
 it.each([
@@ -425,12 +433,7 @@ it.each([
     const sourceSha = await candidate(f, "5.1.0", notes);
     const result = verify({ ...f, sourceSha }, "main", "publish", "source");
     if (!accepted) {
-      await expect(result).rejects.toMatchObject({
-        code: 1,
-        stderr: expect.stringContaining(
-          "migration notes omit unreleased breaking changes",
-        ),
-      });
+      await expect(result).rejects.toMatchObject(missingMigrationNotes());
       return;
     }
     expect(reportSchema.parse(JSON.parse((await result).stdout))).toMatchObject(
@@ -471,12 +474,7 @@ it.each([
         stdout: expect.stringContaining('"expectedVersion": "6.0.0"'),
       });
     } else {
-      await expect(result).rejects.toMatchObject({
-        code: 1,
-        stderr: expect.stringContaining(
-          "migration notes omit unreleased breaking changes",
-        ),
-      });
+      await expect(result).rejects.toMatchObject(missingMigrationNotes());
     }
   },
 );
@@ -667,12 +665,7 @@ it("cannot satisfy migration references with notes retained from an older releas
     "6.0.0",
     "### Features\n\nNew tool\n\n## [5.0.0]\n\n### ⚠ BREAKING CHANGES\n\nSee #948.",
   );
-  await expect(verify(f)).rejects.toMatchObject({
-    code: 1,
-    stderr: expect.stringContaining(
-      "migration notes omit unreleased breaking changes",
-    ),
-  });
+  await expect(verify(f)).rejects.toMatchObject(missingMigrationNotes());
 });
 
 it("allows release examples with a release heading before genuine migration notes", async () => {
@@ -698,12 +691,7 @@ it.each([
 ])("requires genuine migration notes outside $form", async ({ notes }) => {
   const f = await fixture();
   await candidate(f, "6.0.0", notes);
-  await expect(verify(f)).rejects.toMatchObject({
-    code: 1,
-    stderr: expect.stringContaining(
-      "migration notes omit unreleased breaking changes",
-    ),
-  });
+  await expect(verify(f)).rejects.toMatchObject(missingMigrationNotes());
 });
 
 it.each([
@@ -730,6 +718,37 @@ it.each([
     footer:
       'Run `rea capture --name "two  spaces"` before collecting Evidence.',
     notes: 'Run `rea capture --name "two spaces"` before collecting Evidence.',
+    accepted: false,
+  },
+  {
+    form: "a migration instruction missing its required diagram",
+    footer: "Follow the diagram. ![steps](https://example.com/migration.png)",
+    notes: "Follow the diagram.",
+    accepted: false,
+  },
+  {
+    form: "the original migration diagram",
+    footer: "Follow the diagram. ![steps](https://example.com/migration.png)",
+    notes: "Follow the diagram. ![steps](https://example.com/migration.png)",
+    accepted: true,
+  },
+  {
+    form: "equivalent emphasis and entities in diagram alt text",
+    footer: "Follow ![steps & notes](migration.png)",
+    notes: "Follow ![**steps** &amp; notes](migration.png)",
+    accepted: true,
+  },
+  {
+    form: "a changed migration diagram destination",
+    footer: "Follow the diagram. ![steps](https://example.com/migration.png)",
+    notes: "Follow the diagram. ![steps](https://example.com/other.png)",
+    accepted: false,
+  },
+  {
+    form: "changed migration diagram alt text",
+    footer: "Follow the diagram. ![steps](https://example.com/migration.png)",
+    notes:
+      "Follow the diagram. ![other steps](https://example.com/migration.png)",
     accepted: false,
   },
   {
@@ -808,12 +827,7 @@ it.each([
     if (accepted) {
       await expect(result).resolves.toHaveProperty("stdout");
     } else {
-      await expect(result).rejects.toMatchObject({
-        code: 1,
-        stderr: expect.stringContaining(
-          "migration notes omit unreleased breaking changes",
-        ),
-      });
+      await expect(result).rejects.toMatchObject(missingMigrationNotes());
     }
   },
 );
@@ -855,12 +869,7 @@ it.each([
     if (accepted) {
       await expect(result).resolves.toHaveProperty("stdout");
     } else {
-      await expect(result).rejects.toMatchObject({
-        code: 1,
-        stderr: expect.stringContaining(
-          "migration notes omit unreleased breaking changes",
-        ),
-      });
+      await expect(result).rejects.toMatchObject(missingMigrationNotes());
     }
   },
 );
@@ -884,12 +893,7 @@ it.each([
   if (accepted) {
     await expect(result).resolves.toHaveProperty("stdout");
   } else {
-    await expect(result).rejects.toMatchObject({
-      code: 1,
-      stderr: expect.stringContaining(
-        "migration notes omit unreleased breaking changes",
-      ),
-    });
+    await expect(result).rejects.toMatchObject(missingMigrationNotes());
   }
 });
 
@@ -912,12 +916,7 @@ it.each([
     if (accepted) {
       await expect(result).resolves.toHaveProperty("stdout");
     } else {
-      await expect(result).rejects.toMatchObject({
-        code: 1,
-        stderr: expect.stringContaining(
-          "migration notes omit unreleased breaking changes",
-        ),
-      });
+      await expect(result).rejects.toMatchObject(missingMigrationNotes());
     }
   },
 );
@@ -1217,15 +1216,31 @@ it("rejects a candidate from a different source even when versions and notes mat
 });
 
 it.skipIf(process.platform === "win32").each([
-  { job: "release-please", valid: true },
-  { job: "release-please", valid: false },
-  { job: "merged-release", valid: true },
-  { job: "merged-release", valid: false },
+  { job: "release-please", version: "6.0.0", mismatch: false },
+  {
+    job: "release-please",
+    version: "5.1.0",
+    mismatch: false,
+    error: "release branch requires 6.0.0",
+  },
+  { job: "merged-release", version: "6.0.0", mismatch: false },
+  {
+    job: "merged-release",
+    version: "5.1.0",
+    mismatch: false,
+    error: "contains unreleased breaking markers",
+  },
+  {
+    job: "merged-release",
+    version: "6.0.0",
+    mismatch: true,
+    error: "mismatched publication provenance",
+  },
 ])(
-  "the actual $job preflight admits the next action only for valid metadata ($valid)",
-  async ({ job, valid }) => {
+  "the actual $job preflight checks $version before the next action (mismatch=$mismatch)",
+  async ({ job, version, mismatch, error }) => {
     const f = await fixture();
-    const sourceSha = await candidate(f, valid ? "6.0.0" : "5.1.0");
+    const sourceSha = await candidate(f, version);
     const workflow = z
       .object({
         jobs: z.object({
@@ -1277,22 +1292,24 @@ it.skipIf(process.platform === "win32").each([
           RELEASE_PHASE: "publish",
           RELEASE_BRANCH: "release/6.0.0",
           SOURCE_SHA: sourceSha,
-          GITHUB_SHA: sourceSha,
+          GITHUB_SHA: mismatch ? f.sourceSha : sourceSha,
           NEXT_RELEASE_ACTION_MARKER: marker,
         },
       },
     );
-    if (valid) {
-      await expect(execution).resolves.toMatchObject({ stderr: "" });
+    if (!error) {
+      const { stdout, stderr } = await execution;
+      expect(stderr).toBe("");
+      expect(reportSchema.parse(JSON.parse(stdout))).toMatchObject({
+        sourceSha,
+        applicationSha: f.sourceSha,
+        expectedVersion: version,
+      });
       expect(await readFile(marker, "utf8")).toBe("");
     } else {
       await expect(execution).rejects.toMatchObject({
         code: 1,
-        stderr: expect.stringContaining(
-          job === "merged-release"
-            ? "contains unreleased breaking markers"
-            : "release branch requires 6.0.0",
-        ),
+        stderr: expect.stringContaining(error),
       });
       await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
     }

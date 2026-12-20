@@ -25,8 +25,15 @@ requires an absolute filesystem path and preserves that exact selection:
 
 The inline Evidence result contains the artifact path, SHA-256, and byte length.
 `metadata` is the first-line JSON object. `bug_type` stays a string. The crash
-body is parsed only when that string is `"309"`. Other types, including `"288"`
-stackshots, return no crash result.
+body is parsed only when that string is `"309"`. If the CLI reports
+`unsupported_target`, check `details.failure_kind` before selecting another file.
+
+- A stackshot with `"bug_type":"288"` returns `unsupported`. Select a crash
+  report to inspect its threads and images.
+- A numeric `"bug_type":309` returns `malformed`. The same diagnosis applies
+  when the type is `"309"` but the crash body ends inside a JSON array.
+  In these cases `details.partial_observation` retains the selected file's
+  path, byte count and SHA-256 so you can identify the rejected copy.
 
 `process`, `exception`, `termination`, `faulting_thread`, `threads`, and
 `images` reproduce documented body fields when present, including each image's
@@ -91,6 +98,33 @@ canonical hexadecimal form), `EXC_GUARD` subtypes,
 pointer-authentication suffixes, and dyld missing-library strings. A report
 that matches none of those rules is `unclassified`.
 
+## Read an image offset and a symbol offset on the same frame
+
+Use `image_offset` when checking a frame's `runtime_address` against the
+base of its recorded image. For example, if the image base is `0x1000`
+and the frame records `imageOffset: 96` and `symbolLocation: 8`, the
+runtime address is `0x1060`. The eight bytes measure displacement from
+the recorded symbol's start. Adding them to the image base would give
+the wrong address.
+
+A second frame can retain a symbol name and `symbol_location` while
+`image_offset` and `runtime_address` are both null. This can happen even
+with `coverage.status: "complete"` when the report omits `imageOffset`.
+Check the offset on each frame before using its address.
+
+## Locate the faulting thread
+
+Match `faulting_thread` to the zero-based `threads[].index`. The recorded
+thread ID in `threads[].id.decimal` can point you to a different row if
+you use it for this lookup.
+
+For example, suppose two threads have IDs 1 and 42 in that order. With
+`faultingThread: 1` in the crash body, the first frame of thread 42 is
+the `faulting_instruction`. Thread 1 starts with a `current_instruction`.
+Changing the lookup to 42 leaves both first-frame roles `unknown` because
+there is no row at index 42. Check `coverage.type_mismatches` for
+`body.faultingThread` before attributing a fault to a thread.
+
 ## Joining frames to the crashed Mach-O or dSYM
 
 Pass `join_path` (`--join-path` in the CLI) to select one local Mach-O
@@ -146,6 +180,16 @@ allowances bound JSON nesting (64 levels), unlisted key names per object
 (1024), and `termination.reasons` entries (256). Malformed metadata, a
 truncated crash body, invalid UTF-8, a NUL in the text, and exhausted budgets
 fail without partial success.
+
+`--max-frames` and `--max-registers` each count across all threads. Two
+threads with one frame each exceed `--max-frames 1`. Raising `--max-threads`
+does not increase either allowance. On a `resource_constraint` error for one
+of these counts, check `details.limit.cli_flag` and `details.limit.maximum`
+in the JSON reply. Retry with a larger value for that flag, for example:
+
+```bash
+rea inspect-apple-ips /absolute/path/to/report.ips --max-frames 16384 --json
+```
 
 `max_integer_text_bytes` (`--max-integer-text-bytes` in the CLI) separately
 bounds retained decimal and hexadecimal integer text, including every derived

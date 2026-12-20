@@ -106,6 +106,8 @@ relocations are decoded for x86-64, i386, AArch64, 32-bit ARM and RISC-V
 (RV32/RV64). RISC-V word-sized absolute relocations also resolve defined
 symbols in section tables; imported symbols remain unresolved imports. TLS
 and indirect-function resolver results are not treated as function addresses.
+MIPS64 section REL/RELA records use an unsupported compound encoding; affected
+slots remain unresolved rather than falling back to their stored words.
 A slot is also `unresolved` when a dynamic relocation writes only part of it, starts
 inside it, or writes it more than once with different values.
 
@@ -184,11 +186,17 @@ defined symbol gives `symbol_addend`, one against an undefined symbol gives
 other entry leaves the slot `unresolved`. An `arm64_32` image that declares a
 64-bit header is rejected as malformed, since its pointers are four bytes.
 
-`.ctors` and `.dtors` values `0` and `-1` are list sentinels and are omitted.
+REA omits `0` and `-1` as `.ctors` and `.dtors` list sentinels only when
+the slot resolves as `raw`.
 `-1` means all ones at the image's pointer width: `0xffffffff` in ELF32 and
 `0xffffffffffffffff` in ELF64. A 64-bit slot holding `0xffffffff` is listed.
 A stored zero in an initializer array is listed, so the array length stays
 visible.
+
+Check `resolution` before filtering out zero addresses. In an ELF relocatable
+object, a `.ctors` entry with `resolution: "symbol_addend"`, `section.name`
+equal to `.text` and `value_va: "0x0"` points to the start of that section.
+REA keeps this entry even when the same list contains raw zero sentinels.
 
 ## Paging and limits
 

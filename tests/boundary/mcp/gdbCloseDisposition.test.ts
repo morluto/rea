@@ -89,7 +89,7 @@ createInterface({ input: process.stdin }).on('line', line => {
         error: {
           code: "capability_unavailable",
           category: "unavailable",
-          retryable: true,
+          retryable: false,
           remediation: { action: expect.stringContaining("gdb_console") },
           details: {
             provider_id: "gnu.gdb",

@@ -1,10 +1,10 @@
 import type { z } from "zod";
+import { appendToMapList } from "../../domain/appendToMapList.js";
 import type { nativeValueTraceSchema } from "../../domain/native/nativeValueTrace.js";
 import type { createValueTraceBudget } from "./NativeValueTraceBudget.js";
 
 type Trace = z.output<typeof nativeValueTraceSchema>;
 
-/** Retained caller facts; callee remains the exact selector reported by resolution. */
 export interface NativeValueTraceCall {
   readonly caller: string;
   readonly callee: string;
@@ -15,7 +15,6 @@ export interface NativeValueTraceCall {
   readonly evidence_id: string;
 }
 
-/** Bind retained graph rows through procedure identities established by analyzed dossiers. */
 export const bindNativeValueTraceCalls = ({
   budget,
   calls,
@@ -32,18 +31,13 @@ export const bindNativeValueTraceCalls = ({
   const parametersByProcedure = new Map<string, Trace["nodes"]>();
   const returnsByProcedure = new Map<string, Trace["nodes"]>();
   for (const node of budget.nodes) {
-    if (node.kind === "parameter") {
-      const parameters = parametersByProcedure.get(node.procedure) ?? [];
-      parameters.push(node);
-      parametersByProcedure.set(node.procedure, parameters);
-    } else if (
+    if (node.kind === "parameter")
+      appendToMapList(parametersByProcedure, node.procedure, node);
+    else if (
       node.operation?.opcode === "RETURN" &&
       node.operation.inputs.length > 1
-    ) {
-      const returns = returnsByProcedure.get(node.procedure) ?? [];
-      returns.push(node);
-      returnsByProcedure.set(node.procedure, returns);
-    }
+    )
+      appendToMapList(returnsByProcedure, node.procedure, node);
   }
   for (const binding of calls) {
     const callee = procedureAddresses.get(binding.callee);
@@ -85,8 +79,6 @@ export const bindNativeValueTraceCalls = ({
       boundInputs.add(ordinal + 1);
     }
     if (complete && !budget.edgesExhausted()) {
-      // One group of indices per call preserves positions without copying the
-      // already retained operands or repeating their provenance for each input.
       const inputIndices: number[] = [];
       for (let index = 1; index <= binding.argument_count; index++)
         if (!boundInputs.has(index)) inputIndices.push(index);

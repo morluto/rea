@@ -16,7 +16,6 @@ import {
 } from "../../domain/analysisView/pythonPycView.js";
 import { presentRootDiscriminator } from "../../domain/schemaAnnotations.js";
 
-/** Delivery selection does not change provider inputs or complete Evidence identity. */
 export const inspectPythonPycRequestSchema = presentRootDiscriminator(
   z.discriminatedUnion("detail", [
     inspectPythonPycInputSchema.extend(pythonPycCompleteDeliveryShape),
@@ -25,7 +24,6 @@ export const inspectPythonPycRequestSchema = presentRootDiscriminator(
   "detail",
 );
 
-/** Static CPython pyc inspection is independent of active native-analysis providers. */
 export const PYTHON_PYC_TOOL_CONTRACTS = [
   {
     name: "inspect_python_pyc",
@@ -33,7 +31,6 @@ export const PYTHON_PYC_TOOL_CONTRACTS = [
     cli: true,
     ...toolContractMetadata("inspect_python_pyc", evidenceEffects),
     kind: "artifact-provider",
-    requiresActiveTarget: true,
     description:
       "Inspect local CPython 3.7–3.15 .pyc headers and nested code objects without executing bytecode, invoking Python or recovering source. Returns pinned version/header fields, names, constant summaries and bytecode lengths/digests; nested_code links code constants, not runtime calls. Omitted detail returns full Evidence within the agent result budget, else the retained summary; detail summary retains it for inspect_analysis_view kind python-pyc, collection code_objects, with exact names/indices/fields and paging. source_index preserves same-name alternatives. Unsupported magics/layouts, truncation and exhausted budgets fail without partial success. A header does not prove matching .py source exists.",
     inputSchema: inspectPythonPycRequestSchema,

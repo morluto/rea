@@ -109,7 +109,6 @@ receiveLines((line) => {
           return launched;
         },
         stopProcess: (session, name, options) => {
-          // The command clock is controlled; physical stop uses its real budget.
           vi.useRealTimers();
           if (stopOutcome === "rejected" && !attemptedStop) {
             attemptedStop = true;

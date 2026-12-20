@@ -1,3 +1,4 @@
+import { hexLiteral } from "../hexLiteral.js";
 import {
   malformedInput,
   truncatedInput,
@@ -28,34 +29,30 @@ import {
 import {
   BinaryFormatFailure,
   createFileMappingIndex,
+  isBinaryStringReadLimit,
 } from "../binaryContainer.js";
 
 import type { FixupCommands } from "./appleMachoFixups.js";
 import { decodeMachoFixedName, decodeMachoName } from "./appleMachoNames.js";
 import type { SelectedNativeImage } from "./machoSliceSelection.js";
 
-/** One mapped Mach-O segment with file-backed VA range. */
 export interface Segment {
   address: bigint;
-  /** Declared VM base when a leading zero-fill separates it from file backing. */
   declaredAddress?: bigint;
   size: bigint;
   offset: number;
   executable: boolean;
 }
 
-/** Named Mach-O section within a loaded segment. */
 export interface Section {
   name: string;
   address: bigint;
   size: number;
 }
 
-/** Parsed little-endian 64-bit Mach-O layout for the selected architecture slice. */
 export interface MachoLayout {
   segments: Segment[];
   sections: Section[];
-  /** CPU identity and exact byte range selected from this source artifact. */
   selectedImage: {
     readonly container: "thin" | "fat";
     readonly offset: number;
@@ -64,20 +61,14 @@ export interface MachoLayout {
     readonly cpuSubtype: number;
     readonly containerTableSha256: string | null;
   };
-  /** Fixup load commands and dependent dylibs of the selected slice. */
   fixups: FixupCommands;
-  /** VM address of the segment that maps file offset 0 (the preferred load address). */
   baseAddress: bigint;
-  /** Map a virtual address range onto a file offset within the selected slice. */
   offset(address: bigint, size?: number): number;
+  readCString(address: bigint, maximumBytes?: number): Buffer;
 }
 
-const hex = (value: bigint) => `0x${value.toString(16)}`;
+const hex = hexLiteral;
 
-/**
- * Parse segments/sections of the little-endian 64-bit image `selectMachoSlice`
- * selected from `bytes`; the selection owns slice choice and CPU admission.
- */
 export const parseMachoLayout = (
   bytes: Buffer,
   selected: SelectedNativeImage,
@@ -98,8 +89,6 @@ export const parseMachoLayout = (
   if (declarations.value === null) {
     if (selectedBytes.length < 32)
       throw truncatedInput("macho", "Truncated Mach-O header");
-    // No Mach-O magic this reader knows: an unsupported header, and not a
-    // recognized class with a metadata capability limit.
     throw unsupportedInput(
       "macho",
       "Only little-endian 64-bit Mach-O metadata is supported",
@@ -180,13 +169,34 @@ export const parseMachoLayout = (
     try {
       return mappings.offset(address, size);
     } catch (cause) {
-      // Metadata consumers retain partial facts when a pointer is unavailable.
-      // Mapping interpretation belongs to the shared image reader, including
-      // aliases that only overlap part of the span.
       if (!(cause instanceof BinaryFormatFailure)) throw cause;
       throw malformedInput(
         "macho",
         `Unmapped or ambiguous metadata pointer ${hex(address)}`,
+        { cause },
+      );
+    }
+  };
+  const readCString = (address: bigint, maximumBytes?: number): Buffer => {
+    offset(address);
+    const sliceBytes = sliceEnd - slice;
+    const callerBound = maximumBytes !== undefined && maximumBytes < sliceBytes;
+    try {
+      return mappings.readCString(
+        bytes,
+        address,
+        callerBound ? maximumBytes : sliceBytes,
+      );
+    } catch (cause) {
+      if (callerBound && isBinaryStringReadLimit(cause)) throw cause;
+      if (
+        !(cause instanceof BinaryFormatFailure) &&
+        !isBinaryStringReadLimit(cause)
+      )
+        throw cause;
+      throw malformedInput(
+        "macho",
+        `Unterminated or unmapped metadata string ${hex(address)}`,
         { cause },
       );
     }
@@ -203,12 +213,12 @@ export const parseMachoLayout = (
       containerTableSha256: fat?.container_table_sha256 ?? null,
     },
     offset,
+    readCString,
     fixups: { chained, binds, rebases, dylibs },
     baseAddress: state.baseAddress ?? 0n,
   };
 };
 
-/** Load commands and fixup ranges collected while walking one slice. */
 interface LayoutState {
   readonly slice: number;
   readonly sliceEnd: number;
@@ -220,19 +230,16 @@ interface LayoutState {
   readonly binds: FixupCommands["binds"][number][];
   readonly rebases: FixupCommands["rebases"][number][];
   chained: FixupCommands["chained"];
-  /** Whether an LC_DYLD_INFO or LC_DYLD_INFO_ONLY command was read. */
   dyldInfo: boolean;
   baseAddress: bigint | undefined;
 }
 
-/** One load command header inside the selected slice. */
 interface LoadCommand {
   readonly cursor: number;
   readonly kind: number;
   readonly size: number;
 }
 
-/** Record an `LC_SEGMENT_64` and its section table. */
 const collectSegment = (
   bytes: Buffer,
   { cursor, size }: LoadCommand,
@@ -299,7 +306,6 @@ const collectSegment = (
   }
 };
 
-/** Record fixup data ranges and dylib install names from one load command. */
 const collectFixupCommand = (
   bytes: Buffer,
   { cursor, kind, size }: LoadCommand,
@@ -311,8 +317,6 @@ const collectFixupCommand = (
       throw malformedInput("macho", "Fixup data exceeds the Mach-O slice");
     return { offset, size: length };
   };
-  // An image has one fixup table of each kind; with a repeat, neither table
-  // is the image's, so the slice is refused rather than read by position.
   if (kind === LC.DYLD_CHAINED_FIXUPS) {
     const data = readMachoLinkeditDataCommand(
       kind,

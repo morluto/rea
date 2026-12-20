@@ -41,7 +41,6 @@ export const connectGhidraMcp = async (
     readonly attestDosTargetSnapshot?: ReturnType<GhidraProviderClientFactory>["attestDosTargetSnapshot"];
     readonly close?: ReturnType<GhidraProviderClientFactory>["close"];
     readonly delivery?: ToolResultDelivery;
-    /** "budgeted" leaves an omitted detail to the agent result budget. */
     readonly testDelivery?: TestDelivery;
     readonly environment?: Readonly<NodeJS.ProcessEnv>;
     readonly schemaValidator?: ReturnType<typeof createMcpSchemaValidation>;
@@ -130,13 +129,25 @@ export const sessionEvidence = (session: BinarySession, value: unknown) => {
   return evidence;
 };
 
-export const ghidraInstallationHost = (): GhidraInstallationHost => ({
-  platform: "linux",
+export const ghidraInstallationHost = (
+  platform: NodeJS.Platform = "linux",
+): GhidraInstallationHost => ({
+  platform,
   architecture: "x64",
   readText: () => verifiedGhidraApplicationProperties,
   executable: () => true,
   probeJava: () =>
-    javaProbeOk(verifiedGhidraJavaObservation("/usr/lib/jvm/jdk-25")),
+    javaProbeOk({
+      ...verifiedGhidraJavaObservation(
+        platform === "win32" ? "C:\\fixture\\jdk-25" : "/usr/lib/jvm/jdk-25",
+      ),
+      osName:
+        platform === "win32"
+          ? "Windows 11"
+          : platform === "darwin"
+            ? "Mac OS X"
+            : "Linux",
+    }),
 });
 
 const sessionInfo = (profileDigest: string, targetSha256: string) => ({
@@ -285,7 +296,6 @@ const resultBuilders = new Map<GhidraOperation, GhidraResultBuilder>([
   ["analyze_function", () => ghidraFunctionDossier()],
 ]);
 
-/** The harness bridge reply for one operation, before any test override. */
 export const ghidraFixtureResult = (
   operation: GhidraOperation,
   input: Readonly<Record<string, JsonValue>>,

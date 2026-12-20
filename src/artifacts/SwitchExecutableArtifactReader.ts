@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { createHash } from "node:crypto";
 import type { Readable } from "node:stream";
 
@@ -28,6 +29,7 @@ import {
   type NsoHeader,
   type NsoSegment,
 } from "../domain/switchExecutable.js";
+import { unaccountedBytes } from "../domain/unaccountedBytes.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
   ArtifactEntryContentUnavailable,
@@ -35,9 +37,13 @@ import {
   artifactParseFailure,
   artifactReadCancelledBy,
   artifactReaderLimitFailure,
-  malformedArtifact,
+  malformedArtifactFor,
+  truncatedArtifactFor,
 } from "../resources/index.js";
-import { readArtifactFileBytes } from "./ArtifactFileRange.js";
+import {
+  createExactArtifactRead,
+  readArtifactFileBytes,
+} from "./ArtifactFileRange.js";
 import {
   decodedArtifactMemberSource,
   type ArtifactMemberLifecycle,
@@ -65,11 +71,6 @@ type SwitchEntry = PositionalArtifactEntry & {
   readonly formatMetadata: SwitchExecutableEntryMetadata;
 };
 
-/**
- * Why a listed entry's bytes cannot be served, decided at preparation. The
- * entry stays in the inventory with its limitation, so the refusal is
- * per-member unavailable content rather than a reader failure.
- */
 type Refusal = () => ArtifactEntryContentUnavailable;
 
 const unavailable = (
@@ -78,12 +79,6 @@ const unavailable = (
 ): ArtifactEntryContentUnavailable =>
   new ArtifactEntryContentUnavailable(cause.message, limitation, { cause });
 
-/**
- * Read a Nintendo Switch NSO or NRO executable without running or patching
- * it. NSO segments compressed with LZ4 are decompressed within the expansion
- * budget. Stored input and decompressed output are both charged before
- * allocation, so a small declared output cannot force a large read.
- */
 export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
   SwitchExecutableMetadata,
   SwitchEntry
@@ -91,7 +86,6 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
   override readonly format: "nso" | "nro";
   readonly #expandedBytes: number | undefined;
   readonly #refusals = new Map<string, Refusal>();
-  /** Compressed segments already reserved against the expansion budget. */
   readonly #admittedStored = new Set<string>();
   #budget = 0;
   #charged = 0;
@@ -108,9 +102,25 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
     this.#expandedBytes = expandedBytes;
   }
 
-  formatMetadata(): SwitchExecutableMetadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    return metadata === undefined ? undefined : structuredClone(metadata);
+  #recordTruncatedEntry(
+    adapterKey: string,
+    detail: string,
+    fileSize: number,
+    site: {
+      readonly offset: number;
+      readonly field: SwitchExecutableEntryMetadata["role"];
+      readonly requiredBytes: number;
+    },
+  ): void {
+    const format = this.format;
+    const extent = {
+      ...site,
+      availableBytes: Math.max(0, fileSize - site.offset),
+    };
+    const truncated = truncatedArtifactFor(format, format.toUpperCase());
+    this.#refusals.set(adapterKey, () =>
+      unavailable(detail, truncated(detail, extent)),
+    );
   }
 
   protected override contentRefusal(
@@ -121,7 +131,6 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
     );
   }
 
-  /** Serve a compressed NSO segment as its decompressed, loaded bytes. */
   protected override entrySource(
     entry: SwitchEntry,
     carrier: StableRegularFileDescriptor,
@@ -143,7 +152,7 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
     let decoded: Buffer | undefined;
     onStateChange("pending");
     try {
-      if (signal.aborted) throw cancellationFailure(signal.reason);
+      if (isAborted(signal)) throw cancellationFailure(signal.reason);
       const stored = entry.formatMetadata.file_size;
       const refused = this.#admitStoredInput(
         entry.adapterKey,
@@ -171,30 +180,25 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
       onStateChange("failed");
       if (artifactReadCancelledBy(cause, signal))
         throw cancellationFailure(signal.reason);
-      if (
-        !(
-          cause instanceof BinaryFormatFailure ||
-          cause instanceof BinaryResourceFailure
-        )
-      )
+      if (!(
+        cause instanceof BinaryFormatFailure ||
+        cause instanceof BinaryResourceFailure
+      ))
         throw cause;
-      // Preparation decoded these bytes, so a changed carrier reports that
-      // change before the stored data is blamed.
       await member.verify((verifySignal) => this.verifyCarrier(verifySignal));
-      throw malformedArtifact(
-        "nso",
-        `NSO is malformed: ${entry.formatMetadata.role} segment LZ4 data is invalid: ${cause.message}`,
+      throw malformedArtifactFor("nso", "NSO")(
+        `${entry.formatMetadata.role} segment LZ4 data is invalid: ${cause.message}`,
         { cause },
       );
     }
     try {
-      if (signal.aborted) throw cancellationFailure(signal.reason);
+      if (isAborted(signal)) throw cancellationFailure(signal.reason);
       for (
         let offset = 0;
         offset < decoded.length;
         offset += READ_CHUNK_BYTES
       ) {
-        if (signal.aborted) throw cancellationFailure(signal.reason);
+        if (isAborted(signal)) throw cancellationFailure(signal.reason);
         yield decoded.subarray(offset, offset + READ_CHUNK_BYTES);
       }
     } finally {
@@ -209,23 +213,16 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
     this.#admittedStored.clear();
     this.#charged = 0;
     const { handle, initial } = await this.verifyCarrier(signal);
+    const fileSize = initial.size;
     this.#budget =
-      this.#expandedBytes ?? artifactExpansionBudgetBytes(initial.size);
-    const read = (offset: number, length: number): Promise<Buffer> =>
-      readArtifactFileBytes(
-        this.format,
-        handle,
-        offset,
-        length,
-        initial.size,
-        signal,
-      );
+      this.#expandedBytes ?? artifactExpansionBudgetBytes(fileSize);
+    const read = createExactArtifactRead(this.format, handle, fileSize, signal);
     const headerSize =
       this.format === "nso" ? NSO_HEADER_SIZE : NRO_HEADER_SIZE;
-    const headerBytes = await read(0, Math.min(initial.size, headerSize));
+    const headerBytes = await read(0, Math.min(fileSize, headerSize));
     return this.format === "nso"
-      ? this.#prepareNso(headerBytes, initial.size, read, signal)
-      : this.#prepareNro(headerBytes, initial.size, read, signal);
+      ? this.#prepareNso(headerBytes, fileSize, read, signal)
+      : this.#prepareNro(headerBytes, fileSize, read, signal);
   }
 
   async #prepareNso(
@@ -248,12 +245,11 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
       if (segment.truncated) {
         const detail = `${segment.name} segment is truncated: it declares ${String(segment.fileSize)} stored bytes at offset ${String(segment.fileOffset)} but the file has ${String(fileSize)} bytes`;
         entryLimitations.push(detail);
-        this.#refusals.set(adapterKey, () =>
-          unavailable(
-            detail,
-            malformedArtifact("nso", `NSO is malformed: ${detail}`),
-          ),
-        );
+        this.#recordTruncatedEntry(adapterKey, detail, fileSize, {
+          offset: segment.fileOffset,
+          field: segment.name,
+          requiredBytes: segment.fileSize,
+        });
       } else {
         const loaded = await this.#loadNsoSegment(segment, read, signal);
         if (loaded.ok) {
@@ -262,8 +258,7 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
         } else {
           entryLimitations.push(loaded.detail);
           const cause =
-            loaded.limit ??
-            malformedArtifact("nso", `NSO is malformed: ${loaded.detail}`);
+            loaded.limit ?? malformedArtifactFor("nso", "NSO")(loaded.detail);
           this.#refusals.set(adapterKey, () =>
             unavailable(loaded.detail, cause),
           );
@@ -310,23 +305,29 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
       };
       entries.push(entry);
     }
+    const imageEnd = Math.max(
+      NSO_HEADER_SIZE,
+      ...header.segments
+        .filter((segment) => segment.fileSize > 0)
+        .map((segment) => segment.fileOffset + segment.fileSize),
+    );
+    if (fileSize > imageEnd)
+      limitations.push(
+        `${String(fileSize - imageEnd)} byte(s) starting at offset ${String(imageEnd)} after the NSO stored segments were not explained or exposed as entries.`,
+      );
     if (header.unknownFlags !== 0)
       limitations.push(
         `NSO flags set unknown bits 0x${header.unknownFlags.toString(16)}; they are reported but not interpreted.`,
       );
     const mod0Offset =
       textPrefix === undefined ? null : parseTextMod0Offset(textPrefix);
-    return {
-      entries,
-      coverage: {
-        status: limitations.length === 0 ? "complete" : "unknown",
-        limitations,
-      },
-      formatMetadata: nsoMetadata(header, mod0Offset),
-    };
+    return executableReport(header, entries, limitations, {
+      mod0_offset: mod0Offset,
+      mod0_present: null,
+      asset_section: null,
+    });
   }
 
-  /** Read one NSO segment, decompressing it when flagged, and hash it. */
   async #loadNsoSegment(
     segment: NsoSegment,
     read: (offset: number, length: number) => Promise<Buffer>,
@@ -416,12 +417,11 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
         const detail = `${role} ${memoryOffset === null ? "asset" : "segment"} is truncated: it declares ${String(size)} bytes at offset ${String(fileOffset)} but the file has ${String(fileSize)} bytes`;
         entryLimitations.push(detail);
         limitations.push(detail);
-        this.#refusals.set(adapterKey, () =>
-          unavailable(
-            detail,
-            malformedArtifact("nro", `NRO is malformed: ${detail}`),
-          ),
-        );
+        this.#recordTruncatedEntry(adapterKey, detail, fileSize, {
+          offset: fileOffset,
+          field: role,
+          requiredBytes: size,
+        });
       }
       entries.push({
         path,
@@ -474,7 +474,6 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
         header.size,
         fileSize,
       );
-      // A damaged trailer does not invalidate the segments before it.
       if (!parsedAssets.ok)
         limitations.push(
           `${parsedAssets.error.message}; the ${String(trailing)} bytes after the NRO image are not interpreted.`,
@@ -498,27 +497,47 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
         asset.truncated,
         null,
       );
+    if (assets !== undefined) {
+      const assetStart = assets.offset + NRO_ASSET_HEADER_SIZE;
+      let assetEnd = assetStart;
+      for (const asset of assets.assets)
+        assetEnd = Math.max(assetEnd, asset.fileOffset + asset.size);
+      const examinedEnd = Math.min(assetEnd, fileSize);
+      const gaps = unaccountedBytes(
+        assetStart,
+        examinedEnd,
+        assets.assets.map((asset) => {
+          const offset = Math.min(asset.fileOffset, examinedEnd);
+          return {
+            offset,
+            size: Math.min(asset.fileOffset + asset.size, examinedEnd) - offset,
+          };
+        }),
+      );
+      if (gaps.firstOffset !== null)
+        limitations.push(
+          `NRO has ${String(gaps.bytes)} byte(s) in ${String(gaps.ranges)} range(s) between the ASET header and its declared asset ranges, the first at offset ${String(gaps.firstOffset)}; they are not interpreted.`,
+        );
+      if (assetEnd < fileSize)
+        limitations.push(
+          `NRO has ${String(fileSize - assetEnd)} byte(s) at offset ${String(assetEnd)} after the ASET header and declared asset ranges; they are not interpreted.`,
+        );
+    }
     const mod0Extent = nroMod0MagicExtent(header, fileSize);
     const mod0Present =
       mod0Extent === undefined
         ? null
         : hasMod0Magic(await read(mod0Extent.offset, mod0Extent.size));
-    return {
-      entries,
-      coverage: {
-        status: limitations.length === 0 ? "complete" : "unknown",
-        limitations,
-      },
-      formatMetadata: nroMetadata(header, assets, mod0Present),
-    };
+    return executableReport(header, entries, limitations, {
+      mod0_offset: header.mod0Offset,
+      mod0_present: mod0Present,
+      asset_section:
+        assets === undefined
+          ? null
+          : { offset: assets.offset, version: assets.version },
+    });
   }
 
-  /**
-   * Reserve the stored input and the decoded output of one compressed
-   * segment, or refuse before either buffer is allocated. A later open of an
-   * admitted segment does not reserve again; it still refuses a read the
-   * budget cannot hold.
-   */
   #admitStoredInput(
     key: string,
     name: string,
@@ -553,48 +572,34 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
   }
 }
 
-const nsoMetadata = (
-  header: NsoHeader,
-  mod0Offset: number | null,
-): SwitchExecutableMetadata => ({
-  kind: "switch-executable",
-  format: "nso",
-  version: header.version,
-  flags: header.flags,
-  unknown_flags: header.unknownFlags,
-  module_id: header.moduleId,
-  bss_size: header.bssSize,
-  mod0_offset: mod0Offset,
-  // Checking the magic needs the loaded segment that holds the offset; only
-  // the offset is reported for NSO.
-  mod0_present: null,
-  embedded: { ...header.embedded },
-  dynstr: { ...header.dynstr },
-  dynsym: { ...header.dynsym },
-  image_size: null,
-  asset_section: null,
-});
-
-const nroMetadata = (
-  header: NroHeader,
-  assets: NroAssetSection | undefined,
-  mod0Present: boolean | null,
-): SwitchExecutableMetadata => ({
-  kind: "switch-executable",
-  format: "nro",
-  version: header.version,
-  flags: header.flags,
-  unknown_flags: 0,
-  module_id: header.moduleId,
-  bss_size: header.bssSize,
-  mod0_offset: header.mod0Offset,
-  mod0_present: mod0Present,
-  embedded: { ...header.embedded },
-  dynstr: { ...header.dynstr },
-  dynsym: { ...header.dynsym },
-  image_size: header.size,
-  asset_section:
-    assets === undefined
-      ? null
-      : { offset: assets.offset, version: assets.version },
+const executableReport = (
+  header: NsoHeader | NroHeader,
+  entries: readonly SwitchEntry[],
+  limitations: readonly string[],
+  observed: Pick<
+    SwitchExecutableMetadata,
+    "mod0_offset" | "mod0_present" | "asset_section"
+  >,
+): PositionalArtifactEntries<SwitchExecutableMetadata, SwitchEntry> => ({
+  entries,
+  coverage: {
+    status: limitations.length === 0 ? "complete" : "unknown",
+    limitations,
+  },
+  formatMetadata: {
+    kind: "switch-executable",
+    format: header.format,
+    version: header.version,
+    flags: header.flags,
+    unknown_flags: header.format === "nso" ? header.unknownFlags : 0,
+    module_id: header.moduleId,
+    bss_size: header.bssSize,
+    mod0_offset: observed.mod0_offset,
+    mod0_present: observed.mod0_present,
+    embedded: { ...header.embedded },
+    dynstr: { ...header.dynstr },
+    dynsym: { ...header.dynsym },
+    image_size: header.format === "nro" ? header.size : null,
+    asset_section: observed.asset_section,
+  },
 });

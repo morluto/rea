@@ -9,7 +9,6 @@ import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
 import { workflowAnalysisProfile } from "../WorkflowAnalysisProfile.js";
 import type { SessionProviderRoute } from "./SessionProviderRouter.js";
 
-/** Return the exact currently declared native dispatch reader profile, if any. */
 export const profilelessNativeDispatchProfile = (
   route: SessionProviderRoute,
 ): AnalysisProfileCommitment | undefined => {
@@ -29,7 +28,6 @@ export const profilelessNativeDispatchProfile = (
   return structuredClone(profile);
 };
 
-/** Preserve the difference between a binding mismatch and incompatible contents. */
 export const profilelessSnapshotMismatch = (
   snapshot: AnalysisSnapshot,
   target: BinaryTarget,
@@ -46,7 +44,6 @@ export const profilelessSnapshotMismatch = (
   return undefined;
 };
 
-/** Reject mixed operations and entries derived from a different source profile. */
 export const hasOnlyProfilelessNativeDispatchEntries = (
   entries: readonly {
     readonly operation: string;

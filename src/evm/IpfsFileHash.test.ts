@@ -15,7 +15,6 @@ const cid = (content: Uint8Array) => {
 };
 
 describe("IPFS file multihash", () => {
-  // Published CIDv0 values of `ipfs add`.
   it.each([
     ["an empty file", "", "QmbFMke1KXqnYyBBWxB74N4c5SBnJMVAiMNRcGu6x1AwQH"],
     [

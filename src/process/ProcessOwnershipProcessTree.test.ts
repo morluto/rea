@@ -13,8 +13,6 @@ const row = (pid: number, parentPid: number): ProcessTableEntry => ({
 it.each([false, true])(
   "retains a wide family with an intermediate parent: %s",
   (nested) => {
-    // Synthetic table rows, not launched processes. This adapter project forks
-    // with the production main-thread stack, exceeding its argument capacity.
     const children = Array.from({ length: 130_000 }, (_, index) =>
       row(1002 + index, nested ? 1001 : 1000),
     );

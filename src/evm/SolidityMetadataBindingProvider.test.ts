@@ -11,7 +11,6 @@ import { SolidityMetadataBindingProvider } from "./SolidityMetadataBindingProvid
 
 const METADATA = '{"language":"Solidity"}';
 
-/** Bytecode ending in a CBOR map {"ipfs": <multihash>} and its length. */
 const bytecodeCommittingTo = (content: string) => {
   const hash = ipfsFileMultihash(Buffer.from(content));
   if (hash === undefined) throw new Error("fixture too large");
@@ -93,10 +92,16 @@ describe("verify_solidity_metadata", () => {
       metadata_path: "/rea-missing/metadata.json",
     });
     if (result.ok) throw new Error("expected a failure");
-    expect(result.error.partialObservation).toMatchObject({
-      kind: "solidity-metadata-files",
-      files: [{ path: input.path }],
-    });
+    expect(result.error.argumentObservations).toMatchObject([
+      {
+        argument: "path",
+        observation: {
+          kind: "file-snapshot-hash",
+          path: input.path,
+          sha256: sha256(bytecodeCommittingTo(METADATA)),
+        },
+      },
+    ]);
     expect(projectAnalysisError(result.error).details).toMatchObject({
       issues: [{ path: ["metadata_path"] }],
     });

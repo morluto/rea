@@ -26,7 +26,6 @@ describe("parseX11ClientList", () => {
   });
 
   it("reads an unset list as no windows when the window manager supports it", () => {
-    // xfwm4 leaves _NET_CLIENT_LIST unset while it manages no windows.
     expect(
       parseX11ClientList(
         "_NET_CLIENT_LIST:  not found.\n_NET_SUPPORTED = _NET_ACTIVE_WINDOW, _NET_CLIENT_LIST, _NET_CLIENT_LIST_STACKING\n",

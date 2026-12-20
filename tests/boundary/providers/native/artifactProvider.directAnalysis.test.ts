@@ -7,7 +7,7 @@ import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { createDirectAnalysis } from "../../../../src/composition/directAnalysis.js";
-import { createArtifactBinarySession } from "../../../../src/composition/binary.js";
+import { createArtifactBinarySession } from "../../../../src/composition/artifactSession.js";
 import { thinMach } from "../../../../src/domain/binaryTarget.fixture.js";
 import { interfaceBuilderAnalysisSchema } from "../../../../src/domain/apple/interfaceBuilderGraph.js";
 import { artifactInspectionResultSchema } from "../../../../src/domain/artifactInspection.js";

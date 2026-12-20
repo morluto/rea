@@ -77,7 +77,6 @@ import {
 } from "../fixtures/nativeFunctionMatching.js";
 import { createMcpSchemaValidation } from "../fixtures/mcpSchemaValidation.js";
 
-/** Unexpected implementation failures retain the SDK text surface, without a typed caller error. */
 const expectUnexpectedToolFailure = (
   response: Awaited<ReturnType<Client["callTool"]>>,
   failure: Error,
@@ -928,15 +927,8 @@ describe("compare_wasm_interfaces Evidence attribution", () => {
         });
 
         expect(parseMcpToolError(response).error).toMatchObject({
-          code: "invalid_request",
-          details: {
-            issues: [
-              expect.objectContaining({
-                path: [side],
-                reason: "invalid_value",
-              }),
-            ],
-          },
+          code: "evidence_integrity_mismatch",
+          details: { side },
         });
         expect(session.exportEvidenceBundle().records).toEqual([]);
       });

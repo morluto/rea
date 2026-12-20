@@ -7,7 +7,6 @@ import {
 } from "../../src/ports/AnalysisProvider.js";
 import { ok } from "../../src/domain/result.js";
 
-/** A new identity object for the default session test provider. */
 export const createFixtureProviderIdentity = () =>
   ({
     id: "fixture",
@@ -17,7 +16,17 @@ export const createFixtureProviderIdentity = () =>
 
 const FIXTURE_PROVIDER = createFixtureProviderIdentity();
 
-/** Wrap fixture output in the same atomic provider envelope as production. */
+export const noProviderEffects = () =>
+  ({
+    mutatesArtifact: false,
+    launchesProcess: false,
+    mayShowUi: false,
+    mayAccessNetwork: false,
+    mayWriteFilesystem: false,
+    changesPermissions: false,
+    requiresRoot: false,
+  }) as const satisfies CapabilityDescriptor["effects"];
+
 export const observed = (value: unknown) =>
   ok(createAnalysisExecution(value, FIXTURE_PROVIDER));
 

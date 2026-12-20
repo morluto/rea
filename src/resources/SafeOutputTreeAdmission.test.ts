@@ -9,7 +9,6 @@ import {
 } from "./SafeOutputTreeAdmission.js";
 import { SafeOutputTreeCreationFailure } from "./SafeOutputTreeCreationFailure.js";
 
-// Only the failure's type matters here; no tree method is called.
 const acquiredTree = {} as SafeOutputTree;
 const refuse = (cause: unknown) =>
   outputDirectoryAdmissionRefusal(
@@ -39,6 +38,10 @@ describe("output directory admission refusal", () => {
     expect(refused).toBeInstanceOf(AnalysisInputError);
     expect(refused).toMatchObject({
       operation: "export_web_scripts",
+      conformsToInputContract: true,
+      remediationAction: expect.stringContaining(
+        "Choose a different destination path",
+      ),
       issues: [
         {
           path: ["output_directory"],

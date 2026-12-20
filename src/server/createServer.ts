@@ -30,12 +30,14 @@ import { promptsForToolFamilies } from "../contracts/promptToolFamilyScope.js";
 import { retainedDebuggerDiagnostics } from "../process/ownedDebuggerCleanupError.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import { createByteEntropyService } from "../composition/binaryDiagnostics/byteEntropy.js";
+import { createFileStringsService } from "../composition/binaryDiagnostics/fileStrings.js";
 import { FridaInstrumentationService } from "../application/frida/FridaInstrumentationService.js";
 import { EvidenceMcpServer } from "./EvidenceMcpServer.js";
 import { catalogIdentityForToolFamilies } from "../contracts/catalog/catalogIdentity.js";
 import { parseMcpToolFamilies } from "../config/mcpToolFamilies.js";
 import { parseMcpToolCatalogProfile } from "../config/mcpToolCatalogProfile.js";
 import { createToolResultDelivery } from "./toolResult.js";
+import { summarizeOverBudgetEvidence } from "../application/analysisView/AnalysisViewService.js";
 import type { ToolResultDelivery } from "./ToolResultDelivery.js";
 import { parseMcpResponseBudget } from "../config/mcpResponseBudget.js";
 import { parseMcpOutputSchemaProfile } from "../config/mcpOutputSchemaProfile.js";
@@ -51,6 +53,7 @@ import type { Logger } from "pino";
 import { JavaScriptRecoveryService } from "../application/javascript/JavaScriptRecoveryService.js";
 import { AndroidAnalysisService } from "../application/android/AndroidAnalysisService.js";
 import {
+  createJvmAnalysisService,
   createJebAnalysisService,
   createPcapAnalysisService,
   createApktoolResourceAnalysisService,
@@ -63,6 +66,7 @@ import type { AvailabilityPolicy } from "../application/CapabilityInventory.js";
 import { sessionAvailabilityPolicy } from "./sessionAvailabilityPolicy.js";
 import {
   withAdmittedAnalysis,
+  toolAdmission,
   type ServerAnalysisSource,
 } from "./analysisAdmission.js";
 import {
@@ -74,9 +78,7 @@ import { errorMessage } from "../kernel/errorMessage.js";
 
 export interface CreateServerOptions extends CapabilityServiceOptions {
   readonly analysisSettings?: AnalysisSettings;
-  /** Preserve the connection's creation time when materializing its runtime. */
   readonly startedAt?: string;
-  /** Existing SDK server whose deferred registrations are being materialized. */
   readonly mcpServer?: EvidenceMcpServer;
   readonly environment?: Readonly<NodeJS.ProcessEnv>;
   readonly delivery?: ToolResultDelivery;
@@ -86,11 +88,6 @@ export interface CreateServerOptions extends CapabilityServiceOptions {
   readonly createManagedBinarySession?: () =>
     | ManagedBinarySessionPort
     | Promise<ManagedBinarySessionPort>;
-  /**
-   * The host the server's integrations run on: it decides environment-name
-   * rules, host-restricted availability and execution checks. Defaults to the
-   * running host; tests select another host here.
-   */
   readonly host?: HostPlatform;
 }
 
@@ -135,11 +132,16 @@ const createMcpServer = (
   );
 };
 
-/**
- * Construct one MCP server without acquiring subprocess resources.
- * Supplying a session adds target lifecycle tools; omitting it retains the
- * fixed-target seam used by focused tests and embedders.
- */
+const scopedNoTargetRecovery = (
+  hasSession: boolean,
+  advertisedToolFamilies: ReadonlySet<string> | undefined,
+): string | undefined =>
+  hasSession &&
+  advertisedToolFamilies !== undefined &&
+  !advertisedToolFamilies.has("session")
+    ? SCOPED_NO_TARGET_RECOVERY
+    : undefined;
+
 export const createServer = (
   source: ServerAnalysisSource,
   options: CreateServerOptions = {},
@@ -166,19 +168,33 @@ export const createServer = (
     host.platform,
   );
   const baseDelivery = selectToolResultDelivery(environment, options.delivery);
+  const scopedDelivery =
+    advertisedToolFamilies === undefined
+      ? baseDelivery
+      : baseDelivery.withRetainedRecoveryTools({
+          page: isToolFamilyAdvertised(
+            advertisedToolFamilies,
+            toolFamilyId("inspect_analysis_view"),
+          ),
+          exportBundle: isToolFamilyAdvertised(
+            advertisedToolFamilies,
+            toolFamilyId("export_evidence_bundle"),
+          ),
+        });
+  const noTargetRecovery = scopedNoTargetRecovery(
+    session !== undefined,
+    advertisedToolFamilies,
+  );
   const delivery =
-    session !== undefined &&
-    advertisedToolFamilies !== undefined &&
-    !advertisedToolFamilies.has("session")
-      ? baseDelivery.withNoTargetRecovery(SCOPED_NO_TARGET_RECOVERY)
-      : baseDelivery;
+    noTargetRecovery === undefined
+      ? scopedDelivery
+      : scopedDelivery.withNoTargetRecovery(noTargetRecovery);
   const capabilities = createCapabilityServices({
     environment,
     providerEnvironment,
     settings: analysisSettings.read,
     options,
-    platform: host.platform,
-    arch: host.architecture,
+    host,
   });
   const {
     evmInterface,
@@ -198,10 +214,12 @@ export const createServer = (
     gpuCodeObjects,
     il2cppMetadata,
     peResources,
+    uniffiLibrary,
     labviewArtifact,
     nativeExports,
     devicetree,
     espNvs,
+    firmwareMmio,
     firmwareVectorTable,
     elfNotes,
     elfDebugLink,
@@ -218,16 +236,22 @@ export const createServer = (
     peCertificates,
     peImports,
     windowsShortcut,
+    firmwareArchitectureCandidates,
     electronFuses,
     releaseExposure,
     nugetNupkg,
+    pythonWheel,
     vsixPackage,
     ociImageLayout,
     yaraMatches,
     pythonPyc,
+    baml,
+    protobufDescriptors,
+    managedFeatureInventory,
     debPackage,
     mavenGradleMetadata,
     dwarfUnits,
+    nativeToolchain,
     elfDependencies,
     webNetworkCapture,
     javascriptRecovery,
@@ -247,6 +271,7 @@ export const createServer = (
     signalRecording,
     webRuntime,
     apktool,
+    jvm,
     jeb,
     adbDevice,
     cutter,
@@ -335,10 +360,10 @@ export const createServer = (
     recordEvidence,
     recordEvidenceWithUnknown,
   } = createSessionRecorders(server, session);
-  // Over-budget summaries link the complete record they replaced.
   if (evidenceById !== undefined) server.serveRetainedEvidence(evidenceById);
   const analysisAdmission = withAdmittedAnalysis(source);
   server.withAdmittedAnalysis = analysisAdmission;
+  server.toolAdmission = toolAdmission(source, noTargetRecovery);
   server.registerTransportCloseHook(() => {
     void closeProviders().catch((cause: unknown) => {
       logger.error(
@@ -401,11 +426,14 @@ export const createServer = (
       registerServices({
         binaryLayout,
         byteEntropy: createByteEntropyService(artifactResources),
+        fileStrings: createFileStringsService(artifactResources),
         peResources,
+        uniffiLibrary,
         labviewArtifact,
         nativeExports,
         devicetree,
         espNvs,
+        firmwareMmio,
         firmwareVectorTable,
         elfNotes,
         elfDebugLink,
@@ -423,8 +451,10 @@ export const createServer = (
         peCertificates,
         peImports,
         windowsShortcut,
+        firmwareArchitectureCandidates,
         recordedCrash,
         dwarfUnits,
+        nativeToolchain,
         elfDependencies,
       });
     },
@@ -449,10 +479,14 @@ export const createServer = (
         il2cppMetadata,
         rustBinary,
         nugetNupkg,
+        pythonWheel,
         vsixPackage,
         ociImageLayout,
         yaraMatches,
         pythonPyc,
+        baml,
+        protobufDescriptors,
+        managedFeatureInventory,
         debPackage,
         erlangBeam,
         v8CodeCache,
@@ -498,8 +532,6 @@ export const createServer = (
       });
     },
     frida: () =>
-      // Frida instruments a live process the caller selects, outside
-      // analysis admission.
       registerServiceTools(
         server,
         { frida: new FridaInstrumentationService(fridaInstrumentation) },
@@ -509,6 +541,7 @@ export const createServer = (
       registerServices({
         apktoolAnalysis: createApktoolResourceAnalysisService(apktool),
       }),
+    jvm: () => registerServices({ jvmAnalysis: createJvmAnalysisService(jvm) }),
     jeb: () => registerServices({ jebAnalysis: createJebAnalysisService(jeb) }),
     adb: () =>
       registerServices({
@@ -564,16 +597,22 @@ export const createServer = (
           settings: analysisSettings,
           delivery: server.delivery,
         },
-        analysisView: { resources: artifactResources },
+        analysisView: {
+          resources: artifactResources,
+          agentBudgetSeed: server.delivery.agentBudgetSeed,
+        },
         webScripts: artifactResources,
         guidance: artifactResources,
         webModuleTrace,
         webSourceLocation,
         javascriptRecovery: javascriptRecoveryService,
-        applicationWorkflows: { resources: artifactResources },
+        applicationWorkflows: {
+          resources: artifactResources,
+          environment,
+          settings: analysisSettings.read,
+        },
         guidedWorkflows: promptsForToolFamilies(server.advertisedToolFamilies),
       });
-      // Build tool responses are redacted as a whole; they record nothing.
       registerServiceTools(
         server,
         { desktopBuild: desktopBuildComputers },
@@ -604,7 +643,8 @@ const selectToolResultDelivery = (
   environment: Readonly<NodeJS.ProcessEnv>,
   selected: ToolResultDelivery | undefined,
 ): ToolResultDelivery => {
-  if (selected !== undefined) return selected;
+  if (selected !== undefined)
+    return selected.withDefaultEvidenceSummary(summarizeOverBudgetEvidence);
   const configured = parseMcpResponseBudget(
     environment.REA_MCP_MAX_RESPONSE_BYTES,
   );
@@ -622,7 +662,6 @@ const outputSchemaProfile = (
   return resolveMcpOutputSchemaProfile(configured.value);
 };
 
-/** Only `compact` remains; the setting is still parsed so a removed value fails closed. */
 const selectCompactInputSchemaPresentation = (
   environment: Readonly<NodeJS.ProcessEnv>,
 ): CompactInputSchemaPresentation => {

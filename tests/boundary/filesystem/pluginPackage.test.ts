@@ -1,6 +1,7 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import {
+  packPluginPlatforms,
   pluginPackageMetadata,
   pluginPlatformPackages,
 } from "../../../scripts/lib/plugin-package.mjs";
@@ -51,7 +52,6 @@ it("preserves locked runtime facts and optional dependencies without mutating so
   expect(source).toEqual(before);
   // @ts-expect-error The projected manifest declares no prepare script.
   expect(packed.packageJson.scripts?.prepare).toBeUndefined();
-  // An installed package never runs prepare, so npm need not ask to allow it.
   expect(packed.packageJson).toEqual({
     name: "rea-agents",
     version: "6.8.0",
@@ -89,12 +89,66 @@ it("fails when an override cannot be attributed to the locked development tree",
   );
 });
 
+it("keeps an exact runtime override in the published shrinkwrap", () => {
+  const { manifest, lock } = fixture();
+  const runtimeManifest = {
+    ...manifest,
+    optionalDependencies: { frida: "17.31.1" },
+    overrides: { ...manifest.overrides, frida: { minimatch: "11.0.10" } },
+  };
+  const frida = {
+    version: "17.31.1",
+    optional: true,
+    dependencies: { minimatch: "^10.0.1" },
+  };
+  const runtimeLock = {
+    ...lock,
+    packages: {
+      ...lock.packages,
+      "": {
+        ...lock.packages[""],
+        optionalDependencies: runtimeManifest.optionalDependencies,
+      },
+      "node_modules/frida": frida,
+      "node_modules/minimatch": {
+        version: "11.0.10",
+        integrity: "locked archive digest",
+        devOptional: true,
+      },
+    },
+  };
+  const packed = pluginPackageMetadata(runtimeManifest, runtimeLock);
+  expect(packed.packageJson).not.toHaveProperty("overrides");
+  expect(packed.packageJson.optionalDependencies).toEqual({ frida: "17.31.1" });
+  expect(packed.shrinkwrap.packages["node_modules/frida"]).toEqual({
+    ...frida,
+    dependencies: { minimatch: "11.0.10" },
+  });
+  expect(frida.dependencies.minimatch).toBe("^10.0.1");
+  expect(packed.shrinkwrap.packages["node_modules/minimatch"]).toEqual(
+    runtimeLock.packages["node_modules/minimatch"],
+  );
+
+  runtimeLock.packages["node_modules/minimatch"].version = "10.2.5";
+  expect(() => pluginPackageMetadata(runtimeManifest, runtimeLock)).toThrow(
+    "runtime or unresolved override: frida",
+  );
+});
+
 it("refuses a stale lock before producing a release artifact", () => {
   const { manifest, lock } = fixture();
   lock.packages[""].version = "6.7.0";
   expect(() => pluginPackageMetadata(manifest, lock)).toThrow(
     "matching v3 package lock",
   );
+});
+
+const xzBinary = (os: string, integrity: string): Record<string, unknown> => ({
+  version: "2.0.0",
+  integrity,
+  os: [os],
+  cpu: ["x64"],
+  optional: true,
 });
 
 const platformLock = () => ({
@@ -123,28 +177,12 @@ const platformLock = () => ({
         "xz-wasm32": "2.0.0",
       },
     } as Record<string, unknown>,
-    "node_modules/xz-win32-x64": {
-      version: "2.0.0",
-      integrity: "win digest",
-      os: ["win32"],
-      cpu: ["x64"],
-      optional: true,
-    } as Record<string, unknown>,
-    // A development copy of another version is hoisted; the runtime one nests.
-    "node_modules/xz/node_modules/xz-linux-x64": {
-      version: "2.0.0",
-      integrity: "linux digest",
-      os: ["linux"],
-      cpu: ["x64"],
-      optional: true,
-    } as Record<string, unknown>,
-    "node_modules/xz-freebsd-x64": {
-      version: "2.0.0",
-      integrity: "bsd digest",
-      os: ["freebsd"],
-      cpu: ["x64"],
-      optional: true,
-    } as Record<string, unknown>,
+    "node_modules/xz-win32-x64": xzBinary("win32", "win digest"),
+    "node_modules/xz/node_modules/xz-linux-x64": xzBinary(
+      "linux",
+      "linux digest",
+    ),
+    "node_modules/xz-freebsd-x64": xzBinary("freebsd", "bsd digest"),
     "node_modules/xz-wasm32": {
       version: "2.0.0",
       integrity: "wasm digest",
@@ -175,6 +213,61 @@ it("bundles supported-host binaries of every runtime native dependency, not only
       integrity: "linux digest",
     },
   ]);
+});
+
+it("packs missing platform versions once and matches every lock path by identity", async () => {
+  const packages = pluginPlatformPackages(platformLock());
+  const archives = packages.map(({ name, version, integrity }) => ({
+    name,
+    version,
+    integrity,
+    filename: `${name}-${version}.tgz`,
+  }));
+  const execNpm = vi.fn(async () => ({
+    stdout: JSON.stringify(archives.toReversed()),
+    stderr: "",
+  }));
+  const duplicate = {
+    ...packages[0]!,
+    path: `node_modules/other/${packages[0]!.path}`,
+  };
+  const missing = [...packages, duplicate];
+  await expect(packPluginPlatforms([], "packs", { execNpm })).resolves.toEqual(
+    [],
+  );
+  expect(execNpm).not.toHaveBeenCalled();
+  await expect(
+    packPluginPlatforms(missing, "packs", { execNpm }),
+  ).resolves.toEqual(
+    missing.map(({ name, path, version }) => ({
+      path,
+      filename: `${name}-${version}.tgz`,
+    })),
+  );
+  expect(execNpm).toHaveBeenCalledExactlyOnceWith(
+    [
+      "pack",
+      "--ignore-scripts",
+      "--json",
+      "--pack-destination",
+      "packs",
+      ...packages.map(({ name, version }) => `${name}@${version}`),
+    ],
+    { cwd: "packs" },
+  );
+  await expect(
+    packPluginPlatforms(
+      [...packages, { ...duplicate, integrity: "different digest" }],
+      "packs",
+      { execNpm },
+    ),
+  ).rejects.toThrow("Plugin platform archive differs from the lock");
+  for (const filename of [archives[0]!.filename, ""]) {
+    archives[1]!.filename = filename;
+    await expect(
+      packPluginPlatforms(missing, "packs", { execNpm }),
+    ).rejects.toThrow("one distinct archive");
+  }
 });
 
 it("refuses a supported-host binary the lock cannot pin", () => {

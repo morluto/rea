@@ -12,7 +12,6 @@ import {
   fakeBuildComputers,
 } from "../../fixtures/fakeAgentEnvComputer.js";
 
-/** A build computer held up by REA's real helper over a fake runner and driver. */
 const startComputer = async (options: FakeComputerOptions = {}) => {
   const { computer, computers, start } = await fakeBuildComputers(options);
   onTestFinished(() => computers.closeAll());
@@ -37,7 +36,6 @@ it("records a build session under REA's request id and fetches its segments befo
     { path: "rec-000000000001/0000.mp4", bytes: FAKE_SEGMENTS[0] },
     { path: "rec-000000000001/0001.mp4", bytes: FAKE_SEGMENTS[1] },
   ]);
-  // One segment per request, so only one segment's body is held at a time.
   expect(computer.dataRequests).toEqual([
     [".agentenv-recordings/rec-000000000001/0000.mp4"],
     [".agentenv-recordings/rec-000000000001/0001.mp4"],
@@ -52,7 +50,6 @@ it("records a build session under REA's request id and fetches its segments befo
       body: { recording_id: "rec-000000000001" },
     },
   ]);
-  // The witness reads what was done, in order, with the driver's arguments.
   expect(session.actions.entries).toMatchObject([
     {
       index: 0,
@@ -102,7 +99,6 @@ it("keeps a long session's action log within its allowance while the driver gets
     truncated_arguments: ["text"],
     outcome: "applied",
   });
-  // The drag is no longer kept, but that it was applied is.
   expect(session.actions.lastApplied).toEqual({ drag: 0, type: typed });
 });
 

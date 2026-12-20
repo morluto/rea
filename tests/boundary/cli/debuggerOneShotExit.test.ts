@@ -7,6 +7,10 @@ import { MCP_SHUTDOWN_FAILED } from "../../../src/main/messages.js";
 import { retainedDebuggerRemediation } from "../../../src/process/ownedDebuggerCleanupError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
+  expectProcessRunning,
+  processHasStopped,
+} from "../../support/process/observePosixProcess.js";
+import {
   cliProcessEnvironment,
   cliTest,
 } from "../../support/cli/cliFixture.js";
@@ -17,13 +21,6 @@ import type {
 import { rizinTestInferiorTty } from "../providers/RizinTestInferiorTty.js";
 import { fakeGdbStartupPreamble } from "../providers/gdbTestHelpers.js";
 
-/**
- * Fake debuggers behind the compiled public entrypoint. Real Rizin and GDB are
- * not exercised: what they do once REA's end of their pipes closes is unverified.
- * Every retained mode stays alive after stdin ends, like a debugger that ignores
- * EOF, so a passing test also shows that REA did not stop what it reports retained.
- * A request neither fake models is noted, and that note fails the test.
- */
 const fakeDebuggerPrelude = `#!${process.execPath}
 const { appendFileSync } = require("node:fs");
 const note = (line) => appendFileSync(process.env.FAKE_DEBUGGER_LOG, line + "\\n");
@@ -146,16 +143,6 @@ type FakeMode = "clean" | "malformed" | "unanswered";
 
 const EXIT_DEADLINE_MS = 20_000;
 
-const isAlive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-/** Launch the compiled CLI against one fake debugger, on any POSIX host. */
 const prepareLaunch = async (
   name: DebuggerName,
   mode: FakeMode,
@@ -167,8 +154,6 @@ const prepareLaunch = async (
   const provider = join(root, name);
   await writeFile(provider, debuggers[name].source);
   await chmod(provider, 0o755);
-  // Persistent debugger sessions are Linux-only behind this gate. These modes
-  // stop before any /proc read, so the same workflow also runs on macOS.
   const linuxGate = join(root, "linux-gate.mjs");
   await writeFile(
     linuxGate,
@@ -183,7 +168,8 @@ const prepareLaunch = async (
   };
   onTestFinished(async () => {
     const pid = await debuggerPid().catch(() => undefined);
-    if (pid !== undefined && isAlive(pid)) process.kill(pid, "SIGKILL");
+    if (pid !== undefined && !(await processHasStopped(pid)))
+      process.kill(pid, "SIGKILL");
     expect(
       (await notes()).filter((note) => note.startsWith("unmodeled ")),
     ).toEqual([]);
@@ -207,7 +193,6 @@ const prepareLaunch = async (
   };
 };
 
-/** Comparing with the formatter alone would still pass if it dropped the process. */
 const expectNamesProcess = (guidance: string, pid: number): void => {
   expect(guidance).toMatch(new RegExp(`\\b${String(pid)}\\b`, "u"));
 };
@@ -239,7 +224,6 @@ const expectRetainedOutcome = (
   expect(result.stdout).toContain(`"retained_debugger_pids":[${String(pid)}]`);
 };
 
-/** Serve one MCP stdio client that has started a debugger session. */
 const startMcpSession = async (
   processes: TestProcesses,
   name: DebuggerName,
@@ -303,11 +287,9 @@ describe.skipIf(process.platform === "win32")(
         expect(result).toMatchObject({ exitCode: 1, signal: null });
         const pid = await launch.debuggerPid();
         expectRetainedOutcome(name, result, pid);
-        // REA reports the debugger as retained and did not stop it. Exiting
-        // closes its command stream; that is the only thing it sees from REA.
         await expect.poll(launch.notes).toContain("stdin-end");
         expect(await launch.notes()).not.toContain("sigterm");
-        expect(isAlive(pid)).toBe(true);
+        await expectProcessRunning(pid);
       },
     );
 
@@ -330,7 +312,7 @@ describe.skipIf(process.platform === "win32")(
         });
         expect(result.stdout).not.toContain("retained_debugger_pids");
         const pid = await launch.debuggerPid();
-        await expect.poll(() => isAlive(pid)).toBe(false);
+        await expect.poll(() => processHasStopped(pid)).toBe(true);
       },
     );
 
@@ -348,7 +330,6 @@ describe.skipIf(process.platform === "win32")(
         let stdout = "";
         child.stdout.on("data", (chunk: Buffer) => (stdout += String(chunk)));
         child.stdin.end();
-        // The unanswered request is issued by final cleanup, after the command.
         await expect.poll(launch.notes).toContain("inventory-request");
         child.kill("SIGINT");
         await expect.poll(() => child.exitCode).toBe(130);
@@ -361,7 +342,7 @@ describe.skipIf(process.platform === "win32")(
           pid,
         );
         expect(await launch.notes()).not.toContain("sigterm");
-        expect(isAlive(pid)).toBe(true);
+        await expectProcessRunning(pid);
       },
     );
 
@@ -387,7 +368,6 @@ describe.skipIf(process.platform === "win32")(
 
         await expect.poll(() => child.exitCode).toBe(1);
         const pid = await launch.debuggerPid();
-        // Nothing else reports these once the server has exited.
         const guidance = () =>
           stderr()
             .split("\n")
@@ -406,7 +386,7 @@ describe.skipIf(process.platform === "win32")(
             expect.objectContaining({ msg, retained_debugger_pids: [pid] }),
           );
         expect(await launch.notes()).not.toContain("sigterm");
-        expect(isAlive(pid)).toBe(true);
+        await expectProcessRunning(pid);
       },
     );
   },

@@ -16,7 +16,7 @@ import {
 
 it("parses NSO segment headers, flags and the module id", () => {
   const bytes = buildNso();
-  expect(hasNsoMagic(bytes)).toBe(true);
+  expect(hasNsoMagic(bytes, bytes.length)).toBe(true);
   const parsed = parseNsoHeader(bytes, bytes.length);
   if (!parsed.ok) throw parsed.error;
   expect(parsed.value).toMatchObject({
@@ -40,7 +40,6 @@ it("parses NSO segment headers, flags and the module id", () => {
     ["rodata", 0x1000, 22, false, true, false],
     ["data", 0x2000, 13, true, true, false],
   ]);
-  // Literal-only LZ4 adds one token byte, so stored sizes exceed loaded ones.
   expect(parsed.value.segments[0]?.fileSize).toBe(34);
 });
 
@@ -94,8 +93,8 @@ it("parses an NRO header and its ASET section", () => {
   const icon = Buffer.from("jpeg");
   const nacp = Buffer.alloc(16, 1);
   const bytes = buildNro({ assets: { icon, nacp } });
-  expect(hasNroMagic(bytes)).toBe(true);
-  expect(hasNsoMagic(bytes)).toBe(false);
+  expect(hasNroMagic(bytes, bytes.length)).toBe(true);
+  expect(hasNsoMagic(bytes, bytes.length)).toBe(false);
   const parsed = parseNroHeader(
     bytes.subarray(0, NRO_HEADER_SIZE),
     bytes.length,

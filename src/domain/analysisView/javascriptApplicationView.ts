@@ -1,3 +1,5 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
+import { addToMapSet } from "../addToMapSet.js";
 import { appendToMapList } from "../appendToMapList.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import { isJavaScriptModuleUnit } from "../javascript/javascriptModuleUnits.js";
@@ -6,7 +8,6 @@ import {
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
-import { uniqueSorted } from "../canonicalOrdering.js";
 import { jsonObjectSchema, type JsonValue } from "../jsonValue.js";
 import type { JavaScriptApplicationAnalysisResult } from "../javascript/javascriptApplicationAnalysis.js";
 import type { ApplicationNode } from "../javascript/javascriptApplicationGraphSchemas.js";
@@ -22,6 +23,8 @@ import {
   javascriptStaticSourceCoverageSummary,
   type JavaScriptApplicationSourceCoverage,
 } from "./javascriptApplicationCoverage.js";
+import { PLACEHOLDER_COVERAGE } from "./byteBoundedViewRows.js";
+import { createRowByteBudget } from "./analysisViewPageBudget.js";
 import {
   projectJavaScriptFactGroups,
   projectJavaScriptFacts,
@@ -29,20 +32,20 @@ import {
   javascriptFactsViewRequestSchema,
 } from "./javascriptFactsView.js";
 import {
+  boundedViewLimitations,
   boundedViewMessages,
   completeWithinViewCoverage as completeCoverage,
   pageViewCoverage as pageCoverage,
 } from "./analysisViewCoverage.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type ItemAnalysisView,
   type PageAnalysisView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 
-/** Every exact module path or original source-map reference retained by a node. */
 const javascriptModulePaths = (node: ApplicationNode): readonly string[] => {
   if (node.identity.strategy === "canonical-path") return [node.identity.path];
   if (node.identity.strategy === "source-map-original")
@@ -71,21 +74,22 @@ interface ModuleEntry {
   readonly paths: readonly string[];
 }
 
-/** One owner for the module kinds and path semantics of every module view. */
+const moduleEntry = (node: ModuleEntry["node"]): ModuleEntry => {
+  const paths = javascriptModulePaths(node);
+  return { node, path: paths[0] ?? null, paths };
+};
+
 function* moduleEntries(
   nodes: readonly ApplicationNode[],
 ): Generator<ModuleEntry> {
-  for (const node of nodes) {
-    if (isJavaScriptModuleUnit(node)) {
-      const paths = javascriptModulePaths(node);
-      yield { node, path: paths[0] ?? null, paths };
-    }
-  }
+  for (const node of nodes)
+    if (isJavaScriptModuleUnit(node)) yield moduleEntry(node);
 }
 
 interface ModuleIndex {
   readonly moduleEntries: readonly ModuleEntry[];
   readonly byNodeId: ReadonlyMap<string, ModuleEntry | null>;
+  readonly importersOf: (targetId: string) => readonly ModuleEntry[];
   readonly nodesByPath: ReadonlyMap<string | null, readonly ModuleEntry[]>;
   readonly nodesByKind: ReadonlyMap<
     JavaScriptModuleReference["kind"],
@@ -98,7 +102,29 @@ const moduleIndexes = new WeakMap<
   ModuleIndex
 >();
 
-const buildModuleIndex = (nodes: readonly ApplicationNode[]): ModuleIndex => {
+const indexModuleImporters = (
+  edges: JavaScriptApplicationAnalysisResult["graph"]["edges"],
+  entries: readonly ModuleEntry[],
+): ReadonlyMap<string, readonly ModuleEntry[]> => {
+  const targetsBySource = new Map<string, Set<string>>();
+  for (const edge of edges)
+    if (edge.relation === "imports")
+      addToMapSet(targetsBySource, edge.source_node_id, edge.target_node_id);
+  const importersByTarget = new Map<string, ModuleEntry[]>();
+  // Walk module order rather than edge order, keeping each source-target pair once.
+  for (const entry of entries) {
+    const targets = targetsBySource.get(entry.node.node_id);
+    if (targets === undefined) continue;
+    for (const target of targets)
+      appendToMapList(importersByTarget, target, entry);
+  }
+  return importersByTarget;
+};
+
+const buildModuleIndex = ({
+  nodes,
+  edges,
+}: JavaScriptApplicationAnalysisResult["graph"]): ModuleIndex => {
   const entries: ModuleEntry[] = [];
   const byNodeId = new Map<string, ModuleEntry | null>();
   const nodesByPath = new Map<string | null, ModuleEntry[]>();
@@ -121,7 +147,19 @@ const buildModuleIndex = (nodes: readonly ApplicationNode[]): ModuleIndex => {
     }
     appendToMapList(nodesByKind, entry.node.kind, entry);
   }
-  return { moduleEntries: entries, byNodeId, nodesByPath, nodesByKind };
+  let importersByTarget:
+    | ReadonlyMap<string, readonly ModuleEntry[]>
+    | undefined;
+  return {
+    moduleEntries: entries,
+    byNodeId,
+    nodesByPath,
+    nodesByKind,
+    importersOf(targetId) {
+      importersByTarget ??= indexModuleImporters(edges, entries);
+      return importersByTarget.get(targetId) ?? [];
+    },
+  };
 };
 
 const getModuleIndex = (
@@ -130,7 +168,7 @@ const getModuleIndex = (
   if (!isImmutableJsonSnapshot(analysis)) return undefined;
   let index = moduleIndexes.get(analysis);
   if (index === undefined) {
-    index = buildModuleIndex(analysis.graph.nodes);
+    index = buildModuleIndex(analysis.graph);
     moduleIndexes.set(analysis, index);
   }
   return index;
@@ -147,10 +185,12 @@ type ModulePageRequest = {
 const paginateModuleEntries = (
   iterable: Iterable<ModuleEntry>,
   view: ModulePageRequest,
+  sources?: ReadonlySet<string>,
 ): { entries: readonly ModuleEntry[]; total: number } => {
   const entries: ModuleEntry[] = [];
   let total = 0;
   for (const entry of iterable) {
+    if (sources !== undefined && !sources.has(entry.node.node_id)) continue;
     if (view.where?.kind !== undefined && entry.node.kind !== view.where.kind)
       continue;
     const selectedPath = view.where?.path;
@@ -172,43 +212,47 @@ const paginateModuleEntries = (
   return { entries, total };
 };
 
-/** Scan retained order once (or slice pre-built immutable index in O(page)). */
 const modulePage = (
   analysis: JavaScriptApplicationAnalysisResult,
   view: ModulePageRequest,
 ): { entries: readonly ModuleEntry[]; total: number } => {
   const index = getModuleIndex(analysis);
+  const target = view.where?.imports_node_id;
+  if (target !== undefined) {
+    if (index !== undefined)
+      return paginateModuleEntries(index.importersOf(target), view);
+    // Mutable inputs need a fresh scan; retained direct edges alone count.
+    const sources = new Set<string>();
+    for (const edge of analysis.graph.edges)
+      if (edge.relation === "imports" && edge.target_node_id === target)
+        sources.add(edge.source_node_id);
+    return paginateModuleEntries(
+      moduleEntries(analysis.graph.nodes),
+      view,
+      sources,
+    );
+  }
   if (index === undefined)
     return paginateModuleEntries(moduleEntries(analysis.graph.nodes), view);
   const selectedKind = view.where?.kind;
   const selectedPath = view.where?.path;
-  if (selectedPath !== undefined && selectedKind === undefined) {
-    const candidates = index.nodesByPath.get(selectedPath) ?? [];
-    const slice = candidates.slice(view.offset, view.offset + view.limit);
-    return {
-      entries:
-        selectedPath === null
-          ? slice
-          : slice.map((entry) => ({ ...entry, path: selectedPath })),
-      total: candidates.length,
-    };
-  }
-  if (selectedPath === undefined && selectedKind !== undefined) {
-    const candidates = index.nodesByKind.get(selectedKind) ?? [];
-    return {
-      entries: candidates.slice(view.offset, view.offset + view.limit),
-      total: candidates.length,
-    };
-  }
-  if (selectedPath === undefined && selectedKind === undefined)
-    return {
-      entries: index.moduleEntries.slice(view.offset, view.offset + view.limit),
-      total: index.moduleEntries.length,
-    };
-  return paginateModuleEntries(
-    index.nodesByPath.get(selectedPath!) ?? [],
-    view,
-  );
+  const candidates =
+    selectedPath !== undefined
+      ? (index.nodesByPath.get(selectedPath) ?? [])
+      : selectedKind === undefined
+        ? index.moduleEntries
+        : (index.nodesByKind.get(selectedKind) ?? []);
+  if (selectedPath !== undefined && selectedKind !== undefined)
+    return paginateModuleEntries(candidates, view);
+
+  const entries = candidates.slice(view.offset, view.offset + view.limit);
+  return {
+    entries:
+      selectedPath == null
+        ? entries
+        : entries.map((entry) => ({ ...entry, path: selectedPath })),
+    total: candidates.length,
+  };
 };
 
 const exportNames = (node: ApplicationNode): readonly string[] => {
@@ -321,25 +365,15 @@ const parentFields = (
     ...analysis.graph.limitations,
     ...analysis.semantic_graph.limitations,
   ];
-  const mergedLimitations = uniqueSorted([
-    ...parent.limitations,
-    ...limitations,
-  ]);
   return {
-    limitationCount: mergedLimitations.length,
+    limitations,
     fields: {
-      parent_evidence_id: parent.evidenceId,
-      parent_operation: "analyze_javascript_application" as const,
-      parent_digest: parent.evidenceId.slice(3),
+      ...viewParentIdentity(parent, "analyze_javascript_application"),
       artifact: {
         path: analysis.input_path,
         sha256: analysis.root_artifact_sha256,
       },
-      limitations: boundedViewMessages(
-        mergedLimitations,
-        parent.evidenceId,
-        "limitations",
-      ),
+      limitations: boundedViewLimitations(parent, limitations),
       unknowns: boundedViewMessages(
         limitations,
         parent.evidenceId,
@@ -354,17 +388,13 @@ const findSingleNodeById = (
   nodes: readonly ApplicationNode[],
   nodeId: string,
 ): ModuleEntry | undefined => {
-  let matched:
-    | (ApplicationNode & { readonly kind: JavaScriptModuleReference["kind"] })
-    | undefined;
+  let matched: ModuleEntry["node"] | undefined;
   for (const node of nodes) {
     if (!isJavaScriptModuleUnit(node) || node.node_id !== nodeId) continue;
     if (matched !== undefined) return undefined;
     matched = node;
   }
-  if (matched === undefined) return undefined;
-  const paths = javascriptModulePaths(matched);
-  return { node: matched, path: paths[0] ?? null, paths };
+  return matched === undefined ? undefined : moduleEntry(matched);
 };
 
 const selectModule = (
@@ -420,24 +450,27 @@ const selectModule = (
   );
 };
 
-/** Project one JavaScript application view without re-running reconstruction. */
+const selectBoundedRows = <Source, Row>(
+  entries: readonly Source[],
+  project: (entry: Source) => Row,
+  envelope: JsonValue,
+): Row[] => {
+  const budget = createRowByteBudget(envelope, "retain");
+  const rows: Row[] = [];
+  for (const entry of entries) {
+    if (!budget.canAdmitMore()) break;
+    const row = project(entry);
+    if (budget.admit(row as unknown as JsonValue)) rows.push(row);
+  }
+  return rows;
+};
+
 export const projectJavaScriptApplicationView = (
   parent: AnalysisViewParent,
   analysis: JavaScriptApplicationAnalysisResult,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (
-    view.kind !== "summary" &&
-    view.kind !== "item" &&
-    view.kind !== "page" &&
-    view.kind !== "javascript" &&
-    view.kind !== "javascript-facts" &&
-    view.kind !== "javascript-fact-groups"
-  )
-    return invalidAnalysisView(
-      "JavaScript application Evidence supports summary, module item/page, typed module references, selected JavaScript facts or JavaScript fact groups.",
-    );
-  assertOwnedView<
+  const view = ownedView<
     | SummaryAnalysisView
     | ItemAnalysisView
     | PageAnalysisView
@@ -445,7 +478,7 @@ export const projectJavaScriptApplicationView = (
     | z.output<typeof javascriptFactsViewRequestSchema>
     | z.output<typeof javascriptFactGroupsViewRequestSchema>
   >(
-    view,
+    admitted,
     "summary",
     "item",
     "page",
@@ -453,57 +486,80 @@ export const projectJavaScriptApplicationView = (
     "javascript-facts",
     "javascript-fact-groups",
   );
+  if (view === undefined)
+    return invalidAnalysisView(
+      "JavaScript application Evidence supports summary, module item/page, typed module references, selected JavaScript facts or JavaScript fact groups.",
+    );
   const sourceCoverage = javascriptApplicationSourceCoverage(analysis);
-  const { fields: shared, limitationCount } = parentFields(
+  const { fields: shared, limitations } = parentFields(
     parent,
     analysis,
     sourceCoverage,
   );
-  if (view.kind === "javascript-fact-groups") {
-    const { rows, total } = projectJavaScriptFactGroups(
-      analysis.graph.nodes,
-      view,
-      isImmutableJsonSnapshot(analysis) ? analysis : undefined,
-    );
-    return ok({
+  const page = <
+    View extends { readonly kind: string; readonly offset: number },
+    Rows extends readonly unknown[],
+  >(
+    view: View,
+    { rows, total }: { readonly rows: Rows; readonly total: number },
+  ) =>
+    ok({
       ...shared,
-      kind: "javascript-fact-groups" as const,
+      kind: view.kind as View["kind"],
       view,
       rows,
       source_coverage: sourceCoverage,
       coverage: pageCoverage(view.offset, rows.length, total),
     });
-  }
-  if (view.kind === "javascript-facts") {
-    const { rows, total } = projectJavaScriptFacts(
-      analysis.graph.nodes,
-      view,
-      isImmutableJsonSnapshot(analysis) ? analysis : undefined,
-    );
-    return ok({
+  if (
+    view.kind === "javascript-fact-groups" ||
+    view.kind === "javascript-facts"
+  ) {
+    const cacheKey = isImmutableJsonSnapshot(analysis) ? analysis : undefined;
+    const envelope = {
       ...shared,
-      kind: "javascript-facts" as const,
+      kind: view.kind,
       view,
-      rows,
+      rows: [],
       source_coverage: sourceCoverage,
-      coverage: pageCoverage(view.offset, rows.length, total),
-    });
+      coverage: PLACEHOLDER_COVERAGE,
+    } as unknown as JsonValue;
+    return view.kind === "javascript-fact-groups"
+      ? page(
+          view,
+          projectJavaScriptFactGroups(
+            analysis.graph.nodes,
+            view,
+            cacheKey,
+            envelope,
+          ),
+        )
+      : page(
+          view,
+          projectJavaScriptFacts(
+            analysis.graph.nodes,
+            view,
+            cacheKey,
+            envelope,
+          ),
+        );
   }
   if (view.kind === "javascript") {
     const { entries, total } = modulePage(analysis, view);
-    const rows = entries.map(moduleReference);
-    return ok({
+    const envelope = {
       ...shared,
-      kind: "javascript" as const,
+      kind: view.kind,
       view,
-      rows,
+      rows: [],
       source_coverage: sourceCoverage,
-      coverage: pageCoverage(view.offset, rows.length, total),
+      coverage: PLACEHOLDER_COVERAGE,
+    } as unknown as JsonValue;
+    return page(view, {
+      rows: selectBoundedRows(entries, moduleReference, envelope),
+      total,
     });
   }
   if (view.kind === "summary") {
-    // Summary coverage counts modules. Graph nodes that are not modules stay
-    // in summary.coverage.application rather than inflating this total.
     const cachedIndex = isImmutableJsonSnapshot(analysis)
       ? moduleIndexes.get(analysis)
       : undefined;
@@ -543,7 +599,7 @@ export const projectJavaScriptApplicationView = (
           application_unknowns: sourceCoverage.application_unknown_count,
           semantic_unknowns: sourceCoverage.semantic_unknown_count,
         }),
-        limitation_count: limitationCount,
+        limitation_count: new Set([...parent.limitations, ...limitations]).size,
       },
       coverage: completeCoverage(moduleCount),
       ...shared,
@@ -569,11 +625,22 @@ export const projectJavaScriptApplicationView = (
       "Section and symbol collections apply to inspect_binary_layout Evidence.",
     );
   const { entries, total } = modulePage(analysis, view);
-  const items = entries.map(({ node, path }) => ({
-    node_id: node.node_id,
-    kind: node.kind,
-    path,
-  }));
+  const envelope = {
+    kind: "page" as const,
+    view,
+    items: [],
+    coverage: PLACEHOLDER_COVERAGE,
+    ...shared,
+  } as unknown as JsonValue;
+  const items = selectBoundedRows(
+    entries,
+    ({ node, path }) => ({
+      node_id: node.node_id,
+      kind: node.kind,
+      path,
+    }),
+    envelope,
+  );
   return ok({
     kind: "page" as const,
     view,

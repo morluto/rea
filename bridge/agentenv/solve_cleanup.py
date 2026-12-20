@@ -10,17 +10,22 @@ import sys
 from pathlib import Path
 
 
+DOCKER_TIMEOUT_S = 30
+
+
 def _docker(*args: str) -> str:
     command = os.environ.get("REA_DOCKER_COMMAND") or "docker"
-    result = subprocess.run([command, *args], capture_output=True, text=True, check=False)
+    try:
+        result = subprocess.run([command, *args], capture_output=True, text=True, check=False,
+                                timeout=DOCKER_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"Docker {' '.join(args[:2])} did not finish within {DOCKER_TIMEOUT_S} seconds") from None
     if result.returncode:
         raise RuntimeError(f"Docker {' '.join(args[:2])} failed: {result.stderr[-1000:]}")
     return result.stdout.strip()
 
 
 async def cleanup(root: Path) -> None:
-    # A helper has already stopped. agentenv lists the sandboxes under the root
-    # (AGENT_ENV_LOCAL_SANDBOX_DIR); anything else there remains owned for inspection.
     if not any(root.iterdir()):
         return
     from agent_env.providers.sandbox_providers.local_docker.provider import (
@@ -28,8 +33,6 @@ async def cleanup(root: Path) -> None:
     )
     for sandbox_id in local_sandbox_ids():
         await LocalSandboxProvider().terminate_sandbox(sandbox_id)
-        # The pinned provider reports incomplete teardown and retains the folder.
-        # Keep REA's independent Docker/Linux checks before releasing that owner.
         if _docker("ps", "-aq", "--filter", f"name=^agent-{sandbox_id}$"):
             raise RuntimeError(f"Sandbox {sandbox_id} still has its agent container")
         if _docker("ps", "-aq", "--filter", f"label=agentenv.sandbox={sandbox_id}"):

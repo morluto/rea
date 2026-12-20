@@ -1,21 +1,28 @@
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it } from "vitest";
 
-import { parseEvidence } from "../../../src/domain/evidence.js";
-import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
+import { expect, it, onTestFinished } from "vitest";
+
 import { artifactExtractionResultSchema } from "../../../src/domain/artifactGraph.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
 import {
   twoVolumeUbiImage,
   UBI_FIXTURE_KERNEL,
+  ubiLebData,
+  ubiImage,
+  ubiLayoutPebs,
 } from "../../../src/domain/firmware/ubiImage.fixture.js";
+import { inspectInventorySummary } from "../../fixtures/artifactInventoryMcp.js";
+import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { callOk, evidenceResult } from "../../support/mcp/toolResult.js";
+import { sha256 } from "../../support/sha256.js";
 
-it("retains UBI image facts and extracts volumes through compiled MCP", async () => {
+it("summarizes and extracts both UBI volumes in logical eraseblock order through compiled MCP", async () => {
   const root = await createTestTempDirectory("rea-ubi-image-mcp-");
   const path = join(root, "nand.ubi");
-  await writeFile(path, twoVolumeUbiImage());
+  const bytes = twoVolumeUbiImage();
+  await writeFile(path, bytes);
   const { call } = await connectLocalToolsMcp(
     {
       TMPDIR: root,
@@ -28,50 +35,137 @@ it("retains UBI image facts and extracts volumes through compiled MCP", async ()
     undefined,
     { maxBufferSize: 16 * 1024 * 1024 },
   );
-  let outputRoot: string | undefined;
-  try {
-    const opened = await call("open_binary", { path });
-    expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
-    expect(opened.structuredContent).toMatchObject({
-      result: { kind: "archive", format: "ubi-image", architecture: null },
-    });
-    const reply = await call("inspect_artifact", {});
-    expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(reply.structuredContent).normalized_result,
-    );
-    const inventory = inspection.substeps[0]!.evidence.normalized_result;
-    expect(inventory.coverage.status).toBe("complete");
-    expect(inventory.occurrences).toContainEqual(
-      expect.objectContaining({
-        logical_path: "volumes/rootfs",
-        format_metadata: expect.objectContaining({
-          kind: "ubi-volume",
-          type: "dynamic",
-          stale_leb_copy_count: 1,
-        }),
-      }),
-    );
-    const summary = await call("inspect_artifact", { detail: "summary" });
-    expect(summary.isError, JSON.stringify(summary)).not.toBe(true);
-    const summaryRoot = JSON.stringify(
-      parseEvidence(summary.structuredContent).normalized_result,
-    );
-    expect(summaryRoot).toContain('"kind":"ubi-image-summary"');
-    expect(summaryRoot).toContain('"volume_count":2');
-    const extracted = await call("extract_artifact", {});
-    expect(extracted.isError, JSON.stringify(extracted)).not.toBe(true);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.structuredContent).normalized_result,
-    );
-    outputRoot = result.output_root;
-    expect(result.containment_verified).toBe(true);
+  const opened = await callOk(call, "open_binary", { path });
+  onTestFinished(async () => {
+    await callOk(call, "close_binary");
+  });
+  expect(opened.structuredContent).toMatchObject({
+    result: { kind: "archive", format: "ubi-image", architecture: null },
+  });
+
+  const reply = await call("inspect_artifact", {});
+  const inspection = evidenceResult(reply, artifactInspectionResultSchema);
+  const inventory = inspection.substeps[0]!.evidence.normalized_result;
+  expect(inventory.manifest.root_format).toBe("ubi-image");
+  expect(inventory.coverage.status).toBe("complete");
+  expect(
+    inventory.occurrences.find((row) => row.logical_path === ".")
+      ?.format_metadata,
+  ).toMatchObject({
+    kind: "ubi-image",
+    peb_size: 2048,
+    stale_leb_copy_count: 1,
+    volumes: [{ name: "kernel" }, { name: "rootfs" }],
+  });
+  expect(
+    inventory.occurrences.find((row) => row.logical_path === "volumes/rootfs")
+      ?.format_metadata,
+  ).toMatchObject({
+    kind: "ubi-volume",
+    type: "dynamic",
+    stale_leb_copy_count: 1,
+  });
+  const { summary } = await inspectInventorySummary(call);
+  expect(summary.root_format_metadata).toMatchObject({
+    kind: "ubi-image-summary",
+    volume_count: 2,
+    extractable_volume_count: 2,
+  });
+
+  const extracted = await call("extract_artifact", {});
+  const result = evidenceResult(extracted, artifactExtractionResultSchema);
+  const outputRoot = result.output_root;
+  onTestFinished(() => rm(outputRoot, { recursive: true, force: true }));
+  expect(result.containment_verified).toBe(true);
+  expect(result.coverage.status).toBe("complete");
+  expect(result.cleanup).toMatchObject({ verified: true, residual_paths: [] });
+  expect(result.extraction_manifest.source_manifest_id).toBe(
+    inventory.manifest.manifest_id,
+  );
+
+  const rootfs = Buffer.concat([
+    ubiLebData(0x72, "ROOTFS-0"),
+    ubiLebData(0x52, "ROOTFS-1"),
+  ]);
+  const expected = [
+    ["volumes/kernel", UBI_FIXTURE_KERNEL],
+    ["volumes/rootfs", rootfs],
+  ] as const;
+  expect(result.artifacts).toHaveLength(expected.length);
+  for (const [name, content] of expected) {
+    const id = inventory.occurrences.find(
+      (row) => row.logical_path === name,
+    )?.artifact_id;
+    const digest = sha256(content);
     expect(
-      (await readFile(join(result.output_root, "volumes/kernel"))).equals(
-        UBI_FIXTURE_KERNEL,
-      ),
-    ).toBe(true);
-  } finally {
-    if (outputRoot !== undefined) await rm(outputRoot, { recursive: true });
+      inventory.nodes.find((node) => node.artifact_id === id)?.sha256,
+    ).toBe(digest);
+    expect(
+      result.artifacts.find((row) => row.relative_path === name),
+    ).toMatchObject({
+      artifact_id: id,
+      bytes_written: content.length,
+      sha256: digest,
+    });
+    expect((await readFile(join(outputRoot, name))).equals(content), name).toBe(
+      true,
+    );
   }
+  expect((await readFile(path)).equals(bytes)).toBe(true);
+
+  await callOk(call, "close_binary");
+  const kept = Buffer.from("kept");
+  await writeFile(
+    path,
+    ubiImage([
+      ...ubiLayoutPebs([
+        { id: 0, name: "rootfs", type: "static", reservedPebs: 1 },
+      ]),
+      {
+        kind: "leb",
+        volId: 0,
+        lnum: 0,
+        data: kept,
+        sqnum: 2n,
+        volType: "static",
+        usedEbs: 1,
+      },
+      {
+        kind: "leb",
+        volId: 7,
+        lnum: 0,
+        data: Buffer.from("unclassified"),
+        sqnum: 3n,
+        ecCrc: 0,
+      },
+    ]),
+  );
+  await callOk(call, "open_binary", { path });
+  const damagedInspection = evidenceResult(
+    await call("inspect_artifact", {}),
+    artifactInspectionResultSchema,
+  );
+  const damagedInventory =
+    damagedInspection.substeps[0]!.evidence.normalized_result;
+  expect(damagedInventory.coverage.status).toBe("unknown");
+  expect(damagedInventory.occurrences[0]?.format_metadata).toMatchObject({
+    corrupt_peb_count: 1,
+    volume_table_copies_agree: true,
+  });
+  const damagedExtraction = evidenceResult(
+    await call("extract_artifact", {}),
+    artifactExtractionResultSchema,
+  );
+  onTestFinished(() =>
+    rm(damagedExtraction.output_root, { recursive: true, force: true }),
+  );
+  expect(damagedExtraction.coverage.status).toBe("unknown");
+  expect(damagedExtraction.artifacts).toMatchObject([
+    { relative_path: "volumes/rootfs", bytes_written: 4, sha256: sha256(kept) },
+  ]);
+  expect(
+    (
+      await readFile(join(damagedExtraction.output_root, "volumes/rootfs"))
+    ).equals(kept),
+  ).toBe(true);
 });

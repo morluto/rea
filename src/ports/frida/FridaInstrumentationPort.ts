@@ -59,6 +59,12 @@ export interface FridaSessionObservation {
   readonly pid: number;
   readonly mode: "attach" | "spawn";
   readonly state: "paused" | "running" | "detached";
+  readonly detachment?: FridaDetachment;
+}
+
+export interface FridaDetachment {
+  readonly reason: string;
+  readonly crashSummary?: string;
 }
 
 export interface FridaScriptObservation {
@@ -66,7 +72,6 @@ export interface FridaScriptObservation {
   readonly scriptId: string;
   readonly sourceKind: "inline" | "file";
   readonly sourcePath: string | null;
-  /** Digest of selected file bytes, or the inline source encoded as UTF-8. */
   readonly sourceSha256: string;
   readonly sourceRepresentation?: {
     readonly encoding: "utf8";
@@ -92,7 +97,6 @@ export class FridaScriptLoadCancelledError extends AnalysisCancelledError {
 }
 
 export interface FridaSessionStatus extends FridaSessionObservation {
-  /** True only after REA has successfully resumed this spawned target. */
   readonly targetResumeObserved: boolean;
   readonly scripts: readonly {
     readonly scriptId: string;
@@ -106,7 +110,6 @@ export interface FridaSessionCleanupObservation {
   readonly targetResumeObserved: boolean;
 }
 
-/** Shared application boundary for Frida runtime instrumentation workflows. */
 export interface FridaInstrumentationPort {
   availabilityFailure?(): OptionalProviderLoadFailure | undefined;
   listDevices(remote?: FridaRemoteConnection): Promise<
@@ -131,7 +134,6 @@ export interface FridaInstrumentationPort {
   startSession(
     input: StartFridaSessionInput,
   ): Promise<Result<FridaSessionObservation, AnalysisError>>;
-  /** Own cancellation and new-script cleanup before returning a final load outcome. */
   loadScript(
     sessionId: string,
     source: FridaScriptSource,

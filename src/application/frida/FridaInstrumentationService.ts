@@ -19,9 +19,11 @@ import {
   isAborted,
 } from "../../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../../domain/result.js";
-import { fridaSessionStatusInputSchema } from "../../domain/fridaSessionStatus.js";
+import {
+  fridaDetachmentOutput,
+  fridaSessionStatusInputSchema,
+} from "../../domain/fridaSessionStatus.js";
 import { parseAnalysisInput } from "../AnalysisInput.js";
-import { summarizeRetainedAnalysis } from "../analysisView/AnalysisViewService.js";
 import {
   requireAnalysisViewRetention,
   type AnalysisViewRetention,
@@ -98,10 +100,6 @@ const unreadableScriptFile = async (
   );
 };
 
-/**
- * Reject an unreadable script file before any attach or spawn effect;
- * cancellation before or during the check still wins.
- */
 const rejectBeforeStart = async (
   source: FridaScriptSource,
   signal: AbortSignal | undefined,
@@ -113,7 +111,6 @@ const rejectBeforeStart = async (
     : unreadable;
 };
 
-/** Shared CLI/MCP workflows for Frida's device and instrumentation operations. */
 export class FridaInstrumentationService {
   readonly #provider: FridaInstrumentationPort;
 
@@ -435,7 +432,6 @@ export class FridaInstrumentationService {
     });
   }
 
-  /** Release the failed experiment while retaining its physical and caller outcomes. */
   async #closeFailedInstrumentation(
     sessionId: string,
     primary: AnalysisError,
@@ -608,6 +604,7 @@ const sessionStatusOutput = (status: FridaSessionStatus) => ({
   session_id: status.sessionId,
   device_id: status.deviceId,
   state: status.state,
+  ...fridaDetachmentOutput(status.detachment),
   target: status.target,
   pid: status.pid,
   mode: status.mode,

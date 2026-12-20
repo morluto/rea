@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 
 import { z } from "zod";
 
+import { validatorFor } from "./advertisedSchemaValidator.fixture.js";
 import { BROWSER_TOOL_CONTRACTS } from "./browserToolContracts.js";
 import { presentOutputJsonSchema } from "./outputSchemaPresentation.js";
 import {
@@ -24,15 +25,12 @@ const browserContract = (name: string) => {
 it("advertises complete observations as opaque objects only on the wire", () => {
   const comparison = browserContract("compare_web_captures");
   const advertised = advertisedInputJsonSchema(comparison);
-  // Each opaque declaration is the field's own description, if any, followed
-  // by the shared instruction.
   const declared = (description: string | undefined) => ({
     type: "object",
     description: [description, COMPLETE_OBSERVATION_GUIDANCE]
       .filter((text) => text !== undefined)
       .join(" "),
   });
-  // Each capture is the opaque observation or its exact retained reference.
   const orRetained = (description: string | undefined) => ({
     anyOf: [
       expect.objectContaining({ required: ["kind", "evidence_id"] }),
@@ -54,7 +52,6 @@ it("advertises complete observations as opaque objects only on the wire", () => 
     "properties.before_scenario",
     orRetained(scenario.before_scenario.description),
   );
-  // Analyst-authored controls stay explicit.
   expect(advertised).toHaveProperty(
     "properties.normalization.properties.rules.items.required",
     ["rule_id", "artifacts", "match", "replacement"],
@@ -63,14 +60,11 @@ it("advertises complete observations as opaque objects only on the wire", () => 
   expect(validate({ before_scenario: {}, after_scenario: {} })).toBe(true);
   expect(validate({ before_scenario: "{}", after_scenario: {} })).toBe(false);
 
-  // Every other projection of the same schemas stays canonical: the plain
-  // conversion behind `--schema`, and the producer's own output schema.
   const plain = JSON.stringify(
     z.toJSONSchema(comparison.inputSchema, { io: "input" }),
   );
   expect(plain).not.toContain(COMPLETE_OBSERVATION_GUIDANCE);
   expect(plain).not.toContain("x-rea-");
-  // The full scenario capture declaration, including its step list.
   expect(plain).toContain('"steps":{');
   expect(
     JSON.stringify(
@@ -79,6 +73,17 @@ it("advertises complete observations as opaque objects only on the wire", () => 
       ].jsonSchema.output({ target: "draft-2020-12" }),
     ),
   ).not.toContain(COMPLETE_OBSERVATION_GUIDANCE);
+});
+
+const recursiveFlagSchema = (flag: Record<string, unknown>) => ({
+  definitions: {
+    node: {
+      type: "object",
+      properties: { flag, next: { $ref: "#/definitions/node" } },
+      required: ["flag"],
+    },
+  },
+  properties: { value: { not: { $ref: "#/definitions/node" } } },
 });
 
 const referenceWideningCases: readonly {
@@ -126,19 +131,7 @@ const referenceWideningCases: readonly {
   },
   {
     name: "recursive affected",
-    schema: {
-      definitions: {
-        node: {
-          type: "object",
-          properties: {
-            flag: { type: "string", pattern: "^😀$" },
-            next: { $ref: "#/definitions/node" },
-          },
-          required: ["flag"],
-        },
-      },
-      properties: { value: { not: { $ref: "#/definitions/node" } } },
-    },
+    schema: recursiveFlagSchema({ type: "string", pattern: "^😀$" }),
     input: { value: { flag: "x" } },
   },
   {
@@ -168,19 +161,7 @@ const referenceWideningCases: readonly {
   },
   {
     name: "recursive unaffected",
-    schema: {
-      definitions: {
-        node: {
-          type: "object",
-          properties: {
-            flag: { const: 7 },
-            next: { $ref: "#/definitions/node" },
-          },
-          required: ["flag"],
-        },
-      },
-      properties: { value: { not: { $ref: "#/definitions/node" } } },
-    },
+    schema: recursiveFlagSchema({ const: 7 }),
     input: { value: { flag: 8 } },
     unchanged: true,
   },
@@ -205,10 +186,7 @@ it.each(
       ...schema,
     };
     const advertised = presentOutputJsonSchema(canonical);
-    const create = () =>
-      dialect === "draft-07"
-        ? new Ajv({ strict: false })
-        : new Ajv2020({ strict: false });
+    const create = () => validatorFor(dialect);
     expect(create().compile(canonical)(input), `${name} canonical`).toBe(true);
     expect(create().compile(advertised)(input), `${name} advertised`).toBe(
       true,
@@ -216,7 +194,6 @@ it.each(
     expect(advertised.default, `${name} literal data`).toEqual(
       canonical.default,
     );
-    // An affected site is rewritten; an unaffected one is left as it was.
     if (unchanged)
       expect(advertised.properties, name).toEqual(canonical.properties);
     else expect(advertised.properties, name).not.toEqual(canonical.properties);
@@ -262,7 +239,6 @@ it.each([false, true])(
     expect(new Ajv2020({ strict: false }).compile(advertised)(input)).toBe(
       true,
     );
-    // The widened condition goes, and with it the evaluation it provided.
     expect(advertised).not.toHaveProperty("unevaluatedProperties");
   },
 );
@@ -273,7 +249,6 @@ it("retains item annotations when only the unsafe contains maximum leaves", () =
     properties: {
       values: {
         type: "array",
-        // No portable regex form exists, so the advertisement omits it.
         contains: { type: "string", pattern: "^😀$" },
         maxContains: 1,
         unevaluatedItems: false,
@@ -333,7 +308,6 @@ it.each(["draft-07", "draft-2020-12"] as const)(
       dialect === "draft-07"
         ? new Ajv({ strict: false, ignoreKeywordsWithRef: true })
         : new Ajv2020({ strict: false });
-    // Under the specification's draft7 rules alias is number; in2020 it accepts no value.
     const input = { value: "kept" };
     expect(create().compile(canonical)(input)).toBe(true);
     expect(create().compile(advertised)(input)).toBe(true);
@@ -359,7 +333,6 @@ it.each(["draft-07", "draft-2020-12"] as const)(
           ? "http://json-schema.org/draft-07/schema#"
           : "https://json-schema.org/draft/2020-12/schema",
       type: "object",
-      // No portable regex form exists, so the advertisement omits it.
       definitions: { off: { type: "string", pattern: "^😀$" } },
       default: literal,
       properties: {
@@ -369,10 +342,7 @@ it.each(["draft-07", "draft-2020-12"] as const)(
       unevaluatedProperties: false,
     };
     const advertised = presentOutputJsonSchema(canonical);
-    const create = () =>
-      dialect === "draft-07"
-        ? new Ajv({ strict: false })
-        : new Ajv2020({ strict: false });
+    const create = () => validatorFor(dialect);
     const input = { value: true, stable: "kept" };
     expect(create().compile(canonical)(input)).toBe(true);
     const validate = create().compile(advertised);
@@ -408,4 +378,17 @@ it("does not treat unused definitions as validation dependencies", () => {
   const validate = new Ajv2020({ strict: false }).compile(advertised);
   expect(validate({ value: "kept" })).toBe(true);
   expect(validate({ value: 1 })).toBe(false);
+});
+
+it("presents wide generated output schemas without exhausting the argument stack", () => {
+  const root = {
+    type: "object",
+    properties: Object.fromEntries(
+      Array.from({ length: 150_000 }, (_, index) => [
+        "field" + String(index),
+        { type: "string" },
+      ]),
+    ),
+  };
+  expect(presentOutputJsonSchema(root)).toBe(root);
 });

@@ -6,14 +6,13 @@ import { expect } from "vitest";
 import { ANALYSIS_VIEW_TOOL_CONTRACTS } from "../../src/contracts/analysisViewToolContracts.js";
 import { NUGET_NUPKG_TOOL_CONTRACTS } from "../../src/contracts/nuget/nupkgToolContracts.js";
 import { toolContract } from "../../src/contracts/toolContracts.js";
-import { nugetNupkgSummaryViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
+import { nugetNupkgSummaryViewResultSchema } from "../../src/domain/analysisView/summarySchemas/nugetNupkgSummarySchema.js";
 import { parseEvidenceBundle } from "../../src/domain/evidenceBundle.js";
 import { contractNamed } from "../../src/cli/contractCliDescription.js";
 import {
   nugetNupkgFixture,
   nugetNupkgNameEncodingFixture,
 } from "../../src/nuget/NugetNupkg.fixture.js";
-import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
@@ -72,7 +71,8 @@ cliTest(
         coverage: { status: "complete", entries: 5 },
       },
     });
-    const { call } = await connectLocalToolsMcp();
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
     const response = await call("inspect_nuget_nupkg", { path });
     expect(response.isError, JSON.stringify(response)).not.toBe(true);
     const evidence = completeNupkgEvidenceSchema.parse(
@@ -164,7 +164,8 @@ cliTest(
     const report = completeNupkgEvidenceSchema.parse(
       output.json,
     ).normalized_result;
-    const { call } = await connectLocalToolsMcp();
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
     const reply = await call("inspect_nuget_nupkg", { path });
     expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
     expect(
@@ -192,7 +193,16 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-nupkg-entry-budget-");
     const path = join(root, "demo.nupkg");
-    await writeFile(path, await nugetNupkgFixture());
+    const bytes = Buffer.from(
+      await nugetNupkgFixture({
+        extraMembers: { "content/a.txt": "a", "content/b.txt": "b" },
+      }),
+    );
+    await writeFile(path, bytes);
+    const declared = bytes.readUInt16LE(
+      bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])) + 10,
+    );
+    expect(declared).toBeGreaterThan(2);
     const command = ["inspect-nuget-nupkg", path, "--json"];
     const refused = await cli.run({
       arguments: [...command, "--max-entries", "1"],
@@ -202,6 +212,11 @@ cliTest(
       code: "resource_constraint",
       retryable: false,
       details: {
+        reported_limits: {
+          boundary: "max_entries",
+          maximum: 1,
+          required: declared,
+        },
         limit: {
           control_kind: "parameter",
           parameter: "max_entries",
@@ -210,11 +225,17 @@ cliTest(
           minimum: 1,
           maximum: 65_536,
           default_value: 4096,
+          required_value: declared,
           applies_at: "next_call",
         },
       },
     });
-    const admitted = await cli.run({ arguments: command });
+    expect(refused.json).toMatchObject({
+      message: expect.stringContaining(`declares ${String(declared)} entries`),
+    });
+    const admitted = await cli.run({
+      arguments: [...command, "--max-entries", String(declared)],
+    });
     expect(admitted.exitCode, admitted.stderr).toBe(0);
   },
 );
@@ -226,7 +247,6 @@ cliTest(
     const path = join(root, "oversized.nupkg");
     const defaultBytes = 256 * 1024 * 1024;
     await writeFile(path, "");
-    // Sparse: the size check refuses before any byte is read.
     await truncate(path, defaultBytes + 1);
     const expected = {
       code: "resource_constraint",
@@ -245,7 +265,8 @@ cliTest(
     });
     expect(refused.exitCode).toBe(1);
     expect(refused.json).toMatchObject(expected);
-    const { call } = await connectLocalToolsMcp();
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
     const reply = await call("inspect_nuget_nupkg", { path });
     expect(parseMcpToolError(reply).error).toMatchObject(expected);
   },
@@ -264,7 +285,7 @@ cliTest("refuses a non-ZIP file through the public CLI", async ({ cli }) => {
     category: "unsupported_target",
     details: {
       operation: "inspect_nuget_nupkg",
-      failure_kind: "malformed",
+      failure_kind: "unrecognized",
       reason: expect.stringContaining("not a ZIP"),
     },
   });
@@ -285,7 +306,8 @@ cliTest(
         extraMembers: { "_rels/.rels": rels },
       }),
     );
-    const { call } = await connectLocalToolsMcp();
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
     for (const maximum of [undefined, 268435456, 8192]) {
       const input = {
         path,

@@ -7,7 +7,10 @@ import { expect, it, vi } from "vitest";
 
 import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
 import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
-import { collectEntries } from "../../../tests/fixtures/artifactEntries.js";
+import {
+  collectEntries,
+  collectEntriesWithCoverage,
+} from "../../../tests/fixtures/artifactEntries.js";
 import {
   materializeArtifactInventory,
   scanCanonicalArtifactInventory,
@@ -26,6 +29,7 @@ import {
   cArchiveBytecodeExecutable,
   cookieRangeOutsideFile,
   pyzArchive,
+  storedPyzMember,
   type CArchiveFixtureMember,
 } from "./CArchive.fixture.js";
 
@@ -68,48 +72,6 @@ it.each(["close", "cancel"] as const)(
 
 const derived = (payload: Buffer): Buffer =>
   Buffer.concat([reconstructedPycHeader(PYTHON_39_MAGIC), payload]);
-
-const internedString = (value: string): Buffer => {
-  const bytes = Buffer.from(value, "utf8");
-  const length = Buffer.alloc(4);
-  length.writeInt32LE(bytes.length);
-  return Buffer.concat([Buffer.from([0xf4]), length, bytes]);
-};
-
-const marshalInteger = (value: number): Buffer => {
-  const integer = Buffer.alloc(5);
-  integer[0] = 0x69;
-  integer.writeInt32LE(value, 1);
-  return integer;
-};
-
-const marshalTuple = (values: readonly Buffer[]): Buffer =>
-  Buffer.concat([Buffer.from([0x29, values.length]), ...values]);
-
-const marshalList = (values: readonly Buffer[]): Buffer => {
-  const count = Buffer.alloc(4);
-  count.writeInt32LE(values.length);
-  return Buffer.concat([Buffer.from([0x5b]), count, ...values]);
-};
-
-const pyzWithInternedModuleName = (name: string, body: Buffer): Buffer => {
-  const ordinary = pyzArchive({
-    magic: PYTHON_313_MAGIC,
-    modules: [{ name: "cafe", typeCode: 0, body }],
-  });
-  const tableOffset = ordinary.readUInt32BE(8);
-  const table = marshalList([
-    marshalTuple([
-      internedString(name),
-      marshalTuple([
-        marshalInteger(0),
-        marshalInteger(12),
-        marshalInteger(tableOffset - 12),
-      ]),
-    ]),
-  ]);
-  return Buffer.concat([ordinary.subarray(0, tableOffset), table]);
-};
 
 const writeArchive = (name: string, bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-pyinstaller-", name, bytes);
@@ -187,7 +149,6 @@ it("inventories a 2.1 archive, nested PYZ modules, and derived bytecode", async 
       layout: "2.1",
       pythonVersion: 314,
       pythonLibrary: "libpython3.14.dylib",
-      trailer: Buffer.from("signature"),
       members: sampleMembers(
         script,
         stored,
@@ -271,15 +232,17 @@ it("decodes an interned Unicode module name from the PYZ table", async () => {
       layout: "2.1",
       pythonVersion: 313,
       members: [
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          payload: pyzWithInternedModuleName(
-            "café",
-            Buffer.from("value = 42\n"),
-          ),
-          compress: false,
-        },
+        storedPyzMember({
+          magic: PYTHON_313_MAGIC,
+          modules: [
+            {
+              name: "café",
+              typeCode: 0,
+              internedName: true,
+              body: Buffer.from("value = 42\n"),
+            },
+          ],
+        }),
       ],
     }),
   );
@@ -343,7 +306,6 @@ it("preserves the CArchive binary type as executable metadata", async () => {
 });
 
 it("leaves binary members of a PE carrier unmarked", async () => {
-  // The Windows bootloader sets no execute bit.
   const path = await writeArchive(
     "executable-member-pe",
     cArchiveExecutable({
@@ -465,17 +427,12 @@ it("reports encrypted PYZ entries and refuses to extract them", async () => {
           payload: Buffer.from("key"),
           compress: false,
         },
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [
-              { name: "secret", typeCode: 0, body: Buffer.from("hidden") },
-            ],
-          }),
-          compress: false,
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [
+            { name: "secret", typeCode: 0, body: Buffer.from("hidden") },
+          ],
+        }),
       ],
     }),
   );
@@ -700,15 +657,10 @@ it("reads a compressed member whose uncompressed size is zero", async () => {
           payload: Buffer.alloc(0),
           compress: true,
         },
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [{ name: "app", typeCode: 0, body: Buffer.from("app") }],
-          }),
-          compress: false,
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [{ name: "app", typeCode: 0, body: Buffer.from("app") }],
+        }),
       ],
     }),
   );
@@ -767,15 +719,10 @@ it("keeps a PYZ data entry resource path", async () => {
       pythonVersion: 309,
       pythonLibrary: "libpython3.9.so",
       members: [
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [{ name: "pkg/config.json", typeCode: 2, body }],
-          }),
-          compress: false,
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [{ name: "pkg/config.json", typeCode: 2, body }],
+        }),
       ],
     }),
   );
@@ -895,7 +842,6 @@ it.each([false, true])(
         cleanup: { reason: closeFailure.message, resources: [path] },
       });
       await reader.close();
-      // Spooled PYZ images close after listing, so only the source owner remains.
       expect(attempts).toBe(2);
       expect(owners[0]).toBe(owners[1]);
     } finally {
@@ -966,18 +912,13 @@ const posixPathFixture = async () => {
           payload: slashPayload,
           compress: false,
         },
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [
-              { name: backslashName, typeCode: 2, body: backslashPayload },
-              { name: slashName, typeCode: 2, body: slashPayload },
-            ],
-          }),
-          compress: false,
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [
+            { name: backslashName, typeCode: 2, body: backslashPayload },
+            { name: slashName, typeCode: 2, body: slashPayload },
+          ],
+        }),
       ],
     }),
   );
@@ -1164,15 +1105,10 @@ it("keeps compressed member spans on the physical extent or unknown", async () =
       pythonLibrary: "python39.dll",
       members: [
         { name: "payload.bin", typeCode: "x", payload, compress: true },
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [{ name: "app", typeCode: 0, body: payload }],
-          }),
-          compress: false,
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [{ name: "app", typeCode: 0, body: payload }],
+        }),
       ],
     }),
   );
@@ -1196,13 +1132,7 @@ it("keeps compressed member spans on the physical extent or unknown", async () =
         )?.size,
       ).toBeGreaterThan(fileSize);
     }
-    const span = occurrence?.source_location;
-    if (span === null || span === undefined) {
-      expect(span).toBeNull();
-      continue;
-    }
-    expect(span.length).toBe(occurrence?.compressed_size);
-    expect(span.offset + span.length).toBeLessThanOrEqual(fileSize);
+    expect(occurrence?.source_location).toBeNull();
   }
   for (const occurrence of snapshot.occurrences) {
     const span = occurrence.source_location;
@@ -1222,15 +1152,10 @@ it("reconstructs each PYZ image's bytecode with that image's own magic", async (
       pythonVersion: 314,
       pythonLibrary: "libpython3.14.dylib",
       members: [
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          compress: false,
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [{ name: "first", typeCode: 0, body: first }],
-          }),
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [{ name: "first", typeCode: 0, body: first }],
+        }),
         {
           name: "second.pyz",
           typeCode: "z",
@@ -1270,7 +1195,7 @@ it("opens selected PYZ modules lazily and permits repeat reads without retaining
       { name: "selected", typeCode: 0, body: good },
     ],
   });
-  image[12] = 0; // Damage the first zlib header without changing the valid PYZ table.
+  image[12] = 0;
   const path = await writeArchive(
     "lazy-pyz",
     cArchiveExecutable({
@@ -1313,7 +1238,6 @@ it.each([false, true])(
       ],
     });
     const toc = original.readUInt32BE(8);
-    // Unreferenced image padding is legal and must not become retained module bytes.
     const image = Buffer.concat([
       original.subarray(0, toc),
       Buffer.alloc(64 * 1024 * 1024),
@@ -1353,16 +1277,11 @@ it("uses known PYZ magic for separate CArchive scripts when the marshal table st
       pythonVersion: 309,
       members: [
         { name: "hello", typeCode: "s", payload: script, compress: true },
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          compress: false,
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [],
-            toc: Buffer.from([0x4e]),
-          }),
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [],
+          toc: Buffer.from([0x4e]),
+        }),
       ],
     }),
   );
@@ -1519,7 +1438,6 @@ it("closes each spooled PYZ image after listing and reopens it for a requested m
   try {
     const iterator = reader.entries()[Symbol.asyncIterator]();
     const first = await iterator.next();
-    // Every spooled image is closed once its table is read, before any entry is yielded.
     expect(closed.size).toBeGreaterThanOrEqual(bodies.length);
     for (const owner of closed) expect(owner.handle.fd).toBe(-1);
     const listedHandles = closed.size;
@@ -1614,12 +1532,7 @@ it.each([
         pythonVersion: 309,
         members: [
           { name: "framed", typeCode, payload: original, compress: true },
-          {
-            name: "PYZ.pyz",
-            typeCode: "z",
-            payload: pyzArchive({ magic: PYTHON_39_MAGIC, modules: [] }),
-            compress: false,
-          },
+          storedPyzMember({ magic: PYTHON_39_MAGIC, modules: [] }),
         ],
       }),
     );
@@ -1778,6 +1691,318 @@ it("keeps mixed CArchive roles distinct across declarations, bytecode, and store
       pyz_python_version: "3.9",
       pyz_entry_count: 1,
     });
+  } finally {
+    await reader.close();
+  }
+});
+
+const gappedMemberArchive = (gapBytes: number): Buffer =>
+  cArchiveExecutable({
+    layout: "2.1",
+    pythonVersion: 310,
+    members: [
+      {
+        name: "one.bin",
+        typeCode: "b",
+        payload: Buffer.from("AAAA-member-one\n"),
+        compress: false,
+      },
+      {
+        name: "two.bin",
+        typeCode: "b",
+        payload: Buffer.from("BBBB-member-two\n"),
+        compress: false,
+        gapBefore: gapBytes,
+      },
+    ],
+  });
+
+it("keeps complete coverage when CArchive members tile the member area", async () => {
+  const first = Buffer.from("AAAA-member-one\n");
+  const second = Buffer.from("BBBB-member-two\n");
+  const path = await writeArchive("tiled-carchive", gappedMemberArchive(0));
+  const reader = new PyInstallerArtifactReader(path);
+  try {
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
+    expect(entries.map((entry) => entry.path)).toEqual(["one.bin", "two.bin"]);
+    expect((await buffer(await reader.open(entries[0]!))).equals(first)).toBe(
+      true,
+    );
+    expect((await buffer(await reader.open(entries[1]!))).equals(second)).toBe(
+      true,
+    );
+  } finally {
+    await reader.close();
+  }
+});
+
+it("downgrades coverage when the CArchive member area has an unlisted gap", async () => {
+  const gapBytes = 4096;
+  const first = Buffer.from("AAAA-member-one\n");
+  const second = Buffer.from("BBBB-member-two\n");
+  const path = await writeArchive(
+    "gapped-carchive",
+    gappedMemberArchive(gapBytes),
+  );
+  const reader = new PyInstallerArtifactReader(path);
+  try {
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    const gapStart = 64 + first.length;
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          `The PyInstaller CArchive table of contents does not account for ${String(gapBytes)} byte(s) in 1 range(s) before it, first at offset ${String(gapStart)}; members it does not list may exist there.`,
+        ],
+      },
+    ]);
+    expect(entries.map((entry) => entry.path)).toEqual(["one.bin", "two.bin"]);
+    expect((await buffer(await reader.open(entries[0]!))).equals(first)).toBe(
+      true,
+    );
+    expect((await buffer(await reader.open(entries[1]!))).equals(second)).toBe(
+      true,
+    );
+    expect(reader.formatMetadata()).toMatchObject({ entry_count: 2 });
+  } finally {
+    await reader.close();
+  }
+});
+
+const machoCodeSignatureTrailer = (): Buffer => {
+  const trailer = Buffer.alloc(28);
+  trailer.writeUInt32BE(0xfade0cc0, 0);
+  trailer.writeUInt32BE(28, 4);
+  trailer.writeUInt32BE(1, 8);
+  trailer.writeUInt32BE(20, 16);
+  trailer.writeUInt32BE(0xfade0c02, 20);
+  trailer.writeUInt32BE(8, 24);
+  return trailer;
+};
+
+const winCertificateTrailer = (): Buffer => {
+  const trailer = Buffer.alloc(16);
+  trailer.writeUInt32LE(13, 0);
+  trailer.writeUInt16LE(0x0200, 4);
+  trailer.writeUInt16LE(0x0002, 6);
+  trailer.writeUInt32LE(0x01020304, 8);
+  trailer[12] = 0x05;
+  return trailer;
+};
+
+const trailingArchive = (trailer: Buffer): Buffer =>
+  cArchiveExecutable({
+    layout: "2.1",
+    pythonVersion: 311,
+    trailer,
+    members: [
+      {
+        name: "app",
+        typeCode: "s",
+        payload: Buffer.from("print(1)"),
+        compress: false,
+      },
+    ],
+  });
+
+it.each([
+  ["arbitrary bytes", Buffer.from("SECRET-TRAILING-PAYLOAD-0123456789")],
+  ["a Mach-O code signature", machoCodeSignatureTrailer()],
+  ["a PE certificate table", winCertificateTrailer()],
+  ["zero padding alone", Buffer.alloc(32)],
+])("downgrades coverage with %s after the cookie", async (_name, trailer) => {
+  const archive = trailingArchive(trailer);
+  const path = await writeArchive("unaccounted-trailing", archive);
+  const reader = new PyInstallerArtifactReader(path);
+  try {
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          `The PyInstaller CArchive cookie does not account for ${String(trailer.length)} trailing byte(s) after it at offset ${String(archive.length - trailer.length)}; they may include a code signature or carrier metadata, and members it does not list may exist there.`,
+        ],
+      },
+    ]);
+    expect(entries.map((entry) => entry.path)).toEqual(["app"]);
+    expect((await buffer(await reader.open(entries[0]!))).toString()).toBe(
+      "print(1)",
+    );
+  } finally {
+    await reader.close();
+  }
+});
+
+const emptyCookie = Buffer.from(
+  "4d45490c0b0a0b0e00000018000000000000000000000137",
+  "hex",
+);
+
+it("downgrades coverage when a valid empty cookie follows the archive", async () => {
+  const archive = trailingArchive(emptyCookie);
+  const path = await writeArchive("competing-cookie", archive);
+  const reader = new PyInstallerArtifactReader(path);
+  try {
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    expect(entries).toEqual([]);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          `Another valid PyInstaller CArchive cookie at offset ${String(archive.length - emptyCookie.length - 88)} precedes the selected archive; members it lists may exist there.`,
+        ],
+      },
+    ]);
+  } finally {
+    await reader.close();
+  }
+});
+
+it("keeps complete coverage when a member contains cookie bytes", async () => {
+  const path = await writeArchive(
+    "nested-cookie-bytes",
+    cArchiveExecutable({
+      layout: "2.1",
+      pythonVersion: 311,
+      members: [
+        {
+          name: "inner.bin",
+          typeCode: "b",
+          payload: emptyCookie,
+          compress: false,
+        },
+      ],
+    }),
+  );
+  const reader = new PyInstallerArtifactReader(path);
+  try {
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
+    expect(entries.map((entry) => entry.path)).toEqual(["inner.bin"]);
+  } finally {
+    await reader.close();
+  }
+});
+
+it("downgrades coverage when a preceding archive hides outside the cookie search window", async () => {
+  const searchBytes = 16 * 1024 * 1024;
+  const archive = trailingArchive(
+    Buffer.concat([Buffer.alloc(searchBytes), emptyCookie]),
+  );
+  const path = await writeArchive("unsearched-preceding", archive);
+  const reader = new PyInstallerArtifactReader(path);
+  try {
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    expect(entries).toEqual([]);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          `Another valid PyInstaller CArchive cookie at offset ${String(archive.length - searchBytes - emptyCookie.length - 88)} precedes the selected archive; members it lists may exist there.`,
+        ],
+      },
+    ]);
+  } finally {
+    await reader.close();
+  }
+});
+
+it("keeps complete coverage for a large archive encompassing the cookie search window", async () => {
+  const path = await writeArchive(
+    "large-archive",
+    cArchiveExecutable({
+      layout: "2.1",
+      pythonVersion: 311,
+      members: [
+        {
+          name: "big.bin",
+          typeCode: "b",
+          payload: Buffer.alloc(17 * 1024 * 1024, 0x41),
+          compress: false,
+        },
+      ],
+    }),
+  );
+  const reader = new PyInstallerArtifactReader(path);
+  try {
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
+    expect(entries.map((entry) => entry.path)).toEqual(["big.bin"]);
+  } finally {
+    await reader.close();
+  }
+});
+
+it("downgrades coverage when a large appended archive conceals a preceding archive", async () => {
+  const first = trailingArchive(Buffer.alloc(0));
+  const second = cArchiveExecutable({
+    layout: "2.1",
+    pythonVersion: 311,
+    members: [
+      {
+        name: "big.bin",
+        typeCode: "b",
+        payload: Buffer.alloc(17 * 1024 * 1024, 0x42),
+        compress: false,
+      },
+    ],
+  });
+  const path = await writeArchive(
+    "concealed-preceding",
+    Buffer.concat([first, second]),
+  );
+  const reader = new PyInstallerArtifactReader(path);
+  try {
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    expect(entries.map((entry) => entry.path)).toEqual(["big.bin"]);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          `Another valid PyInstaller CArchive cookie at offset ${String(first.length - 88)} precedes the selected archive; members it lists may exist there.`,
+        ],
+      },
+    ]);
+  } finally {
+    await reader.close();
+  }
+});
+
+it("downgrades coverage when a preceding cookie magic straddles the search window", async () => {
+  const first = trailingArchive(Buffer.alloc(0));
+  const targetPackage = 16 * 1024 * 1024 - 87;
+  const buildSecond = (payloadBytes: number): Buffer =>
+    cArchiveExecutable({
+      layout: "2.1",
+      pythonVersion: 311,
+      members: [
+        {
+          name: "big.bin",
+          typeCode: "b",
+          payload: Buffer.alloc(payloadBytes, 0x43),
+          compress: false,
+        },
+      ],
+    }).subarray(64);
+  const second = buildSecond(targetPackage - buildSecond(0).length);
+  expect(second.length).toBe(targetPackage);
+  const path = await writeArchive(
+    "split-magic-preceding",
+    Buffer.concat([first, second]),
+  );
+  const reader = new PyInstallerArtifactReader(path);
+  try {
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    expect(entries.map((entry) => entry.path)).toEqual(["big.bin"]);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          `Another valid PyInstaller CArchive cookie at offset ${String(first.length - 88)} precedes the selected archive; members it lists may exist there.`,
+        ],
+      },
+    ]);
   } finally {
     await reader.close();
   }

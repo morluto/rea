@@ -1,4 +1,4 @@
-import { statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { dirname, basename, resolve } from "node:path";
 
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
@@ -13,7 +13,6 @@ import { normalizeEntrypointPath } from "./CurrentEntrypointPath.js";
 import type { createCatalogIdentity } from "../contracts/catalog/catalogIdentity.js";
 import { PRODUCT_IDENTITY, SDK_IDENTITY } from "../identity.js";
 
-/** Optional observations supplied by a client comparing its expected server. */
 export interface ExpectedServerIdentity {
   readonly package_version?: string;
   readonly catalog_digest?: string;
@@ -25,7 +24,6 @@ export interface ConnectedClientIdentity {
   readonly version: string;
 }
 
-/** The package root above `src/`, `dist/` or `dist/src/`, found from this module's `config/` folder. */
 const packageRoot = (): string => {
   const sourceRoot = dirname(dirname(fileURLToPath(import.meta.url)));
   return basename(sourceRoot) === "src" &&
@@ -38,13 +36,15 @@ const compareServerPaths = (
   expected: string,
   observed: string,
   runtime: JavaScriptRuntime["id"],
+  platform: NodeJS.Platform,
 ): "aligned" | "mismatch" | "unknown" => {
-  // Select the registered script the way this runtime does: Node resolves it
-  // lexically, while Bun follows native traversal through a symlink before `..`.
   const script = normalizeEntrypointPath(expected, runtime) ?? expected;
   if (script === observed) return "aligned";
-  if (HOST_PLATFORM.platform === "win32") return "mismatch";
   try {
+    if (platform === "win32")
+      return realpathSync.native(script) === realpathSync.native(observed)
+        ? "aligned"
+        : "mismatch";
     const selected = statSync(script, { bigint: true });
     const running = statSync(observed, { bigint: true });
     return selected.dev === running.dev && selected.ino === running.ino
@@ -55,7 +55,6 @@ const compareServerPaths = (
   }
 };
 
-/** Build one runtime identity without claiming alignment from absent observations. */
 export const createServerIdentity = (input: {
   readonly startedAt: string;
   readonly commandPath: string | undefined;
@@ -63,8 +62,8 @@ export const createServerIdentity = (input: {
   readonly client?: ConnectedClientIdentity;
   readonly protocolVersion?: string | undefined;
   readonly catalog: ReturnType<typeof createCatalogIdentity>;
-  /** The runtime that selected `commandPath`; defaults to the current one. */
   readonly runtime?: JavaScriptRuntime["id"];
+  readonly platform?: NodeJS.Platform;
 }) => {
   const catalog = input.catalog;
   const serverPath = input.commandPath || undefined;
@@ -75,6 +74,7 @@ export const createServerIdentity = (input: {
           input.expected.server_path,
           serverPath,
           input.runtime ?? javaScriptRuntime(process.versions).id,
+          input.platform ?? HOST_PLATFORM.platform,
         );
   const reasons: string[] = [];
   if (

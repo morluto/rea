@@ -26,6 +26,7 @@ import { readMachoContainer } from "../../../src/domain/apple/machoLoadCommandRe
 import { resolveAppleBundleExecutable } from "../../../src/application/AppBundleExecutable.js";
 import {
   dosMz,
+  dosMzWithHeaderPadding,
   elf,
   fat,
   pe,
@@ -36,6 +37,7 @@ import { createXmlPlistSignatureProbe } from "../../../src/domain/apple/appleArc
 import { parseExecutableHeader } from "../../../src/domain/binaryTarget.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { inventoryArtifact } from "../../fixtures/artifactInventory.js";
 import { ESP8266_REFUSAL } from "../../../src/domain/firmware/espImage.js";
 import {
   ESP32C3_APP_SEGMENTS,
@@ -54,7 +56,7 @@ import {
 import {
   MAX_JVM_CLASS_IDENTITY_BYTES,
   JVM_CLASS_IDENTITY_LIMIT_REASON,
-} from "../../../src/domain/apple/jvmClassFile.js";
+} from "../../../src/domain/java/jvmClassFile.js";
 import {
   arArchive,
   CPU,
@@ -73,7 +75,7 @@ import {
   withGzipExtraField,
   RELEASE_TAR_MEMBERS,
   tarFixture,
-} from "../../../src/artifacts/tar/tar.fixture.js";
+} from "../../fixtures/tar.js";
 import {
   ddsBc7Fixture,
   glbFixture,
@@ -93,7 +95,7 @@ it.each([
   [4000, true],
   [9000, true],
 ] as const)(
-  "refuses a JVM class with %i unused constant bytes and CPU lookalike %s without claiming FAT identity",
+  "admits a JVM artifact with %i unused constant bytes and CPU lookalike %s",
   async (constantBytes, fatCpuLookalike) => {
     const directory = await createTestTempDirectory("rea-class-target-");
     const path = join(directory, "input.class");
@@ -105,14 +107,12 @@ it.each([
     await writeFile(path, bytes);
     const resolved = await parseBinaryTarget(path);
     expect(resolved).toMatchObject({
-      ok: false,
-      error: { reason: "unsupported binary format" },
-    });
-    if (resolved.ok) throw new Error("JVM class was admitted as executable");
-    expect(projectAnalysisError(resolved.error)).toMatchObject({
-      code: "target_unavailable",
-      category: "unsupported_target",
-      details: { reason: "unsupported binary format" },
+      ok: true,
+      value: {
+        kind: "artifact",
+        format: "jvm-class",
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+      },
     });
   },
 );
@@ -134,15 +134,11 @@ it.each([MAX_JVM_CLASS_IDENTITY_BYTES, MAX_JVM_CLASS_IDENTITY_BYTES + 1])(
     } finally {
       await handle.close();
     }
-    expect(await parseBinaryTarget(path)).toMatchObject({
-      ok: false,
-      error: {
-        reason:
-          size === MAX_JVM_CLASS_IDENTITY_BYTES
-            ? "unsupported binary format"
-            : JVM_CLASS_IDENTITY_LIMIT_REASON,
-      },
-    });
+    expect(await parseBinaryTarget(path)).toMatchObject(
+      size === MAX_JVM_CLASS_IDENTITY_BYTES
+        ? { ok: true, value: { kind: "artifact", format: "jvm-class" } }
+        : { ok: false, error: { reason: JVM_CLASS_IDENTITY_LIMIT_REASON } },
+    );
   },
 );
 
@@ -279,7 +275,6 @@ it("selects the preferred arm64 subtype when arm64e and a foreign slice are pres
   const directory = await createTestTempDirectory("rea-preferred-host-fat-");
   const path = join(directory, "image");
   const bytes = fat([0x0100000c, 0x0100000c, 0x01000007]);
-  // The earlier host-family slice is arm64e. Admission still selects arm64.
   bytes.writeUInt32BE(2, 8 + 4);
   bytes.writeUInt32BE(2, bytes.readUInt32BE(8 + 8) + 8);
   await writeFile(path, bytes);
@@ -388,7 +383,6 @@ it("rejects a file-backed FAT CPU mismatch in the selected slice and isolates un
     { cpu: CPU.arm64, bytes: machoImage({ cpu: CPU.arm64 }) },
   ]);
 
-  // Unselected x86_64 slice subtype mismatch is isolated when arm64 is selected.
   const unselectedMismatch = Buffer.from(base);
   unselectedMismatch.writeUInt32BE(99, 8 + 4);
   await writeFile(path, unselectedMismatch);
@@ -399,7 +393,6 @@ it("rejects a file-backed FAT CPU mismatch in the selected slice and isolates un
     value: { format: "mach-o-universal", architecture: "arm64" },
   });
 
-  // Selected arm64 slice subtype mismatch fails closed.
   const selectedMismatch = Buffer.from(base);
   selectedMismatch.writeUInt32BE(99, 8 + 20 + 4);
   await writeFile(path, selectedMismatch);
@@ -762,10 +755,62 @@ describe("binary target I/O: image classification", () => {
         reason: ESP8266_REFUSAL,
       },
     });
-    // Flash-encrypted bytes carry no magic; they stay unrecognized, not ESP.
     const unrecognized = await parseBinaryTarget(encrypted);
     expect(unrecognized.ok).toBe(false);
     expect(JSON.stringify(unrecognized)).not.toContain("ESP");
+  });
+
+  it("reads an ESP8266 image only when the caller names the chip", async () => {
+    const directory = await createTestTempDirectory("rea-esp8266-target-");
+    const named = join(directory, "esp8266.bin");
+    const esp32 = join(directory, "firmware.bin");
+    const v2 = join(directory, "user1.bin");
+    const other = join(directory, "other.bin");
+    const short = join(directory, "short.bin");
+    const image = esp8266Image();
+    await Promise.all([
+      writeFile(named, image),
+      writeFile(esp32, espImage({ segments: ESP32C3_APP_SEGMENTS })),
+      writeFile(v2, Buffer.from([0xea, ...image.subarray(1)])),
+      writeFile(other, Buffer.alloc(64, 0x5a)),
+      writeFile(short, image.subarray(0, 7)),
+    ]);
+    const selected = { loadSelection: { format: "esp8266-image" } } as const;
+    expect(await parseBinaryTarget(named, selected)).toMatchObject({
+      ok: true,
+      value: { kind: "archive", format: "esp8266-image" },
+    });
+    expect(await parseBinaryTarget(esp32, selected)).toMatchObject({
+      ok: true,
+      value: { kind: "archive", format: "esp8266-image" },
+    });
+    for (const [path, reason] of [
+      [v2, /^ESP8266 v2 images \(magic 0xea\)/u],
+      [other, /^ESP8266 image header needs magic 0xe9/u],
+      [short, /^ESP8266 image header needs 8 bytes/u],
+    ] as const)
+      expect(await parseBinaryTarget(path, selected)).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "BinaryTargetError",
+          constraint: "file_format_rejected",
+          reason: expect.stringMatching(reason),
+        },
+      });
+    expect(
+      await parseBinaryTarget(named, { ...selected, targetKind: "executable" }),
+    ).toMatchObject({
+      ok: false,
+      error: { constraint: "load_selection_rejected" },
+    });
+    expect(
+      await parseBinaryTarget(named, {
+        loadSelection: { format: "esp8266-image", architecture: "riscv" },
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: { constraint: "load_selection_rejected" },
+    });
   });
 
   it("does not trust a ZIP-family extension without ZIP magic", async () => {
@@ -794,7 +839,6 @@ describe("binary target I/O: firmware containers", () => {
       shortUf2: join(directory, "short.uf2"),
       noSuffix: join(directory, "no-suffix.dfu"),
     };
-    // The suffix CRC is checked by inventory, not by recognition.
     const badCrc = Buffer.from(dfu);
     badCrc.writeUInt32LE(0x1234_5678, badCrc.length - 4);
     await Promise.all([
@@ -926,7 +970,6 @@ describe("binary target I/O: ESP flash layouts", () => {
         },
       });
     }
-    // Ciphertext is not recognized as a layout: unknown, not malformed.
     expect(
       await parseBinaryTarget(noise, {
         loadSelection: { format: "esp-flash-image" },
@@ -987,12 +1030,10 @@ it("classifies stored and gzip-compressed tar archives as tar whatever their nam
       ok: true,
       value: { kind: "archive", format: "tar" },
     });
-  // A gzip stream that does not hold tar stays unrecognized.
   expect(await parseBinaryTarget(plainGzip)).toMatchObject({
     ok: false,
     error: { reason: "unsupported binary format" },
   });
-  // A ustar magic whose header fails its checksum is refused with that reason.
   const corrupt = tarFixture(RELEASE_TAR_MEMBERS);
   corrupt[148] = 0x39;
   await writeFile(stored, corrupt);
@@ -1013,7 +1054,6 @@ it("classifies DDS, GLB, KTX and KTX2 files as archive targets by their headers"
     ["ktx", ktxFixture()],
     ["ktx2", ktx2Fixture()],
   ] as const) {
-    // An unrelated extension: detection reads the header, not the name.
     const path = join(directory, `${format}.bin`);
     await writeFile(path, bytes);
     expect(await parseBinaryTarget(path)).toMatchObject({
@@ -1038,6 +1078,11 @@ it("classifies Ogg Opus, RIFF XMA2, Bink 2 and Vulkan pipeline cache files as ar
       value: { kind: "archive", format },
     });
   }
+});
+
+const arm64Host = (cwd: string): BinaryTargetResolverOptions => ({
+  cwd,
+  hostArchitecture: "arm64",
 });
 
 const executablePlist = (encodedName: string) =>
@@ -1127,10 +1172,7 @@ describe("binary target I/O: filesystem and app bundle target resolution", () =>
       await writeFile(path, thinMach(0xcffaedfe, 0x0100000c));
       await chmod(path, 0);
       try {
-        const result = await parseBinaryTarget(path, {
-          cwd: directory,
-          hostArchitecture: "arm64",
-        });
+        const result = await parseBinaryTarget(path, arm64Host(directory));
         expect(result.ok).toBe(false);
         if (result.ok) return;
         expect(result.error).toMatchObject({ path, systemCode: "EACCES" });
@@ -1168,10 +1210,7 @@ describe("binary target I/O: filesystem and app bundle target resolution", () =>
         "<plist><dict><key>CFBundleExecutable</key><string>App\\Name</string></dict></plist>",
       );
       await writeFile(executable, thinMach(0xfeedfacf, 0x0100000c));
-      const result = await parseBinaryTarget(app, {
-        cwd: directory,
-        hostArchitecture: "arm64",
-      });
+      const result = await parseBinaryTarget(app, arm64Host(directory));
       expect(result.ok && result.value).toMatchObject({
         path: await realpath(executable),
         format: "mach-o",
@@ -1215,14 +1254,7 @@ describe("binary target I/O: filesystem and app bundle target resolution", () =>
     await mkdir(join(contents, "MacOS"), { recursive: true });
     if (plist !== undefined)
       await writeFile(join(contents, "Info.plist"), plist);
-    expect(
-      (
-        await parseBinaryTarget(app, {
-          cwd: directory,
-          hostArchitecture: "arm64",
-        })
-      ).ok,
-    ).toBe(false);
+    expect((await parseBinaryTarget(app, arm64Host(directory))).ok).toBe(false);
   });
 });
 
@@ -1242,14 +1274,9 @@ describe("app bundle canonical containment", () => {
         "<plist><dict><key>CFBundleExecutable</key><string>Escaping</string></dict></plist>",
       );
       await symlink(outside, join(programs, "Escaping"));
-      expect(
-        (
-          await parseBinaryTarget(app, {
-            cwd: directory,
-            hostArchitecture: "arm64",
-          })
-        ).ok,
-      ).toBe(false);
+      expect((await parseBinaryTarget(app, arm64Host(directory))).ok).toBe(
+        false,
+      );
     },
   );
 
@@ -1273,10 +1300,7 @@ describe("app bundle canonical containment", () => {
       );
       await symlink(outside, programs, "dir");
 
-      const result = await parseBinaryTarget(app, {
-        cwd: directory,
-        hostArchitecture: "arm64",
-      });
+      const result = await parseBinaryTarget(app, arm64Host(directory));
       expect(result).toMatchObject({
         ok: false,
         error: {
@@ -1304,10 +1328,7 @@ describe("app bundle canonical containment", () => {
       );
       await symlink(programs, join(contents, "MacOS"), "dir");
       await symlink(app, alias, "dir");
-      const result = await parseBinaryTarget(alias, {
-        cwd: directory,
-        hostArchitecture: "arm64",
-      });
+      const result = await parseBinaryTarget(alias, arm64Host(directory));
       expect(result).toMatchObject({
         ok: true,
         value: { path: await realpath(executable), format: "mach-o" },
@@ -1462,10 +1483,7 @@ describe("binary target I/O: executable headers", () => {
     const directory = await createTestTempDirectory("rea-target-");
     const path = join(directory, "truncated");
     await writeFile(path, thinMach(0xcffaedfe, 0x0100000c).subarray(0, 12));
-    const result = await parseBinaryTarget(path, {
-      cwd: directory,
-      hostArchitecture: "arm64",
-    });
+    const result = await parseBinaryTarget(path, arm64Host(directory));
     expect(result.ok).toBe(false);
     expect(result.ok ? undefined : result.error).toMatchObject({
       path,
@@ -1481,23 +1499,15 @@ describe("binary target I/O: executable headers", () => {
       machoImage({ commands: [firstCommand, codeSignatureCommand()] }),
     );
     await writeFile(path, bytes);
-    const result = await parseBinaryTarget(path, {
-      cwd: directory,
-      hostArchitecture: "arm64",
-    });
+    const result = await parseBinaryTarget(path, arm64Host(directory));
     expect(result.ok && result.value).toMatchObject({
       format: "mach-o",
       architecture: "arm64",
     });
 
-    // The second command's header lies beyond the initial 4096-byte probe.
-    // Corrupting it must fail admission even though the prefix is unchanged.
     bytes.writeUInt32LE(0, 32 + firstCommand.length + 4);
     await writeFile(path, bytes);
-    const malformed = await parseBinaryTarget(path, {
-      cwd: directory,
-      hostArchitecture: "arm64",
-    });
+    const malformed = await parseBinaryTarget(path, arm64Host(directory));
     expect(malformed).toMatchObject({
       ok: false,
       error: {
@@ -1515,7 +1525,6 @@ it("retains NB10 path bytes whose original ANSI code page is unavailable", async
     path,
     pe(0x014c, 64, 2, false, {
       type: "NB10",
-      // A valid UTF-8 byte sequence does not identify NB10's ANSI code page.
       pdbPath: Buffer.from("443a5cc3a92e706462", "hex"),
       age: 7,
     }),
@@ -1582,10 +1591,7 @@ describe("app executable filename fidelity", () => {
       join(contents, "MacOS", "Inner"),
       thinMach(0xfeedfacf, 0x0100000c),
     );
-    const result = await parseBinaryTarget(app, {
-      cwd: directory,
-      hostArchitecture: "arm64",
-    });
+    const result = await parseBinaryTarget(app, arm64Host(directory));
     expect(result.ok && result.value).toMatchObject({
       path: await realpath(executable),
     });
@@ -1605,10 +1611,7 @@ describe("app executable filename fidelity", () => {
       `<plist><dict>${entry}<key>CFBundleExecutable</key><string>App</string></dict></plist>`,
     );
     await writeFile(executable, thinMach(0xfeedfacf, 0x0100000c));
-    const result = await parseBinaryTarget(app, {
-      cwd: directory,
-      hostArchitecture: "arm64",
-    });
+    const result = await parseBinaryTarget(app, arm64Host(directory));
     expect(result.ok && result.value).toMatchObject({
       path: await realpath(executable),
     });
@@ -1662,10 +1665,7 @@ describe("iOS-style app bundle targets", () => {
         thinMach(0xfeedfacf, 0x0100000c),
       );
       await symlink("bin/real", join(app, "Linked"));
-      const result = await parseBinaryTarget(app, {
-        cwd: directory,
-        hostArchitecture: "arm64",
-      });
+      const result = await parseBinaryTarget(app, arm64Host(directory));
       expect(result.ok && result.value).toMatchObject({
         path: await realpath(join(app, "bin", "real")),
         bundleInfoPlist: join(await realpath(app), "Info.plist"),
@@ -1686,10 +1686,7 @@ describe("iOS-style app bundle targets", () => {
         join(contents, "MacOS", "Linked"),
         thinMach(0xfeedfacf, 0x0100000c),
       );
-      const result = await parseBinaryTarget(app, {
-        cwd: directory,
-        hostArchitecture: "arm64",
-      });
+      const result = await parseBinaryTarget(app, arm64Host(directory));
       expect(result.ok && result.value).toMatchObject({
         path: await realpath(join(contents, "MacOS", "Linked")),
       });
@@ -1705,10 +1702,7 @@ describe("iOS-style app bundle targets", () => {
       await mkdir(join(wrapper, "Locked.app"), { recursive: true });
       await chmod(wrapper, 0o000);
       try {
-        const result = await parseBinaryTarget(app, {
-          cwd: directory,
-          hostArchitecture: "arm64",
-        });
+        const result = await parseBinaryTarget(app, arm64Host(directory));
         if (result.ok) throw new Error("Expected a permission denial");
         expect(result.error.message).toContain("permission denied");
       } finally {
@@ -1727,24 +1721,16 @@ describe("iOS-style app bundle targets", () => {
       await writeFile(join(wrapped, "Info.plist"), plist("Phone"));
       await writeFile(join(wrapped, "Phone"), thinMach(0xfeedfacf, 0x0100000c));
       await symlink("Wrapper/Phone.app", join(app, "WrappedBundle"));
-      const result = await parseBinaryTarget(app, {
-        cwd: directory,
-        hostArchitecture: "arm64",
-      });
+      const result = await parseBinaryTarget(app, arm64Host(directory));
       expect(result.ok && result.value).toMatchObject({
         path: await realpath(join(wrapped, "Phone")),
         format: "mach-o",
       });
 
       await mkdir(join(app, "Wrapper", "Second.app"));
-      expect(
-        (
-          await parseBinaryTarget(app, {
-            cwd: directory,
-            hostArchitecture: "arm64",
-          })
-        ).ok,
-      ).toBe(false);
+      expect((await parseBinaryTarget(app, arm64Host(directory))).ok).toBe(
+        false,
+      );
     },
   );
 
@@ -1758,10 +1744,7 @@ describe("iOS-style app bundle targets", () => {
       await writeFile(outside, thinMach(0xfeedfacf, 0x0100000c));
       await writeFile(join(app, "Info.plist"), plist("Escaping"));
       await symlink(outside, join(app, "Escaping"));
-      const result = await parseBinaryTarget(app, {
-        cwd: directory,
-        hostArchitecture: "arm64",
-      });
+      const result = await parseBinaryTarget(app, arm64Host(directory));
       if (result.ok) throw new Error("Expected an escaping program file");
       expect(result.error.message).toContain("leaves the bundle root");
     },
@@ -1773,7 +1756,6 @@ describe("binary Info.plist app bundle targets", () => {
     "resolves the %s layout from a binary Info.plist on every host",
     async (layout) => {
       const directory = await createTestTempDirectory("rea-app-bplist-");
-      // Windows file names cannot hold a tab or end in a space.
       const names =
         process.platform === "win32" ? ["Ordinary"] : ["Ordinary", " App\t "];
       for (const [index, name] of names.entries()) {
@@ -1842,14 +1824,7 @@ describe("DOS binary target I/O", () => {
   it("admits original DOS header padding after a relocation table", async () => {
     const directory = await createTestTempDirectory("rea-dos-header-padding-");
     const path = join(directory, "legacy.exe");
-    const bytes = Buffer.alloc(128);
-    bytes.write("MZ", 0, "ascii");
-    bytes.writeUInt16LE(128, 2);
-    bytes.writeUInt16LE(1, 4);
-    bytes.writeUInt16LE(2, 6);
-    bytes.writeUInt16LE(4, 8);
-    bytes.writeUInt16LE(28, 24);
-    bytes.write("ABCD", 60, "ascii");
+    const bytes = dosMzWithHeaderPadding();
     await writeFile(path, bytes);
 
     expect(await parseBinaryTarget(path)).toMatchObject({
@@ -1962,7 +1937,43 @@ describe("DOS binary target I/O", () => {
     await writeFile(path, bytes.subarray(0, 27));
     expect(await parseBinaryTarget(path)).toMatchObject({
       ok: false,
-      error: { reason: "invalid or truncated DOS MZ header" },
+      error: {
+        reason:
+          "truncated DOS MZ header: 27 bytes available, at least 28 required",
+      },
+    });
+  });
+
+  it("reports an MZ file cut inside its fixed header as truncated in target resolution and inventory", async () => {
+    const directory = await createTestTempDirectory("rea-dos-truncated-");
+    const path = join(directory, "cut.exe");
+    const bytes = Buffer.from("MZ");
+    await writeFile(path, bytes);
+    expect(parseExecutableHeader(bytes, "x64")).toEqual({
+      ok: false,
+      error: "truncated DOS MZ header: 2 bytes available, at least 28 required",
+    });
+    expect(parseExecutableHeader(bytes, "x64", 28)).toEqual({
+      ok: false,
+      error: "invalid or truncated DOS MZ header",
+    });
+    await expect(parseBinaryTarget(path)).resolves.toMatchObject({
+      ok: false,
+      error: {
+        reason:
+          "truncated DOS MZ header: 2 bytes available, at least 28 required",
+      },
+    });
+    await expect(inventoryArtifact(path)).rejects.toMatchObject({
+      reason: "truncated",
+      message: expect.stringContaining(
+        "DOS MZ fixed header requires 28 bytes, but the file is 2 bytes.",
+      ),
+      parseFailure: {
+        kind: "truncated",
+        format: "dos-mz",
+        extent: { availableBytes: 2, requiredBytes: 28 },
+      },
     });
   });
 });
@@ -2074,7 +2085,6 @@ it.each([
     const bytes = Buffer.alloc(1024);
     pe(0x8664, 64, 0x0002, false, { pdbPath: "app.pdb" }).copy(bytes);
     const sectionTable = 64 + 24 + 240;
-    // The virtual extent holds the debug directory but ends before the payload.
     bytes.writeUInt32LE(28, sectionTable + 8);
     bytes.writeUInt32LE(rawPointer, 512 + 24);
     await writeFile(path, bytes);

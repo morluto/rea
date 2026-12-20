@@ -48,7 +48,6 @@ const shared = (properties: Record<string, Buffer>): FitFixtureImage => ({
   properties,
 });
 
-/** A FIT whose single image node carries exactly these properties. */
 const singleImage = (properties: Record<string, Buffer>): Buffer =>
   devicetreeFixture({
     name: "",

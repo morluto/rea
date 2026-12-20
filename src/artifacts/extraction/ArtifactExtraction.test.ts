@@ -37,7 +37,6 @@ const zipInput = (
   resourceScope,
 });
 
-/** Intercept only the exact admitted root owner, including its later retry. */
 const watchZipRootClose = (
   scope: ArtifactResourceScope,
   path: string,
@@ -96,7 +95,6 @@ it.each(["archive", "directory", "missing"] as const)(
         await rename(path, join(directory, "original.zip"));
         if (replacement === "directory") await mkdir(path);
         if (replacement === "archive") {
-          // EOCD comment changes the carrier digest while every member stays identical.
           const changed = Buffer.from(original);
           changed.writeUInt16LE(1, changed.length - 2);
           await writeFile(path, Buffer.concat([changed, Buffer.from("B")]));
@@ -109,8 +107,6 @@ it.each(["archive", "directory", "missing"] as const)(
         .then((result) => ({ kind: "completed" as const, result }))
         .catch((cause: unknown) => ({ kind: "failed" as const, cause }));
       if (outcome.kind === "failed") {
-        // Renaming the admitted inode can change its ctime. Refusal is valid;
-        // reading the replacement carrier or directory is not.
         expect(outcome.cause).toMatchObject({ reason: "integrity" });
         await expect(stat(output)).rejects.toMatchObject({ code: "ENOENT" });
       } else {
@@ -475,6 +471,25 @@ it("refuses a classified non-container before publishing extraction output", asy
       ),
     });
     await expect(stat(output)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await resourceScope.close();
+  }
+});
+
+it("refuses an existing output root before reading the source", async () => {
+  const root = await createTestTempDirectory("rea-extraction-destination-");
+  const output = join(root, "existing");
+  await mkdir(output);
+  const resourceScope = new ArtifactResourceScope();
+  try {
+    await expect(
+      extractArtifact(
+        zipInput(join(root, "absent.zip"), output, resourceScope),
+      ),
+    ).rejects.toMatchObject({
+      reason: "path",
+      message: "Output root already exists",
+    });
   } finally {
     await resourceScope.close();
   }

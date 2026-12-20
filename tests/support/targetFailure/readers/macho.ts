@@ -4,10 +4,6 @@ import {
 } from "../../../../src/artifacts/apple/MachoImage.fixture.js";
 import { targetFailureReaders, type TargetFailureCase } from "../registry.js";
 
-/**
- * A universal Mach-O whose second slice is declared 4096 bytes longer than
- * the file holds: a cut-off download, with the declared extent measured.
- */
 const slicePastEof = (): Buffer => {
   const slice = (type: number, subtype: number) => ({
     cpu: { type, subtype },
@@ -31,12 +27,12 @@ const truncatedSlice: TargetFailureCase = {
   identity: true,
 };
 
-/** Universal Mach-O readers report a slice that leaves the file as truncated. */
 export default targetFailureReaders(
   [
     "inspect_go_binary",
     "inspect_rust_binary",
     "inspect_native_initializers",
     "inspect_dwarf_units",
+    "identify_native_toolchain",
   ].map((operation) => ({ operation, cases: [truncatedSlice] })),
 );

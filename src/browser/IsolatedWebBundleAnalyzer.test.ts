@@ -59,7 +59,6 @@ it("preserves completed prefix and suffix facts when one script times out", asyn
       calls.push(script.script_key);
       if (calls.length === 2)
         return err({
-          // The worker's per-script deadline, inside a total that has time left.
           error: new AnalysisTimeoutError(
             "analyze_web_bundle",
             5,
@@ -91,8 +90,6 @@ it("preserves completed prefix and suffix facts when one script times out", asyn
     parsed_scripts: 2,
     parse_failures: 0,
   });
-  // The partial result records the per-call control by contract field; it
-  // names no adapter spelling.
   const timedOut = result.value.unknowns.find(
     ({ dimension }) => dimension === "javascript_analysis",
   );
@@ -143,7 +140,6 @@ it("keeps per-script refusal coverage and any completed facts under the selected
       if (script.script_key === keys[2])
         return err({ error: refusal, completed: null });
       const facts = analyzeCapturedWebScript(script, precision, selected);
-      // The worker parent states the refusal from the allowance it sent.
       return ok(
         facts.status === "unavailable"
           ? { ...facts, ...unavailableWebScriptRecovery(refusal) }
@@ -193,7 +189,7 @@ it("keeps per-script refusal coverage and any completed facts under the selected
       reason: expect.stringContaining("resource_constraint"),
       affected_script_keys: [refusedKey],
       limit,
-      remediation: refusal.remediationAction,
+      remediation: projectAnalysisError(refusal).remediation.action,
       refused_phase: "member-mutations",
     },
     {
@@ -201,7 +197,7 @@ it("keeps per-script refusal coverage and any completed facts under the selected
       reason: expect.stringContaining("resource_constraint"),
       affected_script_keys: [keys[2]],
       limit,
-      remediation: refusal.remediationAction,
+      remediation: projectAnalysisError(refusal).remediation.action,
     },
   ]);
 });

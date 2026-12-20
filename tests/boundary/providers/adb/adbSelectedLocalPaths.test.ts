@@ -91,8 +91,6 @@ else exit 1; fi
   },
 );
 
-// All ADB commands run a selected local script. No device, server or real adb
-// executable participates; file snapshots, publication and Evidence are real.
 const fixture = async () => {
   const root = await createTestTempDirectory("rea-adb-selected-path-");
   const physical = join(root, "physical");

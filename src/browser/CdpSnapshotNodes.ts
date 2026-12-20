@@ -7,7 +7,6 @@ import {
 
 export type SnapshotAttributes = readonly (readonly [string, string])[];
 
-/** Decoded columns retain source positions and independently unknown facts. */
 export interface SnapshotDocumentNodes {
   readonly nodeTypes: readonly (number | undefined)[];
   readonly nodeNames: readonly (string | undefined)[];
@@ -40,7 +39,6 @@ const attributes = (
   return pairs;
 };
 
-/** Remove only cyclic parent facts; descendants keep their directly observed links. */
 const invalidateParentCycles = (parents: Array<number | undefined>): void => {
   const state = new Uint8Array(parents.length);
   const path: number[] = [];
@@ -51,7 +49,6 @@ const invalidateParentCycles = (parents: Array<number | undefined>): void => {
     while (cursor >= 0 && state[cursor] === 0) {
       state[cursor] = 1;
       path.push(cursor);
-      // Unknown ancestry ends this walk without inventing a root fact.
       cursor = parents[cursor] ?? -1;
     }
     if (cursor >= 0 && state[cursor] === 1)
@@ -61,7 +58,6 @@ const invalidateParentCycles = (parents: Array<number | undefined>): void => {
   }
 };
 
-/** One boundary owns aligned arrays, string references and parent validity. */
 export const snapshotDocumentNodes = (
   value: unknown,
   strings: readonly (string | undefined)[],
@@ -115,7 +111,6 @@ export const snapshotDocumentNodes = (
   };
 };
 
-/** Admit a DOM row from parsed facts without changing its source identity. */
 export const snapshotNodeAt = (
   nodes: SnapshotDocumentNodes,
   index: number,

@@ -18,15 +18,53 @@ delivery retains the complete Evidence; use `parent_evidence_id` with
 `inspect_analysis_view` to read selected regions and fields. `extract_artifact`
 returns a fresh `output_root` containing one raw file per region.
 
+## Delivery
+
+`inspect_artifact` is an
+[agent-budget operation](reference/limits-and-recovery.md#agent-result-budget)
+when `detail` is omitted. Complete inventory Evidence returns inline when it
+fits the budget. Above it, a retaining MCP session that offers
+`inspect_analysis_view` returns the retained summary in `summary`; if that
+summary cannot be returned, MCP reports `resource_constraint` with
+`details.reported_limits.agent_budget.next` to page the complete record. Other
+MCP sessions return complete Evidence within the transport limit.
+
+On the CLI, an over-budget omitted-detail result prints delivery facts instead
+of the complete inline record. Follow `delivery.next` to page saved Evidence,
+or use `delivery.rerun` when no copy was saved. Explicit `--detail complete`
+prints the complete record inline. Explicit `--detail summary` retains the
+complete Evidence and requires `--evidence_output PATH` so that a later
+`inspect_analysis_view` call can page it through `parent_evidence_id`.
+
 ## Recognition
 
-A file is UF2 only when its first 512 bytes are a complete block with all three
-magic numbers: `0x0A324655` and `0x9E5D5157` at the start and `0x0AB16F30` at
-the end. A file is DfuSe only when it begins with `DfuSe` and format version 1
-and ends with a 16-byte DFU 1.1a suffix: `bcdDFU` `0x011A`, the `UFD` signature
-and `bLength` 16. The suffix CRC is not part of recognition. The file name does
-not matter, and a file with only one of the DfuSe markers stays unrecognized.
-The container formats are `uf2` and `dfuse`.
+A UF2 inventory requires a complete first block of 512 bytes with
+`0x0A324655` and `0x9E5D5157` at the start and `0x0AB16F30` at the end.
+If both start values are present but the file ends before byte 512,
+inspection and extraction stop with the required block size and the
+observed end offset. A partial block after a complete first block instead
+leaves the earlier regions readable with unknown coverage.
+
+A complete DfuSe file starts with `DfuSe` and version 1. It ends with a 16-byte
+DFU 1.1a suffix with `bcdDFU` `0x011A`, the `UFD` signature and `bLength` 16.
+CRC verification happens during decoding.
+
+MCP's `open_binary` can select an incomplete file. In both the CLI and MCP,
+inspection and extraction report `truncated` with `available_bytes` and
+`required_bytes` in two cases.
+
+- Below 27 bytes, the file ends immediately after `DfuSe` or has version 1
+  after that signature. The minimum is 27 bytes.
+- At 27 bytes or more, the file starts with `DfuSe` and version 1, lacks a
+  valid suffix and ends before `DFUImageSize`. REA reports the declared size
+  as `required_bytes`.
+
+When a producer excludes the suffix from `DFUImageSize`, the complete file
+is 16 bytes longer. A copy that reaches the declared size but lacks the
+suffix can go unrecognized. Obtain the complete update from its source
+before retrying.
+
+Recognition uses file bytes. The container formats are `uf2` and `dfuse`.
 
 ## UF2 regions and metadata
 
@@ -40,8 +78,10 @@ never filled.
 
 Region `format_metadata` (`uf2-region`) records `family_id` (or `null`),
 `family_name`, `start_address`, `end_address`, `length`, `block_count`, and
-`first_file_block`/`last_file_block`: the zero-based positions in the file of
-the contributing blocks, not their UF2 block numbers. `family_name` is REA's
+`first_file_block`/`last_file_block`. These are the lowest and highest zero-based
+file positions of contributing blocks. Blocks in between can belong to another
+region or family. The UF2 block numbers can also differ from file order.
+`family_name` is REA's
 label, not file content. It comes from a small table copied from Microsoft's
 `uf2families.json` at commit
 [`cf3bd7f9`](https://github.com/microsoft/uf2/blob/cf3bd7f9c274b949528f8cd6a19eef2502a687d2/utils/uf2families.json),
@@ -55,30 +95,51 @@ establish the CPU state, memory map or entry point.
 
 Root `format_metadata` (`uf2`) records:
 
-| Field                                                      | Meaning                                                                                                                |
-| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `block_count`, `trailing_bytes`                            | Complete 512-byte blocks, and bytes after the last complete block                                                      |
-| `invalid_block_count`                                      | Blocks with a wrong magic number, a payload over 476 bytes, or a payload that wraps past 4 GiB                         |
-| `flash_block_count`                                        | Valid main-flash blocks, the only source of region bytes                                                               |
-| `not_main_flash_block_count`, `file_container_block_count` | Blocks with flag `0x1`, and blocks with flag `0x1000`                                                                  |
-| `md5_block_count`, `extension_tag_block_count`             | Blocks that declare an MD5 flash region (`0x4000`) or extension tags (`0x8000`)                                        |
-| `family_count`, `family_name_registry`                     | Distinct familyIDs among main-flash blocks, and the registry revision of `family_name`                                 |
-| `numbering_group_count`                                    | Groups of valid blocks that share a familyID (or none) and a declared block count                                      |
-| `missing_block_count`                                      | Block numbers below a group's block count that no valid block carries                                                  |
-| `ambiguous_numbering_group_count`                          | Groups whose numbers appear at unequal counts of target addresses                                                      |
-| `repeated_block_count`, `out_of_order_block_count`         | Blocks whose number already appeared in their group, and blocks numbered at or below the previous block of their group |
-| `block_number_out_of_range_count`                          | Blocks numbered at or above their block count, or with a block count of 0                                              |
-| `region_count`, `data_bytes`, `duplicate_bytes`            | Regions, unique decoded bytes, and bytes rewritten with identical values                                               |
+| Field                                                      | Meaning                                                                                                                               |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `block_count`, `trailing_bytes`                            | Complete 512-byte blocks, and bytes after the last complete block                                                                     |
+| `invalid_block_count`                                      | Blocks with a wrong magic number, a payload over 476 bytes, an MD5-flagged payload over 452 bytes, or a payload that wraps past 4 GiB |
+| `flash_block_count`                                        | Valid main-flash blocks, the only source of region bytes                                                                              |
+| `not_main_flash_block_count`, `file_container_block_count` | Blocks with flag `0x1`, and blocks with flag `0x1000`                                                                                 |
+| `md5_block_count`, `extension_tag_block_count`             | Blocks that declare an MD5 flash region (`0x4000`) or extension tags (`0x8000`)                                                       |
+| `family_count`, `family_name_registry`                     | Distinct familyIDs among main-flash blocks, and the registry revision of `family_name`                                                |
+| `numbering_group_count`                                    | Groups of valid blocks that share a familyID (or none) and a declared block count                                                     |
+| `missing_block_count`                                      | Block numbers below a group's block count that no valid block carries                                                                 |
+| `ambiguous_numbering_group_count`                          | Groups whose numbers appear at unequal counts of target addresses                                                                     |
+| `repeated_block_count`, `out_of_order_block_count`         | Blocks whose number already appeared in their group, and blocks numbered at or below the previous block of their group                |
+| `block_number_out_of_range_count`                          | Blocks numbered at or above their block count, or with a block count of 0                                                             |
+| `region_count`, `data_bytes`, `duplicate_bytes`            | Regions, unique decoded bytes, and bytes rewritten with identical values                                                              |
 
 Numbering is grouped by familyID because a bootloader ignores every field of
-another family's block, including its numbering. Within a group, a block number
-seen at several target addresses belongs to several copies of a sequence:
-esptool numbers each merged input file from 0, so inputs with equal block
-counts share a group, and each number then appears once per input. A block sent
-twice to the same address is one block. A group is complete when every number
-below its block count is present at the same count of addresses. If some numbers
-appear at more addresses than others, a copy may have lost a block, so coverage
-is unknown and a limitation names the group.
+another family's block, including its numbering. For example, esptool numbers
+each merged input file from 0, so inputs with equal block counts share a group.
+REA counts a number sent twice to the same address once for coverage. If some
+numbers appear at more addresses than others, a copy may have lost a block.
+Coverage is then unknown and a limitation names the group.
+
+Complete coverage describes the captured blocks. Even when every number appears
+at the same count of addresses, the original grouping can be unknown. With
+blocks numbered `0, 0, 1, 1` at four consecutive locations, either block 0 can
+pair with either block 1. REA reports one contiguous region and warns about the
+reuse even though `ambiguous_numbering_group_count` is zero. Check the source
+layout before treating that region as a single program. A repeated number at
+different flash addresses can also appear in a partial sequence. In that case
+the warning accompanies the missing-block report.
+
+Separate numbering sequences can also share one region. For example, a
+standalone block followed by a two-block sequence at adjacent addresses gives
+one extracted file. REA names the first pair with different block counts in an
+address space or standalone blocks at distinct addresses. Only nonempty,
+validly numbered main-flash payloads count for these warnings. Recognized
+RP2350-E10 preamble blocks and identical resends at the same address do not
+trigger them. The warnings leave coverage and extracted bytes unchanged.
+
+Raspberry Pi picotool deliberately prepends one RP2350-E10 workaround block
+whose number is 0 and declared block count is 2. Blocks matching picotool's
+[`check_abs_block`](https://github.com/raspberrypi/picotool/blob/2041936441b48a3cc53ae3da9e805229fe8f4e18/elf2uf2/elf2uf2.cpp#L139-L150)
+are complete on their own. The reader preserves their bytes and payload regions
+and explains this exception in a limitation. A group containing an ordinary
+absolute block still needs its declared block numbers.
 
 ## UF2 facts, limitations and failures
 
@@ -97,10 +158,14 @@ is unknown and a limitation names the group.
 | Not-main-flash blocks (`0x1`)                                 | Excluded from regions; their count and payload byte count are reported; coverage is unaffected |
 | File-container blocks (`0x1000`)                              | Excluded from regions; their files are not reconstructed, so coverage is unknown               |
 | MD5 (`0x4000`) and extension-tag (`0x8000`) blocks            | Counted and reported as a limitation; neither is decoded or verified                           |
+| Nonzero bytes after the payload of an ordinary block (below)  | Not examined; coverage is unknown and a limitation names the byte count and the first offset   |
 
-Unlike a malformed Intel HEX record, which fails the whole file, an invalid UF2
-block is excluded and reported: each block carries its own framing and address,
-so its neighbours stay readable.
+After recognition, REA excludes and reports individual blocks with invalid
+framing. Each block carries its own framing and address, so its neighbours
+stay readable. An MD5-flagged (`0x4000`) block whose payload exceeds 452 bytes
+overlaps the reserved 24-byte MD5 metadata and is excluded as invalid. A block
+excluded as invalid is not counted in `md5_block_count` or
+`extension_tag_block_count`; those count only blocks that pass framing.
 
 The MD5 structure is not checked because it is not a checksum of the block's
 bytes in the file. It names a region of device flash, usually aligned to erase
@@ -108,6 +173,12 @@ pages, whose MD5 a flashing tool compares to skip writing. Producers also
 disagree on its place: the specification puts it in the last 24 bytes of the
 data area, while esptool v4.12.0 and v5.6.0 write it right after a shorter final
 payload, so those 24 bytes hold zeros or part of that structure.
+
+The specification pads the rest of the 476-byte data area with zeros.
+File-container blocks store their file name there, and MD5 and extension-tag
+blocks store their structures there. In every other block, not-main-flash
+blocks included, a nonzero byte after the payload is data that REA does not
+read.
 
 ## DfuSe regions and metadata
 
@@ -191,12 +262,14 @@ reader's region streams, cancellation and close behavior.
 
 ## Analyzing a region
 
-Inventory does not establish the CPU, byte order or memory map, or an entry
-point. To disassemble a region, extract it and open the region file with
-`open_binary` using format `raw-binary`, an architecture you choose, and
-`entry_point` set to the region start address; raw-binary maps file offset 0 at
-`entry_point`. Each region is opened separately, so references between regions
-are not resolved.
+Select the UF2 family or DfuSe target and use `extract_artifact` with the
+desired `occurrence_ids`. Two targets can share an address. A region may
+hold only data, such as DfuSe option bytes.
+
+For suspected code, follow the [region analysis steps](hex-records.md#analyzing-a-region).
+Confirm the CPU, mapping and entry independently. The default raw loader
+starts analysis at file offset zero. For a [Cortex-M image](providers/raw-binary.md#arm-m-profile-images)
+with a header, give the vector table address separately to derive Reset.
 
 ## Verification
 

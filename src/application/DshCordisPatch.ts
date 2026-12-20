@@ -22,6 +22,12 @@ import {
 } from "./DshCordisYaml.js";
 import { mergeRegistrationEnvironment } from "./UserConfigurationLocation.js";
 import { isRecord } from "../kernel/isRecord.js";
+import {
+  CLIENT_DEADLINE_EXPRESSION,
+  planClientDeadlines,
+  type ClientDeadline,
+} from "./ClientDeadlines.js";
+import type { McpToolTimeoutInputs } from "../config/mcpStartupPolicy.js";
 
 export const DSH_ENTRY_ID = "rea-mcp";
 export const DSH_CLIENT_PACKAGE = "@deepseek-ai/dsh-mcp-client";
@@ -50,7 +56,6 @@ interface InsertionInspection {
   readonly malformedStructure: boolean;
 }
 
-/** One interpretation of identity, ordered patch applicability and source nodes. */
 export class DshCordisDocument {
   readonly #yaml: DshCordisYaml;
   readonly #operations: readonly PatchOperation[];
@@ -109,7 +114,6 @@ export class DshCordisDocument {
         }
       } else if (direct) {
         if (insertions === 0) continue;
-        // Cordis uses name as a selector, not a rename operation.
         const selector = this.#yaml.value(this.#yaml.field(map, "name"));
         if (
           selector instanceof CordisExpression ||
@@ -150,7 +154,6 @@ export class DshCordisDocument {
               )
             : undefined;
     const config = this.#field("config");
-    // Ownership survives malformed config so uninstall can remove the source row.
     this.config =
       insertions === 0 ? undefined : isPatchRecord(config) ? config : {};
   }
@@ -179,7 +182,6 @@ export class DshCordisDocument {
         ownedRows.set(index, row);
         continue;
       }
-      // Only a Cordis group gives its config list entry identity.
       const group = this.#yaml.value(this.#yaml.field(row, "group"));
       if (group !== true && !(group instanceof CordisExpression)) continue;
       const configSource = this.#yaml.field(row, "config");
@@ -198,8 +200,6 @@ export class DshCordisDocument {
         malformedStructure ||= nested.malformedStructure;
         if (nested.insertion !== undefined) groups.set(index, nested.insertion);
       } else {
-        // A conditional group only obscures ownership if its list can
-        // carry a REA row. Unrelated literal rows remain untouched.
         unknownStructure ||= nested.insertion !== undefined;
       }
     }
@@ -255,7 +255,6 @@ export class DshCordisDocument {
     );
   }
 
-  /** Validate literals without treating expression source as an environment value. */
   environment(
     overrides: Readonly<Record<string, string>>,
     validation: "fragment" | "effective",
@@ -340,7 +339,10 @@ export class DshCordisDocument {
     command: readonly string[],
     overrides: Readonly<Record<string, string>>,
     platform: NodeJS.Platform,
-    toolCallTimeoutMs?: number,
+    deadlines?: {
+      readonly declared: readonly ClientDeadline[];
+      readonly inputs: McpToolTimeoutInputs;
+    },
   ): Result<Record<string, unknown>, ConfigurationError> {
     if (this.#editabilityError !== undefined)
       return err(this.#editabilityError);
@@ -350,15 +352,21 @@ export class DshCordisDocument {
     const desired = { ...this.config, ...dshClientRegistrationEntry(command) };
     delete desired.env;
     if (Object.keys(env).length > 0) desired.env = env;
-    if (
-      toolCallTimeoutMs !== undefined &&
-      dshToolCallTimeout(this.config?.toolCallTimeoutMs) === undefined
-    )
-      desired.toolCallTimeoutMs = toolCallTimeoutMs;
+    if (deadlines !== undefined)
+      for (const { write } of planClientDeadlines(
+        deadlines.declared,
+        Object.fromEntries(
+          Object.entries(this.config ?? {}).map(([key, value]) => [
+            key,
+            dshDeadlineValue(value),
+          ]),
+        ),
+        deadlines.inputs,
+      ))
+        if (write !== undefined) desired[write.setting.key] = write.value;
     return ok(desired);
   }
 
-  /** Plan every replacement from source snapshots before changing an output tree. */
   serialize(edit?: DshCordisRegistration): string {
     const desired = edit?.desired;
     if (
@@ -396,8 +404,6 @@ export class DshCordisDocument {
         carried = true;
         return this.#entry(edit.desired, edit.platform, invalidated);
       });
-      // Cordis still treats an empty insert list as an insert operation.
-      // Dropping the list would activate the other fields as direct overrides.
       const kept =
         inserted.items.length > 0 ||
         (this.#id(op.map) !== DSH_ENTRY_ID &&
@@ -427,7 +433,6 @@ export class DshCordisDocument {
     return output.toString({ lineWidth: 0 });
   }
 
-  /** Edit this use of an aliased container without changing other uses. */
   #detachContainer(source: unknown, invalidated: ReadonlySet<Node>): unknown {
     const copy = this.#yaml.detach(this.#yaml.resolve(source), invalidated);
     if (isAlias(source) && isNode(copy)) {
@@ -495,7 +500,6 @@ export class DshCordisDocument {
       throw new CordisDocumentError(
         "Cordis registration config is not a mapping",
       );
-    // Caller nodes keep their tags and spelling; only literal launcher values change.
     for (const key of LAUNCHER_KEYS)
       this.#yaml.setValue(config, key, desired[key]);
     if (typeof desired.toolCallTimeoutMs === "number")
@@ -519,8 +523,6 @@ export class DshCordisDocument {
           this.#yaml.renameKey(nextEnv, pair, key);
           continue;
         }
-        // Windows environment names match case-insensitively, so a caller's
-        // spelling of a desired name is kept rather than duplicated.
         const alias =
           platform === "win32"
             ? Object.keys(desiredEnv).find(
@@ -540,7 +542,6 @@ export class DshCordisDocument {
   }
 }
 
-/** REA's desired entry and the platform whose environment names it uses. */
 export interface DshCordisRegistration {
   readonly desired: Record<string, unknown>;
   readonly platform: NodeJS.Platform;
@@ -585,15 +586,8 @@ export const serializeDshDocument = (
     throw new CordisDocumentError("Missing Cordis edit plan");
   return document.cordis.source.serialize(document.cordis.registration);
 };
-/** Read a positive literal deadline or null for a caller-owned expression of unknown value. */
-export const dshToolCallTimeout = (
-  value: unknown,
-): number | null | undefined => {
-  if (value instanceof CordisExpression) return null;
-  return typeof value === "number" && Number.isFinite(value) && value > 0
-    ? value
-    : undefined;
-};
+export const dshDeadlineValue = (value: unknown): unknown =>
+  value instanceof CordisExpression ? CLIENT_DEADLINE_EXPRESSION : value;
 
 export const dshClientRegistrationEntry = (
   command: readonly string[],

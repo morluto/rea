@@ -69,6 +69,7 @@ test.each([false, true])(
           kunaExecutable: installed.value.executable,
           kunaVersion: installed.value.version,
           jobs: installed.value.configuration.jobs,
+          externalSpecs: installed.value.externalSpecIdentities,
         });
         keys.push(key);
         const pending = cache.build(
@@ -99,7 +100,6 @@ test.each([false, true])(
       const first = cache.close();
       const second = cache.close();
       await expect.poll(() => arrived).toBe(1);
-      // A different key can still retry while the first owner is held.
       secondProven = independentSuccess;
       expect((await cache.settled(keys[1]!)).ok).toBe(independentSuccess);
       release();

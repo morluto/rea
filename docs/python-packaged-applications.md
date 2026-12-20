@@ -141,7 +141,7 @@ input span; trailing junk and concatenated streams are refused.
 Plaintext expansion has an aggregate archive-derived budget. Exceeding a budget
 returns a resource failure.
 
-Supported final Python bytecode magic values cover Python 3.7 through 3.14.
+Supported final Python bytecode magic values cover Python 3.7 through 3.15.
 Supported marshal directory values are lists, tuples, strings, integers and
 bytes, including interned Unicode strings used for module names. Unicode strings
 use CPython's UTF-8 `surrogatepass` encoding, preserving lone surrogate code
@@ -182,6 +182,11 @@ The marker also applies to nonempty legacy namespace payloads. Empty namespaces
 have no payload to encrypt and retain a null encryption source.
 
 Detection searches the last 16 MiB for a cookie, allowing a trailing macOS code
-signature within that bound. Member offsets are relative to the archive start:
+signature within that bound. Any trailing bytes after the cookie leave
+traversal coverage unknown, with a limitation naming their count and offset,
+because the reader does not account for a trailing code signature or carrier
+metadata; members are still inventoried. Another valid cookie before the
+selected archive likewise leaves coverage unknown, as does a carrier prefix
+too large to search for one. Member offsets are relative to the archive start:
 cookie position plus cookie size minus package length. Native bootloader
 analysis remains available through the native tools.

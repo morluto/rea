@@ -23,6 +23,11 @@ import type { CliInstance } from "./types.js";
 import { MANAGED_TOOL_CONTRACTS } from "../contracts/managed/managedToolContracts.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 
+const managedTarget = {
+  sessionTarget: { description: "Managed PE executable or assembly path" },
+  omit: { path: "The CLI selects the managed target as its first argument" },
+} as const;
+
 export const registerManagedCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -31,24 +36,7 @@ export const registerManagedCommands = (
     runManagedProviderEvidence,
   }: Pick<DirectAnalysis, "runProviderAnalysis" | "runManagedProviderEvidence">,
 ): void => {
-  registerInspectManagedArtifact(cli, logger, runProviderAnalysis);
-  registerInspectManagedMembers(cli, logger, runProviderAnalysis);
-  registerInspectManagedNativeBoundaries(cli, logger, runProviderAnalysis);
-  registerCompareManagedMembers(cli, logger, runManagedProviderEvidence);
-  registerManagedWorkflowCommands(cli, logger);
-};
-
-/** The one-shot CLI opens its target; MCP may reuse a selected one. */
-const managedTarget = {
-  sessionTarget: { description: "Managed PE executable or assembly path" },
-  omit: { path: "The CLI selects the managed target as its first argument" },
-} as const;
-
-const registerInspectManagedArtifact = (
-  cli: CliInstance,
-  logger: Logger,
-  runProviderAnalysis: DirectAnalysis["runProviderAnalysis"],
-): void => {
+  const run = runOnSessionTarget(runProviderAnalysis, logger);
   registerContractCommand(
     cli,
     logger,
@@ -58,15 +46,8 @@ const registerInspectManagedArtifact = (
       ...managedTarget,
       evidenceDelivery: true,
     },
-    runOnSessionTarget(runProviderAnalysis, logger),
+    run,
   );
-};
-
-const registerInspectManagedMembers = (
-  cli: CliInstance,
-  logger: Logger,
-  runProviderAnalysis: DirectAnalysis["runProviderAnalysis"],
-): void => {
   registerContractCommand(
     cli,
     logger,
@@ -84,15 +65,8 @@ const registerInspectManagedMembers = (
         },
       },
     },
-    runOnSessionTarget(runProviderAnalysis, logger),
+    run,
   );
-};
-
-const registerInspectManagedNativeBoundaries = (
-  cli: CliInstance,
-  logger: Logger,
-  runProviderAnalysis: DirectAnalysis["runProviderAnalysis"],
-): void => {
   registerContractCommand(
     cli,
     logger,
@@ -102,14 +76,12 @@ const registerInspectManagedNativeBoundaries = (
         "Inspect PE/CLI PInvoke and native implementation boundary declarations without loading target code",
       ...managedTarget,
     },
-    runOnSessionTarget(runProviderAnalysis, logger),
+    run,
   );
+  registerCompareManagedMembers(cli, logger, runManagedProviderEvidence);
+  registerManagedWorkflowCommands(cli, logger);
 };
 
-/**
- * Inspect both artifacts as inspect-managed-members would, with the same
- * inspection options, then compare that Evidence.
- */
 const registerCompareManagedMembers = (
   cli: CliInstance,
   logger: Logger,
@@ -177,7 +149,6 @@ const registerCompareManagedMembers = (
   );
 };
 
-/** Managed Evidence workflows, each taking its contract input as one JSON document. */
 const MANAGED_WORKFLOWS = [
   {
     name: "import_managed_reconstruction",

@@ -3,7 +3,6 @@ import { EvidenceFileError } from "../domain/evidenceErrors.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { isRecord } from "../kernel/isRecord.js";
 
-/** Observe the already decoded file envelope before authenticating its contents. */
 export const evidenceFileEnvelopeKind = (
   value: unknown,
 ): "evidence-bundle" | "analysis-snapshot" | "other" => {
@@ -12,7 +11,6 @@ export const evidenceFileEnvelopeKind = (
   return resemblesAnalysisSnapshot(value) ? "analysis-snapshot" : "other";
 };
 
-/** Use the same observed kind with recovery for the selected Evidence input. */
 export const snapshotWrongEvidenceKind = (
   path: string,
   operation: string,

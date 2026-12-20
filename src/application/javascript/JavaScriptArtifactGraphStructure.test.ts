@@ -1,3 +1,4 @@
+import { completeSteps } from "../../../tests/support/completeSteps.js";
 import { addElectronIpcBoundaries } from "./ElectronBoundaryGraphIpc.js";
 import { createElectronIpcContext } from "./ElectronBoundaryAnalysis.js";
 import { expect, it } from "vitest";
@@ -22,14 +23,16 @@ import {
   createJavaScriptArtifactRootNode,
 } from "./JavaScriptArtifactGraphStructure.js";
 import { addJavaScriptStaticFindingsSteps } from "./JavaScriptArtifactGraphFindings.js";
-import { applicationContainerIdentity } from "./JavaScriptArtifactGraphContext.js";
-import { JavaScriptJsonDocuments } from "./JavaScriptJsonDocuments.js";
+import {
+  applicationManifestPath,
+  applicationContainerIdentity,
+} from "./JavaScriptArtifactGraphContext.js";
+import { artifactAnalysisFixture } from "../../../tests/fixtures/javascriptArtifactGraph.js";
 
 const SHA256 = "a".repeat(64);
 const REASON =
   "main.js: Resource constraint during analyze_javascript_application: Owned JavaScript worker exhausted its heap while analyzing main.js during static";
 
-/** Preserve the explicit artifact filename when analyzing owned test fixtures. */
 const analyzeOwnedSource = (source: string, path: string) => {
   const parsed = parseJavaScriptSource(source, path);
   if (parsed === null) throw new Error(`Unable to parse ${path}`);
@@ -62,23 +65,6 @@ const skippedEntry = (
   },
 });
 
-const analysisFor = (
-  entries: readonly AnalyzedJavaScriptArtifactFile[],
-): JavaScriptArtifactAnalysis => ({
-  jsonDocuments: new JavaScriptJsonDocuments(),
-  files: entries,
-  packages: [],
-  json_modules: [],
-  html_scripts: [],
-  html_inline_scripts: [],
-  source_maps: [],
-  visited_ast_nodes: 0,
-  findings: 0,
-  modules: 0,
-  parse_failures: 0,
-  limitations: [],
-});
-
 const contextFor = (
   analysis: JavaScriptArtifactAnalysis,
 ): JavaScriptArtifactGraphContext => {
@@ -92,8 +78,6 @@ const contextFor = (
       graph_sha256: SHA256,
     },
     nodes: [{ artifact_id: `art_${SHA256}`, sha256: SHA256, size: 1 }],
-    // These fixtures model complete directory traversal; source-analysis gaps
-    // remain on the individual files and do not imply missing inventory paths.
     coverage: { scope: "root", status: "complete" },
   } as unknown as ArtifactInventorySnapshot;
   const files = analysis.files.map(({ file }) => file);
@@ -137,7 +121,7 @@ it("distinguishes interrupted JavaScript analysis from unattempted analysis", ()
     bytes: Buffer.byteLength(text),
     text: { included: true, value: text },
   };
-  const analysis = analysisFor([
+  const analysis = artifactAnalysisFixture([
     skippedEntry(interrupted),
     { file: unattempted, javascript: null, semantic: null },
   ]);
@@ -170,7 +154,7 @@ it("distinguishes interrupted JavaScript analysis from unattempted analysis", ()
 
 it("preserves omitted inventory facts on an unavailable artifact", () => {
   const file = skippedFile();
-  const base = contextFor(analysisFor([]));
+  const base = contextFor(artifactAnalysisFixture([]));
   const context: JavaScriptArtifactGraphContext = {
     ...base,
     fileSet: {
@@ -227,7 +211,7 @@ it.each([false, true])(
       sha256: "d".repeat(64),
       kind: "html",
     };
-    const analysis = analysisFor([
+    const analysis = artifactAnalysisFixture([
       {
         file: setter,
         javascript: analyzeOwnedSource(
@@ -255,9 +239,7 @@ it.each([false, true])(
         new Set(["b"]),
       );
     addJavaScriptArtifactFiles(context);
-    const steps = addJavaScriptStaticFindingsSteps(context);
-    let step = steps.next();
-    while (!step.done) step = steps.next();
+    completeSteps(addJavaScriptStaticFindingsSteps(context));
     const role = context.accumulator
       .nodes()
       .find(({ kind }) => kind === "electron-renderer");
@@ -366,7 +348,7 @@ it.each([
       { file: page, javascript: null, semantic: null },
       { file: otherPage, javascript: null, semantic: null },
     ];
-    const analysis = analysisFor(entries);
+    const analysis = artifactAnalysisFixture(entries);
     const base = contextFor(analysis);
     const context: JavaScriptArtifactGraphContext = {
       ...base,
@@ -388,8 +370,7 @@ it.each([
     context.applicationRootsBySource.set(main.path, new Set(["a"]));
     context.applicationRootsBySource.set(other.path, new Set(["b"]));
     addJavaScriptArtifactFiles(context);
-    const steps = addJavaScriptStaticFindingsSteps(context);
-    while (!steps.next().done) {}
+    completeSteps(addJavaScriptStaticFindingsSteps(context));
     const roles = context.accumulator
       .nodes()
       .filter(({ kind }) => kind === "electron-renderer");
@@ -399,8 +380,6 @@ it.each([
     );
     for (const [path, expected] of [
       [main.path, changed ? null : "a/index.html"],
-      // Existing loader ownership also allows an unchecked source to import
-      // the other app's module; no process isolation has been established.
       [other.path, changed ? null : "b/index.html"],
     ] as const) {
       const role = roles.find(({ observations }) =>
@@ -436,7 +415,9 @@ it("attaches sender validation to the innermost handler after a long minified li
   };
   const javascript = analyzeJavaScriptStaticSource(source);
   expect(javascript.electron.sender_validations).toHaveLength(1);
-  const analysis = analysisFor([{ file, javascript, semantic: null }]);
+  const analysis = artifactAnalysisFixture([
+    { file, javascript, semantic: null },
+  ]);
   const context = contextFor(analysis);
   addJavaScriptArtifactFiles(context);
   addElectronIpcBoundaries(
@@ -472,7 +453,7 @@ it("projects package parse status from the package observation", () => {
     semantic: null,
   };
   const analysis = {
-    ...analysisFor([entry]),
+    ...artifactAnalysisFixture([entry]),
     packages: [
       {
         path: file.path,
@@ -500,4 +481,37 @@ it("projects package parse status from the package observation", () => {
     package_parse_status: "included",
     json_parse_status: null,
   });
+});
+
+it("selects the shallowest available manifest among many packages", () => {
+  const paths = [
+    ...Array.from(
+      { length: 8192 },
+      (_, i) => "group/" + String(i) + "/package.json",
+    ),
+    "z/package.json",
+    "a/package.json",
+    "node_modules/package.json",
+  ];
+  const entries = paths.map((path) =>
+    skippedEntry({ ...skippedFile(), path, kind: "package-json" }),
+  );
+  const packages = [...paths, "package.json"].map((path) => ({
+    path,
+    sha256: SHA256,
+    status: "included" as const,
+    name: "fixture",
+    version: null,
+    main: null,
+    main_status: "default" as const,
+    main_entrypoint: "index.js",
+    renderer_declarations: {},
+    renderer_entrypoint: null,
+    limitation: null,
+  }));
+  expect(
+    applicationManifestPath(
+      contextFor({ ...artifactAnalysisFixture(entries), packages }),
+    ),
+  ).toBe("a/package.json");
 });

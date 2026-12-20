@@ -18,10 +18,8 @@ import {
   typescriptFileView,
 } from "../../support/desktopExportPython.js";
 
-/** The meeting note as AbiWord saves it, before and after its time was changed. */
 const notes = () => savedEnds("abiword", "meeting.abw");
 
-/** Writer's flyer before and after an edit split its body paragraph into runs, zipped with its mimetype. */
 const flyers = () =>
   savedEnds("libreoffice-runs", "content.xml", "flyer.odt", odtOf);
 
@@ -29,7 +27,6 @@ const NOTE = "Documents/meeting.abw";
 const PARAGRAPH = "/root/children/[name=section]/children/[name=p][@xid=3]";
 const MEETING = "The team meeting starts at 3:30 in room 4.";
 
-/** The paragraph's whole text, a time within it, and its first text node, which the edit split. */
 const NOTE_CHECKS: DesktopTaskCheck[] = [
   {
     id: "time",
@@ -232,7 +229,6 @@ describe("whole-text checks in both evaluators", () => {
     ])
       expect(before?.[0]?.description).toContain(fact);
     expect(passes(after)).toEqual([true, true, false]);
-    // The first text node holds only the text before the first run.
     expect(after?.[2]?.description).toContain(
       JSON.stringify("The team meeting starts at "),
     );
@@ -250,13 +246,11 @@ describe("whole-text checks in both evaluators", () => {
 
     expect(passes(before)).toEqual([false, false, false, false]);
     expect(passes(after)).toEqual([true, true, true, false]);
-    // The value searched for is the collapsed one, " 9:30\n" read as "9:30".
     expect(after?.[1]?.description).toContain(JSON.stringify("9:30"));
   });
 
   it("leaves an element's text undecided where the readers dropped text from between its runs, and its attribute decided", async () => {
     const deep = "Documents/deep.xml";
-    /** A paragraph of `before`, then `dropped` nested past the 64 levels both readers keep, then `after`. */
     const paragraph = (before: string, dropped: string, after: string) => ({
       name: "deep.xml",
       bytes: new TextEncoder().encode(
@@ -268,7 +262,6 @@ describe("whole-text checks in both evaluators", () => {
       paragraph("alpha", "zzz", "beta"),
     ];
     await expectSameFileViews(files);
-    // The kept runs join into text neither file has.
     const kept = await Promise.all(
       files.map(async (file) => {
         const { view } = await typescriptFileView(file);

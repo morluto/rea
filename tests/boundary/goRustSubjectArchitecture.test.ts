@@ -95,8 +95,6 @@ it("refuses a Go or Rust report whose slice does not answer the requested archit
         }),
     },
   ];
-  // A reader that returns another slice than the request names is refused:
-  // the arm64 slice for arm64e, or a slice of another CPU family.
   for (const { path, service } of targets) {
     for (const [requested, read, accepted] of [
       ["arm64e", "arm64e", true],

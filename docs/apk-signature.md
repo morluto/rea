@@ -61,13 +61,19 @@ APK digest, scheme and source ordinal; child records retain `signer_id` and
 Lineage pages expose `previous_id` when selected. Certificate fingerprints can
 be composed across versions without treating a declaration as verified identity.
 
-Page coverage describes examined declared records. Exhausting a page does not
+Page coverage describes examined declared records. `signers`, `digests`, and
+`lineage` pages fit the analysis-view page byte budget: a page may end before
+`limit` and continue via `coverage.next_offset`, while a single row exceeding
+the budget returns on its own for transport delivery. Exhausting a page does not
 establish certificate authenticity, platform acceptance, v1 entry coverage or a
 verified rotation. Partial decoding and its reason remain visible even when a
 lineage page contains no rows. A weak cache reuses validated immutable report
 facts; each read checks its parent subject, and new file inspections read again.
 
-CLI defaults to complete delivery. A compact one-shot response requires a complete
+With `detail` omitted, the CLI returns complete Evidence inline when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget),
+and a retained summary or delivery note otherwise. Pass `--detail complete` to require complete
+delivery. A compact one-shot response with a selected page requires a complete
 Evidence export:
 
 ```sh
@@ -275,14 +281,20 @@ archive are malformed. This also applies to exactly 65,535 classic entries when
 no Zip64 locator is present. A refused layout does not establish that signing
 schemes are absent; select a complete single-disk archive for inspection.
 
-A file that is not a ZIP is refused as an unsupported target. A damaged ZIP
-(local headers but no end-of-central-directory), a central directory that
-cannot be walked or whose declared record count does not account for all of
-its bytes, or a malformed signing block or signer is an input error naming the
-offset or scheme and reason. Zip64 tail damage includes a missing required
-locator, an impossible locator disk/count pair, a fixed end record that does
-not fit before its locator, or an incorrect end-record signature. These are
-input errors, not evidence of an unsupported format. Coherent multi-disk
+When `inspect-apk-signature --json` returns `unsupported_target`, check
+`details.failure_kind`. A file without recognizable ZIP framing reports
+`unrecognized`. A file of one to three bytes that match the start of a ZIP
+signature reports `truncated` with `details.field` set to `header` and the
+available and required byte counts. A ZIP with local headers but no
+end-of-central-directory record reports `malformed` with `details.format` set
+to `zip`. Retrieve a complete copy before checking the signing schemes.
+
+A central directory that cannot be walked or whose declared record count
+does not account for all its bytes, or a malformed signing block or signer,
+also reports `malformed` with the offset or scheme and reason. Zip64 tail
+damage includes a missing required locator, an impossible locator disk/count
+pair, a fixed end record that does not fit before its locator, or an
+incorrect end-record signature. Coherent multi-disk
 locator metadata and 64-bit offsets/counts/sizes beyond the reader's safe
 integer range remain unsupported. The locator offset is disk-relative, so
 multi-disk metadata is checked before applying local file bounds. This follows

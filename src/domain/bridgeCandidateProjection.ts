@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { knownCoverageStatusSchema } from "./coverage.js";
 
-/** Coverage metadata for the bounded projection of candidate relationships. */
 export const bridgeCandidateCoverageSchema = z.strictObject({
   status: knownCoverageStatusSchema,
   total_candidates: z.int().nonnegative(),
@@ -9,9 +8,6 @@ export const bridgeCandidateCoverageSchema = z.strictObject({
   omitted_candidates: z.int().nonnegative(),
 });
 
-// The serialized candidate array is the retained representation; accounting
-// its exact UTF-8 JSON size bounds both array objects and repeated path strings.
-/** Maximum UTF-8 JSON size of a retained candidate array. */
 export const MAX_BRIDGE_CANDIDATE_JSON_BYTES = 2 * 1024 * 1024;
 
 type PathComponent = { readonly path: string };
@@ -23,7 +19,6 @@ const jsonText = (value: unknown): string => {
   return serialized;
 };
 
-/** Retain a deterministic prefix of grouped Cartesian candidates within a byte budget. */
 export const projectCartesianCandidates = <
   TLeft extends PathComponent,
   TRight extends PathComponent,
@@ -52,16 +47,6 @@ export const projectCartesianCandidates = <
       };
     }),
   }));
-  let estimatedFullBytes = 2 + Math.max(0, total - 1); // JSON array brackets and commas.
-  for (const group of preparedGroups) {
-    estimatedFullBytes +=
-      group.left.length *
-        group.right.reduce((sum, { rowOverhead }) => sum + rowOverhead, 0) +
-      group.right.length *
-        group.left.reduce((sum, { pathBytes }) => sum + pathBytes, 0);
-  }
-
-  const shouldEmitAll = estimatedFullBytes <= MAX_BRIDGE_CANDIDATE_JSON_BYTES;
   const candidates: TCandidate[] = [];
   let estimatedRetainedBytes = 2;
   candidateLoop: for (const group of preparedGroups) {
@@ -71,9 +56,8 @@ export const projectCartesianCandidates = <
         const additionalBytes =
           candidateBytes + (candidates.length > 0 ? 1 : 0);
         if (
-          !shouldEmitAll &&
           estimatedRetainedBytes + additionalBytes >
-            MAX_BRIDGE_CANDIDATE_JSON_BYTES
+          MAX_BRIDGE_CANDIDATE_JSON_BYTES
         )
           break candidateLoop;
         candidates.push(input.createCandidate(left.value.path, right.value));

@@ -17,7 +17,6 @@ export type VerifierFileSnapshotEntry =
       readonly content: null;
     };
 
-/** Capture source values while the command owner retains every in-flight file. */
 export async function captureVerifierFileSnapshot(
   commands: Pick<VerifierCommands, "adopt">,
   paths: readonly string[],
@@ -59,7 +58,6 @@ export async function captureVerifierFileSnapshot(
   );
 }
 
-/** Compare the same selected paths against their completed baseline facts. */
 export async function assertVerifierFilesUnchanged(
   commands: Pick<VerifierCommands, "adopt">,
   snapshot: readonly VerifierFileSnapshotEntry[],

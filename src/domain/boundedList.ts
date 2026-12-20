@@ -1,27 +1,42 @@
-/**
- * Items retained up to a maximum, with how many more were offered. A bounded
- * list never drops an item without counting it, so a consumer can always say
- * that more exist and how many.
- */
+import type { JsonValue } from "./jsonValue.js";
+import { jsonValueByteLength } from "./jsonValueByteLength.js";
+
 export interface BoundedList<T> {
   readonly items: readonly T[];
   readonly omitted: number;
 }
 
-/**
- * Retain the first `maximum` items and count the rest, adding to `omitted`
- * items an earlier bound already left out.
- */
 export const boundedList = <T>(
   items: readonly T[],
   maximum: number,
   omitted = 0,
-): BoundedList<T> => ({
-  items: items.slice(0, maximum),
-  omitted: omitted + Math.max(0, items.length - maximum),
-});
+): BoundedList<T> => {
+  const maximumItems = Number.isNaN(maximum) ? 0 : Math.max(0, maximum);
+  const retained = items.slice(0, maximumItems);
+  return {
+    items: retained,
+    omitted: omitted + (items.length - retained.length),
+  };
+};
 
-/** Collects items up to a maximum and counts each item offered past it. */
+export const byteBoundedList = <T>(
+  items: readonly T[],
+  maximumBytes: number,
+): { items: T[]; omitted: number } => {
+  if (Number.isNaN(maximumBytes)) return { items: [], omitted: items.length };
+  let bytes = 2;
+  let kept = 0;
+  for (const item of items) {
+    const added =
+      jsonValueByteLength(item as JsonValue, maximumBytes - bytes) +
+      Number(kept > 0);
+    if (bytes + added > maximumBytes) break;
+    bytes += added;
+    kept += 1;
+  }
+  return { items: items.slice(0, kept), omitted: items.length - kept };
+};
+
 export class BoundedListCollector<T> {
   readonly #items: T[] = [];
   #omitted = 0;
@@ -29,11 +44,10 @@ export class BoundedListCollector<T> {
   constructor(readonly maximum: number) {}
 
   push(item: T): void {
-    if (this.#items.length < this.maximum) this.#items.push(item);
+    if (this.#items.length + 1 <= this.maximum) this.#items.push(item);
     else this.#omitted += 1;
   }
 
-  /** Whether a retained item equals `item`; omitted items are not kept. */
   retains(item: T): boolean {
     return this.#items.includes(item);
   }
@@ -43,10 +57,6 @@ export class BoundedListCollector<T> {
   }
 }
 
-/**
- * The retained items joined by `separator`, then "and N more" for the omitted
- * ones: `a; b; and 3 more`.
- */
 export const describeBoundedList = (
   list: BoundedList<string>,
   separator: string,

@@ -6,19 +6,20 @@ import {
   type VerifySolidityMetadataInput,
 } from "../domain/evm/solidityMetadataBinding.js";
 import { SOLIDITY_METADATA_BINDING_PROVIDER } from "../domain/investigationProviders.js";
-import { decodeLimit } from "../domain/parseFailure.js";
-import { parseLimitConstraint } from "../domain/parseFailureAnalysisError.js";
 import { err, ok } from "../domain/result.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import type { SolidityMetadataBindingPort } from "../ports/evm/SolidityMetadataBindingPort.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../providers/offlineArtifactFailure.js";
+import {
+  artifactFileSizeConstraintFor,
+  offlineArtifactFailureDialect,
+} from "../providers/offlineArtifactFailure.js";
 import {
   artifactFilePrimaryFacts,
   ArtifactResourceScope,
   assertArtifactReadActive,
-  closeArtifactResources,
+  closeArtifactScope,
   completedStableArtifactObservation,
   projectStableArtifactFailure,
   readStableArtifact,
@@ -39,7 +40,6 @@ const LIMITATIONS = [
   "Source URLs and hashes inside the metadata are not read or retrieved.",
 ] as const;
 
-/** The file being read, named by the request fields that select and bound it. */
 interface SelectedFile {
   readonly path: string;
   readonly field: "path" | "metadata_path";
@@ -47,14 +47,13 @@ interface SelectedFile {
   readonly maximum: number;
 }
 
-/** Offline comparison of a bytecode metadata commitment with a local file. */
 export class SolidityMetadataBindingProvider implements SolidityMetadataBindingPort {
   readonly identity = SOLIDITY_METADATA_BINDING_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       SOLIDITY_METADATA_BINDING_PROVIDER,
       OPERATION,
     );
@@ -76,10 +75,9 @@ export class SolidityMetadataBindingProvider implements SolidityMetadataBindingP
       budget: "max_metadata_bytes",
       maximum: input.max_metadata_bytes,
     };
-    // The current file names a failure; completed files survive it.
     let current = carrierFile;
     let observed: { sha256: string; bytes: number } | undefined;
-    const completed: { path: string; sha256: string; bytes: number }[] = [];
+    let carrierIdentity: { sha256: string; bytes: number } | undefined;
     const read = async (file: SelectedFile) => {
       current = file;
       observed = undefined;
@@ -103,7 +101,7 @@ export class SolidityMetadataBindingProvider implements SolidityMetadataBindingP
           sha256: carrier.sha256,
           bytes: carrier.bytes.length,
         };
-        completed.push(artifact);
+        carrierIdentity = artifact;
         const metadata = await read(metadataFile);
         const trailer = inspectSolidityMetadata(code);
         return ok({
@@ -127,28 +125,14 @@ export class SolidityMetadataBindingProvider implements SolidityMetadataBindingP
         facts.cause,
         bindingDialect(facts, current),
       );
-      if (completed.length > 0 && current === metadataFile) {
-        // A read can complete inside the thrown error, e.g. when close fails.
-        const failed = completedStableArtifactObservation(
-          cause,
-          current.path,
-          observed,
+      if (carrierIdentity !== undefined) {
+        const observation = completedStableArtifactObservation(
+          undefined,
+          carrierFile.path,
+          carrierIdentity,
         );
-        primary.retainPartialObservation({
-          kind: "solidity-metadata-files",
-          files: [
-            ...completed,
-            ...(failed?.kind === "file-snapshot-hash" && failed.sha256 !== null
-              ? [
-                  {
-                    path: current.path,
-                    sha256: failed.sha256,
-                    bytes: failed.bytes,
-                  },
-                ]
-              : []),
-          ],
-        });
+        if (observation !== undefined)
+          primary.retainArgumentObservation("path", observation);
       }
       return err(
         projectStableArtifactFailure(
@@ -180,31 +164,7 @@ const bindingDialect = (facts: ArtifactFilePrimaryFacts, file: SelectedFile) =>
             detail: failure.message,
           })
         : undefined,
-    fileSize: (failure) => {
-      // Absent or beyond a safe integer: report no retry value.
-      const measured = Number(failure.observedBytes);
-      const limit = solidityMetadataBudgetLimit(file.budget, file.maximum);
-      return parseLimitConstraint(
-        OPERATION,
-        "file-size",
-        decodeLimit(
-          "evm-bytecode",
-          failure.message,
-          {
-            name: file.budget,
-            maximum: file.maximum,
-            ...(failure.observedBytes === undefined
-              ? {}
-              : { required: failure.observedBytes }),
-          },
-          { cause: failure },
-        ),
-        {
-          retryable: false,
-          limit: Number.isSafeInteger(measured)
-            ? { ...limit, required_value: measured }
-            : limit,
-        },
-      );
-    },
+    fileSize: artifactFileSizeConstraintFor(OPERATION, "evm-bytecode", () =>
+      solidityMetadataBudgetLimit(file.budget, file.maximum),
+    ),
   });

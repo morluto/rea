@@ -12,7 +12,6 @@ import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "verify_solidity_metadata";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
 export class SolidityMetadataBindingService {
   constructor(readonly provider: SolidityMetadataBindingPort) {}
 
@@ -32,7 +31,6 @@ export class SolidityMetadataBindingService {
         provider: this.provider,
         invalidOutputMessage:
           "Metadata verification returned malformed output or changed file identity.",
-        toParameters: (input) => input,
         validateReport: (report, input) =>
           report.artifact.path === input.path &&
           report.artifact.encoding === input.encoding &&

@@ -18,7 +18,7 @@ const distribution = (installKBytes: string): Buffer =>
 const installKBytesOf = (installKBytes: string): number | null => {
   const parsed = parseDistributionXml(distribution(installKBytes));
   if (!parsed.ok) throw new Error("Distribution fixture did not parse");
-  return parsed.value.pkgRefs[0]?.installKBytes ?? null;
+  return parsed.value.pkg_refs[0]?.install_kbytes ?? null;
 };
 
 it("keeps installKBytes up to the uint32 maximum", () => {
@@ -44,8 +44,48 @@ it("counts check script length in UTF-8 bytes", () => {
     ),
   );
   if (!parsed.ok) throw new Error("Distribution fixture did not parse");
-  expect(parsed.value.installationCheckScriptBytes).toBe(7);
-  expect(parsed.value.volumeCheckScriptBytes).toBe(8);
+  expect(parsed.value.installation_check_script_bytes).toBe(7);
+  expect(parsed.value.volume_check_script_bytes).toBe(8);
+});
+
+it("reads allowed OS versions declared inside volume-check", () => {
+  const parsed = parseDistributionXml(
+    Buffer.from(
+      `<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+  <volume-check>
+    <allowed-os-versions>
+      <os-version min="10.15"/>
+      <os-version min="13.0" max="15.0"/>
+    </allowed-os-versions>
+  </volume-check>
+</installer-gui-script>`,
+      "utf8",
+    ),
+  );
+  if (!parsed.ok) throw new Error("Distribution fixture did not parse");
+  expect(parsed.value.allowed_os_versions).toEqual([
+    { min: "10.15", max: null },
+    { min: "13.0", max: "15.0" },
+  ]);
+});
+
+it("counts volume-check OS versions against the metadata record allowance", () => {
+  const xml = Buffer.from(
+    `<installer-gui-script minSpecVersion="2">
+      <pkg-ref id="a"/>
+      <allowed-os-versions><os-version min="12.0"/></allowed-os-versions>
+      <volume-check><allowed-os-versions><os-version min="14.0"/></allowed-os-versions></volume-check>
+    </installer-gui-script>`,
+    "utf8",
+  );
+  const parsed = parseDistributionXml(xml, { remainingRecords: 3 });
+  if (!parsed.ok) throw new Error("Distribution fixture did not parse");
+  expect(parsed.value.allowed_os_versions).toEqual([
+    { min: "12.0", max: null },
+    { min: "14.0", max: null },
+  ]);
+  expect(parseDistributionXml(xml, { remainingRecords: 2 }).ok).toBe(false);
 });
 
 it("refuses installer XML with an unrelated root element", () => {

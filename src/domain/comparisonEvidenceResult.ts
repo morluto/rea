@@ -5,7 +5,7 @@ import {
 import type { ComparisonEvidenceOperation } from "./comparisonEvidenceIdentity.js";
 import type { Evidence } from "./evidence.js";
 import { EvidenceIntegrityError } from "./evidenceErrors.js";
-import { readEvidencePayload } from "./evidenceValidation.js";
+import { readEvidenceResult } from "./evidenceValidation.js";
 import {
   functionComparisonResultSchema,
   type FunctionComparisonResult,
@@ -28,7 +28,6 @@ type ComparisonResults = {
   readonly compare_web_screenshots: WebScreenshotDiff;
 };
 
-/** One admitted comparison's envelope and its operation-specific parsed facts. */
 export type ParsedComparisonEvidence<
   Operation extends ComparisonEvidenceOperation = ComparisonEvidenceOperation,
 > = {
@@ -39,7 +38,6 @@ export type ParsedComparisonEvidence<
   };
 }[Operation];
 
-/** Decode an admitted comparison's payload and validate nested finding citations. */
 export function readComparisonResult<
   Operation extends ComparisonEvidenceOperation,
 >(
@@ -51,20 +49,12 @@ export function readComparisonResult(
   operation: ComparisonEvidenceOperation,
 ): Result<ParsedComparisonEvidence, EvidenceIntegrityError> {
   if (operation === "compare_process_captures") {
-    const parsed = readEvidencePayload(
-      processCaptureComparisonSchema,
-      evidence.normalized_result,
-      { within: ["normalized_result"] },
-    );
+    const parsed = readEvidenceResult(processCaptureComparisonSchema, evidence);
     if (!parsed.ok) return parsed;
     return ok({ operation, evidence, result: parsed.value });
   }
   if (operation === "compare_functions") {
-    const parsed = readEvidencePayload(
-      functionComparisonResultSchema,
-      evidence.normalized_result,
-      { within: ["normalized_result"] },
-    );
+    const parsed = readEvidenceResult(functionComparisonResultSchema, evidence);
     if (!parsed.ok) return parsed;
     if (parsed.value.function_match.method === "same-evidence") {
       try {
@@ -107,19 +97,11 @@ export function readComparisonResult(
     return ok({ operation, evidence, result: parsed.value });
   }
   if (operation === "compare_web_screenshots") {
-    const parsed = readEvidencePayload(
-      webScreenshotDiffSchema,
-      evidence.normalized_result,
-      { within: ["normalized_result"] },
-    );
+    const parsed = readEvidenceResult(webScreenshotDiffSchema, evidence);
     if (!parsed.ok) return parsed;
     return ok({ operation, evidence, result: parsed.value });
   }
-  const parsed = readEvidencePayload(
-    artifactComparisonResultSchema,
-    evidence.normalized_result,
-    { within: ["normalized_result"] },
-  );
+  const parsed = readEvidenceResult(artifactComparisonResultSchema, evidence);
   if (!parsed.ok) return parsed;
   const links = validateFindingLinks(evidence, [
     ...parsed.value.changes.flatMap(({ evidence_links }) => evidence_links),

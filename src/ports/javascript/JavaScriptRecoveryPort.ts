@@ -6,7 +6,6 @@ import type {
   ExecutionOptions,
 } from "../AnalysisProvider.js";
 
-/** Typed boundary for upstream source recovery without exposing its protocol. */
 export interface JavaScriptRecoveryPort {
   close?(): Promise<void>;
   recover(

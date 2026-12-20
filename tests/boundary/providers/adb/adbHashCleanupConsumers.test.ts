@@ -17,7 +17,6 @@ vi.mock("../../../../src/adb/AdbProcess.js", async (importOriginal) => ({
   runAdbProcess: (await import("../../../support/adb/adbProcessDouble.js"))
     .runAdbProcessDouble,
 }));
-// A running adb server makes `adb start-server` a successful no-op.
 vi.mock("../../../../src/adb/AdbServer.js", () => ({
   startAdbServer: async () => ({ ok: true, value: undefined }),
 }));
@@ -36,6 +35,7 @@ const fixture = async () => {
   });
   adbDouble.device.mockImplementation(async (args) => {
     const last = args.at(-1)!;
+    if (args[2] === "shell" && args[3] === "test") return { exitCode: 1 };
     if (args.includes("pull")) {
       await writeFile(last, "pulled bytes");
       return { stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };

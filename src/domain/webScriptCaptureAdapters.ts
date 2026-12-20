@@ -1,6 +1,6 @@
 import { webPageInspectionSchema } from "./browserObservationSchemas.js";
 import { retainedBrowserScenarioCaptureSchema } from "./browserScenarioCapture.js";
-import { parseEvidence } from "./evidence.js";
+import { parseEvidence, type Evidence } from "./evidence.js";
 import type {
   CapturedWebScript,
   WebScriptExportResult,
@@ -8,13 +8,11 @@ import type {
 import { pageScripts } from "./pageScriptCapture.js";
 import { scenarioScripts } from "./scenarioScriptCapture.js";
 
-/** Capture-specific parsing and source selection, independent of publication. */
 export interface ScriptCaptureAdapter {
   readonly operation: string;
   readonly parse: (input: unknown) => SelectedScriptCapture | undefined;
 }
 
-/** Verified source records with the original capture coverage and limitations. */
 export interface SelectedScriptCapture {
   readonly kind: WebScriptExportResult["capture_kind"];
   readonly completeness: WebScriptExportResult["capture_completeness"];
@@ -22,7 +20,6 @@ export interface SelectedScriptCapture {
   readonly limitations: readonly string[];
 }
 
-/** Built-in adapters; add capture formats here without changing the publisher. */
 export const SCRIPT_CAPTURE_ADAPTERS: readonly ScriptCaptureAdapter[] = [
   {
     operation: "inspect_web_page",
@@ -54,7 +51,23 @@ export const SCRIPT_CAPTURE_ADAPTERS: readonly ScriptCaptureAdapter[] = [
   },
 ];
 
-/** Reject unsupported/malformed captures and tampered Evidence before writing. */
+export const selectEvidenceScriptCapture = (
+  evidence: Evidence,
+  adapters: readonly ScriptCaptureAdapter[] = SCRIPT_CAPTURE_ADAPTERS,
+):
+  | (SelectedScriptCapture & { readonly sourceEvidenceId: string })
+  | undefined => {
+  const selected = adapters
+    .find(({ operation }) => operation === evidence.operation)
+    ?.parse(evidence.normalized_result);
+  return selected === undefined
+    ? undefined
+    : { ...selected, sourceEvidenceId: evidence.evidence_id };
+};
+
+export const UNSUPPORTED_SCRIPT_CAPTURE_MESSAGE =
+  "Expected a valid inspect_web_page or capture_browser_scenario capture, with retained script sources or response bytes. Evidence envelopes must have a matching operation and semantic identifier.";
+
 export const selectScriptCapture = (
   raw: unknown,
   adapters: readonly ScriptCaptureAdapter[] = SCRIPT_CAPTURE_ADAPTERS,
@@ -64,12 +77,8 @@ export const selectScriptCapture = (
     raw !== null &&
     ("normalized_result" in raw || "evidence_id" in raw)
   ) {
-    const evidence = parseEvidence(raw);
-    const selected = adapters
-      .find(({ operation }) => operation === evidence.operation)
-      ?.parse(evidence.normalized_result);
-    if (selected !== undefined)
-      return { ...selected, sourceEvidenceId: evidence.evidence_id };
+    const selected = selectEvidenceScriptCapture(parseEvidence(raw), adapters);
+    if (selected !== undefined) return selected;
   } else {
     for (const adapter of adapters) {
       const selected = adapter.parse(raw);
@@ -77,7 +86,5 @@ export const selectScriptCapture = (
         return { ...selected, sourceEvidenceId: null };
     }
   }
-  throw new TypeError(
-    "Expected a valid inspect_web_page or capture_browser_scenario capture, with retained script sources or response bytes. Evidence envelopes must have a matching operation and semantic identifier.",
-  );
+  throw new TypeError(UNSUPPORTED_SCRIPT_CAPTURE_MESSAGE);
 };

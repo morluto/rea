@@ -11,7 +11,6 @@ import {
 } from "yaml";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 
-/** Resolve literal and aliased string keys to their source nodes for editing. */
 export const resolveYamlEditPath = (
   document: Document,
   path: readonly string[],
@@ -68,7 +67,6 @@ const aliasTarget = (source: Alias, context: AliasCopies): Node => {
   return target;
 };
 
-/** Check copied dependencies even when their definitions will stay in place. */
 const validateAliasValue = (source: Node, context: AliasCopies): void => {
   if (context.validated.has(source)) return;
   if (context.visiting.has(source))
@@ -103,7 +101,6 @@ const survivingAlias = (target: Node, context: AliasCopies): Alias => {
   return new Alias(name);
 };
 
-/** Keep source bindings, including nested aliases whose names were later reused. */
 const copyAliasValue = (
   source: Node,
   context: AliasCopies,
@@ -156,7 +153,6 @@ const copyAliasValue = (
   return copy;
 };
 
-/** Preserve other consumers before removing anchored configuration nodes. */
 export const preserveYamlAliasValues = (
   document: Document,
   previous: readonly unknown[],
@@ -175,7 +171,6 @@ export const preserveYamlAliasValues = (
   const reusedNames = new Set<string>();
   visit(document, {
     Alias: (_key, node) => {
-      // YAML binds an alias to the last preceding definition of its name.
       targets.set(node, anchors.get(node.source));
     },
     Value: (_key, node) => {
@@ -209,7 +204,6 @@ export const preserveYamlAliasValues = (
       }
     },
   });
-  // Plan every binding against the original document before moving any anchor.
   for (const [target, name] of context.survivingNames)
     if (!isAlias(target)) target.anchor = name;
   visit(document, {
@@ -227,7 +221,6 @@ export const preserveYamlAliasValues = (
   return context.copied;
 };
 
-/** Copy original bindings so moved aliases cannot bind to later anchors. */
 export const copyYamlAliasSource = (
   source: unknown,
   document: Document,

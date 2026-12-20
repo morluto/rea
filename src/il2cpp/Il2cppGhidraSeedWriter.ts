@@ -30,7 +30,6 @@ const invalid = (field: string, message: string) =>
     { path: [field], reason: "invalid_value", message },
   ]);
 
-/** Atomic create-only publication, with failed cleanup retained for close retry. */
 export class Il2cppGhidraSeedWriter implements Il2cppSeedWriterPort {
   readonly #resources = new ArtifactResourceScope();
   readonly #cleanup = AnalysisCleanupLease.forCloseOwner(

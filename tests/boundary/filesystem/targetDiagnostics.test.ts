@@ -14,11 +14,9 @@ import { WABT_RELEASE_LINE } from "../../../src/domain/wasm/wasmArtifact.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { rawLoadAtEntry } from "../../../src/domain/rawBinary.fixture.js";
 
-/** A raw x86 load selection at an entry. */
 const rawX86At = (entryPoint: string) =>
   ({ format: "raw-binary", architecture: "x86", entryPoint }) as const;
 
-/** The open_binary fields a raw load refusal names. */
 const RAW_LOAD_PARAMETERS = [
   "format",
   "architecture",
@@ -110,8 +108,6 @@ it("identifies the directory opening constraint and gives the direct analysis ro
       ],
     },
   });
-  // The directory route is related_operations above; input_path has no
-  // structured field and names the parameter those operations take.
   expect(projected.remediation.action).toContain("input_path");
   const doctor = systemDoctorHost();
   const host = createDoctorHostFixture({
@@ -135,7 +131,6 @@ it("identifies the directory opening constraint and gives the direct analysis ro
   const missing = await parseBinaryTarget(join(directory, "missing"));
   if (missing.ok) throw new Error("missing target was admitted");
   const missingProjection = projectAnalysisError(missing.error);
-  // A missing path is an access failure, not a format or route constraint.
   expect(missingProjection).toMatchObject({
     code: "target_unavailable",
     details: { reason: expect.stringContaining("does not exist") },
@@ -184,8 +179,6 @@ describe("target route diagnostics", () => {
           related_operations: ["inspect_wasm_artifact"],
         },
       });
-      // The route is related_operations above. The launch setting and the
-      // accepted release line have no structured field on this refusal.
       expect(projected.remediation.action).toContain("REA_WABT_BIN_DIRECTORY");
       expect(projected.remediation.action).toContain(WABT_RELEASE_LINE);
       expect(await systemDoctorHost().inspectTarget(path)).toMatchObject({

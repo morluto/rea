@@ -45,9 +45,15 @@ sections decompress in turn, the refusal reports no `required_value`. Mach-O sec
 `omissions` gives one row per section name and reason, with a count when
 several sections share it.
 
-`units` lists the requested page. `offset` and `limit` select that page.
-`total_units` counts framed units in this file, up to the walk cap. Each unit
-row gives its offset inside decompressed `.debug_info`, DWARF version, unit
+The request `offset` counts units from zero. For example, in a file with
+three units, `--offset 1 --limit 1` selects the second. If that unit starts
+29 bytes into decompressed `.debug_info`, `units[0].offset` is 29. To read
+the third unit, pass `--offset 2` using `page.next_offset`. This works even
+when compression leaves `units[0].file_offset` null.
+
+`total_units` counts every framed unit in this file. `page.next_offset` is
+null when the page reaches that total. Each unit row gives its byte offset
+inside decompressed `.debug_info`, DWARF version, unit
 type when the header has one, address size, name, `comp_dir`, producer,
 language code and DWARF 5 language name, `dwo_name`, `stmt_list`, and whether
 `DW_AT_low_pc` is present. `file_offset` is null when `.debug_info` is
@@ -58,8 +64,7 @@ unit length still frames the next unit.
 
 `coverage.status` is `complete` when every framed unit was visited. Gaps inside
 a visited unit stay in that unit's `issues`, so `complete` does not mean every
-fact resolved. `partial` means a later length could not frame the next unit, the
-walk cap was reached, a declared `.debug_info` could not be decoded, a further
+fact resolved. `partial` means a later length could not frame the next unit, a declared `.debug_info` could not be decoded, a further
 `.debug_info` section was not read, or attribute decoding used up its shared
 work allowance. Each form read and each `DW_FORM_indirect` hop costs one step
 of that allowance; units read after it runs out report `decode_budget`. A `.dwo` object is `partial` because its

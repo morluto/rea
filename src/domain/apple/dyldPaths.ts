@@ -1,3 +1,4 @@
+import { parentPath } from "../inventoryParentPath.js";
 import type {
   DylibTreeEntry,
   DylibTreeView,
@@ -21,21 +22,16 @@ export type PathLookup =
     }
   | { readonly kind: "absent" | "escapes" | "not-file" };
 
-/**
- * Resolve a root-relative path one segment at a time, as `open` would:
- * symlinks are followed inside the root, `..` applies to the real parent,
- * and any escape above the root or through an absolute link stops.
- */
 export const resolveTreePath = async (
   view: DylibTreeView,
   input: string,
 ): Promise<PathLookup> => {
-  const pending = segmentsOf(input);
+  const pending = segmentsOf(input).reverse();
   const resolved: string[] = [];
   let last: DylibTreeEntry | undefined;
   let hops = 0;
   while (pending.length > 0) {
-    const segment = pending.shift() ?? "";
+    const segment = pending.pop() ?? "";
     if (segment === ".") continue;
     if (segment === "..") {
       if (resolved.length === 0) return { kind: "escapes" };
@@ -52,7 +48,7 @@ export const resolveTreePath = async (
       hops += 1;
       if (hops > MAX_SYMLINK_HOPS) return { kind: "absent" };
       if (entry.target.startsWith("/")) return { kind: "escapes" };
-      pending.unshift(...segmentsOf(entry.target));
+      for (const part of segmentsOf(entry.target).reverse()) pending.push(part);
       continue;
     }
     if (entry.kind === "file" && pending.length > 0) return { kind: "absent" };
@@ -66,35 +62,25 @@ export const resolveTreePath = async (
 
 const segmentsOf = (path: string): string[] => {
   const segments = path.split("/").filter((segment) => segment !== "");
-  // a trailing slash requires a directory, just like a final dot component.
   if (path.endsWith("/")) segments.push(".");
   return segments;
-};
-
-export const directoryOf = (path: string): string => {
-  const index = path.lastIndexOf("/");
-  return index < 0 ? "" : path.slice(0, index);
 };
 
 export const joinPath = (directory: string, rest: string): string =>
   directory === "" ? rest : rest === "" ? directory : `${directory}/${rest}`;
 
 export type Expansion = {
-  /** Recognized dyld token, owned by the same parse that expands the path. */
   readonly prefix?: "loader_path" | "executable_path";
 } & (
   | {
       readonly scope: "target";
-      /** Source-facing expansion retained in candidate Evidence. */
       readonly path: string;
-      /** Root-relative lookup identity when `path` is an absolute source path. */
       readonly lookupPath?: string;
     }
   | { readonly scope: "outside"; readonly path: string }
   | { readonly scope: "undetermined"; readonly path: string }
 );
 
-/** Expand one dyld path prefix relative to its owning image. */
 export const expandPrefix = (
   raw: string,
   context: {
@@ -103,7 +89,6 @@ export const expandPrefix = (
     readonly rootRelativePath: (absolutePath: string) => string | undefined;
   },
 ): Expansion => {
-  // Load-command paths can contain line terminators; the suffix is not a text line.
   const variable = /^@(executable_path|loader_path)(?:\/(.*))?$/su.exec(raw);
   if (variable !== null) {
     const rest = variable[2] ?? "";
@@ -117,7 +102,7 @@ export const expandPrefix = (
       ? { scope: "undetermined", path: raw, prefix: "executable_path" }
       : {
           scope: "target",
-          path: joinPath(directoryOf(context.executable), rest),
+          path: joinPath(parentPath(context.executable), rest),
           prefix: "executable_path",
         };
   }
@@ -130,15 +115,16 @@ export const expandPrefix = (
   return { scope: "undetermined", path: raw };
 };
 
-/**
- * Slices a process may load, best first, following dyld's graded
- * architectures: an x86_64h process also accepts generic x86_64.
- */
 const COMPATIBLE_ARCHITECTURES: Readonly<Record<string, readonly string[]>> = {
   x86_64h: ["x86_64h", "x86_64"],
 };
 
-/** ARM32 subtype preference rows from dyld's CPU_SUBTYPE_ARM compatibility table. */
+const ARM64_CPU_TYPE = 0x0100000c;
+const ARM64_KEYS_OFF_SUBTYPES: readonly number[] = [
+  0x80000002, 0x81000002, 0, 1,
+];
+const ARM64E_DYLD_PLATFORMS: ReadonlySet<number> = new Set([1, 6]);
+
 const ARM32_CPU_TYPE = 12;
 const ARM32_SUBTYPE_PREFERENCES: Readonly<Record<number, readonly number[]>> = {
   0: [0],
@@ -152,7 +138,6 @@ const ARM32_SUBTYPE_PREFERENCES: Readonly<Record<number, readonly number[]>> = {
   12: [12],
 };
 
-/** A display-family fallback does not establish a raw subtype's identity. */
 const knownSubtype = (
   slice: Pick<MachoSlice, "cpu_type" | "cpu_subtype">,
 ): boolean => {
@@ -165,7 +150,8 @@ const knownSubtype = (
 
 export const compatibleSlice = (
   slices: readonly MachoSlice[],
-  process: Pick<MachoSlice, "architecture" | "cpu_type" | "cpu_subtype">,
+  process: Pick<MachoSlice, "architecture" | "cpu_type" | "cpu_subtype"> &
+    Partial<Pick<MachoSlice, "platforms">>,
 ):
   | { readonly kind: "selected"; readonly slice: MachoSlice }
   | { readonly kind: "missing" }
@@ -195,10 +181,34 @@ export const compatibleSlice = (
       ? { kind: "unknown" }
       : { kind: "missing" };
   const processFamily = machoArchitectureFamily(process.architecture);
+  const arm64 =
+    process.cpu_type === ARM64_CPU_TYPE && processFamily === "arm64";
+  const platforms = process.platforms ?? [];
+  const gradingUnknown = arm64 && platforms.length === 0;
+  const usesKeysOffGrading =
+    arm64 &&
+    platforms.length > 0 &&
+    platforms.every((platform) => ARM64E_DYLD_PLATFORMS.has(platform));
+  let keysOffSlice: MachoSlice | undefined;
+  if (usesKeysOffGrading || gradingUnknown) {
+    for (const subtype of ARM64_KEYS_OFF_SUBTYPES) {
+      keysOffSlice = slices.find(
+        (item) =>
+          item.cpu_type === ARM64_CPU_TYPE &&
+          item.cpu_subtype >>> 0 === subtype,
+      );
+      if (keysOffSlice !== undefined) break;
+    }
+    if (usesKeysOffGrading)
+      return keysOffSlice === undefined
+        ? { kind: unknownSlices ? "unknown" : "missing" }
+        : { kind: "selected", slice: keysOffSlice };
+  }
+  let compatible: MachoSlice | undefined;
   for (const architecture of COMPATIBLE_ARCHITECTURES[processFamily] ?? [
     processFamily,
   ]) {
-    const slice = slices.find(
+    compatible = slices.find(
       (item) =>
         knownSubtype(item) &&
         machoArchitectureFamily(item.architecture) === architecture &&
@@ -207,7 +217,10 @@ export const compatibleSlice = (
             machoCpuSubtypeBase(item.cpu_subtype) ===
               machoCpuSubtypeBase(process.cpu_subtype))),
     );
-    if (slice !== undefined) return { kind: "selected", slice };
+    if (compatible !== undefined) break;
   }
-  return { kind: unknownSlices ? "unknown" : "missing" };
+  if (gradingUnknown && compatible !== keysOffSlice) return { kind: "unknown" };
+  return compatible === undefined
+    ? { kind: unknownSlices ? "unknown" : "missing" }
+    : { kind: "selected", slice: compatible };
 };

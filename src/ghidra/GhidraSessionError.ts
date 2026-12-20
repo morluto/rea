@@ -8,7 +8,7 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import { DarwinProcessOwnershipInspectionError } from "../process/DarwinProcessRunTokenReader.js";
 import { utf8HeadExcerpt } from "../domain/utf8HeadExcerpt.js";
 import type { GhidraDiagnosticsScope } from "./GhidraDiagnostics.js";
-import { isGhidraByteSearchCursorMismatch } from "./GhidraByteSearchCursorFailure.js";
+import { isGhidraSearchCursorMismatch } from "./GhidraSearchCursorFailure.js";
 import { ghidraFileOffsetOutcome } from "./GhidraFileOffsetFailure.js";
 import { GhidraAdmissionError } from "./GhidraAdmissionError.js";
 import {
@@ -27,7 +27,6 @@ const MAX_CAUSE_FIELD_BYTES = 1024;
 const MAX_COMPILER_STDERR_BYTES = 8 * 1024;
 const MAX_COMMAND_OUTPUT_BYTES = 8 * 1024;
 
-/** Stable failure phase for one private Ghidra headless session. */
 export type GhidraSessionFailureKind =
   | "admission"
   | "cancelled"
@@ -39,15 +38,9 @@ export type GhidraSessionFailureKind =
   | "remote"
   | "analysis_timeout";
 
-/** Message of the failure raised when the provider startup deadline elapses. */
 export const GHIDRA_STARTUP_DEADLINE_ELAPSED =
   "Ghidra startup deadline elapsed";
 
-/**
- * Whether the bridge reports that it stopped the request because its monitor
- * was cancelled: `decompile_cancelled` from the native decompiler, or
- * `request_cancelled` from a cancellation check elsewhere in the handler.
- */
 export const isGhidraRemoteCancellation = (
   failure: GhidraSessionError,
 ): boolean =>
@@ -63,7 +56,6 @@ export interface GhidraSessionErrorOptions extends ErrorOptions {
   readonly timeoutMs?: number;
   readonly remoteCode?: string;
   readonly cleanupFailure?: AnalysisError;
-  /** Caller cancellation that closed the session while this failure settled. */
   readonly concurrentCancellation?: { readonly reason: unknown };
 }
 
@@ -109,7 +101,6 @@ export class GhidraSessionError extends Error {
     return this;
   }
 
-  /** Refresh diagnostics without discarding owned failure or cleanup facts. */
   withDiagnostics(
     diagnostics: Readonly<Record<string, JsonValue>>,
     message = this.message,
@@ -117,7 +108,6 @@ export class GhidraSessionError extends Error {
     return this.#copy(diagnostics, this.cleanupFailure, message);
   }
 
-  /** Join cleanup uncertainty, following both exact owners through later retry. */
   withCleanupFailure(
     cleanup: AnalysisError,
     diagnostics = this.diagnostics,
@@ -129,7 +119,6 @@ export class GhidraSessionError extends Error {
     return this.#copy(diagnostics, combined);
   }
 
-  /** Retain caller-safe completed facts without serializing snapshot byte buffers. */
   withPartialObservation(
     observation: AnalysisPartialObservation,
   ): GhidraSessionError {
@@ -232,10 +221,6 @@ const createGhidraSessionError = (failure: {
     },
   );
 
-/**
- * Refusals of a prototype or type definition. The bridge rolled the call back
- * and the session is unaffected, so their diagnostics are request-scoped.
- */
 export type GhidraTypeEditRefusalCode =
   | "invalid_function_signature"
   | "unknown_data_type"
@@ -244,7 +229,6 @@ export type GhidraTypeEditRefusalCode =
   | "data_type_conflict"
   | "conflicting_type_definitions";
 
-/** Bridge refusals of caller C text over a bound on Ghidra's uncancellable parser. */
 export const GHIDRA_C_PARSER_LIMIT_CODES = [
   "signature_length_limit",
   "declarations_length_limit",
@@ -271,7 +255,6 @@ export const isGhidraTypeEditRefusalCode = (
   code === "data_type_conflict" ||
   code === "conflicting_type_definitions";
 
-/** Bridge input failures share classification with their domain error projection. */
 export const isGhidraInputFailureCode = (code: string | undefined): boolean =>
   code === "invalid_request" ||
   code === "invalid_regex_pattern" ||
@@ -282,12 +265,6 @@ export const isGhidraInputFailureCode = (code: string | undefined): boolean =>
   code === "file_offset_ambiguous" ||
   code === "ambiguous";
 
-/** Bind session-failure construction to its causal diagnostic scope. */
-/**
- * Ghidra lifecycle errors that carry a cleanup failure beside their own
- * outcome. Every consumer of a raw cause recognizes carriers here, so one
- * carrier type cannot be read by one consumer and missed by another.
- */
 const GHIDRA_CLEANUP_CARRIERS = [
   DarwinProcessOwnershipInspectionError,
   GhidraLaunchError,
@@ -331,7 +308,7 @@ export const bindGhidraSessionFailure =
               isGhidraTypeEditRefusalCode(options.remoteCode) ||
               isGhidraCParserLimitCode(options.remoteCode) ||
               ghidraFileOffsetOutcome(options.remoteCode) !== undefined ||
-              isGhidraByteSearchCursorMismatch(options.remoteCode))
+              isGhidraSearchCursorMismatch(options.remoteCode))
             ? "request"
             : "session",
         ),
@@ -353,7 +330,6 @@ export const bindGhidraSessionFailure =
       : failure.withCleanupFailure(cleanup);
   };
 
-/** Canonical factory contract shared by session lifecycle owners. */
 export type GhidraSessionFailureFactory = ReturnType<
   typeof bindGhidraSessionFailure
 >;
@@ -521,7 +497,6 @@ const boundedCompilerField = (
   return { value: bounded.text, truncated: bounded.truncated };
 };
 
-/** Project the producer's tagged rollback facts independently of the primary cause. */
 const causeLaunchRollback = (
   cause: Error,
   redact: (value: string, incomplete?: boolean) => string,
@@ -555,8 +530,6 @@ const causeLaunchRollback = (
       ...(bounded.truncated ? { diagnostic_truncated: true } : {}),
     };
   };
-  // Share one member-evidence budget, matching a retained launcher-command stream.
-  // Keep the complete typed result on GhidraLaunchError for the process owner.
   let remainingBytes = GHIDRA_LAUNCH_COMMAND_OUTPUT_BYTES;
   const members = <Member>(
     values: readonly Member[],
@@ -616,7 +589,6 @@ const causeLaunchRollback = (
   };
 };
 
-/** Retain a launch failure's launcher command outcome in its cause envelope. */
 const causeLaunchOutcome = (
   cause: Error,
   redact: (value: string, incomplete?: boolean) => string,
@@ -631,8 +603,6 @@ const causeLaunchOutcome = (
             stderr: redact(output.stderr),
           })),
         };
-  // A failed LaunchSupport helper reports its own command outcome in the
-  // nested cause; earlier helper warnings still belong to this launch.
   if (cause.cause instanceof GhidraLaunchSupportError) return launchSupport;
   const output = cause.capturedOutput;
   if (output === undefined) return launchSupport;

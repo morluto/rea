@@ -1,4 +1,6 @@
 import { canonicalJsonSerializer } from "../canonicalDigest.js";
+import { appendToMapList } from "../appendToMapList.js";
+import { incrementCount } from "../valueCounts.js";
 import { z } from "zod";
 
 import { IDENTIFIER_PATTERN } from "../stringPatterns.js";
@@ -10,13 +12,6 @@ import {
 } from "./processObservation.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
-/**
- * A declared trace, event or variant identifier. The specification owns this
- * vocabulary and the comparison result echoes those identifiers verbatim, so
- * the result module must reuse this schema rather than restate the pattern:
- * two bounds on the same identifier would reject the result of an accepted
- * specification.
- */
 export const processTraceIdentifierSchema = z
   .string()
   .regex(IDENTIFIER_PATTERN);
@@ -315,8 +310,7 @@ const validateUnorderedGroups = (
     const overlaps = new Map<number, number>();
     for (const id of uniqueIds) {
       const priorGroups = memberships.get(id) ?? new Set<number>();
-      for (const prior of priorGroups)
-        overlaps.set(prior, (overlaps.get(prior) ?? 0) + 1);
+      for (const prior of priorGroups) incrementCount(overlaps, prior);
       priorGroups.add(groupIndex);
       memberships.set(id, priorGroups);
     }
@@ -425,15 +419,9 @@ const validatePartialOrderRelations = (
   unorderedGroups.markDeclaredPairConflicts(notBeforePairs, groupConflicts);
   const notBeforeConflictFlags = new Uint8Array(language.not_before.length);
   const constraintsBySource = new Map<string, number[]>();
-  for (const [index, constraint] of language.not_before.entries()) {
-    const indexes = constraintsBySource.get(constraint.event) ?? [];
-    indexes.push(index);
-    constraintsBySource.set(constraint.event, indexes);
-  }
+  for (const [index, constraint] of language.not_before.entries())
+    appendToMapList(constraintsBySource, constraint.event, index);
 
-  // Keep only one origin's forward and backward closure live at a time. Pair
-  // iteration stays in declaration order so the count and first missing pair
-  // retain the established diagnostic semantics.
   for (const [leftIndex, leftId] of ids.entries()) {
     const forward = collectReachable(leftId, adjacency);
     const backward = collectReachable(leftId, graph.reverseAdjacency);
@@ -511,8 +499,6 @@ const validatePartialOrder = (
     context,
     known,
   );
-  // Preserve independent declaration diagnostics on cyclic input. Computing
-  // all pair relations cannot establish a valid partial order in that case.
   if (graph.kind === "total-order") {
     validateTotalOrderRelations(
       specification.language,
@@ -546,15 +532,10 @@ const countVariantEvents = (
   const counts = new Map<string, number>();
   for (const token of trace)
     for (const id of typeof token === "string" ? [token] : token.unordered)
-      counts.set(id, (counts.get(id) ?? 0) + 1);
+      incrementCount(counts, id);
   return counts;
 };
 
-/**
- * Keys a finite trace by the observations it accepts. Matching treats each
- * unordered token as a multiset, so its member order is not significant and a
- * token that repeats one event accepts only that event's sequence.
- */
 const finiteTraceKey = (
   trace: readonly (string | { readonly unordered: readonly string[] })[],
 ): string =>
@@ -620,7 +601,6 @@ const validateFiniteTraces = (
   }
 };
 
-/** Strict, bounded concurrency model for Process Capture observations. */
 export const processTraceSpecificationSchema =
   specificationShapeSchema.superRefine((specification, context) => {
     const ids = new Set<string>();

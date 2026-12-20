@@ -4,14 +4,12 @@ import type {
   ProgressUpdate,
 } from "../ports/ProgressReporter.js";
 
-/** Report one operation start through the shared monotonic boundary. */
 export const reportOperationStart = (
   progress: ProgressReporter,
   phase: string,
   message = "started",
 ): Promise<void> => progress.report({ phase, completed: 0, total: 1, message });
 
-/** Report one operation's terminal disposition. */
 export const reportOperationEnd = (
   progress: ProgressReporter,
   phase: string,
@@ -25,7 +23,6 @@ export const reportOperationEnd = (
     terminal: true,
   });
 
-/** Finish only after delivery, preserving a declared workflow's own final facts. */
 export const createOperationProgress = (
   progress: ProgressReporter,
   phase: string,

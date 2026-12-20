@@ -6,7 +6,6 @@ import { evidenceResultOf } from "../toolOutputSchemaPrimitives.js";
 import type { ToolContract } from "../toolContractTypes.js";
 import { evidenceEffects, toolContractMetadata } from "../toolEffects.js";
 
-/** Pure offline comparison, available without the EVMole engine's host profile. */
 export const VERIFY_SOLIDITY_METADATA_CONTRACT = {
   name: "verify_solidity_metadata",
   availability: "standalone",

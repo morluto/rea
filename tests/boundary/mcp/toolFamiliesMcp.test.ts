@@ -17,7 +17,6 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
 
-/** Bind `binary_session` the way production composition does. */
 const registerSessionStatus = (options: SessionStatusToolOptions): void =>
   registerServiceTools(
     options.server,
@@ -55,7 +54,6 @@ const withClient = async (
   }
 };
 
-/** Preserve owner-produced lifecycle facts while varying the route under test. */
 const sessionWithDirectOperations = () => {
   const session = createTestBinarySession(() => {
     throw new Error("Status projection must not acquire a provider");
@@ -110,6 +108,7 @@ it.each([
   { scope: ["session"], probed: [] },
   { scope: ["session", "android", "adb"], probed: ["android", "adb"] },
   { scope: ["session", "artifact"], probed: ["evm"] },
+  { scope: ["session", "jvm"], probed: ["jvm"] },
 ])(
   "probes only advertised families for binary_session status ($scope)",
   async ({ scope, probed }) => {
@@ -133,6 +132,7 @@ it.each([
       androidAnalysisAvailability: probe("android"),
       adbAnalysisAvailability: probe("adb"),
       apktoolAnalysisAvailability: probe("apktool"),
+      jvmAnalysisAvailability: probe("jvm"),
       jebAnalysisAvailability: probe("jeb"),
       evmLimiterAvailability: probe("evm"),
     });
@@ -248,7 +248,6 @@ it.each([
 );
 
 it("reports only advertised operations without erasing composed availability", async () => {
-  // Navigation composes operations outside the advertised session family.
   const server = scopedServer(new Set(["session"]));
   registerSessionStatus({
     server,

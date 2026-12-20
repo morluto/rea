@@ -50,7 +50,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
         ]);
       }) as FileHandle["read"];
       const close = file.close.bind(file);
-      // Keep fixture ownership even when an assertion interrupts retry checks.
       onTestFinished(close);
       file.close = async () => {
         if (kernel.denied) throw new Error("Kernel descriptor close denied");
@@ -295,6 +294,7 @@ it("clamps all inherited ceilings after positive short report reads", async () =
   });
   expect(kernel.reads.at(-1)?.position).toBe(Buffer.byteLength(text));
   expect(kernel.reads.length).toBeGreaterThan(2);
+  expect(kernel.handles.length).toBeGreaterThan(0);
   expect(kernel.handles.every((handle) => handle.fd === -1)).toBe(true);
 });
 

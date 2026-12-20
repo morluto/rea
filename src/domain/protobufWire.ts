@@ -2,7 +2,6 @@ import { coverageStatusSchema } from "./coverage.js";
 import { z } from "zod";
 import { absoluteLocalPathStringSchema } from "./localPath.js";
 
-/** Optional decoding applies only to explicitly selected capture records. */
 export const protobufOptionsSchema = z.strictObject({
   framing: z
     .enum(["auto", "raw", "grpc", "grpc-web", "grpc-web-text"])
@@ -19,7 +18,6 @@ export const protobufOptionsSchema = z.strictObject({
 const index = z.number().int().nonnegative();
 const issueSchema = z.strictObject({ offset: index, reason: z.string() });
 
-/** Indices are scoped to the capture artifact, producer ordinal and body pointer. */
 export const protobufFieldSchema = z.strictObject({
   index,
   frame_index: index,
@@ -79,7 +77,6 @@ export const protobufFrameSchema = z.strictObject({
     .exactOptional(),
 });
 
-/** Flat facts avoid recursive advertised schemas and preserve same-number occurrences. */
 export const protobufDecodingObjectSchema = z.strictObject({
   pointer: z.string(),
   content_type: z.string().nullable(),
@@ -104,7 +101,6 @@ export const protobufDecodingObjectSchema = z.strictObject({
     })
     .exactOptional(),
 });
-/** Validate coordinate relationships at the owner, before any consumer projects rows. */
 export const protobufDecodingSchema = protobufDecodingObjectSchema.superRefine(
   (body, context) => {
     const issue = (path: (string | number)[], message: string) =>

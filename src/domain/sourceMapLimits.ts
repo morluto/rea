@@ -5,7 +5,6 @@ import {
   type ParameterBudget,
 } from "./parameterBudget.js";
 
-/** Local map admission calibrated against public Actual Budget maps; other policies remain conservative. */
 export const WEB_SOURCE_MAP_LIMITS = {
   mapBytes: 8 * 1024 * 1024,
   outputBytes: 32 * 1024 * 1024,
@@ -18,7 +17,6 @@ export const WEB_SOURCE_MAP_LIMITS = {
   fetchBytes: 64 * 1024 * 1024,
 };
 
-// A complete encoded request/reply must remain below Node's single-string range.
 export const MAX_SOURCE_MAP_ENCODED_BYTES = 536870887;
 const MAX_RECORD_COUNT = 0x7fffffff;
 const MAX_CODEC_HEAP_MIB = 16384;
@@ -36,71 +34,49 @@ export const SOURCE_MAP_LIMIT_FIELDS = [
 
 export type SourceMapLimitField = (typeof SOURCE_MAP_LIMIT_FIELDS)[number];
 
-/** Per-call source-map budgets shared by the input schema and refusal limits. */
+const encodedByteBudget = (defaultValue: number) =>
+  ({
+    minimum: 1,
+    maximum: MAX_SOURCE_MAP_ENCODED_BYTES,
+    default_value: defaultValue,
+    unit: "bytes",
+  }) as const;
+
+const recordBudget = (defaultValue: number) =>
+  ({
+    minimum: 1,
+    maximum: MAX_RECORD_COUNT,
+    default_value: defaultValue,
+    unit: "count",
+  }) as const;
+
 export const SOURCE_MAP_BUDGETS = {
-  map_bytes: {
-    minimum: 1,
-    maximum: MAX_SOURCE_MAP_ENCODED_BYTES,
-    default_value: WEB_SOURCE_MAP_LIMITS.mapBytes,
-    unit: "bytes",
-  },
-  output_bytes: {
-    minimum: 1,
-    maximum: MAX_SOURCE_MAP_ENCODED_BYTES,
-    default_value: WEB_SOURCE_MAP_LIMITS.outputBytes,
-    unit: "bytes",
-  },
-  decoded_rows: {
-    minimum: 1,
-    maximum: MAX_RECORD_COUNT,
-    default_value: WEB_SOURCE_MAP_LIMITS.decodedRows,
-    unit: "count",
-  },
-  decoded_segments: {
-    minimum: 1,
-    maximum: MAX_RECORD_COUNT,
-    default_value: WEB_SOURCE_MAP_LIMITS.decodedSegments,
-    unit: "count",
-  },
-  decoded_records: {
-    minimum: 1,
-    maximum: MAX_RECORD_COUNT,
-    default_value: WEB_SOURCE_MAP_LIMITS.decodedRecords,
-    unit: "count",
-  },
-  section_depth: {
-    minimum: 1,
-    maximum: MAX_RECORD_COUNT,
-    default_value: WEB_SOURCE_MAP_LIMITS.sectionDepth,
-    unit: "count",
-  },
+  map_bytes: encodedByteBudget(WEB_SOURCE_MAP_LIMITS.mapBytes),
+  output_bytes: encodedByteBudget(WEB_SOURCE_MAP_LIMITS.outputBytes),
+  decoded_rows: recordBudget(WEB_SOURCE_MAP_LIMITS.decodedRows),
+  decoded_segments: recordBudget(WEB_SOURCE_MAP_LIMITS.decodedSegments),
+  decoded_records: recordBudget(WEB_SOURCE_MAP_LIMITS.decodedRecords),
+  section_depth: recordBudget(WEB_SOURCE_MAP_LIMITS.sectionDepth),
   codec_heap_mib: {
     minimum: 128,
     maximum: MAX_CODEC_HEAP_MIB,
     default_value: WEB_SOURCE_MAP_LIMITS.codecHeapMiB,
     unit: "MiB",
   },
-  fetch_bytes: {
-    minimum: 1,
-    maximum: MAX_SOURCE_MAP_ENCODED_BYTES,
-    default_value: WEB_SOURCE_MAP_LIMITS.fetchBytes,
-    unit: "bytes",
-  },
+  fetch_bytes: encodedByteBudget(WEB_SOURCE_MAP_LIMITS.fetchBytes),
 } as const satisfies Record<SourceMapLimitField, ParameterBudget>;
 
-/** Build a structured per-call refusal limit using the input schema's own bounds. */
 export const sourceMapBudgetLimit = (
   field: SourceMapLimitField,
   effectiveValue: number,
   requiredValue?: number,
-): AnalysisParameterLimit => ({
-  ...parameterBudgetLimit(
+): AnalysisParameterLimit =>
+  parameterBudgetLimit(
     `source_map_limits.${field}`,
     SOURCE_MAP_BUDGETS[field],
     effectiveValue,
-  ),
-  ...(requiredValue === undefined ? {} : { required_value: requiredValue }),
-});
+    requiredValue,
+  );
 
 const optionalBudget = (budget: ParameterBudget) =>
   z.int().min(budget.minimum).max(budget.maximum).exactOptional();
@@ -154,23 +130,16 @@ export const sourceMapLimitRecovery = (
   field: keyof SourceMapLimitSelection,
   value: number,
 ): string => {
-  const { minimum, maximum } = SOURCE_MAP_BUDGETS[field];
-  const unit =
-    field === "codec_heap_mib"
-      ? "MiB"
-      : field.endsWith("bytes")
-        ? "bytes"
-        : field === "section_depth"
-          ? "levels"
-          : "records";
+  const { minimum, maximum, unit } = SOURCE_MAP_BUDGETS[field];
+  const unitLabel =
+    field === "section_depth" ? "levels" : unit === "count" ? "records" : unit;
   const action =
     value < maximum
       ? `Increase that per-call field (range ${String(minimum)}..${String(maximum)}) and retry the same complete map after cleanup`
       : "This is the maximum supported value; use a smaller complete map or an independent source-map reader for this workload";
-  return `source_map_limits.${field} is ${String(value)} ${unit}. ${action}; no REA restart is required. Other byte, record, heap and client limits remain independent.`;
+  return `source_map_limits.${field} is ${String(value)} ${unitLabel}. ${action}; no REA restart is required. Other byte, record, heap and client limits remain independent.`;
 };
 
-/** Carry the effective policy to the codec before it reads the private request. */
 export const sourceMapLimitSelection = (
   limits: SourceMapLimits,
 ): SourceMapLimitSelection => ({

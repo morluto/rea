@@ -6,7 +6,6 @@ import { err, ok, type Result } from "../domain/result.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { isEnoentError } from "./ClientConfigPath.js";
 import type { ClientRootContext } from "./ClientConfigRoots.js";
-// Type-only: the client table imports project-location owners from here.
 import type { SetupClient } from "./SupportedClients.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
 import type { ClientInlineConfiguration } from "./ClientConfigurationDocument.js";
@@ -23,7 +22,8 @@ export interface McpRegistrationLocationContext {
 
 export interface McpRegistrationLocation {
   readonly configPath: string;
-  /** Complete known file layers in native precedence; configPath alone grants write authority. */
+  readonly projectRoot: string;
+  readonly readOnlyConfigPaths?: readonly string[];
   readonly configPaths?: readonly string[];
   readonly inlineConfiguration?: ClientInlineConfiguration;
 }
@@ -39,7 +39,6 @@ export const selectedPath = (
 ): string =>
   absoluteCallerPath(path, { cwd: context.cwd, platform: context.platform });
 
-/** The client-root context of one registration selection. */
 export const rootContext = ({
   home,
   platform,
@@ -67,7 +66,6 @@ export const present = async (
   }
 };
 
-/** Fixed relative target precedence used by clients with a single project document. */
 export const fixedProjectLocation =
   (candidates: readonly [string, ...string[]]) =>
   async (
@@ -77,7 +75,10 @@ export const fixedProjectLocation =
       const configPath = selectedPath(candidate, context);
       const exists = await present(configPath);
       if (!exists.ok) return exists;
-      if (exists.value) return ok({ configPath });
+      if (exists.value) return ok({ configPath, projectRoot: context.cwd });
     }
-    return ok({ configPath: selectedPath(candidates[0], context) });
+    return ok({
+      configPath: selectedPath(candidates[0], context),
+      projectRoot: context.cwd,
+    });
   };

@@ -12,10 +12,11 @@ import { javaClassFile } from "../../../tests/fixtures/javaClassFile.js";
 import { classifyArtifactBytes } from "../inventory/ArtifactGraphConstruction.js";
 import { createArtifactClassificationProbe } from "../ArtifactClassificationProbe.js";
 import { parseExecutableHeader } from "../../domain/binaryTarget.js";
-import { isJvmClassFile } from "../../domain/apple/jvmClassFile.js";
+import { isJvmClassFile } from "../../domain/java/jvmClassFile.js";
 import {
   classifyFatContainerIdentity,
   classifyFatContainerEvidence,
+  fatUnaccountedBytes,
   findOverlappingFatSlices,
   readFatContainerHeader,
   readFatSliceDeclarations,
@@ -112,7 +113,6 @@ describe("FAT declaration facts", () => {
           },
         ],
       });
-      // Physical facts do not impose Hopper's reserved-field admission policy.
       expect(classify(bytes)).toEqual({ state: "mach-o" });
       expect(
         await readMachoImage(readerOf(bytes), bytes.byteLength),
@@ -304,7 +304,6 @@ describe("FAT Mach-O identity", () => {
       { cpu: CPU.x86_64, bytes: machoImage({ cpu: CPU.x86_64 }) },
       { cpu: CPU.arm64, bytes: machoImage({ cpu: CPU.arm64 }) },
     ]);
-    // Mutate only the unselected x86_64 slice's subtype in the FAT table.
     const unselectedMismatch = Buffer.from(bytes);
     unselectedMismatch.writeUInt32BE(99, 8 + 4);
     expect(parseExecutableHeader(unselectedMismatch, "arm64")).toMatchObject({
@@ -312,7 +311,6 @@ describe("FAT Mach-O identity", () => {
       value: { format: "mach-o-universal", architecture: "arm64" },
     });
 
-    // Mutate the selected arm64 slice's subtype in the FAT table.
     const selectedMismatch = Buffer.from(bytes);
     selectedMismatch.writeUInt32BE(99, 8 + 20 + 4);
     expect(parseExecutableHeader(selectedMismatch, "arm64")).toEqual({
@@ -340,8 +338,6 @@ describe("FAT slice header identity and bounds", () => {
   );
 
   const classWithInterface = (reference: number): Buffer => {
-    // Retain enough bytes for the coincident FAT table claim to be readable;
-    // otherwise rejecting JVM identity would still yield not-fat on truncation.
     const source = javaClassFile(2048, true);
     const interfaceCountOffset = source.length - 8;
     const bytes = Buffer.concat([
@@ -359,13 +355,16 @@ describe("FAT slice header identity and bounds", () => {
     expect(isJvmClassFile(bytes)).toBe(true);
     expect(readFatContainerHeader(bytes, bytes.length)).toEqual({
       state: "not-fat",
+      jvmClass: expect.objectContaining({
+        kind: "jvm-class",
+        internal_name: "Hello",
+      }),
     });
   });
 
   it.each([0, 2, 8, 65535])(
     "does not suppress FAT examination for invalid JVM interface index %i",
     (reference) => {
-      // Zero, a UTF-8 entry, and out-of-pool indices are not class references.
       const bytes = classWithInterface(reference);
       expect(isJvmClassFile(bytes)).toBe(false);
       expect(readFatContainerHeader(bytes, bytes.length).state).toBe("parsed");
@@ -376,6 +375,10 @@ describe("FAT slice header identity and bounds", () => {
     const bytes = javaClassFile();
     expect(readFatContainerHeader(bytes, bytes.byteLength)).toEqual({
       state: "not-fat",
+      jvmClass: expect.objectContaining({
+        kind: "jvm-class",
+        internal_name: "Hello",
+      }),
     });
     expect(await readMachoImage(readerOf(bytes), bytes.byteLength)).toEqual({
       status: "not-mach-o",
@@ -390,8 +393,6 @@ describe("FAT slice header identity and bounds", () => {
     const bytes = fatImage([
       { cpu: CPU.arm64e, bytes: machoImage({ cpu: CPU.arm64e }) },
     ]);
-    // The FAT table drops the subtype capability bits while the thin header
-    // retains them. Admission follows validateFatSliceIdentity's exact rule.
     new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).setUint32(
       12,
       CPU.arm64e.subtype & 0x00ffffff,
@@ -486,5 +487,74 @@ describe("FAT slice header identity and bounds", () => {
         throw new Error("three declared bytes cannot supply a four-byte read");
       }),
     ).toEqual(expected);
+  });
+});
+
+describe("FAT unaccounted bytes", () => {
+  it("admits only the padding each slice's alignment needs, in physical order", () => {
+    const slice = (offset: number, size: number, exponent: number | null) => ({
+      offset,
+      size,
+      alignmentExponent: exponent,
+    });
+    expect(
+      fatUnaccountedBytes(48, 0x81c8, [
+        slice(0x4000, 0x41c8, 14),
+        slice(0x1000, 0x10b0, 12),
+      ]),
+    ).toEqual({ bytes: 0, ranges: 0, firstOffset: null });
+    expect(
+      fatUnaccountedBytes(48, 0x3010, [
+        slice(0x1000, 0x10, 12),
+        slice(0x3000, 0x8, 12),
+      ]),
+    ).toEqual({ bytes: 0x1000 + 8, ranges: 2, firstOffset: 0x2000 });
+    expect(
+      fatUnaccountedBytes(48, 0x1010, [slice(0x1000, 0x10, null)]),
+    ).toEqual({ bytes: 0x1000 - 48, ranges: 1, firstOffset: 48 });
+  });
+
+  it("ends the FAT table after Apple's hidden ARM64 row", async () => {
+    const fat = fatImage([
+      {
+        cpu: { type: 12, subtype: 9 },
+        bytes: machoImage({ cpu: { type: 12, subtype: 9 }, wide: false }),
+      },
+      { cpu: CPU.arm64, bytes: machoImage({ cpu: CPU.arm64 }) },
+    ]);
+    expect(await readMachoImage(readerOf(fat), fat.length)).toMatchObject({
+      status: "parsed",
+      fatTableEnd: 48,
+    });
+    const hidden = fat.slice();
+    new DataView(hidden.buffer).setUint32(4, 1, false);
+    expect(await readMachoImage(readerOf(hidden), hidden.length)).toMatchObject(
+      {
+        status: "parsed",
+        hiddenSlices: [expect.objectContaining({ hidden: true })],
+        fatTableEnd: 48,
+      },
+    );
+  });
+});
+
+it("preserves a modified UTF-8 class name and reports an undecodable name", () => {
+  const bytes = javaClassFile();
+  const name = bytes.indexOf("Hello");
+  const supplementary = Buffer.from([0xed, 0xa0, 0x81, 0xed, 0xb0, 0x80]);
+  const classBytes = Buffer.concat([
+    bytes.subarray(0, name),
+    supplementary,
+    bytes.subarray(name + 5),
+  ]);
+  classBytes.writeUInt16BE(supplementary.length, name - 2);
+  expect(readFatContainerHeader(classBytes, classBytes.length)).toMatchObject({
+    state: "not-fat",
+    jvmClass: { internal_name: "\u{10400}" },
+  });
+  classBytes[name] = 0xff;
+  expect(readFatContainerHeader(classBytes, classBytes.length)).toMatchObject({
+    state: "not-fat",
+    jvmClass: { internal_name: null },
   });
 });

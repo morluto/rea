@@ -9,7 +9,6 @@ import {
   type CdpScriptSourceBudget,
 } from "./CdpScriptSourceBudget.js";
 
-/** One owner for passive page/Electron source admission and artifact creation. */
 export const capturePassiveCdpScriptSource = async (input: {
   readonly connection: CdpConnection;
   readonly sessionId: string | undefined;

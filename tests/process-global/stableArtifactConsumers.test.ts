@@ -1,3 +1,5 @@
+import { SolidityMetadataBindingProvider } from "../../src/evm/SolidityMetadataBindingProvider.js";
+import { verifySolidityMetadataInputSchema } from "../../src/domain/evm/solidityMetadataBinding.js";
 import { MavenGradleMetadataProvider } from "../../src/java/MavenGradleMetadataProvider.js";
 import { MavenGradleMetadataService } from "../../src/application/java/MavenGradleMetadataService.js";
 import { inspectMavenGradleMetadataInputSchema } from "../../src/domain/java/mavenGradleMetadata.js";
@@ -124,6 +126,8 @@ import { NugetNupkgProvider } from "../../src/nuget/NugetNupkgProvider.js";
 import { NugetNupkgService } from "../../src/application/nuget/NugetNupkgService.js";
 import { nugetNupkgFixture } from "../../src/nuget/NugetNupkg.fixture.js";
 import { inspectNugetNupkgInputSchema } from "../../src/domain/nuget/nupkg.js";
+import { PythonWheelProvider } from "../../src/python/PythonWheelProvider.js";
+import { inspectPythonWheelInputSchema } from "../../src/domain/python/wheel.js";
 import { VsixPackageProvider } from "../../src/vsix/VsixPackageProvider.js";
 import { VsixPackageService } from "../../src/application/vsix/VsixPackageService.js";
 import { vsixPackageFixture } from "../../src/vsix/VsixPackage.fixture.js";
@@ -132,6 +136,7 @@ import { PeResourcesProvider } from "../../src/native/pe/PeResourcesProvider.js"
 import { Il2cppMetadataProvider } from "../../src/il2cpp/Il2cppMetadataProvider.js";
 import { ElfNotesProvider } from "../../src/native/elf/ElfNotesProvider.js";
 import { DwarfUnitsProvider } from "../../src/native/dwarf/DwarfUnitsProvider.js";
+import { NativeToolchainProvider } from "../../src/native/toolchain/NativeToolchainProvider.js";
 import { NativeInitializersProvider } from "../../src/native/initializers/NativeInitializersProvider.js";
 import { ElfUnwindRangesProvider } from "../../src/native/elf/ElfUnwindRangesProvider.js";
 import { AppleIpsProvider } from "../../src/native/apple/AppleIpsProvider.js";
@@ -146,6 +151,7 @@ import { NativeExportsProvider } from "../../src/native/exports/NativeExportsPro
 import { BeamProvider } from "../../src/erlang/BeamProvider.js";
 import { inspectElfNotesInputSchema } from "../../src/domain/native/elfNotes.js";
 import { inspectDwarfUnitsInputSchema } from "../../src/domain/native/dwarfUnits.js";
+import { identifyNativeToolchainInputSchema } from "../../src/domain/native/nativeToolchain.js";
 import { inspectNativeInitializersInputSchema } from "../../src/domain/native/nativeInitializers.js";
 import { inspectElfUnwindRangesInputSchema } from "../../src/domain/native/elfUnwindRanges.js";
 import { inspectAppleIpsInputSchema } from "../../src/domain/native/appleIps.js";
@@ -183,6 +189,55 @@ beforeEach(() => {
   fault.onClose = undefined;
   fault.readFailure = undefined;
   fault.laterReadFailure = undefined;
+});
+
+it("retains both file identities when metadata descriptor cleanup fails", async () => {
+  const root = await createTestTempDirectory("rea-metadata-close-");
+  const path = join(root, "runtime.bin");
+  const metadataPath = join(root, "metadata.json");
+  const carrier = Buffer.from([0]);
+  const metadata = "{}";
+  await writeFile(path, carrier);
+  await writeFile(metadataPath, metadata);
+  fault.path = metadataPath;
+  const provider = new SolidityMetadataBindingProvider();
+  try {
+    const result = await provider.inspect(
+      verifySolidityMetadataInputSchema.parse({
+        path,
+        encoding: "raw",
+        metadata_path: metadataPath,
+      }),
+    );
+    if (result.ok) throw new Error("Expected metadata cleanup failure");
+    expect(result.error.cleanupIncomplete).toBe(true);
+    expect(projectAnalysisError(result.error).details).toMatchObject({
+      partial_observation: {
+        kind: "file-snapshot-hash",
+        path: metadataPath,
+        sha256: createHash("sha256").update(metadata).digest("hex"),
+      },
+      argument_observations: [
+        {
+          argument: "path",
+          observation: {
+            kind: "file-snapshot-hash",
+            path,
+            sha256: createHash("sha256").update(carrier).digest("hex"),
+          },
+        },
+      ],
+    });
+    await expect(provider.close()).rejects.toBeDefined();
+    fault.blocked.clear();
+    await provider.close();
+    expect(result.error.cleanupIncomplete).toBe(false);
+    expect(fault.handles).toHaveLength(1);
+    expect(fault.handles[0]?.fd).toBe(-1);
+  } finally {
+    fault.blocked.clear();
+    await provider.close();
+  }
 });
 
 const staticProviders = [
@@ -1345,7 +1400,10 @@ it.each([
       expect(controller.signal.reason).toBe(lateReason);
       expect(fault.handles).toHaveLength(1);
       expect(fault.handles[0]!.fd).toBeGreaterThanOrEqual(0);
-      await expect(scope.close()).rejects.toThrow();
+      await expect(scope.close()).rejects.toMatchObject({
+        reason: "unavailable",
+        cleanup: { reason: "controlled Rust descriptor close failure" },
+      });
       expect(foreign.handle.fd).toBeGreaterThanOrEqual(0);
       fault.blocked.clear();
       await scope.close();
@@ -1369,6 +1427,7 @@ const stableArtifactProviders = [
   ...staticProviders,
   ["ELF notes", () => new ElfNotesProvider()],
   ["DWARF units", () => new DwarfUnitsProvider()],
+  ["native toolchain", () => new NativeToolchainProvider()],
   ["native initializers", () => new NativeInitializersProvider()],
   ["ELF unwind ranges", () => new ElfUnwindRangesProvider()],
   ["Apple IPS", () => new AppleIpsProvider()],
@@ -1386,6 +1445,7 @@ const stableArtifactProviders = [
   ["native exports", () => new NativeExportsProvider()],
   ["Python pyc", () => new PythonPycProvider()],
   ["NuGet nupkg", () => new NugetNupkgProvider()],
+  ["Python wheel", () => new PythonWheelProvider()],
   ["Maven/Gradle metadata", () => new MavenGradleMetadataProvider()],
 ] as const;
 
@@ -1410,6 +1470,11 @@ const inspectFileFailure = (
       inspectNugetNupkgInputSchema.parse({ path }),
       options,
     );
+  if (provider instanceof PythonWheelProvider)
+    return provider.inspect(
+      inspectPythonWheelInputSchema.parse({ path }),
+      options,
+    );
   if (provider instanceof PythonPycProvider)
     return provider.inspect(
       inspectPythonPycInputSchema.parse({ path }),
@@ -1423,6 +1488,11 @@ const inspectFileFailure = (
   if (provider instanceof DwarfUnitsProvider)
     return provider.inspect(
       inspectDwarfUnitsInputSchema.parse({ path }),
+      options,
+    );
+  if (provider instanceof NativeToolchainProvider)
+    return provider.inspect(
+      identifyNativeToolchainInputSchema.parse({ path }),
       options,
     );
   if (provider instanceof NativeInitializersProvider)
@@ -1539,6 +1609,7 @@ it.each(
         expectedTag ??
           (provider instanceof ElfNotesProvider ||
           provider instanceof DwarfUnitsProvider ||
+          provider instanceof NativeToolchainProvider ||
           provider instanceof ElfUnwindRangesProvider ||
           provider instanceof KernelModuleProvider ||
           provider instanceof ElfDebugLinkProvider ||
@@ -1547,6 +1618,7 @@ it.each(
           provider instanceof PeCertificatesProvider ||
           provider instanceof PeResourcesProvider ||
           provider instanceof NugetNupkgProvider ||
+          provider instanceof PythonWheelProvider ||
           provider instanceof MavenGradleMetadataProvider
             ? "ArtifactOperationError"
             : "ProviderAdapterError"),
@@ -1639,8 +1711,6 @@ it.each(
         )
         .catch((cause: unknown) => cause);
       expect(failure).toBeInstanceOf(ArtifactFileCleanupFailure);
-      // Inject a real completed-close failure at the provider's acquisition
-      // boundary, after the owner has recorded its outcome and cancellation.
       run = vi
         .spyOn(ArtifactResourceScope.prototype, "run")
         .mockImplementationOnce(async () => {

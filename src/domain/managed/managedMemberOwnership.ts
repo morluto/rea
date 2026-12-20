@@ -16,7 +16,6 @@ const lookups = new WeakMap<
   Map<MemberDefinitionTable, OwnerLookup | ManagedReaderFailure>
 >();
 
-/** One first-match TypeDef owner per physical member, shared by every inspection facet. */
 export const memberDeclaringTypeRowLookup = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -40,7 +39,6 @@ export const memberDeclaringTypeRowLookup = (
       layout.table(2)?.offset ?? null,
     );
     const owners = new Uint32Array(positions + 1);
-    // Skip already-owned positions so overlapping malformed lists remain near-linear.
     const next = Uint32Array.from({ length: positions + 2 }, (_, p) => p);
     const unowned = (position: number): number => {
       let root = position;
@@ -57,7 +55,7 @@ export const memberDeclaringTypeRowLookup = (
         table === 4
           ? facts.entries[row - 1]?.field
           : facts.entries[row - 1]?.method;
-      const start = memberStart?.start.value ?? null;
+      const start = memberStart?.start ?? null;
       const end = memberStart?.end ?? null;
       // A malformed endpoint makes this entire interval uncertain. In
       // particular, zero must not become row one through owner-side clamping.
@@ -81,7 +79,6 @@ export const memberDeclaringTypeRowLookup = (
     byTable.set(table, lookup);
     return lookup;
   } catch (cause: unknown) {
-    // Replaying a malformed layout must neither rebuild nor charge the index again.
     if (cause instanceof ManagedReaderFailure) byTable.set(table, cause);
     throw cause;
   }

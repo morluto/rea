@@ -3,7 +3,6 @@ import {
   MAX_DWARF_FORM_DECODE_STEPS,
   MAX_DWARF_STRING_BYTES,
   MAX_DWARF_UNIT_ISSUES,
-  MAX_DWARF_UNITS,
   type DwarfCompileUnit,
   type DwarfNumberFact,
   type DwarfStringFact,
@@ -39,17 +38,14 @@ const RELOCATIONS_UNAPPLIED =
 
 export interface DwarfInfoInput {
   readonly info: Buffer;
-  /** Null when `.debug_abbrev` is absent or could not be decoded. */
   readonly abbrev: Buffer | null;
   readonly str: Buffer | null;
   readonly lineStr: Buffer | null;
   readonly strOffsets: Buffer | null;
   readonly little: boolean;
-  /** Artifact file offset of `.debug_info`, or null when that section is compressed. */
   readonly infoFileOffset: number | null;
   readonly pageOffset: number;
   readonly pageLimit: number;
-  /** ET_REL debug relocations were observed and not applied. */
   readonly debugRelocationsUnapplied?: boolean;
 }
 
@@ -92,10 +88,8 @@ const FORM_FLAG_TRUE: FormValue = Object.freeze({
   value: 1n,
 });
 
-/** Aggregate form-decoding work shared by every unit DIE in one walk. */
 interface FormWorkBudget {
   remaining: number;
-  /** Set only when a step was refused, so an exactly spent allowance stays complete. */
   refused: boolean;
 }
 
@@ -110,29 +104,15 @@ const chargeFormWork = (budget: FormWorkBudget): boolean => {
   return true;
 };
 
-interface UnitDraft {
-  readonly offset: number;
-  readonly file_offset: number | null;
-  readonly length: number;
-  readonly offset_size: 4 | 8;
-  version: number | null;
-  unit_type: number | null;
-  address_size: number | null;
-  abbrev_offset: number | null;
-  tag: number | null;
-  die_complete: boolean;
-  name: DwarfStringFact;
-  comp_dir: DwarfStringFact;
-  producer: DwarfStringFact;
-  dwo_name: DwarfStringFact;
-  language: DwarfNumberFact;
-  language_name: string | null;
-  stmt_list: DwarfNumberFact;
-  low_pc_present: boolean | null;
-  readonly issues: { code: DwarfUnitIssueCode; detail: string }[];
-}
+type FixedUnitFields =
+  | "offset"
+  | "file_offset"
+  | "length"
+  | "offset_size"
+  | "issues";
+type UnitDraft = Omit<DwarfCompileUnit, FixedUnitFields> &
+  Readonly<Pick<DwarfCompileUnit, FixedUnitFields>>;
 
-/** Walk `.debug_info` unit headers and the first DIE of each framed unit. */
 export const parseDwarfCompileUnits = (
   input: DwarfInfoInput,
 ): DwarfInfoWalk => {
@@ -149,10 +129,6 @@ export const parseDwarfCompileUnits = (
   let total = 0;
   let reason: string | null = null;
   while (cursor.remaining() > 0) {
-    if (total >= MAX_DWARF_UNITS) {
-      reason = `The walk stopped at ${String(MAX_DWARF_UNITS)} framed units. total_units is not a complete census.`;
-      break;
-    }
     const start = cursor.offset;
     const framed = readInitialLength(cursor);
     if (!framed.ok || cursor.remaining() < framed.payloadLength) {
@@ -337,8 +313,6 @@ const parseUnit = (
     issue("abbrev_unavailable", ".debug_abbrev was not available");
     return draft;
   }
-  // The stored field is a relocation placeholder. It selects a table only
-  // when the section leaves one choice.
   if (
     input.debugRelocationsUnapplied === true &&
     (draft.abbrev_offset !== 0 || !abbrev.holdsOneTable())
@@ -500,7 +474,6 @@ const readDie = (
   let base: number | null = null;
   let baseAvailability: "absent" | "unknown" | "present" | "invalid" = "absent";
   const baseFact = facts[SLOT_STR_OFFSETS_BASE]!;
-  // ET_REL leaves this sec_offset and .debug_str_offsets unrelocated.
   if (baseFact === "unknown") baseAvailability = "unknown";
   else if (baseFact === "absent" || input.debugRelocationsUnapplied === true)
     baseAvailability = "absent";
@@ -519,47 +492,14 @@ const readDie = (
       baseAvailability = "present";
     }
   } else baseAvailability = "invalid";
-  draft.name = resolveString(
-    facts[SLOT_NAME]!,
-    draft,
-    input,
-    base,
-    baseAvailability,
-    issue,
-  );
-  draft.comp_dir = resolveString(
-    facts[SLOT_COMP_DIR]!,
-    draft,
-    input,
-    base,
-    baseAvailability,
-    issue,
-  );
-  draft.producer = resolveString(
-    facts[SLOT_PRODUCER]!,
-    draft,
-    input,
-    base,
-    baseAvailability,
-    issue,
-  );
+  const resolveStringSlot = (slot: number): DwarfStringFact =>
+    resolveString(facts[slot]!, draft, input, base, baseAvailability, issue);
+  draft.name = resolveStringSlot(SLOT_NAME);
+  draft.comp_dir = resolveStringSlot(SLOT_COMP_DIR);
+  draft.producer = resolveStringSlot(SLOT_PRODUCER);
   draft.dwo_name = mergeDwoName(
-    resolveString(
-      facts[SLOT_DWO_NAME]!,
-      draft,
-      input,
-      base,
-      baseAvailability,
-      issue,
-    ),
-    resolveString(
-      facts[SLOT_GNU_DWO_NAME]!,
-      draft,
-      input,
-      base,
-      baseAvailability,
-      issue,
-    ),
+    resolveStringSlot(SLOT_DWO_NAME),
+    resolveStringSlot(SLOT_GNU_DWO_NAME),
     issue,
   );
   draft.language = resolveNumber(facts[SLOT_LANGUAGE]!, issue);
@@ -754,8 +694,6 @@ const indexedDebugStrOffset = (
   if (section === null) return "missing";
   let end = section.length;
   if (!headerless) {
-    // DW_AT_str_offsets_base selects the first entry after this contribution's
-    // initial length, version and padding, not an arbitrary section offset.
     const headerSize = offsetSize === 4 ? 8 : 16;
     if (base < headerSize || base > section.length) return "out-of-range";
     const start = base - headerSize;
@@ -786,7 +724,6 @@ const indexedDebugStrOffset = (
   return Number(value);
 };
 
-/** A `sec_offset` holds a relocation placeholder until ET_REL relocations apply. */
 const unappliedSectionOffset = (
   fact: FormValue | "absent" | "unknown",
   issue: (code: DwarfUnitIssueCode, detail: string) => void,
@@ -873,8 +810,6 @@ const readForm = (
   unit: FormContext,
   work: FormWorkBudget,
 ): FormValue | FormFailureResult => {
-  // Each read and each indirection is charged to the walk's shared allowance, so
-  // a long chain inside an admitted decompressed section cannot stall the caller.
   if (!chargeFormWork(work)) return { failure: "budget", form };
   while (form === FORM_INDIRECT) {
     if (!chargeFormWork(work)) return { failure: "budget", form };

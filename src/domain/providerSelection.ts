@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-/** Stable provider identifier accepted at CLI, MCP, and environment boundaries. */
 export const analysisProviderIdSchema = z
   .string()
   .min(1)
@@ -9,13 +8,18 @@ export const analysisProviderIdSchema = z
     message: "auto is reserved for provider selection",
   });
 
-/** Explicit provider ID or the deterministic automatic-selection policy. */
 export const analysisProviderSelectorSchema = z.union([
   z.literal("auto"),
   analysisProviderIdSchema,
 ]);
 
-/** Stable reasons a deep provider cannot participate in target selection. */
+export const NATIVE_ANALYSIS_PROVIDER_IDS: ReadonlySet<string> = new Set([
+  "hopper",
+  "ghidra",
+  "ida",
+  "kuna",
+]);
+
 export const PROVIDER_REJECTION_CODES = [
   "not_configured",
   "executable_missing",
@@ -36,5 +40,4 @@ export type AnalysisProviderSelector = z.infer<
   typeof analysisProviderSelectorSchema
 >;
 
-/** Stable reason a deep provider cannot participate in target selection. */
 export type ProviderRejectionCode = (typeof PROVIDER_REJECTION_CODES)[number];

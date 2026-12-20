@@ -11,7 +11,6 @@ import {
   type SolidityMetadata,
 } from "./solidityMetadata.js";
 
-/** The per-call budgets of `verify_solidity_metadata`. */
 const BINDING_BUDGETS = {
   max_file_bytes: {
     minimum: 1,
@@ -28,7 +27,6 @@ const BINDING_BUDGETS = {
 } as const satisfies Record<string, ParameterBudget>;
 export type SolidityMetadataBudget = keyof typeof BINDING_BUDGETS;
 
-/** The per-call budget that stopped a metadata verification. */
 export const solidityMetadataBudgetLimit =
   parameterBudgetLimitFor(BINDING_BUDGETS);
 
@@ -76,10 +74,6 @@ const bindingSchema = z.strictObject({
 });
 export type SolidityMetadataBinding = z.output<typeof bindingSchema>;
 
-/**
- * Compare the one commitment a decoded trailer records with the supplied
- * file's hash. Anything that cannot be compared stays unverified.
- */
 export const bindMetadataCommitment = (
   trailer: SolidityMetadata,
   ipfsMultihash: () => Uint8Array | undefined,
@@ -110,7 +104,6 @@ export const bindMetadataCommitment = (
   const recorded = value.kind === "bytes" ? value.value : null;
   if (scheme !== "ipfs")
     return unverified("unsupported_scheme", scheme, recorded);
-  // A sha2-256 multihash: code 0x12, length 32, digest.
   if (recorded === null || !/^1220[a-f0-9]{64}$/u.test(recorded))
     return unverified("unrecognized_commitment", scheme, recorded);
   const hash = ipfsMultihash();
@@ -147,13 +140,3 @@ export const solidityMetadataVerificationSchema = z.strictObject({
 export type SolidityMetadataVerification = z.output<
   typeof solidityMetadataVerificationSchema
 >;
-
-/** Files fully read before a later read or decode failed; no binding claim. */
-export interface SolidityMetadataPartialObservation {
-  readonly kind: "solidity-metadata-files";
-  readonly files: readonly {
-    readonly path: string;
-    readonly sha256: string;
-    readonly bytes: number;
-  }[];
-}

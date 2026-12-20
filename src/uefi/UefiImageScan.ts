@@ -25,13 +25,13 @@ import {
 } from "./FirmwareVolume.js";
 import {
   absoluteOffset,
+  hexOffset,
   imageRegion,
   localOffsetOf,
   sliceRegion,
   type ScanRegion,
 } from "./UefiBytes.js";
 import {
-  hexOffset,
   UefiScanContext,
   type FileBuilder,
   type SectionBuilder,
@@ -41,19 +41,11 @@ import {
   type VolumeBuilder,
 } from "./UefiScanContext.js";
 
-/** Table names mirror the contract enum; unlisted codes report "unknown". */
 const ffsTypeNameFor = (code: number): UefiFfsFileRecord["type_name"] => {
   const name = FFS_TYPE_NAME_BY_CODE[code] as string | undefined;
   return (name ?? "unknown") as UefiFfsFileRecord["type_name"];
 };
 
-/**
- * Scan one full firmware image: volume discovery, FFS and section mapping,
- * explicit recursion into nested volumes and externally decoded LZMA
- * payloads, conservative PSP probing, and classification of leftover bytes.
- * The decode lane is injected so the scan stays testable without a child
- * process; the provider supplies the bounded worker.
- */
 export const scanUefiImage = async (
   image: Buffer,
   limits: UefiScanLimits,
@@ -95,7 +87,7 @@ const scanVolumesInRegion = async (
       parentLogicalPath,
       region.origin,
       regionEnd,
-      `Volume depth limit ${ctx.limits.maxDepth} reached under ${parentLogicalPath}.`,
+      `max_depth ${ctx.limits.maxDepth} reached at a volume under ${parentLogicalPath}.`,
     );
     return { volumes: localRecords, status: "limited" };
   }
@@ -106,7 +98,6 @@ const scanVolumesInRegion = async (
     {
       reserve: ctx.reserve,
       skipNested: true,
-      // The payload of an FV-image leaf begins with its sole volume header.
       ...(fvImageSection
         ? {
             signatureEnd: region.start + FV_HEADER_LAYOUT.signatureOffset + 4,
@@ -572,7 +563,6 @@ const walkSectionChain = async (
       continue;
     }
     if (content.kind !== "decode") {
-      // Stored GUID wrappers describe already-readable child sections.
       if (compression.kind === "none") ctx.payloads.set(logicalPath, payload);
       else if (
         content.kind === "stored-sections" &&
@@ -633,7 +623,7 @@ const walkSectionChain = async (
           logicalPath,
           payload.range.offset,
           payload.range.offset + payload.range.length,
-          `Section depth limit reached under ${logicalPath}.`,
+          `max_depth ${ctx.limits.maxDepth} reached at a section chain under ${logicalPath}.`,
         );
       } else {
         const childUi = await walkSectionChain(
@@ -660,7 +650,6 @@ const walkSectionChain = async (
         origin: 0,
         sourceStream: logicalPath,
       };
-      // Select the outer framing before scanning for embedded volume magic.
       const leadingSection = startsWithSectionFrame(decodedRegion);
       const rootVolume = leadingSection
         ? parseFirmwareVolumeHeader(

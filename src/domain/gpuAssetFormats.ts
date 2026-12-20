@@ -1,22 +1,5 @@
-import { BinaryReader } from "./binaryContainer.js";
+import { matchesMagic, readUint32At } from "./binaryContainer.js";
 
-/** The little-endian word at `offset`, when the prefix holds it. */
-const leU32 = (prefix: Uint8Array, offset: number): number | undefined =>
-  prefix.length < offset + 4
-    ? undefined
-    : new BinaryReader(
-        Buffer.from(prefix.buffer, prefix.byteOffset, prefix.length),
-        true,
-        "gpu-asset",
-      ).u32(offset);
-
-/**
- * Leading signatures of GPU asset containers with public headers:
- *
- * - DDS: Microsoft "DDS file layout", magic `DDS ` then a 124-byte DDS_HEADER.
- * - GLB: glTF 2.0 specification §4.4 "Binary glTF Layout", magic `glTF`.
- * - KTX 1.1 and KTX 2.0: Khronos KTX specifications, 12-byte identifiers.
- */
 export const DDS_MAGIC = Buffer.from("DDS ", "latin1");
 export const GLB_MAGIC = Buffer.from("glTF", "latin1");
 export const KTX1_IDENTIFIER = Buffer.from([
@@ -26,20 +9,54 @@ export const KTX2_IDENTIFIER = Buffer.from([
   0xab, 0x4b, 0x54, 0x58, 0x20, 0x32, 0x30, 0xbb, 0x0d, 0x0a, 0x1a, 0x0a,
 ]);
 
-const startsWith = (prefix: Uint8Array, magic: Uint8Array): boolean =>
-  prefix.length >= magic.length &&
-  magic.every((byte, index) => prefix[index] === byte);
-
-/** `DDS ` followed by a DDS_HEADER whose dwSize is 124. */
 export const hasDdsHeader = (prefix: Uint8Array): boolean =>
-  startsWith(prefix, DDS_MAGIC) && leU32(prefix, 4) === 124;
+  matchesMagic(prefix, DDS_MAGIC) &&
+  (prefix.length < 8 || readUint32At(prefix, 4, true) === 124);
 
-/** `glTF` followed by container version 2. */
+const endsInsideMagic = (
+  prefix: Uint8Array,
+  fileSize: number,
+  magic: Uint8Array,
+): boolean =>
+  prefix.length > 0 &&
+  prefix.length === fileSize &&
+  prefix.length < magic.length &&
+  prefix.every((byte, index) => byte === magic[index]);
+
+export const endsInsideDdsMagic = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean => endsInsideMagic(prefix, fileSize, DDS_MAGIC);
+
 export const hasGlbHeader = (prefix: Uint8Array): boolean =>
-  startsWith(prefix, GLB_MAGIC) && leU32(prefix, 4) === 2;
+  prefix.length >= GLB_MAGIC.length &&
+  matchesMagic(prefix, GLB_MAGIC) &&
+  (prefix.length < 8 || readUint32At(prefix, 4, true) === 2);
 
-export const hasKtx1Identifier = (prefix: Uint8Array): boolean =>
-  startsWith(prefix, KTX1_IDENTIFIER);
+export const endsInsideGlbMagic = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean => endsInsideMagic(prefix, fileSize, GLB_MAGIC);
 
-export const hasKtx2Identifier = (prefix: Uint8Array): boolean =>
-  startsWith(prefix, KTX2_IDENTIFIER);
+const KTX_IDENTIFIER_VERSION_BYTES = 6;
+
+const hasKtxIdentifier = (
+  prefix: Uint8Array,
+  fileSize: number,
+  identifier: Uint8Array,
+): boolean =>
+  matchesMagic(prefix, identifier) ||
+  (fileSize >= KTX_IDENTIFIER_VERSION_BYTES &&
+    fileSize < identifier.length &&
+    prefix.length === fileSize &&
+    prefix.every((byte, index) => byte === identifier[index]));
+
+export const hasKtx1Identifier = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean => hasKtxIdentifier(prefix, fileSize, KTX1_IDENTIFIER);
+
+export const hasKtx2Identifier = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean => hasKtxIdentifier(prefix, fileSize, KTX2_IDENTIFIER);

@@ -6,7 +6,6 @@ import { VERIFY_SOLIDITY_METADATA_CONTRACT } from "../../../src/contracts/evm/so
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-// A deliberately different commitment, so the supplied file mismatches.
 const HASH = `1220${"ab".repeat(32)}`;
 
 cliTest(

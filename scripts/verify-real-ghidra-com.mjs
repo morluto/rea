@@ -2,12 +2,13 @@
 import { canonicalOutputSchema } from "./lib/canonical-output-schema.mjs";
 import { closeVerifierResources } from "./lib/verifier-cleanup.mjs";
 import assert from "node:assert/strict";
+import { assertGhidraLoadImagesEqual } from "./lib/ghidra-load-image-parity.mjs";
 import {
   requireMcpLifecycleResult,
   requireMcpOutput,
   requireMcpToolError,
 } from "./lib/mcp-verifier-results.mjs";
-import { createHash } from "node:crypto";
+import { sha256 as digest } from "./lib/conformance-fixtures.mjs";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,7 +40,6 @@ import {
 } from "./lib/verifier-mcp-owner.mjs";
 import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 
-// This lane intentionally has no game paths, binary seeds or compiler dependency.
 if (process.argv.length !== 2)
   throw new Error("Usage: node scripts/verify-real-ghidra-com.mjs");
 if (!["linux", "darwin"].includes(process.platform))
@@ -94,7 +94,6 @@ const env = {
     : { JAVA_HOME: process.env.JAVA_HOME }),
 };
 
-// The CLI shares one command owner, created before the lane starts a tool.
 const commands = await createVerifierCommands();
 const transport = new StdioClientTransport({
   command: process.execPath,
@@ -213,8 +212,6 @@ await withVerifierFixture(workspaceFixture, async () => {
       instruction.bytes.replaceAll(" ", "").toLowerCase(),
       fixture.entry_hex,
     );
-    // This NOP follows the entry's terminating INT 20h and is not reached by
-    // either function. It remains valid instruction bytes outside the listing.
     const unlistedAddress = fixture.unlisted;
     const unlistedBytes = await call("read_bytes", {
       address: unlistedAddress,
@@ -254,8 +251,6 @@ await withVerifierFixture(workspaceFixture, async () => {
       true,
       JSON.stringify(ajv.errors),
     );
-    // Evidence format 1 has no legacy `undecodable` status: an unlisted
-    // address is `not-in-listing`, and the relabelled record is refused.
     assert.equal(nativeInstructionSchema.safeParse(unlisted).success, true);
     assert.equal(
       nativeInstructionSchema.safeParse({ ...unlisted, status: "undecodable" })
@@ -304,16 +299,7 @@ await withVerifierFixture(workspaceFixture, async () => {
       unlisted,
     );
     const cliImage = await cli("inspect-native-load-image");
-    const stable = (x) => ({
-      ...x,
-      observations: {
-        ...x.observations,
-        source_files: x.observations.source_files.map(
-          ({ name: _name, ...file }) => file,
-        ),
-      },
-    });
-    assert.deepEqual(stable(cliImage.normalized_result), stable(image));
+    assertGhidraLoadImagesEqual(cliImage.normalized_result, image);
     assert.deepEqual(
       (
         await cli("read-bytes", fixture.entry, [
@@ -333,7 +319,6 @@ await withVerifierFixture(workspaceFixture, async () => {
       comment: "Regular\nUnicode 註記",
       inline_comment: "Inline finding",
     };
-    // Prime provider inventories and the session snapshot before edits.
     await call("list_names");
     const updated = await call("annotate_native_function", changes);
     assert.equal(updated.annotations.name, changes.name);
@@ -341,8 +326,6 @@ await withVerifierFixture(workspaceFixture, async () => {
     assert.equal(updated.annotations.inline_comment, changes.inline_comment);
     assert.equal(updated.dossier.procedure.name, changes.name);
     assert.ok(updated.dossier.pseudocode.includes(changes.name));
-    // Exercise the documented recovery through the public MCP catalog on real
-    // Ghidra, rather than assuming the provider exposes direct comment methods.
     const contextCall = async (name, args) => {
       const definition = tools.find((tool) => tool.name === name);
       assert.ok(definition, `${name} must be advertised`);
@@ -635,9 +618,6 @@ async function verifyRejectedCom() {
       .catch(() => undefined);
     await fallbackOwner.closeConnection(connection);
   }
-}
-function digest(bytes) {
-  return createHash("sha256").update(bytes).digest("hex");
 }
 async function call(name, args = {}) {
   const value = await client.callTool(

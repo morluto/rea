@@ -21,7 +21,6 @@ import {
   type ElectronWindowConstructorSurface,
 } from "./electronWindowConstructorSurfaces.js";
 
-/** A renderer load belongs to an intact, source-proven BrowserWindow instance. */
 export const electronRendererLoadAuthority = (
   callee: t.Node,
   site: t.Node,
@@ -47,7 +46,6 @@ export const electronRendererLoadAuthority = (
     : undefined;
 };
 
-/** Source allocation identity, not a claim about runtime window/frame identity. */
 export const resolveElectronBrowserWindowReceiver = (
   node: t.Node,
   site: t.Node,
@@ -102,9 +100,6 @@ export const resolveElectronBrowserWindowReceiver = (
     constructorName === undefined
       ? undefined
       : electronWindowConstructor(constructorName);
-  // Receivers are admitted only for constructors whose capability entry proves
-  // the addressed surface, so a window-like construction never gains IPC or
-  // load facts the runtime would not produce.
   if (
     constructor === undefined ||
     !supportedReceiverPath(
@@ -122,8 +117,6 @@ export const resolveElectronBrowserWindowReceiver = (
     ]) !== true
   )
     return undefined;
-  // Only source-proven supported receivers justify the whole-file mutation pass.
-  // Keep every alias's consumed path and check at the original invocation site.
   completeSemanticSteps(index.indexMemberMutationFactsSteps());
   for (const alias of aliases)
     if (index.mayObserve(site, alias.receiver, alias.path)) return undefined;
@@ -138,9 +131,6 @@ const supportedReceiverPath = (
   path: readonly string[],
   surfaces: ElectronWindowConstructorSurface,
 ): boolean => {
-  // A constructor that owns its webContents accepts preferences, preload,
-  // renderer loads and scoped IPC through it; one that does not owns only the
-  // native frame, so none of those surfaces exist on the instance.
   if (!surfaces.webContents) return false;
   const operation = path.at(-1);
   if (operation === "loadFile" || operation === "loadURL")

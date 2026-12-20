@@ -25,6 +25,13 @@ and original zero-based producer ordinals; duplicate or out-of-range selections
 are input errors. Every record is validated before selection, so selecting one
 entry does not hide a malformed entry elsewhere.
 
+A capture view's `offset` counts rows in the selected Evidence. For the
+`--record 2 --record 0` example above, request one row at a time with
+`limit: 1`. At `offset: 0`, `normalized_result.items[0].ordinal` is `2` and
+its `location.pointer` is `/log/entries/2`. At `offset: 1`, the ordinal is
+`0` and the pointer is `/log/entries/0`. Use the pointer to locate the
+request in the HAR and the offset to advance through the view.
+
 For agent discovery over MCP, request `detail: "summary"`. REA retains the
 complete selected Evidence in the session and returns identity and counts.
 Use `normalized_result.parent_evidence_id` with `inspect_analysis_view`:
@@ -43,17 +50,35 @@ Preview pages select recorded HTTP headline fields, event names/times when
 present, original locations and byte descriptors; they omit headers, XML and
 payload content. Choose `detail: "complete"` in that view for exact record
 pages, including all sidecars. Offsets follow the parent's selected record
-order; producer ordinals remain unchanged. `total_records` counts the original
+order; producer ordinals remain unchanged. A page may stop before its requested
+row limit to fit the 1 MiB page budget. Continue from `coverage.next_offset`
+until it is null. `total_records` counts the original
 capture while `retained_records` and page coverage count records in the parent.
 An exhausted page does not establish absence from unselected records.
 
 Views do not reopen the file or rerun its decoder. They remain historical
 Evidence if the source changes or disappears; inspect the capture again to
-observe new bytes. The inspection tool's default `detail: "complete"` preserves
-existing inline delivery. For CLI use, save complete inspection JSON and pass
-it as inline Evidence to `inspect-analysis-view`; the same summary and capture
-page contracts apply. Large complete records can still exceed MCP's response
-budget; export the retained Evidence when a single record cannot fit.
+observe new bytes.
+
+`inspect_web_network_capture` is an
+[agent-budget operation](../../reference/limits-and-recovery.md#agent-result-budget).
+With `detail` omitted, the CLI and an MCP session that retains Evidence and
+offers `inspect_analysis_view` return complete Evidence inline when it fits the
+agent result budget, which defaults to 32,768 compact JSON bytes. Larger
+results include `delivery` facts and return a summary when it also fits. Follow
+`delivery.next` when present to page the retained complete record through
+`inspect_analysis_view`. When the summary is withheld, the CLI prints the
+delivery facts and MCP returns `resource_constraint` with its paging call at
+`details.reported_limits.agent_budget.next`. Sessions without retention or
+paging return complete Evidence within the transport limit.
+
+For CLI use, request `--detail complete`, save the inspection JSON, and pass it
+as inline Evidence to `inspect-analysis-view`. Use
+`--detail summary --evidence_output FILE` to save a bundle and print a compact
+summary. Explicit `detail: "complete"` requests the full Evidence inline, and
+explicit `detail: "summary"` requires an MCP session that retains Evidence. If a
+single complete record exceeds the page budget, export the retained Evidence to
+read that record in full.
 
 If decoding completes before cancellation or private-root cleanup fails, the
 failure retains the completed capture as Evidence with the requested record
@@ -98,7 +123,7 @@ The observed mitmproxy 12.2.3/12.3.1 `SaveHar` profile can emit `postData.text: 
 for a missing request body. REA preserves that reported null, omitting the
 optional field only from its validation copy for this exact producer profile;
 it does not invent an empty string or body bytes.
-The observed Playwright 1.58.2 and 1.64.1 profiles can report a bracketed IPv6
+The observed Playwright 1.58.2, 1.64.1 and 1.65.1 profiles can report a bracketed IPv6
 `serverIPAddress`, forwarded from Chromium's `remoteIPAddress` through
 [Playwright's HAR tracer](https://github.com/microsoft/playwright/blob/v1.64.1/packages/playwright-core/src/server/har/harTracer.ts).
 Chromium DevTools exports (declared as `WebInspector` `537.36`, the frozen
@@ -116,6 +141,10 @@ starts empty. REA retains that empty value in reported Evidence, omits the
 optional field only from its validation copy for this declared producer, and
 adds a record limitation that the server address is unknown. Other producers'
 empty addresses remain validation failures.
+The observed Playwright 1.64.1 and 1.65.1 profiles can retain `-1` for mandatory
+timings on failed requests. REA keeps those values and the failure, replacing
+`-1` with zero only in the disposable validation copy when `_failureText` is
+nonempty.
 
 Native mitmproxy decoding requires a caller-supplied **mitmdump 12.3.1 on
 Linux**. Set its absolute executable path:
@@ -275,9 +304,13 @@ Use `detail: "summary"`, then `inspect_analysis_view` with its retained parent:
 Filters intersect; an empty filter selects nothing. Field pages also accept
 `field_ids`, `frame_indices` and `schema_names`. Default field pages omit `text`,
 `schema_value` and enum alias inventories; select these columns when needed. Identity, source offset
-basis and body status survive column selection. Complete Evidence retains
-all decoded values, and ordinary capture previews expose counts. Page exhaustion
-covers retained facts only; a partial source does not establish absence.
+basis and body status survive column selection. A page may contain fewer rows
+than the requested limit to fit the 1 MiB analysis-view page budget; continue
+from `coverage.next_offset` with the same selection until it is null. If one
+selected row cannot fit, select fewer fields or narrow the selection. Complete
+Evidence retains all decoded values, and ordinary capture previews expose
+counts. Page exhaustion covers retained facts only; a partial source does not
+establish absence.
 
 Authenticated immutable parents reuse validation and the most recent field
 filter per capture. These caches live only with retained Evidence, hold references
@@ -322,8 +355,10 @@ not register or wrap the Fiddler MCP server.
 ## Reading the evidence
 
 - `artifact` identifies the caller-selected file and stable snapshot digest.
-- `records` preserve producer order/ordinals and original JSON pointers, byte
-  ranges, or SAZ member names. No live browser transaction or scenario IDs are invented.
+- `records` follow the requested order when you select records and producer
+  order otherwise. Each record keeps its producer ordinal and original JSON
+  pointer, byte range, or SAZ member name. No live browser transaction or
+  scenario IDs are invented.
 - `reported` retains the producer's fields. HAR container metadata is returned
   separately, with `log.entries` replaced by `null` and `records_pointer`
   identifying the record collection. This is an inspection representation,
@@ -610,8 +645,23 @@ and this workflow does not reopen targets or rerun static analysis.
 
 CLI uses the same comparison and standard Evidence publication. Put
 `application`, `capture` and optional `origin` in the input JSON; delivery uses
-flags. Complete detail is the CLI default. A summary requires a bundle so all
-facts and their source closure survive process exit:
+flags.
+
+MCP defaults to `detail: "summary"`. It retains the complete comparison and
+returns counts and source coverage instead of the full report; page the
+retained parent through `inspect_analysis_view` kind `endpoint-comparison`
+collections `static-endpoints`, `observed-groups` and `matches`. An explicit
+`view` overrides `detail` and returns that page in the first call.
+`detail: "complete"` returns all facts inline.
+
+On the CLI, omitting `--detail` applies the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+Complete Evidence returns inline when it fits. A larger result returns
+`delivery` information for recovering the comparison, with a summary when
+that also fits the budget. Pass
+`--detail complete` to return all facts inline. An explicit `--detail summary`
+or `--view` requires `--evidence_output`. The bundle keeps the comparison and
+its inputs for later `inspect-analysis-view` calls.
 
 ```bash
 rea compare-static-and-observed-endpoints /evidence/compare-input.json \
@@ -1174,6 +1224,13 @@ whole-capture admission. A refusal names the exhausted control; increase that
 control and retry the same unchanged capture after cleanup. No completed capture
 Evidence exists for a refused decode.
 
+The decoder has a separate 30,000 ms deadline from process start through
+exit. If `inspect_web_network_capture` reports `deadlineExpired` for
+`capture_timeout_ms`, it returns no partial capture. To allow more time,
+increase `capture_timeout_ms` (CLI `--capture-timeout-ms`) on the next
+inspection. This leaves the byte and nesting limits and the MCP client's
+own deadline unchanged.
+
 Observed decoder memory exhaustion returns `resource_constraint`, with the
 selected capture, applicable limits and retained process diagnostics. Raising
 host memory or `NODE_OPTIONS` does not raise the old-generation heap. Update
@@ -1304,7 +1361,10 @@ Trace pages omit nested lists and give their counts. Stream pages preserve
 exact byte totals but omit contributions, ranges and final-size lists. For
 those lists select `contributions`, `ranges` or `final-sizes` with all three
 stream selectors. `loss-declarations` and `incomplete-records` need only
-`trace_index`. Offsets count rows in that retained facet; defaults are 0 and 64. Missing or ambiguous selectors fail rather than choosing a connection.
+`trace_index`. Offsets count rows in that retained facet; defaults are 0 and 64.
+A page can return fewer rows than `limit` to fit the 1 MiB analysis-view page
+budget; continue from `coverage.next_offset`. If one row cannot fit, that page
+is refused and the complete parent Evidence remains available. Missing or ambiguous selectors fail rather than choosing a connection.
 
 These views page already interpreted facts without decoding again or opening
 the source, and work after its deletion. Facts still cover all recorded events

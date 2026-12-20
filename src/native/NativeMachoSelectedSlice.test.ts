@@ -82,8 +82,6 @@ it("binds the lipo row to one FAT entry and its selected thin header", async () 
       2,
     ),
   ).rejects.toThrow("CPU identity is unavailable");
-  // A file that ends inside the table it declares is cut short, measured
-  // against the file's own size.
   await expect(
     resolveSelectedMachoSlice({ ...source, bytes: 40 }, selected, 2),
   ).rejects.toMatchObject({
@@ -101,5 +99,11 @@ it("binds the lipo row to one FAT entry and its selected thin header", async () 
   bytes.writeUInt32BE(128, 16);
   await expect(
     resolveSelectedMachoSlice(source, selected, 2),
-  ).rejects.toThrow();
+  ).rejects.toMatchObject({
+    failure: {
+      kind: "malformed",
+      format: "macho",
+      detail: "Selected Mach-O slice overlaps another FAT entry",
+    },
+  });
 });

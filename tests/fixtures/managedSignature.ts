@@ -6,11 +6,8 @@ import {
   type SignatureTypeName,
 } from "../../src/domain/managed/managedMemberInspectorCore.js";
 import { buildManagedPeFixture } from "../../src/dotnet/ManagedPe.fixture.js";
-import { readManagedMetadataLayout } from "../../src/domain/managed/managedMetadataLayout.js";
-import { readManagedPeLayout } from "../../src/domain/managed/managedPeReader.js";
+import { readManagedFixtureMetadataLayout } from "../../src/dotnet/ManagedPeMetadata.fixture.js";
 
-// Supply real metadata rows for the TypeDefOrRef coordinates used by the
-// signature grammar and identity cases.
 const bytes = buildManagedPeFixture({
   typeSpecSignatures: [Buffer.from([0x08])],
   typeReferences: Array.from({ length: 9 }, (_, index) => ({
@@ -18,13 +15,7 @@ const bytes = buildManagedPeFixture({
     name: `Type${String(index + 2)}`,
   })),
 });
-const pe = readManagedPeLayout(bytes);
-if (pe.cli === null) throw new Error("Fixture has no CLI metadata");
-const layout = readManagedMetadataLayout(
-  bytes,
-  pe.rvaToOffset(pe.cli.metadata.rva, pe.cli.metadata.size, "cli.metadata"),
-  pe.cli.metadata.size,
-);
+const layout = readManagedFixtureMetadataLayout(bytes);
 
 export const signature = (
   blob: Buffer,

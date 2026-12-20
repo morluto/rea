@@ -2,6 +2,7 @@ import type { JsonValue } from "../jsonValue.js";
 import { err, ok, type Result } from "../result.js";
 import {
   detectStateFormat,
+  isTextualFormat,
   textualView,
   type DesktopStateFormat,
 } from "./stateFormats.js";
@@ -15,12 +16,9 @@ import {
 import { isRecord } from "../../kernel/isRecord.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
-/** Why an archive has no view; the exported reader words it the same. */
 export const UNREADABLE_ZIP = "not a readable zip archive";
-/** Why an entry whose data fails its checks has no view. */
 export const DAMAGED_ZIP_ENTRY = "its compressed data is damaged";
 
-/** What the central directory says of one entry, before it is read. */
 export interface ZipEntryHeader {
   readonly name: string;
   readonly size: number;
@@ -29,7 +27,6 @@ export interface ZipEntryHeader {
   readonly encrypted: boolean;
 }
 
-/** Why an entry is not read, checked in this order by both readers, or undefined; `spent` is the archive's bytes read so far. */
 export const zipEntryRefusal = (
   header: ZipEntryHeader,
   spent: number,
@@ -47,7 +44,6 @@ export const zipEntryRefusal = (
   return undefined;
 };
 
-/** An entry that was not read: its name and size, and why. */
 export const unreadZipEntry = (
   header: ZipEntryHeader,
   error: string,
@@ -60,18 +56,13 @@ export const unreadZipEntry = (
   view_error: error,
 });
 
-/** An entry's view for its format; one whose reader needs a tool, a worker or another archive opened is not read. */
 const entryView = (
   format: DesktopStateFormat,
   bytes: Uint8Array,
   policy: DesktopViewPolicy,
 ): Result<JsonValue, string> => {
+  if (isTextualFormat(format)) return textualView(format, bytes, policy);
   switch (format) {
-    case "text":
-    case "json":
-    case "keyfile":
-    case "xml":
-      return textualView(format, bytes, policy);
     case "sqlite":
       return err("a SQLite database inside an archive is not read");
     case "dconf":
@@ -83,7 +74,6 @@ const entryView = (
   }
 };
 
-/** An entry read from its uncompressed bytes by the readers and limits a file's view uses. */
 export const zipEntry = (
   header: ZipEntryHeader,
   bytes: Uint8Array,
@@ -101,7 +91,6 @@ export const zipEntry = (
   };
 };
 
-/** A zip archive's view: its file entries in archive order, up to the listing limit, and how many it has. */
 export const zipView = (
   entries: readonly JsonValue[],
   count: number,
@@ -111,21 +100,20 @@ export const zipView = (
   truncated: count > entries.length,
 });
 
-/** Whether an entry's view is missing or holds only part of it. */
+const viewIsCut = (view: JsonValue | undefined): boolean =>
+  isRecord(view) && view.truncated === true;
+
 const entryLeavesOut = (entry: JsonValue): boolean =>
   isRecord(entry) &&
   (typeof entry.view_error === "string" ||
     ((entry.format === "text" || entry.format === "xml") &&
-      isRecord(entry.view) &&
-      entry.view.truncated === true));
+      viewIsCut(entry.view)));
 
-/** Whether a zip view leaves anything out: entries past its listing, or what an entry's view lacks. */
 export const zipLeavesOut = (view: JsonValue | null): boolean =>
   isRecord(view) &&
   (view.truncated === true ||
     (Array.isArray(view.entries) && view.entries.some(entryLeavesOut)));
 
-/** The entry a pointer into a zip view goes into, `none` when it names an entry the view lacks, or undefined when it names none. */
 export const zipEntryAt = (
   view: JsonValue | null,
   pointer: string,
@@ -137,28 +125,27 @@ export const zipEntryAt = (
   return isRecord(entry.value) ? entry.value : undefined;
 };
 
-/** Formats an entry's view is read in; any other entry's `view` is `null` for want of one. */
-const VIEW_FORMATS: ReadonlySet<JsonValue> = new Set([
-  "text",
-  "json",
-  "keyfile",
-  "xml",
-]);
+export const zipEntryFormatAt = (
+  view: JsonValue | null,
+  pointer: string,
+): string | undefined => {
+  const entry = zipEntryAt(view, pointer);
+  return typeof entry === "object" && typeof entry.format === "string"
+    ? entry.format
+    : undefined;
+};
 
-/** Why an entry has no view a check can read: binary, unread, or of a format with none; undefined when it has one. */
 export const entryWithoutView = (
   entry: Record<string, JsonValue>,
 ): string | undefined => {
   if (typeof entry.view_error === "string")
     return `has no view: ${entry.view_error}`;
   if (entry.format === "binary") return "is binary and has no view";
-  return VIEW_FORMATS.has(entry.format ?? null) ? undefined : "has no view";
+  return typeof entry.format === "string" && isTextualFormat(entry.format)
+    ? undefined
+    : "has no view";
 };
 
-/**
- * The entry whose view a pointer goes into when it has none, so its `view` of
- * `null` is no JSON value, and why; `unread` when reading its view failed.
- */
 export const viewlessEntryAt = (
   view: JsonValue | null,
   pointer: string,
@@ -178,26 +165,17 @@ export const viewlessEntryAt = (
       };
 };
 
-/**
- * Whether a zip view leaves out what a pointer reaches: for a pointer into one
- * listed entry, only that entry; for an entry not listed, the listing; else anything.
- */
 export const zipLeavesOutAt = (
   view: JsonValue | null,
   pointer: string,
 ): boolean => {
   const entry = zipEntryAt(view, pointer);
   if (entry === undefined) return zipLeavesOut(view);
-  return entry === "none"
-    ? isRecord(view) && view.truncated === true
-    : entryLeavesOut(entry);
+  return entry === "none" ? viewIsCut(view) : entryLeavesOut(entry);
 };
 
-/** Whether an array in a zip view may lack members: the listing when it is cut, or an array in an entry whose view is. */
 export const zipArrayLeavesOut = (
   view: JsonValue | null,
   array: string,
 ): boolean =>
-  array === "/entries"
-    ? isRecord(view) && view.truncated === true
-    : zipLeavesOutAt(view, array);
+  array === "/entries" ? viewIsCut(view) : zipLeavesOutAt(view, array);

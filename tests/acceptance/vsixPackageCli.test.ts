@@ -12,9 +12,9 @@ import {
   vsixPackageFixture,
   vsixPackageMalformedManifestFixture,
 } from "../../src/vsix/VsixPackage.fixture.js";
-import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+// distinct-adapter: CLI checks web extension host entry point, extension identity/activation, malformed manifest limitations and CLI/MCP budget parity. MCP checks default summary framing, manifest description bounds, absolute path validation and Zstandard refusal facts.
 
 const vsixContract = contractNamed(
   VSIX_PACKAGE_TOOL_CONTRACTS,
@@ -136,7 +136,8 @@ cliTest(
     const report = completeVsixEvidenceSchema.parse(
       output.json,
     ).normalized_result;
-    const { call } = await connectLocalToolsMcp();
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
     const reply = await call("inspect_vsix_package", { path });
     expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
     expect(
@@ -147,11 +148,20 @@ cliTest(
 );
 
 cliTest.for([
-  { kind: "non-ZIP", bytes: Buffer.from("not a zip"), reason: "not a ZIP" },
+  {
+    kind: "non-ZIP",
+    bytes: Buffer.from("not a zip"),
+    reason: "not a ZIP",
+    failureKind: "unrecognized",
+  },
   {
     kind: "ZIP with no central directory",
-    bytes: Buffer.from([0x50, 0x4b, 0x03, 0x04]),
+    bytes: Buffer.concat([
+      Buffer.from([0x50, 0x4b, 0x03, 0x04]),
+      Buffer.alloc(26),
+    ]),
     reason: "ZIP archive is malformed",
+    failureKind: "malformed",
   },
 ])("refuses a $kind file through the public CLI", async (input, { cli }) => {
   const root = await createTestTempDirectory("rea-vsix-cli-invalid-");
@@ -166,7 +176,7 @@ cliTest.for([
     category: "unsupported_target",
     details: {
       operation: "inspect_vsix_package",
-      failure_kind: "malformed",
+      failure_kind: input.failureKind,
       reason: expect.stringContaining(input.reason),
     },
   });
@@ -197,7 +207,8 @@ cliTest(
     const root = await createTestTempDirectory("rea-vsix-provenance-");
     const path = join(root, "pkg.vsix");
     await writeFile(path, await vsixPackageFixture());
-    const { call } = await connectLocalToolsMcp();
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
     for (const maximum of [undefined, 67108864, 8192]) {
       const input = {
         path,
@@ -314,7 +325,8 @@ cliTest(
       present: true,
     });
     expect(cliReport.coverage.examined_manifest_bytes).toBeGreaterThan(2048);
-    const { call } = await connectLocalToolsMcp();
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
     const reply = await call("inspect_vsix_package", {
       path,
       max_manifest_bytes: 1024,

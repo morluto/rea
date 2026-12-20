@@ -1,6 +1,7 @@
 import { describe, expect, it, onTestFinished } from "vitest";
 
 import {
+  noProviderEffects,
   createFixtureProviderIdentity,
   observed,
 } from "../../../tests/fixtures/analysisExecution.js";
@@ -21,10 +22,9 @@ import { buildCapabilityInventory } from "../CapabilityInventory.js";
 import { offeredOperationAlternatives } from "../OperationAlternatives.js";
 
 const IDENTITY = createFixtureProviderIdentity();
-const GENERIC =
-  "This analysis is unavailable for the current target. Choose another analysis or target.";
+const DECLARED_UNAVAILABLE =
+  "Review details.reason, which names why the provider cannot run this operation. In a binary-analysis session, binary_session lists the operations available for the open target and provider; select one of those, or open a target that supports this analysis. Otherwise resolve the condition the reason names.";
 
-/** The owning formatter's remediation for exactly these offered tools. */
 const remediationFor = (operation: string, offered: readonly string[]) =>
   offeredOperationAlternatives(operation, (alternative) =>
     offered.includes(alternative),
@@ -43,19 +43,10 @@ const capability = (
         reason: `${operation} needs a loaded listing`,
       } as const)),
   cachePolicy: "live",
-  effects: {
-    mutatesArtifact: false,
-    launchesProcess: false,
-    mayShowUi: false,
-    mayAccessNetwork: false,
-    mayWriteFilesystem: false,
-    changesPermissions: false,
-    requiresRoot: false,
-  },
+  effects: noProviderEffects(),
   limitations: [],
 });
 
-/** A deep provider whose declared operations alone decide the offers. */
 const openSession = async (capabilities: readonly CapabilityDescriptor[]) => {
   const provider: AnalysisProvider = {
     identity: () => IDENTITY,
@@ -188,7 +179,7 @@ describe("undeclared navigation refusals", () => {
     const declared = await refusal(session, "next_address");
     expect(declared).toMatchObject({
       code: "capability_unavailable",
-      remediation: { action: GENERIC },
+      remediation: { action: DECLARED_UNAVAILABLE },
       details: { reason: "next_address needs a loaded listing" },
     });
     expect(declared.details).not.toHaveProperty("alternatives");

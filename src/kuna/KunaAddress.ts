@@ -1,7 +1,6 @@
 const isLowerHexCode = (code: number): boolean =>
   (code >= 48 && code <= 57) || (code >= 97 && code <= 102);
 
-/** Whether `value` is a canonical lowercase u64 hex address (`0x0` or `0x[1-9a-f][0-9a-f]{0,15}`). */
 export const isCanonicalKunaHexAddress = (value: unknown): value is string => {
   if (typeof value !== "string") return false;
   const { length } = value;
@@ -16,7 +15,6 @@ export const isCanonicalKunaHexAddress = (value: unknown): value is string => {
   return true;
 };
 
-/** Normalize a u64 selector without allocating a BigInt for unbounded digits. */
 export const normalizeKunaAddress = (value: unknown): string | undefined => {
   if (isCanonicalKunaHexAddress(value)) return value;
   if (typeof value !== "string") return undefined;
@@ -26,6 +24,5 @@ export const normalizeKunaAddress = (value: unknown): string | undefined => {
     : `0x${BigInt(`0x${match[1]}`).toString(16)}`;
 };
 
-/** Sort canonical hexadecimal addresses numerically without BigInt allocations. */
 export const compareKunaAddresses = (left: string, right: string): number =>
   left.length - right.length || (left < right ? -1 : left > right ? 1 : 0);

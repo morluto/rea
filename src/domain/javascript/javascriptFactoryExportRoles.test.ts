@@ -66,7 +66,6 @@ it.each([
 const webpackChunk = (factory: string): string =>
   `globalThis.webpackChunkApp.push([[1], {17${factory}}]);`;
 
-/** Run the inert fixture factory under Webpack's calling convention. */
 const conventionExports = (factory: string): string[] => {
   let table: Record<string, (...values: unknown[]) => void> = {};
   runInNewContext(webpackChunk(factory), {
@@ -135,7 +134,6 @@ it("binds a repeated sloppy parameter name to its last argument", () => {
   const factory =
     ": function (e, t, e) { e.exports = {ghost: 1}; t.second = 1; }";
   const analysis = analyzeJavaScriptStaticSource(webpackChunk(factory));
-  // Module source is strict, so the parser recovers from the name clash.
   expect(analysis.analysis_coverage.syntax.status).toBe("recovered");
   expect(analysis.bundler_registrations[0]?.modules[0]).toMatchObject({
     exports: conventionExports(factory),
@@ -201,7 +199,6 @@ it.each([
   expect(analysis.analysis_coverage.semantics.unknown_findings).toBe(1);
 });
 
-/** Exports plus every loader call made under Webpack's calling convention. */
 const conventionRun = (factory: string) => {
   let table: Record<string, (...values: unknown[]) => void> = {};
   runInNewContext(webpackChunk(factory), {

@@ -6,7 +6,6 @@ import { describe, expect, it } from "vitest";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { DesktopBuildSecrets } from "./DesktopBuildSecrets.js";
 
-// Made-up values, never real credentials.
 const FIRST = "e-Plum7-Kite-Throwaway-42";
 const SECOND = "e-Quince3-Lantern-Throwaway-77";
 
@@ -70,7 +69,12 @@ describe("build secrets of one server", () => {
     const secrets = new DesktopBuildSecrets(directory);
     await expect(
       secrets.keep("../escaped", Buffer.from(FIRST)),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({
+      _tag: "ProviderAdapterError",
+      userMessage: expect.stringContaining(
+        "\"../escaped\" as a withheld file's handle, which is not a secret's handle",
+      ),
+    });
     expect(await readdir(dirname(directory))).toEqual(["s"]);
   });
 });

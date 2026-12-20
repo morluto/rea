@@ -39,25 +39,24 @@ it("keeps duplicate registrations and source ordinals instead of overwriting abb
 });
 
 it("rejects damaged records even outside the selected page", () => {
-  for (const text of [
-    "",
-    "P\tmissing",
-    "F\tname\tabbr",
-    "P\tname\t",
-    "P\tUSB\tusb\nBAD",
-  ])
+  for (const [text, failure] of [
+    ["", "TShark returned an empty field glossary"],
+    ["P\tmissing", "Malformed TShark field glossary record at line 1"],
+    ["F\tname\tabbr", "Malformed TShark field glossary record at line 1"],
+    ["P\tname\t", "Malformed TShark field glossary record at line 1"],
+    ["P\tUSB\tusb\nBAD", "Malformed TShark field glossary record at line 2"],
+  ] as const)
     expect(() =>
       parseFieldDiscovery(
         text,
         inspectPacketFieldsInputSchema.parse({ limit: 1 }),
       ),
-    ).toThrow();
+    ).toThrow(failure);
 });
 
 it("ends an explicit full page at the record budget and continues it from offset + returned", () => {
   const text = "P\t" + "Long name ".repeat(30) + "\tabbr\n";
   const glossary = text.repeat(6000);
-  // Each record is charged six bytes per source byte plus 512 bytes.
   const perPage = Math.floor(
     FIELD_RECORD_BUDGET / ((Buffer.byteLength(text) - 1) * 6 + 512),
   );

@@ -3,22 +3,21 @@ import type { Logger } from "pino";
 import type { FridaInstrumentationPort } from "../ports/frida/FridaInstrumentationPort.js";
 import type { DirectAnalysis } from "../composition/directAnalysis.js";
 import type { CliInstance } from "./types.js";
+import type { CliJavaScriptAnalysisHost } from "./javascriptApplicationAnalysis.js";
 
-/** What a command registrar receives. */
 export interface CliRegistrationContext {
   readonly cli: CliInstance;
   readonly logger: Logger;
   readonly environment: Readonly<Record<string, string | undefined>>;
   readonly savedDefaults: ReadonlySet<string> | undefined;
   readonly fridaInstrumentation: FridaInstrumentationPort | undefined;
+  readonly javascriptAnalysis: CliJavaScriptAnalysisHost | undefined;
 }
 
-/** Context for registrars that run direct or provider analysis. */
 export interface CliAnalysisRegistrationContext extends CliRegistrationContext {
   readonly analysis: DirectAnalysis;
 }
 
-/** One command registrar: the module that defines it and how to call it. */
 export type CliCommandRegistration<Module = unknown> =
   | {
       readonly analysis: false;

@@ -1,4 +1,7 @@
-import type { StateRecordChronology } from "./StateRecordChronology.js";
+import type {
+  StateRecordChronology,
+  StateRecordFacts,
+} from "../environment/StateRecordChronology.js";
 import { jsonTextCodeUnits } from "../jsonSerialization.js";
 import type { JsonValue } from "../jsonValue.js";
 import {
@@ -11,7 +14,6 @@ import {
   requestJson,
   type StateDocument,
   type StateEntity,
-  type StateRecordFacts,
   type StateToolFacts,
   type StateType,
   type StateView,
@@ -61,7 +63,7 @@ import {
   readSpelledClocks,
   restampedFields,
 } from "./environmentStateWriteStamps.js";
-import { readClock } from "./environmentStateWriteValues.js";
+import { readClock } from "../environment/environmentStateWriteValues.js";
 import type { CreateEvidence } from "./environmentStateWriteExplain.js";
 import {
   noteAmpersands,
@@ -72,7 +74,7 @@ import {
   fittedClockFormat,
   matchesClockFormat,
   noteFixedWidths,
-} from "./environmentStateWriteClockFormats.js";
+} from "../environment/environmentStateWriteClockFormats.js";
 import {
   actionItemPath,
   observationNeeds,
@@ -91,55 +93,38 @@ import {
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 
-/** A plan under construction and the evidence the walk gathers for its verdict. */
 export interface WriteDraft {
   readonly plan: Mutable<StateWritePlan>;
-  /** The exemplar's observed entity, whose unruled fields a create keeps. */
   observed: JsonObject | undefined;
   candidates: InsertRule[];
   readonly confirmed: number[];
   contradictedBy: number | undefined;
   sideEffect: boolean;
   calls: number;
-  /** The scalar values each modelled update call showed and sent, and the fields it kept, which later rules must reproduce. */
   readonly updates: UpdateCall[];
-  /** The last value each sequence took, by field and, for a collection's sequence, collection; the next call must follow it. */
   readonly sequences: Map<string, number>;
-  /** Integers the exemplar showed in fields no rule wrote, above every value its type held, where a later call's sequence may start. */
   readonly starts: Map<string, number>;
-  /** Collections of accepted create calls, used to check late sequence adoption. */
   readonly createCollections: string[];
-  /** The largest integer each echoed field held on an accepted create, which a sequence adopted later must count past. */
   readonly sentLargest: Map<string, number>;
-  /** The collection a create writes into when its own path names no state type: the one its returned id was read under. */
   readonly linked?: string | undefined;
-  /** Fields an item action's call found already at the value it sets them to. */
   readonly steady: Set<string>;
-  /** Unsent clocks a call left as they were in its own second, which it cannot show it stamps. */
   readonly unstamped: Set<string>;
-  /** Members a call stored as sent with strings out of code-point order, which no plan may store sorted. */
   readonly kept: Set<string>;
-  /** A value a held entity or an accepted call showed each clock field at a fixed width in, which keeps it untrimmed. */
   readonly fixedWidth: Map<string, JsonValue>;
-  /** What explained a create's exemplar, kept until a later call widens the plan, which it may then explain again. */
   exemplarInput?: CreateEvidence | undefined;
-  /** How the calls a create plan accepted and the entities its type held spelled `&` in each slugged field. */
   readonly ampersands: Map<string, AmpersandSpelling>;
 }
 
-/** The value a draft fits a clock field against: one showing it at a fixed width, else the exemplar's. */
 export const clockEvidence = (
   draft: WriteDraft,
   field: string,
 ): JsonValue | undefined =>
   draft.fixedWidth.get(field) ?? ownMember(draft.observed, field);
 
-/** A write observation plus the fields its selected read view actually covers, if any. */
 type UpdateObservation = Observed & {
   readonly readFields?: readonly string[];
 };
 
-/** Response bodies, request bodies and budget the effects read. */
 export interface WriteIo {
   readonly withBody: <T>(
     ordinal: number,
@@ -155,11 +140,9 @@ export interface WriteIo {
   readonly queryOf: (ordinal: number) => string | null | undefined;
 }
 
-/** What the write gate reads: the manifest tools, the timeline, the read views and the initial state. */
 export interface WriteSimulationInput {
   readonly tools: readonly StateToolFacts[];
   readonly records: readonly StateRecordFacts[];
-  /** POST tools whose calls read state rather than change it. */
   readonly readOnly: ReadonlySet<string>;
   readonly chronology: StateRecordChronology;
   readonly views: ReadonlyMap<string, StateView>;
@@ -170,7 +153,6 @@ export interface WriteSimulationInput {
   readonly io: WriteIo;
 }
 
-/** What applying a recorded write reads besides the draft and the call. */
 export interface EffectContext {
   readonly state: SimulatedState;
   readonly io: WriteIo;
@@ -180,63 +162,42 @@ export interface EffectContext {
     record: StateRecordFacts,
     exclude?: number,
   ) => boolean;
-  /** Whether a record may change state: a write the capture does not show reading only. */
   readonly isWrite: (record: StateRecordFacts) => boolean;
   readonly viewOf: (ordinal: number) => StateView | undefined;
+  readonly checkedCollections?: (type: string) => Iterable<string>;
   readonly idField: (type: string) => string;
-  /** Fields of a type whose values change on their own, which no read checks. */
   readonly volatileOf: (type: string) => ReadonlySet<string>;
-  /** Mark a later read as a create's or update's observation, so it does not check that write. */
   readonly observed: (ordinal: number) => void;
-  /** Whether an unmodelled write may have changed the entity since the state last saw it. */
   readonly unknown: (type: string, collection: string, id: string) => boolean;
-  /** A document as the initial state holds it: its path, and the value serving also reads member types from. */
   readonly initialDocument: (tool: string) => StateDocument | undefined;
-  /** The entities of a type the initial state held, whose values a sequence never reuses. */
   readonly startedWith: (type: string) => readonly StateEntity[];
-  /** Fields the type's item views show that no initial entity holds, which an answer leaves out for an entity without them. */
   readonly laterFields: (type: string) => ReadonlySet<string>;
-  /** Whether another tool's modelled write to the target awaits a check, which a later read must still make. */
   readonly pending: (target: string) => boolean;
 }
 
-/** One recorded write: the record, its timeline index, its tool, and whether its plan only takes the recorded outcome. */
 export interface WriteStep {
   readonly record: StateRecordFacts;
   readonly index: number;
   readonly tool: StateToolFacts;
-  /** Set once the plan has a reason: the write only brings the state to its recorded outcome. */
   readonly observeOnly: boolean;
-  /** Whether the call sent the query serving pins, its exemplar's, as every call before the plan is built does. */
   readonly pinned: boolean;
-  /** A bulk response already classified by its owning body lease. */
   readonly response?: WriteResponse;
-  /** Its entity at the exact source pointer, or null when that response shows none. */
   readonly responseObservation?: Observed | null;
 }
 
-/**
- * What applying a recorded write did: the modelled effect (attributable to the tool), the
- * recorded outcome when the model does not explain it (not attributable), or nothing known.
- */
 export type EffectResult =
   | {
       readonly kind: "applied";
       readonly targets: readonly string[];
       readonly entity?: WrittenEntity;
-      /** The fields an update wrote, or the pointers a document write wrote; a create writes the whole entity. */
       readonly fields?: readonly string[];
-      /** Set when the fields are a document's pointers, each covering the members under it. */
       readonly pointers?: boolean;
-      /** A document replacement's object, as a pointer: it overwrites every earlier effect under it, though it claims only its members. */
       readonly overwrites?: readonly string[];
-      /** The fields an update sent or changed, derived ones included, and those of them its increments add to. */
       readonly changed?: {
         readonly fields: readonly string[];
         readonly accumulated: readonly string[];
       };
       readonly inserted?: string;
-      /** Validated update-response fields, before a later read restamps stored clocks. */
       readonly responseFields?: JsonObject;
     }
   | {
@@ -246,7 +207,6 @@ export type EffectResult =
     }
   | { readonly kind: "unknown" };
 
-/** The entity a write changed, by type, collection and id. */
 export interface WrittenEntity {
   readonly type: string;
   readonly collection: string;
@@ -258,7 +218,6 @@ export const UNKNOWN: EffectResult = { kind: "unknown" };
 export const built = (draft: WriteDraft): boolean =>
   draft.plan.exemplar_ordinal !== null;
 
-/** Give an unbuilt plan its reason; a built plan keeps its model. */
 export const fail = (
   draft: WriteDraft,
   step: WriteStep,
@@ -267,7 +226,6 @@ export const fail = (
   if (!built(draft) && !step.observeOnly) draft.plan.reason = reason;
 };
 
-/** A recorded call the built model does not explain disqualifies the plan. */
 export const refuse = (
   draft: WriteDraft,
   step: WriteStep,
@@ -276,7 +234,6 @@ export const refuse = (
   if (!step.observeOnly) draft.plan.reason = reason;
 };
 
-/** Shared request interpretation: the object's own fields take precedence over a one-element envelope. */
 export const requestBodyPlan = (
   context: EffectContext,
   step: WriteStep,
@@ -301,7 +258,6 @@ export const callOf = (
   body,
 });
 
-/** The fields of each entity of a type with an id, as the replayed state holds them. */
 export const referencedIn =
   (context: EffectContext) =>
   (type: string, id: string): JsonObject[] =>
@@ -327,16 +283,11 @@ export const searchFrom = (context: EffectContext, step: WriteStep) => ({
   queryOf: context.io.queryOf,
 });
 
-/** The later item reads of the entity a write resolved, as a forward search finds them. */
-export const itemReads = (
-  context: EffectContext,
-  entity: {
-    readonly type: string;
-    readonly idField: string;
-    readonly collection: string;
-    readonly id: string;
-  },
-) => ({
+interface ItemReadTarget extends WrittenEntity {
+  readonly idField: string;
+}
+
+export const itemReads = (context: EffectContext, entity: ItemReadTarget) => ({
   ...entity,
   held: () => true,
   isWrite: context.isWrite,
@@ -346,16 +297,10 @@ export const itemReads = (
   },
 });
 
-/** The entity an update's response shows, located by its identity, else a later item read of the target the write resolved. */
 const updatedObservation = (
   context: EffectContext,
   step: WriteStep,
-  entity: {
-    readonly type: string;
-    readonly idField: string;
-    readonly collection: string;
-    readonly id: string;
-  },
+  entity: ItemReadTarget,
   observing: {
     readonly required: readonly string[];
     readonly borrow: boolean;
@@ -392,15 +337,19 @@ const updatedObservation = (
   if (!borrow) return undefined;
   const later = laterObservation(searchFrom(context, step), {
     ...itemReads(context, entity),
-    // With an answer or without one, only a read whose view shows every learned clock shows what this call stamped.
-    covers: (view) => required.every((field) => view.fields.includes(field)),
+    covers: (view) => {
+      let fields: Set<string> | undefined;
+      return required.every((field, index) =>
+        index < 3
+          ? view.fields.includes(field)
+          : (fields ??= new Set(view.fields)).has(field),
+      );
+    },
   });
   if (later === undefined) return own;
   const readFields = viewFields(context.viewOf(later.ordinal));
   context.observed(later.ordinal);
   const object = { ...own?.object, ...later.object };
-  // For covered fields, the later read's omission is evidence too; do not fill it back
-  // from an earlier write response. Fields outside that view retain response evidence.
   for (const field of readFields ?? [])
     if (!Object.hasOwn(later.object, field)) delete object[field];
   return {
@@ -410,7 +359,6 @@ const updatedObservation = (
   };
 };
 
-/** Add what a later call of an update showed to its plan: members, their stored types, fixed values and rules not seen before. */
 const refineUpdate = (
   context: EffectContext,
   draft: WriteDraft,
@@ -431,7 +379,6 @@ const refineUpdate = (
     evidence.explained.rules.map((rule) => [rule.field, rule]),
   );
   plan.rules = [
-    // A later call may be the first to show an echoed array sorted.
     ...plan.rules.map((rule) => {
       const shown = later.get(rule.field);
       return shown === undefined
@@ -445,7 +392,6 @@ const refineUpdate = (
   ];
 };
 
-/** Count the sent values of fixed members a plan keeps, which outlive the request body they were read from. */
 export const retainFixed = (
   io: Pick<WriteIo, "retain">,
   fixed: readonly { readonly sent: JsonValue }[],
@@ -453,7 +399,6 @@ export const retainFixed = (
   if (fixed.length > 0) io.retain(64 + jsonTextCodeUnits(fixed) * 2);
 };
 
-/** Retain only exemplars that may acquire a composed rule; state already owns and charges their entity facts. */
 export const retainCreateExemplar = (
   io: Pick<WriteIo, "retain">,
   input: CreateEvidence,
@@ -467,9 +412,6 @@ export const retainCreateExemplar = (
     )
   )
     return undefined;
-  // Snapshot arrays borrow immutable entity fields whose state charges last
-  // throughout simulation. Their containers and the request reader's temporary
-  // facts need their own retained charge before the draft adopts them.
   const references = [...new Set([input.collection, input.type])].reduce(
     (count, items) => count + items.length,
     0,
@@ -487,7 +429,6 @@ export const retainCreateExemplar = (
   return input;
 };
 
-/** An update's targets, and its recorded outcome: the entity takes what its observation shows, attributed to no tool. */
 const outcomes = (
   context: EffectContext,
   entity: StateEntity,
@@ -506,16 +447,10 @@ const outcomes = (
   return { targets, target, recorded };
 };
 
-/** The item read after an update that spells a clock the update stamped at a coarser precision, which serving stores it as. */
 const spelledReadBack = (
   context: EffectContext,
   step: WriteStep,
-  target: {
-    readonly type: string;
-    readonly idField: string;
-    readonly collection: string;
-    readonly id: string;
-  },
+  target: ItemReadTarget,
   call: { readonly rules: readonly FieldRule[]; readonly after: JsonObject },
 ): ObservedRead | undefined => {
   const read = laterObservation(
@@ -537,7 +472,6 @@ const spelledReadBack = (
     : undefined;
 };
 
-/** The object the plan's kept read-back shows, which serving spells every update's clocks by. */
 const keptRead = (
   search: ObservationSearch,
   read: ObservedRead | undefined,
@@ -549,7 +483,6 @@ const keptRead = (
         return isObject(object) ? object : undefined;
       });
 
-/** Build an update plan from its exemplar, or add what a later call showed. */
 const buildUpdate = (
   context: EffectContext,
   draft: WriteDraft,
@@ -602,25 +535,18 @@ const buildUpdate = (
   );
 };
 
-/**
- * Apply a recorded update to the held entity, explaining every change it made. An update the
- * model does not explain, or of an entity an unmodelled write may have changed, brings the
- * entity to what it recorded instead and is not attributed to the tool.
- */
 export const applyUpdate = (
   context: EffectContext,
   draft: WriteDraft,
   step: WriteStep,
 ): EffectResult => {
   const action = draft.plan.address?.by === "action";
-  // The entity as serving names it.
   const named = itemTarget(context.state, draft.plan.target!, {
     path: action ? actionItemPath(step.record.path) : step.record.path,
   });
   return updateEntity(context, draft, step, { ...named, request: true });
 };
 
-/** Apply a recorded update to the held entity a call names, with the members it wrote to that entity. */
 export const updateEntity = (
   context: EffectContext,
   draft: WriteDraft,
@@ -659,10 +585,7 @@ export const updateEntity = (
     return UNKNOWN;
   }
   const { targets, target, recorded } = outcomes(context, entity, after.object);
-  // An unknown baseline cannot establish this call's changes. Keep its outcome
-  // without creating or refining rules from values another write may have changed.
   if (context.unknown(type, collection, id)) return recorded();
-  // Only confirmed absence makes a bodyless action; malformed or unretained content stays unknown.
   const body =
     "body" in named
       ? named.body
@@ -697,7 +620,6 @@ export const updateEntity = (
       references: draft.plan.rules.filter((rule) => rule.rule === "reference"),
     }),
   );
-  // An action a later call shows flipping back what an earlier one set toggles it.
   const { rules, later } = toggledRules(
     fitted.rules,
     fitted.explained.rules,
@@ -712,12 +634,10 @@ export const updateEntity = (
     refuse(draft, step, "unexplained-change");
     return recorded();
   }
-  // What the read after the call showed, for members its answer left out that a default must agree with.
   const read = laterObservation(
     searchFrom(context, step),
     itemReads(context, { type, idField, collection, id }),
   )?.object;
-  // Each call with a known baseline must agree with the plan.
   if (
     built(draft) &&
     (contradictsPlan(
@@ -726,8 +646,6 @@ export const updateEntity = (
       after.object,
       explained,
     ) ||
-      // A member calls left out is cleared by every one or by none.
-      // A reference this call or an earlier one showed counts its member as the field's, whichever came first.
       defaultsDisagree(explained.body.defaults, { earlier: draft.updates }, [
         ...rules,
         ...explained.rules,
@@ -744,7 +662,6 @@ export const updateEntity = (
   draft.plan.rules = rules;
   noteFixedWidths(draft.fixedWidth, after.object);
   buildUpdate(context, draft, step, { after, explained, idField });
-  // Serving stores the clocks it stamps as the read after the update spells them.
   const readBack = spelledReadBack(
     context,
     step,
@@ -760,7 +677,6 @@ export const updateEntity = (
       observation: { ...draft.plan.observation, read: readBack },
     });
   noteAmpersands(draft.ampersands, explained.rules, after.object);
-  // Serving reads the plan's observation, so the gate does too; generated values are this call's.
   const written = updatedFields(
     draft.plan,
     { before: entity.fields, observed: draft.observed! },
@@ -791,7 +707,6 @@ export const updateEntity = (
     { before: entity.fields, after: after.object, sent: body, kept, read },
     explained.unstamped,
   );
-  // Response reproducibility is established before the read owner adopts a stored clock spelling; serving spells every update's clocks as the plan's kept read-back does, so replay does too.
   const search = searchFrom(context, step);
   const stored = readSpelledClocks(
     draft.plan.rules,
@@ -818,7 +733,6 @@ export const updateEntity = (
   };
 };
 
-/** A later update's clocks in the plan's format, and the plan's rules widened to the trimmed spelling the call showed when one covers both, its siblings with it wherever the call's values fit; the plan adopts them only once the call is checked. */
 const fitUpdateClocks = (
   draft: WriteDraft,
   after: JsonObject,
@@ -827,9 +741,13 @@ const fitUpdateClocks = (
   readonly explained: ReturnType<typeof explainUpdate>;
   readonly rules: FieldRule[];
 } => {
-  if (!built(draft)) return { explained, rules: draft.plan.rules };
+  if (!built(draft) || !draft.plan.rules.some(({ rule }) => rule === "clock"))
+    return { explained, rules: draft.plan.rules };
+  const byField = new Map<string, FieldRule>();
+  for (const rule of explained.rules)
+    if (!byField.has(rule.field)) byField.set(rule.field, rule);
   const rules = draft.plan.rules.map((rule) => {
-    const later = explained.rules.find((other) => other.field === rule.field);
+    const later = byField.get(rule.field);
     if (
       rule.rule !== "clock" ||
       later?.rule !== "clock" ||
@@ -869,7 +787,6 @@ const fitUpdateClocks = (
   };
 };
 
-/** Serving regenerates a learned clock on every update, so recorded calls must advance it. */
 const contradictsGeneratedClock = (
   before: JsonObject,
   after: JsonObject,
@@ -877,7 +794,6 @@ const contradictsGeneratedClock = (
   explained: ReturnType<typeof explainUpdate>,
 ): boolean =>
   rules.some((rule) => {
-    // A clock left in the call's own second cannot show whether it advanced.
     if (
       rule.rule !== "clock" ||
       !Object.hasOwn(after, rule.field) ||
@@ -901,7 +817,6 @@ const contradictsGeneratedClock = (
     );
   });
 
-/** Whether a later call explains its changes otherwise than the plan: rules for unsent changes hold for every call, so each call must agree with the others. */
 const contradictsPlan = (
   draft: WriteDraft,
   before: JsonObject,

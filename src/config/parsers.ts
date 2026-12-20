@@ -5,7 +5,6 @@ import { nulFreeStringSchema } from "../domain/localPath.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { safeParseJson } from "../domain/safeJson.js";
 
-/** Decode explicitly selected reference-source exclusion patterns. */
 export const parseStringArray = (
   encoded: string,
   name: string,
@@ -13,7 +12,6 @@ export const parseStringArray = (
   return parseConfiguredStringArray(encoded, name, z.string().min(1));
 };
 
-/** Decode Hopper arguments while preserving meaningful empty argv entries. */
 export const parseLoaderArgs = (
   encoded: string | undefined,
 ): Result<readonly string[], ConfigurationError> => {

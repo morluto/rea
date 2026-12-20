@@ -13,6 +13,19 @@ Format 1 uses an 84-byte header, no pack or member flags, and absolute member
 offsets in the complete source file, including an embedded executable carrier.
 Its reported flags and file base are zero because those fields are absent.
 Zero-offset removal records remain unsupported; REA does not apply patches.
+A `GDPC` file cut short inside its fixed header (84 bytes for format 1, 96 for
+format 2 and 104 for formats 3 and 4) is reported as a truncated target failure
+with `details.field: "header"`, `details.offset`, `details.available_bytes` and
+`details.required_bytes`, not as a malformed pack. A file that ends inside the
+four-byte `GDPC` magic is reported the same way with the 84-byte format 1
+requirement, because no format version byte is available.
+
+Formats 3 and 4 can have a complete header but stop before the declared
+directory. For example, a 104-byte pack with directory offset 128 reports
+`failure_kind: "truncated"`, `field: "directory"`, `available_bytes: 104`
+and `required_bytes: 128` in `details`. The required size reaches only the
+start of the directory. Obtain the complete pack before retrying. A directory
+offset outside the supported integer range is reported as `malformed`.
 
 Inspection retains the original header and directory facts, including engine
 version, flags, declared file count, source paths, offsets and declared MD5.
@@ -26,7 +39,8 @@ and an explicit untrusted contradiction. An all-zero MD5 is an unknown claim,
 not a verified digest.
 
 Artifact comparison pairs members by `logical_path`, the stored path without
-`res://`, and compares their bytes and occurrence facts. It does not compare
+`res://` and any redundant leading `/` or `./` segments after it, and compares
+their bytes and occurrence facts. It does not compare
 `godot-pck-entry` metadata. Godot 4.3
 [stores `res://` paths](https://github.com/godotengine/godot/blob/77dcf97d82cbfe4e4615475fa52ca03da645dbd8/editor/export/editor_export_platform.cpp#L228)
 and [keys members by them](https://github.com/godotengine/godot/blob/77dcf97d82cbfe4e4615475fa52ca03da645dbd8/core/io/file_access_pack.cpp#L50-L52).
@@ -39,8 +53,8 @@ stored `source_path` would mark every member changed between such exports.
 REA normalizes Unicode to NFC, so a member renamed only between Unicode forms
 compares unchanged, although Godot treats it as another path. Godot reads `\`
 as `/` and REA keeps it literal, so a member spelled with backslashes compares
-as removed and added. Directory order and offsets are layout. The encryption
-bit, the only member flag REA admits, is the occurrence's `encrypted` field. A
+as removed and added. Directory order and offsets are layout. For stored
+members, the encryption flag is the occurrence's `encrypted` field. A
 member whose encryption changes compares `unknown` in `metadata` and
 `availability`: the change is known, but REA does not read encrypted bytes,
 so whether the script changed is unknown. Godot's exporter
@@ -54,6 +68,24 @@ an all-zero MD5 that records no claim, stays `unknown` in `metadata` and
 `availability`: the claim's presence differs, and one claim does not prove
 the script changed.
 
+## Extract names that normalize to one path
+
+A single pack can contain two spellings of `res://café.txt`. One stores
+`é` as U+00E9 and the other stores U+0065 followed by U+0301. Inventory
+retains both occurrences with the same `logical_path` of `café.txt`.
+Extracting them together fails with a path collision.
+
+Run `rea inspect-artifact ./game.pck --detail complete --json` and find
+both occurrences in the inventory. Check `format_metadata.source_path`
+and `format_metadata.index` to distinguish them even if your terminal
+displays the names identically. Set `first_id` and `second_id` to the
+respective `occurrence_id` values and use two new directories:
+
+```sh
+rea extract-artifact ./game.pck --occurrence-id "$first_id" --output-root "$PWD/first" --json
+rea extract-artifact ./game.pck --occurrence-id "$second_id" --output-root "$PWD/second" --json
+```
+
 ## CLI
 
 Start with a compact summary and keep the complete Evidence bundle:
@@ -66,9 +98,37 @@ rea extract-artifact /artifacts/game.pck --json
 
 Summary delivery requires `--evidence_output` and never overwrites that file.
 The response contains `summary` Evidence and an `evidence_bundle` receipt.
-Without `--detail summary`, inspection keeps its complete inline delivery.
-Extraction creates a new temporary directory and returns its path. It rejects
-unsafe paths and verifies container identity before creating output.
+
+## Delivery
+
+`inspect_artifact` and `extract_artifact` use the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget)
+when `detail` is omitted. Complete Evidence that fits the budget appears inline.
+
+On the CLI, an over-budget result includes `delivery` facts. When
+`delivery.next` is present, use it to page saved Evidence. Use
+`delivery.rerun` when it supplies recovery options. For an inspection,
+`--evidence_output PATH` saves a complete bundle or `--detail complete`
+prints the complete record inline. Repeating an extraction creates another
+output directory.
+
+An MCP session that retains Evidence and offers `inspect_analysis_view`
+returns an over-budget record's summary in `summary`. Follow `delivery.next`
+to page the complete record. Use `summary.normalized_result.parent_evidence_id`
+with the `inventory` view for inspection or `artifact-extraction` for the
+written-file list. The extraction view supports exact path, glob, and
+artifact ID.
+
+If the summary exceeds the budget or cannot be retained, MCP returns
+`resource_constraint`. Follow `details.reported_limits.agent_budget.next`
+to page the retained complete record. Other MCP sessions return complete
+Evidence within the transport limit. Setting `detail: "complete"` requests
+complete inline Evidence within that same limit. Successfully extracted
+files remain available regardless of delivery.
+
+Without an explicit output root, extraction creates a new temporary directory
+and returns its path. It rejects unsafe paths and verifies container identity
+before creating output.
 
 The same CLI commands locate a PCK at the beginning of a file or through its
 12-byte EOF trailer in an executable carrier. They do not scan arbitrary
@@ -143,7 +203,10 @@ are not evidence of absence.
 Encrypted directories retain their header and declared file count with unknown
 entry coverage. Individually encrypted members retain directory metadata with
 unknown content identity; REA does not decrypt them. Sparse bundles likewise
-retain header facts with unknown member coverage. Extraction refuses an
+retain header facts with unknown member coverage. For formats 2–4,
+flagged patch removal records are omitted from the stored-file inventory.
+The reader reports their count and unknown coverage, and keeps the ordinary
+members available. Extraction refuses an
 unreadable directory or encrypted member. This capability does not recover
 keys, decode Godot resources, decompile GDScript bytecode, analyze signals,
 apply patch/removal entries or execute targets.

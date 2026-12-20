@@ -152,7 +152,6 @@ const failingHttpConnection = (
   credential: string,
   response: Response | Error,
 ) => {
-  // Exercise the real SDK consumer with an explicitly simulated Fetch boundary.
   vi.stubGlobal(
     "fetch",
     response instanceof Error
@@ -665,6 +664,9 @@ it("uses the actual SDK abort outcome to preserve the caller reason", async () =
     idaConnectionDependencies(),
   );
   const controller = new AbortController();
+  controller.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
   const reason = { caller: "exact opaque reason" };
   try {
     await connection.connect();
@@ -706,7 +708,6 @@ it("keeps a real SDK physical failure when abort arrives during its outer unwind
     .spyOn(Client.prototype, "callTool")
     .mockImplementation(function (this: Client, params, options) {
       return callTool.call(this, params, options).catch((cause: unknown) => {
-        // The SDK has already rejected this request. Delay only its outer unwind.
         queueMicrotask(() => controller.abort(reason));
         throw cause;
       });
@@ -815,17 +816,21 @@ it("keeps error, truncation and native-text precedence ahead of structured JSON 
 });
 
 it("requires a valid content array even when IDA supplies structured evidence", () => {
-  for (const content of [
-    "invalid",
-    undefined,
-    null,
-    {},
-    [null],
-    [{ type: "text", text: 42 }],
-  ])
+  for (const [content, path] of [
+    ["invalid", ["content"]],
+    [undefined, ["content"]],
+    [null, ["content"]],
+    [{}, ["content"]],
+    [[null], ["content", 0]],
+    [[{ type: "text", text: 42 }], ["content", 0, "text"]],
+  ] as const)
     expect(() =>
       decodeIdaToolResult({ content, structuredContent: { observed: true } }),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        issues: [expect.objectContaining({ path, code: "invalid_type" })],
+      }),
+    );
 });
 
 it("selects structured IDA evidence ahead of text while admitting mixed content", () => {
@@ -841,13 +846,22 @@ it("selects structured IDA evidence ahead of text while admitting mixed content"
       content: [image, { type: "text", text: '{"fallback":true}' }],
     }),
   ).toEqual({ fallback: true });
-  for (const structuredContent of [null, [], "invalid", { observed: Infinity }])
+  for (const [structuredContent, path] of [
+    [null, ["structuredContent"]],
+    [[], ["structuredContent"]],
+    ["invalid", ["structuredContent"]],
+    [{ observed: Infinity }, []],
+  ] as const)
     expect(() =>
       decodeIdaToolResult({
         content: [{ type: "text", text: "fallback" }],
         structuredContent,
       }),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        issues: [expect.objectContaining({ path, code: "custom" })],
+      }),
+    );
   expect(() => decodeIdaToolResult({ content: [image] })).toThrow(
     "empty observation",
   );
@@ -862,13 +876,24 @@ it("selects structured IDA evidence ahead of text while admitting mixed content"
 });
 
 it("requires complete native IDA JSON text despite usable structured content", () => {
-  for (const content of [[], [{ type: "text", text: "plain text" }]])
+  for (const [content, refusal] of [
+    [[], "Native IDA MCP omitted its complete JSON text result."],
+    [
+      [{ type: "text", text: "plain text" }],
+      "IDA MCP returned malformed JSON text.",
+    ],
+  ] as const)
     expect(() =>
       decodeIdaToolResult(
         { content, structuredContent: { observed: true } },
         "native",
       ),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        _tag: "AnalysisProtocolError",
+        message: refusal,
+      }),
+    );
 });
 
 const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -985,7 +1010,6 @@ it("preserves independent transport-close and exact rejected response-cancellati
     expect(cancel).toHaveBeenCalledOnce();
   } finally {
     transportClose.mockRestore();
-    // A rejected Web Stream cancel cannot be retried; keep its exact failure.
     await connection.close().catch(() => undefined);
   }
 });
@@ -1201,6 +1225,9 @@ it("closes an acquired parked error reader after caller abort and preserves the 
   });
   const connection = cleanupConnection();
   const controller = new AbortController();
+  controller.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
   const reason = { caller: "parked diagnostic abort" };
   try {
     await connection.connect();

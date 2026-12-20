@@ -1,0 +1,122 @@
+# WPF BAML documents
+
+A WPF assembly compiles each XAML page, window and resource dictionary to BAML
+and embeds it in its `<Assembly>.g.resources` set. Use
+`rea inspect-baml view.baml --json` or MCP `inspect_baml` to decode one such
+document without loading WPF, .NET or the document's own assemblies.
+
+`inspect_artifact` recognises a file that starts with the MSBAML header as
+`baml` and proposes `inspect_baml`. A 5- to 15-byte file that holds the start
+of that header is recognised too, and `inspect_baml` reports it as truncated at
+`details.field: "header"`. To reach the BAML of an application:
+
+```sh
+rea inspect-artifact App.exe --json
+rea extract-artifact App.exe --output-root /absolute/assembly --json
+rea extract-artifact /absolute/assembly/App.g.resources --output-root /absolute/views --json
+rea inspect-baml /absolute/views/views/mainwindow.baml --json
+```
+
+With detail omitted, the CLI and a retaining MCP session that offers
+`inspect_analysis_view` deliver the complete report inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+The summary of a larger report includes the artifact identity, format,
+`class_name`, coverage and counts of assemblies, types, elements, bindings and
+resource references.
+
+MCP delivers the summary when it fits the budget and can be retained. Use
+`normalized_result.parent_evidence_id` with `inspect_analysis_view` kind
+`evidence-json` to page the complete report. When the summary exceeds the
+budget or cannot be retained, MCP returns `resource_constraint`. Follow
+`details.reported_limits.agent_budget.next` to page the retained complete
+report. MCP sessions without retention or paging return complete Evidence
+within the transport limit.
+
+The CLI can deliver a fitting summary even if `--no-retain` disables the cache
+or a cache save fails. If `delivery.retained` is `"not-retained"`, follow
+`delivery.rerun` to recover the complete report. An over-budget summary is
+withheld and its delivery facts remain. Follow `delivery.next` when present
+to page a saved report, or use `evidence_bundle.path` as an `evidence-file`
+source. Combine `--detail summary` with `--evidence_output` to save the full
+report to a path you choose.
+
+`--detail complete` / `detail: "complete"` requests the full report inline
+even when it exceeds the budget. `detail: "summary"` retains the complete
+report and returns the summary without attempting inline delivery. Delivery
+detail does not change decoding, coverage or the per-call limits below.
+
+```sh
+rea inspect-baml /absolute/views/views/mainwindow.baml --detail complete --json
+```
+
+The complete report contains:
+
+- the BAML version, the declared assemblies and types, XML namespaces and
+  their CLR mappings;
+- `class_name`: `x:Class`, or the root element's type when the document
+  declares it, which is how compiled BAML names the code-behind class;
+- `elements`, in document order, each with:
+  - its parent and depth;
+  - its full type name;
+  - the property element that holds it, such as `Grid.RowDefinitions`;
+  - `x:Name`, its dictionary key and `x:Uid`;
+  - the code-behind `connection_id` that `IComponentConnector.Connect`
+    switches on;
+- each element's `properties`, with:
+  - the property as `Owner.Name`, so attached properties such as `Grid.Row`
+    read as written;
+  - the value as XAML would spell it;
+  - the type converter or binary serializer the record names;
+- `bindings`: `Binding` paths and `TemplateBinding` properties, with their
+  target property;
+- `resource_references`: `StaticResource` and `DynamicResource` keys, with
+  the property that uses them.
+
+Dictionary values carry the keys from the deferred key section, and a
+`StaticResource` that BAML stores by index is resolved to its key. WPF's own
+types, properties and strings are named from a table generated from a pinned
+dotnet/wpf revision, recorded as `known_types_source`. Values that WPF stores
+binary-serialized are decoded when the serializer is known:
+
+- dependency property references;
+- booleans;
+- enum values, as their number;
+- solid colours, as `#AARRGGBB`.
+
+Path geometry and point collections are named by serializer only; they add a
+limitation and mark coverage `partial`. WPF system resource keys
+(`SystemColors`, `SystemFonts`, `SystemParameters`) are shown by BAML ID with a
+limitation. An ID used before its
+declaration stays visible as `#type7` or similar, and coverage is then
+`partial`. Unbalanced scopes also make coverage `partial`.
+
+If a window lacks its closing record, check whether the decoder reached
+`DocumentEnd`. With `DocumentEnd` present, the report keeps the window in
+`elements`, marks `coverage.status` as `partial` and counts open scopes in
+`limitations`. Any bytes after `DocumentEnd`, including whitespace, are
+counted as unread and also make coverage partial.
+
+If the stream ends between records before `DocumentEnd`, inspection fails
+with `details.failure_kind: "truncated"` and `details.field: "DocumentEnd"`.
+The file hash in `details.partial_observation` identifies the input. Recover
+the complete BAML resource before retrying to get the element tree.
+
+The per-call budgets are:
+
+- `max_file_bytes`: 16 MiB by default, up to 64 MiB.
+- `max_records`: 262,144 by default.
+- `max_elements`: 16,384 by default.
+- `max_text_bytes`: 64 MiB of reported names and values by default, counting
+  a declared name again for every record that uses it.
+
+A malformed or truncated stream fails without partial success. This
+includes a property scope outside an element, deferred content past its
+section, and a dictionary key whose value position does not start an
+element. A reader version other than 0.96 and an exhausted budget also fail
+without partial success. A budget failure names the
+parameter to raise.
+
+The record layouts follow dotnet/wpf
+[BamlRecords.cs](https://github.com/dotnet/wpf/blob/bddc4298f5d714c9bc5d8a7441a14ef415c4be32/src/Microsoft.DotNet.Wpf/src/PresentationFramework/System/Windows/Markup/BamlRecords.cs)
+and
+[Baml2006Reader.cs](https://github.com/dotnet/wpf/blob/bddc4298f5d714c9bc5d8a7441a14ef415c4be32/src/Microsoft.DotNet.Wpf/src/PresentationFramework/System/Windows/Markup/Baml2006/Baml2006Reader.cs).

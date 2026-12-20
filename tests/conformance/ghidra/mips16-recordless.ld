@@ -1,4 +1,3 @@
-/* Build an older-style shared image from source without ABI declarations. */
 PHDRS {
   headers PT_PHDR PHDRS;
   text PT_LOAD FILEHDR PHDRS FLAGS(5);
@@ -9,6 +8,7 @@ SECTIONS {
   . = SIZEOF_HEADERS;
   .hash : { *(.hash) } :text
   .gnu.hash : { *(.gnu.hash) } :text
+  .MIPS.xhash : { *(.MIPS.xhash) } :text
   .dynsym : { *(.dynsym) } :text
   .dynstr : { *(.dynstr) } :text
   .rel.dyn : { *(.rel.*) } :text

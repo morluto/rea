@@ -1,17 +1,10 @@
-/** CPU subtype bits reserved for ABI/capability flags, not the base subtype. */
 const CPU_SUBTYPE_CAPABILITY_MASK = 0xff000000;
 
-/**
- * Host-slice preference for one CPU type, best first.
- * arm64, then arm64e, then arm64v8. Generic x86_64 and i386 outrank Haswell
- * and other unlisted bases. Apple tool names stay with the native policy.
- */
 export const ARM64_HOST_SUBTYPE_PREFERENCE = [0, 2, 1] as const;
 export const X86_64_HOST_SUBTYPE_PREFERENCE = [3] as const;
 export const X86_HOST_SUBTYPE_PREFERENCE = [3] as const;
 export const ARM64_32_HOST_SUBTYPE_PREFERENCE = [1] as const;
 
-/** Preference lists keyed by Mach-O CPU type. Unlisted types have no ranking. */
 export const MACHO_HOST_SUBTYPE_PREFERENCE: Readonly<
   Record<number, readonly number[]>
 > = {
@@ -21,10 +14,6 @@ export const MACHO_HOST_SUBTYPE_PREFERENCE: Readonly<
   0x0200000c: ARM64_32_HOST_SUBTYPE_PREFERENCE,
 };
 
-/**
- * Rank of a slice for host admission. Lower is better. Unlisted bases share
- * the rank after every preferred base, so they tie with each other.
- */
 export const machoHostSubtypeRank = (
   cpuType: number,
   cpuSubtype: number,
@@ -34,12 +23,9 @@ export const machoHostSubtypeRank = (
   return rank < 0 ? preference.length : rank;
 };
 
-/** Return the CPU subtype identity shared across capability-flag variations. */
 export const machoCpuSubtypeBase = (cpuSubtype: number): number =>
   cpuSubtype & ~CPU_SUBTYPE_CAPABILITY_MASK;
 
-// XNU osfmk/mach/machine.h CPU_SUBTYPE_ARM_* identities. Keep the generic
-// display fallback separate: an unlisted subtype does not establish agreement.
 const ARM32_SUBTYPES: ReadonlyMap<number, string> = new Map([
   [0, "arm"],
   [5, "armv4t"],
@@ -59,12 +45,10 @@ const ARM32_SUBTYPES: ReadonlyMap<number, string> = new Map([
   [19, "armv8.1m.main"],
 ]);
 
-/** Known ARM32 identity without changing the family name used for display. */
 export const machoKnownArm32Subtype = (
   cpuSubtype: number,
 ): string | undefined => ARM32_SUBTYPES.get(machoCpuSubtypeBase(cpuSubtype));
 
-/** Known ARM64 subtype identity, distinct from the family display fallback. */
 export const machoKnownArm64Subtype = (
   cpuSubtype: number,
 ): string | undefined => {
@@ -82,7 +66,6 @@ export const machoKnownArm64Subtype = (
   }
 };
 
-/** Known x86_64 subtype identity, distinct from the family display fallback. */
 export const machoKnownX86_64Subtype = (
   cpuSubtype: number,
 ): string | undefined => {
@@ -116,7 +99,6 @@ export const machoArchitectureName = (
   return `cpu-${cpuType.toString(16)}`;
 };
 
-/** Known exact display aliases retain the existing family-based request semantics. */
 export const machoArchitectureFamily = (architecture: string): string => {
   if (architecture === "arm64e.x1") return "arm64e";
   if (architecture === "arm64v8") return "arm64";

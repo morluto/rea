@@ -3,6 +3,7 @@ import type { JavaScriptMemberMutationAllowance } from "../../domain/javascript/
 import { discoverJavaScriptPreloadPaths } from "./JavaScriptPreloadDiscovery.js";
 import { artifactNameForClassification } from "../../domain/artifactNameSelection.js";
 import type { AnalysisSettingValues } from "../../domain/analysisSettings.js";
+import { currentAnalysisRefusalSpelling } from "../../domain/analysisRefusalSpelling.js";
 import { selectedAnalysisSetting } from "../../domain/analysisSettingDefinitions.js";
 import { absoluteCallerPath } from "../../filesystem/callerPath.js";
 import {
@@ -10,15 +11,15 @@ import {
   type AsarHeaderAdmission,
 } from "../../config/asarHeaderAdmission.js";
 import { constants, type Stats } from "node:fs";
-import {
-  buildJavaScriptRouteInventorySteps,
-  type JavaScriptRouteInventory,
-} from "../../domain/javascript/javascriptRouteInventory.js";
+import { buildJavaScriptRouteInventorySteps } from "../../domain/javascript/javascriptRouteInventory.js";
 import { access, realpath, stat } from "node:fs/promises";
+import { basename, dirname } from "node:path";
 import { setImmediate } from "node:timers/promises";
 
 import {
+  absoluteArtifactPathBasename,
   type ArtifactResourceScope,
+  normalizeArtifactPath,
   unsupportedArtifact,
 } from "../../resources/index.js";
 import {
@@ -28,11 +29,9 @@ import {
   unrecognizedTarget,
 } from "../../domain/analysisErrorCore.js";
 import { createJavaScriptArtifactReader as createReader } from "../../artifacts/javascript/JavaScriptArtifactReader.js";
-import type { JavaScriptApplicationGraph } from "../../domain/javascript/javascriptApplicationGraph.js";
-import type { JavaScriptSemanticGraph } from "../../domain/javascript/javascriptSemanticGraph.js";
-import type { JavaScriptSourceSelection } from "../../domain/javascript/javascriptSourceSelection.js";
 import {
   JAVASCRIPT_ABSENT_INPUT_OPERATIONS,
+  isJavaScriptSourcePath,
   javaScriptAbsentInputDiagnostics,
   javaScriptApplicationInputPresence,
 } from "../../domain/javascript/javascriptArtifactFiles.js";
@@ -40,6 +39,7 @@ import {
   parseOwnedJavaScriptApplicationAnalysisSteps,
   type AnalyzeJavaScriptApplicationInput,
   type ElectronBoundarySummary,
+  type JavaScriptApplicationAnalysisResult as ApplicationResult,
 } from "../../domain/javascript/javascriptApplicationAnalysis.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
@@ -68,35 +68,20 @@ import {
   completeJavaScriptAnalysisSteps,
 } from "./JavaScriptAnalysisControl.js";
 
-/** Application-layer result retaining local diagnostics outside the canonical graph. */
-export interface JavaScriptArtifactReconstructionResult {
-  readonly route_inventory?: JavaScriptRouteInventory;
-  readonly input_path: string;
-  readonly format: "asar" | "directory";
-  readonly root_artifact_sha256: string;
-  readonly inventory_manifest_id: string;
-  readonly inventory_graph_sha256: string;
+const JAVASCRIPT_SOURCE_PROGRESS_STREAM = "javascript_sources";
+
+export interface JavaScriptArtifactReconstructionResult extends Readonly<
+  Omit<
+    ApplicationResult,
+    "summary" | "statistics" | "integrity_contradictions" | "limitations"
+  >
+> {
   readonly integrity_contradictions: ArtifactInventorySnapshot["integrity_contradictions"];
-  readonly source_selection?: JavaScriptSourceSelection;
-  readonly graph: JavaScriptApplicationGraph;
-  readonly semantic_graph: JavaScriptSemanticGraph;
   readonly electron_summary: ElectronBoundarySummary;
-  readonly statistics: {
-    readonly relevant_files: number;
-    readonly nested_asar_containers: number;
-    readonly text_bytes_read: number;
-    readonly invalid_utf8_files: number;
-    readonly parsed_javascript_files: number;
-    readonly skipped_javascript_files: number;
-    readonly visited_ast_nodes: number;
-    readonly findings: number;
-    readonly modules: number;
-    readonly parse_failures: number;
-  };
+  readonly statistics: Readonly<ApplicationResult["statistics"]>;
   readonly limitations: readonly string[];
 }
 
-/** Reconstruct a parsed local ASAR/directory request without executing code. */
 export const reconstructJavaScriptArtifact = async (
   input: AnalyzeJavaScriptApplicationInput,
   scope: ArtifactResourceScope,
@@ -171,7 +156,6 @@ export const reconstructJavaScriptArtifact = async (
         input.source_paths,
         asarHeaderAdmission,
       );
-      // Release acquisition before analysis consumes these owned file facts.
       const earlyCleanup = await scope.release(readerOwner);
       readerOpen = false;
       if (earlyCleanup.kind === "failed")
@@ -266,6 +250,7 @@ export const reconstructJavaScriptArtifact = async (
               completed: 0,
               total: 1,
               message: `${ast ? "Parsing and projecting" : "Processing metadata for"} ${file.path} (${String(completed + 1)}/${String(total)})`,
+              stream: JAVASCRIPT_SOURCE_PROGRESS_STREAM,
             });
             assertReconstructionActive(signal);
           },
@@ -277,6 +262,7 @@ export const reconstructJavaScriptArtifact = async (
               completed: 0,
               total: 1,
               message: `JavaScript worker ${phase}: ${file.path}`,
+              stream: JAVASCRIPT_SOURCE_PROGRESS_STREAM,
             });
             assertReconstructionActive(signal);
           },
@@ -309,8 +295,6 @@ export const reconstructJavaScriptArtifact = async (
       }
       const analysis = outcome.analysis;
       let interruption = outcome.interruption;
-      // Source facts are owned now. Finish their projection cooperatively so a
-      // later cancellation can retain Evidence instead of discarding those facts.
       const checkpointCompletedAnalysis = async (): Promise<void> => {
         await setImmediate();
         if (interruption == null && signal?.aborted === true)
@@ -502,20 +486,12 @@ export const reconstructJavaScriptArtifact = async (
 
 const OPERATION = "analyze_javascript_application";
 
-/**
- * Resolve the caller-selected input. A missing, looping, overlong, or
- * unreadable selection is a caller or host-resolution failure, not a damaged
- * artifact.
- */
 const resolveSelectedInput = async (
   inputPath: string,
 ): Promise<{ readonly path: string; readonly metadata: Stats }> => {
   try {
-    // Native lookup must admit the selected traversal first: Darwin realpath
-    // can collapse file/.. even though that path cannot be opened.
     const metadata = await stat(inputPath);
     const path = await realpath(inputPath);
-    // Directory enumeration needs read access; resolving its entries also needs search access.
     await access(
       path,
       metadata.isDirectory() ? constants.R_OK | constants.X_OK : constants.R_OK,
@@ -556,7 +532,43 @@ const selectedInputResolutionMessage = (
     ? `Selected input path exceeds the host path or component length limit (ENAMETOOLONG): ${inputPath}`
     : `Selected input path could not be resolved because symbolic-link traversal looped or exceeded the host limit (ELOOP): ${inputPath}`;
 
-/** The selected input's kind, checked against the caller's requested format. */
+const singleFileRefusal = (
+  inputPath: string,
+  resolvedPath: string,
+  metadata: Stats,
+): AnalysisError => {
+  const accepted =
+    "JavaScript application analysis accepts only a directory or an .asar file.";
+  const filename = basename(resolvedPath);
+  if (
+    !metadata.isFile() ||
+    !isJavaScriptSourcePath(filename) ||
+    absoluteArtifactPathBasename(filename) !== undefined
+  )
+    return unsupportedTarget(
+      OPERATION,
+      inputPath,
+      "file",
+      `${accepted} Select an extracted application directory, an app bundle, or an .asar file such as Contents/Resources/app.asar.`,
+    );
+  const name = normalizeArtifactPath(filename);
+  const directory = dirname(resolvedPath);
+  const spelling = currentAnalysisRefusalSpelling();
+  const recovery = `Select the containing directory ${JSON.stringify(directory)} and name this file in ${spelling.control("source_paths", OPERATION)} as ${JSON.stringify(name)} on ${spelling.call(OPERATION)}. Only the named file is analyzed, but the inventory still covers the whole directory; if that directory is large, select one that holds only the application files.`;
+  return unsupportedTarget(
+    OPERATION,
+    inputPath,
+    "file",
+    `${accepted} ${recovery}`,
+    {
+      diagnostics: {
+        suggested_arguments: { input_path: directory, source_paths: [name] },
+      },
+      selectorRecovery: [{ kind: "text", text: recovery }],
+    },
+  );
+};
+
 const resolveFormat = (
   path: string,
   metadata: Stats,
@@ -572,12 +584,7 @@ const resolveFormat = (
       ? "asar"
       : undefined;
   if (observed === undefined)
-    throw unsupportedTarget(
-      OPERATION,
-      input.input_path,
-      "file",
-      "JavaScript application analysis accepts only a directory or an .asar file. Select an extracted application directory, an app bundle, or an .asar file such as Contents/Resources/app.asar.",
-    );
+    throw singleFileRefusal(input.input_path, path, metadata);
   if (input.format !== "auto" && input.format !== observed)
     throw new AnalysisInputError(OPERATION, undefined, [
       {

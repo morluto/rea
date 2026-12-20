@@ -1,4 +1,4 @@
-import { BinaryReader } from "./binaryContainer.js";
+import { BinaryReader, bufferView } from "./binaryContainer.js";
 import { err, ok } from "./result.js";
 import type { FileMapping, ZeroFillMapping } from "./virtualFileMapping.js";
 
@@ -12,7 +12,6 @@ export type ElfProgramHeader = Extract<
   { readonly ok: true }
 >["value"];
 
-/** Fixed ELF32/ELF64 program declarations; consumers own type, precision and mapping admission. */
 export const readElfProgramHeader = (
   bytes: Uint8Array,
   bits: 32 | 64,
@@ -24,13 +23,7 @@ export const readElfProgramHeader = (
       kind: "malformed" as const,
       message: "ELF program header is truncated",
     });
-  const reader = new BinaryReader(
-    Buffer.isBuffer(bytes)
-      ? bytes
-      : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    littleEndian,
-    "elf",
-  );
+  const reader = new BinaryReader(bufferView(bytes), littleEndian, "elf");
   return ok({
     type: reader.u32(0),
     flags: reader.u32(wide ? 4 : 24),
@@ -43,7 +36,6 @@ export const readElfProgramHeader = (
   });
 };
 
-/** Admit PT_LOAD sizes once for consumers that read through load mappings. */
 export const admitElfLoadSegment = (
   segment: {
     readonly virtualAddress: bigint;
@@ -65,7 +57,6 @@ export interface ElfLoadMappings {
   readonly zeroFills: readonly ZeroFillMapping[];
 }
 
-/** Project an admitted PT_LOAD into its file-backed prefix and zero-filled tail. */
 export const elfLoadSpans = ({
   virtualAddress,
   offset,

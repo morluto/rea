@@ -5,8 +5,9 @@ file from `ubinize` or a NAND dump of a UBI partition) by the `UBI#`
 erase-counter header at offset 0 with a valid header CRC, independent of the
 file name. They read the erase-counter (EC) and volume-identifier (VID)
 headers and the volume table, then reassemble each volume from its logical
-eraseblocks (LEBs). Nothing is mounted, attached or written, and UBIFS or
-SquashFS contents inside a volume are not decoded.
+eraseblocks (LEBs). Extraction writes reassembled volumes to the output
+directory. Neither operation mounts or attaches the image, modifies the
+source, or decodes UBIFS or SquashFS contents inside a volume.
 
 The same domain facts and artifact reader serve CLI and MCP. The root is an
 archive with unknown executable architecture. A `UBI#` header whose CRC does
@@ -53,6 +54,8 @@ PEBs are mapped to a LEB, free (an EC header with an erased VID area), erased
 number of stale LEB copies. A PEB whose EC or VID header has a bad magic,
 version or CRC, or whose VID header declares sizes that do not fit a LEB, is
 counted in `corrupt_peb_count`, skipped and named in the limitations. When
+any PEB is corrupt, inventory and extraction coverage are unknown. Complete
+volumes remain available. When
 only the VID header is corrupt, the valid EC header still counts toward the
 erase counter range and the `image_seq` agreement check.
 
@@ -72,13 +75,28 @@ inventory names that limitation. With no valid copy the image is refused.
 
 Each volume is an occurrence at `volumes/<name>`. Names keep letters, digits,
 `.`, `_` and `-`; other runs become `_`, leading dots are dropped, an empty
-name becomes `volume-<id>`, and a repeated name gets a `-<n>` suffix. Volume
+name becomes `volume-<id>`, and a name that collides with an already used
+occurrence name gets a `-<n>` suffix. Volume
 `format_metadata` (kind `ubi-volume`) records the volume id, name, `dynamic`
 or `static` type, `reserved_pebs`, `alignment`, `data_pad`, the update marker,
 flags (with `autoresize`), the usable LEB size, `used_ebs` for static volumes,
 mapped, stale and missing LEB counts, and the reassembled `data_bytes`.
 Names are decoded as UTF-8; when that replaces invalid bytes,
 `name_bytes_hex` keeps the stored bytes, and it is null otherwise.
+
+### Repeated stored names are refused
+
+A volume table copy whose records repeat the same stored name is a layout
+error. The reason names both record ids, for example
+`records 0 and 1 have the same name`. When the other copy is valid, inventory
+uses it and reports that only one valid volume table copy was found. When
+neither copy is valid, inspection fails as `malformed` and reports each
+copy's reason, such as `no valid volume table (copy 0: ...; copy 1: ...)`.
+
+The `-<n>` suffix instead separates distinct stored names whose sanitized
+occurrence names collide. For example, the table may contain both `a/b` and
+`a_b`: they are written as `volumes/a_b` and `volumes/a_b-1`, while each
+volume's stored `name` keeps its original spelling.
 
 The summary view keeps the root scalars under kind `ubi-image-summary` and
 replaces the `volumes` array with `volume_count` and
@@ -111,6 +129,17 @@ volumes). LEBs of volumes without
 a volume table record, and LEB numbers outside their volume, are counted in
 `ignored_leb_count`. A full extract fails when any volume is refused.
 
+For example, if `volumes/rootfs` is missing LEB 1 between LEBs 0 and 2,
+a full extraction reports `details.reason: "unavailable"`. To recover an
+intact `volumes/config`, run `rea inspect-artifact ./nand.ubi --detail complete --json`.
+In the `inventory_artifact` substep, find the occurrence with that logical
+path and `hash_status: "verified"`. Substitute its `occurrence_id` below
+and choose a fresh output directory.
+
+```sh
+rea extract-artifact ./nand.ubi --occurrence-id occ_EXAMPLE --output-root /absolute/config-only --json
+```
+
 Other VID `data_crc` values are not verified (`data_crc_verified: false`).
 
 ## Bounded work
@@ -126,6 +155,10 @@ with another copy, then the two volume table copies. It admits at most 262,144 P
 streamed from their LEB ranges when a member is opened, not buffered during
 inventory.
 
+The smaller-grid probe cache retains at most 65,536 results. Further positions
+are checked without retaining their results, so this cache capacity does not
+change which images are accepted.
+
 ## Verification scope
 
 Source and compiled CLI/MCP tests cover synthesized images with a static and
@@ -139,5 +172,8 @@ PEB size, zero `image_seq` values, LEBs sharing a `sqnum`, volume table
 `used_ebs`, interrupted
 wear-leveling copies, sparse LEB numbers near 2^32, non-UTF-8 volume names,
 unsafe and duplicate volume names, and nested ZIP member
-classification. Images written by `ubinize` and real NAND dumps with OOB
-data, bad blocks or bit flips were not verified. Fastmap is not read.
+classification. Parser and byte-reassembly checks also cover four images from
+`ubinize 2.1.5`: dynamic and static volumes, non-default volume alignment, and
+NAND subpage geometry. Those producer checks did not exercise public CLI/MCP.
+Real NAND dumps with OOB data, bad blocks or bit flips were not verified.
+Fastmap is not read.

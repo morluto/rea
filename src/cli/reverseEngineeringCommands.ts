@@ -17,7 +17,7 @@ import type { Result } from "../domain/result.js";
 import { ok } from "../domain/result.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { OBJDUMP_ARTIFACT_OPERATIONS } from "../domain/reverseEngineering.js";
-import { logCliCommand } from "../cliLogging.js";
+import { logProjected } from "../cliLogging.js";
 import { registerCliCommand } from "./commandRegistry.js";
 import type { CliInstance } from "./types.js";
 import { withCommandCancellation } from "./commandCancellation.js";
@@ -80,7 +80,6 @@ const cleanupOnlyCompleteEvidence = (
     error.partialObservation === undefined
   )
     return undefined;
-  // Only authenticated Evidence is recovered; otherwise the error stands.
   const parsed = recognizeEvidence(error.partialObservation);
   if (!parsed.ok || parsed.value === undefined) return undefined;
   const normalized = parsed.value.normalized_result;
@@ -89,7 +88,6 @@ const cleanupOnlyCompleteEvidence = (
     : undefined;
 };
 
-/** One-shot debugger cleanup: the retained owner's closeAll decides whether cleanup remains incomplete. */
 const closeDebuggerCommandSession = async (
   manager: {
     close(sessionId: string): Promise<Result<unknown, AnalysisError>>;
@@ -111,8 +109,6 @@ const closeDebuggerCommandSession = async (
   try {
     await manager.closeAll();
   } catch (cause) {
-    // This process is the only owner, so a caller gets the debugger to check
-    // rather than a retry that no later command could perform.
     const retainedPids = retainedDebuggerProcessIds(cause);
     throw new ProviderCleanupError(
       providerId,
@@ -137,7 +133,6 @@ const closeDebuggerCommandSession = async (
   }
 };
 
-/** Add one-shot reverse-engineering commands using the shared service layer. */
 export const registerReverseEngineeringCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -266,7 +261,7 @@ export const registerReverseEngineeringCommands = (
       }),
       run: ({ args, options }) =>
         withCommandCancellation((signal) =>
-          logCliCommand(logger, CLI_COMMANDS.debugWithGdb, async () => {
+          logProjected(logger, CLI_COMMANDS.debugWithGdb, async () => {
             const delivery = {
               providerId: "gdb",
               operation: "gdb_console",
@@ -361,7 +356,7 @@ export const registerReverseEngineeringCommands = (
       }),
       run: ({ args, options }) =>
         withCommandCancellation((signal) =>
-          logCliCommand(logger, CLI_COMMANDS.debugWithRizin, async () => {
+          logProjected(logger, CLI_COMMANDS.debugWithRizin, async () => {
             const manager = createRizinDebugSessionManager(environment);
             let sessionId: string | undefined;
             return finishAnalysisCommand(

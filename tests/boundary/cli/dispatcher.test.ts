@@ -24,13 +24,13 @@ const installCliRuntime = async (
   resultOutput = fixtureResultOutput.createCliResultOutput,
 ): Promise<void> => {
   await workspace.mkdir("dist");
-  // The bundle's entrypoints and shared chunks form one emitted runtime. The
-  // one-shot owner and its output admission stay production code; only the
-  // command runtime, its recorded registrars, and result output are replaced.
   await cp("dist/cli-runtime", workspace.path("dist/cli-runtime"), {
     recursive: true,
   });
-  // Production chunks import their packages from the installation root.
+  await cp(
+    "dist/generatedPackageMetadata.js",
+    workspace.path("dist/generatedPackageMetadata.js"),
+  );
   await symlink(
     resolve("node_modules"),
     workspace.path("node_modules"),
@@ -47,10 +47,9 @@ const installCliRuntime = async (
       "dist/cli-runtime/cliResultOutput.js",
       `${fixtureResultOutput.cliOutputCancellationStatus}\n${resultOutput}\n`,
     ),
-    // Without a recording, every command loads the replaced complete CLI.
     workspace.write(
       "dist/recordedCliCommandRegistrations.js",
-      "export const RECORDED_CLI_COMMAND_REGISTRATIONS = undefined;\n",
+      "export const RECORDED_CLI_COMMAND_REGISTRATIONS = undefined;\nexport const RECORDED_CLI_OPTION_VALUE_FLAGS = undefined;\n",
     ),
   ]);
 };
@@ -392,6 +391,28 @@ describe("executable dispatcher", () => {
 });
 
 describe("executable dispatcher JavaScript shutdown", () => {
+  workspaceCliTest.for([undefined, 0, 1, 130] as const)(
+    "preserves a returned result when final cleanup fails at status %s",
+    async (status, { processes, workspace }) => {
+      await installCliRuntime(
+        workspace,
+        `export const closeCliResources = async () => { throw new Error("fixture final cleanup incomplete"); }; export const createCli = () => ({ serve: (_args, options) => { process.exitCode = ${String(status)}; options.stdout('{"kept":true}\\n'); } });\n`,
+      );
+      const result = await processes.run(
+        process.execPath,
+        [workspace.path("scripts/rea.mjs"), "fixture"],
+        { cwd: workspace.root },
+      );
+      expect(result.exitCode).toBe(status === 130 ? 130 : 1);
+      expect(result.stdout).toBe('{"kept":true}\n');
+      expect(result.stderr).toContain(
+        "Failed to close CLI resources: Error: fixture final cleanup incomplete",
+      );
+      expect(result.stderr).not.toContain("triggerUncaughtException");
+      expect(result.stderr).not.toContain("Node.js v");
+    },
+  );
+
   workspaceCliTest.for([false, true])(
     "handles a thrown pipe error while preserving mixed cleanup failure: %s",
     async (cleanupFails, { processes, workspace }) => {
@@ -648,8 +669,6 @@ describe("executable dispatcher exit", () => {
   workspaceCliTest(
     "exits with the requested status once the command's handles close",
     async ({ processes, workspace }) => {
-      // The interval stops after the exit request: the loop drains, the
-      // process does not wait for the forced-exit grace, and the status holds.
       await installCliRuntime(
         workspace,
         "export const closeCliResources = () => {}; export const createCli = () => ({ serve: (_args, options) => { const timer = setInterval(() => {}, 50); options.exit(3); setTimeout(() => clearInterval(timer), 100); } });\n",

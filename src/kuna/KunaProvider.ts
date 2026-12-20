@@ -51,6 +51,7 @@ import {
 } from "./KunaRelease.js";
 import { KunaRunSlots } from "./KunaRunSlots.js";
 import { KunaSessionClient } from "./KunaSessionClient.js";
+import { kunaExternalSpecParameter } from "./KunaSpecIdentity.js";
 import { kunaUnavailable } from "./KunaUnavailable.js";
 
 const KUNA_ARCHITECTURE_LABELS = {
@@ -66,16 +67,13 @@ const KUNA_ARCHITECTURE_LABELS = {
   m68k: null,
   hexagon: null,
   xtensa: null,
+  "8051": null,
 } as const satisfies Record<BinaryArchitecture, string | null>;
 
 const kunaArchitectureLabels = new Intl.ListFormat("en-GB").format(
   Object.values(KUNA_ARCHITECTURE_LABELS).filter((label) => label !== null),
 );
 
-/**
- * Bring-your-own Kuna candidate. Discovery reads configuration and the
- * executable's metadata only; the version probe runs when a target is opened.
- */
 export class KunaProvider implements AnalysisProviderCandidate {
   readonly #environment: Readonly<NodeJS.ProcessEnv>;
   readonly #deadline: RegexMatchingDeadline;
@@ -91,17 +89,8 @@ export class KunaProvider implements AnalysisProviderCandidate {
     options: {
       readonly platform?: NodeJS.Platform;
       readonly launcher?: KunaProcessLauncher;
-      /** Test seam for foreground native runs; production derives it from the host. */
       readonly singleFunctionRuns?: number;
-      /**
-       * Deadline already resolved at startup. Omitted means resolve the
-       * selected environment; an invalid setting is refused.
-       */
       readonly regexMatchingDeadline?: RegexMatchingDeadline;
-      /**
-       * Heap request already resolved at startup. Omitted means resolve the
-       * selected environment; an invalid setting is refused.
-       */
       readonly regexWorkerHeapRequest?: RegexWorkerHeapRequest;
     } = {},
   ) {
@@ -165,14 +154,25 @@ export class KunaProvider implements AnalysisProviderCandidate {
         reason: "Kuna decompiles executable images, not databases or archives.",
         diagnostics,
       };
-    if (target.format !== "elf" && target.format !== "mach-o")
+    if (target.format === "pe" && target.architecture !== "x86_64")
+      return {
+        status: "unsupported",
+        code: "architecture_unsupported",
+        reason: `REA verified the Kuna provider on x86-64 PE; ${target.architecture} PE is not admitted yet.`,
+        diagnostics: { ...diagnostics, architecture: target.architecture },
+      };
+    if (
+      target.format !== "elf" &&
+      target.format !== "mach-o" &&
+      target.format !== "pe"
+    )
       return {
         status: "unsupported",
         code: "target_format_unsupported",
         reason:
           target.format === "mach-o-universal"
             ? "REA's Kuna provider has no verified universal Mach-O slice selection yet; open a thin slice or use another provider."
-            : `REA verified the Kuna provider on ELF and thin Mach-O images; ${target.format} is not admitted yet.`,
+            : `REA verified the Kuna provider on ELF, thin Mach-O and PE images; ${target.format} is not admitted yet.`,
         diagnostics,
       };
     if (KUNA_ARCHITECTURE_LABELS[target.architecture] === null)
@@ -218,8 +218,6 @@ export class KunaProvider implements AnalysisProviderCandidate {
             "kuna:profile",
             kunaResources,
             (unrecognised) => {
-              // The inspection reports expected failures in its Result; any
-              // other rejection is not a Kuna outcome and stays the caller's.
               throw unrecognised;
             },
           ),
@@ -242,6 +240,9 @@ export class KunaProvider implements AnalysisProviderCandidate {
       return err(error);
     }
     const { value } = installation;
+    const externalSpecs = kunaExternalSpecParameter(
+      value.externalSpecIdentities,
+    );
     return ok({
       releaseVerification: {
         status: value.verified
@@ -286,12 +287,14 @@ export class KunaProvider implements AnalysisProviderCandidate {
           },
           value_flow: "explicitly-unavailable-v1",
           cache_policy: "live",
+          ...(externalSpecs === undefined
+            ? {}
+            : { external_specs: externalSpecs }),
         },
       ),
     });
   }
 
-  /** Shared cache cleanup belongs to the candidate, not a retired client. */
   closeOwnedResources() {
     return this.#cache?.close() ?? Promise.resolve(ok(null));
   }
@@ -329,7 +332,6 @@ export class KunaProvider implements AnalysisProviderCandidate {
     });
   }
 
-  /** One cache per provider, so sessions of one server share exports in flight. */
   #projectCache(configuration: KunaConfiguration): KunaProjectCache {
     this.#cache ??= new KunaProjectCache(configuration.cacheRoot, {
       maxBytes: configuration.cacheMaxBytes,
@@ -338,7 +340,6 @@ export class KunaProvider implements AnalysisProviderCandidate {
     return this.#cache;
   }
 
-  /** One admission pool per provider, so concurrent sessions share the host's cores. */
   #foregroundSlots(configuration: KunaConfiguration): KunaRunSlots {
     this.#runSlots ??=
       this.#singleFunctionRuns === undefined

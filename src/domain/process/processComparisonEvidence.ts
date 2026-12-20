@@ -7,13 +7,11 @@ import {
 } from "./processComparison.js";
 import { PROCESS_PROVIDER } from "./processEvidenceProvider.js";
 
-/** Authenticated capture record with its validated process observations. */
 export interface ParsedProcessCaptureEvidence {
   readonly record: Evidence;
   readonly capture: ProcessCapture;
 }
 
-/** Compute and retain one comparison with the exact policy and source lineage. */
 export const compareProcessCaptureEvidence = (
   left: ParsedProcessCaptureEvidence,
   right: ParsedProcessCaptureEvidence,

@@ -111,7 +111,6 @@ it.each([
   (source: ReturnType<typeof inventory>) => {
     source.methods.push({ ...row, source_index: 1, dex_entry: "other.dex" });
   },
-  // A bridge that predates split facts cannot say whether splits hold code.
   (source: ReturnType<typeof inventory>) => {
     delete (source as Partial<typeof source>).manifest_splits;
   },

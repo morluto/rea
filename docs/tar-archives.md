@@ -6,11 +6,10 @@ release tarballs (`.tar`, `.tar.gz`, `.tgz`) and Unity `.unitypackage` files,
 which are gzip-compressed tar archives of `<guid>/asset`, `<guid>/asset.meta`
 and `<guid>/pathname` members.
 
-Detection uses the bytes, not the file name. A file is `tar` when its first
-512-byte block is a ustar or GNU header with a valid checksum, or when it is
-a gzip member (RFC 1952) whose first decompressed block is one. A first block
-that carries the ustar magic but fails its checksum is refused with that
-reason. A gzip stream that does not hold tar is not claimed.
+REA checks file bytes regardless of the file name. A tar inventory starts
+with a 512-byte ustar or GNU header with a valid checksum. For a gzip
+member (RFC 1952), REA checks the first decompressed block. A gzip stream
+that does not hold tar is not claimed.
 
 ## What inventory reports
 
@@ -18,10 +17,13 @@ Each regular file, directory and symbolic link is an occurrence. Names come
 from, in order: a pax `path` record, a GNU `L` long-name record, or the ustar
 `prefix` and `name` fields. A leading `./` is dropped from the logical path
 and kept in `source_path`. A pax `path`, `linkpath`, `uname` or `gname`
-value that is not UTF-8 is read only under `hdrcharset=BINARY`, as Latin-1
-with a limitation giving its raw bytes. Member contents are hashed and
-classified like ZIP members, so an ELF, Godot PCK or UnityFS member inside a
-tarball is named by its format.
+value that is not UTF-8 is read as Latin-1 with a limitation giving its raw
+bytes, whether or not the header declares `hdrcharset=BINARY`; GNU tar
+writes such names without it. A named `SCHILY.xattr.*` record can contain
+arbitrary attribute bytes, as in archives written by bsdtar (libarchive).
+REA checks the record framing and skips the attribute without displaying or
+restoring it. Other pax values must be UTF-8. Member contents are hashed and classified like ZIP members, so an ELF, Godot PCK or
+UnityFS member inside a tarball is named by its format.
 
 Directory, symbolic link, device and FIFO headers store no data blocks, as
 POSIX ustar specifies, even when their size field is nonzero. The next header
@@ -48,16 +50,40 @@ are positions in the decompressed stream, so `source_location` is null.
 Coverage is `complete` only when the walk reached the end-of-archive marker
 and only zero bytes follow it.
 
+## Check for a second archive after the end marker
+
+Concatenating two complete tar files preserves the first end marker.
+For example, take two 2,048-byte archives, each with one three-byte
+file and two zero blocks. The first contains `a.txt` and the second
+contains `b.txt`. Inspecting the concatenation reports 4,096
+`tar_stream_bytes` but lists only `a.txt`. The same result is possible
+when each archive is compressed separately and the gzip streams are
+concatenated.
+
+Check `end_offset` and `trailing_nonzero_bytes` together. Here the
+first marker starts at offset 1,024 and coverage is `unknown`. The
+nonzero count excludes zero bytes within the second archive, so it
+cannot tell you where that archive starts. Inspect the two original
+archives separately to inventory both files.
+
 ## Partial, malformed and truncated archives
 
-A first header that is invalid refuses the archive as malformed tar. After
-that, the reader keeps what it has read and reports `unknown` coverage
-instead of refusing:
+If an uncompressed file ends inside the first 512-byte header, REA can
+still identify tar once the complete dialect marker is present (263 bytes
+for ustar or 265 for GNU). Inspection reports a truncated header at offset
+0 with the available byte count and the 512 bytes required. Retrieve the
+complete archive before retrying. Padding the header cannot recover its
+missing fields.
+
+A complete first header with a bad checksum is malformed. Neither failure
+produces an inventory. After the first valid header, the reader keeps what
+it has read and reports `unknown` coverage instead of refusing:
 
 - A later header that fails its checksum, has no ustar magic, or holds a malformed pax record sets `end_state: "malformed"` at that header's offset.
+- A per-file pax header, GNU long name or long link that follows another of the same type before the member they describe sets `end_state: "malformed"` at the second one. Readers disagree on which applies: GNU tar 1.35 uses the later one, Python 3.13 `tarfile` merges them with the earlier header winning for a repeated key, and libarchive 3.8 refuses a repeated pax header and reports a repeated long name or long link as damage.
 - A member whose data runs past the end of the stream is not listed. A header cut off by the end of the stream, or a gzip stream that ends early, sets `end_state: "truncated"`.
 - Corrupt deflate data or a gzip CRC mismatch sets `end_state: "malformed"`. Members whose bytes were fully decompressed before that point are kept.
-- A missing or short second zero block sets `end_state: "truncated"`. A full second block containing non-zero bytes sets `end_state: "malformed"`. Both preserve the members already read and report `unknown` coverage.
+- A missing or short second zero block sets `end_state: "truncated"`. A full second block containing non-zero bytes sets `end_state: "malformed"`. A complete end marker after a per-file pax header, GNU long name or long link also reports `malformed` when the member it describes is missing. Earlier members remain available with `unknown` coverage.
 - Non-zero bytes after the first zero block are counted and named in a limitation, including any in an invalid second block.
 
 ## Members that are not read
@@ -74,22 +100,43 @@ extraction never writes outside its fresh output root.
 
 ## Resource bounds
 
+- Recognition looks past gzip extra fields, names and comments within the
+  same prefix bound used for a maximal RFC 1952 extra field and the compressed
+  tar header probe. The inflated probe remains bounded.
 - Gzip decompression, including the preparation pass, is charged to the archive plaintext-work allowance `artifact_limits.expanded_bytes`. Its default is the larger of 256 MiB and 500 times the file size.
 - Members opened in archive order share one forward decompression. A member opened out of order starts a new decompression, which is charged again.
 - `artifact_limits.tar.extended_header_bytes` (default 1 MiB) bounds one pax or GNU long-name record.
-- `artifact_limits.tar.metadata_bytes` (default 64 MiB) bounds retained member metadata: a fixed 512 bytes per member plus its path and link bytes. A refusal reports either field in `details.reader_limit`.
+- `artifact_limits.tar.metadata_bytes` (default 64 MiB) bounds retained member metadata: a fixed 512 bytes per member plus its path, link, and extended PAX owner names. A refusal reports either field in `details.reader_limit`.
 - A reader serves at most four member streams at once.
 
 ## CLI
 
+Save the inventory to a new Evidence bundle in the current directory.
+
 ```sh
 rea inspect-artifact Pixelorama-Linux-64bit.tar.gz --detail summary \
-  --evidence_output evidence/release.json --json
-rea extract-artifact UniVRM-0.131.4_efd2.unitypackage --json
+  --evidence_output release.evidence.json --json
 ```
 
-Use `inspect_analysis_view` with the retained Evidence ID to page members
-without reading the whole inventory inline.
+A new CLI process needs both the bundle and the record to read. Replace
+`PARENT_ID` with `summary.normalized_result.parent_evidence_id` from the
+command above to page the archive and its members by logical path.
+
+```sh
+rea inspect-analysis-view '{
+  "source": {"kind":"evidence-file","path":"release.evidence.json","evidence_id":"PARENT_ID"},
+  "view": {"kind":"inventory","collection":"occurrences","fields":["logical_path"],"offset":0,"limit":20}
+}' --json
+```
+
+For each subsequent page, set `offset` to the previous response's
+`normalized_result.coverage.next_offset`. Stop when it is `null`.
+
+To extract a Unity package into a fresh output directory, run
+
+```sh
+rea extract-artifact UniVRM-0.131.4_efd2.unitypackage --json
+```
 
 ## Verification scope
 
