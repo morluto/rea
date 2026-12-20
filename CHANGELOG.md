@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Omit current skill copies from the setup plan when another selected copy needs installation or repair. Thanks @Plastic-time.
+- Omit current skill copies from the setup plan when another selected copy needs installation or repair. [#22834](https://github.com/morluto/rea/pull/22834). Thanks @Plastic-time.
 
 - Preserve emoji and single-space lines in long double-quoted YAML output. [#22779](https://github.com/morluto/rea/pull/22779). Thanks @Plastic-time.
 
