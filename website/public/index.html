@@ -375,7 +375,12 @@
             </details>
           </div>
           <div class="showcase-tabs" data-showcase-tabs>
-            <div class="showcase-tablist" role="tablist" hidden>
+            <div
+              class="showcase-tablist"
+              role="tablist"
+              aria-labelledby="showcase-description"
+              hidden
+            >
               <button
                 type="button"
                 role="tab"
@@ -568,7 +573,9 @@
           </div>
           <div>
             <a class="text-link" href="showcase/">Showcases →</a>
-            <p>Investigations and interactive demos.</p>
+            <p id="showcase-description">
+              Investigations and interactive demos.
+            </p>
           </div>
           <div>
             <a class="text-link" href="blog/">Blog →</a>
