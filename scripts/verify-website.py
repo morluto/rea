@@ -20,6 +20,7 @@ from website_references import html_named_anchors, render_markdown, valid_html_i
 from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, guide_edition, html_documents, link_relations, page_url, ranked_contributors, read_contributors, reject_json_constant, social_image_path, sync_pages
 from website_i18n import is_language_code, languages
 from website_references import (
+    css_references,
     css_targets,
     declaration_urls,
     html_references,
@@ -31,6 +32,8 @@ from website_references import (
     url_path_requires_directory,
     srcset_attribute,
     srcset_candidates,
+    svg_css_references,
+    svg_references,
     svg_css_targets,
     svg_presentation_targets,
     svg_style_targets,
@@ -174,6 +177,19 @@ def check_repository_links(root):
         if source is None:
             continue
         sources[path] = html_references(source, include_css=True)
+    public = root / "website/public"
+    for path in sorted(public.rglob("*.[cC][sS][sS]")):
+        source = read_utf8(path, path.relative_to(root).as_posix(), errors)
+        if source is not None:
+            sources[path] = list(css_references(source))
+    for path in sorted(public.rglob("*.[sS][vV][gG]")):
+        try:
+            document = ET.parse(path).getroot()
+        except (OSError, ET.ParseError, LookupError, ValueError) as error:
+            errors.append(f"{path.relative_to(root).as_posix()}: cannot check repository links: {error}")
+            continue
+        sources[path] = list(svg_references(document))
+        sources[path].extend(svg_css_references(document))
     for path, references in sources.items():
         label = path.relative_to(root).as_posix()
         for reference, url, requires_directory in checked_references(references, label, errors):
@@ -203,7 +219,7 @@ def check_repository_links(root):
                 if repository_kind == "blob" and not repository_path and match["qualifier"] is None:
                     continue
                 target = resolve_target(root / repository_path, label, reference)
-            elif url.scheme or url.netloc or path.suffix.lower() == ".html":
+            elif url.scheme or url.netloc or path.suffix.lower() != ".md":
                 continue
             elif url.path.startswith("/"):
                 target = resolve_target(root / unquote(url.path.lstrip("/")), label, reference)
