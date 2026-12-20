@@ -309,6 +309,8 @@
 
 - Keep heading-link copy feedback tied to the latest clipboard attempt. [#21530](https://github.com/morluto/rea/pull/21530). Thanks @XiaoBinGan.
 
+- Start the navigation on short home pages at the first section. [#22141](https://github.com/morluto/rea/pull/22141). Thanks @XiaoBinGan.
+
 - Hide Copy buttons when printing website pages. [#22162](https://github.com/morluto/rea/pull/22162). Thanks @XiaoBinGan.
 
 - Keep feedback from code copy buttons tied to the latest clipboard attempt. [#21722](https://github.com/morluto/rea/pull/21722). Thanks @2SinceJuly.

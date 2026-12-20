@@ -792,3 +792,40 @@ await test("downloading a fragment link leaves the reading page in place", async
   await page.getByText("Read").press("Enter");
   await page.locator("#entry").waitFor({ timeout: 3000 });
 });
+
+await test("a short home page starts navigation at its first section", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html>
+      <details data-home-nav>
+        <summary><span data-home-nav-current>Setup</span></summary>
+        <nav><a href="#setup" aria-current="location">Setup</a><a href="#deeper">Go deeper</a></nav>
+      </details>
+      <section id="setup"><h2>Setup</h2><p>Install REA.</p></section>
+      <section id="deeper"><h2>Go deeper</h2><p>Read the guide.</p></section>
+      <script type="module" src="home.js"></script>`,
+  );
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollHeight <= innerHeight,
+    ),
+    "the page fits in the viewport",
+  );
+  assert.equal(
+    await page.locator("[data-home-nav] a[aria-current]").getAttribute("href"),
+    "#setup",
+  );
+  assert.equal(
+    await page.locator("[data-home-nav-current]").textContent(),
+    "Setup",
+  );
+  await page.locator("[data-home-nav] summary").click();
+  await page.locator('[data-home-nav] a[href="#deeper"]').click();
+  await page
+    .locator('[data-home-nav] a[href="#deeper"][aria-current="location"]')
+    .waitFor({ state: "attached" });
+});
