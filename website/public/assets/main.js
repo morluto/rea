@@ -53,14 +53,29 @@ async function initializeGitHubStars(t) {
 async function initializeWebsite() {
   const { t } = await import("./i18n.js").catch(englishLabels);
 
+  function selectionState() {
+    const selection = window.getSelection();
+    return [
+      selection?.rangeCount,
+      selection?.anchorNode,
+      selection?.anchorOffset,
+      selection?.focusNode,
+      selection?.focusOffset,
+    ];
+  }
+
   let copyRevision = 0;
   function beginCopy() {
     const current = ++copyRevision;
     const focus = document.activeElement;
+    const selection = selectionState();
     const isCurrent = () => current === copyRevision;
     return {
       isCurrent,
-      canSelect: () => isCurrent() && document.activeElement === focus,
+      canSelect: () =>
+        isCurrent() &&
+        document.activeElement === focus &&
+        selectionState().every((value, index) => value === selection[index]),
     };
   }
 
