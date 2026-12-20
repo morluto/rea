@@ -239,6 +239,7 @@ export interface ArtifactReader {
     | "ar"
     | "dotnet-resources"
     | "hermes-bytecode"
+    | "python-pyc"
     | "windows-shortcut"
     | "plist"
     | "dds"

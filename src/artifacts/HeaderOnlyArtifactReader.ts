@@ -5,6 +5,8 @@ import {
   hasBinaryPlistHeaderPrefix,
 } from "../domain/apple/appleArchiveFormat.js";
 import { hasHermesBytecodeHeader } from "../domain/javascript/hermesBytecode.js";
+import { observePythonBytecodePrefix } from "../domain/python/pythonBytecodeIdentity.js";
+import { PYTHON_PYC_HEADER_BYTES } from "../domain/python/pythonPyc.js";
 import { truncatedInput } from "../domain/parseFailure.js";
 import {
   hasWindowsShortcutHeader,
@@ -34,6 +36,16 @@ const headers = {
       endsInsideBinaryPlistMagic(prefix, fileSize),
     required: `Binary plist header needs ${String(BINARY_PLIST_HEADER_BYTES)} bytes`,
     admitsOtherEncodings: true,
+  },
+  "python-pyc": {
+    label: "python-pyc",
+    bytes: PYTHON_PYC_HEADER_BYTES,
+    matches: (prefix: Uint8Array) => {
+      const observed = observePythonBytecodePrefix(prefix);
+      return observed.state === "framed" && observed.identity !== null;
+    },
+    malformed: "python-pyc magic does not match",
+    required: `CPython pyc header needs ${String(PYTHON_PYC_HEADER_BYTES)} bytes`,
   },
   "windows-shortcut": {
     label: "Windows shortcut",
