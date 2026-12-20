@@ -19,7 +19,7 @@ from website import (
     NOTES_FIXTURES, SITE_ORIGIN, SOCIAL_FIGURES, available_markdown_sidecar, indexable_pages,
     page_route, page_url, social_image_path, write_download_member,
 )
-from website_references import URL_EDGE_SPACE, valid_html_id
+from website_references import URL_EDGE_SPACE, preserve_empty_delimiters, valid_html_id
 
 
 PUBLIC_SKILL_NAME = "reverse-engineer-anything"
@@ -311,6 +311,7 @@ def prepare_markdown(site):
                 if node.has_attr(attribute):
                     reference = node[attribute].strip(URL_EDGE_SPACE)
                     destination = urljoin(canonical, reference).replace(" ", "%20")
+                    destination = preserve_empty_delimiters(reference, destination)
                     destination = escape_entity_prefixes(destination.replace('\\', "%5C"))
                     node[attribute] = destination.replace("(", r"\(").replace(")", r"\)")
             if node.name in {"a", "img"} and node.get("title"):

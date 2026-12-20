@@ -3201,6 +3201,18 @@ class WebsiteTranslationChecks(unittest.TestCase):
             with self.subTest(edits=edits), self.assertRaises(ValueError):
                 apply_edits("abc", edits)
 
+    def test_rebased_urls_keep_empty_delimiters(self):
+        from website_references import html_references
+
+        root = Path("project")
+        page = root / "website/public/guide/index.html"
+        source = ('<a href="../file?#">Top</a><a href="../file?#part">Section</a>'
+                  '<img src="../file?"><a href="../file#part?">Question</a>')
+        rendered = website_i18n.rewrite_edition_tags(root, page, source, {"code": "fr"})
+        self.assertEqual(html_references(rendered), [
+            "../../file?#", "../../file?#part", "../../file?", "../../file#part?",
+        ])
+
     def test_edition_reuses_the_resolved_root_without_reusing_link_destinations(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
