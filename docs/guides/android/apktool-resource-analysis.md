@@ -163,6 +163,25 @@ With `detail: "summary"`, `view` returns one page instead of the summary, and
   in the source table.
 - `{"kind":"android-resources","facet":"manifest"}` pages the manifest text by
   `offset` and `limit` in UTF-16 code units.
+- `{"kind":"android-resources","facet":"resource_ids"}` pages the recognized
+  declarations from `public.xml`. The page size is the length of `items`.
+  `table.returned_count` counts all retained declarations across pages.
+
+For example, suppose `public.xml` lists `color/accent`, a declaration missing
+its ID, and `string/title` in that order. Read one ID at a time, even when
+string decoding is disabled.
+
+```sh
+rea decode-android-resources ./sample.apk --include-resource-ids --no-strings \
+  --detail summary --evidence_output ids.json \
+  --view '{"kind":"android-resources","facet":"resource_ids","limit":1}' --json
+rea inspect-analysis-view '{"source":{"kind":"evidence-file","path":"ids.json"},"view":{"kind":"android-resources","facet":"resource_ids","offset":1,"limit":1}}' --json
+```
+
+The first page returns `accent` and `coverage.next_offset: 1`. The next
+returns `title` and a null continuation. Both pages report
+`table.returned_count: 2`, `table.unparsed_count: 1` and
+`table.coverage: "partial"`. Paging again cannot recover the missing ID.
 
 To continue a strings view, keep the filters and set `view.offset` to
 `coverage.next_offset`. It counts matching rows across the selected tables.

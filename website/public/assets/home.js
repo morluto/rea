@@ -43,7 +43,8 @@ function initializePercentDemo() {
   }
 
   operations.forEach((button) => {
-    button.addEventListener("click", () => {
+    button.addEventListener("click", (event) => {
+      if (event.defaultPrevented) return;
       operation = button.getAttribute("data-percent-operation");
       stage = "input";
       operations.forEach((candidate) => {
@@ -53,7 +54,8 @@ function initializePercentDemo() {
     });
   });
   demo.querySelectorAll("[data-percent-key]").forEach((button) => {
-    button.addEventListener("click", () => {
+    button.addEventListener("click", (event) => {
+      if (event.defaultPrevented) return;
       const key = button.getAttribute("data-percent-key");
       stage =
         key === "reset" ? "input" : key === "percent" ? "percent" : "result";
@@ -302,15 +304,16 @@ function initializeShowcaseTabs() {
   });
   document.addEventListener("visibilitychange", syncVisibility);
   const revealPanel = () => {
-    const panel = homeFragmentTarget(window.location.hash);
-    if (!panel || !root.contains(panel)) return;
+    const target = homeFragmentTarget(window.location.hash);
+    if (!target || !root.contains(target)) return;
     const index = tabs.findIndex(
-      (tab) => tab.getAttribute("aria-controls") === panel.id,
+      (tab) =>
+        tab === target || tab.getAttribute("aria-controls") === target.id,
     );
     if (index < 0) return;
     stopForInteraction();
     select(index, false);
-    panel.scrollIntoView({ block: "nearest" });
+    target.scrollIntoView({ block: "nearest" });
   };
   window.addEventListener("hashchange", revealPanel);
   tablist.hidden = false;

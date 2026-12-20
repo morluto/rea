@@ -98,7 +98,7 @@ Before applying changes, REA checks your current configuration. The plan lists:
 
 - an existing Hopper installation, a verified existing Ghidra installation, or the official Hopper package it proposes to install;
 - each detected agent configuration path;
-- each selected REA skill destination;
+- each selected REA skill destination that needs installation;
 - external software, network origins, integrity evidence, and package-manager
   commands.
 
@@ -214,8 +214,12 @@ while setup is applying it.
 
 The bundled skill is installed in each selected client's personal skill directory.
 See [client configuration](client-configuration.md) for client-specific roots,
-profiles, and environment overrides. A mixed selection plans each distinct
-destination. Selecting the skill without a client uses `~/.agents/skills`.
+profiles, and environment overrides. A mixed selection checks each distinct
+destination and plans only the copies that need installation; a destination
+whose installed files already match the bundled skill adds no install action.
+Setup still validates every selected destination. After setup completes,
+`doctor.scope.skill_clients` lists the selected skill clients. Selecting the skill
+without a client uses `~/.agents/skills`.
 Setup leaves existing skill copies in other locations untouched.
 Setup refuses symbolic links at the selected skill directory or its managed
 `references` directory, matching uninstall and update's ownership rules. Use a

@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 
 import { AuditdLogArtifactReader } from "./AuditdLogArtifactReader.js";
+import { ARTIFACT_CLASSIFICATION_PREFIX_BYTES } from "./ArtifactClassificationProbe.js";
 import {
   AUDITD_RETAINED_EVENT_TYPE_LIMIT,
   AUDITD_RETAINED_OMITTED_TYPE_LIMIT,
@@ -10,6 +11,7 @@ import {
 import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
 import { collectEntriesWithCoverage } from "../../tests/fixtures/artifactEntries.js";
 import { inventoryArtifact } from "../../tests/fixtures/artifactInventory.js";
+import { classifyArtifactBytesAtPath } from "../../tests/fixtures/artifactClassification.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 
 const record = (
@@ -580,6 +582,58 @@ it("keeps complete events when the final auditd header is cut", async () => {
   ]);
   expect(metadata.malformed_lines).toMatchObject([{ line: 2, excerpt: tail }]);
   expect(metadata.trailing_bytes).toBe(tail.length);
+});
+
+it.each([
+  [
+    "a newline-terminated cut header",
+    "type=SYSCALL msg=audit(1748451600.321:7\n",
+  ],
+  [
+    "a newline-terminated cut header before a complete record",
+    `type=SYSCALL msg=audit(1748451600.321:7\n${record("SYSCALL", 1748451600, 321, 8, "success=yes")}\n`,
+  ],
+])("recognizes an auditd log whose first line is %s", async (_label, text) => {
+  expect(classifyArtifactBytesAtPath("audit.log", Buffer.from(text))).toEqual({
+    kind: "resource",
+    format: "auditd-log",
+  });
+});
+
+it("does not treat the end of the classification probe as an auditd line boundary", () => {
+  const suffix = " msg=audit(1748451600.321:7";
+  const type = "X".repeat(
+    ARTIFACT_CLASSIFICATION_PREFIX_BYTES - "type=".length - suffix.length,
+  );
+  const prefix = Buffer.from(`type=${type}${suffix}`);
+  const file = Buffer.concat([prefix, Buffer.from(" malformed remainder\n")]);
+  expect(
+    classifyArtifactBytesAtPath("audit.log", prefix, file.length),
+  ).toMatchObject({ format: "file" });
+});
+
+it("rejects a log that holds only a newline-terminated cut header", async () => {
+  const path = await writeLog(
+    "only-cut-header.log",
+    "type=SYSCALL msg=audit(1748451600.321:7\n",
+  );
+  await expect(inventoryArtifact(path)).rejects.toMatchObject({
+    reason: "malformed",
+    parseFailure: { kind: "malformed", format: "auditd-log" },
+  });
+});
+
+it("keeps later records and reports unknown coverage after a cut first header", async () => {
+  const path = await writeLog(
+    "cut-first-header.log",
+    `type=SYSCALL msg=audit(1748451600.321:7\n${record("SYSCALL", 1748451600, 321, 8, "success=yes")}\n`,
+  );
+  const inventory = await inventoryArtifact(path);
+  expect(inventory.manifest.root_format).toBe("auditd-log");
+  expect(inventory.coverage.status).toBe("unknown");
+  expect(inventory.limitations).toContainEqual(
+    expect.stringMatching(/1 line\(s\) are not auditd records/iu),
+  );
 });
 
 it.each(["123:7", "123.:7", "123)", "123.4:9\n"])(

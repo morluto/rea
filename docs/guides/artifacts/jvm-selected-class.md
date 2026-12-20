@@ -108,6 +108,12 @@ missing.
 | `absent`                       | The declaration and flags. An abstract or native method can legitimately lack a `Code` attribute.                                            |
 | `unavailable`                  | The declaration, reported reason and any other readable rows.                                                                                |
 
+An invalid `Code` exception table yields `bytecode.status: "unavailable"`
+with `reason: "malformed-code"`, even when the code array itself is readable.
+The method declaration remains available. The
+[MCP reference](../../reference/mcp-contracts.md#offline-jvm-field-and-method-declarations)
+spells out the exception-table bounds.
+
 For example, in a Java 8 build of `sample/Example`, the instance method
 `public int read(int arg) { return arg + 3; }` produced `1b0660ac`. For a
 `present` result, read `bytecode.byte_length` bytes from the extracted

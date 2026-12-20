@@ -3089,11 +3089,16 @@ html[dir="rtl"] .aegis-calculation {
   unicode-bidi: isolate;
   text-align: left;
 }
+html[dir="rtl"] .contributors-search input:not(:placeholder-shown) {
+  direction: ltr;
+  text-align: right;
+}
 html[dir="rtl"] .percent-display {
   direction: ltr;
   unicode-bidi: isolate;
 }
-html[dir="rtl"] .expert-rule span {
+html[dir="rtl"] .expert-rule span,
+html[dir="rtl"] .agent-percent-rule strong {
   direction: ltr;
   unicode-bidi: isolate;
   text-align: right;
@@ -3455,6 +3460,12 @@ html[dir="rtl"] .scroll-progress {
   .article li,
   .guide-route span {
     color: #000;
+  }
+  pre {
+    white-space: pre-wrap;
+  }
+  pre code {
+    overflow-wrap: anywhere;
   }
   .agent-terminal,
   :where(:root[data-theme="dark"]) .agent-terminal,

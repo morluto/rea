@@ -15331,23 +15331,23 @@ msgid ""
 "59 seconds."
 msgstr ""
 
-#: website/public/assets/aegis-demo.js:90
+#: website/public/assets/aegis-demo.js:91
 msgctxt "runtime"
 msgid "Checking…"
 msgstr ""
 
-#: website/public/assets/aegis-demo.js:106
+#: website/public/assets/aegis-demo.js:107
 #, python-brace-format
 msgctxt "runtime"
 msgid "{passed} / {total} checks passed (six reference cases, at six and eight digits)."
 msgstr ""
 
-#: website/public/assets/aegis-demo.js:114
+#: website/public/assets/aegis-demo.js:115
 msgctxt "runtime"
 msgid "Could not run the reference checks. Try again."
 msgstr ""
 
-#: website/public/assets/contributors.js:25
+#: website/public/assets/contributors.js:26
 #, python-brace-format
 msgctxt "runtime"
 msgid "Contributors: {count}"
@@ -15478,38 +15478,38 @@ msgctxt "runtime"
 msgid "For multiplication, 10 becomes 0.1. Press = to multiply."
 msgstr ""
 
-#: website/public/assets/main.js:10
+#: website/public/assets/main.js:13
 #, python-brace-format
 msgctxt "runtime"
 msgid "REA on GitHub ({count})"
 msgstr ""
 
-#: website/public/assets/main.js:116 website/public/assets/main.js:302
+#: website/public/assets/main.js:120 website/public/assets/main.js:309
 msgctxt "runtime"
 msgid "Copied"
 msgstr ""
 
-#: website/public/assets/main.js:118
+#: website/public/assets/main.js:122
 msgctxt "runtime"
 msgid "Code copied to clipboard."
 msgstr ""
 
-#: website/public/assets/main.js:128
+#: website/public/assets/main.js:132
 msgctxt "runtime"
 msgid "Selected"
 msgstr ""
 
-#: website/public/assets/main.js:131
+#: website/public/assets/main.js:135
 msgctxt "runtime"
 msgid "Code selected. Use your keyboard to copy it."
 msgstr ""
 
-#: website/public/assets/main.js:290
+#: website/public/assets/main.js:297
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr ""
 
-#: website/public/assets/main.js:317
+#: website/public/assets/main.js:324
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr ""

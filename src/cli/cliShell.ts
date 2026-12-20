@@ -105,8 +105,12 @@ export const createCliShell = (options: CliShellOptions): CliInstance => {
     if (isMcpRegistrationCommand(global))
       return import("./mcpRegistration.js").then(
         ({ serveMcpRegistration }) =>
-          serveMcpRegistration(global, environment, serveOptions ?? {}) ??
-          Promise.resolve(),
+          serveMcpRegistration(
+            global,
+            environment,
+            serveOptions ?? {},
+            options.resultOutput,
+          ) ?? Promise.resolve(),
       );
     const stdoutIsTerminal =
       options.resultOutput?.isTerminal ?? process.stdout.isTTY === true;

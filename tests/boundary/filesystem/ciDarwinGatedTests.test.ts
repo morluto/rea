@@ -365,3 +365,62 @@ it("recognizes Windows x64 gates using named process imports", () => {
     ),
   ).toBe(false);
 });
+
+it("requires stable case arrays on both sides of a Windows gate", () => {
+  const gate = (setup: string) =>
+    isWindowsX64GatedTestSource(
+      [
+        'const windows = ["case"]; const empty: string[] = [];',
+        'const rows = process.platform === "win32" ? windows : empty;',
+        setup,
+        'it.for(rows)("%s", () => {});',
+      ].join("\n"),
+    );
+  expect(gate("")).toBe(true);
+  expect(gate("const count = rows.length;")).toBe(true);
+  expect(gate("const alias = rows; if (alias.length) log(alias.length);")).toBe(
+    true,
+  );
+  expect(gate("rows.length = 0;")).toBe(false);
+  expect(gate("rows.length--;")).toBe(false);
+  expect(gate("delete rows.length;")).toBe(false);
+  expect(gate("[rows.length] = [0];")).toBe(false);
+  expect(gate("windows.pop();")).toBe(false);
+  expect(gate('empty.push("portable");')).toBe(false);
+  expect(gate("const alias = rows; alias.length = 0;")).toBe(false);
+});
+
+it.each([
+  "test.concurrent.for",
+  "it.sequential.each",
+  "cliTest.for",
+  "workspaceCliTest.concurrent.for",
+])("recognizes stable Windows case tables registered by %s", (consumer) => {
+  const gate = (setup: string) =>
+    isWindowsX64GatedTestSource(
+      [
+        'const rows = process.platform === "win32" ? ["case"] : [];',
+        setup,
+        `${consumer}(rows)("%s", () => {});`,
+      ].join("\n"),
+    );
+  expect(gate("")).toBe(true);
+  expect(gate("type Row = (typeof rows)[number];")).toBe(true);
+  expect(gate("type Row = (typeof rows)[number]; rows.pop();")).toBe(false);
+  expect(gate("rows.pop();")).toBe(false);
+  expect(gate("unknown.each(rows);")).toBe(false);
+});
+
+it("recognizes Windows suites sharing a read-only table with a test", () => {
+  expect(
+    isWindowsX64GatedTestSource(
+      [
+        'const rows = ["case"];',
+        'it.each(rows)("portable %s", () => {});',
+        'describe.for(rows)("%s", () => {',
+        '  it.runIf(process.platform === "win32")("Windows", () => {});',
+        "});",
+      ].join("\n"),
+    ),
+  ).toBe(true);
+});

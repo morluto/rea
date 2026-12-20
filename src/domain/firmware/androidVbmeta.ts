@@ -173,6 +173,7 @@ export type AndroidVbmetaChild = {
 export interface AndroidVbmetaImage {
   readonly metadata: Omit<AndroidVbmetaMetadata, "kind">;
   readonly layoutSupported: boolean;
+  readonly authenticationAccounted: boolean;
   readonly auxiliaryAccounted: boolean;
   readonly children: readonly AndroidVbmetaChild[];
   readonly limitations: readonly string[];
@@ -979,19 +980,20 @@ const walkDescriptors = (
   return { descriptors, children, limitations, failure };
 };
 
-const auxiliaryAccounting = (
+const blockAccounting = (
   bytes: Buffer,
-  auxiliaryOffset: number,
-  header: HeaderFields,
+  blockOffset: number,
+  blockSize: number,
+  declaredExtents: readonly {
+    readonly offset: number;
+    readonly size: number;
+  }[],
+  block: {
+    readonly name: "authentication" | "auxiliary";
+    readonly gapDetail: string;
+  },
 ): { readonly accounted: boolean; readonly limitations: string[] } => {
-  const extents = [
-    { offset: header.publicKeyOffset, size: header.publicKeySize },
-    {
-      offset: header.publicKeyMetadataOffset,
-      size: header.publicKeyMetadataSize,
-    },
-    { offset: header.descriptorsOffset, size: header.descriptorsSize },
-  ]
+  const extents = declaredExtents
     .filter((extent) => extent.size > 0)
     .sort((left, right) => left.offset - right.offset);
   const padding: { offset: number; size: number }[] = [];
@@ -1000,9 +1002,7 @@ const auxiliaryAccounting = (
   let firstOverlap: number | null = null;
   const accountGap = (end: number): void => {
     if (end <= reach) return;
-    if (
-      !nonzero(bytes.subarray(auxiliaryOffset + reach, auxiliaryOffset + end))
-    )
+    if (!nonzero(bytes.subarray(blockOffset + reach, blockOffset + end)))
       padding.push({ offset: reach, size: end - reach });
   };
   for (const extent of extents) {
@@ -1012,23 +1012,20 @@ const auxiliaryAccounting = (
     } else accountGap(extent.offset);
     reach = Math.max(reach, extent.offset + extent.size);
   }
-  accountGap(header.auxiliarySize);
-  const gap = unaccountedBytes(0, header.auxiliarySize, [
-    ...extents,
-    ...padding,
-  ]);
+  accountGap(blockSize);
+  const gap = unaccountedBytes(0, blockSize, [...extents, ...padding]);
   return {
     accounted: gap.firstOffset === null && firstOverlap === null,
     limitations: [
       ...(gap.firstOffset === null
         ? []
         : [
-            `${String(gap.bytes)} byte(s) in ${String(gap.ranges)} range(s), the first at file offset ${String(auxiliaryOffset + gap.firstOffset)}, inside the vbmeta auxiliary block belong to no listed child and contain non-NUL data. They were not exposed as entries.`,
+            `${String(gap.bytes)} byte(s) in ${String(gap.ranges)} range(s), the first at file offset ${String(blockOffset + gap.firstOffset)}, inside the vbmeta ${block.name} block ${block.gapDetail}`,
           ]),
       ...(firstOverlap === null
         ? []
         : [
-            `${String(overlaps)} declared vbmeta auxiliary range(s), the first at file offset ${String(auxiliaryOffset + firstOverlap)}, overlap bytes already claimed by another declared auxiliary range.`,
+            `${String(overlaps)} declared vbmeta ${block.name} range(s), the first at file offset ${String(blockOffset + firstOverlap)}, overlap bytes already claimed by another declared ${block.name} range.`,
           ]),
     ],
   };
@@ -1070,11 +1067,43 @@ export const parseAndroidVbmeta = (
           );
     const algorithmName =
       ALGORITHM_NAMES[header.algorithmType] ?? ("UNKNOWN" as const);
-    const auxiliary = auxiliaryAccounting(bytes, auxiliaryOffset, header);
+    const authentication = blockAccounting(
+      bytes,
+      AVB_HEADER_SIZE,
+      header.authenticationSize,
+      [
+        { offset: header.hashOffset, size: header.hashSize },
+        { offset: header.signatureOffset, size: header.signatureSize },
+      ],
+      {
+        name: "authentication",
+        gapDetail:
+          "belong to neither the declared hash nor signature range and contain non-NUL data.",
+      },
+    );
+    const auxiliary = blockAccounting(
+      bytes,
+      auxiliaryOffset,
+      header.auxiliarySize,
+      [
+        { offset: header.publicKeyOffset, size: header.publicKeySize },
+        {
+          offset: header.publicKeyMetadataOffset,
+          size: header.publicKeyMetadataSize,
+        },
+        { offset: header.descriptorsOffset, size: header.descriptorsSize },
+      ],
+      {
+        name: "auxiliary",
+        gapDetail:
+          "belong to no listed child and contain non-NUL data. They were not exposed as entries.",
+      },
+    );
     const limitations = [
       ANDROID_VBMETA_LIMITATIONS.unverified,
       ANDROID_VBMETA_LIMITATIONS.untrusted,
       ...walked.limitations,
+      ...authentication.limitations,
       ...auxiliary.limitations,
     ];
     const layoutSupported = header.major === AVB_SUPPORTED_MAJOR;
@@ -1114,6 +1143,7 @@ export const parseAndroidVbmeta = (
     return {
       imageSize: header.imageSize,
       layoutSupported,
+      authenticationAccounted: authentication.accounted,
       auxiliaryAccounted: auxiliary.accounted,
       children,
       limitations,
