@@ -177,26 +177,6 @@ async function initializeWebsite() {
 
   initializeStepComparisons();
 
-  const sameTabTarget = (link) => {
-    const target =
-      link.getAttribute("target") ||
-      document.querySelector("base[target]")?.target;
-    return (
-      !target || ["_self", "_top", "_parent"].includes(target.toLowerCase())
-    );
-  };
-  const isPlainClick = (event) =>
-    !event.currentTarget.hasAttribute("download") &&
-    !event.defaultPrevented &&
-    sameTabTarget(event.currentTarget) &&
-    event.button === 0 &&
-    !event.metaKey &&
-    !event.ctrlKey &&
-    !event.shiftKey &&
-    !event.altKey &&
-    event.currentTarget.href.split("#", 1)[0] ===
-      window.location.href.split("#", 1)[0];
-
   function initializeLinkedDetails() {
     const findTarget = (name) =>
       document.getElementById(name) ??
@@ -229,7 +209,7 @@ async function initializeWebsite() {
     );
     document.querySelectorAll('a[href^="#"]').forEach((link) => {
       link.addEventListener("click", (event) => {
-        if (isPlainClick(event)) revealTarget(link.hash);
+        if (isPlainFragmentClick(event)) revealTarget(link.hash);
       });
     });
     revealTarget(window.location.hash);
@@ -248,7 +228,7 @@ async function initializeWebsite() {
     updateVisibility();
 
     link.addEventListener("click", (event) => {
-      if (!isPlainClick(event)) return;
+      if (!isPlainFragmentClick(event)) return;
       event.preventDefault();
       const reduceMotion = window.matchMedia(
         "(prefers-reduced-motion: reduce)",
@@ -271,6 +251,24 @@ async function initializeWebsite() {
     pendingLabels = undefined;
   }
   return initializeGitHubStars(t);
+}
+
+function isPlainFragmentClick(event) {
+  const link = event.currentTarget;
+  const target =
+    link.getAttribute("target") ||
+    document.querySelector("base[target]")?.target;
+  return (
+    !link.hasAttribute("download") &&
+    !event.defaultPrevented &&
+    (!target || ["_self", "_top", "_parent"].includes(target.toLowerCase())) &&
+    event.button === 0 &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.shiftKey &&
+    !event.altKey &&
+    link.href.split("#", 1)[0] === window.location.href.split("#", 1)[0]
+  );
 }
 
 function initializeSectionCopy(t, beginCopy, setCopyLabel) {
