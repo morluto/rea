@@ -14,7 +14,8 @@ Use `rea recover-protobuf-descriptors App.dll --json` or MCP
 assembly without loading or running it. For each static constructor, the
 string literals the CIL loads are joined in order up to each call to
 `System.Convert.FromBase64String`. The result is decoded and kept when it
-parses as a `FileDescriptorProto`, byte for byte.
+parses as a `FileDescriptorProto`, byte for byte, and names a file. A
+`FileDescriptorProto` with an empty `name` is decoded but not recovered.
 
 For each recovered file the report lists:
 
@@ -106,8 +107,9 @@ rea recover-protobuf-descriptors /absolute/App.Client.dll --detail complete --js
   ' /absolute/app.pb
 ```
 
-A `FromBase64String` site whose literals are not base64, or do not decode to a
-`FileDescriptorProto`, is listed in `rejected`. Strings that an obfuscator
+A `FromBase64String` site whose literals are not base64, do not decode to a
+`FileDescriptorProto`, or decode to one with an empty `name`, is listed in
+`rejected`. Strings that an obfuscator
 encrypts, or that are built at run time, are out of reach: such an assembly
 reports no descriptors and a limitation. A static constructor that cannot be
 decoded is counted, and coverage is then `partial`.
