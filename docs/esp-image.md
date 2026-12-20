@@ -111,6 +111,17 @@ and unclassified segments.
 every byte through the checksum. Both are facts, not admission rules: a
 mismatch is reported with a limitation and the segments stay readable.
 
+Check `appended_sha256.status` before relying on `computed`. For example,
+an ESP32-family image with one four-byte segment has its checksum at offset 47.
+If the header declares an appended digest and the capture ends after
+48 bytes, REA can compute the digest over those bytes. The checksum can be
+`valid` while the digest is `unavailable`, with `stored: null`, `image_end: null`
+and `unknown` coverage. A capture with just six more digest bytes gives the
+same result. All 32 stored bytes are needed for comparison.
+
+If the header instead declares no digest, the image can be complete at
+48 bytes. The digest status is `not-appended` and `image_end` is 48.
+
 **Descriptors.** Both descriptors begin segment 0: ESP-IDF's bootloader reads
 the app descriptor there, and esptool places the bootloader descriptor there.
 Strings stop at the first NUL and are omitted, with a limitation, when they
