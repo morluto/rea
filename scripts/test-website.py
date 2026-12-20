@@ -180,6 +180,14 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
             with self.subTest(data=data), patch.object(AUDIT, "github_api", return_value=data):
                 self.assertEqual(audit_fixture_url(url)["status"], status)
 
+    def test_uploaded_asset_in_a_draft_is_not_a_public_download(self):
+        url = "https://github.com/example/project/releases/download/v1/tool.zip"
+        release = {"draft": True, "assets": [{"name": "tool.zip", "state": "uploaded"}]}
+        with patch.object(AUDIT, "github_api", return_value=release):
+            report = audit_fixture_url(url)
+        self.assertEqual(report["status"], "broken")
+        self.assertIn("draft", report["reason"])
+
     def test_release_download_requires_an_uploaded_match(self):
         uploaded = {"name": "pkg.zip", "state": "uploaded"}
         pending = {"name": "pkg.zip", "state": "starter"}
@@ -961,6 +969,17 @@ class WebsiteSearchChecks(unittest.TestCase):
                 page.alternates["x-default"] = "https://rea.tools/"
             _, errors = VERIFY.check_search_metadata(site, pages)
             self.assertFalse(any("hreflang" in error for error in errors))
+
+    def test_new_rtl_editions_use_the_inventory_direction(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            folder = site / "ckb"
+            folder.mkdir()
+            page = folder / "index.html"
+            for direction in ("ltr", "RTL"):
+                page.write_text(f'<html lang="ckb" dir="{direction}"><h1>Guide</h1></html>')
+                errors = VERIFY.check_site(site, edition_codes={"ckb"}, rtl_codes={"ckb"})[3]
+                self.assertEqual("ckb/index.html: needs dir=rtl" in errors, direction == "ltr")
 
     def test_english_short_routes_keep_their_prefix_in_search_metadata(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -2948,6 +2967,27 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             (site / "zh-CN/guide-search.json").unlink()
             page.write_text('<html lang="zh-CN"><head><meta name="guide-search" content="../../guide-search.json"></head></html>')
             self.assertTrue(any("guide-search" in e for e in VERIFY.check_site(site)[3]))
+
+    def test_guide_results_keep_text_directives_separate_from_element_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text('<head><meta name="guide-search" content="guide-search.json"></head>')
+            (site / "demo.html").write_text(
+                '<h2 id="intro">Intro</h2><h2 id="intro:~:text=hello">Literal</h2>'
+            )
+            routes = [
+                "demo.html#intro:~:text=hello",
+                "demo.html#intro%3A~%3Atext=hello",
+                "./demo.html#%69ntro:~:text=hello",
+            ]
+            (site / "guide-search.json").write_text(json.dumps([
+                {"title": route, "path": route, "sections": []} for route in routes
+            ]))
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual(
+                [error for error in errors if "guide-search.json:" in error],
+                [f"guide-search.json: duplicate guide path: {routes[2]}"],
+            )
 
     def test_guide_results_report_duplicate_routes_and_keep_checking_sections(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -5159,7 +5199,9 @@ class WebsiteTranslationChecks(unittest.TestCase):
             page.parent.mkdir(parents=True)
             page.write_text('<html lang="en"><head></head><body><details class="language-picker"></details>'
                             '<div hidden><section><main>Old</main></section></div>'
-                            '<main id="current">Current</main></body></html>')
+                            '<main aria-hidden="TRUE">Inactive</main>'
+                            '<div aria-hidden="True"><main aria-hidden="false">Archived</main></div>'
+                            '<main aria-hidden="false" id="current">Current</main></body></html>')
             inventory = [{"code": code, "name": code, "dir": "ltr"} for code in ("en", "fr")]
             result = website_i18n.render_fallback(root, page, inventory[1], {"en"}, {}, inventory=inventory)
             soup = BeautifulSoup(result, "html.parser")

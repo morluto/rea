@@ -59,6 +59,24 @@ clamped. Its range is reported as a limitation, for example
 `signature range 240+256 exceeds the 400-byte file`, and inventory coverage
 is `unknown`.
 
+### Locate version 6 code and signatures
+
+Read `header.ranges.code.offset` before carving a legacy v6 payload.
+The 48-byte fixed header ends where metadata begins. For example, two
+images containing identical 16-byte code regions can have different
+file offsets even with the same header version.
+
+| `metadata0_size` | `metadata1_size` | Start of `code.bin` | Start of `signature.bin` |
+| ---------------- | ---------------- | ------------------- | ------------------------ |
+| 0                | 0                | 48                  | 64                       |
+| 4                | 8                | 60                  | 76                       |
+
+Both examples omit the QTI signature and certificate chain. If those
+regions are present, they shift the OEM signature further. Use
+`header.ranges.signature.offset` to locate it. A stored
+`signature_pointer` of `0xffffffff` can coexist with a readable
+`signature.bin` at offset 76.
+
 ### Account for bytes after a legacy image
 
 If every region fits but inventory coverage is `unknown`, compare the file

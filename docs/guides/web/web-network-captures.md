@@ -195,6 +195,14 @@ requests, `_s.txt` responses, and `_m.xml` metadata by filename stem. Archive
 member names identify the source; zero-based ordinals follow each session's
 first member in ZIP directory order, not its numeric ID or capture time.
 
+If a request and response appear in separate records, compare their
+`reported.session_id` strings. REA preserves leading zeros in the decimal
+filename stem. For example, `raw/01_c.txt` and `raw/1_s.txt` produce two
+records, each missing the other half. Pairing `raw/01_c.txt` with
+`raw/01_s.txt` produces one record. An unrecognized file under `raw/`,
+such as `raw/notes.txt`, causes the entire archive to be rejected even
+when you select a single record.
+
 HTTP fields and ordered duplicate headers are retained, with stored body bytes
 in binary sidecars. Bodies are not dechunked or decompressed. Metadata is an
 XML node tree; optional `_w.txt` and `_g.txt` files retain opaque WebSocket and
@@ -1326,6 +1334,15 @@ by null; there is no single events pointer shared by all traces.
 | FIN final sizes                     | Reported offset plus length where FIN is true; multiple conflicting sizes remain visible. A final size does not establish complete coverage or a received body.                                                                                                               |
 | Incomplete fact records             | Ordinals with omitted/redacted interpretable frame metadata, including an unknown STREAM FIN; usable fields such as known ranges in that record survive. An empty list does not establish complete logging or capture.                                                        |
 | HTTP bodies and causality           | `body_bytes: "not-reported"`; lengths and headers are metadata, with no reconstructed body, hash, timing causality or live process attribution.                                                                                                                               |
+
+If a STREAM frame appears in an event but its stream is missing from
+`qlog.traces[].streams`, check the event ordinal in `incomplete_fact_records`.
+For example, a frame with length 10 and no offset contributes no range or
+byte count. If it is the only frame for that stream and direction, there is
+no stream row. A zero-length frame with offset 12 and FIN set does produce a
+row. On its own it has `covered_ranges: []`, `unique_bytes: "0"` and
+`reported_final_sizes: ["12"]`. None of the first 12 bytes were observed
+in that frame.
 
 QUIC integer fields interpreted here accept exact nonnegative JSON integer
 values through `2^62 - 1`, including equivalent exponent notation. Offsets plus
