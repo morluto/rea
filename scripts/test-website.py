@@ -2354,6 +2354,28 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             "https://example.test/palette.css", "https://example.test/actual.svg",
         ])
 
+    def test_guide_search_depth_failure_keeps_other_edition_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for lang, edition in (("en", site), ("fr", site / "fr")):
+                edition.mkdir(exist_ok=True)
+                (edition / "index.html").write_text(
+                    f'<html lang="{lang}"><head><meta name="guide-search" content="guide-search.json"></head></html>'
+                )
+            (site / "guide-search.json").write_text("{}")
+            (site / "fr/guide-search.json").write_text("[]")
+            decode = json.loads
+
+            def limited_decode(source, **kwargs):
+                if source == "[]":
+                    raise RecursionError
+                return decode(source, **kwargs)
+
+            with patch.object(VERIFY.json, "loads", side_effect=limited_decode):
+                errors = VERIFY.check_site(site)[3]
+            self.assertTrue(any(e.startswith("fr/guide-search.json:") and "nesting" in e for e in errors))
+            self.assertIn("guide-search.json: expected a list of guides", errors)
+
     def test_guide_search_checks_each_language_index(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
