@@ -264,10 +264,14 @@ def index_guide(site, edition, path, main, indexes):
         raise ValueError(f"Generated guide index would overwrite {target.relative_to(site)}")
     route = page_route(edition, path)
     sections = {}
+    owners = {}
     for heading in main.select("section[id] > h2:not([hidden], [hidden] *)"):
         identifier = heading.parent["id"]
-        if identifier and identifier not in sections and (label := label_text(heading, visible_only=True)):
-            sections[identifier] = [label, quote(identifier, safe="")]
+        if not identifier or not (label := label_text(heading, visible_only=True)):
+            continue
+        if owners.setdefault(identifier, heading.parent) is not heading.parent:
+            raise ValueError(f"Duplicate guide section ID {identifier!r} on {route}")
+        sections.setdefault(identifier, [label, quote(identifier, safe="")])
     indexes.setdefault(edition, []).append({
         "title": title_text, "path": route, "sections": list(sections.values()),
     })
