@@ -38,8 +38,9 @@ paths must be absolute.
   an empty `issues` array and complete coverage. A start outside every
   executable segment carries `out_of_text` in `issues` and leaves coverage
   partial. Its section may also be null.
-- Each data-in-code entry has its `data_in_code_entry` `offset`, its VM
-  address, `length`, and `kind`. ld64 writes the offset as the entry's address
+- `data_in_code_entries` lists each decoded entry with `index`, `offset`, its
+  VM address (`vmaddr`), `length`, `kind`, `section`, `owner`, and `issues`.
+  ld64 writes the offset as the entry's address
   minus the `mach_header` address, and dyld documents it as a delta from the
   `mach_header`, so the VM address is that header address plus the offset. A
   relocatable object (`MH_OBJECT`) does not map its header, so its offset is
