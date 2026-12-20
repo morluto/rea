@@ -225,7 +225,9 @@ class Document(HTMLParser):
         return self.offsets[line - 1] + column
 
     def handle_starttag(self, tag, attrs):
-        self._start_tag(tag, attrs, self_closing=False)
+        namespace = self._start_tag(tag, attrs, self_closing=False)
+        if namespace == "html" and tag == "textarea":
+            self.set_cdata_mode(tag)
 
     def _close_implicit(self, node, position):
         self.stack.pop()
@@ -595,6 +597,8 @@ def document_prose_units(document, path):
                 for child in node.children:
                     if isinstance(child, Node):
                         visit(child)
+            return
+        if node.namespace == "html" and node.tag == "textarea" and node.attrs.get("name"):
             return
         if node.tag in PROSE and inline(node) and node.children:
             text, slots = unit_text(document, node)

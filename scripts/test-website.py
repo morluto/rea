@@ -5946,6 +5946,27 @@ class WebsiteTranslationChecks(unittest.TestCase):
                          source.replace("Two minutes", "Deux minutes")
                          .replace("Playback position", "Position de lecture"))
 
+    def test_named_textarea_markup_is_literal_beside_a_real_title(self):
+        source = ('<html><head><title>Read this</title></head><body>'
+                  '<textarea name="query"><title>Read this</title><img alt="Read this"></textarea></body></html>')
+        messages = {("page:guide", "Read this"): "Lire ceci"}
+        with patch.object(Document, "RCDATA_CONTENT_ELEMENTS", (), create=True):
+            rendered = website_i18n.render_prose(source, "guide", messages)
+            self.assertEqual(website_i18n.render_attributes(rendered, "guide", messages),
+                             source.replace("Read this", "Lire ceci", 1))
+
+    def test_named_textarea_keeps_submitted_text_while_translating_its_prompt(self):
+        source = ('<label>Query<textarea name="query" placeholder="Enter text">'
+                  'Read &amp; write</textarea></label><p>Read &amp; write</p>')
+        messages = {("page:guide", "Query"): "Requête", ("page:guide", "Enter text"): "Saisir",
+                    ("page:guide", "Read & write"): "Lire et écrire"}
+        units = prose_units(source, "guide")
+        self.assertEqual([unit[1] for unit in units].count("Read & write"), 1)
+        rendered = website_i18n.render_prose(source, "guide", messages, units=units)
+        result = website_i18n.render_attributes(rendered, "guide", messages)
+        self.assertIn('<textarea name="query" placeholder="Saisir">Read &amp; write</textarea>', result)
+        self.assertIn("<p>Lire et écrire</p>", result)
+
     def test_input_captions_translate_without_rewriting_submitted_values(self):
         source = ('<input type="BUTTON" value="Preview"><input type="reset" value="Clear">'
                   '<input type="submit" value="Send"><input type="submit" name="mode" value="Send">'
