@@ -4,6 +4,7 @@ from bisect import bisect_right
 from collections import Counter
 from dataclasses import dataclass
 from html import escape, unescape
+from xml.parsers import expat
 from html.parser import HTMLParser, attrfind_tolerant, tagfind_tolerant
 import json
 import os
@@ -407,6 +408,9 @@ class Document(HTMLParser):
 
     def handle_startendtag(self, tag, attrs):
         namespace = self._start_tag(tag, attrs, self_closing=True)
+        if namespace == "html" and ":" in tag and self.stack[1].tag.endswith(":svg"):
+            self.handle_endtag(tag)
+            return
         if namespace == "html":
             if tag in TEXT_ELEMENTS:
                 self.set_cdata_mode(tag)
@@ -1302,8 +1306,53 @@ def render_fallback(root, path, language, page_languages, messages, suggestions=
     return source
 
 
+def figure_stylesheets(source):
+    parser = expat.ParserCreate("utf-8", namespace_separator="}")
+    data = source.encode("utf-8")
+    bases = [False]
+    styles = []
+    active = None
+
+    def start(name, attrs):
+        nonlocal active
+        bases.append(bases[-1] or "http://www.w3.org/XML/1998/namespace}base" in attrs)
+        if not bases[-1] and name in ("style", "http://www.w3.org/2000/svg}style"):
+            active = (len(bases), parser.CurrentByteIndex, [])
+
+    def text(value):
+        if active is not None:
+            active[2].append(value)
+
+    def end(name):
+        nonlocal active
+        if active is not None and active[0] == len(bases):
+            _, offset, chunks = active
+            if chunks:
+                stop = parser.CurrentByteIndex
+                opening = re.match(rb"""(?:[^>"']|"[^"]*"|'[^']*')*>""", data[offset:stop])
+                if opening:
+                    left = len(data[:offset + opening.end()].decode("utf-8"))
+                    right = len(data[:stop].decode("utf-8"))
+                    styles.append((left, right, "".join(chunks)))
+            active = None
+        bases.pop()
+
+    parser.StartElementHandler = start
+    parser.CharacterDataHandler = text
+    parser.EndElementHandler = end
+    parser.Parse(data, True)
+    return styles
+
+
 def figure_resource_edits(document, path, site, code, figures):
     output = site / localized_figure_path(path.relative_to(site), code)
+    if "style" in document.source:
+        for left, right, source in figure_stylesheets(document.source):
+            updated = rewrite_stylesheet_urls(source, lambda value: relative_reference(
+                value, path, output, site, (), code, (),
+            ))
+            if updated != source:
+                yield left, right, escape(updated, quote=False)
     for node in document.nodes:
         has_href = node.tag in ("a", "image", "feimage", "use", "lineargradient", "radialgradient", "pattern",
                                 "textpath", "mpath")
