@@ -77,6 +77,14 @@ capability limitations.
 
 - Static imports, re-exports and literal dynamic imports receive the native
   engine's resolved URL or exact rejection message. Empty strings are retained.
+- An empty `captured_candidates` array can also mean Chromium rejected the
+  import. For example, suppose `https://app.test/main.js` imports
+  `"./local.js"` and the capture includes `https://app.test/local.js`.
+  Without an import map the trace finds that candidate. With
+  `{"imports":{"https://app.test/local.js":null}}`, Chromium blocks the
+  import. The command still succeeds, but the entry has
+  `resolution.state: "rejected"` and no candidates. Check
+  `resolution.message` before recapturing the dependency.
 - Computed dynamic imports retain their expression and source positions with
   `computed-specifier` unknown resolution. For example, neither
   `const path = "./dep.js"; import(path)` nor `import("./" + "dep.js")`

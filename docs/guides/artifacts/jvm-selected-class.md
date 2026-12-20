@@ -33,6 +33,17 @@ rea extract-artifact /work/archives/classes.jar \
   --output-root /work/input --json
 ```
 
+If the CLI returns `VALIDATION_ERROR`, check `fieldErrors` before
+looking for a damaged archive. Each `path` identifies what to correct
+in the `--jar-class` argument.
+
+- `jarClass` can indicate malformed JSON, such as a missing closing brace.
+- `jarClass.internal_name` with `missing: false` means the name was
+  supplied. For example, replace `sample.Example` with `sample/Example`.
+- `jarClass.java_release` with `missing: true` means the key was omitted.
+  Explicit `null` gives the same `invalid_type` code with `missing: false`.
+  Supply the intended release as a number, such as `8`.
+
 With MCP, call `open_binary` with the archive path. Then call
 `extract_artifact` with the same selector as `jar_class` and a new
 `output_root`. For a JAR inside a WAR or EAR, extract that JAR by occurrence

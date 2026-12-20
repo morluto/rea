@@ -2143,6 +2143,7 @@ backing up client settings or starting registration. Its `--agent` and
 `--command`/`-c` options accept spaced and equals forms. Values must be nonempty; a following flag does not satisfy a spaced option's
 missing value.
 
+For the registration schema, run `rea mcp add --schema --format json`.
 Registration reports and schemas are complete documents. Use `--format json`,
 `yaml`, `md`, or `toon`. REA rejects JSONL, CSV and TSV before writing settings.
 For successful TOON output, a token window over a missing field prints

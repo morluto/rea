@@ -97,6 +97,13 @@ a limitation gives their count: NuGet's restore-time reader ignores them, and
 `nuget pack` refuses that mix. Version ranges are recorded as text; restore
 results are unknown.
 
+When migrating a report that read `development_dependency` from each
+dependency row, check `identity.development_dependency` once per package.
+For example, `<dependency id="Lib" version="2.0" developmentDependency="true"/>`
+adds no flag to the `Lib` row. The package field stays `null` without a
+metadata declaration. Adding `<developmentDependency>false</developmentDependency>`
+under `<metadata>` sets it to `false` and leaves the row unchanged.
+
 Check the XML namespace before treating a group as a NuGet declaration.
 For example, suppose the package uses the default NuGet namespace and
 contains these dependencies.
