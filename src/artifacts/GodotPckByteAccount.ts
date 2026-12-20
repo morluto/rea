@@ -51,10 +51,7 @@ export const godotPckByteAccountLimitations = async (
     return bytes.length === length && bytes.every((byte) => byte === 0);
   };
   const isAlignedPadding = async (from: number, to: number): Promise<boolean> =>
-    to % 16 === 0 &&
-    to > from &&
-    to - from <= 15 &&
-    (await isZeroRange(from, to - from));
+    to % 16 === 0 && to - from <= 15 && (await isZeroRange(from, to - from));
   const addGap = (from: number, to: number) => {
     unaccountedBytes += to - from;
     unaccountedRanges += 1;
