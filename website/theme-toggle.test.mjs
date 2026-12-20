@@ -580,3 +580,49 @@ await test("canceling a theme switch leaves the page and saved choice intact", a
   await toggle.click();
   assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
 });
+
+await test("RTL homepages keep the expert rule equation in reading order", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  const body =
+    '<!doctype html><html lang="ar" dir="rtl"><head>' +
+    '<link rel="stylesheet" href="/assets/styles.css"></head><body>' +
+    '<div class="expert-rule"><span>200 × 10 / 100</span>' +
+    "<strong>20</strong></div></body></html>";
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === "/")
+      return route.fulfill({ contentType: "text/html", body });
+    if (url.pathname === "/assets/styles.css") {
+      return route.fulfill({
+        contentType: "text/css",
+        path: fileURLToPath(
+          new URL("public/assets/styles.css", import.meta.url),
+        ),
+      });
+    }
+    return route.abort();
+  });
+  await page.goto(origin + "/");
+  const positions = await page
+    .locator(".expert-rule span")
+    .evaluate((element) => {
+      const text = element.firstChild;
+      const range = document.createRange();
+      const left = (offset) => {
+        range.setStart(text, offset);
+        range.setEnd(text, offset + 1);
+        return range.getBoundingClientRect().left;
+      };
+      return [left(0), left(text.length - 1)];
+    });
+  assert.ok(
+    positions[0] < positions[1],
+    `First digit at ${positions[0]}, final digit at ${positions[1]}`,
+  );
+});
