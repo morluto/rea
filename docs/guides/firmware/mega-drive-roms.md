@@ -52,9 +52,13 @@ when it also contains `SEGA` at `0x100`.
   too, so `0xFF000000`-`0xFF0002FF` sums through image offset `0x2FF`. A
   RAM range is work RAM when it covers at most 64 KiB inside the
   `0xE00000`-`0xFFFFFF` mirror.
-- `external_ram`. The 12 raw bytes are always kept. Structured access,
-  battery and addresses are set when the field starts with `RA` and the type
-  byte is one of `0xA0`, `0xB0`, `0xB8`, `0xE0`, `0xF0`, `0xF8`.
+- `external_ram`. The 12 raw bytes are always kept. When the field starts
+  with `RA`, `present` is true and the stored `type`, `start` and `end` are
+  reported even when the type byte is unknown; an unknown type also adds a
+  limitation. `access` and `battery_backed` are set only when the type byte is
+  one of `0xA0`, `0xB0`, `0xB8`, `0xE0`, `0xF0`, `0xF8`; otherwise they are
+  null. A field that does not start with `RA` reports `present: false` and
+  null structured fields.
 - `region_style`: `letters` for `J`, `U`, `E`, `A` and `B`; `hex` for one hex
   digit, with `region_mask` 0 through 15; `ambiguous` for a single `A`, `B`
   or `E`, which is both a letter and a hex digit, with both readings kept in
