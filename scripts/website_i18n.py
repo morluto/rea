@@ -1535,16 +1535,19 @@ def build_translations(root, destination, finalize=None):
             source = path.read_text(encoding="utf-8")
             document = FigureDocument(source)
             resources = list(figure_resource_edits(document, path, site, editions[0]["code"], figure_routes))
+            if resources:
+                source = apply_edits(source, resources)
+                document = FigureDocument(source)
             spans = [
                 (key, node.open_end, node.end_start, slots)
                 for key, node, slots in figure_units(source, path.name, document=document)
             ]
-            figure_sources[path] = source, spans, resources
+            figure_sources[path] = source, spans
         for language in editions:
             messages = catalogs[language["code"]]
             available = {relative for relative, codes in page_languages.items() if language["code"] in codes}
-            for path, (source, spans, resources) in figure_sources.items():
-                edits = resources + [
+            for path, (source, spans) in figure_sources.items():
+                edits = [
                     (start, end, restore_inline(messages[key], slots))
                     for key, start, end, slots in spans
                     if key in messages

@@ -4752,6 +4752,26 @@ class WebsiteTranslationChecks(unittest.TestCase):
             edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
             self.assertEqual(website_i18n.apply_edits(source, list(edits)), source.replace("../data", "../../../data"))
 
+    def test_translated_figure_label_keeps_rebased_tspan_paint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            figures = root / "website/public/assets/figures"
+            figures.mkdir(parents=True)
+            source = ('<svg xmlns="http://www.w3.org/2000/svg"><text>Read '
+                      '<tspan fill="url(../palette.svg#blue)">more</tspan></text></svg>')
+            (figures / "flow.svg").write_text(source)
+            messages = {("figure:flow.svg", "Read {ph0}more{ph1}"): "Lire {ph0}plus{ph1}"}
+            site = root / "website/_site"
+            with (
+                patch.object(website_i18n, "languages", return_value=[{"code": "en"}, {"code": "fr"}]),
+                patch.object(website_i18n, "extract_catalogs", side_effect=self.inspect_empty_catalogs),
+                patch.object(website_i18n, "checked_catalog", return_value=(messages, [])),
+            ):
+                build_translations(root, site)
+            label = ET.parse(site / "assets/localized/fr/figures/flow.svg").getroot()[0]
+            self.assertEqual("".join(label.itertext()), "Lire plus")
+            self.assertEqual(label[0].get("fill"), 'url("../../../palette.svg#blue")')
+
     def test_localized_figure_rebases_external_paint_and_keeps_local_filters(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
