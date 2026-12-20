@@ -10,6 +10,9 @@ import pino from "pino";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 
+import * as canonicalInventory from "../../../src/artifacts/inventory/scanCanonical.js";
+import { JavaScriptJsonDocuments } from "../../../src/application/javascript/JavaScriptJsonDocuments.js";
+import { DirectoryArtifactReader } from "../../../src/resources/index.js";
 import { JavaScriptAnalysisWorker } from "../../../src/javascript/analysis/JavaScriptAnalysisWorker.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
@@ -308,6 +311,110 @@ it("cancels one large source at its first worker boundary through the SDK and se
   }
 });
 
+it("stops indexing inventoried sources before reopening the directory traversal", async () => {
+  const test = await fixture();
+  const root = await createTestTempDirectory("rea-js-mcp-cancel-index-");
+  const files = 320;
+  for (let start = 0; start < files; start += 32)
+    await Promise.all(
+      Array.from({ length: 32 }, (_, offset) => {
+        const index = start + offset;
+        return writeFile(
+          join(root, `source-${String(index)}.js`),
+          `exports.answer = ${String(index)};`,
+        );
+      }),
+    );
+  const controller = new AbortController();
+  const reason = new Error("cancel during inventoried source indexing");
+  const observed = observeToolCall(TOOL, { kind: "none" });
+  let classifications = 0;
+  const entries = vi.spyOn(DirectoryArtifactReader.prototype, "entries");
+  const scan = canonicalInventory.scanCanonicalArtifactInventoryInScope;
+  vi.spyOn(
+    canonicalInventory,
+    "scanCanonicalArtifactInventoryInScope",
+  ).mockImplementationOnce(async (...args) => {
+    const snapshot = await scan(...args);
+    return {
+      ...snapshot,
+      occurrences: snapshot.occurrences.map((occurrence) => ({
+        ...occurrence,
+        get artifact_format() {
+          if (occurrence.entry_kind === "file" && ++classifications === 1)
+            setImmediate(() => controller.abort(reason));
+          return occurrence.artifact_format;
+        },
+      })),
+    };
+  });
+  const call = startCall(test.client, root, controller.signal);
+  try {
+    expect(await call).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    expect(await test.completion()).toBe("error");
+    await observed.settled(SERVER_SIDE, "cancelled inventory index settlement");
+    expect(classifications).toBeGreaterThan(0);
+    expect(classifications).toBeLessThan(files);
+    expect(entries).toHaveBeenCalledTimes(1);
+    expect(test.roots).toEqual([]);
+    expect(observed.replies).toEqual([]);
+    await expect(test.client.ping()).resolves.toEqual({});
+  } finally {
+    await teardown(controller, observed, call);
+  }
+});
+
+it("stops scanning preload package scopes before acquiring a source worker", async () => {
+  const test = await fixture();
+  const root = await createTestTempDirectory("rea-js-mcp-cancel-preloads-");
+  const packages = 24;
+  await Promise.all(
+    Array.from({ length: packages }, async (_, index) => {
+      const directory = join(root, `package-${String(index)}`);
+      await mkdir(directory);
+      await Promise.all([
+        writeFile(join(directory, "package.json"), '{"type":"commonjs"}'),
+        writeFile(join(directory, "index.js"), "exports.answer = 42;"),
+      ]);
+    }),
+  );
+  const controller = new AbortController();
+  const reason = new Error("cancel during preload package scope scan");
+  const observed = observeToolCall(TOOL, { kind: "none" });
+  let reads = 0;
+  let elapsed = 0;
+  const now = performance.now.bind(performance);
+  vi.spyOn(performance, "now").mockImplementation(() => now() + elapsed);
+  const read = JavaScriptJsonDocuments.prototype.read;
+  vi.spyOn(JavaScriptJsonDocuments.prototype, "read").mockImplementation(
+    function (this: JavaScriptJsonDocuments, file) {
+      if (file.kind === "package-json" && ++reads === 1) {
+        setImmediate(() => controller.abort(reason));
+        elapsed = 16;
+      }
+      return read.call(this, file);
+    },
+  );
+  const call = startCall(test.client, root, controller.signal);
+  try {
+    expect(await call).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    expect(await test.completion()).toBe("error");
+    await observed.settled(SERVER_SIDE, "cancelled preload scan settlement");
+    expect(reads).toBe(1);
+    expect(test.roots).toEqual([]);
+    expect(observed.replies).toEqual([]);
+    await expect(test.client.ping()).resolves.toEqual({});
+  } finally {
+    await teardown(controller, observed, call);
+  }
+});
+
 it("cancels between files of a multi-file application, keeping the parsed files", async () => {
   const test = await fixture();
   const root = await createTestTempDirectory("rea-js-mcp-cancel-files-");
@@ -391,6 +498,50 @@ it.each([
     await removed(test.roots);
   },
 );
+
+it("keeps finished Evidence without preparing a success after cancellation reaches delivery", async () => {
+  const test = await fixture();
+  const root = await oneFileApplication();
+  const observed = observeToolCall(TOOL, { kind: "none" });
+  const controller = new AbortController();
+  const reason = new Error("cancel before Evidence reply encoding");
+  const prepared: CallToolResult[] = [];
+  const deliver = ToolResultDelivery.prototype.toEvidenceToolResult;
+  vi.spyOn(
+    ToolResultDelivery.prototype,
+    "toEvidenceToolResult",
+  ).mockImplementationOnce(function (this: ToolResultDelivery, ...args) {
+    controller.abort(reason);
+    const result = deliver.apply(this, args);
+    prepared.push(result);
+    return result;
+  });
+  const call = startCall(test.client, root, controller.signal);
+  try {
+    expect(await call).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    await observed.cancelled(SERVER_SIDE, "cancellation before reply encoding");
+    await observed.settled(SERVER_SIDE, "cancelled Evidence delivery");
+    expect(prepared).toHaveLength(1);
+    const [result] = prepared;
+    if (result === undefined) throw new Error("Expected an Evidence result");
+    expect(result.isError).toBe(true);
+    expect(parseMcpToolError(result).error.code).toBe("cancelled");
+    expect(observed.replies).toEqual([]);
+    expect(test.statuses).toEqual(["ok"]);
+    const records = test.session.exportEvidenceBundle().records;
+    expect(records.map((record) => record.operation)).toEqual([TOOL]);
+    const [record] = records;
+    if (record === undefined) throw new Error("Expected retained Evidence");
+    await expectRetainedAndServing(test, record.evidence_id);
+    await test.close();
+    await removed(test.roots);
+  } finally {
+    await teardown(controller, observed, call);
+  }
+});
 
 it("publishes a completed success whose reply was already being written when cancellation arrived", async () => {
   const test = await fixture();

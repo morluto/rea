@@ -101,6 +101,24 @@ them again instead of reusing the earlier reading. The `open_binary` summary
 reports them as `flash_offset` and `partition_table_offset`, null when
 omitted.
 
+### Selecting a table in a shifted dump
+
+Suppose a dump starts at flash address `0x1000` and a hex editor shows
+the table at file offset `0x7000`. Add the dump origin to the file offset
+to get the address for `--partition-table-offset`.
+
+```sh
+rea inspect-artifact from-0x1000.bin --target-format esp-flash-image \
+  --flash-offset 0x1000 --partition-table-offset 0x8000 --json
+```
+
+Check `partition_table.flash_address` in the root metadata. It should be
+`32768` (`0x8000`), with `method: "caller"`. Omitting just the table
+option finds the same table by default with `method: "default"`.
+Passing `0x7000` selects file offset `0x6000` and disables fallback.
+An empty first entry there can produce `target_unavailable` even when the
+table at file offset `0x7000` is intact.
+
 ## Layout facts
 
 The root `format_metadata` (`esp-flash-image`) records:
@@ -176,6 +194,25 @@ that begins before the dump's first byte has no entry and is listed in
 `partitions_outside_dump`. One unreadable partition does not hide the
 others: partitions outside the dump or overlapping another are each reported
 while the rest stay readable.
+
+### Check how much of a partition was captured
+
+Compare the occurrence's `declared_size` with `format_metadata.size`
+before treating a slot as empty. The first counts captured bytes. The
+second comes from the partition table. For example, suppose a dump starts
+at flash address zero and the table places a 65536-byte `ota_1` partition
+at `0x30000`. All captured bytes in that partition are `0xFF`.
+
+| Dump length | `declared_size` for `partitions/ota_1.bin` | `written_bytes` | App facts  |
+| ----------- | ------------------------------------------ | --------------- | ---------- |
+| `0x30000`   | 0                                          | `null`          | No app row |
+| `0x30100`   | 256                                        | 0               | `erased`   |
+| `0x40000`   | 65536                                      | 0               | `erased`   |
+
+All three occurrences have `hash_status: "verified"` and the same
+`format_metadata.size` of 65536. Only the last dump establishes that
+the whole partition contains erased bytes. Check the entry's `limitations`
+for missing bytes before comparing slot contents across dumps.
 
 ### App partitions and the bootloader
 

@@ -9,8 +9,16 @@ bytes. For a short header, a matching logo or the combination of the ARM
 branch and fixed value is enough to report truncation at the file's end
 offset.
 
-Nothing is executed, decompressed or patched. A logo or complement mismatch
-is reported and left unchanged.
+For a complete header, a matching complement check alone cannot make up
+for a missing branch or a wrong fixed byte. If both the logo and the
+complement check fail, the GBA reader also declines the image. When no
+other reader recognizes it, `inspect-artifact --json` returns
+`target_unavailable` before inventory.
+
+A branch can still point before the ROM. For example, entry word
+`0xEAFFFFFD` targets offset -4. With the fixed byte and a valid complement
+check, inspection returns an inventory with `entry.target_offset: null`
+and `unknown` coverage. Nothing is executed, decompressed or patched.
 
 ## What the root reports
 
@@ -23,8 +31,9 @@ Root `format_metadata` (`kind: "gba-rom"`) holds:
   at `0x08000000`.
 - `nintendo_logo`: `match` or `mismatch`.
 - `title_raw_hex` and `title` (12 bytes at `0xA0`), `game_code` (4 bytes at
-  `0xAC`) and `maker_code` (2 bytes at `0xB0`). Non-printable bytes show as
-  `?`.
+  `0xAC`) and `maker_code` (2 bytes at `0xB0`). `title` stops before the first
+  NUL byte; its other non-printable bytes show as `?`. Non-printable bytes in
+  `game_code` and `maker_code` show as `?`.
 - `fixed_value` (`0x96` in a valid header), `unit_code`, `device_type` and
   `software_version`.
 - `complement_check`: the declared byte at `0xBD` and the value computed over
@@ -62,10 +71,8 @@ toward `artifact_limits.expanded_bytes`.
 Coverage is `complete` only when nothing below applies. Otherwise coverage is
 `unknown` and a limitation names the cause:
 
-- The word at `0x00` is not an ARM branch, or the branch points before the
-  start of the ROM. The limitation distinguishes these cases.
+- The entry branch points before the start of the ROM.
 - The logo differs from the boot logo the BIOS compares.
-- The fixed value at `0xB2` is not `0x96`.
 - The declared complement check differs from the computed one.
 - Reserved bytes at `0xB5..0xBC` or `0xBE..0xC0` are not zero.
 - The multiboot layout could apply but the file ends before `0xE4`; the
@@ -98,11 +105,25 @@ would invent fields such as the complement byte at `0xBD`.
 
 ## Opening the program image
 
-`program.bin` is ARM7TDMI code with the cartridge mapped at `0x08000000`, and
-REA's `raw-binary` lane admits `arm`. The `base_address` option is available
-only with an ARM M-profile `architecture_variant`, which the ARM7TDMI is not,
-so REA cannot map the image at `0x08000000` today. Routing a console image
-through an installed Ghidra language is the open design in
+For a cartridge image, `program.bin` starts with the ARM branch at file
+offset zero. With [raw-binary](../../providers/raw-binary.md) and generic
+`arm`, `--entry-point` also sets the load address of that first byte.
+With Ghidra configured, inspect the complete extracted image at the
+cartridge base.
+
+```sh
+rea inspect-native-load-image ./program.bin --target-format raw-binary \
+  --architecture arm --entry-point 0x08000000 --provider ghidra --json
+```
+
+For example, `entry.target_offset: 192` places the branch destination at
+`0x080000C0`. Passing that address as `--entry-point` would shift the
+entire image forward by 192 bytes.
+
+The generic ARM selection uses Ghidra's `ARM:LE:32:v7` language. Check
+instruction support against the ARM7TDMI. A separate `--base-address`
+requires an ARM M-profile variant, which does not describe this CPU.
+Caller-selected Ghidra languages are discussed in
 [#5657](https://github.com/morluto/rea/issues/5657).
 
 ## Verification scope

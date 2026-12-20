@@ -61,6 +61,63 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertEqual(index.read_text(), "handwritten")
             self.assertFalse(page.with_suffix(".md").exists())
 
+    def test_markdown_collision_between_generated_downloads_keeps_both_pages(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            pages = [site / "guide.HTML", site / "guide.html"]
+            pages[0].write_text("<head></head><main>First</main>")
+            if pages[1].exists():
+                self.skipTest("requires case-sensitive filenames")
+            pages[1].write_text("<head></head><main>Second</main>")
+            originals = [page.read_bytes() for page in pages]
+            with self.assertRaisesRegex(ValueError, "guide.md"):
+                prepare_markdown(site)
+            self.assertEqual([page.read_bytes() for page in pages], originals)
+            self.assertFalse((site / "guide.md").exists())
+
+    def test_markdown_collision_on_later_page_keeps_earlier_pages_unchanged(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            source = "<head><title>Demo</title></head><main>Reading</main>"
+            for name in ("a.html", "z.html"):
+                (site / name).write_text(source)
+            (site / "z.md").write_text("Authored")
+            with self.assertRaisesRegex(ValueError, "z.md"):
+                prepare_markdown(site)
+            self.assertEqual((site / "a.html").read_text(), source)
+            self.assertFalse((site / "a.md").exists())
+            self.assertEqual((site / "z.md").read_text(), "Authored")
+
+    def test_markdown_collision_rollback_on_index_failure(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            source = "<html><head></head><body><main><h1>Demo</h1></main></body></html>"
+            page.write_text(source)
+            index = site / "guide-search.json"
+            replace = Path.replace
+            write = Path.write_bytes
+
+            def fail_index(path, target):
+                if target == index:
+                    raise OSError("index failure")
+                return replace(path, target)
+
+            def fail_write(path, data):
+                if path == index:
+                    raise OSError("index failure")
+                return write(path, data)
+
+            with patch.object(Path, "replace", fail_index), patch.object(Path, "write_bytes", fail_write):
+                with self.assertRaisesRegex(OSError, "index failure"):
+                    prepare_markdown(site)
+            self.assertEqual(page.read_text(), source)
+            self.assertFalse(page.with_suffix(".md").exists())
+            self.assertFalse(index.exists())
+
     def test_markdown_collision_preserves_authored_download(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -97,6 +154,26 @@ class AgentPublishingChecks(unittest.TestCase):
                           '</main></body></html>')
                 page.write_text(source)
                 with self.assertRaisesRegex(ValueError, "Invalid copyable section ID"):
+                    prepare_markdown(site)
+                self.assertEqual(page.read_text(), source)
+                self.assertFalse(page.with_suffix(".md").exists())
+                self.assertFalse((site / "guide-search.json").exists())
+
+    def test_section_payload_preserves_authored_id(self):
+        cases = (
+            ('<script id="section-markdown"></script>', ""),
+            ("", '<button id="section-markdown">Example</button>'),
+        )
+        for head, content in cases:
+            with self.subTest(head=head, content=content), tempfile.TemporaryDirectory() as directory:
+                site = Path(directory)
+                page = site / "guides/demo/index.html"
+                page.parent.mkdir(parents=True)
+                source = (f'<html><head>{head}</head><body><main>'
+                          f'<section class="article-section" id="part"><h2>Demo</h2>{content}</section>'
+                          '</main></body></html>')
+                page.write_text(source)
+                with self.assertRaisesRegex(ValueError, "section-markdown"):
                     prepare_markdown(site)
                 self.assertEqual(page.read_text(), source)
                 self.assertFalse(page.with_suffix(".md").exists())
@@ -207,6 +284,24 @@ class AgentPublishingChecks(unittest.TestCase):
                 self.assertEqual(rendered.p.get_text(), "git-tool.exe --help")
                 self.assertEqual(rendered.p.find_all("code")[-1].text, "--help")
 
+    def test_adjacent_keyboard_and_sample_spans_keep_literal_text(self):
+        from website_references import parse_markdown, render_markdown
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
+                            '<h2>Run</h2><p><kbd>Ctrl</kbd><kbd>+C</kbd> <code>rea</code><!-- hint --><samp>.exe</samp></p>'
+                            '<p><samp>out</samp><code>.txt </code></p><pre><kbd>x</kbd><samp>y</samp></pre>'
+                            '</section></main></body></html>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                rendered = BeautifulSoup(render_markdown(parse_markdown(content)), "html.parser")
+                self.assertEqual([item.text for item in rendered.select("p code")], ["Ctrl+C", "rea.exe", "out.txt "])
+                self.assertEqual(rendered.select_one("pre code").text, "xy\n")
+
     def test_adjacent_code_visibility_in_section_copy(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -214,11 +309,12 @@ class AgentPublishingChecks(unittest.TestCase):
             page.parent.mkdir(parents=True)
             page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
                             '<h2>Guide</h2><p><code>run</code><code hidden>old</code></p>'
-                            '<p><code hidden>old</code><code>run</code></p></section></main></body></html>')
+                            '<p><code hidden>old</code><code>run</code></p>'
+                            '<p><kbd>Alt</kbd><samp hidden>old</samp></p></section></main></body></html>')
             prepare_markdown(site)
             payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
             rendered = BeautifulSoup(MarkdownIt().render(json.loads(payload.string)["demo"]), "html.parser")
-            self.assertEqual([tag.text for tag in rendered.find_all("code")], ["run", "run"])
+            self.assertEqual([tag.text for tag in rendered.find_all("code")], ["run", "run", "Alt"])
 
     def test_markdown_destinations_preserve_literal_backslashes_in_queries(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -239,13 +335,16 @@ class AgentPublishingChecks(unittest.TestCase):
             page.parent.mkdir(parents=True)
             page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
                             '<h2>Patterns</h2><p>Match <code> foo </code> or <code> a`b </code>.</p>'
+                            '<p>Run <code>echo "a  b"</code> and compare <samp>  a   b  </samp>.</p>'
                             '<p>Use <code> </code> as a delimiter.</p><pre><code>  x</code></pre>'
                             '</section></main></body></html>')
             prepare_markdown(site)
             payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
             for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
                 rendered = BeautifulSoup(render_markdown(parse_markdown(content)), "html.parser")
-                self.assertEqual([node.text for node in rendered.select("p code")], [" foo ", " a`b ", " "])
+                self.assertEqual([node.text for node in rendered.select("p code")], [
+                    " foo ", " a`b ", 'echo "a  b"', "  a   b  ", " ",
+                ])
                 self.assertEqual(rendered.select_one("pre code").text, "  x\n")
 
     def test_markdown_tables_keep_pipes_inside_evidence_cells(self):
@@ -268,6 +367,32 @@ class AgentPublishingChecks(unittest.TestCase):
                 self.assertEqual([cell.text for cell in rendered.select("th, td")],
                                  ["Command", "Result", "ls | sort", "Sorted files", "Read | write", "Both"])
                 self.assertEqual(rendered.select_one("td code").text, "ls | sort")
+
+    def test_discovery_rollback_keeps_the_archive_and_catalogs_together(self):
+        from unittest.mock import patch
+        from website_agents import ARD_PATH, DISCOVERY_PATHS, PUBLIC_SKILL_NAME
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for name in DISCOVERY_PATHS:
+                path = site / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"previous")
+            replace = Path.replace
+
+            def locked(path, target):
+                if target == site / ARD_PATH:
+                    raise PermissionError("catalog locked")
+                return replace(path, target)
+
+            with patch("website_agents.subprocess.run") as run, patch.object(Path, "replace", locked):
+                run.return_value.returncode = 0
+                run.return_value.stdout = json.dumps({"name": PUBLIC_SKILL_NAME, "description": "Example"})
+                with self.assertRaisesRegex(PermissionError, "catalog locked"):
+                    prepare_discovery(ROOT, site)
+            for name in DISCOVERY_PATHS:
+                self.assertEqual((site / name).read_bytes(), b"previous")
+            self.assertEqual(list(site.glob(".discovery-*")), [])
 
     def test_failed_archive_write_keeps_previous_download(self):
         from unittest.mock import patch
@@ -427,6 +552,20 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertEqual(guide["sections"], [["Get started", "intro"]])
             self.assertIn("<span hidden>Draft<i hidden>Nested</i></span>", page.read_text())
 
+    def test_hidden_main_decorations_stay_out_of_search_and_downloads(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/index.html"
+            page.parent.mkdir()
+            page.write_text('<head></head><main><h1>Guide<span aria-hidden="TRUE">Icon</span></h1>'
+                            '<p aria-hidden="True">Decoration</p><p aria-hidden="false">Keep</p></main>')
+            prepare_markdown(site)
+            guide, = json.loads((site / "guide-search.json").read_text())
+            self.assertEqual(guide["title"], "Guide")
+            download = page.with_suffix(".md").read_text()
+            self.assertNotIn("Decoration", download)
+            self.assertIn("Keep", download)
+
     def test_hidden_main_does_not_replace_the_active_guide(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -434,7 +573,9 @@ class AgentPublishingChecks(unittest.TestCase):
             page.parent.mkdir(parents=True)
             page.write_text('<html><head></head><body><main hidden><h1>Inactive</h1></main>'
                             '<div hidden><main><h1>Archived</h1></main></div>'
-                            '<main><h1>Current</h1><section class="article-section" id="live">'
+                            '<main aria-hidden="TRUE"><h1>Obsolete</h1></main>'
+                            '<div aria-hidden="True"><main aria-hidden="false"><h1>Stale</h1></main></div>'
+                            '<main aria-hidden="false"><h1>Current</h1><section class="article-section" id="live">'
                             '<h2>Details</h2><p>Live guide</p></section></main></body></html>')
             prepare_markdown(site)
             markdown = page.with_suffix(".md").read_text()
@@ -462,6 +603,19 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertEqual(guide["sections"], [["Press Enter", "keys"]])
             self.assertIn('alt="Quick start"', page.read_text())
             self.assertIn("# Quick start", page.with_suffix(".md").read_text())
+
+    def test_guide_index_keeps_one_visible_heading_per_section_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/index.html"
+            page.parent.mkdir()
+            page.write_text('<head></head><main><h1>Demo</h1>'
+                            '<section id="one"><h2 hidden>Old</h2><h2> </h2><h2>First</h2><h2>More</h2></section>'
+                            '<section id="two"><h2>First</h2></section></main>')
+            prepare_markdown(site)
+            guide, = json.loads((site / "guide-search.json").read_text())
+            self.assertEqual(guide["sections"], [["First", "one"], ["First", "two"]])
+            self.assertIn("More", page.with_suffix(".md").read_text())
 
     def test_guide_index_does_not_offer_invisible_section_names(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -641,6 +795,22 @@ class AgentPublishingChecks(unittest.TestCase):
                     rendered = BeautifulSoup(parser.render(content), "html.parser")
                     self.assertEqual([(image["src"], image["alt"]) for image in rendered.find_all("img")], [(url, label)])
 
+    def test_icon_links_use_the_explicit_name_of_a_referenced_control(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<head></head><main><section class="article-section" id="demo"><h2>Demo</h2>'
+                            '<a href="notes.pdf" aria-labelledby="action file"><svg></svg></a>'
+                            '</section></main><button id="action" aria-label="Download"><svg></svg></button>'
+                            '<img id="file" aria-label="Notes" alt="Icon">')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                link = BeautifulSoup(MarkdownIt().render(content), "html.parser").find("a")
+                self.assertEqual(link.text, "Download Notes")
+                self.assertEqual(link["href"], "https://rea.tools/guides/demo/notes.pdf")
+
     def test_icon_links_retain_their_accessible_label_and_destination(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -649,15 +819,60 @@ class AgentPublishingChecks(unittest.TestCase):
             page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
                             '<h2>Guide</h2><a href="notes.pdf" aria-label="Read [notes]"><svg></svg></a>'
                             '<a href="more/" aria-label="Read&#10;&#10;notes"><svg></svg></a>'
-                            '<a href="start/" aria-label="Other">Start</a></section></main></body></html>')
+                            '<a href="labels/" aria-labelledby="action file" aria-label="Fallback"><svg></svg></a>'
+                            '<a href="start/" aria-label="Other">Start</a></section></main>'
+                            '<span id="file">[Web<em>Assembly</em>]</span>'
+                            '<span id="action"><img alt="Download" src="icon.png"></span></body></html>')
             prepare_markdown(site)
             payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
             for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
                 rendered = BeautifulSoup(MarkdownIt().render(content), "html.parser")
-                self.assertEqual([(a.text, a["href"]) for a in rendered.select("a")][:3], [
+                self.assertEqual([(a.text, a["href"]) for a in rendered.select("a")][:4], [
                     ("Read [notes]", "https://rea.tools/guides/demo/notes.pdf"),
                     ("Read notes", "https://rea.tools/guides/demo/more/"),
+                    ("Download [WebAssembly]", "https://rea.tools/guides/demo/labels/"),
                     ("Start", "https://rea.tools/guides/demo/start/"),
+                ])
+
+    def test_icon_links_keep_svg_accessible_names_in_both_exports(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<head></head><main><section class="article-section" id="demo"><h2>Demo</h2>'
+                            '<a href="notes.pdf"><svg aria-label="Read [notes]"><title>Icon</title></svg></a>'
+                            '<a href="more"><svg aria-hidden="true" aria-label="Hidden"></svg>'
+                            '<svg aria-label="Details"></svg></a></section></main>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                rendered = BeautifulSoup(MarkdownIt().render(content), "html.parser")
+                self.assertEqual([(a.text, a["href"]) for a in rendered.select("a")], [
+                    ("Read [notes]", "https://rea.tools/guides/demo/notes.pdf"),
+                    ("Details", "https://rea.tools/guides/demo/more"),
+                ])
+
+    def test_icon_titles_survive_removal_of_graphics_from_both_exports(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
+                            '<h2>Guide</h2><a href="a"><svg><title>Get [PDF]</title></svg></a>'
+                            '<a href="b" title="Download"><svg aria-hidden="true"><title>Arrow</title></svg></a>'
+                            '<a href="c" aria-label="Help"><svg><title>Question</title></svg></a>'
+                            '<a href="d" title="Other">Visible</a>'
+                            '<a href="e"><span hidden><svg><title>Hidden</title></svg></span>'
+                            '<span aria-hidden="true"><svg><title>Decorative</title></svg></span>'
+                            '<span><svg><title>Wrapped PDF</title></svg></span></a>'
+                            '</section></main></body></html>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                rendered = BeautifulSoup(MarkdownIt().render(content), "html.parser")
+                self.assertEqual([(a.text, a["href"]) for a in rendered.select("a")], [
+                    (label, "https://rea.tools/guides/demo/" + suffix)
+                    for suffix, label in zip("abcde", ["Get [PDF]", "Download", "Help", "Visible", "Wrapped PDF"], strict=True)
                 ])
 
     def test_link_labels_with_unmatched_brackets_keep_destinations(self):
@@ -874,6 +1089,27 @@ class AgentPublishingChecks(unittest.TestCase):
                 self.assertEqual(rendered.a["href"], "https://rea.tools/guides/demo/api_reference/")
                 self.assertEqual(rendered.code.text, "__file__")
 
+    def test_markdown_line_breaks_do_not_turn_literal_operators_into_headings(self):
+        from website_references import parse_markdown, render_markdown
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
+                            '<h2>Operators</h2><p>Strict equality<br>==<span>=</span><br>Decrement<br>--</p>'
+                            '<div>Assignment<br>=</div><pre>===</pre>'
+                            '</section></main></body></html>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                rendered = BeautifulSoup(render_markdown(parse_markdown(content)), "html.parser")
+                self.assertEqual([tag.text for tag in rendered.select("h1, h2")], ["Operators"])
+                self.assertEqual([tag.get_text(strip=True) for tag in rendered.select("p")][:2],
+                                 ["Strict equality===Decrement--", "Assignment="])
+                self.assertEqual(len(rendered.select("p br")), 4)
+                self.assertEqual(rendered.select_one("pre code").text, "===\n")
+
     def test_literal_separators_survive_beside_real_thematic_breaks(self):
         from website_references import parse_markdown, render_markdown
 
@@ -979,7 +1215,7 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertIn('const value = a < b ? "x_y" : "&";\n  keepIndent();', markdown)
             self.assertIn("Hidden evidence remains available.", markdown)
             self.assertIn("Shortened display paths.", markdown)
-            self.assertIn("Uppercase attribute value.", markdown)
+            self.assertNotIn("Uppercase attribute value.", markdown)
             self.assertRegex(markdown, r"Read\s+`input\.exe`\s+Keep evidence\.")
             self.assertIn("https://rea.tools/zh-CN/guides/other/?q=a%2Fb#code", markdown)
             self.assertIn("https://rea.tools/assets/diagram.svg", markdown)

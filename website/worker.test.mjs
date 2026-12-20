@@ -188,6 +188,25 @@ await test("an HTML fallback for the sidecar is not Markdown", async () => {
   }
 });
 
+await test("bodyless sidecars keep the guide", async () => {
+  for (const status of [204, 205]) {
+    for (const accept of ["text/html", "text/markdown"]) {
+      const env = assets();
+      const fetch = env.ASSETS.fetch;
+      env.ASSETS.fetch = (request) =>
+        request.url.endsWith(".md")
+          ? new Response(null, { status })
+          : fetch(request);
+      const init = { headers: { Accept: accept } };
+      const request = new Request("https://rea.tools/guide/", init);
+      const response = await worker.fetch(request, env);
+      assert.equal(response.status, 200);
+      assert.equal(await response.text(), "<h1>Guide</h1>");
+      assert.doesNotMatch(response.headers.get("Link"), /markdown/);
+    }
+  }
+});
+
 await test("HTML validators still work when the Markdown sidecar is missing", async () => {
   for (const accept of ["text/html", "text/markdown"]) {
     const response = await fetchAsset(
@@ -242,6 +261,31 @@ await test("methods other than GET and HEAD skip Markdown negotiation", async ()
     assert.equal(response.headers.get("Allow"), "GET, HEAD", method);
     assert.equal(await response.text(), "");
     assert.deepEqual(calls, [{ method, ifMatch: '"html"', body: "payload" }]);
+  }
+});
+
+await test("non-page downloads use one conditional fetch", async () => {
+  for (const method of ["GET", "HEAD"]) {
+    const env = assets();
+    const fetch = env.ASSETS.fetch;
+    const calls = [];
+    env.ASSETS.fetch = async (request) => {
+      calls.push(request);
+      return fetch(request);
+    };
+    const request = new Request("https://rea.tools/assets/demo.zip?v=1", {
+      method,
+      headers: {
+        Accept: "text/markdown",
+        "If-None-Match": '"html"',
+        Range: "bytes=0-99",
+      },
+    });
+    const response = await worker.fetch(request, env);
+    assert.equal(response.status, 304);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].headers.get("Range"), "bytes=0-99");
+    assert.equal(calls[0].headers.get("If-None-Match"), '"html"');
   }
 });
 
@@ -570,6 +614,55 @@ await test("a failed page fetch still propagates the original error", async () =
   );
 });
 
+await test("multipart page ranges vary by representation", async () => {
+  const env = assets();
+  const fetch = env.ASSETS.fetch;
+  const type = "multipart/byteranges; boundary=parts";
+  const body = [
+    "--parts",
+    "Content-Range: bytes 0-0/14",
+    "",
+    "<",
+    "--parts",
+    "Content-Range: bytes 3-4/14",
+    "",
+    ">G",
+    "--parts--",
+    "",
+  ].join("\r\n");
+  env.ASSETS.fetch = async (request) => {
+    if (!request.headers.has("Range") || request.url.endsWith(".md"))
+      return fetch(request);
+    return new Response(body, {
+      status: 206,
+      headers: { "Content-Type": type, Vary: "Origin" },
+    });
+  };
+  const markdown = await worker.fetch(
+    new Request("https://rea.tools/guide/", {
+      headers: { Accept: "text/markdown", Range: "bytes=0-0,3-4" },
+    }),
+    env,
+  );
+  assert.equal(await markdown.text(), "# Guide");
+  assert.equal(markdown.headers.get("Vary"), "Accept");
+  for (const path of ["/guide/", "/guide.html", "/image.png"]) {
+    const response = await worker.fetch(
+      new Request("https://rea.tools" + path, {
+        headers: { Accept: "text/html", Range: "bytes=0-0,3-4" },
+      }),
+      env,
+    );
+    assert.equal(response.status, 206);
+    assert.equal(response.headers.get("Content-Type"), type);
+    assert.equal(
+      response.headers.get("Vary"),
+      path === "/image.png" ? "Origin" : "Origin, Accept",
+    );
+    assert.equal(await response.text(), body);
+  }
+});
+
 await test("multipart Markdown ranges retain their boundary and verify the sidecar", async () => {
   const type = "Multipart/ByteRanges; boundary=parts";
   const body = [
@@ -655,5 +748,20 @@ await test("a failed discard cannot replace the selected representation", async 
       await response.text(),
       markdown ? "# Guide" : "<h1>Guide</h1>",
     );
+  }
+});
+
+await test("retryable sidecar responses cannot cache HTML across Accept values", async () => {
+  for (const markdownStatus of [408, 429]) {
+    for (const accept of ["text/html", "text/markdown"]) {
+      const response = await fetchAsset(
+        "/guide/",
+        { headers: { Accept: accept, "If-None-Match": '"html"' } },
+        { markdownStatus },
+      );
+      assert.equal(response.status, 304);
+      assert.equal(response.headers.get("Vary"), "Accept");
+      assert.doesNotMatch(response.headers.get("Link"), /text\/markdown/);
+    }
   }
 });

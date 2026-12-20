@@ -46,10 +46,22 @@ the samples. For EX4 it was 2421 while the MetaTrader 4 terminal reported build
 1476, so its meaning there is not established.
 
 `copyright` and `link` are 256-byte UTF-16LE slots at 0xA8 and 0x1A8;
-`version` is a 64-byte slot at 0x2A8. A slot's `state` is `declared`, `empty`
-when the program did not declare it, or `malformed` when the slot is not
-well-formed UTF-16LE; `text` is null unless the state is `declared`. The header
-blocks at 0x20 to 0x2F and 0x78 to 0xA7 are opaque and are not reported.
+`version` is a 64-byte slot at 0x2A8. The header blocks at 0x20 to 0x2F and
+0x78 to 0xA7 are opaque and are not reported.
+
+Check `properties.version.state` when `text` is `null`. A slot starting
+with a zero code unit is `empty`. Ill-formed UTF-16LE before the first
+zero code unit gives `malformed`. Both can occur with `complete` inventory
+coverage.
+
+| Bytes starting at 0x2A8 | `state`     | `text` |
+| ----------------------- | ----------- | ------ |
+| `00 00`                 | `empty`     | `null` |
+| `00 d8 00 00`           | `malformed` | `null` |
+| `31 00 00 00 00 d8`     | `declared`  | `"1"`  |
+
+In the last example, the unpaired surrogate comes after the terminator.
+REA stops at the terminator or the end of the slot, whichever comes first.
 
 `#property description`, inputs, function names and other source facts are not
 in the readable header. Recovering them would require decrypting the body,
@@ -120,6 +132,10 @@ REA checks bytes outside these slots.
 Observed non-NUL bytes leave coverage unknown, with their count and first
 offset reported. NUL bytes add no limitation. This is REA's coverage policy;
 the sampled layout does not establish the meaning of all zero-filled gaps.
-The optional scan borrows `artifact_limits.expanded_bytes` as its byte
-allowance and uses bounded chunks. Unchecked bytes leave coverage unknown
-without refusing the file or changing the stored members.
+REA also charges the declared body and resource stored lengths together
+against `artifact_limits.expanded_bytes` before building entries; exceeding it
+refuses the inspection even when no gap scan is needed. The optional gap scan
+then uses the selected allowance, or the file-size-derived allowance when the
+limit is omitted, as its own byte budget and reads bounded chunks. Unchecked
+bytes leave coverage unknown without refusing the file or changing the stored
+members.

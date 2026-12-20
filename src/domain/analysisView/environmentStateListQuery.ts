@@ -328,6 +328,12 @@ const sorted = (
     entity,
     sortKey: sortKeyOf(ownMember(entity.fields, key.field)),
   }));
+  if (decorated.some(({ sortKey }) => "text" in sortKey)) {
+    for (const entry of decorated) {
+      if ("number" in entry.sortKey)
+        entry.sortKey = { absent: false, text: String(entry.sortKey.number) };
+    }
+  }
   decorated.sort((left, right) =>
     compareSortKeys(left.sortKey, right.sortKey, descending, key.nulls),
   );

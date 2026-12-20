@@ -132,6 +132,40 @@ async function runPlanScript(
   return z.record(z.string(), z.unknown()).parse(JSON.parse(result.stdout));
 }
 
+it("plans documentation changes before npm install", async () => {
+  const { directory, base } = await fixture();
+  const head = await change(directory, ["README.md"]);
+  const { stdout } = await execFileAsync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+        import { registerHooks } from "node:module";
+        registerHooks({
+          resolve(specifier, context, next) {
+            const result = next(specifier, context);
+            if (result.url.includes("/node_modules/"))
+              throw new Error("Planner loaded an installed package: " + specifier);
+            return result;
+          },
+        });
+        await import(process.argv[1]);
+      `,
+      new URL("../../../scripts/ci/plan.mjs", import.meta.url).href,
+    ],
+    {
+      cwd: directory,
+      env: workflowFixtureEnvironment({
+        BASE_SHA: base,
+        HEAD_SHA: head,
+        GITHUB_EVENT_NAME: "pull_request",
+      }),
+    },
+  );
+  expect(JSON.parse(stdout)).toMatchObject({ docs: true, code: false });
+});
+
 it("keeps line breaks in changed paths out of the selected-lanes summary", async ({
   skip,
 }) => {
@@ -376,6 +410,7 @@ it.each([
   ["src/resources/ArtifactReader.ts", "binary_layout"],
   ["src/resources/ArtifactReader.ts", "evm"],
   ["src/resources/ArtifactReader.ts", "web_network"],
+  ["src/ports/WebNetworkCapturePort.ts", "web_network"],
   ["src/hopperPaths/HopperLauncherDiscovery.ts", "package"],
   ["src/config/pwntoolsInputLimit.ts", "binary_layout"],
   ["src/config/pwntoolsInputLimit.ts", "recorded_crash"],
@@ -644,6 +679,49 @@ it.each([
     });
   },
 );
+
+it.each([
+  "scripts/ci/static-task-context.mjs",
+  "scripts/ci/static-task-context.d.mts",
+])(
+  "keeps the static task context input %s on code checks without native qualification",
+  async (file) => {
+    expect(
+      await classifyPaths([
+        file,
+        "tests/boundary/filesystem/ciFeedback.test.ts",
+      ]),
+    ).toMatchObject({
+      code: true,
+      runtime: false,
+      package: false,
+      testSelection: { mode: "full" },
+    });
+  },
+);
+
+it("retains runtime checks for unknown static task context inputs", async () => {
+  expect(
+    await classifyPaths(["scripts/ci/static-task-context.reader.mjs"]),
+  ).toMatchObject({
+    code: true,
+    runtime: true,
+    testSelection: { mode: "full" },
+  });
+});
+
+it("retains runtime checks when the static task context recorder changes with the planner", async () => {
+  expect(
+    await classifyPaths([
+      "scripts/ci/static-task-context.mjs",
+      "scripts/ci/plan.mjs",
+    ]),
+  ).toMatchObject({
+    code: true,
+    runtime: true,
+    testSelection: { mode: "full" },
+  });
+});
 
 it.each([
   ["scripts/ci/static-check-report.mjs", "scripts/ci/plan.mjs"],

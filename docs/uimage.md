@@ -36,6 +36,43 @@ the UTF-8 bytes before the first NUL, or null when those bytes cannot be decoded
 exactly. For example, a producer can truncate a multibyte character at the
 32-byte boundary; replacement characters do not establish a source name.
 
+## Extract one component by its file range
+
+Use `source_location` to match a component to a known range in the
+original image. For example, two components of three and two bytes
+require a 12-byte size table including the zero terminator. After the
+64-byte header, `image-0.bin` starts at offset 76. Offset 79 holds
+padding, so `image-1.bin` starts at 80. The complete `payload.bin`
+covers all 18 bytes from offset 64, including the table and padding.
+
+```sh
+rea inspect-artifact ./multi.img --detail complete --json
+```
+
+In the `inventory_artifact` substep, find the occurrence whose
+`source_location.offset` is 80 and whose `source_location.length` is 2.
+Set `component_id` to its `occurrence_id` and choose a fresh directory.
+
+```sh
+rea extract-artifact ./multi.img --occurrence-id "$component_id" --output-root "$PWD/selected" --json
+```
+
+This writes only `selected/image-1.bin`. Extracting all three entries
+would write 23 bytes because the components overlap the stored payload.
+
+## Locate bytes after the last component
+
+Use the end of `payload.bin` to distinguish bytes inside the declared
+payload from bytes appended to the image. For example, a multi-image
+with one three-byte component uses eight bytes for the size and terminator.
+The component occupies offsets 72 through 74. Suppose two more bytes follow.
+
+- With `payload_size` 13, offsets 75 and 76 belong to `payload.bin` alone.
+  Coverage can be `complete` even though extracting `image-0.bin` omits them.
+- With `payload_size` 11, the same offsets fall outside the payload. Coverage
+  is `unknown` and the limitation identifies two bytes starting at offset 75.
+  Extracting `payload.bin` also omits them.
+
 ## Inspecting a payload after a CRC mismatch
 
 A header CRC32 mismatch makes the header malformed under either integrity
@@ -68,7 +105,7 @@ selected integrity policy applies.
 Shared artifact identity hashing has separate cost. The
 same prefix participates in the native incremental CRC32 calculation; no
 custom bytewise CRC table or full-payload buffer is retained. Remaining CRC
-reads and member streams use 64 KiB chunks. Parsed facts are cached for one reader. Carrier state is checked during
+reads use 256 KiB chunks; member streams use 64 KiB chunks. Parsed facts are cached for one reader. Carrier state is checked during
 directory preparation, at member open and after stream completion; metadata
 getters return the retained facts. Close joins active member
 pipelines and final validation before releasing the descriptor; failed cleanup

@@ -46,6 +46,17 @@ counts above four, invalid counts and incomplete tuples remain undecoded with a
 limitation. Addresses are bus-local; no `ranges` translation is attempted.
 Invalid or ambiguous strings remain raw, rather than being guessed.
 
+Read the cell counts on the immediate parent before interpreting `derived.reg`.
+For example, suppose the root declares one address cell and one size cell,
+and `/bus/dev` has `reg = <0x1000 0>`. The result depends on `/bus`.
+
+- If `/bus` declares neither count, the defaults of two and one apply. The
+  tuple is incomplete, so `derived.reg` is null and coverage is `partial`.
+- With one address cell and one size cell, the tuple gives address
+  `0x1000` and size `0x0`.
+- With one address cell and zero size cells, the same bytes give two
+  addresses, `0x1000` and `0x0`, each with a null size.
+
 The summary is labeled derived and includes root compatible/model, chosen
 bootargs/stdout-path and aliases. An undecodable alias retains its name with a
 null path; it is not silently treated as absent. Single-cell `interrupt-parent`, `remote-endpoint` and `msi-parent`
@@ -56,6 +67,20 @@ adds a limitation, and references to either value stay unresolved. A present
 resolve that node when the canonical declaration is malformed. Binding-specific
 reference arrays and overlays are not resolved; an empty reference list does not
 prove absence of hardware links.
+
+Check `references[].target` before following a link. A complete tree walk
+can leave a reference unresolved. For example, suppose `/consumer` has
+`interrupt-parent = <7>` and only `/provider` declares a phandle.
+
+| Declaration on `/provider`                | Reference target | `coverage.status` |
+| ----------------------------------------- | ---------------- | ----------------- |
+| `phandle = <7>`                           | `/provider`      | `complete`        |
+| `phandle = <9>`                           | `null`           | `complete`        |
+| `phandle = <7>` and `linux,phandle = <9>` | `null`           | `partial`         |
+
+All three reports keep `phandle: 7` on the reference. In the last case,
+`limitations` identifies the conflicting declarations. In the second,
+the tree simply has no declaration for 7.
 
 With `detail` omitted, the CLI returns complete Evidence inline when it fits the
 [agent result budget](reference/limits-and-recovery.md#agent-result-budget).

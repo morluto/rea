@@ -391,7 +391,7 @@ describe("MSIX Claude Desktop registration lifecycle", () => {
       config_path: privateConfig,
     });
     expect((await status())?.remediation).toContain(
-      "Quit Claude Desktop fully",
+      "Quit Claude Desktop fully, run rea setup --client claude_desktop",
     );
 
     const client = claudeDesktop(home, env);

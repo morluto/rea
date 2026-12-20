@@ -163,7 +163,7 @@ await test("contents and copy labels use visible heading text and image alternat
 <section class="article-section" id="first"><h2>First<script type="application/json">{"id":1}</script><noscript>Fallback</noscript><svg aria-label=""><style>.mark{fill:red}</style></svg></h2><p>One.</p></section>
 <section class="article-section" id="keys"><h2>Press <img src="key.png" alt="Enter"><img hidden src="old.png" alt="Old"></h2><p>Two.</p></section>
 <section class="article-section" id="quick"><h2><img src="title.png" alt="Quick start"></h2><p>Three.</p></section>
-<section class="article-section" id="last"><h2>Last<br>part</h2><p>Four.</p></section>
+<section class="article-section" id="keys:~:text=Last"><h2>Last<br>part</h2><p>Four.</p></section>
 </article></main></body></html>`;
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
@@ -222,6 +222,25 @@ await test("contents and copy labels use visible heading text and image alternat
         .locator('.toc a[href="#keys"][aria-current]')
         .waitFor({ timeout: 2000 });
       assert.equal(await page.evaluate(() => scrollY), 0);
+    },
+  );
+  await t.test(
+    "section IDs can contain the fragment directive delimiter",
+    async () => {
+      const last = page.locator(".toc a").last();
+      await last.click();
+      assert.equal(
+        await page
+          .locator("section:target")
+          .getAttribute("id", { timeout: 2000 }),
+        "keys:~:text=Last",
+      );
+      const href = await last.evaluate((el) => el.href);
+      await page.evaluate(() => {
+        location.hash = "first";
+      });
+      await page.locator(".anchor-btn").last().click();
+      assert.equal(page.url(), href);
     },
   );
 });
@@ -422,7 +441,7 @@ await test("contents use each section's own visible heading", async (t) => {
       )
       .join("") +
     '<section class="article-section" id="wrapper"><section class="article-section" id="nested"><h2>Nested heading</h2></section></section>' +
-    '<section class="article-section" id="variants"><h2 hidden>Small-screen label</h2><h2>Visible heading</h2></section>';
+    '<section class="article-section" id="variants"><h2 hidden>Small-screen label</h2><div inert><h2>Inactive heading</h2></div><h2>Visible <span inert>inactive </span>heading</h2></section>';
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/" && url.origin === origin)
@@ -446,6 +465,12 @@ await test("contents use each section's own visible heading", async (t) => {
     "Nested heading",
     "Visible heading",
   ]);
+  const button = page.getByRole("button", {
+    name: "Copy link to section: Visible heading",
+  });
+  await button.focus({ timeout: 2000 });
+  assert.ok(await button.evaluate((node) => node === document.activeElement));
+  assert.equal(await page.locator("#variants [inert] .anchor-btn").count(), 0);
   assert.equal(await page.locator("#nested .anchor-btn").count(), 1);
   assert.equal(await page.locator('.toc a[href="#wrapper"]').count(), 0);
   assert.equal(await page.locator('.toc a[href="#nested"]').count(), 1);
@@ -458,11 +483,13 @@ await test("contents use each section's own visible heading", async (t) => {
     null,
   );
   assert.equal(
-    await page.locator("#variants h2:not([hidden]) .anchor-btn").count(),
+    await page.locator("#variants > h2:not([hidden]) .anchor-btn").count(),
     1,
   );
   assert.equal(
-    await page.locator("#variants h2:not([hidden])").getAttribute("aria-label"),
+    await page
+      .locator("#variants > h2:not([hidden])")
+      .getAttribute("aria-label"),
     "Visible heading",
   );
 });
@@ -513,4 +540,43 @@ await test("contents skip closed disclosure headings and keep summary headings",
     1,
   );
   assert.equal(await page.locator("#summary > h2 .anchor-btn").count(), 0);
+});
+
+await test("contents track sections displaced by a disclosure without scrolling", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route(origin + "/", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><html style="overflow-anchor:none"><body>
+        <main id="main"><article class="article">
+          <section class="article-section" id="first"><h2>First</h2>
+            <div style="height:300px"></div>
+            <details><summary>More</summary><div style="height:500px"></div></details>
+          </section>
+          <section class="article-section" id="second" style="height:300px"><h2>Second</h2></section>
+          <section class="article-section" id="third" style="height:1500px"><h2>Third</h2></section>
+        </article></main>`,
+    }),
+  );
+  await page.route(origin + "/i18n.js", (route) => route.abort());
+  await page.goto(origin + "/");
+  await page.addScriptTag({
+    path: fileURLToPath(new URL("public/assets/page.js", import.meta.url)),
+  });
+  await page.evaluate(() => window.scrollTo(0, 300));
+  const expectCurrent = async (id) => {
+    await page
+      .locator(`.toc a[href="#${id}"][aria-current]`)
+      .waitFor({ timeout: 2000 });
+    assert.equal(await page.evaluate(() => scrollY), 300);
+  };
+  await expectCurrent("second");
+  await page.locator("summary").click();
+  await expectCurrent("first");
+  await page.locator("summary").click();
+  await expectCurrent("second");
 });

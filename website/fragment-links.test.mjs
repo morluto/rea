@@ -656,7 +656,7 @@ await test("translated labels and manual language links work without Intl.Locale
   );
 });
 
-await test("home navigation tracks sections shifted by disclosures without scrolling", async (t) => {
+await test("home navigation tracks section reflow without scrolling", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
   });
@@ -691,6 +691,18 @@ await test("home navigation tracks sections shifted by disclosures without scrol
   await expectSection("First");
   await page.locator("#more summary").click();
   await expectSection("Second");
+
+  const height = await page.evaluate(() => {
+    const before = document.documentElement.scrollHeight;
+    document.getElementById("first").style.paddingBottom = "150px";
+    document.getElementById("second").style.height = "1350px";
+    return before;
+  });
+  await expectSection("First");
+  assert.equal(
+    await page.evaluate(() => document.documentElement.scrollHeight),
+    height,
+  );
 });
 
 await test("removing a focused language suggestion preserves the reading position", async (t) => {
@@ -757,4 +769,138 @@ await test("removing a focused language suggestion preserves the reading positio
       .find((tab) => tab !== page);
     await other.evaluate(() => localStorage.setItem("rea-language", "en"));
   });
+});
+
+await test("downloading a fragment link leaves the reading page in place", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html>
+    <details data-home-nav>
+      <summary><span data-home-nav-current>Contents</span></summary>
+      <a href="#entry" download="guide.html">Save</a>
+    </details>
+    <a href="#entry">Read</a>
+    <div style="height: 200vh"></div>
+    <details><summary>More</summary><p id="entry">Entry</p></details>
+    <script src="main.js"></script><script type="module" src="home.js"></script>`,
+  );
+  await page.locator("[data-home-nav] summary").click();
+  const [download] = await Promise.all([
+    page.waitForEvent("download", { timeout: 3000 }),
+    page.locator("a[download]").click(),
+  ]);
+  await download.cancel();
+  assert.equal(download.suggestedFilename(), "guide.html");
+  assert.equal(await page.locator("details[open]").count(), 1);
+  assert.equal(
+    await page.locator("[data-home-nav]").evaluate((menu) => menu.open),
+    true,
+  );
+  assert.equal(await page.evaluate(() => window.scrollY), 0);
+  await page.getByText("Read").press("Enter");
+  await page.locator("#entry").waitFor({ timeout: 3000 });
+});
+
+await test("a short home page starts navigation at its first section", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html>
+      <details data-home-nav>
+        <summary><span data-home-nav-current>Setup</span></summary>
+        <nav><a href="#setup" aria-current="location">Setup</a><a href="#deeper">Go deeper</a></nav>
+      </details>
+      <section id="setup"><h2>Setup</h2><p>Install REA.</p></section>
+      <section id="deeper"><h2>Go deeper</h2><p>Read the guide.</p></section>
+      <script type="module" src="home.js"></script>`,
+  );
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollHeight <= innerHeight,
+    ),
+    "the page fits in the viewport",
+  );
+  assert.equal(
+    await page.locator("[data-home-nav] a[aria-current]").getAttribute("href"),
+    "#setup",
+  );
+  assert.equal(
+    await page.locator("[data-home-nav-current]").textContent(),
+    "Setup",
+  );
+  await page.locator("[data-home-nav] summary").click();
+  await page.locator('[data-home-nav] a[href="#deeper"]').click();
+  await page
+    .locator('[data-home-nav] a[href="#deeper"][aria-current="location"]')
+    .waitFor({ state: "attached" });
+});
+
+await test("navigation menus leave a canceled Escape to the active control", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html>
+    <details class="language-picker">
+      <summary>Language</summary><a href="/en/" data-language="en">English</a>
+    </details>
+    <details data-home-nav>
+      <summary><span data-home-nav-current>Contents</span></summary>
+      <a href="#entry">Entry</a>
+    </details>
+    <section id="entry">Entry</section>
+    <script type="module" src="i18n.js"></script>
+    <script type="module" src="home.js"></script>`,
+  );
+  for (const selector of [".language-picker", "[data-home-nav]"]) {
+    await t.test(selector, async () => {
+      const menu = page.locator(selector);
+      const summary = menu.locator("summary");
+      const link = menu.locator("a");
+      await summary.press("Enter");
+      await link.evaluate((node) => {
+        node.addEventListener("keydown", (event) => event.preventDefault(), {
+          once: true,
+        });
+      });
+      await link.press("Escape");
+      assert.ok(await menu.evaluate((el) => el.open));
+      assert.ok(await link.evaluate((el) => el === document.activeElement));
+      await page.keyboard.press("Escape");
+      assert.equal(await menu.evaluate((el) => el.open), false);
+      assert.ok(await summary.evaluate((el) => el === document.activeElement));
+    });
+  }
+});
+
+await test("back-to-top follows a fragment resolved against another document", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html><head><base href="/other/"></head>
+      <body id="top" style="height:3000px">
+      <a class="back-to-top" href="#top">Top</a>
+      <script src="/main.js"></script>`,
+  );
+  await page.route("https://rea.tools/other/", (route) =>
+    route.fulfill({ contentType: "text/html", body: '<p id="top">Other</p>' }),
+  );
+  const top = page.locator(".back-to-top");
+  await top.waitFor({ state: "hidden" });
+  await page.evaluate(() => window.scrollTo(0, 600));
+  await top.waitFor();
+  await top.click();
+  assert.equal(page.url(), "https://rea.tools/other/#top");
 });

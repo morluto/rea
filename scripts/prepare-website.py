@@ -4,6 +4,7 @@ from io import BytesIO
 from pathlib import Path
 import json
 import sys
+from tempfile import TemporaryDirectory
 from urllib.parse import urljoin
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
@@ -13,7 +14,7 @@ from website import (
     head_meta_keys, html_documents, indexable_pages, page_url, write_download_member,
 )
 from website_agents import NOTES_DOWNLOAD_PATH, SITEMAP_PATH, generated_asset_paths, prepare_discovery, prepare_markdown
-from website_references import URL_EDGE_SPACE
+from website_references import URL_EDGE_SPACE, preserve_empty_delimiters
 
 
 EXAMPLE_FILES = (
@@ -86,7 +87,10 @@ def prepare_notes_example(site):
         for name in EXAMPLE_FILES:
             write_download_member(archive, f"notes-example/{name}", (source / name).read_bytes(), compresslevel=9)
     destination = site / NOTES_DOWNLOAD_PATH
-    destination.write_bytes(contents.getvalue())
+    with TemporaryDirectory(dir=destination.parent) as directory:
+        staged = Path(directory) / destination.name
+        staged.write_bytes(contents.getvalue())
+        staged.replace(destination)
     print(f"Prepared examples/notes-example.zip ({len(EXAMPLE_FILES)} files).")
 
 
@@ -163,10 +167,11 @@ def breadcrumb_list(source, url):
         _, current = links.pop()
     if not current:
         return None
-    items = [
-        {"name": name, "item": urljoin(url, link["href"].strip(URL_EDGE_SPACE)).replace(" ", "%20")}
-        for link, name in links
-    ]
+    items = []
+    for link, name in links:
+        reference = link["href"].strip(URL_EDGE_SPACE)
+        destination = urljoin(url, reference).replace(" ", "%20")
+        items.append({"name": name, "item": preserve_empty_delimiters(reference, destination)})
     items.append({"name": current})
     return {
         "@type": "BreadcrumbList",

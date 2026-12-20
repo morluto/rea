@@ -37,8 +37,12 @@ reports nonzero structure alignment padding using the shared
 
 ## Images and metadata
 
-Each child of `/images` is one inventory entry named `images/<unit-name>.bin`,
-listed in devicetree order. Its bytes come from exactly one data source:
+Each child of `/images` is one inventory entry named `images/<unit-name>.bin`.
+Use the zero-based `format_metadata.index` to recover devicetree order.
+For example, if `zeta` precedes `alpha` under `/images`, the inventory can list
+`images/alpha.bin` first with index 1 and `images/zeta.bin` second with index 0.
+
+Each image draws its bytes from exactly one data source.
 
 | Source          | Stored bytes                                                                            |
 | --------------- | --------------------------------------------------------------------------------------- |
@@ -54,9 +58,11 @@ Image `format_metadata` (`fit-image`) records `index`, `name`, `description`,
 the raw `declared_offset` for external data, `image_data` (the shared-data
 link), `cipher_present`, `cipher_algo`, `hash_algorithms`, `hashes_verified`,
 `hashes_unverified`, `signature_count`, `signatures_unreadable` and
-`signature_algorithms`. Algorithm lists are arrays. Nullable declaration fields
-are absent unless named in `unreadable_fields`, which records parsing failures
-per field. Hash or signature warnings do not make unrelated declarations unknown.
+`signature_algorithms`. Algorithm lists are arrays. For a null declaration,
+check `unreadable_fields` to distinguish absence from a parsing failure.
+For example, both a missing `load` and a one-byte `load` yield `load: null`.
+Only the one-byte value adds `load` to `unreadable_fields`. Hash or signature
+warnings do not make unrelated declarations unknown.
 `load` and `entry` fold one or two 32-bit cells into a lowercase
 `0x…` value, as U-Boot does, independent of `#address-cells`.
 
@@ -107,6 +113,21 @@ no configuration, are reported as limitations and kept as declared. Each
 configuration carries `unresolved_reference_count`; dangling references share one
 configuration-level diagnostic while every original reference remains available.
 
+Check `unresolved_reference_count` even when container coverage is
+`complete`. The count includes each occurrence of a missing name.
+For example, suppose `/images/kernel` is the only image and the default
+configuration lists these `loadables`:
+
+```json
+["missing", "kernel", "missing"]
+```
+
+The report preserves all three entries in order and counts two unresolved
+references. One limitation names the configuration. The inventory still
+contains `images/kernel.bin`, just as it would for `["kernel"]` alone.
+To list the distinct missing images, compare the declared names with the
+children of `/images` and deduplicate the unmatched names.
+
 ## Facts, limitations and failures
 
 | Situation                                                                                      | Outcome                              |
@@ -122,6 +143,8 @@ configuration-level diagnostic while every original reference remains available.
 | Unsupported, algorithm-less or value-less hashes                                               | Unverified, reported as a limitation |
 | Malformed `description`, `type`, `arch`, `os`, `compression`, `load`, `entry` or `timestamp`   | `null`, reported as a limitation     |
 | Dangling configuration reference, missing default configuration                                | Reported as a limitation             |
+| Unexplained bytes between the devicetree and external image data                               | Coverage unknown, with a limitation  |
+| Zero bytes at a mkimage padding or fill position                                               | Not an entry; may stay complete      |
 | Bytes after the devicetree and its external image data                                         | Coverage unknown, with a limitation  |
 
 Failures apply to the whole file and return no partial inventory.
@@ -132,6 +155,13 @@ entries remain available. A zero-filled tail counts as `mkimage -E` padding
 when its length matches the final external image's default alignment. Four
 bytes is the default for all image types in older versions. Newer versions
 use eight bytes for `flat_dt` images.
+
+Unexplained bytes can also lie inside the FIT, between the devicetree, the
+aligned external-data store and later images. REA reports each interior gap
+with its size and starting offset; the image entries and their declared offsets
+remain available, and coverage becomes `unknown`. A gap stays complete only
+when its position and length match mkimage padding or `-p` fill and every byte
+in it is zero. REA reads the whole gap before accepting that fill.
 
 ## Limits
 

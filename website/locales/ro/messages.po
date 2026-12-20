@@ -195,7 +195,7 @@ msgstr "De N0zoM1z0 · 10 octombrie 2026"
 #: website/public/guides/browser/index.html:569
 #: website/public/guides/ghidra-ida-ai-agent/index.html:482
 #: website/public/guides/index.html:392
-#: website/public/guides/javascript/index.html:573
+#: website/public/guides/javascript/index.html:601
 #: website/public/guides/native/index.html:574
 #: website/public/guides/new-to-ai-agents/index.html:495
 #: website/public/guides/reverse-engineering-with-ai/index.html:478
@@ -7635,6 +7635,7 @@ msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Agentul tău de programare"
 
 #: website/public/guides/javascript/index.html:317
 #: website/public/guides/javascript/index.html:474
+#: website/public/guides/javascript/index.html:507
 msgctxt "page:guides/javascript/index.html"
 msgid "Copy"
 msgstr "Copiază"
@@ -7772,19 +7773,7 @@ msgctxt "page:guides/javascript/index.html"
 msgid "Static application analysis"
 msgstr "Analiza statică a aplicației"
 
-#. {ph0}: <code>normalized_result.summary.ipc</code>
-#. {ph1}: <code>normalized_result.graph</code>
-#: website/public/guides/javascript/index.html:486
-#, python-brace-format
-msgctxt "page:guides/javascript/index.html"
-msgid ""
-"Replace the path with the folder you unzipped. You should find one IPC "
-"channel and one matching handler in {ph0}. Source locations are in {ph1}."
-msgstr ""
-"Înlocuiește calea cu dosarul dezarhivat. Ar trebui să găsești un canal IPC "
-"și un handler corespunzător în {ph0}. Locațiile în sursă se află în {ph1}."
-
-#: website/public/guides/javascript/index.html:492
+#: website/public/guides/javascript/index.html:495
 msgctxt "page:guides/javascript/index.html"
 msgid ""
 "For your own app, use the same command with its directory or ASAR path. An "
@@ -7795,13 +7784,13 @@ msgstr ""
 "ASAR a acesteia. Un agent poate urmări un șir literal, un nume de API sau un"
 " canal IPC cu instrumentele REA de urmărire a funcționalităților."
 
-#: website/public/guides/javascript/index.html:499
+#: website/public/guides/javascript/index.html:502
 msgctxt "page:guides/javascript/index.html"
 msgid "Inspect the CSV writer"
 msgstr "Inspectează funcția care scrie CSV"
 
 #. {ph0}: <code>notes:export</code>
-#: website/public/guides/javascript/index.html:501
+#: website/public/guides/javascript/index.html:529
 #, python-brace-format
 msgctxt "page:guides/javascript/index.html"
 msgid ""
@@ -7811,7 +7800,7 @@ msgstr ""
 "Urmărește {ph0} până la handlerul său. Ce date de intrare ajung la funcția "
 "care scrie CSV și ce se întâmplă dacă scrierea fișierului eșuează?"
 
-#: website/public/guides/javascript/index.html:507
+#: website/public/guides/javascript/index.html:535
 msgctxt "page:guides/javascript/index.html"
 msgid ""
 "Use the source locations to inspect those details. Computed channel names "
@@ -7826,7 +7815,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/guides/javascript/index.html:513
+#: website/public/guides/javascript/index.html:541
 #, python-brace-format
 msgctxt "page:guides/javascript/index.html"
 msgid ""
@@ -7840,7 +7829,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/guides/javascript/index.html:519
+#: website/public/guides/javascript/index.html:547
 #, python-brace-format
 msgctxt "page:guides/javascript/index.html"
 msgid ""
@@ -7854,7 +7843,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/guides/javascript/index.html:525
+#: website/public/guides/javascript/index.html:553
 #, python-brace-format
 msgctxt "page:guides/javascript/index.html"
 msgid ""
@@ -7902,7 +7891,7 @@ msgctxt "page:guides/javascript/index.html"
 msgid "Copy static application analysis"
 msgstr "Copiază comanda de analiză statică a aplicației"
 
-#: website/public/guides/javascript/index.html:573
+#: website/public/guides/javascript/index.html:601
 msgctxt "page:guides/javascript/index.html"
 msgid "Back to top"
 msgstr "Înapoi sus"
@@ -15463,7 +15452,7 @@ msgstr ""
 #: website/public/guides/browser/index.html:543
 #: website/public/guides/ghidra-ida-ai-agent/index.html:456
 #: website/public/guides/index.html:366
-#: website/public/guides/javascript/index.html:547
+#: website/public/guides/javascript/index.html:575
 #: website/public/guides/native/index.html:548
 #: website/public/guides/new-to-ai-agents/index.html:469
 #: website/public/guides/reverse-engineering-with-ai/index.html:452
@@ -15494,7 +15483,7 @@ msgstr ""
 #: website/public/guides/browser/index.html:546
 #: website/public/guides/ghidra-ida-ai-agent/index.html:459
 #: website/public/guides/index.html:369
-#: website/public/guides/javascript/index.html:550
+#: website/public/guides/javascript/index.html:578
 #: website/public/guides/native/index.html:551
 #: website/public/guides/new-to-ai-agents/index.html:472
 #: website/public/guides/reverse-engineering-with-ai/index.html:455
@@ -15523,7 +15512,7 @@ msgstr "Produs"
 #: website/public/guides/browser/index.html:548
 #: website/public/guides/ghidra-ida-ai-agent/index.html:461
 #: website/public/guides/index.html:371
-#: website/public/guides/javascript/index.html:552
+#: website/public/guides/javascript/index.html:580
 #: website/public/guides/native/index.html:553
 #: website/public/guides/new-to-ai-agents/index.html:474
 #: website/public/guides/reverse-engineering-with-ai/index.html:457
@@ -15553,7 +15542,7 @@ msgstr "{ph0}Primii pași{ph1}"
 #: website/public/guides/browser/index.html:549
 #: website/public/guides/ghidra-ida-ai-agent/index.html:462
 #: website/public/guides/index.html:372
-#: website/public/guides/javascript/index.html:553
+#: website/public/guides/javascript/index.html:581
 #: website/public/guides/native/index.html:554
 #: website/public/guides/new-to-ai-agents/index.html:475
 #: website/public/guides/reverse-engineering-with-ai/index.html:458
@@ -15583,7 +15572,7 @@ msgstr "{ph0}Ghiduri{ph1}"
 #: website/public/guides/browser/index.html:550
 #: website/public/guides/ghidra-ida-ai-agent/index.html:463
 #: website/public/guides/index.html:373
-#: website/public/guides/javascript/index.html:554
+#: website/public/guides/javascript/index.html:582
 #: website/public/guides/native/index.html:555
 #: website/public/guides/new-to-ai-agents/index.html:476
 #: website/public/guides/reverse-engineering-with-ai/index.html:459
@@ -15613,7 +15602,7 @@ msgstr "{ph0}Studii de caz{ph1}"
 #: website/public/guides/browser/index.html:552
 #: website/public/guides/ghidra-ida-ai-agent/index.html:465
 #: website/public/guides/index.html:375
-#: website/public/guides/javascript/index.html:556
+#: website/public/guides/javascript/index.html:584
 #: website/public/guides/native/index.html:557
 #: website/public/guides/new-to-ai-agents/index.html:478
 #: website/public/guides/reverse-engineering-with-ai/index.html:461
@@ -15641,7 +15630,7 @@ msgstr "{ph0}Documentație{ph1}"
 #: website/public/guides/browser/index.html:556
 #: website/public/guides/ghidra-ida-ai-agent/index.html:469
 #: website/public/guides/index.html:379
-#: website/public/guides/javascript/index.html:560
+#: website/public/guides/javascript/index.html:588
 #: website/public/guides/native/index.html:561
 #: website/public/guides/new-to-ai-agents/index.html:482
 #: website/public/guides/reverse-engineering-with-ai/index.html:465
@@ -15670,7 +15659,7 @@ msgstr "Comunitate"
 #: website/public/guides/browser/index.html:560
 #: website/public/guides/ghidra-ida-ai-agent/index.html:473
 #: website/public/guides/index.html:383
-#: website/public/guides/javascript/index.html:564
+#: website/public/guides/javascript/index.html:592
 #: website/public/guides/native/index.html:565
 #: website/public/guides/new-to-ai-agents/index.html:486
 #: website/public/guides/reverse-engineering-with-ai/index.html:469
@@ -15700,7 +15689,7 @@ msgstr "{ph0}X{ph1}"
 #: website/public/guides/browser/index.html:561
 #: website/public/guides/ghidra-ida-ai-agent/index.html:474
 #: website/public/guides/index.html:384
-#: website/public/guides/javascript/index.html:565
+#: website/public/guides/javascript/index.html:593
 #: website/public/guides/native/index.html:566
 #: website/public/guides/new-to-ai-agents/index.html:487
 #: website/public/guides/reverse-engineering-with-ai/index.html:470
@@ -15730,7 +15719,7 @@ msgstr "{ph0}Contribuitori{ph1}"
 #: website/public/guides/browser/index.html:565
 #: website/public/guides/ghidra-ida-ai-agent/index.html:478
 #: website/public/guides/index.html:388
-#: website/public/guides/javascript/index.html:569
+#: website/public/guides/javascript/index.html:597
 #: website/public/guides/native/index.html:570
 #: website/public/guides/new-to-ai-agents/index.html:491
 #: website/public/guides/reverse-engineering-with-ai/index.html:474
@@ -18616,6 +18605,61 @@ msgstr ""
 msgctxt "page:get-started/index.html"
 msgid "Node.js + npm {ph0}and system tools{ph1}"
 msgstr "Node.js + npm {ph0}și instrumente de sistem{ph1}"
+
+#: website/public/guides/javascript/index.html:507
+msgctxt "page:guides/javascript/index.html"
+msgid "Copy the export channel trace"
+msgstr "Copiază comanda pentru urmărirea canalului de export"
+
+#. {ph0}: <code>notes:export</code>
+#: website/public/guides/javascript/index.html:503
+#, python-brace-format
+msgctxt "page:guides/javascript/index.html"
+msgid "From the same directory, trace {ph0}."
+msgstr "Din același director, urmărește {ph0}."
+
+#. {ph0}: <code>notes-trace.json</code>
+#. {ph1}: <code>normalized_result.graph.nodes</code>
+#. {ph2}: <code>preload.js:4</code>
+#. {ph3}: <code>main.js:8</code>
+#: website/public/guides/javascript/index.html:522
+#, python-brace-format
+msgctxt "page:guides/javascript/index.html"
+msgid ""
+"In {ph0}, look in {ph1} for the channel and handler. Their observations give"
+" source ranges in {ph2} and {ph3}."
+msgstr ""
+"Deschide {ph0} și caută în {ph1} canalul și handlerul său. Observațiile "
+"corespunzătoare indică fragmentele de cod din {ph2} și {ph3}."
+
+#. {ph0}: <code>notes-evidence.json</code>
+#. {ph1}: <code>normalized_result.summary.ipc</code>
+#. {ph2}: <code>normalized_result.graph</code>
+#: website/public/guides/javascript/index.html:488
+#, python-brace-format
+msgctxt "page:guides/javascript/index.html"
+msgid ""
+"Run this outside the unzipped folder and replace the path with that folder's"
+" path. Open {ph0} to see one IPC channel and one matching handler in {ph1}. "
+"Source locations are in {ph2}."
+msgstr ""
+"Rulează comanda din afara directorului dezarhivat și înlocuiește calea din "
+"exemplu cu cea a directorului. Deschide {ph0}. În {ph1} vei găsi un canal "
+"IPC și handlerul corespunzător. Pozițiile din codul sursă apar în {ph2}."
+
+#: website/public/guides/javascript/index.html:506
+msgctxt "page:guides/javascript/index.html"
+msgid "Trace the export channel"
+msgstr "Urmărește canalul de export"
+
+#, python-brace-format
+#~ msgctxt "page:guides/javascript/index.html"
+#~ msgid ""
+#~ "Replace the path with the folder you unzipped. You should find one IPC "
+#~ "channel and one matching handler in {ph0}. Source locations are in {ph1}."
+#~ msgstr ""
+#~ "Înlocuiește calea cu dosarul dezarhivat. Ar trebui să găsești un canal IPC "
+#~ "și un handler corespunzător în {ph0}. Locațiile în sursă se află în {ph1}."
 
 #, python-brace-format
 #~ msgctxt "page:first-investigation/index.html"

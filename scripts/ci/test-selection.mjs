@@ -324,6 +324,11 @@ const endsArgument = (tokens, index, allowAdditionalArguments = true) => {
   );
 };
 
+const moduleUrlPath = (specifier) => {
+  const suffix = specifier.search(/[?#]/u);
+  return suffix < 0 ? specifier : specifier.slice(0, suffix);
+};
+
 const moduleSpecifiers = function* (source, tokens, literals, commonJs) {
   for (const [index, path] of literals) {
     const previous = tokens[index - 1]?.text;
@@ -347,12 +352,16 @@ const moduleSpecifiers = function* (source, tokens, literals, commonJs) {
           ![".", "?."].includes(tokens[index - 3]?.text)) ||
         (callee === "URL" && tokens[index - 3]?.text === "new"));
     if (call) {
-      if (endsArgument(tokens, index, !resolvesPath)) yield path;
+      if (!endsArgument(tokens, index, !resolvesPath)) continue;
+      const requirePath =
+        callee === "require" ||
+        (resolvesPath && tokens[index - 4]?.text === "require");
+      yield requirePath ? path : moduleUrlPath(path);
     } else if (
       source[tokens[index].start] !== "`" &&
       (previous === "from" || previous === "import")
     ) {
-      yield path;
+      yield moduleUrlPath(path);
     }
   }
 };
@@ -368,15 +377,47 @@ const vitestSpecifiers = function* (source, tokens, literals) {
     const open = callOpenAfterTypeArguments(tokens, index + 3);
     if (open === undefined || !endsArgument(tokens, open + 1)) continue;
     const specifier = literals.get(open + 1);
-    if (specifier !== undefined) yield specifier;
+    if (specifier !== undefined) yield moduleUrlPath(specifier);
   }
+};
+
+const fixtureUrlDirectory = (path, source, tokens, index) => {
+  if (
+    tokens[index - 3]?.text !== "new" ||
+    tokens[index - 2]?.text !== "URL" ||
+    tokens[index - 1]?.text !== "(" ||
+    tokens[index + 1]?.kind !== "id" ||
+    tokens[index + 2]?.kind !== "substitution-end" ||
+    source[tokens[index + 2].start + 1] !== "`" ||
+    ![",", "import", ".", "meta", ".", "url"].every(
+      (text, offset) => tokens[index + 3 + offset]?.text === text,
+    ) ||
+    !endsArgument(tokens, index + 8, false)
+  )
+    return undefined;
+  const start = tokens[index].start + 1;
+  const prefix = source.slice(start, source.indexOf("${", start));
+  if (
+    !prefix.endsWith("/") ||
+    !(prefix.startsWith("./") || prefix.startsWith("../")) ||
+    /[\\?#]/u.test(prefix)
+  )
+    return undefined;
+  const directory = posix.join(posix.dirname(path), prefix);
+  return directory.startsWith("tests/fixtures/") ? directory : undefined;
 };
 
 const referencesOf = (path, source) => {
   const tokens = source.includes("/") ? tokenize(source).tokens : [];
   const literals = new Map();
+  const fixtureDirectories = [];
   tokens.forEach((token, index) => {
-    if (token.kind !== "string" || token.opensSubstitution) return;
+    if (token.kind !== "string") return;
+    if (token.opensSubstitution) {
+      const directory = fixtureUrlDirectory(path, source, tokens, index);
+      if (directory) fixtureDirectories.push(directory);
+      return;
+    }
     const value = literalPath(source, token);
     if (value?.includes("/")) literals.set(index, value);
   });
@@ -393,7 +434,11 @@ const referencesOf = (path, source) => {
       );
       return [target, target.replace(/\.(m?)js$/u, ".$1ts")];
     });
-  return { imports, literalPaths: new Set(literals.values()) };
+  return {
+    imports,
+    literalPaths: new Set(literals.values()),
+    fixtureDirectories,
+  };
 };
 
 export function traceAffectedTests({ files, snapshot }) {
@@ -444,7 +489,11 @@ export function traceAffectedTests({ files, snapshot }) {
     isTest(path) ||
     path.startsWith("scripts/") ||
     path.startsWith("tests/fixtures/");
-  const mentionsPath = (file, path) => (sources.get(file) ?? "").includes(path);
+  const mentionsPath = (file, path) =>
+    (sources.get(file) ?? "").includes(path) ||
+    references
+      .get(file)
+      .fixtureDirectories.some((directory) => path.startsWith(directory));
   const hasLiteralPath = (file, path) =>
     references.get(file).literalPaths.has(path);
   const names = (file, paths, matches = mentionsPath) =>

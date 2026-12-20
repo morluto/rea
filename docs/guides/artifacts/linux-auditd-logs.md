@@ -4,6 +4,46 @@ Use `rea inspect-artifact /artifacts/audit.log --json` on a local text
 capture. In the `inventory_artifact` substep, look for the root occurrence
 with `logical_path: "."` and `format_metadata.kind: "auditd-log"`.
 
+## Reconcile repeated records across nodes
+
+Keep the node in the event identity when combining logs. Save these lines
+as `nodes.log` and run `rea inspect-artifact nodes.log --detail complete --json`.
+
+```text
+node=a type=PATH msg=audit(1748451600.321:7): item=0 name="/a"
+node=a type=PATH msg=audit(1748451600.321:7): item=1 name="/b"
+node=b type=PATH msg=audit(1748451600.321:7): item=0 name="/a"
+```
+
+The timestamp and serial match on all three lines. The two paths on node
+`a` belong to one event. Node `b` contributes a second event, and
+`duplicate_record_count` is zero.
+
+Change only `node=b` to `node=a` and inspect again. Line 3 now repeats
+line 1 exactly. The root reports one event and three records, with a
+`PATH` count of three in `event_type_counts`. The event's `record_types`
+counts two distinct `PATH` records, and its `duplicate_record_count` of
+one accounts for the difference.
+
+### Check the duplicate count within a large event
+
+Even a log containing just one event can have more duplicate records
+than `duplicate_record_count` reports. REA retains the first 1,024
+distinct record digests per event. Later records can still match those
+digests, but new digests no longer enter the set.
+
+For example, start with 1,025 `PATH` lines for one event that differ only
+in `item=0` through `item=1024`. Append one exact copy. Both logs below
+have `record_count: 1026`.
+
+| Line copied | `duplicate_record_count` | Event's `PATH` count in `record_types` |
+| ----------- | ------------------------ | -------------------------------------- |
+| `item=1023` | 1                        | 1,025                                  |
+| `item=1024` | 0                        | 1,026                                  |
+
+Check the inventory's `limitations` for the lower-bound warning before
+using the event's type counts as counts of distinct records.
+
 ## Check what survived a cut record
 
 Suppose the capture contains these two lines and ends immediately after

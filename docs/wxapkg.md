@@ -44,6 +44,22 @@ union is measured. Unused index bytes after the last row, gaps between members
 and bytes after the last member belong to no entry. Coverage is then unknown,
 and a limitation gives their total length, range count and first offset.
 
+## Extract members that share a logical path
+
+A producer can prefix a member name with `/`. For example, `/pages/home.js`
+and `pages/home.js` both have the logical path `pages/home.js`. Inventory
+can be complete even though extracting both together fails with a path
+collision.
+
+Run `rea inspect-artifact app.wxapkg --detail complete --json` and compare
+`format_metadata.source_path` and `format_metadata.index` on the two
+occurrences. Set `member_id` to the desired `occurrence_id` and extract it
+into a fresh directory. Use a separate directory for the other occurrence.
+
+```sh
+rea extract-artifact app.wxapkg --occurrence-id "$member_id" --output-root "$PWD/selected" --json
+```
+
 ## Resource bounds
 
 These are resource policies, not format maxima, and each is a per-call field
@@ -60,6 +76,24 @@ member extent is charged, including aliases that overlap one stored range. A
 separate member-I/O budget, derived from that admission, allows four times the
 larger of 1,024 and the sum of the member count and declared 64 KiB plaintext
 chunks, bounding repeated tiny-member reads independently of output bytes.
+
+### Budget for members that share bytes
+
+Suppose `a.js` and `b.js` both declare four bytes at offset 50 in a
+54-byte package. The first 50 bytes hold the header and both directory
+rows. The shared range accounts for all four remaining bytes, so the
+inventory can have complete coverage. Reading both members still requires
+an eight-byte expansion allowance.
+
+```sh
+rea inspect-artifact alias.wxapkg --artifact-limits '{"expanded_bytes":7}' --json
+rea inspect-artifact alias.wxapkg --artifact-limits '{"expanded_bytes":8}' --json
+```
+
+The first call returns `resource_constraint` and names
+`artifact_limits.expanded_bytes` in `details.reader_limit.parameter`.
+The second lists both members with identical `source_location` ranges.
+Changing the delivery detail alone leaves the admission limit in place.
 
 ## CLI
 

@@ -797,6 +797,71 @@ it("selects static URL template consumers alongside quoted fixture URLs", () => 
   expect(selectedFiles(result)).toEqual([direct, indirect]);
 });
 
+it("traces module URL queries and fragments without trimming CommonJS filenames", () => {
+  const fixture = "tests/fixtures/value.mjs";
+  const direct = "tests/boundary/cli/direct.test.ts";
+  const helper = "tests/boundary/cli/helper.test.ts";
+  const query = "tests/boundary/cli/query.test.ts";
+  const url = "tests/boundary/cli/url.test.ts";
+  const common = "tests/boundary/cli/common.test.ts";
+  const sources = {
+    [fixture]: "export default 1;",
+    [direct]: 'import "../../fixtures/value.mjs";',
+    [helper]: 'import "../../fixtures/read.mjs";',
+    "tests/fixtures/read.mjs": 'import.meta.resolve("./value.mjs#part");',
+    [query]: 'import("../../fixtures/value.mjs?attempt=pass");',
+    [url]: 'new URL("../../fixtures/value.mjs#part?query", import.meta.url);',
+    "tests/boundary/cli/static.test.ts":
+      'import value from "../../fixtures/value.mjs?raw";',
+    "tests/boundary/cli/vitest.test.ts":
+      'vi.importActual("../../fixtures/value.mjs?fresh");',
+    [common]: 'import "../../fixtures/read.cjs";',
+    "tests/fixtures/read.cjs":
+      'require("./value.mjs#copy"); require.resolve("./value.mjs#copy");',
+  };
+  expect(selectedFiles(plan([fixture], sources))).toEqual([
+    direct,
+    helper,
+    query,
+    "tests/boundary/cli/static.test.ts",
+    url,
+    "tests/boundary/cli/vitest.test.ts",
+  ]);
+});
+
+it("adds possible fixture URL readers without using them as proof of coverage", () => {
+  const fixture = "tests/fixtures/golden/archive/sample.xml";
+  const exact = "tests/boundary/mcp/exact.test.ts";
+  const dynamic = "tests/boundary/filesystem/golden.test.ts";
+  const indirect = "tests/boundary/mcp/indirect.test.ts";
+  const sources = {
+    [fixture]: "",
+    [dynamic]: "new URL(`../../fixtures/golden/${path}`, import.meta.url);",
+    [indirect]: 'import "../../fixtures/golden/archive/read.js";',
+    "tests/fixtures/golden/archive/read.ts":
+      "new URL(`./${name}`, import.meta.url,);",
+    "tests/boundary/mcp/sibling.test.ts":
+      "new URL(`../../fixtures/gold/${name}`, import.meta.url);",
+    "tests/boundary/mcp/example.test.ts":
+      'const sample = "new URL(`../../fixtures/golden/${name}`, import.meta.url)";',
+    "tests/boundary/mcp/other.test.ts":
+      "new URL(`../../fixtures/golden/${name}`, other);",
+  };
+  expectFullPlan(
+    plan([fixture], sources),
+    `Input is not traced to tests: ${fixture}`,
+  );
+  expect(
+    selectedFiles(
+      plan([fixture], {
+        ...sources,
+        [exact]:
+          'new URL("../../fixtures/golden/archive/sample.xml", import.meta.url);',
+      }),
+    ),
+  ).toEqual([dynamic, exact, indirect]);
+});
+
 it("keeps the full plan when fixture consumers exist only in examples", () => {
   const fixture = "tests/fixtures/card.json";
   const test = "tests/boundary/mcp/example.test.ts";

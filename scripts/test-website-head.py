@@ -26,6 +26,15 @@ I18N = load_script("website_i18n")
 
 
 class SelfClosingStructureChecks(unittest.TestCase):
+    def test_indexable_pages_include_mixed_case_html_and_respect_noindex(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "Guide.HTML").write_text("<title>Guide</title>")
+            (site / "Hidden.HtMl").write_text('<meta name="robots" content="noindex">')
+            (site / "Draft.HTML").write_text("<title>Draft</title>")
+            pages = WEBSITE.indexable_pages(site, {"Draft.HTML"})
+            self.assertEqual([path.name for path, _, _ in pages], ["Guide.HTML"])
+
     def test_self_closing_head_keeps_metadata_for_sharing(self):
         source = (
             '<!doctype html><html lang="en"><head/><title>Guide</title>'
@@ -236,8 +245,8 @@ class DuplicateSharingAttributeChecks(unittest.TestCase):
             '<link rel="help&#9;CANONICAL&#12;next" href="guide.html">'
             '<link rel="next&#13;Alternate" hreflang="de" href="de.html"></head>'
         )
-        self.assertNotIn(("ignored.png", False), page.references)
-        self.assertIn(("recognized.png", False), page.references)
+        self.assertNotIn(("ignored.png", False, False), page.references)
+        self.assertIn(("recognized.png", False, False), page.references)
         self.assertEqual(page.canonicals, ["guide.html"])
         self.assertEqual(page.alternates, {"de": "de.html"})
 

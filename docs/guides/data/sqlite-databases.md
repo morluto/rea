@@ -116,6 +116,24 @@ database and WAL SHA-256 match; re-inspecting a changed snapshot restarts the
 sequence.
 View, virtual-table and shadow-table row reads are unsupported.
 
+### Distinguish repeated values from repeated rows
+
+An ordered sample can return identical values on consecutive pages when
+the selected columns omit the key. For example, suppose `events` has an
+`id INTEGER PRIMARY KEY` with values 10, 90 and 100. The corresponding
+`value` strings are `ready`, `ready` and `done`. With only `value` selected
+and `--row-limit 1`, offsets 0 and 1 both return `ready`. Keep both rows.
+
+To check the keys, read the same window with both columns selected.
+
+```sh
+rea inspect-sqlite-database ./app.sqlite --table events --column id --column value --row-limit 2 --json
+```
+
+The first two IDs are 10 and 90, but `next_row_offset` is 2. Use
+`--row-offset 2` for the row with ID 100. Passing the first ID as
+`--row-offset 10` skips past all three rows and returns an empty sample.
+
 ### Read more rows when the order is unspecified
 
 Suppose `sample` has two rows, columns named `rowid`, `_rowid_`, `oid` and
@@ -131,6 +149,26 @@ sample on its own because the order across calls is unspecified.
 rea inspect-sqlite-database ./application.sqlite --table sample --column v --row-limit 2 --json
 ```
 
+### Recover stored values when a virtual column needs an application function
+
+Suppose `sample` has two rows, stored columns `id` and `raw`, and a virtual
+column `label` computed as `CASE WHEN id=1 THEN raw ELSE app_decode(raw) END`.
+The application registers `app_decode` on its own connection. SQLite can
+require that function when preparing a query that selects `label`, even
+when the requested row would take the first branch.
+
+In this example, selecting all columns with `--row-limit 1` returns
+`capability_unavailable` for `label` at offset zero. Even offset 2, past
+the last row, gives the same error. Keep the desired window and select
+the readable columns listed in `remediation.action`.
+
+```sh
+rea inspect-sqlite-database ./app.sqlite --table sample --column id --column raw --row-limit 1 --row-offset 0 --json
+```
+
+The stored values remain readable. This projection leaves the computed
+label unknown.
+
 ### Interpret cell values and snapshot identity
 
 SQLite integers are decimal strings so every signed 64-bit value survives JSON
@@ -138,13 +176,45 @@ serialization. Real values retain their numbers; `"Infinity"`, `"-Infinity"`
 and `"-0"` explicitly preserve infinities and negative zero through JSON.
 Text returns the decoded string together with its bytes as hex and the database
 encoding, preserving malformed text that the SQLite binding may replace for
-display. Blobs are hex, and SQL NULL is a distinct tagged value.
+display. Blobs use `hex`, while SQL NULL is a distinct tagged value.
+
+Before grouping rows by text, compare `type`, `encoding` and `bytes_hex`.
+For example, these three cells in a UTF-8 database demonstrate why neither
+the displayed value nor the bytes alone identify a cell.
+
+| SQLite expression         | Reported type | Displayed `value` | Stored bytes          |
+| ------------------------- | ------------- | ----------------- | --------------------- |
+| `CAST(X'FF' AS TEXT)`     | `text`        | `�`               | `bytes_hex: "ff"`     |
+| `CAST(X'EFBFBD' AS TEXT)` | `text`        | `�`               | `bytes_hex: "efbfbd"` |
+| `X'FF'`                   | `blob`        | No `value` field  | `hex: "ff"`           |
+
+Only the second cell stores the literal replacement character U+FFFD.
+The first contains malformed UTF-8, while the third holds the same byte
+as binary data.
 
 Database and existing sibling `-wal` files have separate original SHA-256 and
 byte counts. The Evidence subject identifies the original database file;
 the WAL identity is also necessary to interpret pending committed data. The
 SQLite engine version is reported with the observed result. Neither digest is
 a claim that the database is healthy, complete or trusted.
+
+### When identical database files return different rows
+
+Suppose a checkpoint saved an empty `settings` table and a later commit
+inserted one row into the WAL. Two copies of the main file can have the
+same `subject.identity.sha256` while only `paired.sqlite` has its matching
+`paired.sqlite-wal` sibling.
+
+```sh
+rea inspect-sqlite-database main.sqlite --table settings --detail complete --json
+rea inspect-sqlite-database paired.sqlite --table settings --detail complete --json
+```
+
+In the first result, `normalized_result.wal` is `null` and
+`normalized_result.rows.returned_rows` is 0. The second reports a WAL
+digest and returns one row. Both samples have `truncated: false`. Before
+concluding that a row disappeared, check the WAL identity and whether
+the acquisition included the matching sibling under the database's name.
 
 ## Source files and failures
 

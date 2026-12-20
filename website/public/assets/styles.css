@@ -3398,7 +3398,11 @@ html[dir="rtl"] .scroll-progress {
   .toast,
   .toc,
   .home-page-nav,
-  .anchor-btn {
+  .anchor-btn,
+  .copy-button,
+  .aegis-clock-controls :is(label, input, .aegis-clock-scale, .actions),
+  [data-aegis-check],
+  .dino-controls {
     display: none !important;
   }
   body {

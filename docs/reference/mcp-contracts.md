@@ -21,14 +21,22 @@ record in both text and structured content. Read
 `structuredContent.normalized_result` for the
 operation result and `structuredContent.evidence_id` for its identity.
 `raw_result` holds a provider representation distinct from that result, such
-as an upstream tool's original report, and is `null` when there is none. The same
-record is retained in the session bundle. `analysis_profile` is always present:
+as an upstream tool's original report, and is `null` when there is none.
+When REA retains the result, the session bundle contains the same record.
+`analysis_profile` is always present:
 a concrete profile object or `null`; either value participates in semantic
 identity. Records omitting this field are rejected. Pass the returned Evidence
 directly to a compatible comparison tool: complete `analyze_function` Evidence
 can be passed directly to `compare_functions`, and `inspect_artifact` Evidence
 to `compare_artifacts`. Use `get_evidence_bundle` when the task needs broader
 retained session history or an explicit bundle for transfer.
+
+To page through retained Evidence without adding page records to the bundle,
+call `inspect_analysis_view` with a `retained-evidence` source, an
+`evidence-json` view and `retain_page: false`. The reply carries the page's own
+Evidence ID. For the next request, keep the parent ID in `source.evidence_id`
+and copy `normalized_result.coverage.next_offset` into `view.offset`. A null
+offset ends the sequence.
 
 Every successful result an REA tool returns puts all of its facts in
 `structuredContent`, and its first text block is the serialization of that
@@ -1837,8 +1845,10 @@ initial target or loading optional providers. Shutdown cancels the initial open,
 waits for late startup handles, and closes them through the same retryable owner
 as a running server, retaining provider documents. Incoming stdio bytes during
 startup are staged without parsing, within the installed SDK's stdio buffer
-capacity, then handed unchanged to its single framing owner. Exceeding that
-startup capacity ends startup with a transport resource constraint; it has no
+capacity, then sent to its single framing owner before live input. An orderly
+EOF with buffered input lets the server finish startup and drain complete
+requests. EOF with no input to drain cancels startup. Exceeding the startup
+capacity ends startup with a transport resource constraint; it has no
 runtime override. HTTP startup never reads stdin.
 
 stdio is the default transport and the only one that client registrations,
@@ -3002,6 +3012,47 @@ input block order do not change this comparison. The function entry must name a
 known block start in the same address space; an absent or unresolvable entry
 keeps `cfg` unknown, including an empty block inventory. Text from different
 provider identities remains unknown.
+
+`compare_functions` keeps its eight exact dimensions and summary statuses
+unchanged. Set `include_normalized_views: true` to add separate normalized
+pseudocode and assembly views. These views preserve literals and comments,
+replace recognized address-derived identifiers and evidence-supported address
+operands, and retain exact function-relative offsets. Constants, ambiguous
+operands, and names that the dossier reports with a named symbol origin stay
+visible. Every replacement is delimited by U+0000, so literal provider text
+never matches a replacement; text that already contains U+0000 is not
+normalized, and its views are `unknown`. An `unchanged` result means the masked
+text matches, with the same masking counts on both sides; it does not establish
+callee identity or call order. A view is `unknown` when the exact calls
+dimension is unknown and its text masks a listed caller or callee, when its
+text masks an incoming call source, or a call, tail-jump or thunk target, that
+the calls dimension does not compare, or when its line diff stops at
+`max_normalized_diff_edits` (default 10,000 line edits) or
+`normalized_diff_timeout_ms` (default 100 ms), which each view gets in full and
+which are accepted only with `include_normalized_views: true`;
+it then keeps both digests and its masking record, without a text delta, and its
+limitations name the allowance that stopped the diff, or both once the time
+allowance has passed, with effective value and source. The thunk target of a listed caller or callee, or of a referenced
+procedure, counts as uncompared even when it is also a listed endpoint, and a
+comparison of one Evidence record with itself skips both endpoint conditions
+because its two projections are identical. Recognizing named symbols written
+with a qualifier examines at most `max_named_symbol_code_units` code units per
+side (default 1,000,000, shared by its pseudocode and then its assembly
+projection, accepted only with `include_normalized_views: true`). Once either
+side has spent it, as a long chain of repeated qualifiers can, a view is
+`unknown` without projected facts; its limitations name the allowance, its
+effective value and source, and that the next call can raise it. The comparison
+Evidence records each of these allowances only when the caller sets it.
+Each view returns its applied masking rules, counts, limitations, and both
+source Evidence links. Reconstruction claims and static/runtime function
+selectors can name `pseudocode_normalized` or `assembly_normalized` only when
+the selected comparison was created with these views; otherwise the request is
+`invalid_request`.
+
+In the recorded Ghidra 12.1.4 control, four of twelve relocation-only
+comparisons reported `unchanged`. The other eight reported `unknown` because
+the call evidence could not establish whether the masked callees matched.
+[Recorded comparison results](https://github.com/morluto/rea/pull/6970)
 
 The `calls` and `references` dimensions share endpoint identity and name
 ambiguity rules. Calls retain procedure entry coordinates and direction;

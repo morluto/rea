@@ -60,6 +60,25 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
             "index.html: missing image map: #Named",
         ])
 
+    def test_image_maps_report_ambiguous_names_but_allow_matching_id_and_name(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "index.html"
+            allowed = (
+                '<img usemap="#chart"><map id="chart" name="chart"></map>'
+                '<template><map name="chart"></map></template><map name="Chart"></map>'
+            )
+            page.write_text(allowed)
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "image map" in e], [])
+
+            page.write_text(allowed + '<map name="chart"></map><img usemap="#missing">')
+            errors = VERIFY.check_site(site)[3]
+            self.assertCountEqual([e for e in errors if "image map" in e], [
+                "index.html: duplicate image map: #chart",
+                "index.html: missing image map: #missing",
+            ])
+
     def test_image_maps_require_a_nonempty_local_hash_reference(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -106,6 +125,27 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
             )
             errors = VERIFY.check_site(site)[3]
         self.assertEqual([error for error in errors if "commandfor" in error], [])
+
+    def test_popover_commands_require_html_targets_before_event_dispatch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<button command="SHOW-POPOVER" commandfor="diagram">Show</button>'
+                '<button command="hide-popover" commandfor="formula">Hide</button>'
+                '<button command="toggle-popover" commandfor="icon">Toggle</button>'
+                '<button command="--refresh" commandfor="diagram">Refresh</button>'
+                '<button command="toggle-popover" commandfor="help">Help</button>'
+                '<svg id="diagram"><g id="icon" popover></g>'
+                '<foreignObject><div id="help" popover></div></foreignObject></svg>'
+                '<math id="formula"></math>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "commandfor" in error], [
+            "index.html: show-popover commandfor requires an HTML element: diagram",
+            "index.html: hide-popover commandfor requires an HTML element: formula",
+            "index.html: toggle-popover commandfor requires an HTML element: icon",
+        ])
 
     def test_command_buttons_require_live_target_ids(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -456,6 +496,26 @@ class WebsiteSrcsetChecks(unittest.TestCase):
             )
             errors = [error for error in VERIFY.check_site(site)[3] if ": empty " in error]
         self.assertEqual(errors, [
+            "index.html: empty imagesrcset on <link>",
+            "index.html: empty srcset on <source>",
+            "index.html: empty srcset on <img>",
+        ])
+
+    def test_responsive_image_separators_alone_supply_no_candidate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<link rel="preload" as="image" imagesrcset=", ,">'
+                '<link rel="preload" as="font" imagesrcset=",">'
+                '<picture><source srcset=",&#9;,"><img srcset=",,"></picture>'
+                '<img srcset=",, present,comma.png 1x, ,">'
+                '<template><img srcset=","></template>',
+                encoding="utf-8",
+            )
+            (site / "present,comma.png").touch()
+            _, references, _, errors = VERIFY.check_site(site)
+        self.assertEqual(references, 1)
+        self.assertEqual([error for error in errors if ": empty " in error], [
             "index.html: empty imagesrcset on <link>",
             "index.html: empty srcset on <source>",
             "index.html: empty srcset on <img>",
@@ -1697,12 +1757,12 @@ class WebsiteTranslationNamespaceChecks(unittest.TestCase):
 
     def test_text_and_entities_follow_the_active_parent_after_breakout(self):
         for content, expected in (
-            ('<svg><img alt="Diagram">Live &amp; caption</svg>', ["Live", "caption"]),
-            ('<math><p>First paragraph</p>Live &amp; caption</math>', ["First paragraph", "Live", "caption"]),
+            ('<svg><img alt="Diagram">Live &amp; caption</svg>', ["Live & caption"]),
+            ('<math><p>First paragraph</p>Live &amp; caption</math>', ["First paragraph", "Live & caption"]),
         ):
             source = f"<main>{content}</main>"
             messages = {("page:guide", text): text for text in expected}
-            messages.update({("page:guide", "Live"): "Texte", ("page:guide", "caption"): "visible"})
+            messages[("page:guide", "Live & caption")] = "Légende & texte"
             with self.subTest(content=content):
                 document = I18N.Document(source)
                 main = next(node for node in document.nodes if node.tag == "main")
@@ -1714,7 +1774,7 @@ class WebsiteTranslationNamespaceChecks(unittest.TestCase):
                 )
                 self.assertEqual(
                     I18N.render_prose(source, "guide", messages),
-                    source.replace("Live &amp; caption", "Texte &amp; visible"),
+                    source.replace("Live &amp; caption", "Légende &amp; texte"),
                 )
 
     def test_protected_foreign_content_stays_excluded_after_html_breakout(self):

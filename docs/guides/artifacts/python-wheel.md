@@ -58,15 +58,45 @@ below another directory is ordinary content.
 
 `metadata` reports `Metadata-Version`, `Name`, `Version`, `Summary`,
 `Requires-Python`, `License`, `License-Expression`, and every `Requires-Dist`
-and `Provides-Extra` value from `METADATA`, as spelled. Field names match
+and `Provides-Extra` value from `METADATA`. Field names match
 without regard to case. Reading stops at the first blank line, where the
 description body begins. A field the format allows once that appears more than
 once is `null` and named in a limitation. Missing fields are `null`.
+
+Check the line before an indented continuation when a field looks short.
+For example, these lines give `summary: "first\nsecond"` and `version: "1"`.
+
+```text
+Summary: first
+ second
+Version: 1
+```
+
+Insert a line containing `missing colon` just before the indented line.
+The summary now ends at `first`. REA reports two omitted lines in
+`limitations` and resumes at `Version`. Insert a blank line instead and
+`version` becomes `null` because the description body has already begun.
 
 `wheel` reports `Wheel-Version`, `Generator`, `Root-Is-Purelib` (`true` or
 `false` without regard to case, otherwise `null`), `Build`, and every `Tag`
 from `WHEEL`. When the file name's expanded tag set differs from the `Tag`
 fields, a limitation says so.
+
+To investigate a mismatch, compare complete triples. Each Python tag
+combines with every ABI and platform tag in the file name. For example,
+`demo-1.0-py2.py3-none-linux_x86_64.win_amd64.whl` expands to four triples.
+
+```text
+py2-none-linux_x86_64
+py2-none-win_amd64
+py3-none-linux_x86_64
+py3-none-win_amd64
+```
+
+If `wheel.tags` contains only the first and last triples, every individual
+label appears, but two combinations are missing. The inventory flags the
+disagreement. Check which combinations the publisher intended before
+using the file name to select a wheel.
 
 `entry_points` lists each `name = value` line of `entry_points.txt` with its
 `[group]`. Values are the declared object references as text; nothing is

@@ -54,6 +54,24 @@ the file. A z64 dump serves stored ranges, and `program.z64` is the file
 itself. A v64 or n64 dump swaps `header.bin`, `ipl3.bin` and `program.z64`
 with the same byte-order swap. The source order stays on the entry.
 
+### Locate a normalized byte in the original dump
+
+Check `decoded` before using a member's `source_location` to look up
+individual bytes. For example, three 4,100-byte dumps of the same image
+can all report `offset: 0` and `length: 4100` for `program.z64`. If the
+extracted image ends with `12 34 56 78`, the location of byte `12`
+depends on the stored order.
+
+| `source_order` | Dump bytes at `0x1000` | Offset of `12` in the dump |
+| -------------- | ---------------------- | -------------------------- |
+| `z64`          | `12 34 56 78`          | `0x1000`                   |
+| `v64`          | `34 12 78 56`          | `0x1001`                   |
+| `n64`          | `78 56 34 12`          | `0x1003`                   |
+
+For a byte at offset `i` in `program.z64`, use `i XOR 1` in a v64 dump
+or `i XOR 3` in an n64 dump. For a range that crosses a swap boundary,
+compare the extracted bytes directly.
+
 ## CIC and the cartridge CRC
 
 IPL3 is named by the IEEE CRC32 of bytes `0x40..0x1000`. A hash in the known
@@ -105,10 +123,16 @@ a five-byte file starting with `37 80 40 12` reports `field: "header"`,
 `available_bytes: 5` and `required_bytes: 64`. Obtain the complete dump
 before checking its swap alignment.
 
-With a complete header, an odd `.v64` length or an `.n64` length that is
-not a multiple of 4 is malformed because its byte order cannot be normalized.
-A `.z64` image needs no swap. A boot address outside KSEG0/KSEG1, or one
-that is not 4-byte aligned, is malformed.
+With a complete header, `inspect-artifact --json` rejects an odd v64
+length or an n64 length that is not a multiple of 4 during format
+selection. Check for `code: "target_unavailable"` and
+`details.constraint: "file_format_rejected"`. The same refusal applies
+to a boot address outside KSEG0/KSEG1 or without four-byte alignment.
+
+For example, a 63-byte v64 capture reports a truncated header, while
+a 65-byte capture with an otherwise valid header fails the swap alignment
+check. Read `details.reason` to identify the failed check. A 65-byte z64
+capture needs no swap and can reach inventory.
 
 Retail cartridge masks stop at 64 MiB (512 Mbit, 67,108,864 bytes). A larger
 file is refused before its bytes are swapped. The refusal is the fixed

@@ -3,8 +3,9 @@
 `trace_web_source_location` maps one selected position in a script retained by
 `export_web_scripts` through one explicitly paired local source map. The shared
 CLI/MCP workflow verifies actual manifest, script and map byte identities and
-returns the original position and embedded source inline. It acquires no browser,
-fetches no URL and executes no application code.
+reports the matching segments. A mapped segment can supply an original
+position even when the map omits the source text. The trace acquires no
+browser, fetches no URL and executes no application code.
 
 ```bash
 rea trace-web-source-location \
@@ -43,12 +44,39 @@ does not prove deployment authenticity or execution. Use
 
 ## Meaning of the evidence
 
-Lookup follows the greatest generated position less than or equal to the
-selected point, across lines, and returns **every** segment at that position.
+REA checks the requested position against the retained script before looking
+up a mapping. The end of a line is selectable. For example, a line containing
+`//😀` followed by CRLF ends at column 4. The emoji takes two UTF-16 code
+units and the line break adds no columns. Column 5 returns `invalid_request`
+even if the map has an earlier segment. For a missing line or column, read
+`details.issues[].path` and `maximum` to correct the selection.
+
+For a valid point, lookup follows the greatest generated position less than
+or equal to the selected point, across lines, and returns **every** segment
+at that position.
 It includes generated-only mappings. This follows
 [ECMA-426 GetOriginalPositions](https://tc39.es/ecma426/#sec-getoriginalpositions),
 with one-based lines in REA's public contract. A point result does not establish
 coverage of a source range, execution or UI causality.
+
+A successful lookup can return no original position. For example, with
+`mappings: "CAAA,C"` and one source, inspect the complete `normalized_result`
+on generated line 1:
+
+- At column 0, `lookup.matched_generated_position` is null and `matches` is
+  empty. The first segment starts at column 1.
+- Column 1 maps to the original source.
+- Columns 2 and 3 both select the segment at column 2. Its state is
+  `generated-only`, so neither point inherits the original position from
+  column 1.
+
+When selecting a point from an indexed map, both fields in a section's
+`offset` are zero-based. The column offset applies only to the section's
+first generated line. For example, a single section with
+`offset: { "line": 1, "column": 2 }` and `mappings: "AAAA;AACA"` in its
+embedded map starts at CLI line 2, column 2. Selecting line 2, column 1
+returns no matches. On line 3 the next segment already starts at column 0,
+as shown by `lookup.matched_generated_position`.
 
 Adjacent indexed sections may contribute mappings at the same generated
 position. Those candidates are retained together, with their own section,
@@ -60,6 +88,13 @@ source index and flattened index. Duplicate URLs remain distinct, including
 entries with different embedded contents. Missing source names retain a null
 resolved URL. Original coordinates outside embedded text retain the reported
 coordinates and a null offset.
+
+An `ignored: true` match still includes its mapping and any embedded source.
+Check the section-local `source_index` against that map's `ignoreList`.
+For example, with `sources: ["same.ts", "same.ts"]` and `ignoreList: [1]`,
+only the second entry is marked ignored. If the map also declares
+`x_google_ignoreList: [0]`, REA uses that list only when `ignoreList` is
+absent. An explicit `ignoreList: []` leaves both entries unmarked.
 
 Embedded content hashes identify the UTF-8 encoding of the decoded
 `sourcesContent` string, including its line endings. They do not identify an
@@ -185,7 +220,14 @@ For a snippet around the mapped point, use its `original_position.offset` when
 known. The result preserves content digest/size and total code units, returns only
 the selected text, and reports text-page coverage. Unretained or generated-only
 content returns `item: null` and unavailable coverage. An offset splitting a
-surrogate pair is rejected; a page never splits a complete Unicode character.
+surrogate pair is rejected. A page can end early to keep a pair together.
+
+For example, reading `a😀b` at `offset: 0` with `limit: 2` returns only
+`a`. Continue at `coverage.next_offset` (1), keeping the same match and
+limit. The next page returns `😀` and advances to 3. Adding the requested
+limit to the first offset would land at 2, inside the pair, and fail with
+`invalid_request`. If a page starts at the emoji and `limit: 1` fails,
+raise the limit to 2 and retry at the same offset.
 
 Both collections accept `max_bytes` (default 1048576), independently of their
 row/code-unit limit and MCP response limits. A byte refusal names the allowance

@@ -36,7 +36,7 @@ export async function verifyPackageUpdate({
   const integrity = `sha512-${createHash("sha512").update(archive).digest("base64")}`;
   const entry = join(packageRoot, "scripts", "rea.mjs");
   const home = join(workspace, "update-home");
-  const homeEnvironment = packageVerifierHomeEnvironment(home);
+  const homeEnvironment = packageVerifierHomeEnvironment(home, environment);
   const codexPath = join(homeEnvironment.CODEX_HOME, "config.toml");
   const originalConfig =
     '[mcp_servers.rea]\ncommand = "npx"\nargs = ["-y", "rea-agents@0.0.0", "mcp"]\n';
@@ -132,7 +132,6 @@ export async function verifyPackageUpdate({
         JSON.stringify({ ...metadata, version: previousVersion }),
       );
       const runtimeEnvironment = {
-        ...environment,
         ...homeEnvironment,
         OPENCODE_CONFIG: join(home, ".config", "opencode", "opencode.json"),
         npm_config_prefix: prefix,

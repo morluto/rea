@@ -17,6 +17,8 @@ const registry = () => {
       dryRun: z.boolean().optional(),
       noDryRun: z.string().optional(),
       procedure: z.string().optional(),
+      provider: z.array(z.enum(["desktop_build", "other"])).default([]),
+      labels: z.array(z.string()).optional(),
       fail_on: z.enum(["warning", "error"]).optional(),
       evidence_output: z.string().optional(),
       targetFormat: z.enum(["dos-com", "raw-binary"]).optional(),
@@ -77,10 +79,29 @@ it("resolves enabled builtin scopes in the same tree as registered commands", ()
   expect(complete(["rea", "mcp"], 2)).toEqual(["add", "doctor"]);
   expect(complete(["rea", ""])).toEqual(["instructions", "mcp", "completions"]);
   expect(complete(["rea", "completions", "b"])).toEqual(["bash"]);
-  expect(complete(["rea", "mcp", "add", "--c"])).toEqual([
-    "--command",
-    "--columns",
-  ]);
+  expect(complete(["rea", "mcp", "add", "--c"])).toEqual(["--command"]);
+});
+
+it("offers only document formats for mcp add", () => {
+  const add = ["rea", "mcp", "add"];
+  const formats = ["toon", "json", "yaml", "md"];
+  expect(complete([...add, "--format", ""])).toEqual(formats);
+  expect(complete([...add, "--format="])).toEqual(
+    formats.map((format) => `--format=${format}`),
+  );
+  expect(
+    completeBash("mcp add --format=c", "c", [
+      "mcp",
+      "add",
+      "--format",
+      "=",
+      "c",
+    ]),
+  ).toBe("");
+  expect(complete([...add, "--filter-output", "clients", "--col"])).toEqual([]);
+  expect(complete([...add, "--fi"])).toEqual(["--filter-output"]);
+  expect(completeInstructions("--col")).toEqual(["--columns"]);
+  expect(completeInstructions("--format=c")).toEqual(["--format=csv"]);
 });
 
 it("uses canonical global flag metadata and retains command options and enum hints", () => {
@@ -126,6 +147,27 @@ it("completes canonical and legacy underscore-key options", () => {
   }
   expect(complete([...command, "--fail"])).toEqual(["--fail-on"]);
   expect(complete([...command, "--evidence"])).toEqual(["--evidence_output"]);
+});
+
+it("completes one enum value per occurrence of a repeatable option", () => {
+  expect(completeInstructions("--provider", "")).toEqual([
+    "desktop_build",
+    "other",
+  ]);
+  expect(completeInstructions("--provider", "desk")).toEqual(["desktop_build"]);
+  expect(completeInstructions("--provider=other", "--provider=desk")).toEqual([
+    "--provider=desktop_build",
+  ]);
+  expect(
+    completeBash("instructions --provider=desk", "desk", [
+      "instructions",
+      "--provider",
+      "=",
+      "desk",
+    ]),
+  ).toBe("desktop_build");
+  expect(completeInstructions("--provider=desk=more")).toEqual([]);
+  expect(completeInstructions("--labels=desk")).toEqual([]);
 });
 
 it("completes whole-word inline values with their option spelling", () => {

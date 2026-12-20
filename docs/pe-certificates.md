@@ -25,8 +25,15 @@ preserve that exact selection:
 
 The inline Evidence result contains the artifact path, SHA-256, and byte length.
 `table` is the file-offset security directory, or `null` when the directory is
-absent or zero. Each `entries[]` item reports `WIN_CERTIFICATE` length,
-revision, type, and the payload SHA-256.
+absent or both its file offset and size are zero. Each `entries[]` item reports
+`WIN_CERTIFICATE` length, revision, type, and the payload SHA-256.
+
+Check both directory fields when diagnosing a missing table. For example,
+a PE32 image can declare a 16-byte table at file offset 512. Clearing
+either field alone produces `unsupported_target` with
+`details.failure_kind` set to `malformed`. With both fields zero,
+inspection reports `table: null` and `coverage.examined_entries: 0` even
+if the original 16 bytes remain in the file.
 
 Type-2 entries may count their zero alignment padding in `dwLength`. The PE
 entry owner accepts only the exact gap to the next eight-byte boundary after
@@ -39,6 +46,21 @@ algorithm OIDs, embedded X.509 serial/issuer/subject/validity fields, and
 signer identifier facts. A signer identified by subject key identifier reports
 that value as `subject_key_identifier_hex`. Other certificate types keep
 `pkcs7` null.
+
+Check `coverage.examined_entries` and `coverage.certificates` separately.
+For example, inspect a PE32 file whose table contains a type-2 entry
+with one embedded certificate followed by a type-1 entry.
+
+```sh
+rea inspect-pe-certificates pair.exe --json
+```
+
+The report can show complete coverage with two entries examined and
+one certificate counted. For the second entry, `certificate_type_name`
+is `x509` and `pkcs7` is `null`. The name comes from the type field.
+The payload range and SHA-256 remain available even if the bytes do
+not encode a valid X.509 certificate. Use `pkcs7.certificates` on each
+type-2 entry to find the decoded certificate fields.
 
 Each name attribute reports `rdn_index`, the zero-based position of its relative
 distinguished name (RDN) in the encoded name. Attributes in the same RDN share
