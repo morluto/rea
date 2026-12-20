@@ -32,6 +32,7 @@ it.each([
       );
       expect(reader.formatMetadata()).toEqual({
         kind: "jar-manifest",
+        stored_name_overrides: "recorded",
         status,
         manifest_path: status === "incomplete-directory" ? null : manifest.name,
         multi_release: null,

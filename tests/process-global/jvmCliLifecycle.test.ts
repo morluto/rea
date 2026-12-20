@@ -1,4 +1,14 @@
+import { join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import {
+  inspectAnalysisViewValidated,
+  summarizeOverBudgetEvidence,
+} from "../../src/application/analysisView/AnalysisViewService.js";
+import { summarizeDeliveredEvidence } from "../../src/application/analysisView/DeliveredAnalysisView.js";
+import { parseEvidenceBundle } from "../../src/domain/evidenceBundle.js";
 import type { JvmRequest } from "../../src/domain/jvm/jvmAnalysis.js";
+import { jvmFixtureExecution } from "../fixtures/jvmExecution.js";
 import { createCommandCli } from "../support/cli/commandCli.js";
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -114,6 +124,142 @@ it.each([false, true])(
       expect(projected).toMatchObject({
         details: { captured_output: captured },
       });
+  },
+);
+
+const exportWithCli = async (
+  stderr: string,
+  flags: readonly string[],
+  onClose: () => Promise<void> = async () => {},
+) => {
+  const cli = createCommandCli();
+  const execute = vi.fn(async (request: JvmRequest) =>
+    jvmFixtureExecution(request, stderr),
+  );
+  const close = vi.fn(onClose);
+  registerJvmCommands(
+    cli,
+    silentLogger,
+    {},
+    {
+      async inspectAvailability() {
+        return {
+          status: "available",
+          code: null,
+          reason: null,
+          diagnostics: {},
+        };
+      },
+      execute,
+      close,
+    },
+  );
+  let stdout = "";
+  await cli.serve(
+    [
+      "decompile-jvm-artifact",
+      "/targets/probe.jar",
+      "/analysis/probe",
+      ...flags,
+      "--json",
+    ],
+    {
+      stdout: (text) => {
+        stdout += text;
+      },
+      exit: () => undefined,
+    },
+  );
+  expect(execute).toHaveBeenCalledTimes(1);
+  expect(close).toHaveBeenCalledTimes(1);
+  return JSON.parse(stdout) as unknown;
+};
+
+it("matches the full view service when delivering the saved JVM export", async () => {
+  const directory = await createTestTempDirectory("rea-jvm-summary-");
+  const bundlePath = join(directory, "export.json");
+  const delivered = await exportWithCli("check 🧩", [
+    "--detail",
+    "summary",
+    "--evidence_output",
+    bundlePath,
+  ]);
+  expect(delivered).toMatchObject({ evidence_bundle: { path: bundlePath } });
+  const bundle = parseEvidenceBundle(
+    JSON.parse(await readFile(bundlePath, "utf8")),
+  );
+  const parent = bundle.records.find(
+    (record) => record.operation === "decompile_jvm_artifact",
+  );
+  if (!parent) throw new Error("Missing JVM parent");
+  const view = { kind: "summary" } as const;
+  const expected = inspectAnalysisViewValidated({
+    source: { kind: "inline", evidence: parent },
+    view,
+  });
+  if (!expected.ok) throw expected.error;
+  expect(delivered).toMatchObject({
+    summary: {
+      evidence_id: expected.value.evidence_id,
+      normalized_result: expected.value.normalized_result,
+      evidence_links: [parent.evidence_id],
+    },
+  });
+  expect(await summarizeDeliveredEvidence(parent)).toEqual(
+    summarizeOverBudgetEvidence(parent),
+  );
+});
+
+const largeDiagnostic = "observed warning\n".repeat(3_000);
+
+it("keeps the complete source report if a one-time export has no retention", async () => {
+  const delivered = await exportWithCli(largeDiagnostic, ["--no-retain"]);
+  expect(delivered).toMatchObject({
+    operation: "decompile_jvm_artifact",
+    normalized_result: {
+      diagnostics: { stderr: largeDiagnostic },
+      sources: [{ relative_path: "org/example/Probe.java" }],
+    },
+  });
+});
+
+it.each(["cancelled", "cleanup_incomplete"])(
+  "keeps the complete export without a rerun when final close reports %s",
+  async (code) => {
+    const cancelled = code === "cancelled";
+    const failure = await exportWithCli(
+      largeDiagnostic,
+      cancelled ? [] : ["--no-retain"],
+      async () => {
+        if (cancelled) {
+          host.listeners.get("SIGINT")?.();
+          return;
+        }
+        throw new ProviderCleanupError(
+          "vineflower",
+          ["/owned/workspace"],
+          { reason: "close failed" },
+          { operation: "decompile_jvm_artifact" },
+        );
+      },
+    );
+    expect(failure).toMatchObject({
+      code,
+      details: {
+        ...(cancelled ? {} : { resources: ["/owned/workspace"] }),
+        partial_observation: {
+          operation: "decompile_jvm_artifact",
+          normalized_result: {
+            diagnostics: { stderr: largeDiagnostic },
+            sources: [{ relative_path: "org/example/Probe.java" }],
+            manifest: { sha256: "c".repeat(64) },
+          },
+        },
+      },
+    });
+    expect(failure).not.toHaveProperty("details.partial_observation_delivery");
+    if (cancelled) expect(host.exitCode).toBe(130);
+    expect(host.listeners.size).toBe(0);
   },
 );
 

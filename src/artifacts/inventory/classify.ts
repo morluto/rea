@@ -77,7 +77,7 @@ import type {
   ArtifactInventoryRootNativeFacts,
 } from "./types.js";
 import { readFatSliceHeaders } from "../../domain/apple/machoContainer.js";
-import { readJvmClassIdentity } from "../../domain/apple/jvmClassFile.js";
+import { readJvmClassIdentity } from "../../domain/java/jvmClassFile.js";
 import type { JvmClassMetadata } from "../../domain/formatMetadata/jvmClassMetadata.js";
 import {
   hasDiskImageSignature,

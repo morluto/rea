@@ -56,7 +56,7 @@ import {
 import {
   MAX_JVM_CLASS_IDENTITY_BYTES,
   JVM_CLASS_IDENTITY_LIMIT_REASON,
-} from "../../../src/domain/apple/jvmClassFile.js";
+} from "../../../src/domain/java/jvmClassFile.js";
 import {
   arArchive,
   CPU,

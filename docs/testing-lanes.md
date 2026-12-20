@@ -241,25 +241,76 @@ helpers; their producer workflows remain distinct.
 
 ## JVM source export
 
-Run `npm run verify:jvm` on Linux or macOS with a trusted
+Run `npm run verify:jvm` with a trusted
 [Vineflower launcher](guides/artifacts/jvm-analysis.md) and a full JDK
 17 or newer. Set `REA_VINEFLOWER_COMMAND` to the absolute executable or
 put `vineflower` on `PATH`. Set `JAVA_HOME` or make `javac` and `jar`
-available on `PATH`. The verifier requires a verified process lineage,
-which is unavailable on Windows.
+available on `PATH`.
 
-The compiled CLI and stdio MCP analyze a Java 17 class, a JAR containing
-a nested class and a lambda, and a prefix selection with two explicit
-dependencies. It checks which overload gains an inferred `@Override` with
+The [real source export workflow](https://github.com/morluto/rea/actions/workflows/real-jvm-source.yml)
+checks Linux and macOS on arm64 and x64. It runs x64 Node with the matching
+native addon on Windows x64 and Windows 11 Arm. The latter uses an Arm JDK
+and x64 Node under emulation. On Windows the verifier checks native Job
+Object assignment, owner-close termination and protocol stdin, then requires
+every command and the stdio transport to confirm cleanup. Linux and macOS
+also require a clean process lineage. The workflow pins the Vineflower JAR
+by SHA-256. It creates the test launcher only on the runner.
+
+The compiled CLI and stdio MCP analyze classes built for Java 8, Java 17 and
+the selected JDK's default release. The report records the observed class-file
+major versions. Archive cases include a JAR containing a nested class and a
+lambda, and prefix selections in a JAR and ZIP with two
+explicit dependencies. It checks which overload gains an inferred `@Override` with
 the matching interface, compares omitted and unrelated dependencies, and
-refuses a missing dependency at its exact classpath index. It also compares
-source hashes, schemas, session
-availability, retained and exported Evidence, durability after shutdown
+refuses a missing dependency at its exact classpath index. A truncated JAR
+must retain its original path and header extent as a target or a dependency.
+
+For a JAR with a truncated member, both adapters preserve the provider error
+and leave no partial output. They select the intact Java 8 class by name and
+release, compare the stored occurrence and byte digest, and use those bytes
+for the standalone source check.
+
+The verifier compares source hashes, schemas, session availability, retained
+and exported Evidence, durability after shutdown
 and unchanged inputs. Case-distinct classes must both survive or publication
 must fail cleanly. The verifier never executes fixture code.
 
+The JAR prefix case requests a summary in both adapters. It uses the CLI
+Evidence bundle and MCP session to find the complete exports. It compares
+the manifest hash, input identity, file counts and diagnostic lengths with
+each receipt, then checks the files again after the MCP session closes.
+
 `npm run test:focused -- tests/acceptance/jvmCli.test.ts` checks missing
 tools and occupied destinations without installing Vineflower.
+
+## JVM class identity
+
+`.github/workflows/real-jvm-class-identity.yml` compiles
+fixtures with the host JDK and checks the class files through CLI and MCP. It
+also downloads two test archives from Maven Central, verifies their SHA-256
+digests and extracts only `kotlin/Pair.class` from Kotlin stdlib 2.2.21 and
+`scala/Some.class` from Scala library 2.13.17. Neither archive goes on a classpath.
+
+To check the library classes locally, set `REA_TEST_JVM_LIBRARIES` to the
+directory containing those two relative paths and run
+`npm run test:focused -- tests/acceptance/applications/jvmAdmissionIdentity.test.ts`.
+Without that setting, the library checks skip and local tests download nothing.
+The independent `REA_TEST_JVM_CLASSES` fixture directory supplies the JDK cases.
+Use the Android lane below for DEX.
+
+After the CLI and MCP checks, CI invokes Vineflower 1.12.0 directly with JDK 21.
+This job and the [source export check](#jvm-source-export) verify the same
+SHA-256 digest of the upstream release. Each run reads one class from the
+fixtures and writes to a fresh directory. It checks when
+the Java 8 `Word` bridge appears and how Kotlin `Pair` displays its getter in
+Kotlin and Java. All class and dependency digests must stay unchanged.
+
+The Java 8 `Document` fixture declares two `read` overloads and no annotations.
+CLI and MCP check both code arrays without the interface JAR. With it supplied,
+Vineflower infers `@Override` on the string overload. Given a missing JAR, it
+warns and exits successfully with the same text as when no JAR was supplied.
+Keep the diagnostic with that view. The comparisons do not establish that the
+output compiles or preserves behavior. REA uses a caller-supplied launcher for source export.
 
 ## Android APK analysis
 
@@ -849,6 +900,8 @@ Package script-only edits select their owning verifier when its entrypoint is
 identifiable; unknown or shared script changes select the fast baseline.
 Changes to `jscpd`, `jscpd:details`, or their npm pre/post hooks select code
 checks without selecting the installed-package runtime lane.
+The static check reporter and its duplicate-report path helper use the same
+portable checks; changing the planner alongside either still selects runtime.
 Android build-script edits retain the Linux suite and workflow validation; real Android
 verification stays manual. Renames account for both paths.
 
@@ -1100,6 +1153,24 @@ These native baseline checks complement the Linux source-test shards and the
 separate Apple-artifact and real-provider lanes. Actual Hopper, Ghidra, IDA,
 browser and managed-tool claims require their corresponding verification lanes.
 Runner labels follow the [GitHub hosted-runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
+
+### Termux Android JVM class inspection
+
+Select `verify_jvm` in **Actions → Real Termux browser verification →
+Run workflow**. This uses the same Android 11 x86_64 emulator and verified
+Termux APK as the browser check. The Linux runner builds REA's JavaScript and
+compiles the repository's `Probe.java` for Java 8 and 21 with annotation
+processing disabled. Termux uses its own supported Android Node build, the
+pinned npm version and the locked runtime dependencies. The JVM check
+skips Chromium and the desktop bundler on Android.
+
+The Termux app verifies the class digests. It compares the compiled CLI
+registry in the app process with a separate stdio MCP server. Both must
+report the original `relay` bytes and digest, and the same symbolic
+`java/io/PrintStream.println` reference. The verifier checks its tag and
+indices against the original constant pool. It never loads the classes.
+This checks the emulator only. The standalone CLI launcher, physical
+devices and DEX require separate verification.
 
 ### Termux Android browser smoke test
 

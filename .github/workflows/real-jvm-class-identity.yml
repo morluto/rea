@@ -4,8 +4,16 @@ on:
   pull_request:
     paths:
       - .github/workflows/real-jvm-class-identity.yml
+      - scripts/verify/jvm/fetch-vineflower.sh
+      - docs/guides/artifacts/jvm-selected-class.md
+      - tests/fixtures/jvm/Document.java
       - tests/fixtures/jvm/Probe.java
+      - tests/fixtures/jvm/Word.java
       - tests/acceptance/applications/jvmAdmissionIdentity.test.ts
+      - src/artifacts/JvmMemberReader.ts
+      - src/domain/formatMetadata/jvmClassMetadata.ts
+      - src/domain/java/jvm*.ts
+      - tests/acceptance/applications/jvmMemberInspection.test.ts
   workflow_dispatch:
 
 permissions:
@@ -37,6 +45,7 @@ jobs:
       EXPECTED_ARCH: ${{ matrix.architecture }}
       JDK_VARIABLE: ${{ matrix.jdk }}
       HUSKY: "0"
+      TURBO_TOKEN: ""
       TURBO_CACHE: local:rw
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -86,6 +95,14 @@ jobs:
               -d "$root/$release" tests/fixtures/jvm/Probe.java
             "$home/bin/javap" -verbose "$root/$release/fixtures/Probe.class" |
               grep -F "major version: $((release + 44))"
+            if [[ "$release" == 8 ]]; then
+              "${compiler[@]}" -proc:none -g:none -J-Xmx256m -J-XX:ActiveProcessorCount=2 \
+                -d "$root/$release" tests/fixtures/jvm/Word.java tests/fixtures/jvm/Document.java
+              "$jdk/bin/jar" --create --file "$root/library.jar" -C "$root/8" sample/Library.class
+              rm "$root/8/sample/Library.class"
+              "$home/bin/javap" -verbose "$root/$release/sample/Word.class" |
+                grep -F 'ACC_BRIDGE, ACC_SYNTHETIC'
+            fi
           done
           (
             cd "$root"
@@ -97,6 +114,38 @@ jobs:
           )
           if [[ "$RUNNER_OS" == Windows ]]; then root="$(cygpath -w "$root")"; fi
           echo "REA_TEST_JVM_CLASSES=$root" >> "$GITHUB_ENV"
+      - name: Extract checksum-pinned Kotlin and Scala class files
+        run: |
+          jdk="${!JDK_VARIABLE:?missing runner JDK 21}"
+          root="$RUNNER_TEMP/rea-jvm-libraries"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            jdk="$(cygpath -u "$jdk")"
+            root="$(cygpath -u "$root")"
+          fi
+          mkdir "$root"
+          cd "$root"
+          stage_library_member() {
+            local archive="${1##*/}" expected="$2" member="$3"
+            curl --fail --silent --show-error --retry 3 --max-time 60 \
+              "https://repo.maven.apache.org/maven2/$1" -o "$archive"
+            if [[ "$RUNNER_OS" == macOS ]]; then
+              printf '%s  %s\n' "$expected" "$archive" | shasum -a 256 -c -
+            else
+              printf '%s  %s\n' "$expected" "$archive" | sha256sum -c -
+            fi
+            "$jdk/bin/jar" --extract --file "$archive" "$member"
+            "$jdk/bin/javap" -s "$member" | grep -F 'copy$default'
+          }
+          stage_library_member \
+            org/jetbrains/kotlin/kotlin-stdlib/2.2.21/kotlin-stdlib-2.2.21.jar \
+            6558a3d233da56a20934b32159f9db5f86ed5816ef098f78a2c223dc6abb79dd \
+            kotlin/Pair.class
+          stage_library_member \
+            org/scala-lang/scala-library/2.13.17/scala-library-2.13.17.jar \
+            b7822c4225243215f185925724a6edff92cf18777a136cc738276c4446fac76c \
+            scala/Some.class
+          if [[ "$RUNNER_OS" == Windows ]]; then root="$(cygpath -w "$root")"; fi
+          echo "REA_TEST_JVM_LIBRARIES=$root" >> "$GITHUB_ENV"
       - run: npm ci
       - name: Check fixture handoff
         run: node -e 'require("node:fs").accessSync(require("node:path").join(process.env.REA_TEST_JVM_CLASSES, "classes/java/lang/String.class"))'
@@ -108,3 +157,56 @@ jobs:
         run: |
           npm run compile
           node scripts/run-exact-tests.mjs run tests/acceptance/applications/jvmAdmissionIdentity.test.ts
+      - name: Compare external source views with the original class fixtures
+        run: |
+          jdk="${!JDK_VARIABLE:?missing runner JDK 21}"
+          classes="$REA_TEST_JVM_CLASSES"
+          pair="$REA_TEST_JVM_LIBRARIES/kotlin/Pair.class"
+          work="$RUNNER_TEMP/rea-jvm-source"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            jdk="$(cygpath -u "$jdk")"
+            classes="$(cygpath -u "$classes")"
+            pair="$(cygpath -u "$pair")"
+            work="$(cygpath -u "$work")"
+          fi
+          mkdir "$work"
+          bash scripts/verify/jvm/fetch-vineflower.sh "$work/vineflower.jar"
+          cd "$work"
+          word="$classes/8/sample/Word.class"
+          document="$classes/8/sample/Document.class"
+          cp "$classes/library.jar" "selected library.jar"
+          digest=(sha256sum)
+          if [[ "$RUNNER_OS" == macOS ]]; then digest=(shasum -a 256); fi
+          "${digest[@]}" "$word" "$pair" "$document" "selected library.jar" > inputs.sha256
+          source_view() {
+            local output="$1" expected="$2" input="$3"
+            shift 3
+            mkdir "$output"
+            "$jdk/bin/java" -Xmx384m -XX:ActiveProcessorCount=2 -jar vineflower.jar \
+              --folder --include-runtime=current --include-classpath=0 --decompile-inner=0 \
+              --remove-synthetic=0 --skip-extra-files=1 --log-level=warn "$@" "$input" "$output"
+            test "$(find "$output" -type f)" = "$output/$expected"
+            "${digest[@]}" -c inputs.sha256
+          }
+          source_view typed Word.java "$word"
+          grep -F 'int compareTo(Word ' typed/Word.java
+          test "$(grep -Fc 'int compareTo(' typed/Word.java)" -eq 1
+          source_view bridge Word.java "$word" --remove-bridge=0
+          grep -F 'int compareTo(Word ' bridge/Word.java
+          grep -F 'int compareTo(Object ' bridge/Word.java
+          source_view kotlin Pair.kt "$pair"
+          grep -F 'val first:' kotlin/Pair.kt
+          source_view java Pair.java "$pair" --kt-enable=0
+          grep -F ' A getFirst()' java/Pair.java
+          source_view omitted Document.java "$document"
+          source_view supplied Document.java "$document" "--add-external=selected library.jar"
+          source_view missing Document.java "$document" --add-external=absent.jar > missing.log 2>&1
+          grep -F "missing 'absent.jar'" missing.log
+          cmp omitted/Document.java missing/Document.java
+          for view in omitted supplied; do
+            grep -F 'String read(String ' "$view/Document.java"
+            grep -F 'int read(int ' "$view/Document.java"
+          done
+          test "$(grep -Fc '@Override' omitted/Document.java)" -eq 0
+          test "$(grep -Fc '@Override' supplied/Document.java)" -eq 1
+          grep -A1 -F '@Override' supplied/Document.java | grep -F 'String read(String '

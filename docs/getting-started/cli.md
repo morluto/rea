@@ -347,6 +347,56 @@ table. This command does not require a native analysis provider. See
 [SQLite database snapshots](../guides/data/sqlite-databases.md) for database/WAL identity,
 source-file handling and row-value semantics.
 
+## Inspect JVM members
+
+Use a standalone class file, including one extracted from a JAR. These commands
+read declarations and symbolic references without loading the class or installing a JDK.
+
+```bash
+rea inspect-jvm-members /absolute/path/Example.class --table methods --limit 8 --json
+rea inspect-jvm-members /absolute/path/Example.class --table fields --json
+rea inspect-jvm-members /absolute/path/Example.class --table interfaces --name java/lang/Runnable --json
+rea inspect-jvm-members /absolute/path/Example.class --table class_constants --name '[Ljava/lang/String;' --json
+rea inspect-jvm-members /absolute/path/Example.class --table references --owner java/io/InputStream --name read --json
+rea inspect-jvm-members /absolute/path/Example.class --table methods --name read --descriptor '(I)V' --include-bytecode --json
+```
+
+Select `interfaces` to see which interfaces a class implements directly
+or an interface extends directly. Omit `--name` to list them in declaration
+order. REA does not load dependencies to find inherited types.
+
+Use `class_constants` to find every pool entry for a class, interface
+or array type. Use its stored name, such as `java/lang/String` or
+`[Ljava/lang/String;`. A match alone cannot establish a dependency.
+
+For fields, methods or references, use `--name` alone to find all overloads
+or add `--descriptor` to select an exact signature. Filters are case-sensitive. Offsets
+count matching rows. If `filter_coverage.unresolved` is nonzero,
+omit the filters to examine rows with undecodable text. Each
+row identifies the original entry by its zero-based table index, byte offset
+and length in the class file. A null name or descriptor means its modified
+UTF-8 could not be decoded. The constant-pool index remains available.
+
+Select `references` to see which fields, methods and interface methods
+appear in the constant pool. The owner is the class or interface named in
+the reference. Use `--owner` with its exact internal name to select that
+class or interface alone. Combine it with `--name` or `--descriptor` when
+needed. REA does not load dependencies or establish whether code
+uses the entry. Duplicate references keep their original pool indexes.
+
+For methods, add `--include-bytecode` to inspect the original code array as
+hex with its file offset, length and SHA-256. A native or abstract method
+can have no `Code` attribute. If a body cannot be read, the declaration
+and a reason remain available. Omit this flag for declarations alone.
+
+The default page contains up to 32 entries. Pass the returned
+`coverage.next_offset` as `--offset` until it is null. A page can end before
+the requested limit when the next row would exceed the byte budget.
+These are bytecode declarations. They do not reconstruct Java source.
+
+To compare one overload with a decompiler's output, see
+[Reconstruct source for one JVM class](../guides/artifacts/jvm-selected-class.md).
+
 ## Native analysis
 
 Inspect embedded Go build metadata without installing Go or configuring a
@@ -543,6 +593,29 @@ pass it to `extract-artifact --occurrence-id`. A base class and an entry under
 `META-INF/versions/` have separate occurrence IDs. Use `inspect-artifact` on the
 extracted class file. Ask your agent to do this when the inventory has several
 versions or a nested archive.
+
+To choose the class entry for a Java release, give the internal class name,
+such as `app/Main`, and the Java release:
+
+```sh
+rea extract-artifact ./app.jar --jar-class '{"internal_name":"app/Main","java_release":17}' --json
+```
+
+To get several classes for the same release in one pass, supply their exact
+names together. If any name cannot be resolved, no files are written.
+
+```sh
+rea extract-artifact ./app.jar --jar-class '{"internal_name":["app/Main","app/Main$Options"],"java_release":17}' --json
+```
+
+Use each returned file path with `inspect-artifact`. The selector checks the
+manifest before choosing a versioned entry and refuses ambiguous results.
+Java looks up the stored UTF-8 name. If a ZIP Unicode Path field or legacy
+encoding changes the displayed path, JAR inventory preserves the lookup name in
+`format_metadata.stored_name`. A null name means the stored bytes are invalid
+UTF-8. An unreadable winning entry never falls back to an older version.
+`compare-artifacts` compares the stored names of JAR members as metadata,
+even when the displayed paths and content hashes agree.
 
 `inspect-artifact` and `extract-artifact` also read ZIP members compressed with
 Zstandard (standard method 93). They retain the shared ZIP CRC, declared-size,

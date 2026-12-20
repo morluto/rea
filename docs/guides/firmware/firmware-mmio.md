@@ -97,8 +97,11 @@ established; an access's basis follows from its `region_kind` and whether
   1 MiB, split-immediate architectures only) report typed `details.limit`
   (`control_kind: "parameter"`) on refusal. The defaults cover a whole MCU
   application image in one call; larger inputs page with `scan_offset`.
-  Misaligned or out-of-range `base_address` and `scan_offset` values report
-  field-specific `invalid_request` input errors.
+  Misaligned or out-of-range `scan_offset` values and out-of-range
+  `base_address` values report field-specific `invalid_request` input errors.
+  `arm-thumb` and `arm-a32` also refuse a misaligned `base_address`. The
+  split-immediate architectures accept one and add an anomaly that names the
+  required instruction alignment.
 - `detail: "summary"` (or automatic summary when inline output exceeds the
   agent result budget) retains complete Evidence for `inspect_analysis_view`
   with `kind: "firmware-mmio"` and `collection` set to `accesses`,
