@@ -1811,6 +1811,41 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             other.write_text("jobs: [")
             self.assertIn("examples.yaml", VERIFY.check_publisher(root)[0])
 
+    def test_sync_rolls_back_earlier_pages_when_a_later_page_is_locked(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            first, last = site / "a.html", site / "z.html"
+            original = "    <!-- website:footer:start -->\nOld\n    <!-- website:footer:end -->"
+            for page in (first, last):
+                page.write_text(original)
+            replace = Path.replace
+
+            write = Path.write_text
+
+            def fail_write(path, source, **kwargs):
+                if path == last:
+                    raise PermissionError("page locked")
+                return write(path, source, **kwargs)
+
+            def fail_last(path, destination):
+                if destination == last:
+                    raise PermissionError("page locked")
+                return replace(path, destination)
+
+            with (
+                patch.object(website_i18n, "languages", return_value=[]),
+                patch.object(WEBSITE, "shared_blocks", return_value={"footer": "New\n"}),
+                patch.object(Path, "write_text", fail_write),
+                patch.object(Path, "replace", fail_last),
+                self.assertRaisesRegex(PermissionError, "page locked"),
+            ):
+                WEBSITE.sync_pages(root)
+            self.assertEqual(first.read_text(), original)
+            self.assertEqual(last.read_text(), original)
+            self.assertEqual(list(site.parent.iterdir()), [site])
+
     def test_sync_rejects_nested_shared_regions_before_writing(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -3938,6 +3973,17 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 website_i18n.publish_catalogs(locales, {first: b"updated", last: b"updated"})
             self.assertEqual([first.read_bytes(), last.read_bytes()], [b"original", b"original"])
             self.assertEqual(list(locales.glob(".extract-*")), [])
+
+    def test_sync_interrupt_reports_staging_directory(self):
+        interrupted = KeyboardInterrupt()
+        interrupted.add_note("Page cleanup failed at .sync-retained")
+        with (
+            patch.object(sys, "argv", ["website.py", "sync"]),
+            patch.object(WEBSITE, "sync_pages", side_effect=interrupted),
+            contextlib.redirect_stderr(io.StringIO()) as error,
+        ):
+            self.assertEqual(WEBSITE.main(), 130)
+        self.assertIn(".sync-retained", error.getvalue())
 
     def test_interrupted_extraction_reports_cleanup_and_returns_failure(self):
         interrupted = KeyboardInterrupt()

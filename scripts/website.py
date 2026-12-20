@@ -690,8 +690,9 @@ def sync_pages(root, check=False):
         names = ", ".join(str(path.relative_to(site)) for path, _ in changes)
         raise ValueError(f"Shared HTML is stale: {names}. Run python3 scripts/website.py sync and commit the updated pages.")
     if not check:
-        for path, source in changes:
-            path.write_text(source, encoding="utf-8")
+        from website_i18n import publish_files
+        publish_files(site.parent, {path: source.encode("utf-8") for path, source in changes},
+                      label="Page", prefix=".sync-")
     print(f"{'Checked' if check else 'Synced'} shared HTML ({len(changes)} pages changed).")
     return [path for path, _ in changes]
 
@@ -883,8 +884,9 @@ def main():
             print(error.stderr, file=sys.stderr)
         return error.returncode
     except KeyboardInterrupt as error:
-        if args.command == "translations" and args.action == "extract":
-            print("Translation extraction interrupted.", file=sys.stderr)
+        if args.command == "sync" or (args.command == "translations" and args.action == "extract"):
+            action = "HTML sync" if args.command == "sync" else "Translation extraction"
+            print(f"{action} interrupted.", file=sys.stderr)
             for note in getattr(error, "__notes__", ()):
                 print(note, file=sys.stderr)
             return 130
