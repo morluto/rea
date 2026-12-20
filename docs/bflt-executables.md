@@ -50,6 +50,22 @@ Stored segments keep their file range as `source_location`. Segments that
 exist only after inflation have no file range; `image_offset` gives their
 position in the inflated image.
 
+### Find a relocation outside the inline sample
+
+When `relocations_truncated` is true, the inline list can omit the entry
+that caused a range warning. For a readable revision 4 table,
+`out_of_range_relocation_count` checks all the relocation words.
+
+For example, take a file with `bss_end: 96` and 65 relocations. The first
+64 words are zero and the last is 36. The limit relative to the end of
+the 64-byte header is 32, so the count is 1 even though every inline
+value is zero.
+
+Run `rea extract-artifact ./app.bflt --json` and locate
+`relocations.bin` in the output. In this example the file is 260 bytes
+long. The word at byte offset 256 is `00 00 00 24`, or 36 in big-endian
+order. This offset is relative to the extracted table.
+
 ## Compressed bodies
 
 With `gzip`, everything after the header is one gzip stream. With `gzdata`,
