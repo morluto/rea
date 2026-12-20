@@ -557,6 +557,8 @@
 
 - Copy regular files directly when preparing the repository skill snapshot for package verification.
 
+- Skip TypeScript parsing and symbol resolution when the named enum check can rule out a completeness value earlier.
+
 - Hash the release archive once per package update check and reuse its digest for repeated npm metadata requests.
 
 - Speed up architecture checks by skipping comment parsing in files with no comment openers.
