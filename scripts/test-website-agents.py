@@ -254,6 +254,21 @@ class AgentPublishingChecks(unittest.TestCase):
                 self.assertNotIn(excluded, first)
             self.assertIn("Variant", page.with_suffix(".md").read_text())
 
+    def test_inline_code_breaks_do_not_leak_markdown_padding(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<head></head><main><section class="article-section" id="demo">'
+                            '<h2>Run</h2><p><code>read<br>file</code> or <kbd>Ctrl<br>Enter</kbd>'
+                            ' and <samp>one<br>two</samp></p></section></main>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                rendered = BeautifulSoup(MarkdownIt().render(content), "html.parser")
+                self.assertEqual([code.text for code in rendered.select("p code")],
+                                 ["read file", "Ctrl Enter", "one two"])
+
     def test_preformatted_breaks_do_not_insert_spaces_in_copied_commands(self):
         from website_references import parse_markdown, render_markdown
 

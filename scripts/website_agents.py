@@ -141,7 +141,7 @@ class ReadingMarkdown(MarkdownConverter):
     convert_kbd = convert_samp = convert_code
 
     def convert_br(self, el, text, parent_tags):
-        if "pre" in parent_tags:
+        if not parent_tags.isdisjoint(("pre", "code", "kbd", "samp")):
             return "\n"
         return super().convert_br(el, text, parent_tags)
 
