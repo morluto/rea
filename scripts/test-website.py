@@ -3182,6 +3182,18 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             "https://example.test/palette.css", "https://example.test/actual.svg",
         ])
 
+    def test_guide_search_rejects_drafts_even_with_valid_headings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text('<head><meta name="guide-search" content="guide-search.json"></head>')
+            (site / "draft.html").write_text('<head><meta name="robots" content="noindex"></head>'
+                                             '<h2 id="install">Install</h2>')
+            (site / "guide-search.json").write_text(json.dumps([
+                {"title": "Draft", "path": "draft.html", "sections": [["Install", "install"]]},
+            ]))
+            self.assertIn("guide-search.json: search result points to a noindex page: draft.html",
+                          VERIFY.check_site(site)[3])
+
     def test_guide_search_depth_failure_keeps_other_edition_errors(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

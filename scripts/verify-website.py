@@ -720,6 +720,8 @@ def check_guide_index(path, site, pages, errors, check_local_reference, check_fr
         target = check_local_reference(path, label, *checked, document_links=True)
         if target is not None:
             page = pages.get(target)
+            if page is not None and page.noindex:
+                errors.append(f"{label}: search result points to a noindex page: {route}")
             language = page.lang if page else None
             edition = guide_edition(site, target, language)
             if (not target.is_relative_to(path.parent) or target.suffix.lower() != ".html"
