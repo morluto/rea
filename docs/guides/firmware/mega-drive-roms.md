@@ -116,6 +116,23 @@ coverage is `unknown` and a limitation names the problem:
 - Unprintable header bytes, unknown device characters, a 32X or Sega CD
   system string, and an SMD split flag (`0x40` in header byte 2).
 
+Check `checksum.summed_bytes` alongside `checksum.matches`. Even with
+complete inventory coverage, an odd number of bytes in the checksum
+window leaves its last byte outside the sum.
+
+For example, take two 515-byte images declaring ROM addresses `0` through
+`0x202` and checksum `0x1234`. At offset `0x200`, one ends in `12 34 00`
+and the other in `12 34 01`. Both report `summed_bytes: 2` and
+`matches: true`. The byte at `0x202` belongs to the declared ROM but has
+no partner to form a word.
+
+```sh
+rea compare-artifacts '{"left":{"kind":"path","path":"0.gen"},"right":{"kind":"path","path":"1.gen"}}' --json
+```
+
+The comparison reports a content change for both the root and
+`program.bin`. Use that member to compare the whole linear image.
+
 A header shorter than `0x200` bytes is refused. The refusal says the header
 is truncated.
 
