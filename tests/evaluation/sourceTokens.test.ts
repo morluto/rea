@@ -140,6 +140,16 @@ it("keeps division after an await expression", () => {
   ).toBe(true);
 });
 
+it.each([
+  ["const value = a / b;", "const value = a / b;"],
+  ['const url = "https://example.org";', 'const url = "https://example.org";'],
+  ["a // b", "a     "],
+  ["a /* b */ c", "a         c"],
+])("blanks only comment spans in %s", (source, expected) => {
+  expect(blankComments(source)).toBe(expected);
+  expect(blankComments(source, tokenize(source).comments)).toBe(expected);
+});
+
 it("blanks line and block comments in place", () => {
   const source =
     "/* --pool-policy 😀\n   block */ const a = 1; // --pool-policy\n// --pool-policy\nconst b = 2;";
