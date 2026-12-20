@@ -816,6 +816,20 @@ and their completeness records are not rewritten.
 browser scenario captures. Over MCP, each may instead be a retained Evidence
 reference to the capture or its summary; see
 [comparison input shapes](../../reference/mcp-contracts.md#comparison-input-shapes).
+
+For the CLI, extract `normalized_result` from each complete
+`capture-browser-scenario` reply. Passing the whole Evidence record to
+`compare-web-captures` returns `invalid_request`. For example, if you ran
+the [minimal launch example](#minimal-launch-example) twice with
+`--detail complete --json`, compare the saved replies with `jq`:
+
+```bash
+jq -e '.normalized_result' before-capture.json > before-scenario.json &&
+  jq -e '.normalized_result' after-capture.json > after-scenario.json &&
+  rea compare-web-captures before-scenario.json after-scenario.json --json
+```
+
+Read `normalized_result.overall_status` in the comparison reply.
 Steps align only by exact, unique `step_id`.
 Duplicate IDs, missing counterparts, changed action kinds, and incompatible
 browser/origin capture context are returned as alignment failures. They prevent

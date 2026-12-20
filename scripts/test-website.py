@@ -2641,6 +2641,48 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             (site / "cursor.png").touch()
             self.assertEqual(VERIFY.check_repository_links(root), [])
 
+    def test_stylesheet_paints_resolve_svg_fragments_without_treating_images_as_paints(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text('<style>.icon { fill:url(colors.svg#missing) }</style>')
+            (site / "colors.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg"><style>rect{stroke:url(#stale)}</style></svg>')
+            (site / "theme.css").write_text(
+                '@media screen { .icon { filter:url(colors.svg#gone);background:url(colors.svg#view) } }')
+            errors = VERIFY.check_site(site)[3]
+            self.assertCountEqual([e for e in errors if "missing SVG fragment" in e], [
+                "index.html: missing SVG fragment: colors.svg#missing",
+                "colors.svg: missing SVG fragment: #stale",
+                "theme.css: missing SVG fragment: colors.svg#gone",
+            ])
+
+    def test_linked_stylesheet_fragments_use_each_document_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "css").mkdir()
+            linked = '<link rel="stylesheet" href="css/theme.css?build=1">'
+            imported = '<style>@import "css/theme.css";</style>'
+            (site / "index.html").write_text(linked + '<svg><g id="paint"/><g id="imported"/></svg>')
+            (site / "second.html").write_text(linked + '<svg><g id="imported"/></svg>')
+            (site / "third.html").write_text(imported + '<svg><g id="paint"/></svg>')
+            (site / "art.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg">'
+                '<style>@import "css/theme.css";</style><g id="paint"/></svg>')
+            (site / "defs.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><g id="valid"/></svg>')
+            (site / "css/theme.css").write_text(
+                '@import url("nested.css"); .icon { fill:url(#paint);'
+                ' filter:url(../defs.svg#valid); background:url(#media-fragment) }')
+            (site / "css/nested.css").write_text('.icon { filter:url(#imported) }')
+            (site / "css/unlinked.css").write_text('.icon { filter:url(#unlinked) }')
+            errors = VERIFY.check_site(site)[3]
+            self.assertCountEqual([e for e in errors
+                                   if "missing local target" in e or "missing HTML fragment" in e
+                                   or "missing SVG fragment" in e], [
+                "second.html (stylesheet css/theme.css): missing HTML fragment: #paint",
+                "third.html (stylesheet css/nested.css): missing HTML fragment: #imported",
+                "art.svg (stylesheet css/nested.css): missing SVG fragment: #imported",
+            ])
+
     def test_svg_style_paint_in_inline_svg_checks_element_ids(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -2818,6 +2860,46 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             )
             errors = VERIFY.check_site(site)[3]
             self.assertEqual(len([e for e in errors if "invalid HTML ID" in e]), 4)
+
+    def test_assets_cannot_resolve_to_a_directory_index(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "docs").mkdir()
+            (site / "docs/index.html").write_text("<h1>Docs</h1>")
+            (site / "index.html").write_text(
+                '<a href="docs/">Docs</a><iframe src="docs/"></iframe>'
+                '<script src="docs/?js"></script><img src="docs" srcset="docs/?large 2x">'
+                '<input type="IMAGE" src="docs/?input"><link rel="shortcut ICON" href="docs/?icon">'
+                '<svg><image href="docs/?svg"/><image xlink:href="docs/?legacy"/>'
+                '<feImage href="docs/?filter"/></svg>'
+                '<video poster="docs/?poster"></video><link rel="stylesheet" href="docs/?css">')
+            errors = VERIFY.check_site(site)[3]
+            self.assertCountEqual([e for e in errors if "missing local target" in e], [
+                f"index.html: missing local target: {target}"
+                for target in ("docs/?js", "docs", "docs/?large", "docs/?poster", "docs/?css",
+                               "docs/?input", "docs/?icon", "docs/?svg", "docs/?legacy", "docs/?filter")
+            ])
+
+    def test_filter_images_validate_the_selected_fragment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<svg><g id="tile"/><filter id="preview">'
+                '<feImage href="#tile" xlink:href="#unused"/>'
+                '<feImage href="#missing"/><feImage xlink:href="filters.svg#tile"/>'
+                '<feImage href="filters.svg#absent"/>'
+                '</filter></svg>')
+            (site / "filters.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg"><g id="tile"/>'
+                '<filter id="preview"><feImage href="#tile"/><feImage href="#missing"/>'
+                '</filter></svg>')
+            errors = VERIFY.check_site(site)[3]
+            self.assertCountEqual([error for error in errors
+                                   if "missing HTML fragment" in error or "missing SVG fragment" in error], [
+                "index.html: missing HTML fragment: #missing",
+                "index.html: missing SVG fragment: filters.svg#absent",
+                "filters.svg: missing SVG fragment: #missing",
+            ])
 
     def test_blank_frame_sources_do_not_resolve_to_the_containing_page(self):
         with tempfile.TemporaryDirectory() as directory:

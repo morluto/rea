@@ -9,7 +9,8 @@ modification time recorded in the header. Member `mtime` values are signed
 seconds since the Unix epoch; negative values retain dates before 1970. GNU
 name-table references and BSD inline names are supported. Microsoft `.lib`
 archives, including import libraries, keep long names in the same `//` table
-as NUL-terminated strings; a table whose final byte is NUL is read that way.
+as NUL-terminated strings. The table can end in `00` or in `00 0a` when
+`llvm-lib` includes a newline pad in the table size.
 When `lib.exe` records an
 absolute object path, such as `C:\build\Release\decode.obj`, the member is
 listed under its last component (`decode.obj`), as `llvm-ar x` writes it, and
@@ -40,6 +41,23 @@ or MCP `extract_artifact` to materialize stored members from a regular archive.
 Use the occurrence IDs from inventory to select individual files. Symbol and
 name tables remain archive metadata. A thin archive can be inventoried, and
 extraction refuses it because its members refer to files outside the archive.
+
+## Diagnose an unresolved long name
+
+A member named `/0` takes its name from byte zero of the `//` table.
+Check the bytes **inside** the table's declared size. For example, given
+a single name `tensorflow_framework.2.dll`, each of these endings after
+the last letter lets `inspect-artifact` list the member.
+
+| Ending  | Interpretation                     |
+| ------- | ---------------------------------- |
+| `00`    | Microsoft NUL terminator           |
+| `00 0a` | NUL terminator followed by padding |
+| `2f 0a` | GNU slash and newline terminator   |
+
+With only `0a` after the name, the same archive reports `unknown` coverage
+and omits the member. Check `limitations` for the unreadable name before
+concluding the archive contains no object files.
 
 ## Locate a BSD member with an inline name
 

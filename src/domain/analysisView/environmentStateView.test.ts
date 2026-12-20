@@ -1083,6 +1083,12 @@ it("counts each change of a line's membership across a write against the budget"
   );
 });
 
+it("keeps page sizes out of replay keys on both sides of a projection", () => {
+  expect(replayKeys(["?maxSize=1"], ["?fields=id&maxResults=2"])).toEqual([
+    { name: "fields" },
+  ]);
+});
+
 it("counts each replay key it keeps against the budget", () => {
   let retained = 0;
   const names = Array.from(
@@ -1596,6 +1602,27 @@ it("does not let an empty ?page=2 page prove membership all", () => {
     membership: "recorded",
   });
 });
+
+it.each(["maxSize", "maxResults", "max_results", "limit"])(
+  "keeps a second page with optional fields when %s sets its size",
+  (name) => {
+    const state = stateOf(
+      captureOf([
+        ["GET", "/api/books?limit=1", [{ id: 1, title: "North" }]],
+        [
+          "GET",
+          `/api/books?offset=1&${name}=1`,
+          [{ id: 2, title: "South", subtitle: "Travel" }],
+        ],
+      ]),
+    );
+    expect(state.entities.map((entity) => entity.id)).toEqual(["1", "2"]);
+    expect(viewOf(state, "get_books")).toMatchObject({
+      checked_record_ordinals: [0, 1],
+      fields: ["id", "title", "subtitle"],
+    });
+  },
+);
 
 it("does not let ?page=2&per_page=1 prove membership all when it lists the collection", () => {
   const state = stateOf(
