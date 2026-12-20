@@ -37,8 +37,12 @@ reports nonzero structure alignment padding using the shared
 
 ## Images and metadata
 
-Each child of `/images` is one inventory entry named `images/<unit-name>.bin`,
-listed in devicetree order. Its bytes come from exactly one data source:
+Each child of `/images` is one inventory entry named `images/<unit-name>.bin`.
+Use the zero-based `format_metadata.index` to recover devicetree order.
+For example, if `zeta` precedes `alpha` under `/images`, the inventory can list
+`images/alpha.bin` first with index 1 and `images/zeta.bin` second with index 0.
+
+Each image draws its bytes from exactly one data source.
 
 | Source          | Stored bytes                                                                            |
 | --------------- | --------------------------------------------------------------------------------------- |
@@ -54,9 +58,11 @@ Image `format_metadata` (`fit-image`) records `index`, `name`, `description`,
 the raw `declared_offset` for external data, `image_data` (the shared-data
 link), `cipher_present`, `cipher_algo`, `hash_algorithms`, `hashes_verified`,
 `hashes_unverified`, `signature_count`, `signatures_unreadable` and
-`signature_algorithms`. Algorithm lists are arrays. Nullable declaration fields
-are absent unless named in `unreadable_fields`, which records parsing failures
-per field. Hash or signature warnings do not make unrelated declarations unknown.
+`signature_algorithms`. Algorithm lists are arrays. For a null declaration,
+check `unreadable_fields` to distinguish absence from a parsing failure.
+For example, both a missing `load` and a one-byte `load` yield `load: null`.
+Only the one-byte value adds `load` to `unreadable_fields`. Hash or signature
+warnings do not make unrelated declarations unknown.
 `load` and `entry` fold one or two 32-bit cells into a lowercase
 `0x…` value, as U-Boot does, independent of `#address-cells`.
 
