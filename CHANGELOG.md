@@ -33,6 +33,8 @@
 
 - Omit current skill copies from the setup plan when another selected copy needs installation or repair. [#22834](https://github.com/morluto/rea/pull/22834). Thanks @Plastic-time.
 
+- Preserve quoted strings, including numeric and multiline values, when emitting or counting complete TOON CLI output. [#22926](https://github.com/morluto/rea/pull/22926). Thanks @MalikAhed.
+
 - Preserve trailing blank lines in YAML output from the CLI. [#22556](https://github.com/morluto/rea/pull/22556). Thanks @Plastic-time.
 
 - Keep `totalNumberOfItems` at the number of matches when paging a simulated list. [#22608](https://github.com/morluto/rea/pull/22608). Thanks @Plastic-time.

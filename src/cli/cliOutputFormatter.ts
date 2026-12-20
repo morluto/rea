@@ -179,7 +179,9 @@ const formatDocument = (
         ? value.map((item) => stringifyJson(item)).join("\n")
         : stringifyJson(value);
     case "toon":
-      return isScalar(value) ? String(value) : encodeToon(value);
+      return typeof value !== "string" && isScalar(value)
+        ? String(value)
+        : encodeToon(value);
   }
 };
 
