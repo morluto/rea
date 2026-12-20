@@ -236,6 +236,26 @@ describe("evidence-json view", () => {
     }
   });
 
+  it("charges one cached document when cold scans of the same record overlap", () => {
+    const { evidence } = retainedParent(new EvidenceLedger(), "overlap", 4000);
+    const expected = JSON.stringify(evidence);
+    const cache = new EvidenceJsonSerializationCache(expected.length * 3);
+    const first = cache.serializeSteps(evidence, 0, 1);
+    const second = cache.serializeSteps(evidence, expected.length - 1, 1);
+    expect(first.next().done).toBe(false);
+    expect(second.next().done).toBe(false);
+    expect(cache.cachedCodeUnits).toBe(0);
+
+    const cached = cache.serialize(evidence, 0, 1);
+    for (const scan of [first, second]) {
+      let step = scan.next();
+      while (!step.done) step = scan.next();
+      expect(step.value.chunks.join("")).toBe(expected);
+    }
+    expect(cache.cachedCodeUnits).toBe(expected.length);
+    expect(cache.serialize(evidence, 0, 1)).toBe(cached);
+  });
+
   it("evicts the least recently used record to stay within the cache size", () => {
     const ledger = new EvidenceLedger();
     const first = retainedParent(ledger, "rec-a");
