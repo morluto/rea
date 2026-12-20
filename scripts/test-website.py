@@ -931,6 +931,21 @@ class WebsiteSearchChecks(unittest.TestCase):
                     PREPARE.prepare_redirects(site)
             self.assertFalse(rules.exists())
             self.assertFalse(any((site / alias).exists() for alias in PREPARE.REDIRECT_ROUTES))
+            retained = site / next(iter(PREPARE.REDIRECT_ROUTES))
+            remove = Path.rmdir
+
+            def fail_cleanup(path):
+                if path == retained:
+                    raise PermissionError("cleanup denied")
+                return remove(path)
+
+            with patch.object(Path, "replace", fail_replace), patch.object(Path, "rmdir", fail_cleanup):
+                with self.assertRaisesRegex(OSError, "locked") as caught:
+                    PREPARE.prepare_redirects(site)
+            self.assertTrue(any(str(retained) in note and "cleanup denied" in note
+                                for note in caught.exception.__notes__))
+            self.assertEqual([site / name for name in PREPARE.REDIRECT_ROUTES if (site / name).exists()], [retained])
+            retained.rmdir()
             PREPARE.prepare_redirects(site)
             self.assertTrue(rules.is_file())
 
