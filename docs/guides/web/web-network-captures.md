@@ -496,6 +496,16 @@ them by record and side. Names do not establish sensitivity, so nothing is exclu
 them; declare the values as sensitive to exclude them. Other capture formats
 are not scanned.
 
+When a HAR request records both `postData.text` and `postData.params`,
+the name scan uses one representation. For example, suppose the first
+request has `mimeType: "application/json"` and a parameter named
+`api_key` with a nonempty value. With `text: ""`, the scan falls back
+to the parameter list and reports `record 0 request /api_key`. With
+`text: "{}"`, it scans the JSON object instead. The parameter remains
+in `normalized_result.records[0].reported.request.postData.params`
+even though it no longer triggers a warning. Review both representations
+before sharing a capture.
+
 Historical evidence does not prove runtime attribution, execution or deployment
 authenticity. Mitmproxy messages are upstream-assembled messages, not recovered
 wire fragments. Native dictionary duplicate keys have the unchanged upstream
