@@ -449,3 +449,39 @@ await test("Persian guide search finds headings without typing a half-space", as
   await page.getByText("No matching guides").waitFor({ timeout: 3000 });
   assert.equal(await page.locator(".guide-search a").count(), 0);
 });
+
+await test("the beginner guide keeps the last contents link reachable on short screens", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 1024, height: 320 },
+    reducedMotion: "reduce",
+  });
+  const guide = "guides/new-to-ai-agents/";
+  const url = "https://rea.tools/" + guide;
+  await page.route("**/*", (route) => {
+    const request = route.request().url();
+    const file = request === url ? guide + "index.html" : "assets/styles.css";
+    if (request !== url && request !== "https://rea.tools/assets/styles.css")
+      return route.abort();
+    return route.fulfill({
+      path: fileURLToPath(new URL(`_site/${file}`, import.meta.url)),
+    });
+  });
+  await page.goto(url);
+  await page
+    .locator(".article-layout")
+    .evaluate((article) => article.scrollIntoView());
+  const entries = page.locator(".contents a");
+  await entries.first().focus();
+  const count = await entries.count();
+  for (let index = 1; index < count; index++) await page.keyboard.press("Tab");
+  const last = entries.last();
+  assert.ok(await last.evaluate((link) => document.activeElement === link));
+  const box = await last.boundingBox();
+  assert.ok(box.y >= 0 && box.y + box.height <= page.viewportSize().height);
+  await page.keyboard.press("Enter");
+  await page.waitForURL(url + "#next", { timeout: 3000 });
+});
