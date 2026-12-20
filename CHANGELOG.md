@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Keep `totalNumberOfItems` at the number of matches when paging a simulated list. Thanks @Plastic-time.
+- Keep `totalNumberOfItems` at the number of matches when paging a simulated list. [#22608](https://github.com/morluto/rea/pull/22608). Thanks @Plastic-time.
 
 - Preserve trailing blank lines in YAML output from the CLI. [#22556](https://github.com/morluto/rea/pull/22556). Thanks @Plastic-time.
 
