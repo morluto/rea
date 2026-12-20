@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Reject JSON Lines before `rea mcp add` writes client settings. Thanks @Plastic-time.
+- Reject JSON Lines before `rea mcp add` writes client settings. [#22602](https://github.com/morluto/rea/pull/22602). Thanks @Plastic-time.
 
 - Preserve trailing blank lines in YAML output from the CLI. [#22556](https://github.com/morluto/rea/pull/22556). Thanks @Plastic-time.
 
