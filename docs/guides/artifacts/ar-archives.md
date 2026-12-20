@@ -41,6 +41,19 @@ Use the occurrence IDs from inventory to select individual files. Symbol and
 name tables remain archive metadata. A thin archive can be inventoried, and
 extraction refuses it because its members refer to files outside the archive.
 
+## Locate a BSD member with an inline name
+
+Use the occurrence's `source_location` to read the object bytes. For a BSD
+member, the size field in the archive header includes the inline name,
+whereas `format_metadata.member_bytes` counts the payload alone.
+
+For example, a member at header offset 8 with name field `#1/12` and size
+15 stores 12 name bytes after its 60-byte header. Even if the name is
+`decode.o` followed by four NULs, all 12 bytes belong to the name field.
+The object starts at offset 80 and extraction writes three bytes. The
+alignment byte at offset 83 lies outside the object. The next header starts
+at offset 84.
+
 ## Extract members with the same name
 
 Two ordinary members can have identical `logical_path` and `source_path`
