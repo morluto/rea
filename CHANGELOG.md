@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Suggest the existing JVM class, SQLite, EVTX and Python bytecode readers when artifact inspection finds those files in a directory. [#22057](https://github.com/morluto/rea/issues/22057). Thanks @Zarl-prog.
+
 - Keep Unicode letters, marks, numbers, pictographs and currency symbols when matching list filters, sort keys and write references. [#22882](https://github.com/morluto/rea/pull/22882). Thanks @Plastic-time.
 
 - Require a numeric response member to track different item IDs before replaying it as the ID of an update or delete. [#22873](https://github.com/morluto/rea/pull/22873). Thanks @Plastic-time.
@@ -22,6 +24,8 @@
 - Prevent Knip from caching unresolved CLI and worker imports in an unbuilt checkout. [#22673](https://github.com/morluto/rea/pull/22673). Thanks @Plastic-time.
 
 - Reject URLs and port-qualified values in `MCP_HOST` and `rea mcp --http --host` before binding the listener. [#22898](https://github.com/morluto/rea/pull/22898). Thanks @MalikAhed.
+
+- Report one validation error for an empty or whitespace-only HTTP listener host.
 
 - Reject JSON Lines before `rea mcp add` writes client settings. [#22602](https://github.com/morluto/rea/pull/22602). Thanks @Plastic-time.
 
@@ -85,6 +89,8 @@
 
 - Report cancellation during JavaScript artifact reader cleanup before classifying the input.
 
+- Honor JavaScript artifact cancellation when the final nested ASAR reader finishes closing, before sorting or validating the collected source files. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Optionally return Apktool's decoded resource ID declarations in the Android resource inspection result.
 
 - Mark Android boot and vendor-boot image coverage unknown when trailing bytes are not decoded as an AVB footer. Thanks @Plastic-time.
@@ -96,6 +102,8 @@
 - Preserve SystemRoot in isolated client verification environments so Node.js can start on Windows. [#22879](https://github.com/morluto/rea/pull/22879). Thanks @Plastic-time.
 
 - Skip MCP tool input validation when the caller cancels while the runtime is starting. Other requests can keep using the same startup.
+
+- Share one shutdown attempt when cancellation triggers another close call, and allow a retry if cleanup fails. [#22964](https://github.com/morluto/rea/pull/22964). Thanks @MalikAhed.
 
 - Drain buffered MCP stdio requests when stdin ends during eager startup.
 
@@ -177,6 +185,8 @@
 - Report an NTFS MFT file cut inside its four-byte `FILE` magic as truncated.
 
 - Report recognized binary plist headers cut to two through seven bytes as truncated in `inspect_artifact`. [#22012](https://github.com/morluto/rea/pull/22012). Thanks @sx4im.
+
+- Recognize auditd logs whose first line ends inside a record header and report damaged records in coverage. [#22947](https://github.com/morluto/rea/pull/22947). Thanks @XiaoBinGan.
 
 - Report a malformed DWARF abbreviation table when only its attribute name or form is zero, instead of decoding a zero-name attribute as part of a complete unit DIE. Thanks @Plastic-time.
 
@@ -1796,6 +1806,8 @@
 - Capture explicitly allowed file-page screenshots and report a separate REA-local companion-file digest, retaining failed file cleanup through shutdown. [#17041](https://github.com/morluto/rea/pull/17041). Thanks @anant8140. Retry retained page-file cleanup before admitting another capture. Preserve cancellation alongside retained-file cleanup failures.
 
 - Report storage seeding coverage as unknown when browser scenario capture discovers a popup during final cleanup. [#5421](https://github.com/morluto/rea/issues/5421).
+
+- Honor cancellation during Chromium startup when a browser scenario seeds storage. [#22958](https://github.com/morluto/rea/pull/22958). Thanks @MalikAhed.
 
 - Keep incomplete coverage visible on changed `compare_web_captures` dimensions and report `total_changes` as a lower bound when `reason` is set. [#21701](https://github.com/morluto/rea/pull/21701). Thanks @PCTEJA.
 

@@ -6,13 +6,16 @@ builds, and connect declared native calls to supplied native-analysis evidence.
 CIL is Common Intermediate Language, the instruction format used by managed
 assemblies.
 
-The seven shipped tools are:
+The canonical tool inventory is the
+[build-generated catalog](../../reference/mcp-contracts.md#generated-catalog).
 
 | Task                                                                        | MCP tool                            |
 | --------------------------------------------------------------------------- | ----------------------------------- |
 | Identify an artifact and its managed deployment form                        | `inspect_managed_artifact`          |
 | Inspect types, signatures, method bodies, calls, and field access           | `inspect_managed_members`           |
 | List declared native calls and native implementation indicators             | `inspect_managed_native_boundaries` |
+| Inventory enums, enum arguments, and GUID literals                          | `inventory_managed_features`        |
+| Recover embedded Protobuf descriptors                                       | `recover_protobuf_descriptors`      |
 | Compare members across builds and map build-local tokens                    | `compare_managed_members`           |
 | Check native call declarations against supplied export or function evidence | `verify_managed_native_boundaries`  |
 | Import decompiled code against verified static member identities            | `import_managed_reconstruction`     |
@@ -22,9 +25,6 @@ Each has a matching CLI command: replace underscores with hyphens and prefix
 the name with `rea`, for example `rea inspect-managed-artifact`.
 Native-body bridge mapping and managed runtime execution are outside the
 current tool set.
-
-The canonical tool inventory is the
-[build-generated catalog](../../reference/mcp-contracts.md#generated-catalog).
 
 ## Inspect an assembly
 
@@ -328,11 +328,12 @@ is retained in the classification evidence list.
 
 The static provider defaults to a 128 MiB eagerly retained PE snapshot and a
 separate conservative 64 MiB budget for metadata, CIL decoding and projected
-inspection records. All three static inspection tools accept
-`max_snapshot_bytes` and `max_metadata_representation_bytes` as positive safe
-integers in bytes. CLI inspection and path comparison expose
-`--max-snapshot-bytes` and `--max-metadata-representation-bytes`. An omitted
-value keeps its default; explicit values apply to that call without a restart.
+inspection records. The static inspection tools and Protobuf descriptor
+recovery accept `max_snapshot_bytes` and `max_metadata_representation_bytes`
+as positive safe integers in bytes. Their CLI commands and path comparison
+expose `--max-snapshot-bytes` and `--max-metadata-representation-bytes`.
+An omitted value keeps its default. Explicit values apply to that call without
+a restart.
 
 Snapshot refusal names its selected byte budget and tells the caller to raise
 it for the same complete file. Representation exhaustion retains partial or
