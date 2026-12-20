@@ -396,10 +396,31 @@ member inventory, was 70,266 bytes. Page members with
 `view: {kind: "android-class", facet: ...}`, in the call with `detail: "summary"`
 or later through `inspect_analysis_view`:
 
-- `methods`: one row per overload with its `index`; filter by exact `names`,
-  `name_prefixes` or `constructors`.
+- `methods`: one row per overload. The row's `index` is its position in the
+  full methods array. Filter by exact `names`, `name_prefixes` or `constructors`.
 - `fields`: filter by `names`, `name_prefixes` or `static_values`.
 - `inner-classes`, and `mapping-symbols` for the selected mapping.
+
+To inspect an overload, use the row's `name` and `overload_index` together.
+For example, suppose a class lists `<init>`, `setup()`, `seek(int)` and
+`seek(long)` in that order. This view skips the constructor and starts at
+the second matching method.
+
+```json
+{
+  "kind": "android-class",
+  "facet": "methods",
+  "name_prefixes": ["se"],
+  "offset": 1,
+  "limit": 1
+}
+```
+
+The result is `seek(int)` with `index: 2` and `overload_index: 0`. Pass
+`seek --overload-index 0` to `inspect-android-method` for that APK and
+class. Using the view offset of 1 as the overload index would select
+`seek(long)`. To page to that row, keep the filter and use
+`coverage.next_offset`, which is 2 here.
 
 The reply links the complete parent's identity and digest; export it with
 `export_evidence_bundle`. CLI summaries require `--evidence_output` and return

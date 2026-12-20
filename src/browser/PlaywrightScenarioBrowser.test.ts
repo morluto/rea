@@ -1900,6 +1900,55 @@ it("keeps discovered transport credentials out of projected handshake timeouts",
   expect(projected).not.toContain("fixture-password");
 });
 
+const seededScenario = browserScenarioSchema.parse({
+  ...launchScenario,
+  storage: {
+    local_storage: [
+      {
+        origin: "https://example.test",
+        entries: [{ name: "probe", value: { source: "literal", value: "v" } }],
+      },
+    ],
+  },
+});
+
+it("forwards cancellation during coordinated startup despite a stopped abort event", async () => {
+  const caller = new AbortController();
+  const reason = new Error("stop startup");
+  caller.signal.addEventListener("abort", (event) =>
+    event.stopImmediatePropagation(),
+  );
+  const cleanup = vi.fn(async () => {});
+  let observed: unknown;
+  let profile: string | undefined;
+
+  await expect(
+    openPlaywrightScenarioBrowser(
+      seededScenario,
+      {},
+      {
+        signal: caller.signal,
+        launchCoordinatedBrowser: async ({
+          signal,
+          profilePath,
+          onStartupCleanup,
+        }) => {
+          profile = profilePath;
+          onStartupCleanup?.(cleanup);
+          caller.abort(reason);
+          observed = signal?.reason;
+          throw new AnalysisCancelledError("capture_browser_scenario", {
+            cause: observed,
+          });
+        },
+      },
+    ),
+  ).rejects.toMatchObject({ cause: reason });
+  expect(observed).toBe(reason);
+  expect(cleanup).toHaveBeenCalledOnce();
+  await expect(access(profile!)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
 it("uses coordinated Chromium launch only when non-cookie storage seeds exist", async () => {
   const createCoordinatedStub = (
     failConnect = false,
@@ -1966,19 +2015,6 @@ it("uses coordinated Chromium launch only when non-cookie storage seeds exist", 
     };
   };
 
-  const seededScenario = browserScenarioSchema.parse({
-    ...launchScenario,
-    storage: {
-      local_storage: [
-        {
-          origin: "https://example.test",
-          entries: [
-            { name: "probe", value: { source: "literal", value: "v" } },
-          ],
-        },
-      ],
-    },
-  });
   const seededStub = createCoordinatedStub();
   const openedSeeded = await openPlaywrightScenarioBrowser(
     seededScenario,
@@ -2126,19 +2162,6 @@ it.each(["context", "browser"] as const)(
       close: browserClose,
       version: () => "158.0.0.0",
     } as unknown as Browser;
-    const seededScenario = browserScenarioSchema.parse({
-      ...launchScenario,
-      storage: {
-        local_storage: [
-          {
-            origin: "https://example.test",
-            entries: [
-              { name: "probe", value: { source: "literal", value: "v" } },
-            ],
-          },
-        ],
-      },
-    });
     const opened = await openPlaywrightScenarioBrowser(
       seededScenario,
       {},
@@ -2296,19 +2319,6 @@ it("retains retryable coordinated process cleanup ownership when startup fails",
   let capturedProfilePath: string | undefined;
   const startupCleanup = vi.fn(async () => {
     if (failProcessCleanup) throw new Error("process sweep unavailable");
-  });
-  const seededScenario = browserScenarioSchema.parse({
-    ...launchScenario,
-    storage: {
-      local_storage: [
-        {
-          origin: "https://example.test",
-          entries: [
-            { name: "probe", value: { source: "literal", value: "v" } },
-          ],
-        },
-      ],
-    },
   });
 
   const failure = await openPlaywrightScenarioBrowser(
