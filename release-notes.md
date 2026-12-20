@@ -2520,6 +2520,7 @@
 * **apple:** project a saved IPA inventory using the parent Evidence ID ([#21398](https://github.com/morluto/rea/issues/21398)) ([14048c5](https://github.com/morluto/rea/commit/14048c5ec9ff06e5bfa0e10a9e73d72655a1dfb5))
 * **artifacts:** clarify when SWF limits report required bytes ([#21245](https://github.com/morluto/rea/issues/21245)) ([e50c86d](https://github.com/morluto/rea/commit/e50c86d49242ecde9cbbe9ae710c339853688187))
 * **artifacts:** distinguish duplicate SWF payloads from repeated character IDs ([#21283](https://github.com/morluto/rea/issues/21283)) ([c07d0c9](https://github.com/morluto/rea/commit/c07d0c98bdf6ac911999b07eb5815d1f0fe55997))
+* **artifacts:** distinguish Kubernetes stage totals from sampled request counts ([#22119](https://github.com/morluto/rea/issues/22119)) ([d797eb3](https://github.com/morluto/rea/commit/d797eb3d62c257c860644686df761be046d33917))
 * **artifacts:** distinguish Lua prototype ceilings from malformed chunks ([#21257](https://github.com/morluto/rea/issues/21257)) ([70a8273](https://github.com/morluto/rea/commit/70a8273aa9c3deb1aec11b0f174f895c32ef6e77))
 * **artifacts:** distinguish Lua recognition bytes and 5.3 string sizes ([#21208](https://github.com/morluto/rea/issues/21208)) ([06e2467](https://github.com/morluto/rea/commit/06e24678322fbef33311ef09b28a83ec56a345bb))
 * **artifacts:** distinguish MQL stored lengths from aligned resource slots ([#21228](https://github.com/morluto/rea/issues/21228)) ([c453194](https://github.com/morluto/rea/commit/c453194e28c38f40fb4cca76140cdb792aa7eaf5))
