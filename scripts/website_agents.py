@@ -16,7 +16,7 @@ from markdownify import MarkdownConverter
 import yaml
 
 from website import (
-    NOTES_FIXTURES, SITE_ORIGIN, SOCIAL_FIGURES, available_markdown_sidecar, indexable_pages,
+    NOTES_FIXTURES, SITE_ORIGIN, SOCIAL_FIGURES, available_markdown_sidecar, guide_edition, indexable_pages,
     page_route, page_url, social_image_path, write_download_member,
 )
 from website_references import URL_EDGE_SPACE, preserve_empty_delimiters, valid_html_id
@@ -222,11 +222,6 @@ def prepare_discovery(root, site):
     print("Prepared agent skill archive, discovery index, AI Catalog and ARD manifest.")
 
 
-def has_edition_prefix(parts, soup):
-    language = (soup.html.get("lang") or "").lower() if soup.html else ""
-    return bool(parts and language and language != "en" and parts[0].lower() == language)
-
-
 def index_guide(site, edition, path, main, indexes):
     """Return the index URL relative to this guide, including on project Pages."""
     parts = path.parent.relative_to(edition).parts
@@ -295,11 +290,8 @@ def prepare_markdown(site):
             if node.parent is not None:
                 node.decompose()
         sidecar = available_markdown_sidecar(site, path)
-        edition = site
-        parts = path.relative_to(site).parts
-        if has_edition_prefix(parts, soup):
-            edition /= parts[0]
-            parts = parts[1:]
+        edition = guide_edition(site, path, soup.html.get("lang") if soup.html else None)
+        parts = path.relative_to(edition).parts
         index = index_guide(site, edition, path, main, indexes)
         canonical = page_url(site, path)
         for node in main.find_all(True):
