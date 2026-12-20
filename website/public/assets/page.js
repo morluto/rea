@@ -17,6 +17,7 @@ function headingLabel(heading) {
     if (node.nodeType === 3) return node.textContent;
     if (node.nodeType !== 1 || node.hidden) return "";
     if (node.getAttribute("aria-hidden") === "true") return "";
+    if (["script", "style", "noscript"].includes(node.localName)) return "";
     if (node.tagName === "BR") return " ";
     if (node.tagName === "IMG") return node.getAttribute("alt") ?? "";
     return Array.from(node.childNodes, collect).join("");

@@ -101,7 +101,12 @@ ELF declaration reader. Invalid escape values and tables that extend past the
 file are rejected before an inventory is returned. Header traversal uses
 64 KiB batches and yields between them for cancellation. Section lookup retains
 only the table kinds used by the inventory and follows string-table links by
-their original section indices.
+their original section indices. A file shorter than the four-byte magic that
+matches it as far as it goes, or an ELF file that ends before its 16-byte
+identification or its 52-byte (ELF32) or 64-byte (ELF64) header, is `truncated`
+at `offset: 0` with `field` `identification` or `header` and the available and
+required byte counts. A shorter file that differs from the magic is
+`unrecognized`.
 
 Each dynamic string and `PT_INTERP` path is scanned for its terminator across at
 most 65536 bytes. A scan-limit issue means the admitted extent continues beyond

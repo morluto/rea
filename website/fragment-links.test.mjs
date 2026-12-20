@@ -245,6 +245,47 @@ await test("home navigation resolves fragment targets in browser order", async (
   }
 });
 
+await test("home navigation follows encoded fragments at the bottom of the page", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html>
+    <details data-home-nav>
+      <summary><span data-home-nav-current>Sections</span></summary>
+      <a href="#try-rea">Try REA</a><a href="#analyze">Go deeper</a>
+    </details>
+    <div style="height:150vh"></div>
+    <section id="try-rea">Try REA</section>
+    <section id="analyze">Go deeper</section>
+    <script type="module" src="home.js"></script>`,
+  );
+  const expectCurrent = async (href, label) => {
+    await page
+      .locator(`a[href="${href}"][aria-current="location"]`)
+      .waitFor({ state: "attached", timeout: 2000 });
+    assert.equal(
+      await page.locator("[data-home-nav-current]").textContent(),
+      label,
+    );
+  };
+  const bottom = await page.evaluate(() => {
+    const end = document.documentElement.scrollHeight - innerHeight;
+    window.scrollTo(0, end);
+    return end;
+  });
+  await expectCurrent("#analyze", "Go deeper");
+  assert.equal(await page.evaluate(() => scrollY), bottom);
+  await page.evaluate(() => {
+    location.hash = "#try%2Drea";
+  });
+  assert.equal(await page.locator(":target").getAttribute("id"), "try-rea");
+  await expectCurrent("#try-rea", "Try REA");
+  assert.equal(await page.evaluate(() => scrollY), bottom);
+});
+
 await test("tabbing out closes the home navigation overlay but keeps the sidebar open", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
@@ -652,7 +693,7 @@ await test("home navigation tracks sections shifted by disclosures without scrol
   await expectSection("Second");
 });
 
-await test("opening a suggested language by keyboard in a new tab keeps focus on the picker", async (t) => {
+await test("removing a focused language suggestion preserves the reading position", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
   });
@@ -674,27 +715,46 @@ await test("opening a suggested language by keyboard in a new tab keeps focus on
     .route("https://rea.tools/en/", (route) =>
       route.fulfill({ body: "English" }),
     );
-  const offer = page.locator(".language-suggestion a");
-  await offer.focus({ timeout: 3000 });
-  const before = await page.evaluate(() => {
-    window.scrollTo(0, window.innerHeight);
-    return window.scrollY;
+  const offer = page.locator(".language-suggestion");
+  const checkRemoval = async (control, remove) => {
+    await offer.locator(control).focus({ timeout: 3000 });
+    const before = await page.evaluate(() => {
+      window.scrollTo(0, window.innerHeight);
+      return window.scrollY;
+    });
+    assert.ok(before > 0);
+    assert.ok(
+      await page
+        .locator("summary")
+        .evaluate((el) => el.getBoundingClientRect().bottom < 0),
+    );
+    await remove();
+    await offer.waitFor({ state: "detached", timeout: 3000 });
+    assert.equal(await page.evaluate(() => window.scrollY), before);
+    assert.equal(
+      await page.evaluate(() => document.activeElement.tagName),
+      "SUMMARY",
+    );
+  };
+  await checkRemoval("a", async () => {
+    const [tab] = await Promise.all([
+      page.waitForEvent("popup", { timeout: 3000 }),
+      page.keyboard.press("Enter"),
+    ]);
+    assert.equal(tab.url(), "https://rea.tools/en/");
   });
-  assert.ok(before > 0);
-  assert.ok(
-    await page
-      .locator("summary")
-      .evaluate((el) => el.getBoundingClientRect().bottom < 0),
-  );
-  const [tab] = await Promise.all([
-    page.waitForEvent("popup", { timeout: 3000 }),
-    page.keyboard.press("Enter"),
-  ]);
-  assert.equal(tab.url(), "https://rea.tools/en/");
-  assert.equal(await page.evaluate(() => window.scrollY), before);
-  assert.equal(await offer.count(), 0);
-  assert.equal(
-    await page.evaluate(() => document.activeElement.tagName),
-    "SUMMARY",
-  );
+  const reset = async () => {
+    await page.evaluate(() => localStorage.removeItem("rea-language"));
+    await page.reload();
+  };
+  await reset();
+  await checkRemoval("button", () => page.keyboard.press("Enter"));
+  await reset();
+  await checkRemoval("a", async () => {
+    const other = page
+      .context()
+      .pages()
+      .find((tab) => tab !== page);
+    await other.evaluate(() => localStorage.setItem("rea-language", "en"));
+  });
 });

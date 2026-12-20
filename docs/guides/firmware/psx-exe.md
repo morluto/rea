@@ -22,8 +22,13 @@ Root `format_metadata` (`kind: "psx-exe"`) holds the header fields as stored:
   offset `0x800`, and `size` (`0x1C`).
 - `data` (`0x20`, `0x24`) and `bss` (`0x28`, `0x2C`), each an `address` and
   `size`. The data range is usually zero because data ships inside the text.
-- `stack`: `base` (`0x30`) and `offset` (`0x34`). `initial_sp` is their sum,
-  or null when the base is zero and the loader keeps its own stack.
+- `stack`: `base` (`0x30`) and `offset` (`0x34`). For a nonzero base,
+  `initial_sp` keeps the low 32 bits of their sum. For example, a base of
+  `0x801FFF00` and a stored offset of `0xFFFFFF00` give `0x801FFE00`.
+  An offset of `0x7FE00100` with the same base wraps the result to zero.
+  Preserve that numeric zero when reading the JSON. Only a zero **base**
+  produces `initial_sp: null`, meaning the loader keeps its own stack
+  regardless of the offset.
 - `region_marker`: printable ASCII from `0x4C` up to the first NUL.
   `region` is `north-america`, `japan` or `europe` when the marker is one of
   the three licensed region strings, and null otherwise.

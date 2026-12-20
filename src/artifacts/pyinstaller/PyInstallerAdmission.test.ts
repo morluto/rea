@@ -295,6 +295,7 @@ it("continues past an invalid trailing magic copy to inventory the valid cookie"
       resourceScope,
     });
     expect(result.manifest.root_format).toBe("pyinstaller");
+    expect(result.coverage.status).toBe("unknown");
     expect(result.occurrences).toContainEqual(
       expect.objectContaining({
         logical_path: "payload",
