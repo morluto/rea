@@ -749,6 +749,22 @@ status, candidate paths and resolution limitations remain separate; an unresolve
 path never becomes a resolved file. Opaque inventoried cache bytes can remain
 unavailable to the JavaScript resolver even when their occurrence is known.
 
+A null `resolved_cache_path` alone cannot tell you whether a preload
+cache is missing. In `normalized_result.graph.nodes`, find the `unknown`
+node whose observation has `properties.compilation_boundary: "v8-cached-data"`.
+For example, a wrapper that supplies
+`fs.readFileSync(path.join(__dirname, "preload.bundle.cache"))` as
+`cachedData` to `new vm.Script` can produce either result:
+
+- `resolution_status: "not-found"` when the exact file is absent.
+- `resolution_status: "unavailable"` when `resolution_limitations` identifies
+  the inventoried file by digest but the JavaScript resolver cannot analyze
+  its bytes. Inspect the file separately with
+  [`inspect-v8-code-cache`](v8-code-cache.md).
+
+Both cases contribute one to `summary.v8_cached_data_compilations` and
+retain the same `candidate_cache_path`.
+
 ## Authority and unknowns
 
 API identity is a derivation: a familiar method or property name does not
