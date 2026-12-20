@@ -979,6 +979,9 @@ def check_example_archive(site):
             errors = []
             for name, original in expected.items():
                 try:
+                    member = archive.getinfo(name)
+                    if member.create_system == 3 and not S_ISREG(member.external_attr >> 16):
+                        errors.append(f"Notes example ZIP needs a regular file: {name}")
                     archived = archive.read(name)
                 except (DeflateError, LZMAError, EOFError, OSError, UnicodeDecodeError) as error:
                     archived = None
