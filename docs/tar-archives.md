@@ -50,6 +50,22 @@ are positions in the decompressed stream, so `source_location` is null.
 Coverage is `complete` only when the walk reached the end-of-archive marker
 and only zero bytes follow it.
 
+## Check for a second archive after the end marker
+
+Concatenating two complete tar files preserves the first end marker.
+For example, take two 2,048-byte archives, each with one three-byte
+file and two zero blocks. The first contains `a.txt` and the second
+contains `b.txt`. Inspecting the concatenation reports 4,096
+`tar_stream_bytes` but lists only `a.txt`. The same result is possible
+when each archive is compressed separately and the gzip streams are
+concatenated.
+
+Check `end_offset` and `trailing_nonzero_bytes` together. Here the
+first marker starts at offset 1,024 and coverage is `unknown`. The
+nonzero count excludes zero bytes within the second archive, so it
+cannot tell you where that archive starts. Inspect the two original
+archives separately to inventory both files.
+
 ## Partial, malformed and truncated archives
 
 If an uncompressed file ends inside the first 512-byte header, REA can

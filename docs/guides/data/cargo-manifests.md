@@ -29,7 +29,7 @@ with a value of `null` because REA does not resolve workspace inheritance.
 
 | fact               | meaning                                                                                                                       |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| `dependency_key`   | identity that survives later edits to the same declaration                                                                    |
+| `dependency_key`   | identity of the table pointer and manifest key                                                                                |
 | `dependency_id`    | source-scoped identity, including the manifest digest                                                                         |
 | `name` / `alias`   | package name and the manifest key when it was renamed                                                                         |
 | `source`           | `registry`, `git`, `path`, `workspace` or `unknown`                                                                           |
@@ -88,6 +88,25 @@ partial. For example, if `[dependencies]` declares `helper = "1"` and
 `[patch.crates-io]` points `helper` at a Git repository, the dependency row
 still describes the registry declaration. Read the override in the supplied
 `Cargo.toml` before drawing conclusions about the dependency's source.
+
+## Compare declarations across revisions
+
+First match the manifests by project and path. Two unrelated packages can
+both declare `json` under `[dependencies]` and produce the same
+`dependency_key`. Use that key to match rows within the selected manifest,
+then compare `name`, `alias`, `requirement`, `source`, `source_detail`,
+`registry`, `features`, `optional` and `default_features`. For a Git
+dependency, changing only `rev` changes `source_detail` even when the key,
+package name and version requirement stay the same.
+
+For example, start with `json = { package = "serde_json", version = "1" }`.
+
+- Changing only a comment changes the manifest digest and `dependency_id`
+  while leaving the dependency declaration unchanged.
+- Replacing `serde_json` with another package keeps `dependency_key` because
+  the declaration still occupies `/dependencies/json`.
+- Renaming the key from `json` to `data` changes `dependency_key` even if
+  both declarations name `serde_json`.
 
 ## Inspect a manifest over MCP
 

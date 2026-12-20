@@ -100,9 +100,9 @@ function initializeHomeNavigation() {
       window.scrollY + window.innerHeight >=
       document.documentElement.scrollHeight - 2
     ) {
-      const selected = entries.find(
-        (entry) => entry.link.hash === window.location.hash,
-      );
+      const selected =
+        entries.find((entry) => entry.link.hash === window.location.hash) ??
+        entries.find((entry) => entry.target.matches(":target"));
       const selectedTop = selected?.target.getBoundingClientRect().top;
       current =
         selectedTop !== undefined &&
@@ -152,6 +152,7 @@ function initializeHomeNavigation() {
     );
   };
   const isPlainClick = (event) =>
+    !event.currentTarget.hasAttribute("download") &&
     !event.defaultPrevented &&
     sameTabTarget(event.currentTarget) &&
     event.button === 0 &&
@@ -251,11 +252,13 @@ function initializeShowcaseTabs() {
   };
 
   tabs.forEach((tab, index) => {
-    tab.addEventListener("click", () => {
+    tab.addEventListener("click", (event) => {
+      if (event.defaultPrevented) return;
       stopForInteraction();
       select(index, false);
     });
     tab.addEventListener("keydown", (event) => {
+      if (event.defaultPrevented) return;
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
         return;
       const rightStep = getComputedStyle(tablist).direction === "rtl" ? -1 : 1;

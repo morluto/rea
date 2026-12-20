@@ -165,6 +165,8 @@ await test("a stale code copy cannot replace another button's announcement or se
     route.fulfill({
       contentType: "text/html",
       body: `<!doctype html>
+        <section id="guide"><h2>Guide</h2></section>
+        <script type="application/json" id="section-markdown">{"guide":"# Guide"}</script>
         <button data-copy="first">First</button><code id="first">one</code>
         <button data-copy="second">Second</button><code id="second">two</code>
         <p id="copy-status" role="status"></p>
@@ -215,6 +217,28 @@ await test("a stale code copy cannot replace another button's announcement or se
   assert.equal(await page.evaluate(() => getSelection().toString()), "two");
   assert.equal(await first.textContent(), "First");
   assert.equal(await second.textContent(), "Selected");
+
+  const section = page.locator(".section-copy");
+  for (const [older, newer] of [
+    [section, first],
+    [first, section],
+  ]) {
+    await page.evaluate(() => {
+      getSelection().removeAllRanges();
+      const pending = Promise.withResolvers();
+      window.finishFirst = () => pending.reject(new Error("Denied"));
+      navigator.clipboard.writeText = () => {
+        navigator.clipboard.writeText = () => Promise.resolve();
+        return pending.promise;
+      };
+    });
+    await older.press("Enter");
+    await newer.press("Enter");
+    await page.evaluate(() => window.finishFirst());
+    assert.equal(await newer.textContent(), "Copied");
+    assert.equal(await page.locator(".section-selection").count(), 0);
+    assert.equal(await page.evaluate(() => getSelection().toString()), "");
+  }
 });
 
 await test("a future GitHub star timestamp cannot suppress cache refresh", async (t) => {
@@ -250,6 +274,7 @@ await test("a future GitHub star timestamp cannot suppress cache refresh", async
     return route.abort();
   });
   await page.addInitScript(() => {
+    delete AbortSignal.timeout;
     if (!localStorage.getItem("rea-github-stars"))
       localStorage.setItem(
         "rea-github-stars",
@@ -295,4 +320,128 @@ await test("a future GitHub star timestamp cannot suppress cache refresh", async
       assert.equal(requests, 1);
     },
   );
+});
+
+await test("GitHub star refresh bounds the request and body without AbortSignal.timeout", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  for (const scenario of [
+    "stalled fetch",
+    "stalled body",
+    "success",
+    "failure",
+  ]) {
+    await t.test(scenario, async (t) => {
+      const page = await browser.newPage();
+      t.after(() => page.close());
+      const now = Date.now();
+      await page.clock.install({ time: now });
+      await page.clock.pauseAt(now + 60_000);
+      await page.route("https://rea.tools/", (route) =>
+        route.fulfill({
+          contentType: "text/html",
+          body: '<a class="nav-github"><span class="nav-github-count" hidden></span></a>',
+        }),
+      );
+      await page.route("https://rea.tools/i18n.js", (route) => route.abort());
+      await page.goto("https://rea.tools/");
+      await page.evaluate((scenario) => {
+        delete AbortSignal.timeout;
+        window.aborts = 0;
+        window.fetch = async (_, { signal }) => {
+          const pending = Promise.withResolvers();
+          signal.addEventListener("abort", () => {
+            window.aborts++;
+            pending.reject(signal.reason);
+          });
+          if (scenario === "stalled fetch") {
+            window.phase = "fetch";
+            return pending.promise;
+          }
+          if (scenario === "failure") {
+            window.phase = "failed";
+            throw new Error("Network error");
+          }
+          return {
+            ok: true,
+            json() {
+              window.phase = "body";
+              return scenario === "stalled body"
+                ? pending.promise
+                : { stargazers_count: 42 };
+            },
+          };
+        };
+      }, scenario);
+      await page.addScriptTag({
+        path: fileURLToPath(new URL("public/assets/main.js", import.meta.url)),
+      });
+      await page.waitForFunction(() => window.phase, undefined, {
+        timeout: 3000,
+      });
+      if (scenario === "success")
+        assert.equal(
+          await page.locator(".nav-github-count").textContent(),
+          "42",
+        );
+      await page.clock.fastForward(4999);
+      assert.equal(await page.evaluate(() => window.aborts), 0);
+      await page.clock.fastForward(1);
+      assert.equal(
+        await page.evaluate(() => window.aborts),
+        scenario.startsWith("stalled") ? 1 : 0,
+      );
+    });
+  }
+});
+
+await test("copy buttons are omitted from printed pages", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  const origin = "https://rea.tools";
+  const body =
+    '<!doctype html><html lang="en" data-theme="dark"><head>' +
+    '<link rel="stylesheet" href="/assets/styles.css"></head><body>' +
+    '<main class="home-page"><div class="agent-terminal">' +
+    '<div class="terminal-header"><button class="copy-button" type="button">Copy</button></div>' +
+    '<p class="terminal-prompt"><span>Install REA</span></p></div>' +
+    '<div class="code-block code-inline"><code>npx rea</code>' +
+    '<button class="copy-button" type="button">Copy</button></div></main></body></html>';
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === "/")
+      return route.fulfill({ contentType: "text/html", body });
+    if (url.pathname === "/assets/styles.css")
+      return route.fulfill({
+        contentType: "text/css",
+        path: fileURLToPath(
+          new URL("public/assets/styles.css", import.meta.url),
+        ),
+      });
+    return route.abort();
+  });
+  await page.emulateMedia({ media: "print" });
+  await page.goto(origin + "/");
+  const displays = await page
+    .locator(".copy-button")
+    .evaluateAll((buttons) =>
+      buttons.map((button) => getComputedStyle(button).display),
+    );
+  assert.deepEqual(displays, ["none", "none"]);
+  assert.notEqual(
+    await page
+      .locator(".code-inline code")
+      .evaluate((element) => getComputedStyle(element).display),
+    "none",
+    "the command remains printable",
+  );
+  await page.emulateMedia({ media: "screen" });
+  assert.equal(await page.locator(".copy-button").first().isVisible(), true);
 });

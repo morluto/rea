@@ -69,6 +69,26 @@ seconds. An invalid string can still appear here. Missing, non-string,
 uninterpreted or over-budget text is `null`. A stage carries
 `timestamp_text_omitted: true` when a timestamp string exceeded the text budget.
 
+### Compare stage times for one request
+
+`request_received_timestamp` describes when the API server received the
+request. Subtracting this field across stages can give zero even when
+the log records elapsed time. For example, two stages of one `auditID`
+can both report `1748772000123` while their `stage_timestamp_raw` values
+differ by 800 microseconds.
+
+| Stage              | `stage_timestamp_raw`         |
+| ------------------ | ----------------------------- |
+| `RequestReceived`  | `2025-06-01T10:00:00.123100Z` |
+| `ResponseComplete` | `2025-06-01T10:00:00.123900Z` |
+
+Compare the two stage timestamps using a parser that preserves fractional
+seconds and accounts for UTC offsets. Converting both to whole milliseconds
+loses the difference in this example. If either value is missing, check
+the original line before reporting a duration.
+
+### Sample limits
+
 The flags `request_fields_omitted`, `depth_limited` and `unsupported_version`
 explain gaps in request data. `omitted_stage_lines` counts stage records beyond
 the retained sample.
@@ -107,8 +127,22 @@ for shared control semantics.
 
 The inventory retains at most 32 audit IDs, four stage records per ID,
 16 malformed-line diagnostics and 32 verb labels. Distinct stages take
-precedence over repeated stages. Aggregate counters include admitted lines
-beyond these samples.
+precedence over repeated stages. The stage histogram includes admitted
+lines beyond the request sample. The missing-terminal and duplicate-stage
+counters cover only sampled IDs.
+
+For example, start with one `ResponseComplete` for each of 32 distinct IDs.
+Append two `RequestReceived` lines for a new ID, then repeat the first ID's
+`ResponseComplete`. All 35 lines contribute to `event_count`. The new ID
+accounts for both lines in `unsampled_event_line_count`, while the last line
+still updates a sampled request. The result reports
+`sample_duplicate_stage_line_count: 1` and
+`sample_missing_terminal_stage_count: 0` even though the new ID has no
+terminal stage in the file.
+
+Check `unsampled_event_line_count` before drawing conclusions from a zero
+missing-terminal count. To follow an unsampled ID, inspect all its stage
+lines together in a separate local export.
 
 Optional sample text, including timestamp strings, shares a 128 KiB budget.
 ID and verb keys longer than

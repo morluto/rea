@@ -183,6 +183,11 @@ The window reports examined, matching and returned records, `has_more` and
 When sigrok reports a selected decoder ID as not installed, help and decoding
 return `invalid_request` naming `decoder` or `decoders`; omit `decoder` to list
 installed IDs. An installed decoder that fails to load remains an execution failure.
+Decoding also returns `invalid_request` for `decoders` when sigrok refuses a
+selected decoder option key or a non-numeric value for a numeric option, and
+for `annotations` when sigrok reports that a selected annotation decoder is not
+in the decoder stack or has no annotation classes. A refusal that names an
+option or decoder the caller did not select remains an execution failure.
 
 A page holds at most 65,536 records, so short producer lines cannot expand into
 an unbounded number of record objects; the producer text itself stays within

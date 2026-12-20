@@ -72,6 +72,19 @@ Nothing in this reader decompresses a payload. A kernel that starts with the
 ELF magic is classified as `elf` by the existing content check. A `dtb` child
 stays a file; extract it and run `inspect-devicetree` on the extracted file.
 
+### Locate a ramdisk when the kernel is empty
+
+In a version 3 or 4 `ANDROID!` image, a zero-length kernel occupies no
+pages. The ramdisk can start at offset 4096, immediately after the header
+page. Even a one-byte kernel moves the ramdisk to offset 8192.
+
+Run `rea inspect-artifact boot.img --detail complete --json` and find the
+`ramdisk` occurrence in the inventory. Use its `source_location.offset`
+and `source_location.length` to locate the stored bytes. A four-byte
+ramdisk at offset 4096 can be the only child in a complete inventory.
+The absence of a `kernel` child alone establishes neither a truncated
+capture nor the partition the image came from.
+
 ## AVB footer
 
 The reader checks the final 64 bytes for an `AVBf` footer when those bytes

@@ -67,9 +67,29 @@ manifests.
 `engine` reports the `Microsoft.VisualStudio.Code.Engine` property and
 `engines.vscode` range, with `disagreement` when both are present and differ.
 `target_platform` is the vsixmanifest Identity `TargetPlatform`.
-`entry_points.main` and `entry_points.browser` are the package.json paths
-resolved under `extension/`, each with `present` true when that ZIP member
-exists.
+`entry_points.main` and `entry_points.browser` report the lookup results
+under `extension/`. When `present` is true, find every row in `contents` with
+the returned `path`. It can differ from the manifest spelling.
+
+For example, if `main` is `"./entry.js"`, both `extension/entry.js` and
+`./extension/entry.js` have the logical path `extension/entry.js`. The
+report can show `present: true` and complete inventory coverage even when
+those two members contain different bytes. Compare their stored `name`
+and `uncompressed_size` and check `limitations` before attributing code to
+a single member.
+
+The same collision on `extension/package.json` has a different effect.
+REA requires a unique package manifest, so `package_identity` and
+`entry_points.main` are both null even when one copy declares a main file.
+
+For example, suppose `extension/package.json` declares `"main": "./out"`
+and the archive contains both `extension/out/start.js` and
+`extension/out/index.js`. If `extension/out/package.json` declares
+`"main": "./start.js"`, REA selects `extension/out/start.js`. Change only
+the nested declaration to `"main": "./missing.js"` with no such file and
+REA falls back to `extension/out/index.js`. Both results have
+`present: true`. Compare the returned path with the nested declaration
+before concluding that the packaged entry matches the intended file.
 
 `activation_events` lists each package.json event with `eager` true for `*`
 and `onStartupFinished`. `contributes` lists contribute key names and counts.
@@ -124,7 +144,10 @@ The selected file is limited to 64 MiB by default (512 MiB maximum). At most
 default (16 MiB maximum); exceeding that budget fails without partial success.
 Interesting members are hashed up to 1 MiB by default (16 MiB maximum);
 exceeding that budget lists the member without a digest. Invalid ZIP input
-fails without a partial inventory.
+fails without a partial inventory. A file that ends inside the ZIP signature,
+or inside the fixed record a complete signature opens, reports `truncated` at
+offset 0 with `field: "header"`. `required_bytes` is 4 for the signature and
+the record size otherwise, for example 30 for a local file header.
 
 Missing, malformed, path-traversal, or duplicate-name members succeed with
 the ZIP inventory and explicit limitations. A vsixmanifest DOCTYPE is

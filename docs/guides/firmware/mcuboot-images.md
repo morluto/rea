@@ -44,6 +44,19 @@ Inventory exposes up to three byte-range occurrences:
 | `protected-tlv.bin` | Optional `0x6908` protected TLV block following `payload.bin` |
 | `tlv.bin`           | Optional `0x6907` unprotected TLV block                       |
 
+### Find a record beyond the inline list
+
+Check `omitted_tlv_records` before using `tlv_records` to decide whether a
+type is absent. Even with complete inventory coverage, the list stops at
+128 headers. The reader can still report fields from later records.
+
+For example, an unprotected block with 128 one-byte values followed by a
+four-byte `SEC_CNT` value of 7 gives `security_counter: 7` and
+`omitted_tlv_records: 1`. No `sec-cnt` row appears in the list. Extract
+`tlv.bin` to inspect the full block. In this example the last record
+starts at offset 644 in that file, after the four-byte block header and
+128 records of five bytes each.
+
 ### A cut unprotected TLV header
 
 After the payload and any protected TLVs, a lone `07` byte counts as

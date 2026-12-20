@@ -479,7 +479,7 @@ Il2CppType byref flag in different bits, so a rendered name could gain or lose
 | --------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------ |
 | `unsupported-container`                 | unsupported | Not a 64-bit little-endian Mach-O, PE or ELF image (ELF: AArch64 or x86-64 with dynamic section).            |
 | `unsupported-pointer-encoding`          | unsupported | Mach-O chained fixups or Android packed (APS2) ELF relocations; pointers not decoded.                        |
-| `malformed-container`                   | malformed   | The container headers are damaged.                                                                           |
+| `malformed-container`                   | malformed   | The container headers are damaged, or the file ends inside the ELF magic.                                    |
 | `code-gen-modules-not-found`            | conflict    | An image has no module record; often a binary from a different build.                                        |
 | `ambiguous-code-gen-module`             | conflict    | More than one module record matches an image.                                                                |
 | `code-registration-not-found`           | conflict    | No unique module table or executable-byte array candidate was resolved.                                      |

@@ -2,11 +2,13 @@
 
 from copy import copy
 import hashlib
+from io import BytesIO
 import json
 from pathlib import Path
 import re
 import subprocess
 from urllib.parse import quote, urljoin
+from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 from bs4 import BeautifulSoup
@@ -14,10 +16,10 @@ from markdownify import MarkdownConverter
 import yaml
 
 from website import (
-    NOTES_FIXTURES, SITE_ORIGIN, available_markdown_sidecar, indexable_pages,
-    page_route, page_url, write_download_member,
+    NOTES_FIXTURES, SITE_ORIGIN, SOCIAL_FIGURES, available_markdown_sidecar, indexable_pages,
+    page_route, page_url, social_image_path, write_download_member,
 )
-from website_references import URL_EDGE_SPACE, valid_html_id
+from website_references import URL_EDGE_SPACE, preserve_empty_delimiters, valid_html_id
 
 
 PUBLIC_SKILL_NAME = "reverse-engineer-anything"
@@ -29,6 +31,17 @@ ARD_PATH = ".well-known/ard.json"
 DISCOVERY_PATHS = (SKILL_ARCHIVE_PATH, SKILL_INDEX_PATH, AI_CATALOG_PATH, ARD_PATH)
 
 
+SITEMAP_PATH = "sitemap.xml"
+GUIDE_INDEX_PATH = "guide-search.json"
+NOTES_DOWNLOAD_PATH = "examples/notes-example.zip"
+
+
+def generated_asset_paths():
+    images = {social_image_path(route) for route in SOCIAL_FIGURES}
+    images.update(("favicon.ico", "assets/rea-social-card.png"))
+    return (SITEMAP_PATH, NOTES_DOWNLOAD_PATH, *DISCOVERY_PATHS, *sorted(images))
+
+
 def write_json(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -36,6 +49,10 @@ def write_json(path, value):
 
 def escape_entity_prefixes(text):
     return re.sub(r"&(?=(?:[a-zA-Z][a-zA-Z0-9]*|#[0-9]+|#[xX][0-9a-fA-F]+);)", "&amp;", text)
+
+
+def resource_label(text):
+    return re.sub(r"[ \t\r\n\f]+", " ", text)
 
 
 def escape_markdown_label(text):
@@ -47,6 +64,9 @@ def escape_dash_lines(text):
 
 
 class ReadingMarkdown(MarkdownConverter):
+    class Options(MarkdownConverter.Options):
+        autolinks = False
+
     def escape(self, text, parent_tags):
         if text and ("\\" in text or "[" in text or "]" in text):
             text = escape_markdown_label(text)
@@ -63,6 +83,22 @@ class ReadingMarkdown(MarkdownConverter):
                 text = escape_dash_lines(text)
         return text.replace("<", "&lt;")
 
+    def convert_soup(self, main):
+        if main.select_one("code[hidden]") is not None:
+            main = copy(main)
+        for code in main.find_all("code"):
+            if code.parent is None or code.find_parent("pre") is not None:
+                continue
+            while getattr(code.next_sibling, "name", None) == "code":
+                sibling = code.next_sibling.extract()
+                code.extend(list(sibling.contents))
+        return super().convert_soup(main)
+
+    def convert_img(self, el, text, parent_tags):
+        if not parent_tags.isdisjoint(("th", "td")):
+            parent_tags = parent_tags - {"_inline"}
+        return super().convert_img(el, text, parent_tags)
+
     def convert_p(self, el, text, parent_tags):
         if "_inline" not in parent_tags:
             text = escape_dash_lines(text)
@@ -75,7 +111,7 @@ class ReadingMarkdown(MarkdownConverter):
 
     def convert_a(self, el, text, parent_tags):
         if not text.strip() and el.get("href") and (label := (el.get("aria-label") or "").strip()):
-            text = self.escape(re.sub(r"[ \t\r\n\f]+", " ", label), parent_tags)
+            text = self.escape(resource_label(label), parent_tags)
         return super().convert_a(el, text, parent_tags)
 
     def convert_th(self, el, text, parent_tags):
@@ -91,6 +127,11 @@ class ReadingMarkdown(MarkdownConverter):
         delimiter = "`" * (longest + 1)
         padding = " " if text.strip(" ") else ""
         return f"{delimiter}{padding}{text}{padding}{delimiter}"
+
+    def convert_br(self, el, text, parent_tags):
+        if "pre" in parent_tags:
+            return "\n"
+        return super().convert_br(el, text, parent_tags)
 
     def convert_pre(self, el, text, parent_tags):
         longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
@@ -140,10 +181,15 @@ def prepare_discovery(root, site):
         raise ValueError(f"Public skill name {name!r} must match its folder {source.name!r}")
     artifact = site / SKILL_ARCHIVE_PATH
     artifact.parent.mkdir(parents=True, exist_ok=True)
-    with ZipFile(artifact, "w") as archive:
+    contents = BytesIO()
+    with ZipFile(contents, "w") as archive:
         for path in [manifest, *sorted(source.glob("references/**/*.md"))]:
             relative = path.relative_to(source)
             write_download_member(archive, f"{name}/{relative.as_posix()}", skill if path == manifest else path.read_bytes())
+    with TemporaryDirectory(dir=artifact.parent) as directory:
+        staged = Path(directory) / artifact.name
+        staged.write_bytes(contents.getvalue())
+        staged.replace(artifact)
     artifact_url = f"{SITE_ORIGIN}/{SKILL_ARCHIVE_PATH}"
     write_json(site / SKILL_INDEX_PATH, {
         "$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
@@ -203,7 +249,7 @@ def index_guide(site, edition, path, main, indexes):
     title_text = heading_text(title)
     if not title_text:
         return ""
-    target = edition / "guide-search.json"
+    target = edition / GUIDE_INDEX_PATH
     if edition not in indexes and (target.exists() or target.is_symlink()):
         raise ValueError(f"Generated guide index would overwrite {target.relative_to(site)}")
     route = page_route(edition, path)
@@ -214,7 +260,7 @@ def index_guide(site, edition, path, main, indexes):
     indexes.setdefault(edition, []).append({
         "title": title_text, "path": route, "sections": sections,
     })
-    return "../" * len(parts) + "guide-search.json"
+    return "../" * len(parts) + GUIDE_INDEX_PATH
 
 
 def prepare_markdown(site):
@@ -232,6 +278,7 @@ def prepare_markdown(site):
 
     indexes = {}
     count = 0
+    outputs = []
     indexable_paths = []
     for path, source, metadata in indexable_pages(site):
         indexable_paths.append(path)
@@ -259,16 +306,17 @@ def prepare_markdown(site):
             if node.name == "span" and not flow_classes.isdisjoint(node.get("class", ())):
                 node.name = "div"
             elif node.name == "img" and node.has_attr("alt"):
-                label = escape_entity_prefixes(escape_markdown_label(node["alt"]))
+                label = escape_entity_prefixes(escape_markdown_label(resource_label(node["alt"])))
                 node["alt"] = re.sub(r"([*_`])", r"\\\1", label).replace("<", "&lt;")
             for attribute in ("href", "src"):
                 if node.has_attr(attribute):
                     reference = node[attribute].strip(URL_EDGE_SPACE)
                     destination = urljoin(canonical, reference).replace(" ", "%20")
-                    destination = escape_entity_prefixes(destination)
+                    destination = preserve_empty_delimiters(reference, destination)
+                    destination = escape_entity_prefixes(destination.replace('\\', "%5C"))
                     node[attribute] = destination.replace("(", r"\(").replace(")", r"\)")
             if node.name in {"a", "img"} and node.get("title"):
-                node["title"] = escape_entity_prefixes(node["title"].replace("\\", "\\\\"))
+                node["title"] = escape_entity_prefixes(resource_label(node["title"]).replace("\\", "\\\\"))
         title = metadata.titles[0] if metadata.titles else "REA"
         header = yaml.safe_dump({"title": title, "url": canonical}, allow_unicode=True, sort_keys=False)
         markdown = converter.convert_soup(main).strip()
@@ -287,10 +335,12 @@ def prepare_markdown(site):
             source = source[:body_end] + section_payload(main, canonical) + source[body_end:]
         if head_end is not None:
             source = source[:head_end] + links + source[head_end:]
-        sidecar.write_text(f"---\n{header}---\n\n{markdown}\n", encoding="utf-8")
+        outputs.append((path, source, sidecar, f"---\n{header}---\n\n{markdown}\n"))
+    for path, source, sidecar, content in outputs:
+        sidecar.write_text(content, encoding="utf-8")
         path.write_text(source, encoding="utf-8")
         count += 1
     for edition, guides in indexes.items():
-        write_json(edition / "guide-search.json", guides)
+        write_json(edition / GUIDE_INDEX_PATH, guides)
     print(f"Prepared Markdown for {count} reading pages.")
     return indexable_paths

@@ -295,6 +295,16 @@ describe("diffStateViews fidelity", () => {
     });
   });
 
+  it("marks a binary comparison incomplete, since it enumerates nothing", () => {
+    expect(diffStateViews("binary", null, null)).toMatchObject({
+      kind: "content",
+      added_count: 0,
+      removed_count: 0,
+      changed_count: 0,
+      complete: false,
+    });
+  });
+
   it("treats truncated fields in JSON as data, not coverage", () => {
     expect(
       diffStateViews(

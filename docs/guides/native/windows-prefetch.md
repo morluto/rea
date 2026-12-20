@@ -55,11 +55,22 @@ For the v17 and v23 generations this reader reports:
 - the recorded executable name and the four-byte name-hash, as lowercase
   hexadecimal;
 - the recorded run count, which sits at the generation's own offset (0x90 for
-  v17, 0x98 for v23), and whether a last-run timestamp is present, which
-  requires the eight FILETIME bytes at the generation's own offset (0x78 for
-  v17, 0x80 for v23);
+  v17, 0x98 for v23), and whether the capture contains all eight bytes of
+  the last-run FILETIME slot (0x78 for v17, 0x80 for v23);
 - the declared file size, kept beside the observed size so a truncated or padded
   capture is visible.
+
+### Distinguish a missing field from a recorded zero
+
+Read `run_time_slots` and `run_count` separately in the root occurrence's
+`format_metadata`. For example, consider a v23 file declaring 156 bytes
+with zeros in both fields. At 135 captured bytes, both results are `null`.
+At 136 bytes, `run_time_slots` becomes `1` even though the FILETIME bytes
+are all zero. At 156 bytes, `run_count` becomes `0`.
+
+Use the slot count to check whether the timestamp field survived capture.
+It cannot establish a valid last-run time. If the run count is `null`,
+obtain the missing bytes before reporting a total.
 
 ## What stays unknown
 

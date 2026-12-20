@@ -152,7 +152,7 @@ await test("a late clipboard result does not replace the latest section link sta
   assert.equal(page.url(), origin + "/?preview=1#second");
 });
 
-await test("contents and copy labels keep heading image alternatives and line breaks", async (t) => {
+await test("contents and copy labels use visible heading text and image alternatives", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
   });
@@ -160,10 +160,10 @@ await test("contents and copy labels keep heading image alternatives and line br
   const page = await browser.newPage();
   t.after(() => page.close());
   const body = `<!doctype html><html lang="en"><head><script src="/assets/page.js" defer></script></head><body><main id="main"><article class="article">
-<section class="article-section" id="first"><h2>First</h2><p>One.</p></section>
+<section class="article-section" id="first"><h2>First<script type="application/json">{"id":1}</script><noscript>Fallback</noscript><svg aria-label=""><style>.mark{fill:red}</style></svg></h2><p>One.</p></section>
 <section class="article-section" id="keys"><h2>Press <img src="key.png" alt="Enter"><img hidden src="old.png" alt="Old"></h2><p>Two.</p></section>
 <section class="article-section" id="quick"><h2><img src="title.png" alt="Quick start"></h2><p>Three.</p></section>
-<section class="article-section" id="last"><h2>Last<br>part</h2><p>Four.</p></section>
+<section class="article-section" id="keys:~:text=Last"><h2>Last<br>part</h2><p>Four.</p></section>
 </article></main></body></html>`;
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
@@ -224,6 +224,25 @@ await test("contents and copy labels keep heading image alternatives and line br
       assert.equal(await page.evaluate(() => scrollY), 0);
     },
   );
+  await t.test(
+    "section IDs can contain the fragment directive delimiter",
+    async () => {
+      const last = page.locator(".toc a").last();
+      await last.click();
+      assert.equal(
+        await page
+          .locator("section:target")
+          .getAttribute("id", { timeout: 2000 }),
+        "keys:~:text=Last",
+      );
+      const href = await last.evaluate((el) => el.href);
+      await page.evaluate(() => {
+        location.hash = "first";
+      });
+      await page.locator(".anchor-btn").last().click();
+      assert.equal(page.url(), href);
+    },
+  );
 });
 
 await test("copy controls keep heading accessible names unchanged", async (t) => {
@@ -279,6 +298,7 @@ await test("contents omit headings without a visible label", async (t) => {
         `<section class="article-section" id="${id}"><h2>${id}</h2></section>`,
     )
     .concat(
+      '<section class="article-section" id="data"><h2><script type="application/json">{}</script></h2></section>',
       '<section class="article-section" id="decorative"><h2><span aria-hidden="true">Ornament</span></h2></section>',
     )
     .join("");
@@ -303,6 +323,7 @@ await test("contents omit headings without a visible label", async (t) => {
     "second",
     "third",
   ]);
+  assert.equal(await page.locator("#data .anchor-btn").count(), 0);
   assert.equal(await page.locator("#decorative .anchor-btn").count(), 0);
   assert.equal(
     await page.locator("#decorative h2").getAttribute("aria-label"),
