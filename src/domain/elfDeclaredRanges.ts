@@ -8,10 +8,21 @@ import {
   PT_INTERP,
 } from "./elfProgramHeader.js";
 import { readElfRawTableDeclarations } from "./elfRawTableDeclarations.js";
-import { readElfFixedHeader, type ElfFixedHeader } from "./elfFixedHeader.js";
+import type { BinaryFormatFailure } from "./binaryContainer.js";
+import {
+  admitElfFixedHeaderFacts,
+  readElfHeaderFacts,
+  type ElfFixedHeader,
+} from "./elfFixedHeader.js";
 import { err, ok, type Result } from "./result.js";
 
 const SHN_LORESERVE = 0xff00;
+
+export type ElfDeclarationFailure = string | BinaryFormatFailure;
+
+export const elfDeclarationFailureMessage = (
+  failure: ElfDeclarationFailure,
+): string => (typeof failure === "string" ? failure : failure.message);
 
 export type ElfSectionRangePolicy = "strict" | "observe";
 
@@ -185,10 +196,12 @@ export function* readElfTableDeclarationsWithPolicy(
   sectionRanges: ElfSectionRangePolicy,
 ): Generator<
   ElfDeclarationRead,
-  Result<ElfTableDeclarationsObservation, string>,
+  Result<ElfTableDeclarationsObservation, ElfDeclarationFailure>,
   Buffer
 > {
-  const fixed = readElfFixedHeader(bytes, fileSize);
+  const facts = readElfHeaderFacts(bytes, fileSize);
+  if (!facts.ok) return facts;
+  const fixed = admitElfFixedHeaderFacts(facts.value, fileSize);
   if (!fixed.ok) return fixed;
   const header = fixed.value;
   const raw = readElfRawTableDeclarations(bytes, header);
@@ -306,7 +319,11 @@ export function* elfHeaderTableBatches(
 export function* readElfTableDeclarations(
   bytes: Buffer,
   fileSize: number,
-): Generator<ElfDeclarationRead, Result<ElfTableDeclarations, string>, Buffer> {
+): Generator<
+  ElfDeclarationRead,
+  Result<ElfTableDeclarations, ElfDeclarationFailure>,
+  Buffer
+> {
   const result = yield* readElfTableDeclarationsWithPolicy(
     bytes,
     fileSize,
@@ -396,7 +413,7 @@ export function* validateElfDeclaredRanges(
     fileSize,
     sectionRanges,
   );
-  if (!resolved.ok) return resolved;
+  if (!resolved.ok) return err(elfDeclarationFailureMessage(resolved.error));
   const { header, programs, sections } = resolved.value.declarations;
   const programFacts = yield* inspectTableRanges(
     "program",

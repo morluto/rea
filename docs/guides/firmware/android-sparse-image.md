@@ -53,9 +53,11 @@ the first 16 CRC32 chunks. A limitation says when a further distinct pattern or
 CRC32 chunk was counted but not listed.
 
 A header or chunk header larger than the 28-byte and 12-byte version 1.0
-structures keeps the known fields. `undecoded_file_header_bytes`,
-`undecoded_file_header_hex` and `undecoded_chunk_header_bytes` record what was
-not decoded. Bytes after the declared chunks are counted in `trailing_bytes`.
+structures keeps the known fields. `undecoded_file_header_bytes` and
+`undecoded_chunk_header_bytes` count the extension bytes that were not decoded.
+`undecoded_file_header_hex` previews the first 64 extension bytes, and a
+limitation reports the omitted byte count when that extension is longer. Bytes
+after the declared chunks are counted in `trailing_bytes`.
 
 ## Expansion
 
@@ -71,6 +73,37 @@ The image has one child, `image.raw`, written in chunk order:
 `checksums_verified` is always `false`. The expanded child is hashed and
 classified like any other member: a boot image becomes `android-boot-image`,
 and ext4 or EROFS partitions stay `file`.
+
+## Check a zero-byte expansion
+
+A zero-byte `image.raw` can come from a complete inventory. Check
+`total_blocks` and `chunk_counts` before assuming the chunk table is empty.
+For example, a 28-byte header declaring zero blocks and no chunks produces
+an empty file. A 44-byte image declaring zero blocks and one CRC32 chunk
+also produces an empty file. In the latter case `crc32_chunks` still records
+the chunk at offset 28 and its stored value.
+
+A zero `block_size` is a separate error. Both examples use a block size of
+4,096 bytes and an `expanded_size` of zero.
+
+## When two expanded images match
+
+Before treating matching `image.raw` hashes as evidence of identical
+original blocks, check `covered_bytes.dont_care` in each root's
+`format_metadata`. For example, compare two single-block images with a
+4,096-byte block size. Let `fill.img` contain one FILL chunk with pattern
+`00000000` and `skip.img` contain one DONT_CARE chunk.
+
+```sh
+rea compare-artifacts '{"left":{"kind":"path","path":"fill.img"},"right":{"kind":"path","path":"skip.img"}}' --json
+```
+
+Both children contain 4,096 zero bytes. The comparison counts one
+unchanged child and reports only the root (`.`) as changed in `content`
+and `size`. Inspecting `skip.img` shows `covered_bytes.dont_care: 4096`
+and a limitation on `image.raw`. All those zeros came from expansion.
+Keep the sparse inventory alongside the raw file to preserve that
+distinction.
 
 ## Failures and bounded work
 

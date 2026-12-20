@@ -168,9 +168,21 @@ python3 scripts/website.py links --report /tmp/rea-website-links.json
 ```
 
 GitHub source links are checked through `gh`, including pinned commits and
-branch names containing slashes. Other external links use HTTP. Missing targets
-fail the command; access denials, timeouts and GitHub UI routes are reported as
-unknown and need manual verification. External fragment IDs are not checked.
+branch names containing slashes. Other external links use HTTP. External
+fragment IDs are not checked.
+
+A missing target fails the audit. If the command fails with zero broken links,
+look for `Skipped source files`. The JSON report distinguishes two kinds of
+`unknown` results.
+
+- A row with `url` and `sources` identifies a link that needs manual verification,
+  for example after an access denial or timeout, or for a GitHub UI route.
+  These rows alone do not fail the command.
+- A row with `source` identifies a file the audit could not scan. This fails
+  the command because links in that file may be missing from the report.
+  Use `reason` to correct the source, such as an HTML file with invalid UTF-8,
+  then rerun the audit.
+
 This network audit runs separately so third-party uptime does not block every PR.
 Keep its report outside public assets.
 

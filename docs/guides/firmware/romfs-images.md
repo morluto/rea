@@ -87,6 +87,30 @@ strict UTF-8 is shown as Latin-1 in `source_name`, and
 comparison compares `source_name_bytes_hex`, so a name stored as byte `e9` and
 one stored as UTF-8 `c3a9` differ even though both read as `é`.
 
+## Check a file range in a padded image
+
+Check both the length and contents of the padding. For a filesystem with
+`full_size: 144`, zero padding to 1,024 bytes can give complete coverage.
+Padding to 1,023 or 2,048 bytes instead leaves coverage unknown. A single
+nonzero byte at offset 1,023 in the 1,024-byte carrier also leaves coverage
+unknown, even though `trailing_bytes` is still 880. A file wholly inside
+the filesystem can retain `hash_status: "verified"` in all four cases.
+
+A valid superblock checksum and accepted zero padding can coexist with an
+unreadable file. Inspect the entry before extracting it.
+
+```sh
+rea inspect-artifact ./image.romfs --detail complete --json
+```
+
+For example, a 1,024-byte carrier with `full_size: 144` has 880 trailing
+bytes. A file starting at offset 128 can occupy at most 16 bytes before the
+filesystem ends. If the entry declares 32 bytes, its range ends at 160.
+REA lists the file with a range limitation and reports `unknown` coverage.
+Extraction fails even though the carrier contains bytes through offset 159.
+Recover an image whose declared filesystem contains the entire file.
+Adding more padding cannot repair the entry.
+
 ## Bounded work
 
 Every visited header offset is tracked in a set; cyclic traversal pointers,

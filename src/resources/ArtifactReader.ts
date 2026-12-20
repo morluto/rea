@@ -241,6 +241,7 @@ export interface ArtifactReader {
     | "evtx"
     | "hermes-bytecode"
     | "windows-shortcut"
+    | "plist"
     | "dds"
     | "glb"
     | "ktx"

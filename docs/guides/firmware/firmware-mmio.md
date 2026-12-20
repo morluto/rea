@@ -70,7 +70,9 @@ established; an access's basis follows from its `region_kind` and whether
 `peripheral_name` is set:
 
 - `explicit_profile`: the address is inside a `<peripheral>` declared by
-  caller-supplied `svd_xml`, with `derivedFrom` inheritance. `peripheral_name`,
+  caller-supplied `svd_xml`, with `derivedFrom` inheritance. A peripheral
+  array (`<dim>` and `<dimIncrement>`) expands to one peripheral per instance,
+  such as `UART[0]` and `UART[1]` for `UART[%s]`. `peripheral_name`,
   `peripheral_base` and `register_offset` are set; split-immediate
   architectures also bind the exact `<register>` name. Evidence records
   `parameters.svd_xml_sha256` instead of the XML text. Competing declarations
@@ -94,11 +96,15 @@ established; an access's basis follows from its `region_kind` and whether
   and maximum 16 MiB), `max_window_instructions` (default 16, maximum 64),
   `max_representation_bytes` (default 16 MiB, maximum 64 MiB),
   `max_svd_xml_nodes` (default 200000) and `max_svd_expanded_chars` (default
-  1 MiB, split-immediate architectures only) report typed `details.limit`
+  1 MiB; literal-pool architectures count only peripheral array instance
+  names) report typed `details.limit`
   (`control_kind: "parameter"`) on refusal. The defaults cover a whole MCU
   application image in one call; larger inputs page with `scan_offset`.
-  Misaligned or out-of-range `base_address` and `scan_offset` values report
-  field-specific `invalid_request` input errors.
+  Misaligned or out-of-range `scan_offset` values and out-of-range
+  `base_address` values report field-specific `invalid_request` input errors.
+  `arm-thumb` and `arm-a32` also refuse a misaligned `base_address`. The
+  split-immediate architectures accept one and add an anomaly that names the
+  required instruction alignment.
 - `detail: "summary"` (or automatic summary when inline output exceeds the
   agent result budget) retains complete Evidence for `inspect_analysis_view`
   with `kind: "firmware-mmio"` and `collection` set to `accesses`,

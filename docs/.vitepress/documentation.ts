@@ -486,6 +486,11 @@ export const documentationSections = [
         "guides/artifacts/",
       ),
       guideAtRoute(
+        "Reconstruct source for one JVM class",
+        "/jvm-selected-class",
+        "guides/artifacts/",
+      ),
+      guideAtRoute(
         "Lua precompiled chunks",
         "/lua-bytecode",
         "guides/artifacts/",
@@ -548,6 +553,11 @@ export const documentationSections = [
     text: "EVM contracts",
     items: [
       guideAtRoute("Offline EVM bytecode", "/evm-bytecode", "guides/evm/"),
+      guideAtRoute(
+        "Solidity metadata verification",
+        "/solidity-metadata",
+        "guides/evm/",
+      ),
     ],
   },
   {

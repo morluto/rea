@@ -151,6 +151,8 @@ live process-lineage checks remain required.
 
 The Rust compiler defaults to at most two checker threads. For `--noEmit` checks,
 `--maxMemory 3G` also sets a soft memory target; emit builds do not use that target.
+In project build mode (`--build` or `-b`), the launcher keeps the mode flag first
+and supplies the checker-thread default.
 Explicit compiler arguments can override the defaults. These controls do not
 impose a process-family memory limit. Termux's explicit build, Stryker's compiler
 API dependency, and independent fixture compiler oracles keep their existing

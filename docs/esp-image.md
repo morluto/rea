@@ -111,6 +111,17 @@ and unclassified segments.
 every byte through the checksum. Both are facts, not admission rules: a
 mismatch is reported with a limitation and the segments stay readable.
 
+Check `appended_sha256.status` before relying on `computed`. For example,
+an ESP32-family image with one four-byte segment has its checksum at offset 47.
+If the header declares an appended digest and the capture ends after
+48 bytes, REA can compute the digest over those bytes. The checksum can be
+`valid` while the digest is `unavailable`, with `stored: null`, `image_end: null`
+and `unknown` coverage. A capture with just six more digest bytes gives the
+same result. All 32 stored bytes are needed for comparison.
+
+If the header instead declares no digest, the image can be complete at
+48 bytes. The digest status is `not-appended` and `image_end` is 48.
+
 **Descriptors.** Both descriptors begin segment 0: ESP-IDF's bootloader reads
 the app descriptor there, and esptool places the bootloader descriptor there.
 Strings stop at the first NUL and are omitted, with a limitation, when they
@@ -144,7 +155,7 @@ against the ELF before applying names.
 
 ## Segments
 
-Each header-declared segment is one entry named `segment-<index>.bin`, for
+Each complete segment header yields an entry named `segment-<index>.bin`, for
 example `segment-00.bin`, so two builds pair segments by position. Its
 `source_location` is the segment data in the image file. `format_metadata`
 (`esp-image-segment`) records `index`, `load_addr`, `data_len`,
@@ -185,8 +196,19 @@ supports and esptool builds for) to 64 KiB, segments from `0x42200000` to
 `0x43000000` are `unknown`. Ranges follow ESP-IDF's `should_map`, not esptool's
 wider placement ranges.
 
-A segment cut short by the end of the file is the bytes the file holds, with
-an entry limitation that gives the declared length.
+For a short capture, compare the root's `header.segment_count` with the
+number of segment entries. Then compare each entry's
+`format_metadata.data_len` with `source_location.length`. The first gives
+the length in the segment header. The second counts captured bytes and
+can agree with `declared_size` even when the segment is incomplete.
+
+For example, an ESP32 header can declare two segments in a 36-byte
+capture. The first segment header at offset 24 declares 16 bytes, but
+only four bytes remain at offset 32. Inspection lists just
+`segment-00.bin` with `declared_size: 4` and `data_len: 16`. Extraction
+succeeds and writes four bytes. A capture ending at offset 28 lacks even
+the first complete segment header, so it lists no segments. Both
+inventories report unknown coverage.
 
 Artifact comparison uses each segment's `load_addr` and `data_len` as its
 declaration, so a segment that moves with unchanged bytes is `changed` in

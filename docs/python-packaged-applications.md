@@ -182,6 +182,11 @@ The marker also applies to nonempty legacy namespace payloads. Empty namespaces
 have no payload to encrypt and retain a null encryption source.
 
 Detection searches the last 16 MiB for a cookie, allowing a trailing macOS code
-signature within that bound. Member offsets are relative to the archive start:
+signature within that bound. Any trailing bytes after the cookie leave
+traversal coverage unknown, with a limitation naming their count and offset,
+because the reader does not account for a trailing code signature or carrier
+metadata; members are still inventoried. Another valid cookie before the
+selected archive likewise leaves coverage unknown, as does a carrier prefix
+too large to search for one. Member offsets are relative to the archive start:
 cookie position plus cookie size minus package length. Native bootloader
 analysis remains available through the native tools.

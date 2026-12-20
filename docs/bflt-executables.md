@@ -50,6 +50,22 @@ Stored segments keep their file range as `source_location`. Segments that
 exist only after inflation have no file range; `image_offset` gives their
 position in the inflated image.
 
+### Find a relocation outside the inline sample
+
+When `relocations_truncated` is true, the inline list can omit the entry
+that caused a range warning. For a readable revision 4 table,
+`out_of_range_relocation_count` checks all the relocation words.
+
+For example, take a file with `bss_end: 96` and 65 relocations. The first
+64 words are zero and the last is 36. The limit relative to the end of
+the 64-byte header is 32, so the count is 1 even though every inline
+value is zero.
+
+Run `rea extract-artifact ./app.bflt --json` and locate
+`relocations.bin` in the output. In this example the file is 260 bytes
+long. The word at byte offset 256 is `00 00 00 24`, or 36 in big-endian
+order. This offset is relative to the extracted table.
+
 ## Compressed bodies
 
 With `gzip`, everything after the header is one gzip stream. With `gzdata`,
@@ -61,6 +77,29 @@ in-memory inflation ceiling. When the stream exceeds the active limit or cannot
 be inflated, the header facts are still reported, coverage is `unknown`, a
 limitation names the cause, and the stored bytes are served as
 `compressed-body.gz` (plus `text.bin` for `gzdata`).
+
+Use `inflated_bytes` to measure the output of the compressed stream.
+To size the extracted files, check the segment lengths instead. For
+example, consider a revision 4 executable with 16 bytes of code after
+the header, eight bytes of data and one four-byte relocation.
+
+| Compression | Stream starts at | `inflated_bytes` | `text.bin` length |
+| ----------- | ---------------- | ---------------- | ----------------- |
+| `gzip`      | 64               | 28               | 80                |
+| `gzdata`    | 80               | 12               | 80                |
+
+Both versions yield 92 bytes across the three extracted files. In both,
+`data.bin` starts at `image_offset: 80` and has a null `source_location`.
+Seeking to byte 80 of the original `gzdata` file reaches the gzip header.
+Read the extracted `data.bin` from byte zero for the data itself.
+
+For revision 4 `gzdata`, check `data_start` before looking for the stored
+stream. For example, with 16 bytes of text after the 64-byte header, the
+stream starts at offset 80. Damage to its gzip magic leaves `text.bin` and
+`compressed-body.gz` available. If the header instead declares
+`data_start: 16`, the offset falls inside the header. REA skips inflation
+and lists no segments. Both cases report `inflated_bytes: null` and
+`unknown` coverage, so read the limitations to distinguish them.
 
 ## Limits and limitations
 

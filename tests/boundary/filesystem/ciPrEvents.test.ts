@@ -1,11 +1,15 @@
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   executeWorkflowFixture,
   workflowFixtureEnvironment,
+  workflowGit,
 } from "../../support/workflowGit.js";
 
 async function workflow(name: string) {
@@ -127,9 +131,21 @@ it("checks new comments against the tested merge parent before restoring the sta
   const checkout = steps.find((step) =>
     step.uses?.startsWith("actions/checkout@"),
   );
-  expect(checkout?.with?.["fetch-depth"]).toBe(
-    "${{ github.event_name == 'pull_request' && 2 || 1 }}",
-  );
+  const depth = z.string().parse(checkout?.with?.["fetch-depth"]);
+  for (const [event, source, expected] of [
+    ["pull_request", "", 2],
+    ["push", "", 2],
+    ["push", "release", 1],
+    ["schedule", "", 1],
+  ] as const) {
+    const context = {
+      github: { event_name: event },
+      inputs: { source_sha: source },
+    };
+    expect(
+      runInNewContext(depth.slice(3, -2), context, { timeout: 1_000 }),
+    ).toBe(expected);
+  }
   const lintIndex = steps.findIndex((step) =>
     step.run?.includes("lint:comments"),
   );
@@ -143,6 +159,74 @@ it("checks new comments against the tested merge parent before restoring the sta
   expect(steps.findIndex((step) => step.id === "static-cache")).toBeGreaterThan(
     lintIndex,
   );
+});
+
+it("checks the whole push and comments carried over from a cancelled push", async () => {
+  const { jobs } = await workflow("ci.yml");
+  const steps = jobs.static!.steps!;
+  const index = steps.findIndex((step) => step.env?.PUSH_BASE);
+  const step = steps[index];
+  expect(step).toMatchObject({
+    if: "github.event_name == 'push' && inputs.source_sha == ''",
+    env: { PUSH_BASE: "${{ github.event.before }}" },
+  });
+  expect(steps.findIndex((item) => item.id === "static-cache")).toBeGreaterThan(
+    index,
+  );
+  const origin = await createTestTempDirectory("rea-comment-origin-");
+  const checkout = await createTestTempDirectory("rea-comment-checkout-");
+  await workflowGit(origin, ["init", "-q", "--template="]);
+  const commit = async (source: string) => {
+    await writeFile(join(origin, "inventory.mjs"), source);
+    await workflowGit(origin, ["add", "."]);
+    await workflowGit(origin, ["commit", "-qm", "update inventory"]);
+    return workflowGit(origin, ["rev-parse", "HEAD"]);
+  };
+  const before = await commit("export const n = 1;\n");
+  const parent = await commit("export const n = 1; // note\n");
+  await commit("export const n = 2; // note\n");
+  await workflowGit(checkout, ["init", "-q", "--template="]);
+  await workflowGit(checkout, [
+    "remote",
+    "add",
+    "origin",
+    pathToFileURL(origin).href,
+  ]);
+  await workflowGit(checkout, ["fetch", "--depth=2", "origin", "HEAD"]);
+  await workflowGit(checkout, ["checkout", "--detach", "FETCH_HEAD"]);
+  const run = (base: string, checked = "") =>
+    executeWorkflowFixture("bash", ["-ec", z.string().parse(step?.run)], {
+      env: workflowFixtureEnvironment({
+        GIT_DIR: join(checkout, ".git"),
+        GIT_WORK_TREE: checkout,
+        PUSH_BASE: base,
+        CHECKED_BASE: checked,
+      }),
+    });
+  expect((await run(parent, parent)).stdout).not.toContain("::warning::");
+  expect((await run(parent)).stdout).toContain("::warning::");
+  const failure = {
+    code: 1,
+    stderr: expect.stringContaining("inventory.mjs:1:21: new inline comment"),
+  };
+  await expect(run(parent, before)).rejects.toMatchObject(failure);
+  await expect(run(before)).rejects.toMatchObject(failure);
+  expect(step?.env?.CHECKED_BASE).toBe(
+    "${{ needs.changes.outputs.comment_base }}",
+  );
+  expect(jobs.changes!.outputs).toMatchObject({
+    comment_base: "${{ steps.comment_baseline.outputs.base }}",
+  });
+  expect(
+    jobs.changes!.steps!.find(({ id }) => id === "comment_baseline"),
+  ).toMatchObject({
+    if: step?.if,
+    env: {
+      CI_PUSH_BEFORE: "${{ github.event.before }}",
+      CI_BASELINE_EVENT: "push",
+    },
+    run: "node scripts/ci/baseline.mjs",
+  });
 });
 
 it("checks out test sources only for fast PRs and history only for revision comparisons", async () => {

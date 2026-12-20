@@ -29,32 +29,68 @@ async function initializeGitHubStars(t) {
     }
   }
 
+  let timeout;
   try {
+    const controller = new AbortController();
+    timeout = setTimeout(() => controller.abort(), 5000);
     const response = await fetch("https://api.github.com/repos/morluto/rea", {
       headers: { Accept: "application/vnd.github+json" },
       credentials: "omit",
-      signal: AbortSignal.timeout(5000),
+      signal: controller.signal,
     });
     if (!response.ok) return;
-    const repository = await response.json();
-    const stars = repository.stargazers_count;
+    const { stargazers_count: stars } = await response.json();
     if (!valid(stars)) return;
     show(stars);
-    try {
-      localStorage.setItem(key, JSON.stringify({ stars, time: Date.now() }));
-    } catch {
-      // Private browsing can refuse storage; the count still shows.
-    }
+    localStorage.setItem(key, JSON.stringify({ stars, time: Date.now() }));
   } catch {
-    // Keep the repository link usable when GitHub is unavailable.
+    return;
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
 async function initializeWebsite() {
-  const { t } = await import("./i18n.js").catch(englishLabels);
+  let translate = (message, { count } = {}) =>
+    message.replace("{count}", () => count);
+  const t = (message, values) => translate(message, values);
+  let pendingLabels = new Map();
+  function setCopyLabel(element, getText, property = "textContent") {
+    const render = () => {
+      element[property] = getText();
+    };
+    render();
+    pendingLabels?.set(element, render);
+    return () => pendingLabels?.delete(element);
+  }
+
+  function selectionState() {
+    const selection = window.getSelection();
+    return [
+      selection?.rangeCount,
+      selection?.anchorNode,
+      selection?.anchorOffset,
+      selection?.focusNode,
+      selection?.focusOffset,
+    ];
+  }
+
+  let copyRevision = 0;
+  function beginCopy() {
+    const current = ++copyRevision;
+    const focus = document.activeElement;
+    const selection = selectionState();
+    const isCurrent = () => current === copyRevision;
+    return {
+      isCurrent,
+      canSelect: () =>
+        isCurrent() &&
+        document.activeElement === focus &&
+        selectionState().every((value, index) => value === selection[index]),
+    };
+  }
 
   function initializeCopyButtons() {
-    let revision = 0;
     document.querySelectorAll("[data-copy]").forEach((button) => {
       const label = button.textContent;
       // Each click restarts the label's lifetime; an earlier timer must not
@@ -66,7 +102,7 @@ async function initializeWebsite() {
         );
         if (target === null) return;
 
-        const current = ++revision;
+        const { isCurrent, canSelect } = beginCopy();
         const status = document.getElementById("copy-status");
         const content = target.textContent.trim();
         const text =
@@ -75,12 +111,12 @@ async function initializeWebsite() {
             : content.replace(/\s+/g, " ");
         try {
           await navigator.clipboard.writeText(text);
-          if (current !== revision) return;
-          button.textContent = t("Copied");
+          if (!isCurrent()) return;
+          setCopyLabel(button, () => t("Copied"));
           if (status !== null)
-            status.textContent = t("Code copied to clipboard.");
+            setCopyLabel(status, () => t("Code copied to clipboard."));
         } catch {
-          if (current !== revision) return;
+          if (!canSelect()) return;
           const range = document.createRange();
           range.selectNodeContents(target);
           const selection = window.getSelection();
@@ -88,23 +124,23 @@ async function initializeWebsite() {
             selection.removeAllRanges();
             selection.addRange(range);
           }
-          button.textContent = t("Selected");
+          setCopyLabel(button, () => t("Selected"));
           if (status !== null)
-            status.textContent = t(
-              "Code selected. Use your keyboard to copy it.",
+            setCopyLabel(status, () =>
+              t("Code selected. Use your keyboard to copy it."),
             );
         }
 
         window.clearTimeout(restoreLabel);
         restoreLabel = window.setTimeout(() => {
-          button.textContent = label;
+          setCopyLabel(button, () => label);
         }, 2000);
       });
     });
   }
 
   initializeCopyButtons();
-  initializeSectionCopy(t);
+  initializeSectionCopy(t, beginCopy, setCopyLabel);
 
   function initializeStepComparisons() {
     document
@@ -142,6 +178,7 @@ async function initializeWebsite() {
   initializeStepComparisons();
 
   const isPlainClick = (event) =>
+    !event.currentTarget.hasAttribute("download") &&
     !event.defaultPrevented &&
     (
       event.currentTarget.getAttribute("target") ??
@@ -151,7 +188,9 @@ async function initializeWebsite() {
     !event.metaKey &&
     !event.ctrlKey &&
     !event.shiftKey &&
-    !event.altKey;
+    !event.altKey &&
+    event.currentTarget.href.split("#", 1)[0] ===
+      window.location.href.split("#", 1)[0];
 
   function initializeLinkedDetails() {
     const findTarget = (name) =>
@@ -218,46 +257,60 @@ async function initializeWebsite() {
 
   initializeBackToTop();
 
+  try {
+    ({ t: translate } = await import("./i18n.js"));
+    for (const render of pendingLabels.values()) render();
+  } catch (cause) {
+    console.error("Website label translation failed", cause);
+  } finally {
+    pendingLabels = undefined;
+  }
   return initializeGitHubStars(t);
 }
 
-function initializeSectionCopy(t) {
+function initializeSectionCopy(t, beginCopy, setCopyLabel) {
   const data = document.getElementById("section-markdown");
   if (!data) return;
   const sections = JSON.parse(data.textContent);
-  let revision = 0;
   for (const [id, markdown] of Object.entries(sections)) {
     const heading = document.getElementById(id)?.querySelector(":scope > h2");
     if (!heading) continue;
     const button = document.createElement("button");
     button.type = "button";
     button.className = "section-copy";
-    const label = t("Copy section as Markdown");
-    button.textContent = label;
+    const idleLabel = () => t("Copy section as Markdown");
+    setCopyLabel(button, idleLabel);
     button.setAttribute("aria-live", "polite");
     heading.after(button);
 
     let reset;
     button.addEventListener("click", async () => {
-      const current = ++revision;
+      const { isCurrent, canSelect } = beginCopy();
       try {
         await navigator.clipboard.writeText(markdown);
-        if (current !== revision) return;
-        button.textContent = t("Copied");
+        if (!isCurrent()) return;
+        setCopyLabel(button, () => t("Copied"));
         window.clearTimeout(reset);
         reset = window.setTimeout(() => {
-          button.textContent = label;
+          setCopyLabel(button, idleLabel);
         }, 2000);
       } catch {
-        if (current !== revision) return;
+        if (!canSelect()) return;
         window.clearTimeout(reset);
-        button.textContent = label;
+        setCopyLabel(button, idleLabel);
         const field = document.createElement("textarea");
         field.className = "section-selection";
         field.readOnly = true;
         field.value = markdown;
-        field.setAttribute("aria-label", t("Copy manually"));
-        field.addEventListener("blur", () => field.remove());
+        const forgetLabel = setCopyLabel(
+          field,
+          () => t("Copy manually"),
+          "ariaLabel",
+        );
+        field.addEventListener("blur", () => {
+          forgetLabel();
+          field.remove();
+        });
         field.addEventListener("keydown", (event) => {
           if (event.key === "Escape") button.focus();
         });
@@ -272,10 +325,3 @@ function initializeSectionCopy(t) {
 initializeWebsite().catch((cause) => {
   console.error("Website initialization failed", cause);
 });
-
-function englishLabels(cause) {
-  console.error("Website label translation failed", cause);
-  return {
-    t: (message, { count } = {}) => message.replace("{count}", () => count),
-  };
-}

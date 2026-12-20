@@ -43,10 +43,11 @@ const diagnostics = async (path: string) => {
   return archive.diagnostics.map(({ code, message }) => ({ code, message }));
 };
 
-it.each([4, 5, 6, 7])(
-  "routes an EVTX log cut to %i signature bytes to a truncated header",
+it.each([4, 5, 6, 7, 8, 127])(
+  "reports an EVTX file cut to %i bytes as a truncated header",
   async (length) => {
-    const bytes = SIGNATURE.subarray(0, length);
+    const bytes = Buffer.alloc(length);
+    SIGNATURE.copy(bytes);
     expect(recognizedFormat(bytes, length)).toBe("evtx");
     const path = await write(bytes);
     expect(await inventoryFailure(path)).toMatchObject({
