@@ -193,6 +193,33 @@ class AgentPublishingChecks(unittest.TestCase):
                 self.assertEqual(rendered.select_one("pre code").text, "run \\\n  --flag\n\ndone\n")
                 self.assertIsNotNone(rendered.select_one("p br"))
 
+    def test_adjacent_code_spans_in_download_and_section_copy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
+                            '<h2>Guide</h2><p><code>git</code><code>-tool</code><code>.exe</code> <code>--help</code></p></section></main></body></html>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                rendered = BeautifulSoup(MarkdownIt().render(content), "html.parser")
+                self.assertEqual(rendered.p.get_text(), "git-tool.exe --help")
+                self.assertEqual(rendered.p.find_all("code")[-1].text, "--help")
+
+    def test_adjacent_code_visibility_in_section_copy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
+                            '<h2>Guide</h2><p><code>run</code><code hidden>old</code></p>'
+                            '<p><code hidden>old</code><code>run</code></p></section></main></body></html>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            rendered = BeautifulSoup(MarkdownIt().render(json.loads(payload.string)["demo"]), "html.parser")
+            self.assertEqual([tag.text for tag in rendered.find_all("code")], ["run", "run"])
+
     def test_inline_code_spaces_survive_both_markdown_exports(self):
         from website_references import parse_markdown, render_markdown
 
