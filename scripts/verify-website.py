@@ -32,6 +32,7 @@ from website_references import (
     srcset_candidates,
     svg_css_targets,
     svg_presentation_targets,
+    svg_style_targets,
     SVG_FRAGMENT_ELEMENTS, svg_reference_attributes,
 )
 
@@ -323,7 +324,10 @@ class HtmlReferences(PageMetadata):
         if namespace == "svg":
             self.presentation_targets.extend(svg_presentation_targets(attributes))
         if style := attributes.get("style"):
-            self.style_references.extend(declaration_urls(style))
+            if namespace == "svg":
+                self.presentation_targets.extend(svg_style_targets(style))
+            else:
+                self.style_references.extend(declaration_urls(style))
         if namespace == "html":
             if identifier and (tag == "template" or tag in self._elements.HTML_VOID_ELEMENTS):
                 self.textless_ids[identifier] = tag
