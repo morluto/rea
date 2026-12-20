@@ -152,6 +152,22 @@ When comparing revisions, check `limitations` for unread profiles and
 inspect the original `<profile>` blocks before concluding that a dependency
 was removed or its version resolved.
 
+### Read a Gradle rich version
+
+For a dependency or constraint, REA fills `version` from the first
+non-null field among `requires`, `strictly` and `prefers`, in that order.
+`version_kind` describes that one string. Check `gradle_version` for the
+full declaration before comparing two dependencies.
+
+For example, a row with `requires: "1.+"`, `strictly: "[1,2)"` and
+`prefers: "1.4"` reports `version: "1.+"` and `version_kind: "dynamic"`.
+Omitting `requires` makes the displayed version the range `[1,2)`. This
+display order does not predict which version Gradle will select.
+
+A row declaring only `rejects: ["1.5"]` reports `version_kind: "missing"`
+and a missing version in `unresolved`. The rejected version remains in
+`gradle_version.rejects`.
+
 ### Locating an unresolved Gradle version
 
 For an `unresolved` entry with `owner: "variant"`, `index` counts rows from
