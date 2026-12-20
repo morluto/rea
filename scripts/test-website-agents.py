@@ -61,6 +61,19 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertEqual(index.read_text(), "handwritten")
             self.assertFalse(page.with_suffix(".md").exists())
 
+    def test_markdown_collision_on_later_page_keeps_earlier_pages_unchanged(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            source = "<head><title>Demo</title></head><main>Reading</main>"
+            for name in ("a.html", "z.html"):
+                (site / name).write_text(source)
+            (site / "z.md").write_text("Authored")
+            with self.assertRaisesRegex(ValueError, "z.md"):
+                prepare_markdown(site)
+            self.assertEqual((site / "a.html").read_text(), source)
+            self.assertFalse((site / "a.md").exists())
+            self.assertEqual((site / "z.md").read_text(), "Authored")
+
     def test_markdown_collision_preserves_authored_download(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
