@@ -69,6 +69,21 @@ When one or more uncompressed entries start with `0xd00dfeed`, inspection probes
 propose `extract_artifact` followed by `inspect_devicetree` on the extracted
 `.dtbo` files (see [Flattened devicetree inspection](devicetree.md)).
 
+Check the extracted overlay even when container coverage is complete.
+For example, a version 0 table can declare one four-byte entry containing
+only `d0 0d fe ed`. The entry fits entirely within the partition and has
+`fdt_magic_valid: true`. Extraction writes all four bytes.
+
+```sh
+rea extract-artifact ./dtbo.img --output-root "$PWD/overlays" --json &&
+  rea inspect-devicetree ./overlays/dtbo-0.dtbo --json
+```
+
+Use a new output directory. In this example the second command reports
+`details.failure_kind: "truncated"` at `field: "header"`, with 4 bytes
+available and 28 required for the initial header check. Obtain a complete
+overlay before interpreting its nodes.
+
 ## Bounds, overlap checks, and admission limits
 
 - `dt_table_header` version other than `0` or `1` returns an unsupported-input
