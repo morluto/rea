@@ -2556,6 +2556,7 @@
 * **apple:** interpret an incomplete Image4 magic field ([#21647](https://github.com/morluto/rea/issues/21647)) ([335e9c3](https://github.com/morluto/rea/commit/335e9c36c9f482f49d42d22bc63a68b257efb12e))
 * **apple:** interpret short HFS+ and HFSX volume headers ([#21773](https://github.com/morluto/rea/issues/21773)) ([b4162c8](https://github.com/morluto/rea/commit/b4162c8665d46867bc91e6a000d496e753a49b89))
 * **apple:** project a saved IPA inventory using the parent Evidence ID ([#21398](https://github.com/morluto/rea/issues/21398)) ([14048c5](https://github.com/morluto/rea/commit/14048c5ec9ff06e5bfa0e10a9e73d72655a1dfb5))
+* **ar:** locate the payload after a BSD inline member name ([#22172](https://github.com/morluto/rea/issues/22172)) ([a8a7f59](https://github.com/morluto/rea/commit/a8a7f59d4b0130416f87359ec99668cac88a2018))
 * **artifacts:** clarify when SWF limits report required bytes ([#21245](https://github.com/morluto/rea/issues/21245)) ([e50c86d](https://github.com/morluto/rea/commit/e50c86d49242ecde9cbbe9ae710c339853688187))
 * **artifacts:** distinguish duplicate SWF payloads from repeated character IDs ([#21283](https://github.com/morluto/rea/issues/21283)) ([c07d0c9](https://github.com/morluto/rea/commit/c07d0c98bdf6ac911999b07eb5815d1f0fe55997))
 * **artifacts:** distinguish Kubernetes stage totals from sampled request counts ([#22119](https://github.com/morluto/rea/issues/22119)) ([d797eb3](https://github.com/morluto/rea/commit/d797eb3d62c257c860644686df761be046d33917))
