@@ -66,6 +66,18 @@ non-null `analysis_input` directly to `analyze_javascript_application`.
 
 The parent directory must exist. Use a new directory for each capture; an
 existing directory or symlink is rejected without overwriting its contents.
+Even an empty directory created by `mktemp -d` already exists. Passing
+it as the destination returns `invalid_request` with an issue on
+`outputDirectory`. Use it as the parent and let REA create the child:
+
+```sh
+parent=$(mktemp -d) &&
+  rea export-web-scripts capture.json "$parent/scripts" --json
+```
+
+After a successful export, reusing `"$parent/scripts"` also fails. Choose
+a fresh child if you need another export.
+
 REA creates private output, verifies every written file by digest and durable
 readback, and removes its own partial output on failure or cancellation.
 A failed rollback reports residual paths.

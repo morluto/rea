@@ -1217,7 +1217,13 @@ the writes that changed its entity or collection since it was last read, less
 those whose entity a read since showed absent, which no longer count for the
 collection; a mismatch contradicts them, or, when an unmodelled write came after them, is
 checked only on the members they sent; a mismatch no write explains marks the related writes since as
-`side-effect`. A plan is `served` when a read confirmed it and none
+`side-effect`. A numeric response member that happens to equal the target ID
+of a single-item update or delete could also be a count. To use it as an
+ID, the simulator needs matching values for at least two distinct targets
+and no conflicting reply among the single-item writes it applied.
+Without that evidence, an otherwise eligible plan stays `unconfirmed`.
+
+A plan is `served` when a read confirmed it and none
 contradicted it; otherwise its `reason` is the first of its build reason
 (`no-call`, `body-unusable`, `no-observation`, `unexplained-change`),
 `contradicted` (with `contradicted_by`), `side-effect`, `unconfirmed` and `incomplete-entities` (an update or delete that answers with the entity, when no initial entity holds every field its recorded answer shows but those only later reads showed, counting for an update the fields its rules write, so it could answer only for entities the environment created). An otherwise served plan whose learned rules generate clock values is withheld with `unknown-clock` when no global clock start is established; its learned rules and confirming reads remain retained.

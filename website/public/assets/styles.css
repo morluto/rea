@@ -1661,6 +1661,9 @@ pre code {
   background: var(--page);
   border-bottom: 1px solid var(--line);
 }
+.home-page-nav:where([open]) {
+  z-index: 21;
+}
 .home-page-nav > summary {
   display: flex;
   align-items: center;
