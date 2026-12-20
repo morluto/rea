@@ -631,8 +631,15 @@ def check_guide_index(path, site, errors, check_local_reference, check_fragment)
         checked = checked_reference(route, label, errors)
         if checked is None:
             continue
+        url = checked[1]
+        if url.scheme or url.netloc:
+            errors.append(f"{label}: expected an edition-relative HTML guide: {route}")
+            continue
         target = check_local_reference(path, label, *checked, document_links=True)
         if target is not None:
+            if not target.is_relative_to(path.parent) or target.suffix.lower() != ".html":
+                errors.append(f"{label}: expected an edition-relative HTML guide: {route}")
+                continue
             for _, fragment in guide["sections"]:
                 check_fragment(target, label, f"{route}#{fragment}", fragment)
 

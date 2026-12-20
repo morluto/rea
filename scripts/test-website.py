@@ -2183,6 +2183,25 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             index.write_text('[{"title":"Demo","path":"demo/","sections":[["Step","step"]]}]')
             self.assertFalse(any("guide-search.json:" in e for e in VERIFY.check_site(site)[3]))
 
+    def test_guide_results_reject_external_cross_edition_and_asset_routes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            edition = site / "fr"
+            edition.mkdir()
+            (site / "index.html").write_text("<main>English</main>")
+            (edition / "index.html").write_text(
+                '<html lang="fr"><head><meta name="guide-search" content="guide-search.json"></head></html>')
+            (edition / "notes.html").write_text("<main>Notes</main>")
+            (edition / "chart.png").touch()
+            invalid = ["../index.html", "https://example.org/", "chart.png"]
+            (edition / "guide-search.json").write_text(json.dumps([
+                {"title": "Notes", "path": route, "sections": []} for route in [*invalid, "notes.html"]
+            ]))
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if e.startswith("fr/guide-search.json:")], [
+                f"fr/guide-search.json: expected an edition-relative HTML guide: {route}" for route in invalid
+            ])
+
     def test_guide_results_resolve_to_real_pages_and_headings(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
