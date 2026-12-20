@@ -63,8 +63,13 @@ capability limitations.
 - Static imports, re-exports and literal dynamic imports receive the native
   engine's resolved URL or exact rejection message. Empty strings are retained.
 - Computed dynamic imports retain their expression and source positions with
-  `computed-specifier` unknown resolution. Inferred bundler IDs are excluded
-  from native import claims.
+  `computed-specifier` unknown resolution. For example, neither
+  `const path = "./dep.js"; import(path)` nor `import("./" + "dep.js")`
+  produces a literal specifier. If these are the only imports,
+  `normalized_result.engine` is `null` because there is nothing to resolve.
+  A template without substitutions, such as ``import(`./dep.js`)``,
+  does supply a literal specifier for native resolution. Inferred bundler
+  IDs are excluded from native import claims.
 - In a selected `.ts` file, `import type { X } from "./a.js"` produces no
   import record. Moving `type` inside the braces, as in
   `import { type X } from "./a.js"`, retains `./a.js` for native resolution.

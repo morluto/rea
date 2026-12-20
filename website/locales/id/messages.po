@@ -823,7 +823,7 @@ msgid ""
 "{ph0}A successful batch gave us both recovered code and a better environment"
 " for the next batch.{ph1}"
 msgstr ""
-"{ph0}Batch yang berhasil memberi kami kode hasil pemulihan sekaligus "
+"{ph0}Batch yang berhasil memberi kami kode hasil rekonstruksi sekaligus "
 "lingkungan yang lebih baik untuk batch berikutnya.{ph1}"
 
 #: website/public/blog/touhou-reconstruction/index.html:574
@@ -1038,8 +1038,8 @@ msgid ""
 "program build."
 msgstr ""
 "Misalnya, TH08 mengajari kami untuk memperhatikan program yang sudah dirakit"
-" sejak awal. Jika beberapa fungsi hasil pemulihan bergantung pada state yang"
-" sama, perbandingan terpisah masing-masing masih menyisakan pertanyaan "
+" sejak awal. Jika beberapa fungsi hasil rekonstruksi bergantung pada state "
+"yang sama, perbandingan terpisah masing-masing masih menyisakan pertanyaan "
 "penting. Kita perlu melihat semuanya bekerja bersama. Pelajaran itu membantu"
 " membentuk cara kami menangani build seluruh program TH095."
 
@@ -1182,8 +1182,8 @@ msgid ""
 "the port something to build on."
 msgstr ""
 "Untuk port 64-bit, kini kami bisa memeriksa implementasi baru terhadap "
-"perilaku yang sudah dipulihkan di DOS. Pengetahuan dari rekonstruksi memberi"
-" port itu landasan untuk dibangun."
+"perilaku yang sudah terungkap di DOS. Pengetahuan dari rekonstruksi memberi "
+"port itu landasan untuk dibangun."
 
 #. {ph0}: <a
 #. href="https://github.com/N0zoM1z0/th04/blob/bb9faca54e2eb3c0d6c757c75d59ac29d2cd5e93/docs/RE_HANDOFF.md"
@@ -1240,8 +1240,8 @@ msgid ""
 "next person can see where that interpretation came from."
 msgstr ""
 "Di situlah {ph0}rekonstruksi semantik{ph1} berperan. Sebuah field hasil "
-"pemulihan mungkin masih dikenal terutama dari offset-nya. Kami menelusuri "
-"bagaimana game memakainya sampai kami bisa menjelaskan perannya. Lalu kami "
+"rekonstruksi mungkin masih dikenal terutama dari offset-nya. Kami menelusuri"
+" bagaimana game memakainya sampai kami bisa menjelaskan perannya. Lalu kami "
 "bisa memberinya nama yang bermakna dan tipe yang sesuai dengan bukti. Kami "
 "menyimpan penalarannya bersama kode sumber agar orang berikutnya bisa "
 "melihat dari mana tafsiran itu berasal."
@@ -1277,7 +1277,7 @@ msgid ""
 "original executable. Record unresolved differences so the next phase has a "
 "clear starting point."
 msgstr ""
-"{ph0}Pulihkan baseline yang persis.{ph1} Kompilasi bagian-bagian hasil "
+"{ph0}Rekonstruksi baseline yang persis.{ph1} Kompilasi bagian-bagian hasil "
 "rekonstruksi dengan kompiler historis. Bandingkan kode dan data yang relevan"
 " dengan file program asli. Catat perbedaan yang belum terselesaikan agar "
 "fase berikutnya punya titik awal yang jelas."
@@ -1312,8 +1312,8 @@ msgid ""
 msgstr ""
 "{ph0}Rekonstruksi semantiknya terhadap kedua referensi.{ph1} Ambil satu "
 "bagian game yang utuh setiap kali dan tetapkan arti kode sumber hasil "
-"pemulihannya. Perbaiki representasinya sambil mempertahankan perbandingan "
-"persis dan build historis yang bisa dimainkan."
+"rekonstruksinya. Perbaiki representasinya sambil mempertahankan perbandingan"
+" persis dan build historis yang bisa dimainkan."
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
@@ -1406,7 +1406,7 @@ msgid ""
 "makes the recovered knowledge usable.{ph1} A port can then build on both."
 msgstr ""
 "{ph0}Rekonstruksi persis memberi kita referensi. Rekonstruksi semantik "
-"membuat pengetahuan hasil pemulihan bisa dipakai.{ph1} Port kemudian bisa "
+"membuat pengetahuan yang terungkap bisa dipakai.{ph1} Port kemudian bisa "
 "dibangun di atas keduanya."
 
 #: website/public/blog/touhou-reconstruction/index.html:869
@@ -4283,7 +4283,7 @@ msgid ""
 " read numeric constants and check the recovered C."
 msgstr ""
 "Mulai dari file program game Windows. Periksa instruksi, telusuri pemanggil,"
-" baca konstanta numerik, dan periksa kode C hasil pemulihan."
+" baca konstanta numerik, dan periksa kode C hasil rekonstruksi."
 
 #: website/public/guides/index.html:287
 msgctxt "page:guides/index.html"
@@ -4819,7 +4819,7 @@ msgid ""
 "check the recovered C."
 msgstr ""
 "Periksa instruksi asli, identifikasi input dan konstantanya, lalu periksa "
-"kode C hasil pemulihan."
+"kode C hasil rekonstruksi."
 
 #: website/public/guides/native/index.html:245
 msgctxt "page:guides/native/index.html"
@@ -4856,7 +4856,7 @@ msgstr "{ph0}Baca hasil REA{ph1}"
 #, python-brace-format
 msgctxt "page:guides/native/index.html"
 msgid "{ph0}Recover and check{ph1}"
-msgstr "{ph0}Pulihkan dan periksa{ph1}"
+msgstr "{ph0}Rekonstruksi dan periksa{ph1}"
 
 #. {ph0}: <a href="#try">
 #. {ph1}: </a>
@@ -5227,7 +5227,7 @@ msgstr ""
 #: website/public/guides/native/index.html:470
 msgctxt "page:guides/native/index.html"
 msgid "Write and check the recovered function"
-msgstr "Tulis dan periksa fungsi hasil pemulihan"
+msgstr "Tulis dan periksa fungsi hasil rekonstruksi"
 
 #: website/public/guides/native/index.html:479
 msgctxt "page:guides/native/index.html"
@@ -5630,7 +5630,7 @@ msgstr "Kecepatan"
 #: website/public/index.html:979
 msgctxt "page:index.html"
 msgid "Use the recovered acceleration rule"
-msgstr "Gunakan aturan akselerasi yang dipulihkan"
+msgstr "Gunakan aturan akselerasi yang ditemukan"
 
 #: website/public/index.html:983
 msgctxt "page:index.html"
@@ -6087,7 +6087,7 @@ msgstr "{ph0}Beranda{ph1} / {ph2}Studi kasus{ph3} / Android"
 #, python-brace-format
 msgctxt "page:showcase/aegis/index.html"
 msgid "How does an authenticator{ph0}generate a login code?"
-msgstr "Bagaimana aplikasi autentikator{ph0}membuat kode login?"
+msgstr "Bagaimana aplikasi autentikator{ph0}membuat kode OTP?"
 
 #: website/public/showcase/aegis/index.html:239
 msgctxt "page:showcase/aegis/index.html"
@@ -6235,8 +6235,8 @@ msgid ""
 "The app shows a changing login code. We want to find {ph0}what makes it "
 "change{ph1} and reproduce that behavior."
 msgstr ""
-"Aplikasi ini menampilkan kode login yang terus berubah. Kita ingin menemukan"
-" {ph0}apa yang membuatnya berubah{ph1} dan mereproduksi perilaku itu."
+"Aplikasi ini menampilkan kode OTP yang terus berubah. Kita ingin menemukan "
+"{ph0}apa yang membuatnya berubah{ph1} dan mereproduksi perilaku itu."
 
 #. {ph0}: <span class="terminal-dots" aria-hidden="true" >
 #. {ph1}: <i>
@@ -6775,7 +6775,7 @@ msgstr "Salin prompt contoh Aegis"
 #: website/public/showcase/aegis/index.html:521
 msgctxt "page:showcase/aegis/index.html"
 msgid "Follow the login-code calculation"
-msgstr "Ikuti perhitungan kode login"
+msgstr "Ikuti perhitungan kode OTP"
 
 #: website/public/showcase/aegis/index.html:778
 msgctxt "page:showcase/aegis/index.html"
@@ -6817,8 +6817,8 @@ msgid ""
 "Use REA to inspect a small flag checker, turn its rules into equations and "
 "find an input that makes the original program print {ph0}."
 msgstr ""
-"Gunakan REA untuk memeriksa pemeriksa flag kecil, mengubah aturannya menjadi"
-" persamaan, dan menemukan input yang membuat program aslinya mencetak {ph0}."
+"Gunakan REA untuk memeriksa flag checker kecil, mengubah aturannya menjadi "
+"persamaan, dan menemukan input yang membuat program aslinya mencetak {ph0}."
 
 #: website/public/showcase/ctf/index.html:246
 msgctxt "page:showcase/ctf/index.html"
@@ -6959,7 +6959,7 @@ msgid ""
 "The handout is a 15 KB executable. It asks for a flag, then prints {ph0} or "
 "{ph1}. Start with a simple request to your agent."
 msgstr ""
-"Berkas soalnya adalah file program 15 KB. Program ini meminta flag, lalu "
+"File soalnya adalah file program 15 KB. Program ini meminta flag, lalu "
 "mencetak {ph0} atau {ph1}. Mulailah dengan permintaan sederhana kepada agen "
 "Anda."
 
@@ -7446,7 +7446,7 @@ msgid ""
 "checking functions, extract the masks and compare a recovered flag with the "
 "original program."
 msgstr ""
-"Gunakan REA untuk memecahkan pemeriksa flag masked squares dari "
+"Gunakan REA untuk memecahkan soal flag checker masked squares dari "
 "DownUnderCTF. Temukan fungsi pemeriksa, ekstrak mask, dan bandingkan flag "
 "dengan program aslinya."
 
@@ -7458,7 +7458,7 @@ msgstr "Di halaman ini"
 #: website/public/showcase/ctf/index.html:299
 msgctxt "page:showcase/ctf/index.html"
 msgid "CTF flag-checker case study"
-msgstr "Studi kasus pemeriksa flag CTF"
+msgstr "Studi kasus flag checker CTF"
 
 #: website/public/showcase/ctf/index.html:314
 msgctxt "page:showcase/ctf/index.html"
@@ -7644,11 +7644,11 @@ msgid ""
 "continues with ball and paddle physics, power-up handling and Windows "
 "integration."
 msgstr ""
-"Kode yang sudah dipulihkan mencakup penanganan papan dan sumber daya, "
-"tumbukan bata, animasi, partikel, dan pembuatan bonus. Build saat ini "
-"menyediakan utilitas pemeriksaan dan pustaka analisis. Pengerjaan versi yang"
-" bisa dimainkan berlanjut dengan fisika bola dan paddle, penanganan power-"
-"up, dan integrasi Windows."
+"Kode hasil rekonstruksi mencakup penanganan papan dan sumber daya, tumbukan "
+"bata, animasi, partikel, dan pembuatan bonus. Build saat ini menyediakan "
+"utilitas pemeriksaan dan pustaka analisis. Pengerjaan versi yang bisa "
+"dimainkan berlanjut dengan fisika bola dan paddle, penanganan power-up, dan "
+"integrasi Windows."
 
 #: website/public/showcase/dx-ball/index.html:317
 msgctxt "page:showcase/dx-ball/index.html"
@@ -8079,7 +8079,7 @@ msgstr ""
 #: website/public/showcase/dx-ball/index.html:711
 msgctxt "page:showcase/dx-ball/index.html"
 msgid "Checking the recovered function"
-msgstr "Memeriksa fungsi hasil pemulihan"
+msgstr "Memeriksa fungsi hasil rekonstruksi"
 
 #: website/public/showcase/dx-ball/index.html:712
 msgctxt "page:showcase/dx-ball/index.html"
@@ -8087,7 +8087,7 @@ msgid ""
 "The recovered function passes two checks: its return values match the "
 "original, and its compiled bytes match the executable."
 msgstr ""
-"Fungsi hasil pemulihan lolos dua pemeriksaan: nilai kembaliannya cocok "
+"Fungsi hasil rekonstruksi lolos dua pemeriksaan: nilai kembaliannya cocok "
 "dengan aslinya, dan byte hasil kompilasinya cocok dengan file program."
 
 #: website/public/showcase/dx-ball/index.html:718
@@ -8129,9 +8129,9 @@ msgid ""
 "at the center and 500 at the right edge. The next part of the audio work is "
 "integrating that value with the game's sound backend."
 msgstr ""
-"Pada skala 1, perhitungan hasil pemulihan mengembalikan −500 di tepi kiri, 0"
-" di tengah, dan 500 di tepi kanan. Bagian berikutnya dari pekerjaan audio "
-"adalah mengintegrasikan nilai itu dengan backend suara game."
+"Pada skala 1, perhitungan hasil rekonstruksi mengembalikan −500 di tepi "
+"kiri, 0 di tengah, dan 500 di tepi kanan. Bagian berikutnya dari pekerjaan "
+"audio adalah mengintegrasikan nilai itu dengan backend suara game."
 
 #. {ph0}: <a href="https://github.com/N0zoM1z0/dx-
 #. ball/blob/a55dca27ec0a07018c1b2c95ae2be027f7d8c3c4/docs/BUILD_MATCHING.md"
@@ -8156,7 +8156,7 @@ msgid ""
 "dependencies, then compare the implementation with the original."
 msgstr ""
 "Pendekatan yang sama dipakai untuk pembaruan partikel, antrean ledakan, dan "
-"pembuatan bonus: periksa fungsi yang relevan, pulihkan state dan "
+"pembuatan bonus: periksa fungsi yang relevan, ungkap state dan "
 "dependensinya, lalu bandingkan implementasinya dengan aslinya."
 
 #: website/public/showcase/dx-ball/index.html:758
@@ -8314,7 +8314,7 @@ msgstr ""
 #: website/public/showcase/index.html:251
 msgctxt "page:showcase/index.html"
 msgid "How an authenticator generates a login code"
-msgstr "Cara aplikasi autentikator membuat kode login"
+msgstr "Cara aplikasi autentikator membuat kode OTP"
 
 #: website/public/showcase/index.html:252
 msgctxt "page:showcase/index.html"
@@ -8335,7 +8335,7 @@ msgstr "Baca studi kasus Android"
 #: website/public/showcase/index.html:275
 msgctxt "page:showcase/index.html"
 msgid "Solve a CTF flag checker"
-msgstr "Pecahkan pemeriksa flag CTF"
+msgstr "Pecahkan soal flag checker CTF"
 
 #: website/public/showcase/index.html:276
 msgctxt "page:showcase/index.html"
@@ -8399,7 +8399,7 @@ msgstr "Baca studi kasus Notion"
 #: website/public/showcase/index.html:352
 msgctxt "page:showcase/index.html"
 msgid "How TH04 aims a ring of bullets"
-msgstr "Bagaimana TH04 membidikkan lingkaran peluru"
+msgstr "Bagaimana TH04 membidikkan formasi peluru melingkar"
 
 #: website/public/showcase/index.html:353
 msgctxt "page:showcase/index.html"
@@ -8410,8 +8410,8 @@ msgid ""
 msgstr ""
 "Periksa fungsi pembantu sudut 16-bit asli dengan REA. Cocokkan operasi "
 "perkalian, pembagian, dan koordinatnya dengan C++ yang mudah dibaca, lalu "
-"lihat bagaimana operasi itu menghasilkan lingkaran peluru yang membidik "
-"pemain."
+"lihat bagaimana operasi itu menghasilkan formasi peluru melingkar yang "
+"membidik pemain."
 
 #: website/public/showcase/index.html:364
 msgctxt "page:showcase/index.html"
@@ -9083,9 +9083,9 @@ msgid ""
 "A ring of bullets starts with a short angle calculation. Use REA to inspect "
 "the original DOS function, then follow its instructions into readable C++."
 msgstr ""
-"Lingkaran peluru berawal dari perhitungan sudut yang singkat. Gunakan REA "
-"untuk memeriksa fungsi DOS aslinya, lalu ikuti instruksinya hingga menjadi "
-"C++ yang mudah dibaca."
+"Formasi peluru melingkar berawal dari perhitungan sudut yang singkat. "
+"Gunakan REA untuk memeriksa fungsi DOS aslinya, lalu ikuti instruksinya "
+"hingga menjadi C++ yang mudah dibaca."
 
 #: website/public/showcase/th04/index.html:246
 msgctxt "page:showcase/th04/index.html"
@@ -9186,7 +9186,7 @@ msgstr "Dalam studi kasus ini"
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid "{ph0}The bullet ring{ph1}"
-msgstr "{ph0}Lingkaran peluru{ph1}"
+msgstr "{ph0}Formasi peluru melingkar{ph1}"
 
 #. {ph0}: <a href="#rea">
 #. {ph1}: </a>
@@ -9223,7 +9223,7 @@ msgstr "{ph0}Proyek lengkap{ph1}"
 #: website/public/showcase/th04/index.html:304
 msgctxt "page:showcase/th04/index.html"
 msgid "How a ring aims at the player"
-msgstr "Bagaimana lingkaran peluru membidik pemain"
+msgstr "Bagaimana formasi peluru melingkar membidik pemain"
 
 #: website/public/showcase/th04/index.html:305
 msgctxt "page:showcase/th04/index.html"
@@ -9232,9 +9232,9 @@ msgid ""
 " calculates the direction of each bullet. The same ring can face a fixed "
 "direction or turn toward the player."
 msgstr ""
-"Serangan Elly meminta lingkaran peluru yang dibidikkan dengan jumlah awal "
-"16. Satu fungsi pembantu menghitung arah setiap peluru. Lingkaran yang sama "
-"bisa menghadap arah tetap atau berbelok ke arah pemain."
+"Serangan Elly meminta formasi peluru melingkar yang dibidikkan dengan jumlah"
+" awal 16. Satu fungsi pembantu menghitung arah setiap peluru. Formasi yang "
+"sama bisa menghadap arah tetap atau berbelok ke arah pemain."
 
 #. {ph0}: <span class="terminal-dots" aria-hidden="true" >
 #. {ph1}: <i>
@@ -9272,8 +9272,8 @@ msgid ""
 "it at the player. Explain the calculation and show the code.{ph3}{ph4}{ph5}"
 msgstr ""
 "{ph0}›{ph1}{ph2}Gunakan REA untuk mencari tahu bagaimana TH04 membuat "
-"lingkaran peluru dan membidikkannya ke pemain. Jelaskan perhitungannya dan "
-"tunjukkan kodenya.{ph3}{ph4}{ph5}"
+"formasi peluru melingkar dan membidikkannya ke pemain. Jelaskan "
+"perhitungannya dan tunjukkan kodenya.{ph3}{ph4}{ph5}"
 
 #: website/public/showcase/th04/index.html:335
 msgctxt "page:showcase/th04/index.html"
@@ -9312,12 +9312,12 @@ msgstr ""
 #: website/public/showcase/th04/index.html:368
 msgctxt "page:showcase/th04/index.html"
 msgid "The firing template in the recovered source"
-msgstr "Templat tembakan dalam kode sumber hasil pemulihan"
+msgstr "Templat tembakan dalam kode sumber hasil rekonstruksi"
 
 #: website/public/showcase/th04/index.html:373
 msgctxt "page:showcase/th04/index.html"
 msgid "Elly's ring attack · source excerpt"
-msgstr "Serangan lingkaran Elly · cuplikan kode sumber"
+msgstr "Serangan formasi melingkar Elly · cuplikan kode sumber"
 
 #. {ph0}: <a
 #. href="https://github.com/N0zoM1z0/th04/blob/0d72e9801a5c14c10384efcbb6734ceccb74ee63/src/main/boss/elly_phase_ring16.cpp#L26"
@@ -9368,7 +9368,7 @@ msgstr ""
 #: website/public/showcase/th04/index.html:435
 msgctxt "page:showcase/th04/index.html"
 msgid "Read the ring's multiply and divide"
-msgstr "Baca perkalian dan pembagian untuk lingkaran"
+msgstr "Baca perkalian dan pembagian untuk formasi melingkar"
 
 #. {ph0}: <code>SI</code>
 #. {ph1}: <code>DS:53AF</code>
@@ -9399,7 +9399,7 @@ msgid ""
 "operations behind them."
 msgstr ""
 "Operan instruksi memperlihatkan dua selisih koordinat dan fungsi pembantu "
-"arah. Nilai kembaliannya ditambahkan ke sudut relatif lingkaran. Nama dari "
+"arah. Nilai kembaliannya ditambahkan ke sudut relatif formasi. Nama dari "
 "kode sumber membuat alamat-alamat itu mudah dibaca; REA memungkinkan agen "
 "memeriksa operasi asli di baliknya."
 
@@ -9416,8 +9416,8 @@ msgid ""
 "spreads, stacks and random patterns."
 msgstr ""
 "Pilih satu langkah untuk mencocokkan instruksi asli dengan perhitungan "
-"sudut. Ringkasan ini mengikuti jalur lingkaran yang dibidikkan; kode sumber "
-"lengkap juga menangani pola sebaran, tumpukan, dan acak."
+"sudut. Ringkasan ini mengikuti jalur formasi melingkar yang dibidikkan; kode"
+" sumber lengkap juga menangani pola sebaran, tumpukan, dan acak."
 
 #. {ph0}: <span>
 #. {ph1}: </span>
@@ -9467,7 +9467,7 @@ msgstr "REA · instruksi 16-bit asli"
 #: website/public/showcase/th04/index.html:584
 msgctxt "page:showcase/th04/index.html"
 msgid "Readable C++ · aimed-ring summary"
-msgstr "C++ yang mudah dibaca · ringkasan lingkaran yang dibidikkan"
+msgstr "C++ yang mudah dibaca · ringkasan formasi melingkar yang dibidikkan"
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
@@ -9480,7 +9480,7 @@ msgid ""
 "{ph2}. In a 16-bullet ring, this member index runs from 0 through 15."
 msgstr ""
 "{ph0}01 · Baca indeks peluru.{ph1} Argumen dari stack dimuat ke {ph2}. Pada "
-"lingkaran 16 peluru, indeks anggota ini berjalan dari 0 sampai 15."
+"formasi melingkar 16 peluru, indeks anggota ini berjalan dari 0 sampai 15."
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
@@ -9511,7 +9511,7 @@ msgid ""
 msgstr ""
 "{ph0}03 · Tambahkan arah ke pemain.{ph1} Dua pengurangan membentuk koordinat"
 " pemain dikurangi titik asal. Fungsi pembantu arah mengembalikan sudut dalam"
-" {ph2}; menambahkannya memutar seluruh lingkaran ke arah pemain."
+" {ph2}; menambahkannya memutar seluruh formasi ke arah pemain."
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
@@ -9552,15 +9552,15 @@ msgid ""
 " The C++ above is a readable summary. Compiler checks below apply to the "
 "maintained source in the linked project."
 msgstr ""
-"Assembly ini memilih cabang lingkaran yang dibidikkan, perhitungan bidikan, "
-"dan operasi simpan terakhir. C++ di atas adalah ringkasan yang mudah dibaca."
-" Pemeriksaan kompiler di bawah berlaku untuk kode sumber yang dipelihara "
-"dalam proyek yang ditautkan."
+"Assembly ini memilih cabang formasi melingkar yang dibidikkan, perhitungan "
+"bidikan, dan operasi simpan terakhir. C++ di atas adalah ringkasan yang "
+"mudah dibaca. Pemeriksaan kompiler di bawah berlaku untuk kode sumber yang "
+"dipelihara dalam proyek yang ditautkan."
 
 #: website/public/showcase/th04/index.html:652
 msgctxt "page:showcase/th04/index.html"
 msgid "Read the maintained ring and aim source"
-msgstr "Baca kode sumber lingkaran dan bidikan yang dipelihara"
+msgstr "Baca kode sumber formasi melingkar dan bidikan yang dipelihara"
 
 #. {ph0}: <a
 #. href="https://github.com/N0zoM1z0/th04/blob/0d72e9801a5c14c10384efcbb6734ceccb74ee63/src/main/bullet/add_impl.hpp#L4"
@@ -9581,8 +9581,8 @@ msgid ""
 "{ph0}Ring macro{ph1} · {ph2}Aim and velocity source{ph3} · {ph4}Angle "
 "representation{ph5}"
 msgstr ""
-"{ph0}Makro lingkaran{ph1} · {ph2}Kode sumber bidikan dan kecepatan{ph3} · "
-"{ph4}Representasi sudut{ph5}"
+"{ph0}Makro formasi melingkar{ph1} · {ph2}Kode sumber bidikan dan "
+"kecepatan{ph3} · {ph4}Representasi sudut{ph5}"
 
 #: website/public/showcase/th04/index.html:701
 msgctxt "page:showcase/th04/index.html"
@@ -9835,8 +9835,8 @@ msgctxt "page:showcase/th04/index.html"
 msgid ""
 "TH04 fixed and aimed bullet rings; scroll horizontally on smaller screens"
 msgstr ""
-"Lingkaran peluru TH04 yang tetap dan yang dibidikkan; gulir ke samping di "
-"layar kecil"
+"Formasi peluru melingkar TH04 yang tetap dan yang dibidikkan; gulir ke "
+"samping di layar kecil"
 
 #: website/public/showcase/th04/index.html:351
 msgctxt "page:showcase/th04/index.html"
@@ -9846,9 +9846,9 @@ msgid ""
 "the highlighted first bullet points toward the player. Both keep a spacing "
 "of 16 angle units, or 22.5 degrees."
 msgstr ""
-"Dua diagram lingkaran berisi 16 peluru. Lingkaran tetap dimulai pada sudut "
-"nol. Menambahkan arah pemain sebesar 40 memutar setiap arah dengan besaran "
-"yang sama; peluru pertama yang disorot mengarah ke pemain. Keduanya "
+"Dua diagram formasi melingkar berisi 16 peluru. Formasi tetap dimulai pada "
+"sudut nol. Menambahkan arah pemain sebesar 40 memutar setiap arah dengan "
+"besaran yang sama; peluru pertama yang disorot mengarah ke pemain. Keduanya "
 "mempertahankan jarak 16 satuan sudut, atau 22,5 derajat."
 
 #: website/public/showcase/th04/index.html:374
@@ -9859,7 +9859,7 @@ msgstr "Salin templat tembakan TH04"
 #: website/public/showcase/th04/index.html:501
 msgctxt "page:showcase/th04/index.html"
 msgid "Follow the TH04 aimed-ring calculation"
-msgstr "Ikuti perhitungan lingkaran peluru yang dibidikkan di TH04"
+msgstr "Ikuti perhitungan formasi peluru melingkar yang dibidikkan di TH04"
 
 #: website/public/showcase/th04/index.html:551
 msgctxt "page:showcase/th04/index.html"
@@ -9869,7 +9869,8 @@ msgstr "Salin cuplikan assembly TH04"
 #: website/public/showcase/th04/index.html:585
 msgctxt "page:showcase/th04/index.html"
 msgid "Copy readable aimed-ring calculation"
-msgstr "Salin perhitungan lingkaran yang dibidikkan dalam versi mudah dibaca"
+msgstr ""
+"Salin perhitungan formasi melingkar yang dibidikkan dalam versi mudah dibaca"
 
 #: website/public/showcase/th04/index.html:864
 msgctxt "page:showcase/th04/index.html"
@@ -10311,7 +10312,7 @@ msgstr "Pertanyaan lanjutan"
 #: website/public/assets/figures/th04-bullet-ring.svg:2
 msgctxt "figure:th04-bullet-ring.svg"
 msgid "TH04: spacing and aiming a ring of bullets"
-msgstr "TH04: memberi jarak dan membidikkan lingkaran peluru"
+msgstr "TH04: memberi jarak dan membidikkan formasi peluru melingkar"
 
 #: website/public/assets/figures/th04-bullet-ring.svg:3
 msgctxt "figure:th04-bullet-ring.svg"
@@ -10330,7 +10331,7 @@ msgstr ""
 #: website/public/assets/figures/th04-bullet-ring.svg:24
 msgctxt "figure:th04-bullet-ring.svg"
 msgid "Fixed ring"
-msgstr "Lingkaran tetap"
+msgstr "Formasi melingkar tetap"
 
 #: website/public/assets/figures/th04-bullet-ring.svg:25
 msgctxt "figure:th04-bullet-ring.svg"
@@ -10340,7 +10341,7 @@ msgstr "Peluru pertama: sudut 0"
 #: website/public/assets/figures/th04-bullet-ring.svg:26
 msgctxt "figure:th04-bullet-ring.svg"
 msgid "Aimed ring"
-msgstr "Lingkaran yang dibidikkan"
+msgstr "Formasi melingkar yang dibidikkan"
 
 #: website/public/assets/figures/th04-bullet-ring.svg:27
 msgctxt "figure:th04-bullet-ring.svg"
@@ -10565,7 +10566,7 @@ msgstr "Hasil byte REA · ditafsirkan sebagai double little-endian"
 #: website/public/guides/native/index.html:472
 msgctxt "page:guides/native/index.html"
 msgid "Recovered C · excerpt"
-msgstr "C hasil pemulihan · cuplikan"
+msgstr "C hasil rekonstruksi · cuplikan"
 
 #: website/public/index.html:568 website/public/index.html:1329
 msgctxt "page:index.html"
@@ -10767,7 +10768,7 @@ msgstr "Temuan REA"
 #: website/public/showcase/index.html:313
 msgctxt "page:showcase/index.html"
 msgid "Recovered C"
-msgstr "C hasil pemulihan"
+msgstr "C hasil rekonstruksi"
 
 #: website/public/showcase/index.html:314
 msgctxt "page:showcase/index.html"
@@ -10812,7 +10813,7 @@ msgstr "Perhitungan sudut"
 #: website/public/showcase/index.html:362
 msgctxt "page:showcase/index.html"
 msgid "Bullet ring"
-msgstr "Lingkaran peluru"
+msgstr "Formasi peluru melingkar"
 
 #: website/public/showcase/notion/index.html:345
 msgctxt "page:showcase/notion/index.html"
@@ -10884,7 +10885,7 @@ msgstr "C++ yang dipelihara yang sesuai"
 #: website/public/showcase/th04/index.html:655
 msgctxt "page:showcase/th04/index.html"
 msgid "Ring macro · TH04 branch, excerpt"
-msgstr "Makro lingkaran · cabang TH04, cuplikan"
+msgstr "Makro formasi melingkar · cabang TH04, cuplikan"
 
 #: website/public/showcase/th04/index.html:665
 msgctxt "page:showcase/th04/index.html"
@@ -11232,8 +11233,8 @@ msgid ""
 "digit login code, explain why it changes every 30 seconds, and rebuild a "
 "small demo where I can change the time.{ph4}{ph5}{ph6}"
 msgstr ""
-"{ph0}›{ph1}{ph2}Analisis {ph3} dengan REA. Jelaskan cara kode login enam "
-"digit dibuat dan mengapa berubah setiap 30 detik. Buat demo kecil yang "
+"{ph0}›{ph1}{ph2}Analisis {ph3} dengan REA. Jelaskan cara kode OTP enam digit"
+" dibuat dan mengapa berubah setiap 30 detik. Buat demo kecil yang "
 "memungkinkan saya mengubah waktu.{ph4}{ph5}{ph6}"
 
 #. {ph0}: <span translate="no">preload.js</span>
@@ -11494,7 +11495,7 @@ msgstr ""
 " yang dapat dilakukan agen dengan akses ke suatu program dan cara untuk "
 "memeriksa kerjanya. Sebagian besar pengalaman saya berasal dari "
 "merekonstruksi game, terutama Touhou. Karena saya telah mengubah model, "
-"repositori menyimpan catatan tentang apa yang berhasil dipulihkan oleh "
+"repositori menyimpan catatan tentang apa yang berhasil direkonstruksi oleh "
 "setiap sesi."
 
 #: website/public/blog/reverse-engineering-models/index.html:314
@@ -12676,7 +12677,7 @@ msgstr "Android · Analisis APK"
 #: website/public/index.html:1334
 msgctxt "page:index.html"
 msgid "How an authenticator generates a login code"
-msgstr "Cara autentikator membuat kode masuk"
+msgstr "Cara autentikator membuat kode OTP"
 
 #: website/public/index.html:1339
 msgctxt "page:index.html"
@@ -13976,8 +13977,8 @@ msgid ""
 "Trace Aegis's six-digit login code through its released APK, then move a "
 "demo clock to see why it changes every 30 seconds."
 msgstr ""
-"Telusuri kode login enam digit Aegis dalam APK yang dirilis, lalu gerakkan "
-"jam demo untuk melihat mengapa kodenya berubah setiap 30 detik."
+"Telusuri kode OTP enam digit Aegis dalam APK yang dirilis, lalu gerakkan jam"
+" demo untuk melihat mengapa kodenya berubah setiap 30 detik."
 
 #: website/public/index.html:1346
 msgctxt "page:index.html"
@@ -14074,7 +14075,7 @@ msgid ""
 "original.{ph3}{ph4}{ph5}"
 msgstr ""
 "{ph0}›{ph1}{ph2}Gunakan REA untuk merekonstruksi game ini dari file program-"
-"nya. Pulihkan logika gameplay dalam C dan uji dengan versi "
+"nya. Rekonstruksi logika gameplay dalam C dan uji dengan versi "
 "aslinya.{ph3}{ph4}{ph5}"
 
 #. {ph0}: <a href="showcase/dx-ball/">
@@ -15778,7 +15779,7 @@ msgstr ""
 #: website/public/index.html:6
 msgctxt "page:index.html"
 msgid "REA: Reverse Engineer Anything, Reimagine Everything"
-msgstr "REA: Rekayasa Balik Apa Saja, Bayangkan Ulang Segalanya"
+msgstr "REA: Reverse Engineer Anything, Reimagine Everything"
 
 #: website/public/index.html:7
 msgctxt "page:index.html"
@@ -15786,8 +15787,8 @@ msgid ""
 "Reverse engineer anything, reimagine everything. REA lets your AI agent "
 "understand how any app, game or website works, no source code needed. Free."
 msgstr ""
-"Rekayasa balik apa saja, bayangkan ulang segalanya. REA membantu agen AI "
-"Anda memahami cara kerja aplikasi, game, atau situs web apa pun, tanpa kode "
+"Reverse engineer anything, reimagine everything. REA membantu agen AI Anda "
+"memahami cara kerja aplikasi, game, atau situs web apa pun, tanpa kode "
 "sumber. Gratis."
 
 #: website/public/examples/dino-lab/index.html:6
@@ -15887,8 +15888,8 @@ msgstr ""
 "Agen Anda memakai temuan ini untuk menjelaskan cara kerja sesuatu, atau "
 "menulis kode baru yang berperilaku sama dan bisa Anda uji. {ph0}Perhitungan "
 "DX-Ball{ph1} menunjukkan fungsi yang dibangun ulang dalam C dan dikompilasi "
-"menjadi byte yang sama dengan aslinya, sedangkan {ph2}pemeriksa flag "
-"CTF{ph3} menunjukkan proses yang sama pada program yang lebih kecil."
+"menjadi byte yang sama dengan aslinya, sedangkan {ph2}flag checker CTF{ph3} "
+"menunjukkan proses yang sama pada program yang lebih kecil."
 
 #: website/public/faq/index.html:555
 msgctxt "page:faq/index.html"
@@ -16232,7 +16233,7 @@ msgid ""
 "{ph0}Solve a CTF flag checker{ph1}{ph2}Turn a binary's checks into "
 "equations.{ph3}"
 msgstr ""
-"{ph0}Pecahkan pemeriksa flag CTF{ph1}{ph2}Ubah pemeriksaan dalam biner "
+"{ph0}Pecahkan soal flag checker CTF{ph1}{ph2}Ubah pemeriksaan dalam biner "
 "menjadi persamaan.{ph3}"
 
 #. {ph0}: <a href="../reverse-engineering-with-ai/" >
@@ -16431,9 +16432,9 @@ msgid ""
 " it. You can then ask a follow-up, just as you would with a colleague."
 msgstr ""
 "Dengan agen AI, Anda mulai dari pertanyaan biasa, misalnya “Di mana aplikasi"
-" ini menyimpan catatan saya?” Agen melihat ke dalam program, mengikuti kode "
-"yang relevan, lalu kembali dengan penjelasan dan lokasi temuannya. Setelah "
-"itu Anda bisa bertanya lanjutan, seperti kepada rekan kerja."
+" ini menyimpan catatan saya?” Agen membedah program, mengikuti kode yang "
+"relevan, lalu kembali dengan penjelasan dan lokasi temuannya. Setelah itu "
+"Anda bisa bertanya lanjutan, seperti kepada rekan kerja."
 
 #: website/public/guides/reverse-engineering-with-ai/index.html:275
 msgctxt "page:guides/reverse-engineering-with-ai/index.html"
@@ -16500,7 +16501,7 @@ msgid ""
 "{ph0}How does an authenticator app make its login codes?{ph1}{ph2}An Android"
 " app, a six-digit code and a clock.{ph3}"
 msgstr ""
-"{ph0}Bagaimana aplikasi autentikator membuat kode login?{ph1}{ph2}Aplikasi "
+"{ph0}Bagaimana aplikasi autentikator membuat kode OTP?{ph1}{ph2}Aplikasi "
 "Android, kode enam digit, dan jam.{ph3}"
 
 #. {ph0}: <a href="../../examples/dino-lab/" >
@@ -16933,7 +16934,7 @@ msgid ""
 "{ph0}To check security.{ph1} Researchers study how a login code is made or "
 "how a suspicious program behaves."
 msgstr ""
-"{ph0}Untuk memeriksa keamanan.{ph1} Peneliti mempelajari cara kode login "
+"{ph0}Untuk memeriksa keamanan.{ph1} Peneliti mempelajari cara kode OTP "
 "dibuat atau cara program mencurigakan berperilaku."
 
 #. {ph0}: <strong>
@@ -17162,8 +17163,8 @@ msgid ""
 "Aegis authenticator makes its six-digit login codes, then rebuild them."
 msgstr ""
 "Cara merekayasa balik aplikasi Android dengan AI: gunakan REA untuk "
-"menemukan cara autentikator Aegis membuat kode login enam digit, lalu bangun"
-" ulang."
+"menemukan cara autentikator Aegis membuat kode OTP enam digit, lalu bangun "
+"ulang."
 
 #: website/public/showcase/dx-ball/index.html:6
 #: website/public/showcase/dx-ball/index.html:109
@@ -17195,7 +17196,7 @@ msgid ""
 "checker."
 msgstr ""
 "Contoh nyata rekayasa balik dengan REA, lengkap dengan kode, gambar, dan "
-"demo: autentikator Android, game DX-Ball, Notion, TH04, dan pemeriksa flag "
+"demo: autentikator Android, game DX-Ball, Notion, TH04, dan flag checker "
 "CTF."
 
 #: website/public/showcase/notion/index.html:6
@@ -17219,7 +17220,7 @@ msgstr ""
 #: website/public/showcase/th04/index.html:122
 msgctxt "page:showcase/th04/index.html"
 msgid "Reverse Engineering a DOS Game: TH04's Bullet Rings — REA"
-msgstr "Rekayasa Balik Game DOS: Lingkaran Peluru TH04 — REA"
+msgstr "Rekayasa Balik Game DOS: Formasi Peluru Melingkar TH04 — REA"
 
 #: website/public/showcase/th04/index.html:7
 msgctxt "page:showcase/th04/index.html"
@@ -17228,8 +17229,8 @@ msgid ""
 " show how a ring of bullets is spaced and aimed at the player."
 msgstr ""
 "Rekayasa balik game DOS tahun 1990-an dengan AI: REA membaca kode asli TH04 "
-"untuk menunjukkan cara lingkaran peluru diberi jarak dan diarahkan ke "
-"pemain."
+"untuk menunjukkan cara formasi peluru melingkar diberi jarak dan diarahkan "
+"ke pemain."
 
 #. {ph0}: <a href="../get-started/#native">
 #. {ph1}: </a>
@@ -17405,7 +17406,7 @@ msgstr "Lacak panggilan"
 #: website/public/index.html:682
 msgctxt "page:index.html"
 msgid "Recover the rule"
-msgstr "Pulihkan aturan"
+msgstr "Ungkap aturannya"
 
 #: website/public/index.html:735
 msgctxt "page:index.html"
@@ -17617,8 +17618,8 @@ msgid ""
 "behind each answer."
 msgstr ""
 "Sendirian, agen sulit melihat isi aplikasi yang sudah jadi. REA memberinya "
-"alat untuk melihat ke dalam aplikasi, game, dan situs web, serta menunjukkan"
-" bukti di balik setiap jawaban."
+"alat untuk membedah aplikasi, game, dan situs web, serta menunjukkan bukti "
+"di balik setiap jawaban."
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
@@ -18076,7 +18077,7 @@ msgstr "Salin perintah penghapusan REA"
 msgctxt "page:showcase/ctf/index.html"
 msgid "DownUnderCTF 2023 · masked squares flag checker · Easy · Linux x86-64"
 msgstr ""
-"DownUnderCTF 2023 · pemeriksa flag masked squares · Mudah · Linux x86-64"
+"DownUnderCTF 2023 · flag checker masked squares · Mudah · Linux x86-64"
 
 #: website/public/showcase/dx-ball/index.html:242
 msgctxt "page:showcase/dx-ball/index.html"
@@ -18363,7 +18364,7 @@ msgstr "Lihat cara jawabannya diperiksa"
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "Reverse engineer anything.{ph0}Reimagine everything."
-msgstr "Rekayasa balik apa saja.{ph0}Bayangkan ulang segalanya."
+msgstr "Reverse engineer anything.{ph0}Reimagine everything."
 
 #: website/public/index.html:263
 msgctxt "page:index.html"

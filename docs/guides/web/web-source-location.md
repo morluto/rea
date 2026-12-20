@@ -70,6 +70,14 @@ on generated line 1:
   `generated-only`, so neither point inherits the original position from
   column 1.
 
+When selecting a point from an indexed map, both fields in a section's
+`offset` are zero-based. The column offset applies only to the section's
+first generated line. For example, a single section with
+`offset: { "line": 1, "column": 2 }` and `mappings: "AAAA;AACA"` in its
+embedded map starts at CLI line 2, column 2. Selecting line 2, column 1
+returns no matches. On line 3 the next segment already starts at column 0,
+as shown by `lookup.matched_generated_position`.
+
 Adjacent indexed sections may contribute mappings at the same generated
 position. Those candidates are retained together, with their own section,
 source, name and embedded-content identities. A mapping strictly after the

@@ -333,10 +333,13 @@ export const replaceDelimited = (
 export const someJsonScalar = (
   value: JsonValue | undefined,
   test: (scalar: string | number | boolean | null) => boolean,
+  testKey?: (key: string) => boolean,
 ): boolean => {
   const pending: JsonValue[] = value === undefined ? [] : [value];
   for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
     if (typeof next === "object" && next !== null) {
+      if (testKey && !Array.isArray(next) && Object.keys(next).some(testKey))
+        return true;
       for (const child of Array.isArray(next) ? next : Object.values(next))
         pending.push(child);
     } else if (test(next)) return true;
