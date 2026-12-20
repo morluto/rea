@@ -4344,6 +4344,22 @@ class WebsiteTranslationChecks(unittest.TestCase):
             with self.subTest(edits=edits), self.assertRaises(ValueError):
                 apply_edits("abc", edits)
 
+    def test_rebased_urls_keep_directory_semantics_after_dot_segments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            (site / "guide").mkdir(parents=True)
+            source = ('<a href="guide/.?q#top">Guide</a><a href="guide/sub/%2E.">Up</a>'
+                      '<a href="guide">No slash</a><a href="guide.html">File</a>')
+            page = site / "index.html"
+            for available, prefix in (({"guide/index.html"}, ""), (set(), "../")):
+                with self.subTest(available=available):
+                    result = website_i18n.rewrite_edition_tags(root, page, source, {"code": "fr"}, available=available)
+                    self.assertEqual(result, (
+                        f'<a href="{prefix}guide/?q#top">Guide</a><a href="{prefix}guide/">Up</a>'
+                        f'<a href="{prefix}guide">No slash</a><a href="../guide.html">File</a>'
+                    ))
+
     def test_rebased_urls_keep_empty_delimiters(self):
         from website_references import html_references
 
