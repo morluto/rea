@@ -962,6 +962,17 @@ class WebsiteSearchChecks(unittest.TestCase):
             _, errors = VERIFY.check_search_metadata(site, pages)
             self.assertFalse(any("hreflang" in error for error in errors))
 
+    def test_new_rtl_editions_use_the_inventory_direction(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            folder = site / "ckb"
+            folder.mkdir()
+            page = folder / "index.html"
+            for direction in ("ltr", "RTL"):
+                page.write_text(f'<html lang="ckb" dir="{direction}"><h1>Guide</h1></html>')
+                errors = VERIFY.check_site(site, edition_codes={"ckb"}, rtl_codes={"ckb"})[3]
+                self.assertEqual("ckb/index.html: needs dir=rtl" in errors, direction == "ltr")
+
     def test_english_short_routes_keep_their_prefix_in_search_metadata(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory).resolve()
