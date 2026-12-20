@@ -94,7 +94,10 @@ still describes the registry declaration. Read the override in the supplied
 First match the manifests by project and path. Two unrelated packages can
 both declare `json` under `[dependencies]` and produce the same
 `dependency_key`. Use that key to match rows within the selected manifest,
-then compare the reported package name and requirement.
+then compare `name`, `alias`, `requirement`, `source`, `source_detail`,
+`registry`, `features`, `optional` and `default_features`. For a Git
+dependency, changing only `rev` changes `source_detail` even when the key,
+package name and version requirement stay the same.
 
 For example, start with `json = { package = "serde_json", version = "1" }`.
 
