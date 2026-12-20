@@ -259,6 +259,29 @@ class AgentPublishingChecks(unittest.TestCase):
                                  ["Command", "Result", "ls | sort", "Sorted files", "Read | write", "Both"])
                 self.assertEqual(rendered.select_one("td code").text, "ls | sort")
 
+    def test_failed_archive_write_keeps_previous_download(self):
+        from unittest.mock import patch
+        from website_agents import SKILL_ARCHIVE_PATH
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            archive = site / SKILL_ARCHIVE_PATH
+            archive.parent.mkdir(parents=True)
+            archive.write_bytes(b"previous")
+            write = Path.write_bytes
+
+            def partial_write(path, data):
+                write(path, data[:5])
+                raise OSError("disk full")
+
+            with patch("website_agents.subprocess.run") as run, patch.object(Path, "write_bytes", partial_write):
+                run.return_value.returncode = 0
+                run.return_value.stdout = json.dumps({"name": "reverse-engineer-anything", "description": "Example"})
+                with self.assertRaisesRegex(OSError, "disk full"):
+                    prepare_discovery(ROOT, site)
+            self.assertEqual(archive.read_bytes(), b"previous")
+            self.assertEqual(list(archive.parent.iterdir()), [archive])
+
     def test_unreadable_reference_preserves_the_published_archive(self):
         with tempfile.TemporaryDirectory() as directory:
             from unittest.mock import patch
