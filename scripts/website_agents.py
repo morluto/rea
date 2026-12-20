@@ -113,7 +113,6 @@ class ReadingMarkdown(MarkdownConverter):
         if "_inline" not in parent_tags:
             text = re.sub(r"(?<!\S)(#+)\s*$", r"\\\1", text)
             if self.options["heading_style"].lower() == "atx" and el.find(("code", "kbd", "samp")) is not None:
-                # Markdownify collapses whitespace even inside formatted code spans.
                 line = re.sub(r"\r\n?|\n", " ", text.strip())
                 return f"\n\n{'#' * max(1, min(6, n))} {line}\n\n"
         return super().convert_hN(n, el, text, parent_tags)
