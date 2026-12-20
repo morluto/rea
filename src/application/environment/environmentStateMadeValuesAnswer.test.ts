@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
+import type { TimedCaptureRow } from "../../../tests/fixtures/analysisView.js";
+import type { JsonValue } from "../../domain/jsonValue.js";
 
 import {
   BULK_TASK_ROWS,
   CHOSEN_ID_TASK_ROWS,
   COUNTED_TASK_ROWS,
+  THREE_COUNTED_TASK_ROWS,
 } from "../../../tests/fixtures/environmentStateMadeValues.js";
 import {
   objectBody,
@@ -96,4 +99,102 @@ describe("served creates that count and make values", () => {
     );
     expect(other["tasks"]).toMatchObject([{ project_id: 7 }]);
   });
+});
+
+it("keeps counters for slash-bearing made object paths independent", () => {
+  const withCounters = (value: JsonValue | undefined): JsonValue => {
+    if (Array.isArray(value)) return value.map(withCounters);
+    const task = objectBody(value);
+    if (task["subscription"] === null)
+      return { ...task, "subscription/entry": null };
+    const subscription = objectBody(task["subscription"]);
+    const { id, ...fields } = subscription;
+    if (typeof id !== "number") throw new Error("Expected a subscription id");
+    return {
+      ...task,
+      subscription: { ...fields, "entry/id": id },
+      "subscription/entry": { ...fields, id: id + 100 },
+    };
+  };
+  const tasks = servedFrom(
+    THREE_COUNTED_TASK_ROWS.map(([method, path, response, ...rest]) => [
+      method,
+      path,
+      withCounters(response),
+      ...rest,
+    ]),
+  );
+  expect(tasks.state.writes.get("post_projects_tasks_by_id")).toMatchObject({
+    served: true,
+  });
+  const create = (title: string) => {
+    const receipt = objectBody(
+      tasks.answer("post_projects_tasks_by_id", {
+        id: "5",
+        body: { title },
+      }).body,
+    );
+    return objectBody(
+      tasks.answer("get_tasks_by_id", { id: String(receipt["id"]) }).body,
+    );
+  };
+  expect(create("Check the lantern")).toMatchObject({
+    subscription: { "entry/id": 21 },
+    "subscription/entry": { id: 121 },
+  });
+  expect(create("Replace the wick")).toMatchObject({
+    subscription: { "entry/id": 22 },
+    "subscription/entry": { id: 122 },
+  });
+});
+
+it("keeps a collection sequence independent of a field containing its path", () => {
+  const other = "index /api/tasks";
+  const withOtherField = (value: JsonValue | undefined): JsonValue => {
+    if (Array.isArray(value)) return value.map(withOtherField);
+    const task = objectBody(value);
+    return { ...task, [other]: Number(task["id"]) + 100 };
+  };
+  const tasks = servedFrom(
+    COUNTED_TASK_ROWS.map<TimedCaptureRow>(
+      ([method, path, response, ...rest]) => {
+        const observed = withOtherField(response);
+        if (method !== "POST") return [method, path, observed, ...rest];
+        const [status, request, ...timing] = rest;
+        if (status === undefined)
+          throw new Error("Expected a recorded POST status");
+        const task = objectBody(observed);
+        return [
+          method,
+          path,
+          task,
+          status,
+          {
+            ...objectBody(request),
+            [other]: task[other]!,
+            ...(task["index"] === 15 ? { index: 15 } : {}),
+          },
+          ...timing,
+        ];
+      },
+    ),
+  );
+  expect(tasks.state.writes.get("post_projects_tasks_by_id")).toMatchObject({
+    served: true,
+    rules: expect.arrayContaining([
+      expect.objectContaining({
+        field: "index",
+        rule: "sequence",
+        scope: "collection",
+        sent: true,
+      }),
+    ]),
+  });
+  const result = objectBody(
+    tasks.answer("post_projects_tasks_by_id", {
+      id: "5",
+      body: { title: "Test the signal lamp", index: 7, [other]: 999 },
+    }).body,
+  );
+  expect(result).toMatchObject({ index: 7, [other]: 999 });
 });

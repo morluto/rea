@@ -129,6 +129,46 @@ describe("portable PE resource parsing", () => {
     },
   );
 
+  it("keeps named and numeric languages distinct in shared icon candidate lists", async () => {
+    const group = Buffer.alloc(20);
+    group.writeUInt16LE(1, 2);
+    group.writeUInt16LE(1, 4);
+    group.writeUInt32LE(4, 14);
+    group.writeUInt16LE(1, 18);
+    const fixture = peResourceFixture(false, [
+      { type: 3, name: 1, language: 7, payload: Buffer.alloc(8) },
+      { type: 3, name: 1, language: "7", payload: Buffer.alloc(4) },
+      ...["7", 7, 8].map((language) => ({
+        type: 14,
+        name: 42,
+        language,
+        payload: group,
+      })),
+    ]);
+    const result = await parse(fixture.bytes);
+    const images = result.icon_groups.map(({ images }) => images[0]);
+    expect(images).toMatchObject([
+      {
+        candidate_resource_indices: [0, 1],
+        same_language_resource_index: 0,
+        size_matches: true,
+      },
+      {
+        candidate_resource_indices: [0, 1],
+        same_language_resource_index: 1,
+        size_matches: false,
+      },
+      {
+        candidate_resource_indices: [0, 1],
+        same_language_resource_index: null,
+        size_matches: null,
+      },
+    ]);
+    expect(images[0]?.candidate_resource_indices).not.toBe(
+      images[1]?.candidate_resource_indices,
+    );
+  });
+
   it("distinguishes an absent resource directory from a present empty tree", async () => {
     const fixture = peResourceFixture(false, []);
     expect(await parse(fixture.bytes)).toMatchObject({

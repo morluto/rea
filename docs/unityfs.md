@@ -48,12 +48,50 @@ encryption/padding flag is interpreted by producer revision, and ambiguous
 revisions retain unknown layout coverage. Unread block counts and data offsets
 are null, never invented zeroes.
 
-These are malformed-input errors: a declared size that exceeds the input file
-or excludes its header, directory or data blocks; node paths outside the block
-stream; and counts that cannot fit their table. Directory and data ranges use
-the declared bundle extent, so appended carrier bytes neither replace an
-end-positioned directory nor become members. Coverage is then unknown, and a
-limitation gives their length and starting offset.
+When an inventory lists only the root, read `directory_status` alongside
+`engine_version` in the root's `format_metadata`. For example, a format 8
+bundle with `flags` 579 (`0x243`) can give three different results depending
+on the declared revision.
+
+- `2019.4.20f1` gives `encrypted`.
+- `0.0.0` gives `unsupported-layout` because the flag meaning is ambiguous.
+- `2021.3.32f1c1` uses the bit for padding. A readable directory gives
+  `available` and exposes its members.
+
+In the first two cases, `block_count`, `data_start` and `data_hash` are
+`null`. The inventory leaves the bundle's contents unknown.
+
+These are malformed-input errors: a declared size that excludes the bundle's
+header, directory or data blocks; node paths outside the block stream; and
+counts that cannot fit their table. A header cut off by the end of the file,
+or a declared size that exceeds the file, is reported as `truncated`; a short
+header also reports `details.available_bytes` and `details.required_bytes`.
+`required_bytes` is exact when the cut falls inside the eight-byte `UnityFS\0`
+signature or after both version strings. When the cut falls inside the player
+or engine version string, its NUL terminator has not been read yet, so
+`required_bytes` is only a lower bound and the message says `at least`.
+Directory and data ranges use the declared bundle extent, so appended carrier
+bytes neither replace an end-positioned directory nor become members. Coverage
+is then unknown, and a limitation gives their length and starting offset.
+
+## Extract a readable member from a partially readable bundle
+
+If the directory is available but a block uses unsupported compression,
+check `hash_status` on each member. For example, suppose `first.txt` fits
+in a plain block and `second.txt` occupies a separate block with compression
+code 4. Inventory reports `unknown` coverage, with `verified` for the first
+member and `unavailable` for the second. Extracting both fails without
+publishing either file.
+
+Run `rea inspect-artifact ./sample.bundle --detail complete --json` and
+find `first.txt` in the inventory substep. Set `first_id` to that row's
+`occurrence_id` and select it alone in a new output directory:
+
+```sh
+rea extract-artifact ./sample.bundle --occurrence-id "$first_id" --output-root "$PWD/selected" --json
+```
+
+This reads the first member without decoding the second block.
 
 ## Resource bounds
 
@@ -87,9 +125,14 @@ rea inspect-artifact assets/hotfix.bundle --detail summary \
 rea extract-artifact assets/hotfix.bundle --json
 ```
 
-Detection is byte-based on the `UnityFS\0` signature, so `.bundle`, `.ab`,
-`assets_*` YooAsset bundles and extensionless files all classify as `unityfs`
-containers.
+REA checks the `UnityFS\0` signature regardless of filename, including
+`.bundle`, `.ab`, `assets_*` YooAsset bundles and extensionless files.
+If the file ends immediately after `UnityFS`, REA can still identify the
+container. `inspect-artifact --json` reports `unsupported_target` with
+`details.format` set to `unityfs` and `details.failure_kind` set to
+`truncated`. The 8 bytes in `details.required_bytes` cover only the
+signature including its NUL terminator. Retrieve the complete bundle
+before retrying.
 
 ## Verification scope
 

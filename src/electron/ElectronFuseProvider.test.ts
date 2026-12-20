@@ -261,6 +261,36 @@ describe("Electron fuse wire reading", () => {
     expect(missing.runtime_implications).toEqual([]);
     expect(missing.limitations.join(" ")).toContain("unknown, not disabled");
   });
+
+  it.each([4, 12, 31])(
+    "reports a %i-byte sentinel prefix at the end of the file as truncated",
+    async (length) => {
+      const root = await createTestTempDirectory(
+        "rea-electron-fuses-cut-sentinel-",
+      );
+      const path = join(root, "cut");
+      await writeFile(
+        path,
+        thinMacho(0x0100000c, FUSE_SENTINEL.subarray(0, length)),
+      );
+      const report = await inspect(path);
+      expect(report.slices[0]).toMatchObject({
+        sentinel_count: 1,
+        sentinels: [
+          {
+            sentinel_offset: 32,
+            wire_version: null,
+            declared_length: null,
+            fuses: [],
+            complete: false,
+          },
+        ],
+      });
+      expect(report.limitations.join(" ")).toContain(
+        "sentinel or wire at file offset 32 is truncated",
+      );
+    },
+  );
 });
 
 describe("ELF embedded ASAR integrity applicability", () => {

@@ -14,20 +14,32 @@ relative to the current directory; MCP paths must be absolute.
 
 The complete Evidence includes the artifact path, SHA-256, directory file ranges,
 and callback-array file ranges. `tls` reports the raw data range, index address,
-zero-fill size, characteristics and null-terminated callback array. Callback VAs
+zero-fill size, characteristics and any callbacks before the terminator. Callback VAs
 are hexadecimal strings to preserve 64-bit precision. RVA, mapped file offset,
 and section are derived locations; unknown mappings are `null`.
 TLS template file offsets require file-backed bytes within the declared image;
 file-alignment padding outside a section's virtual extent leaves the offset
 unknown while retaining the stored address range.
 
+When `examined_callbacks` is zero, check `tls` to distinguish three cases.
+
+- With no TLS directory, `tls` is `null`.
+- A TLS directory with `address_of_callbacks: "0x0"` has empty `callbacks`
+  and `callback_array_locations` arrays.
+- A nonzero address can point to an array whose first slot is null.
+  `callbacks` is still empty, but `callback_array_locations` records the
+  terminator's file range, four bytes for PE32 or eight bytes for PE32+.
+
 `load_config` reports fields only when its declared `Size` covers the entire
 field. MSVC x86 images often declare a 64-byte load-config data directory while
-the structure's own `Size` is larger; like the Windows loader, REA reads `Size`
-bytes when they are file-backed in one run, and reports both
-`directory.size` and `size`. `structure_location` is the file range of the
-`Size` bytes REA checked; Evidence locations include it beside the declared
-directory range when the two differ. Unavailable fields are `null`; a covered zero pointer remains `"0x0"`.
+the structure's own `Size` is larger. REA reads 4 bytes for `Size`, checks
+that its declared extent is contiguously file-backed, then rereads up to 512
+bytes from the structure's start to decode fields. The highest supported
+field ends at byte 176 for PE32 and byte 288 for PE32+. The report includes
+both `directory.size` and `size`. `structure_location` gives the entire range
+covered by `Size`. Evidence locations include that range beside the declared
+directory range when they differ. Unavailable fields are `null`. A covered
+zero pointer remains `"0x0"`.
 The report includes the security cookie, PE32 SafeSEH table/count, CFG pointers
 and table/count, address-taken IAT and long-jump tables/counts, EH continuation
 table/count, and XFG check pointer. CHPE and dynamic relocation pointers are raw

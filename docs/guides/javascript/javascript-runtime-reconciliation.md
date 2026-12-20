@@ -32,8 +32,9 @@ not establish loaded-script coverage; see [Electron observation](electron-observ
    beneath the analyzed input root; relocated files, ASAR projections, caches,
    and asset roots need explicit mappings.
 
-The MCP input has this shape; the `analysis` and `runtime_observations` values
-are complete Evidence objects, not only evidence IDs:
+The example below uses complete Evidence objects in place of the placeholder
+strings. In MCP, [retained references](javascript-runtime-observation.md#static-correlation)
+from the same session also work.
 
 ```json
 {
@@ -66,12 +67,19 @@ origins, broaden Electron roots, read files, or authorize source-map access;
 they are caller-declared inference inputs applied only to already-authorized
 locations.
 
-The one-shot CLI accepts either a JSON file path or the same JSON inline. A
-file avoids the operating system's command-line size limit for realistic
-Evidence records:
+The one-shot CLI accepts a JSON file path or inline JSON. When assembling
+a file, use `--detail complete` for the static analysis. With the default
+delivery budget, a larger graph can produce a summary and bundle receipt.
+Passing that wrapper as `static_layers[0].analysis` returns `invalid_request`.
+
+For example, given complete observation Evidence in `runtime.json`, use
+`jq` to embed both records without putting their contents on the command line:
 
 ```bash
-rea reconcile-javascript-runtime reconciliation-input.json --json
+rea analyze-javascript-application ./app --detail complete --json > graph.json &&
+  jq -n --slurpfile graph graph.json --slurpfile runtime runtime.json \
+    '{static_layers: [{role: "application", analysis: $graph[0]}], runtime_observations: [$runtime[0]]}' > reconciliation-input.json &&
+  rea reconcile-javascript-runtime reconciliation-input.json --json
 ```
 
 For a repeatable local check from operator-provided paths, build first and run:

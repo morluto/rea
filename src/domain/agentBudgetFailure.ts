@@ -39,17 +39,154 @@ export const failureEvidence = (
 };
 
 const ELLIPSIS = "…";
+const EMPTY_STRING_BYTES = jsonValueByteLength("");
 
-const shortened = (text: string, bytes: number): string => {
+const shortened = (
+  text: string,
+  bytes: number,
+): { readonly text: string; readonly truncated: boolean } => {
+  const originalBytes = jsonValueByteLength(text);
+  if (originalBytes <= bytes) return { text, truncated: false };
   let low = 0;
-  let high = text.length;
+  let high = Math.max(0, text.length - 1);
   while (low < high) {
     const length = Math.ceil((low + high) / 2);
     if (jsonValueByteLength(text.slice(0, length) + ELLIPSIS) <= bytes)
       low = length;
     else high = length - 1;
   }
-  return text.slice(0, excerptEnd(text, low)) + ELLIPSIS;
+  const candidate = text.slice(0, excerptEnd(text, low)) + ELLIPSIS;
+  return jsonValueByteLength(candidate) < originalBytes
+    ? { text: candidate, truncated: true }
+    : { text, truncated: false };
+};
+
+interface FailureHeadFields {
+  readonly message: string;
+  readonly remediation: { readonly action: string };
+}
+
+interface TruncationCandidate<Head extends FailureHeadFields> {
+  readonly head: Head;
+  readonly truncated: readonly string[];
+  readonly bytes: number;
+}
+
+const evaluateHeadLayout = <Head extends FailureHeadFields>(
+  core: Head,
+  messageBudget: number,
+  remediationBudget: number,
+  build: (
+    head: Head,
+    kept: ReadonlySet<string>,
+    truncated: readonly string[],
+  ) => AnalysisErrorProjection,
+): TruncationCandidate<Head> | undefined => {
+  const nextMessage = shortened(core.message, messageBudget);
+  const nextRemediation = shortened(core.remediation.action, remediationBudget);
+  const truncated = [
+    ...(nextMessage.truncated ? ["message"] : []),
+    ...(nextRemediation.truncated ? ["remediation.action"] : []),
+  ];
+  if (truncated.length === 0) return undefined;
+  const head = {
+    ...core,
+    message: nextMessage.text,
+    remediation: { action: nextRemediation.text },
+  };
+  return {
+    head,
+    truncated,
+    bytes: jsonValueByteLength(build(head, new Set(), truncated) as JsonValue),
+  };
+};
+
+const selectBestFallback = <Head extends FailureHeadFields>(
+  candidates: readonly (TruncationCandidate<Head> | undefined)[],
+  limitBytes: number,
+): TruncationCandidate<Head> | undefined => {
+  const valid = candidates.filter(
+    (candidate): candidate is TruncationCandidate<Head> =>
+      candidate !== undefined,
+  );
+  const fitting = valid.find((candidate) => candidate.bytes <= limitBytes);
+  if (fitting !== undefined) return fitting;
+  return valid.reduce<TruncationCandidate<Head> | undefined>(
+    (best, candidate) =>
+      best === undefined || candidate.bytes < best.bytes ? candidate : best,
+    undefined,
+  );
+};
+
+const truncateFailureHead = <Head extends FailureHeadFields>(
+  core: Head,
+  limitBytes: number,
+  build: (
+    head: Head,
+    kept: ReadonlySet<string>,
+    truncated: readonly string[],
+  ) => AnalysisErrorProjection,
+): { readonly head: Head; readonly truncated: readonly string[] } => {
+  const bareBytes = jsonValueByteLength(
+    build(core, new Set(), []) as JsonValue,
+  );
+  if (bareBytes <= limitBytes) return { head: core, truncated: [] };
+  const frameBytes = (fields: readonly string[]) =>
+    jsonValueByteLength(
+      build(
+        { ...core, message: "", remediation: { action: "" } },
+        new Set(),
+        fields,
+      ) as JsonValue,
+    ) -
+    2 * EMPTY_STRING_BYTES;
+  const messageBytes = jsonValueByteLength(core.message);
+  const remediationBytes = jsonValueByteLength(core.remediation.action);
+  const singleMessageAvailable = limitBytes - frameBytes(["message"]);
+  const singleRemediationAvailable =
+    limitBytes - frameBytes(["remediation.action"]);
+  const singleMessage = () =>
+    evaluateHeadLayout(
+      core,
+      singleMessageAvailable - remediationBytes,
+      remediationBytes,
+      build,
+    );
+  const singleRemediation = () =>
+    evaluateHeadLayout(
+      core,
+      messageBytes,
+      singleRemediationAvailable - messageBytes,
+      build,
+    );
+  let chosen: TruncationCandidate<Head> | undefined;
+  if (remediationBytes <= Math.floor(singleMessageAvailable / 2)) {
+    chosen = singleMessage();
+  } else if (messageBytes <= Math.floor(singleRemediationAvailable / 2)) {
+    chosen = singleRemediation();
+  } else {
+    const available =
+      limitBytes - frameBytes(["message", "remediation.action"]);
+    const messageBudget = Math.floor(available / 2);
+    const twoField = evaluateHeadLayout(
+      core,
+      messageBudget,
+      available - messageBudget,
+      build,
+    );
+    chosen =
+      twoField !== undefined && twoField.bytes <= limitBytes
+        ? twoField
+        : selectBestFallback(
+            remediationBytes <= messageBytes
+              ? [singleMessage(), singleRemediation(), twoField]
+              : [singleRemediation(), singleMessage(), twoField],
+            limitBytes,
+          );
+  }
+  return chosen !== undefined && chosen.bytes < bareBytes
+    ? { head: chosen.head, truncated: chosen.truncated }
+    : { head: core, truncated: [] };
 };
 
 export const boundedFailureSummary = (
@@ -82,28 +219,7 @@ export const boundedFailureSummary = (
   const size = (value: AnalysisErrorProjection) =>
     jsonValueByteLength(value as JsonValue, limitBytes + 1);
 
-  let head = core;
-  let truncated: string[] = [];
-  const bare = build(head, new Set(), truncated);
-  if (size(bare) > limitBytes) {
-    truncated = ["message", "remediation.action"];
-    const fixed = size(
-      build(
-        { ...core, message: ELLIPSIS, remediation: { action: ELLIPSIS } },
-        new Set(),
-        truncated,
-      ),
-    );
-    const share = Math.max(
-      jsonValueByteLength(ELLIPSIS),
-      Math.floor((limitBytes - fixed) / 2) + jsonValueByteLength(ELLIPSIS),
-    );
-    head = {
-      ...core,
-      message: shortened(core.message, share),
-      remediation: { action: shortened(core.remediation.action, share) },
-    };
-  }
+  const { head, truncated } = truncateFailureHead(core, limitBytes, build);
   const kept = new Set<string>();
   const candidates = keys
     .map((key) => ({

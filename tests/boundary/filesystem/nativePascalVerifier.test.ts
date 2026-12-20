@@ -12,7 +12,10 @@ import { basename, join } from "node:path";
 import { expect, it } from "vitest";
 import { createCanonicalTemporaryDirectory } from "../../../scripts/lib/canonical-temporary-directory.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { processHasStopped } from "../../support/process/observePosixProcess.js";
+import {
+  processHasStopped,
+  waitForPosixObservation,
+} from "../../support/process/observePosixProcess.js";
 
 it("uses the canonical spelling for a verifier directory allocated through a symlink", async () => {
   const root = await createTestTempDirectory("rea-pascal-verifier-path-");
@@ -79,32 +82,53 @@ it.skipIf(process.platform !== "darwin")(
           REA_VERIFY_FPC_COMMAND: fakeCompiler,
           REA_VERIFY_TEST_PID_FILE: pidFile,
         },
-        stdio: "ignore",
+        stdio: ["ignore", "ignore", "pipe"],
       },
     );
+    let stderr = "";
+    verifier.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+      stderr = (stderr + chunk).slice(-4096);
+    });
+    let spawnError: Error | undefined;
+    verifier.once("error", (cause) => {
+      spawnError = cause;
+    });
+    const closed = new Promise<{
+      code: number | null;
+      signal: NodeJS.Signals | null;
+      stderr: string;
+    }>((resolve) => {
+      verifier.once("close", (code, signal) =>
+        resolve({ code, signal, stderr }),
+      );
+    });
     try {
-      const deadline = Date.now() + 10_000;
-      let pids: number[] | undefined;
-      while (Date.now() < deadline) {
-        try {
-          pids = await readCompilerPids();
-          break;
-        } catch (cause: unknown) {
-          if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        }
-      }
-      if (pids === undefined)
-        throw new Error("Timed out waiting for the fake compiler to start");
-      verifier.kill("SIGTERM");
-      const result = await new Promise<{
-        code: number | null;
-        signal: NodeJS.Signals | null;
-      }>((resolve, reject) => {
-        verifier.once("error", reject);
-        verifier.once("close", (code, signal) => resolve({ code, signal }));
+      const pids = await waitForPosixObservation(
+        async () => {
+          if (spawnError !== undefined) throw spawnError;
+          if (verifier.exitCode !== null || verifier.signalCode !== null)
+            throw new Error(
+              "Pascal verifier exited before the fake compiler started",
+              {
+                cause: await closed,
+              },
+            );
+          try {
+            return await readCompilerPids();
+          } catch (cause: unknown) {
+            if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
+            return undefined;
+          }
+        },
+        { interval: 20 },
+      ).catch((cause: unknown) => {
+        throw new Error(
+          `Pascal verifier did not reach fake compiler readiness.\n${stderr}`.trimEnd(),
+          { cause },
+        );
       });
-      expect(result).toEqual({ code: 143, signal: null });
+      verifier.kill("SIGTERM");
+      expect(await closed).toMatchObject({ code: 143, signal: null });
       for (const pid of pids) expect(await processHasStopped(pid)).toBe(true);
       expect(
         (await readdir(root)).filter((name) =>

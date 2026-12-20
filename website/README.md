@@ -45,7 +45,10 @@ python3 scripts/website.py serve
 
 Open <http://127.0.0.1:4173/>. Refresh the browser after editing a file.
 After editing source HTML or a catalog, run `python3 scripts/prepare-website.py`
-to rebuild the preview. `serve` prepares the site once when it starts.
+to rebuild the preview. On startup, `serve` runs `sync` before preparing the
+site. This can rewrite shared regions in `website/public/`. To review drift
+without changing source files, run `python3 scripts/website.py sync --check`
+before starting the server.
 Keep the virtual environment active when preparing assets. CairoSVG needs the
 native Cairo library; the sharing card uses DejaVu Sans. On Debian or Ubuntu,
 install them with `sudo apt-get install libcairo2 fonts-dejavu-core`. On an
@@ -129,8 +132,11 @@ Draft label and robots meta tag when it is ready. The same command accepts
 routes under `guides/` and `showcase/`. New pages still need their own content;
 the scaffold supplies the common structure.
 
-The regions marked `website:sharing`, `website:header` and `website:footer` are
-generated from the templates. Edit the template rather than a generated copy.
+`sync` generates the regions marked `website:theme`, `website:sharing`,
+`website:header` and `website:footer` from the corresponding templates.
+On the [contributors page](#update-contributors), it also regenerates
+`website:contributors` from the saved snapshot and template. Edit the
+template to change a shared region.
 The `.html.tmpl` partials own their generated whitespace; HTML formatter-ignore
 comments keep the repository formatter from changing those regions. Their
 content is checked by `sync --check`, while ordinary page content stays subject
@@ -162,9 +168,21 @@ python3 scripts/website.py links --report /tmp/rea-website-links.json
 ```
 
 GitHub source links are checked through `gh`, including pinned commits and
-branch names containing slashes. Other external links use HTTP. Missing targets
-fail the command; access denials, timeouts and GitHub UI routes are reported as
-unknown and need manual verification. External fragment IDs are not checked.
+branch names containing slashes. Other external links use HTTP. External
+fragment IDs are not checked.
+
+A missing target fails the audit. If the command fails with zero broken links,
+look for `Skipped source files`. The JSON report distinguishes two kinds of
+`unknown` results.
+
+- A row with `url` and `sources` identifies a link that needs manual verification,
+  for example after an access denial or timeout, or for a GitHub UI route.
+  These rows alone do not fail the command.
+- A row with `source` identifies a file the audit could not scan. This fails
+  the command because links in that file may be missing from the report.
+  Use `reason` to correct the source, such as an HTML file with invalid UTF-8,
+  then rerun the audit.
+
 This network audit runs separately so third-party uptime does not block every PR.
 Keep its report outside public assets.
 
@@ -399,9 +417,9 @@ Three case-study previews lead to further investigations. The closing sections
 offer a guided first task and target-specific guides. FAQ, Discord and issue
 links each have their own line explaining their purpose.
 Every content page's header and footer link GitHub, Discord and X. The main
-navigation contains Get started, Showcases, Blog and Guides. FAQ and Contributors
-are in the footer. Utility controls use quiet borders with visible hover and
-keyboard focus states.
+navigation contains Get started, Showcases, Blog, Guides and Contributors. FAQ
+is in the footer, and Contributors is also linked there. Utility controls use
+quiet borders with visible hover and keyboard focus states.
 A right-side table of contents stays visible at widths of 1800px and above,
 with a 48px gap from the content. CSS owns this layout choice; the homepage
 script reads the displayed position when opening or closing the menu.
@@ -535,12 +553,16 @@ uses `ard.json` and `rel="ard"`; AI Catalog uses its separate `ai-catalog.json`
 envelope. Both entries point to the same ZIP with the registered
 `application/zip` media type.
 
-Cloudflare's Worker selects Markdown when an explicit `Accept: text/markdown`
-has higher quality than HTML. HTML wins ties and remains the default. Successful
-reading-page responses include `Vary: Accept` and an alternate Markdown Link;
-Markdown uses `Content-Type: text/markdown; charset=utf-8`. Static `_headers`
-advertises discovery resources, sets discovery CORS to `*`, and supplies MIME
-types. Build-generated HTML `<link>` elements also advertise these resources.
+Cloudflare's Worker compares the `Accept` quality for each representation using
+its most specific matching range: the exact media type, then `text/*`, then
+`*/*`. It serves Markdown when its quality is positive and higher than HTML's.
+HTML wins ties and remains the default. For example,
+`Accept: text/*, text/html;q=0` selects Markdown when the page has a Markdown
+file. Successful reading-page responses include `Vary: Accept` and an alternate
+Markdown Link. Markdown uses `Content-Type: text/markdown; charset=utf-8`.
+Static `_headers` advertises discovery resources, sets discovery CORS to `*`,
+and supplies MIME types. Build-generated HTML `<link>` elements also advertise
+these resources.
 
 GitHub Pages and the Python preview serve the same files and HTML links, with
 direct Markdown URLs such as `guides/javascript/index.md`. They do not execute

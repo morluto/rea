@@ -469,6 +469,29 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     expect(report.rule_files.map((file) => file.path)).toEqual([rule]);
   });
 
+  it("restores a rule path containing dollar patterns literally in diagnostics", async () => {
+    const { root, command, sample, args } = await fixture("match");
+    const directory = join(root, "literal$&rules");
+    await mkdir(directory);
+    const rule = join(directory, "packers.yar");
+    await writeFile(rule, RULE);
+    const service = stubService(command, {
+      ...process.env,
+      YARA_STUB_MODE: "match",
+      YARA_STUB_ARGS: args,
+    });
+    const result = await service.inspect({ path: sample, rule_paths: [rule] });
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    if (!result.ok) return;
+    const report = yaraMatchesSchema.parse(result.value.normalized_result);
+    expect(report.warnings).toEqual([
+      expect.stringContaining(
+        `in ${rule}(2): string "$a" may slow down scanning`,
+      ),
+    ]);
+    expect(report.warnings[0]).not.toContain("rule-0.yar");
+  });
+
   it("never compiles another file when a colon rule path is replaced after hashing", async () => {
     const { root, command, sample, args } = await fixture("resolve");
     const rule = await colonRule(root, "HashedRule");

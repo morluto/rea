@@ -75,16 +75,53 @@ disagreement is reported as a fact, not a refusal:
   and declared regions that overlap the header, level index or each other,
   are named in a limitation and make coverage `unknown`. The reader
   accounts for zero-filled padding before the SGD and before uncompressed
-  levels with known format alignment. Declared regions that fit within the
-  file still list.
+  levels with known format alignment. For `VK_FORMAT_UNDEFINED` levels,
+  such as UASTC, the texel block size comes from `bytesPlane0` when the DFD
+  declares a complete Khronos basic descriptor of a supported version.
+  Declared regions that fit within the file still list.
 
 Coverage is `complete` only when `extent_check` is `consistent`.
 
-A header that breaks its format's structure refuses with a malformed-input
-error that names the format and offset. Examples are a DDS_PIXELFORMAT
+A short KTX header stops inspection before `extent_check` is available.
+Even a file of 6 to 11 bytes identifies KTX or KTX2 if every byte matches
+the start of the corresponding 12-byte identifier. The sixth byte
+distinguishes the versions. `inspect-artifact --json` returns
+`unsupported_target` with `details.failure_kind` set to `truncated` and
+`details.offset` set to 0. Compare `details.available_bytes` with
+`details.required_bytes` (64 for KTX, 80 for KTX2) before retrieving a
+complete copy.
+
+A file of 1 to 3 bytes that matches the start of the four-byte `DDS `
+signature is recognized as `dds`. `inspect-artifact --json` returns
+`unsupported_target` with `details.failure_kind` set to `truncated`,
+`details.offset` set to 4, and `details.available_bytes` and
+`details.required_bytes` set to the file length and 128. The same prefix
+in a longer file is not recognized as DDS.
+
+A file of 1 to 3 bytes that matches the start of the four-byte `glTF`
+signature is recognized as `glb`. `inspect-artifact --json` returns
+`unsupported_target` with `details.failure_kind` set to `truncated`,
+`details.offset` set to 0, and `details.available_bytes` and
+`details.required_bytes` set to the file length and 12. The same prefix
+in a longer file is not recognized as GLB. A file with the complete
+four-byte signature and either no version field or version 2 is also
+recognized; a header of 4 to 11 bytes is reported as truncated with the
+same offset and required length.
+
+A structurally invalid header returns `unsupported_target` with
+`details.failure_kind` set to `malformed` and the format and offset in
+`details`. Examples are a DDS_PIXELFORMAT
 whose size is not 32, a GLB whose first chunk is not JSON or whose chunk
 length is not 4-byte aligned, a KTX endianness marker that is neither byte
-order, and a level count above 32. The GLB JSON chunk is parsed for counts
+order, and a KTX or KTX2 level count above 32.
+
+For example, a count of 33 fails at offset 56 in KTX and offset 40 in KTX2.
+DDS retains `mip_map_count: 33` and leaves `expected_payload_bytes` null.
+A 256×256 BC7 DDS with that count and 65,536 stored payload bytes can
+report `extent_check: "consistent"` and complete coverage. Check whether
+the expected size was derived before concluding that all mips fit.
+
+The GLB JSON chunk is parsed for counts
 only up to 16 MiB. A larger or invalid JSON chunk stays a region, and
 `json_status` says why no counts were read.
 

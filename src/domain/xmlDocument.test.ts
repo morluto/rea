@@ -119,6 +119,24 @@ it("trims attributes and joins only direct character data", () => {
   expect(xmlTrimmedDirectText(item)).toBe("One & two three");
 });
 
+it("keeps source whitespace when the caller opts out of trimming", () => {
+  const parsed = parseXmlDocument(
+    '<item id="  example  " blank=" ">  One <![CDATA[& two]]> three  </item>',
+    { doctype: "reject", lineEndings: "preserve" },
+  );
+  if (!parsed.ok) throw parsed.error;
+  const item = parsed.value.documentElement!;
+  expect(xmlTrimmedAttribute(item, "id", { trim: false })).toBe("  example  ");
+  expect(xmlTrimmedAttribute(item, "blank", { trim: false })).toBe(" ");
+  expect(xmlTrimmedAttribute(item, "missing", { trim: false })).toBeNull();
+  expect(xmlTrimmedDirectText(item, { trim: false })).toBe(
+    "  One & two three  ",
+  );
+  expect(
+    xmlTrimmedDirectText(parsed.value.createElement("empty"), { trim: false }),
+  ).toBeNull();
+});
+
 it("trims subtree text from the first named child", () => {
   const parsed = parseXmlDocument(
     '<root xmlns:p="urn:example"><blank> </blank><blank>later</blank><p:item>one <part>two</part><![CDATA[ three ]]></p:item><zero> 0 </zero></root>',

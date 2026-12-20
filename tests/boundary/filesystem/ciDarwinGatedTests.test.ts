@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
 
+import { isWindowsX64GatedTestSource } from "../../../scripts/ci/darwin-gated-tests.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   executeWorkflowFixture,
@@ -20,17 +21,45 @@ const script = fileURLToPath(
 const DIRECTORY = "tests/boundary/filesystem";
 
 const FIXTURES = {
+  "darwinTemplate.test.ts":
+    'it.runIf(process.platform === `darwin`)("runs", () => {});',
+  "dynamicTemplate.test.ts":
+    'const target = process.env.TARGET ?? "darwin"; it.runIf(process.platform === `darwin${target}`)("dynamic", () => {});',
   "darwinSkip.test.ts": `it.skipIf(process.platform !== "darwin")("runs", () => {});`,
   "darwinRun.test.ts": `describe.runIf(process.platform === "darwin")("runs", () => {});`,
+  "darwinConditional.test.ts": `const supported = process.platform === "darwin" ? process.arch === "arm64" : false; it.runIf(supported)("arm", () => {});`,
+  "portableConditional.test.ts": `it.skipIf(process.platform === "darwin" ? false : process.env.SKIP === "1")("optional", () => {});`,
   "darwinConstant.test.ts": `const onDarwin = process.platform === "darwin";\nit.skipIf(!onDarwin)("runs", () => {});`,
   "darwinArm64.test.ts": `it.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("runs", () => {});`,
   "darwinCaseConstant.test.ts": `const onDarwin = process.platform === "darwin";\nit.each(["portable", ...(onDarwin ? ["plist"] : [])])("%s", () => {});`,
+  "darwinNamed.test.ts": `const cases = ["portable", ...(process.platform === "darwin" ? ["plist"] : [])] as const; it.each(cases)("%s", () => {});`,
+  "darwinEmptyAlias.test.ts": `const noCases = [] as string[]; const alias = noCases; it.each(["portable", ...(process.platform === "darwin" ? ["plist"] : alias)])("%s", () => {});`,
+  "darwinPopulatedAlias.test.ts": `const rows = []; const alias = rows; if (process.platform === "darwin") alias.push("plist"); it.for(process.platform === "darwin" ? rows : [])("%s", () => {});`,
+  "darwinWrappedEmpty.test.ts": `it.for(process.platform === "darwin" ? ([] as string[]) : [])("%s", () => {});`,
+  "darwinSpread.test.ts": `const extra = process.platform === "darwin" ? ["plist"] : []; const alias = extra; it.for(["portable", ...alias])("%s", () => {});`,
+  "darwinSpreadEmptyAlias.test.ts": `const extra = []; const noCases = [...extra]; it.for(process.platform === "linux" ? noCases : ["plist"])("%s", () => {});`,
+  "portableEmptySpread.test.ts": `it.each(process.platform === "linux" ? [] : [...[]])("%s", () => {});`,
+  "darwinNestedSpread.test.ts": `const extra = process.platform === "darwin" ? ["plist"] : []; const cases = process.platform === "win32" ? [] : ["portable", ...extra]; it.each(cases)("%s", () => {});`,
+  "darwinImported.test.ts": `import { platform as host } from "node:process"; it.runIf(host === "darwin")("mac", () => {});`,
+  "darwinQuotedImport.test.ts": `import { "platform" as host } from "node:process"; it.runIf(host === "darwin")("mac", () => {});`,
+  "foreignPlatform.test.ts": `import { platform } from "./other"; it.runIf(platform === "darwin")("other", () => {});`,
+  "shadowedPlatform.test.ts": `import { platform } from "node:process"; function register(platform: string) { it.runIf(platform === "darwin")("other", () => {}); }`,
+  "darwinLocalCases.test.ts": `const cases = ["portable"]; describe("local table", () => { const cases = process.platform === "darwin" ? ["plist"] : []; it.each(cases)("%s", () => {}); });`,
+  "shadowedCases.test.ts": `const cases = process.platform === "darwin" ? ["plist"] : []; describe.runIf(process.platform === "win32")("local table", () => { const cases = ["portable"]; it.each(cases)("%s", () => {}); });`,
+  "shadowedGate.test.ts": `const onDarwin = process.platform === "darwin"; describe("local condition", () => { const onDarwin = false; it.skipIf(!onDarwin)("skipped everywhere", () => {}); });`,
+  "unusedCases.test.ts": `const unused = process.platform === "darwin" ? ["plist"] : []; const cases = ["portable"]; it.each(cases)("%s", () => unused);`,
+  "cyclicCases.test.ts": `const a = b; const b = a; const mac = process.platform === "darwin" ? ["plist"] : []; it.each(a)("%s", () => {});`,
   "darwinReversed.test.ts": `it.for(["portable", ...("linux" === process.platform ? [] : ["plist"])])("%s", () => {});`,
   "darwinCases.test.ts": `it.for(["portable", ...(process.platform === "darwin" ? ["plist"] : [])])("%s", () => {});`,
   "notLinux.test.ts": `it.skipIf(process.platform === "linux")("runs", () => {});`,
   "ungated.test.ts": `it("runs everywhere", () => {});`,
   "linuxOnly.test.ts": `it.skipIf(process.platform !== "linux")("runs", () => {});`,
   "posixHosts.test.ts": `it.skipIf(!["darwin", "linux"].includes(process.platform))("runs", () => {});`,
+  "darwinArrayAlias.test.ts": `const unsupported = ["linux", "win32"] as const; const alias = (unsupported satisfies readonly string[]); it.skipIf(alias.includes(process.platform))("runs", () => {});`,
+  "darwinSharedArray.test.ts": `const unsupported = ["linux", "win32"] as const; it.skipIf(unsupported.includes(process.platform))("runs", () => {}); it.runIf(!unsupported.includes(process.platform))("also runs", () => {});`,
+  "mutatedArrayAlias.test.ts": `const hosts = ["linux"]; const writer = hosts; const reader = hosts; writer.pop(); it.skipIf(reader.includes(process.platform))("portable", () => {});`,
+  "escapedArrayAlias.test.ts": `const hosts = ["linux"]; function clear(values: string[]) { values.pop(); } clear(hosts); it.skipIf(hosts.includes(process.platform))("portable", () => {});`,
+  "portableArrayAlias.test.ts": `const hosts = ["darwin", "linux"] as const; it.runIf(hosts.includes(process.platform))("runs", () => {});`,
   "windowsOnly.test.ts": `it.runIf(process.platform === "win32")("runs", () => {});`,
   "notDarwin.test.ts": `it.skipIf(process.platform === "darwin")("runs", () => {});`,
   "unknownGate.test.ts": `it.skipIf(process.env.CI === "1")("runs", () => {});`,
@@ -39,12 +68,25 @@ const FIXTURES = {
 
 const GATED = [
   "darwinArm64.test.ts",
+  "darwinArrayAlias.test.ts",
   "darwinCaseConstant.test.ts",
   "darwinCases.test.ts",
+  "darwinConditional.test.ts",
   "darwinConstant.test.ts",
+  "darwinEmptyAlias.test.ts",
+  "darwinImported.test.ts",
+  "darwinLocalCases.test.ts",
+  "darwinNamed.test.ts",
+  "darwinNestedSpread.test.ts",
+  "darwinPopulatedAlias.test.ts",
+  "darwinQuotedImport.test.ts",
   "darwinReversed.test.ts",
   "darwinRun.test.ts",
+  "darwinSharedArray.test.ts",
   "darwinSkip.test.ts",
+  "darwinSpread.test.ts",
+  "darwinSpreadEmptyAlias.test.ts",
+  "darwinTemplate.test.ts",
   "notLinux.test.ts",
 ].map((name) => `${DIRECTORY}/${name}`);
 
@@ -66,6 +108,53 @@ const discover = (directory: string) =>
     env: workflowFixtureEnvironment(),
   });
 
+it("evaluates shared gate constants independently for Linux and macOS", async () => {
+  const path = `${DIRECTORY}/sharedGate.test.ts`;
+  const source = [
+    'const gate0 = process.platform === "darwin";',
+    ...Array.from({ length: 22 }, (_, index) => {
+      const prior = "gate" + String(index);
+      return `const gate${String(index + 1)} = ${prior} && ${prior};`;
+    }),
+    'it.runIf(gate22)("mac", () => {});',
+  ].join("\n");
+  const directory = await fixtureRepository({ [path]: source });
+  expect((await discover(directory)).stdout.trim()).toBe(path);
+});
+
+it("discovers gates that reference short-circuited constants", async () => {
+  const and = `${DIRECTORY}/shortCircuitAnd.test.ts`;
+  const or = `${DIRECTORY}/shortCircuitOr.test.ts`;
+  const directory = await fixtureRepository({
+    [and]:
+      'const a = false && b; const b = a; it.runIf(process.platform === "darwin" || a || b)("mac", () => {});',
+    [or]: 'const a = true || b; const b = a; it.runIf(process.platform === "darwin" || !a || !b)("mac", () => {});',
+  });
+  expect((await discover(directory)).stdout.trim().split("\n").sort()).toEqual([
+    and,
+    or,
+  ]);
+});
+
+it("handles shared empty case spreads without losing populated siblings or following cycles", async () => {
+  const table = [
+    "const rows0 = [];",
+    ...Array.from({ length: 22 }, (_, i) => {
+      const prev = "rows" + String(i);
+      return `const rows${String(i + 1)} = [...${prev}, ...${prev}];`;
+    }),
+  ].join("\n");
+  const cases = (other: string) =>
+    `${table}\nit.each(process.platform === "darwin" ? ["plist"] : ${other})("%s", () => {});`;
+  const path = `${DIRECTORY}/empty.test.ts`;
+  const directory = await fixtureRepository({
+    [path]: cases("rows22"),
+    [`${DIRECTORY}/populated.test.ts`]: cases('[...rows22, "portable"]'),
+    [`${DIRECTORY}/cycle.test.ts`]: "const loop = [...loop];\n" + cases("loop"),
+  });
+  expect((await discover(directory)).stdout.trim()).toBe(path);
+});
+
 it("lists exactly the tracked tests that run on macOS but never on Linux", async () => {
   const directory = await fixtureRepository(
     Object.fromEntries(
@@ -86,11 +175,17 @@ it("lists exactly the tracked tests that run on macOS but never on Linux", async
 it("confirms every selected candidate before clearing the macOS lane", async () => {
   const portable = `${DIRECTORY}/portable.test.ts`;
   const gated = `${DIRECTORY}/notLinux.test.ts`;
+  const named = `${DIRECTORY}/darwinNamed.test.ts`;
+  const nested = `${DIRECTORY}/darwinNestedSpread.test.ts`;
+  const shadowed = `${DIRECTORY}/shadowedCases.test.ts`;
   const cases = `${DIRECTORY}/darwinCaseConstant.test.ts`;
   const directory = await fixtureRepository({
     [portable]:
       'const target = { platform: "linux" }; it.skipIf(process.platform === "win32")("portable", () => target);',
     [gated]: FIXTURES["notLinux.test.ts"],
+    [named]: FIXTURES["darwinNamed.test.ts"],
+    [nested]: FIXTURES["darwinNestedSpread.test.ts"],
+    [shadowed]: FIXTURES["shadowedCases.test.ts"],
     [cases]: FIXTURES["darwinCaseConstant.test.ts"],
   });
   const confirm = (files: readonly string[]) =>
@@ -115,6 +210,15 @@ it("confirms every selected candidate before clearing the macOS lane", async () 
   });
   await expect(confirm([portable, cases])).resolves.toMatchObject({
     stdout: "apple=true\n",
+  });
+  await expect(confirm([portable, named])).resolves.toMatchObject({
+    stdout: "apple=true\n",
+  });
+  await expect(confirm([nested])).resolves.toMatchObject({
+    stdout: "apple=true\n",
+  });
+  await expect(confirm([shadowed])).resolves.toMatchObject({
+    stdout: "apple=false\n",
   });
   await expect(confirm([])).rejects.toMatchObject({ code: 1 });
 });
@@ -160,9 +264,104 @@ it("runs every discovered macOS-gated test in the macOS lane", async () => {
     );
   const job = workflow.jobs["apple-artifacts"];
   expect(job["runs-on"]).toMatch(/^macos-/u);
-  expect(job.steps.map((step) => step.run)).toContainEqual(
-    expect.stringMatching(
-      /tests="\$\(node scripts\/ci\/darwin-gated-tests\.mjs\)"[\s\S]*npm run test:focused -- \$tests/u,
+  const steps = job.steps
+    .map((step) => step.run?.trim())
+    .filter(
+      (run) =>
+        run?.includes("apple-native-test-inventory.mjs") ||
+        run?.includes("prepare-apple-test-helper.mjs"),
+    );
+  expect(steps).toEqual([
+    'tests="$(node scripts/ci/apple-native-test-inventory.mjs compiler)"\nnpm run test:focused -- $tests',
+    "node scripts/ci/prepare-apple-test-helper.mjs",
+    'tests="$(node scripts/ci/apple-native-test-inventory.mjs packaged)"\nnpm run test:focused -- $tests',
+  ]);
+});
+
+it("runs every Apple test once and keeps compiler-sensitive cases on the fallback path", async () => {
+  const explicit = "tests/boundary/filesystem/installScript.test.ts";
+  const processCase =
+    "tests/boundary/process/darwinProcessRunTokenReader.test.ts";
+  const setupCase =
+    "tests/acceptance/setup/registrationRuntimeEnvironmentCli.test.ts";
+  const availability =
+    "tests/boundary/mcp/hostRestrictedAvailabilityMcp.test.ts";
+  const unavailableCompiler = "tests/acceptance/darwinAvailabilityMcp.test.ts";
+  const artifact = "tests/boundary/cli/rawDiskImageCli.test.ts";
+  const directory = await fixtureRepository(
+    Object.fromEntries(
+      [
+        explicit,
+        processCase,
+        setupCase,
+        availability,
+        unavailableCompiler,
+        artifact,
+      ].map((name) => [name, FIXTURES["darwinSkip.test.ts"]]),
     ),
   );
+  const inventory = fileURLToPath(
+    new URL(
+      "../../../scripts/ci/apple-native-test-inventory.mjs",
+      import.meta.url,
+    ),
+  );
+  const tests = async (phase: "compiler" | "packaged") => {
+    const { stdout } = await executeWorkflowFixture(
+      process.execPath,
+      [inventory, phase],
+      {
+        cwd: directory,
+        env: workflowFixtureEnvironment(),
+      },
+    );
+    return stdout.trim().split(" ");
+  };
+  const compiler = await tests("compiler");
+  expect(compiler).toEqual(
+    expect.arrayContaining([
+      processCase,
+      setupCase,
+      availability,
+      unavailableCompiler,
+    ]),
+  );
+  expect(compiler.filter((file) => file === explicit)).toHaveLength(1);
+  expect(await tests("packaged")).toEqual([artifact]);
+});
+
+it("recognizes Windows gates written as exclusions of the other platforms", () => {
+  for (const condition of [
+    'process.platform !== "linux" && process.platform !== "darwin"',
+    'process.platform !== "darwin" && process.platform !== "linux"',
+    'process.platform === "linux" || process.platform === "darwin" ? false : true',
+  ])
+    expect(
+      isWindowsX64GatedTestSource(
+        `it.runIf(${condition})("windows only", () => {});`,
+      ),
+    ).toBe(true);
+  expect(
+    isWindowsX64GatedTestSource(
+      'const example = "win32";\nit.runIf(true)("portable", () => {});',
+    ),
+  ).toBe(false);
+});
+
+it("recognizes Windows x64 gates using named process imports", () => {
+  expect(
+    isWindowsX64GatedTestSource(
+      'import { platform, arch as cpu } from "process"; it.runIf(platform === "win32" && cpu === "x64")("win",()=>{});',
+    ),
+  ).toBe(true);
+  expect(
+    isWindowsX64GatedTestSource(
+      'import { "platform" as host, "arch" as cpu } from "node:process"; it.runIf(host === "win32" && cpu === "x64")("win",()=>{});',
+    ),
+  ).toBe(true);
+  expect(
+    isWindowsX64GatedTestSource(
+      'import { platform } from "node:os"; it.runIf(platform === "win32")("other",()=>{});',
+    ),
+  ).toBe(false);
 });

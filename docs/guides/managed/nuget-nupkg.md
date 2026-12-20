@@ -14,10 +14,20 @@ saves the complete Evidence as a new bundle and prints a summary view with the
 package identity, license, repository, selected `.nuspec`, coverage, and counts
 of dependency groups, dependencies, contents and limitations. MCP
 `detail: "summary"` returns the same summary and retains the complete Evidence
-in the session. With `detail` omitted, complete Evidence is returned when it
-fits the
-[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
-and the summary otherwise; `detail: "complete"` always returns everything.
+in the session.
+
+With `detail` omitted, the CLI returns the complete inventory when it fits
+the [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+Larger packages can produce delivery facts without a summary. To page a
+saved inventory, pass `delivery.next.arguments` to `inspect-analysis-view`.
+If the CLI saved no copy, rerun with `--evidence_output` and a new path.
+
+MCP applies the budget in sessions that retain Evidence and offer
+`inspect_analysis_view`. If the summary and delivery facts together exceed
+the budget or the summary cannot be retained, follow
+`details.reported_limits.agent_budget.next` in the `resource_constraint`
+error to read the retained package inventory. Explicit `detail: "complete"`
+bypasses the agent budget. The MCP transport limit still applies.
 
 The CLI resolves relative paths against the caller's working directory. MCP
 requires an absolute filesystem path and preserves that exact selection:
@@ -92,15 +102,26 @@ still succeeds with a limitation. OPC part names match without regard to ASCII
 case. Multiple equivalent ZIP member names leave the manifest ambiguous, even
 when the target exactly spells one member name.
 
-The `.nuspec` is chosen from a unique OPC relationship with Type
-`http://schemas.microsoft.com/packaging/2010/07/manifest` when that target
-exists in the ZIP. `TargetMode` must be omitted or exactly `Internal` for
+REA selects a single ZIP member across eligible OPC relationships with
+Type `http://schemas.microsoft.com/packaging/2010/07/manifest`. Several
+relationships can resolve to that same member.
+`TargetMode` must be omitted or exactly `Internal` for
 the relationship to select a package member. Both `Relationships` and
 `Relationship` must use the OPC relationships namespace. The inspector skips
 other child elements and considers eligible relationships beside them.
-Without an eligible target, it
-uses a unique `.nuspec` at the package root. Multiple conflicting manifests
-are not decoded.
+
+Check `nuspec.path` and `nuspec.source` to identify which member supplied
+the package identity. For example, consider a ZIP containing `Root.nuspec`
+and `content/Other.nuspec`.
+
+- With no eligible target, REA selects `Root.nuspec` with source
+  `root-nuspec`.
+- Targets `/CONTENT/OTHER.nuspec` and `/content/./Other.nuspec` both select
+  `content/Other.nuspec` with source `opc-relationship`. Its role in
+  `contents` remains `content`.
+- Change the second target to `/Root.nuspec` and the relationships select
+  two different members. Both `nuspec` and `identity` become `null` even
+  though only one manifest is at the root.
 
 ## Limits and failures
 
@@ -108,9 +129,27 @@ The selected file is limited to 256 MiB by default (512 MiB maximum). Inspection
 streams the file in fixed chunks for SHA-256 verification and reads only the
 ZIP central directory and selected metadata members over the same verified file
 handle without buffering the entire archive in memory. At most
-4096 ZIP entries are inventoried by default (65536 maximum), and the selected
-`.nuspec` is limited to 1 MiB by default (16 MiB maximum). Invalid ZIP input
+4096 ZIP entries are inventoried by default (65536 maximum). Invalid ZIP input
 fails without a partial inventory.
+
+For `unsupported_target`, check `details.failure_kind`. A file containing
+only the three bytes `50 4B 03` ends inside the ZIP signature. REA reports
+`truncated` at offset 0 with `field: "header"`, `available_bytes: 3` and
+`required_bytes: 4`. A file that holds the whole signature but ends inside
+the fixed ZIP record it opens is also `truncated` at offset 0 with
+`field: "header"`. `required_bytes` is that record's size, for example 30
+for a local file header (`50 4B 03 04`) or 22 for an end-of-central-directory
+record (`50 4B 05 06`). Obtain the complete package before retrying. A file
+containing the text `PK example` instead yields `unrecognized`. Check that you
+selected the intended package.
+
+`max_nuspec_bytes` limits the uncompressed size of each metadata member
+REA reads, separately for the OPC relationships part (`_rels/.rels`) and the
+selected `.nuspec`. The default is 1 MiB per member (16 MiB maximum). An
+oversized relationships part stops inspection before manifest selection,
+even when the root `.nuspec` fits. If both members fit within the maximum, retry with
+CLI `--max-nuspec-bytes` or MCP `max_nuspec_bytes` set to at least the larger
+of the two sizes.
 
 Missing, ambiguous, or malformed `.nuspec` members succeed with the ZIP
 inventory and explicit limitations. This workflow does not restore packages,

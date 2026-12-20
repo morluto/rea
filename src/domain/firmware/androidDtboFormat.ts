@@ -3,7 +3,7 @@ import {
   type AndroidDtboReaderLimits,
   type ArtifactReaderLimitParameter,
 } from "../artifactReaderLimits.js";
-import { BinaryReader } from "../binaryContainer.js";
+import { BinaryReader, matchesMagic } from "../binaryContainer.js";
 import type { AndroidDtboCompressionMode } from "../formatMetadata/androidAndSystemMetadata.js";
 import {
   decodeLimit,
@@ -95,15 +95,22 @@ export interface AndroidDtboParsedTable {
   readonly unaccountedRanges: readonly (readonly [number, number])[];
 }
 
-export function hasAndroidDtboMagic(prefix: Uint8Array): boolean {
-  if (prefix.byteLength < 4) return false;
-  return (
-    prefix[0] === 0xd7 &&
-    prefix[1] === 0xb7 &&
-    prefix[2] === 0xab &&
-    prefix[3] === 0x1e
-  );
-}
+const ANDROID_DTBO_SIGNATURE = Buffer.from(
+  ANDROID_DTBO_MAGIC.toString(16),
+  "hex",
+);
+const CUT_ANDROID_DTBO_SIGNATURE = ANDROID_DTBO_SIGNATURE.subarray(0, -1);
+
+export const hasAndroidDtboMagic = (prefix: Uint8Array): boolean =>
+  matchesMagic(prefix, ANDROID_DTBO_SIGNATURE);
+
+export const hasTruncatedAndroidDtboMagic = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean =>
+  fileSize === CUT_ANDROID_DTBO_SIGNATURE.length &&
+  prefix.byteLength === fileSize &&
+  matchesMagic(prefix, CUT_ANDROID_DTBO_SIGNATURE);
 
 export function decodeDtboCompression(
   flags: number,
@@ -149,7 +156,10 @@ export function parseAndroidDtboHeader(
   fileSize: number,
   limits: AndroidDtboReaderLimits = DEFAULT_ANDROID_DTBO_READER_LIMITS,
 ): Result<AndroidDtboHeader, AndroidDtboParseError> {
-  if (prefix.byteLength < 4 || fileSize < 4) {
+  if (
+    prefix.byteLength < ANDROID_DTBO_SIGNATURE.length ||
+    fileSize < ANDROID_DTBO_SIGNATURE.length
+  ) {
     return truncatedField(
       "Android DTBO image is smaller than the 4-byte magic.",
       { offset: 0, field: "magic" },

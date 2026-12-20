@@ -49,8 +49,47 @@ import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
 import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
 import * as queuedInterrupts from "../../process/queuedInterrupts.js";
+import * as jsonSerialization from "../../domain/jsonSerialization.js";
 import { createEvidenceBundle } from "../../domain/evidenceBundle.js";
 import * as evidenceFileSource from "./evidenceFileSource.js";
+
+it("seals an entropy page without freezing caller-owned Evidence", async () => {
+  const path = "/fixtures/entropy.bin";
+  const sha256 = "a".repeat(64);
+  const blocks = [{ offset: 0, length: 4096, entropy: 2 }];
+  const parent = createEvidence(
+    { path, sha256, format: "raw-binary" },
+    { id: "fixture", name: "Fixture", version: "1" },
+    {
+      operation: "inspect_byte_entropy",
+      parameters: {},
+      result: {
+        artifact: { path, sha256, bytes: 4096 },
+        block_size: 4096,
+        window: { offset: 0, length: 4096 },
+        file_entropy: 2,
+        thresholds: { high: 7.5, low: 1 },
+        blocks,
+        runs: [],
+        limitations: [],
+      },
+    },
+  );
+  const source = parent.normalized_result as { blocks: typeof blocks };
+  const derived = await inspectAnalysisView({
+    source: { kind: "inline", evidence: parent },
+    view: { kind: "byte-entropy", collection: "blocks" },
+  });
+  if (!derived.ok) throw derived.error;
+  expect(isImmutableJsonSnapshot(derived.value.normalized_result)).toBe(true);
+  expect(derived.value.normalized_result).toMatchObject({
+    items: blocks,
+    parent_evidence_id: parent.evidence_id,
+  });
+  expect(parseEvidence(derived.value)).toEqual(derived.value);
+  expect(Object.isFrozen(source)).toBe(false);
+  expect(Object.isFrozen(source.blocks[0])).toBe(false);
+});
 
 it("projects retained GPU source facts while delivering the caller's rebound subject", () => {
   const sha256 = "a".repeat(64);
@@ -1600,6 +1639,108 @@ it.each(["file", "bundle"] as const)(
     }
   },
 );
+
+it.each(["file", "bundle"] as const)(
+  "preserves authenticated %s parent Evidence when cancellation interrupts the JSON scan",
+  async (kind) => {
+    const parent = createEvidence(
+      unknownTarget("not-observed"),
+      { id: "fixture", name: "Fixture", version: "1" },
+      {
+        operation: "test_document",
+        parameters: {},
+        result: { text: "a".repeat(96 * 1024) },
+      },
+    );
+    const path = join(
+      await createTestTempDirectory("rea-view-json-cancellation-"),
+      "source.json",
+    );
+    await writeFile(
+      path,
+      JSON.stringify(kind === "file" ? parent : createEvidenceBundle([parent])),
+    );
+    const controller = new AbortController();
+    const jsonParts = jsonSerialization.jsonParts;
+    const serialize = vi.spyOn(jsonSerialization, "jsonParts");
+    serialize.mockImplementation((value, pretty) => {
+      if (
+        value !== null &&
+        typeof value === "object" &&
+        "evidence_id" in value &&
+        value.evidence_id === parent.evidence_id
+      )
+        setImmediate(() => controller.abort("during-json-scan"));
+      return jsonParts(value, pretty);
+    });
+    try {
+      const result = await inspectAnalysisView(
+        {
+          source:
+            kind === "file"
+              ? { kind: "evidence-file", path }
+              : { kind: "retained-evidence", evidence_id: parent.evidence_id },
+          view: { kind: "evidence-json", limit: 1 },
+        },
+        undefined,
+        {
+          signal: controller.signal,
+          ...(kind === "bundle" ? { evidenceBundlePath: path } : {}),
+        },
+      );
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "AnalysisCancelledError",
+          cause: "during-json-scan",
+          partialObservation: parent,
+        },
+      });
+    } finally {
+      serialize.mockRestore();
+    }
+  },
+);
+
+it("rejects an incompatible Evidence JSON parent before scanning", async () => {
+  const parent = createEvidence(
+    unknownTarget("not-observed"),
+    { id: "fixture", name: "Fixture", version: "1" },
+    {
+      operation: "read_bytes",
+      predicateType: "rea.unrelated",
+      parameters: {},
+      result: { text: "a".repeat(96 * 1024) },
+    },
+  );
+  const serialize = vi.spyOn(jsonSerialization, "jsonParts");
+  try {
+    expect(
+      await inspectAnalysisView(
+        {
+          source: {
+            kind: "retained-evidence",
+            evidence_id: parent.evidence_id,
+          },
+          view: { kind: "evidence-json", limit: 1 },
+        },
+        () => parent,
+        { signal: new AbortController().signal },
+      ),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisInputError",
+        issues: [
+          { path: ["source", "predicate_type"], reason: "invalid_value" },
+        ],
+      },
+    });
+    expect(serialize).not.toHaveBeenCalled();
+  } finally {
+    serialize.mockRestore();
+  }
+});
 
 it.each(["file", "bundle"] as const)(
   "preserves completed %s view Evidence when cancellation arrives after projection",

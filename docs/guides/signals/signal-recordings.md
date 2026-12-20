@@ -4,7 +4,11 @@
 an existing recording. It uses caller-supplied **sigrok-cli 0.7.2** with
 libsigrokdecode on **Linux**. util-linux `prlimit` is required (default
 `/usr/bin/prlimit`, overridable with absolute `REA_SIGROK_PRLIMIT_COMMAND`).
-The limiter sets soft and hard address-space limits before the decoder starts.
+Each call admits the selected limiter only when it is an absolute regular
+executable whose `--version` reports `<name> from util-linux <version>` and
+whose `--help` lists `--as`, `--fsize`, `--cpu` and `--core`; otherwise the request
+is refused as a capability gap. The limiter sets soft and hard address-space
+limits before the decoder starts.
 macOS and Windows are refused because this adapter cannot enforce that limit on
 those hosts. `REA_SIGROK_COMMAND` must name sigrok-cli by absolute path; REA
 does not search `PATH`. REA does not acquire samples or communicate with hardware.
@@ -179,6 +183,11 @@ The window reports examined, matching and returned records, `has_more` and
 When sigrok reports a selected decoder ID as not installed, help and decoding
 return `invalid_request` naming `decoder` or `decoders`; omit `decoder` to list
 installed IDs. An installed decoder that fails to load remains an execution failure.
+Decoding also returns `invalid_request` for `decoders` when sigrok refuses a
+selected decoder option key or a non-numeric value for a numeric option, and
+for `annotations` when sigrok reports that a selected annotation decoder is not
+in the decoder stack or has no annotation classes. A refusal that names an
+option or decoder the caller did not select remains an execution failure.
 
 A page holds at most 65,536 records, so short producer lines cannot expand into
 an unbounded number of record objects; the producer text itself stays within

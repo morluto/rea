@@ -6,11 +6,12 @@ release tarballs (`.tar`, `.tar.gz`, `.tgz`) and Unity `.unitypackage` files,
 which are gzip-compressed tar archives of `<guid>/asset`, `<guid>/asset.meta`
 and `<guid>/pathname` members.
 
-Detection uses the bytes, not the file name. A file is `tar` when its first
-512-byte block is a ustar or GNU header with a valid checksum, or when it is
-a gzip member (RFC 1952) whose first decompressed block is one. A first block
-that carries the ustar magic but fails its checksum is refused with that
-reason. A gzip stream that does not hold tar is not claimed.
+REA checks file bytes regardless of the file name. A tar inventory starts
+with a 512-byte ustar or GNU header with a valid checksum. For a gzip
+member (RFC 1952), REA checks the first decompressed block. A gzip stream
+that does not hold tar is not claimed. A gzip header that sets any reserved
+flag bit (`0x20`, `0x40` or `0x80`) is not claimed as tar, even when its
+decompressed payload holds a tar archive.
 
 ## What inventory reports
 
@@ -42,22 +43,56 @@ The root occurrence's `format_metadata` (`kind: "tar"`) records:
 
 Each member's `format_metadata` (`kind: "tar-entry"`) records its header and
 data offsets in the tar stream, typeflag, permission bits, uid, gid, user and
-group names, mtime and link target. `compare-artifacts` compares the
-typeflag, mode and link target. Owners and times vary between otherwise
-equal builds, so it does not compare them. For stored tar,
+group names, mtime and decoded link name. `compare-artifacts` compares the
+typeflag, mode and stored link target. Owners and times vary between
+otherwise equal builds, so it does not compare them. For stored tar,
 `source_location` is the member's byte range in the file. For gzip, offsets
 are positions in the decompressed stream, so `source_location` is null.
 
 Coverage is `complete` only when the walk reached the end-of-archive marker
 and only zero bytes follow it.
 
+## Compare symlinks with matching display names
+
+For a symbolic link, check `link_target.hex` on the occurrence when
+`format_metadata.link_name` looks identical across two archives. For
+example, a pax `linkpath` containing `e92e78` in hex displays as `é.x`
+after Latin-1 decoding. Its `link_target.text` is `null` because the bytes
+are invalid UTF-8. A UTF-8 target of `é.x` has the same display name but
+stores `c3a92e78`. For otherwise identical symlinks at the same path,
+`compare-artifacts` reports a `content` change.
+
+## Check for a second archive after the end marker
+
+Concatenating two complete tar files preserves the first end marker.
+For example, take two 2,048-byte archives, each with one three-byte
+file and two zero blocks. The first contains `a.txt` and the second
+contains `b.txt`. Inspecting the concatenation reports 4,096
+`tar_stream_bytes` but lists only `a.txt`. The same result is possible
+when each archive is compressed separately and the gzip streams are
+concatenated.
+
+Check `end_offset` and `trailing_nonzero_bytes` together. Here the
+first marker starts at offset 1,024 and coverage is `unknown`. The
+nonzero count excludes zero bytes within the second archive, so it
+cannot tell you where that archive starts. Inspect the two original
+archives separately to inventory both files.
+
 ## Partial, malformed and truncated archives
 
-A first header that is invalid refuses the archive as malformed tar. After
-that, the reader keeps what it has read and reports `unknown` coverage
-instead of refusing:
+If an uncompressed file ends inside the first 512-byte header, REA can
+still identify tar once the complete dialect marker is present (263 bytes
+for ustar or 265 for GNU). Inspection reports a truncated header at offset
+0 with the available byte count and the 512 bytes required. Retrieve the
+complete archive before retrying. Padding the header cannot recover its
+missing fields.
+
+A complete first header with a bad checksum is malformed. Neither failure
+produces an inventory. After the first valid header, the reader keeps what
+it has read and reports `unknown` coverage instead of refusing:
 
 - A later header that fails its checksum, has no ustar magic, or holds a malformed pax record sets `end_state: "malformed"` at that header's offset.
+- A per-file pax header, GNU long name or long link that follows another of the same type before the member they describe sets `end_state: "malformed"` at the second one. Readers disagree on which applies: GNU tar 1.35 uses the later one, Python 3.13 `tarfile` merges them with the earlier header winning for a repeated key, and libarchive 3.8 refuses a repeated pax header and reports a repeated long name or long link as damage.
 - A member whose data runs past the end of the stream is not listed. A header cut off by the end of the stream, or a gzip stream that ends early, sets `end_state: "truncated"`.
 - Corrupt deflate data or a gzip CRC mismatch sets `end_state: "malformed"`. Members whose bytes were fully decompressed before that point are kept.
 - A missing or short second zero block sets `end_state: "truncated"`. A full second block containing non-zero bytes sets `end_state: "malformed"`. A complete end marker after a per-file pax header, GNU long name or long link also reports `malformed` when the member it describes is missing. Earlier members remain available with `unknown` coverage.
@@ -88,14 +123,32 @@ extraction never writes outside its fresh output root.
 
 ## CLI
 
+Save the inventory to a new Evidence bundle in the current directory.
+
 ```sh
 rea inspect-artifact Pixelorama-Linux-64bit.tar.gz --detail summary \
-  --evidence_output evidence/release.json --json
-rea extract-artifact UniVRM-0.131.4_efd2.unitypackage --json
+  --evidence_output release.evidence.json --json
 ```
 
-Use `inspect_analysis_view` with the retained Evidence ID to page members
-without reading the whole inventory inline.
+A new CLI process needs both the bundle and the record to read. Replace
+`PARENT_ID` with `summary.normalized_result.parent_evidence_id` from the
+command above to page the archive and its members by logical path.
+
+```sh
+rea inspect-analysis-view '{
+  "source": {"kind":"evidence-file","path":"release.evidence.json","evidence_id":"PARENT_ID"},
+  "view": {"kind":"inventory","collection":"occurrences","fields":["logical_path"],"offset":0,"limit":20}
+}' --json
+```
+
+For each subsequent page, set `offset` to the previous response's
+`normalized_result.coverage.next_offset`. Stop when it is `null`.
+
+To extract a Unity package into a fresh output directory, run
+
+```sh
+rea extract-artifact UniVRM-0.131.4_efd2.unitypackage --json
+```
 
 ## Verification scope
 

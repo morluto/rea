@@ -25,6 +25,13 @@ and original zero-based producer ordinals; duplicate or out-of-range selections
 are input errors. Every record is validated before selection, so selecting one
 entry does not hide a malformed entry elsewhere.
 
+A capture view's `offset` counts rows in the selected Evidence. For the
+`--record 2 --record 0` example above, request one row at a time with
+`limit: 1`. At `offset: 0`, `normalized_result.items[0].ordinal` is `2` and
+its `location.pointer` is `/log/entries/2`. At `offset: 1`, the ordinal is
+`0` and the pointer is `/log/entries/0`. Use the pointer to locate the
+request in the HAR and the offset to advance through the view.
+
 For agent discovery over MCP, request `detail: "summary"`. REA retains the
 complete selected Evidence in the session and returns identity and counts.
 Use `normalized_result.parent_evidence_id` with `inspect_analysis_view`:
@@ -49,13 +56,45 @@ until it is null. `total_records` counts the original
 capture while `retained_records` and page coverage count records in the parent.
 An exhausted page does not establish absence from unselected records.
 
+Check `reported.request.url` before sharing a HAR preview. The preview
+omits the separate `queryString` array, but a URL such as
+`https://example.test/search?q=sample` still includes the query value.
+To exclude the literal `sample`, inspect the original capture again.
+
+```sh
+rea inspect-web-network-capture session.har har --sensitive-value sample --detail complete --json
+```
+
+Page the new Evidence. Both preview and complete rows now show
+`reported.request.url: null`. When the HAR also records `sample` as the
+first query value, the complete row keeps the name `q` and sets its value
+to `null`. Check the row's `redactions` for `/request/url` and
+`/request/queryString/0/value` to distinguish these exclusions from
+missing data.
+
 Views do not reopen the file or rerun its decoder. They remain historical
 Evidence if the source changes or disappears; inspect the capture again to
-observe new bytes. The inspection tool's default `detail: "complete"` preserves
-existing inline delivery. For CLI use, save complete inspection JSON and pass
-it as inline Evidence to `inspect-analysis-view`; the same summary and capture
-page contracts apply. If a single complete record exceeds the page budget,
-export the retained Evidence to read that record in full.
+observe new bytes.
+
+`inspect_web_network_capture` is an
+[agent-budget operation](../../reference/limits-and-recovery.md#agent-result-budget).
+With `detail` omitted, the CLI and an MCP session that retains Evidence and
+offers `inspect_analysis_view` return complete Evidence inline when it fits the
+agent result budget, which defaults to 32,768 compact JSON bytes. Larger
+results include `delivery` facts and return a summary when it also fits. Follow
+`delivery.next` when present to page the retained complete record through
+`inspect_analysis_view`. When the summary is withheld, the CLI prints the
+delivery facts and MCP returns `resource_constraint` with its paging call at
+`details.reported_limits.agent_budget.next`. Sessions without retention or
+paging return complete Evidence within the transport limit.
+
+For CLI use, request `--detail complete`, save the inspection JSON, and pass it
+as inline Evidence to `inspect-analysis-view`. Use
+`--detail summary --evidence_output FILE` to save a bundle and print a compact
+summary. Explicit `detail: "complete"` requests the full Evidence inline, and
+explicit `detail: "summary"` requires an MCP session that retains Evidence. If a
+single complete record exceeds the page budget, export the retained Evidence to
+read that record in full.
 
 If decoding completes before cancellation or private-root cleanup fails, the
 failure retains the completed capture as Evidence with the requested record
@@ -156,6 +195,14 @@ requests, `_s.txt` responses, and `_m.xml` metadata by filename stem. Archive
 member names identify the source; zero-based ordinals follow each session's
 first member in ZIP directory order, not its numeric ID or capture time.
 
+If a request and response appear in separate records, compare their
+`reported.session_id` strings. REA preserves leading zeros in the decimal
+filename stem. For example, `raw/01_c.txt` and `raw/1_s.txt` produce two
+records, each missing the other half. Pairing `raw/01_c.txt` with
+`raw/01_s.txt` produces one record. An unrecognized file under `raw/`,
+such as `raw/notes.txt`, causes the entire archive to be rejected even
+when you select a single record.
+
 HTTP fields and ordered duplicate headers are retained, with stored body bytes
 in binary sidecars. Bodies are not dechunked or decompressed. Metadata is an
 XML node tree; optional `_w.txt` and `_g.txt` files retain opaque WebSocket and
@@ -249,7 +296,22 @@ MCP accepts the same choices as `protobuf: {schema: {descriptor_set_path:
 `record_ordinals`. Optional `body_pointers` batch-select exact binary pointers;
 `framing` can explicitly select `raw`, `grpc`, `grpc-web` or `grpc-web-text`
 when MIME metadata is unavailable. CLI exposes `--protobuf-body-pointer` and
-`--protobuf-framing`. Filters never invent bytes excluded by source redaction. Decoding an extra
+`--protobuf-framing`.
+
+For HAR, copy the record-relative pointer from `binary_fields[].pointer`.
+For example, to decode a retained Protobuf response in the second entry, use:
+
+```sh
+rea inspect-web-network-capture session.har har --record 1 \
+  --protobuf-body-pointer /response/content/text --detail complete --json
+```
+
+The record's `location.pointer` is `/log/entries/1`. Prepending it to the
+body pointer selects no matching body. Even then, `protobuf_coverage.status`
+can be `complete` for the selected records. Check the returned record's
+`protobuf[].pointer` to verify which bodies were decoded.
+
+Filters never invent bytes excluded by source redaction. Decoding an extra
 base64 layer also checks explicit exclusions; newly recognized trailer
 credentials exclude the entire affected binary sidecar and its reported
 encoding, preserving a redaction coordinate instead of a credential digest.
@@ -332,8 +394,10 @@ not register or wrap the Fiddler MCP server.
 ## Reading the evidence
 
 - `artifact` identifies the caller-selected file and stable snapshot digest.
-- `records` preserve producer order/ordinals and original JSON pointers, byte
-  ranges, or SAZ member names. No live browser transaction or scenario IDs are invented.
+- `records` follow the requested order when you select records and producer
+  order otherwise. Each record keeps its producer ordinal and original JSON
+  pointer, byte range, or SAZ member name. No live browser transaction or
+  scenario IDs are invented.
 - `reported` retains the producer's fields. HAR container metadata is returned
   separately, with `log.entries` replaced by `null` and `records_pointer`
   identifying the record collection. This is an inspection representation,
@@ -439,6 +503,13 @@ ordinals follow the parent's selected record order and occur once per record.
 For `/products?category=books&page=1` and
 `/products?category=games&sort=price`, names are `category`, `page` and `sort`.
 Query values and fragments are not copied into this inventory.
+
+The name inventory reads the query in `reported.request.url`. It does
+not merge names from the HAR `request.queryString` array. For example,
+suppose record 0 requests `/items?tag=a&tag=b` and record 1 requests
+`/items` on the same origin with the same method. Even if both arrays list
+`page`, the group reports only `{ "name": "tag", "record_ordinals": [0] }`.
+Check the complete parent records for differences between the two fields.
 
 Names use WHATWG `URLSearchParams` form-query decoding: literal `+` becomes
 space, `%2B` becomes `+`, percent escapes decode as UTF-8, and empty names are
@@ -620,8 +691,23 @@ and this workflow does not reopen targets or rerun static analysis.
 
 CLI uses the same comparison and standard Evidence publication. Put
 `application`, `capture` and optional `origin` in the input JSON; delivery uses
-flags. Complete detail is the CLI default. A summary requires a bundle so all
-facts and their source closure survive process exit:
+flags.
+
+MCP defaults to `detail: "summary"`. It retains the complete comparison and
+returns counts and source coverage instead of the full report; page the
+retained parent through `inspect_analysis_view` kind `endpoint-comparison`
+collections `static-endpoints`, `observed-groups` and `matches`. An explicit
+`view` overrides `detail` and returns that page in the first call.
+`detail: "complete"` returns all facts inline.
+
+On the CLI, omitting `--detail` applies the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+Complete Evidence returns inline when it fits. A larger result returns
+`delivery` information for recovering the comparison, with a summary when
+that also fits the budget. Pass
+`--detail complete` to return all facts inline. An explicit `--detail summary`
+or `--view` requires `--evidence_output`. The bundle keeps the comparison and
+its inputs for later `inspect-analysis-view` calls.
 
 ```bash
 rea compare-static-and-observed-endpoints /evidence/compare-input.json \
@@ -860,6 +946,8 @@ it from the others: the plan lists its latest recordings in
 `projected_record_ordinals` and the keys in `projected_query_keys` (`name`,
 with a `value` or `absent: true`), and serving replays calls matching them and
 calls asking for fields the checked lines do not show.
+Page sizes such as `maxSize`, `max_results` and `maxResults` do not become
+replay keys when an item on another page has extra fields.
 Otherwise the tool is a recorded view
 with reason `envelope-varies`, `fields-differ` or `list-differs`; the other
 reasons are `query-body` (a query `POST`, or one the capture shows only reading),
@@ -884,12 +972,23 @@ exactly what it recorded from the collection's initial entities:
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `filter`    | any other, on a `field` every listed item holds the value in; one not named like the field (`shelf`, or `shelf_id`, for `shelf`) stands only when lines giving it two different values agree on it                                                                       | entities whose field equals the value as text, or whose array field holds it directly or as an object's `id`, `slug` or `name`                                                                                                                       |
 | `search`    | `q`, `query`, `search`, `searchTerm`, `term`, `keyword`(s)                                                                                                                                                                                                               | entities with one of `fields` containing the value, ignoring case; the fields are those it matched in the listed items, URLs only where nothing else matched; a term that matched no field leaves the parameter inert until another line's term does |
-| `sort`      | a name asking for an order in any common spelling: `sort`, `_sort`, `sort[]`, `sort[0][field]`, `sorters[...]`, `sortBy`, `sort-column`, `sortKey`, `order`, `orderBy`, `ordering`                                                                                       | ordered by the field the value names (`name`, `-name`, `name:desc`, `name-ASC`): numbers by value, text ignoring case, null last ascending, ties in state order                                                                                      |
+| `sort`      | a name asking for an order in any common spelling: `sort`, `_sort`, `sort[]`, `sort[0][field]`, `sorters[...]`, `sortBy`, `sort-column`, `sortKey`, `order`, `orderBy`, `ordering`                                                                                       | ordered by the named field (`name`, `-name`, `name:desc`, `name-ASC`) using the rules below                                                                                                                                                          |
 | `direction` | a direction name (`dir`, `direction`, `sortDir`, `sortOrder`, `sortDirection`, `order_direction`, json-server's `_order`, and `order`) given `asc`, `desc`, `ascending` or `descending`; given anything else, `order` is a `sort` and the others are ordinary parameters | the sort's direction                                                                                                                                                                                                                                 |
 | `limit`     | `limit`, `per_page`, `perPage`, `page_size`, `size`, `count`, `take`, `itemsPerPage`, `maxSize`, `max_results`, `maxResults`                                                                                                                                             | page size; zero or a negative value lists every match                                                                                                                                                                                                |
 | `offset`    | `offset`, `start`, `_start`, `skip`                                                                                                                                                                                                                                      | matches skipped before the page                                                                                                                                                                                                                      |
 | `page`      | `page`                                                                                                                                                                                                                                                                   | page number, counted from `first` (1 or 0, whichever explains the line)                                                                                                                                                                              |
 | `inert`     | any that names no order or direction; never a true `reverse`, or a paging value that is not a safe integer                                                                                                                                                               | changes nothing for its recorded `values`; other values are not computed                                                                                                                                                                             |
+
+Sorting uses the matching entities before pagination. If all present keys are
+numbers, sort by numeric value. If any present key has another type, compare
+present keys as case-insensitive text. For example, `10` comes before `2` in
+ascending order when the matches also include a text key. Null or missing keys
+do not affect how the other keys are compared. They sort last in ascending
+order and first in descending order by default. Ties keep their state order.
+
+Indexed `sort` and `sorters` parameters accept `[dir]` or `[direction]` for
+the direction, so `sorters[0][field]=title&sorters[0][dir]=desc` sorts by title
+in descending order.
 
 No two parameters of one call take the same `sort`, `direction` or paging role,
 and a line with more than 12 query parameters is left unexplained. Lines that
@@ -1184,6 +1283,13 @@ whole-capture admission. A refusal names the exhausted control; increase that
 control and retry the same unchanged capture after cleanup. No completed capture
 Evidence exists for a refused decode.
 
+The decoder has a separate 30,000 ms deadline from process start through
+exit. If `inspect_web_network_capture` reports `deadlineExpired` for
+`capture_timeout_ms`, it returns no partial capture. To allow more time,
+increase `capture_timeout_ms` (CLI `--capture-timeout-ms`) on the next
+inspection. This leaves the byte and nesting limits and the MCP client's
+own deadline unchanged.
+
 Observed decoder memory exhaustion returns `resource_constraint`, with the
 selected capture, applicable limits and retained process diagnostics. Raising
 host memory or `NODE_OPTIONS` does not raise the old-generation heap. Update
@@ -1263,6 +1369,15 @@ by null; there is no single events pointer shared by all traces.
 | FIN final sizes                     | Reported offset plus length where FIN is true; multiple conflicting sizes remain visible. A final size does not establish complete coverage or a received body.                                                                                                               |
 | Incomplete fact records             | Ordinals with omitted/redacted interpretable frame metadata, including an unknown STREAM FIN; usable fields such as known ranges in that record survive. An empty list does not establish complete logging or capture.                                                        |
 | HTTP bodies and causality           | `body_bytes: "not-reported"`; lengths and headers are metadata, with no reconstructed body, hash, timing causality or live process attribution.                                                                                                                               |
+
+If a STREAM frame appears in an event but its stream is missing from
+`qlog.traces[].streams`, check the event ordinal in `incomplete_fact_records`.
+For example, a frame with length 10 and no offset contributes no range or
+byte count. If it is the only frame for that stream and direction, there is
+no stream row. A zero-length frame with offset 12 and FIN set does produce a
+row. On its own it has `covered_ranges: []`, `unique_bytes: "0"` and
+`reported_final_sizes: ["12"]`. None of the first 12 bytes were observed
+in that frame.
 
 QUIC integer fields interpreted here accept exact nonnegative JSON integer
 values through `2^62 - 1`, including equivalent exponent notation. Offsets plus

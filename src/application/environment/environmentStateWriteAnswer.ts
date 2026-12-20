@@ -233,7 +233,12 @@ export const generator = (
     rule: Extract<GeneratedRule, { rule: "sequence" }>,
     target: string,
   ) =>
-    `${request.tool.name} ${rule.field} ${rule.scope === "collection" ? target : ""}`;
+    JSON.stringify([
+      "sequence",
+      request.tool.name,
+      rule.field,
+      rule.scope === "collection" ? target : null,
+    ]);
   const ofType = store.ofType(request.plan.target ?? "");
   const started = store.startedWith(request.plan.target ?? "");
   const startedIn = (collection: string) =>
@@ -312,7 +317,12 @@ export const generator = (
         );
         return madeObjectValue(base, rule, clock, (count) =>
           sequence(
-            `${request.tool.name} ${rule.field}/${count.member}`,
+            JSON.stringify([
+              "made",
+              request.tool.name,
+              rule.field,
+              count.member,
+            ]),
             nextMadeCount(
               held,
               count,
@@ -341,7 +351,12 @@ export const generator = (
             spelledLike(
               exemplar,
               sequence(
-                `${request.plan.target ?? ""} ${rule.field} ${target.name}`,
+                JSON.stringify([
+                  "identity",
+                  request.plan.target ?? "",
+                  rule.field,
+                  target.name,
+                ]),
                 nextHeld(
                   [...target.collection, ...startedIn(target.name)],
                   rule.field,

@@ -1,8 +1,15 @@
 # Amiga Hunk executables
 
-`inspect-artifact` and `extract-artifact` recognize an AmigaOS Hunk file by
-the big-endian longword `0x000003F3` (a load file) or `0x000003E7` (an object
-file), regardless of filename. The reader works on local bytes only: it does
+`inspect-artifact` and `extract-artifact` check the first big-endian longword
+for `0x000003F3` (a load file) or `0x000003E7` (an object file), regardless
+of filename. A file ending immediately after either word yields an
+`amiga-hunk` inventory with a `truncated` limitation and unknown format
+coverage. Three bytes alone cannot identify either format.
+
+Recognition also checks the header fields available before the file ends.
+For example, a load header with an empty resident library list and a
+zero table size fails recognition even if the file ends before the first
+hunk number. The reader works on local bytes only: it does
 not run the program, apply relocations, or change the file. The container
 does not name a CPU. Motorola 68000 is the usual machine, and that fact has
 to come from outside the file.
@@ -54,7 +61,7 @@ record per hunk:
 | `extended_flags`              | Raw flags longword when memory is extended; otherwise null       |
 | `declared_longwords`          | Declared size; null when an object hunk's size word is missing   |
 | `stored_longwords`            | Longword count in the hunk block, including BSS                  |
-| `stored_bytes`, `file_offset` | Stored byte range in the file; null for BSS                      |
+| `stored_bytes`, `file_offset` | File range, null for BSS or a cut payload                        |
 | `name`                        | The `HUNK_NAME` before the hunk, or null                         |
 | `relocations`                 | Counts per kind and target hunk. Offsets are not kept            |
 | `symbols`                     | Names and offsets. A name ends at the first NUL                  |
@@ -73,6 +80,24 @@ record. A header may allocate more longwords than the block stores; the
 loader zero-fills the tail, so that is not a limitation. A block that stores
 more than its header allocates is a `size-mismatch` limitation, and the entry
 still contains the stored bytes when they fit in the file.
+
+### Check whether a partial load file contains the code
+
+`stored_longwords` comes from the block's size word. A nonzero count
+alone cannot tell you whether the file contains those bytes. Check
+`stored_bytes` and `file_offset` in the hunk record.
+
+For example, suppose hunk 0 declares three longwords and its code block
+specifies two. The payload starts at offset 32. Both cuts below report
+`stored_longwords: 2` and `unknown` coverage.
+
+- At 36 bytes, only half the payload is present. Both range fields are
+  `null` and inventory omits `hunk-0-code.bin`.
+- At 40 bytes, the payload is complete. Inventory lists all eight bytes
+  at offset 32 even though `HUNK_END` is missing.
+
+Recover the original file when the payload is cut. The loader's zero
+fill applies only to the third longword in this example.
 
 ## Object files
 
@@ -93,13 +118,21 @@ code hunk, then open that file as a raw big-endian m68k image. File offset 0
 of the extracted hunk is mapped at `entry_point`. Choose an even address.
 
 ```sh
-rea inspect-artifact ./program.hunk --json
+rea inspect-artifact ./program.hunk --detail complete --json
 rea extract-artifact ./program.hunk --json
-rea function /absolute/path/to/hunk-0-code.bin 0x1000 --target-format raw-binary --architecture m68k --entry-point 0x1000 --provider ghidra --json
+rea function /absolute/path/to/hunk-4-code.bin 0x1000 --target-format raw-binary --architecture m68k --entry-point 0x1000 --provider ghidra --json
 ```
 
-`extract-artifact` writes `hunk-<n>-code.bin` into the directory it reports.
-The `function` command opens that file, not the Hunk container. The raw lane
+Choose the code file by its header index. In the `inventory_artifact`
+substep, find the entry with `type: "code"` in the root's
+`format_metadata.hunks`. For example, if `first_hunk` is 3 and a data
+hunk precedes the code, the code has `index: 4`. Look for
+`hunk-4-code.bin` in the extraction result's `artifacts[].relative_path`
+and use that path under `output_root` for `function`.
+
+Check `bytes_written` against `stored_bytes`. If that code hunk declares
+four longwords but stores one, the extracted file contains four bytes.
+The loader would supply the remaining twelve bytes as zeros. The raw lane
 does not read a Hunk header or a vector table. Windows Ghidra P0 admits raw
 images only for `6502`.
 

@@ -97,6 +97,22 @@ facts for that selection. Read declarations for source metadata and load edges
 for the selected candidate; there is no derived package `renderer` alias.
 Previously retained Evidence keeps its original properties.
 
+### Diagnose a missing renderer entry
+
+REA chooses the field before resolving its path. Suppose the package declares
+`"renderer": "missing.js"` and `"browser": "browser.js"`, and only
+`browser.js` exists. Run `rea analyze-javascript-application ./app --detail complete --json`
+and inspect the `loads` edges in `normalized_result.graph.edges` whose
+`properties.resolution_context` is `package-entrypoint`. The renderer edge
+still reports `source_field: "renderer"`, `resolution_status: "not-found"`
+and `resolved_path: null`. A separate resolved `main` edge describes the
+main process only.
+
+An empty `"renderer": ""` changes the selection. In the same example the
+edge then reports `source_field: "browser"` and `resolved_path: "browser.js"`.
+Check the selected field before concluding that the package lacks a
+browser script.
+
 ## Select sources before analysis
 
 Explicit `source_paths` retain the acquisition owner's requested order, including
@@ -147,8 +163,18 @@ The result and summary retain `source_selection.requested_paths` and
 `source_selection.unselected_files`. Selecting every relevant file leaves this
 count at zero and adds no unselected-source caveat. Every relevant file keeps its
 original inventory identity; unselected files report `text_status:
-"outside-analysis-scope"`. Their relationships remain unknown, and application
-coverage is partial while any file remains outside scope. Selection does not
+"outside-analysis-scope"`. Application coverage is partial while any file
+remains outside scope.
+
+An import from a selected source can still resolve to an unselected file.
+For example, suppose `main.js` imports `./dep.js` and `dep.js` imports
+`./leaf.js`. With only `--source-path main.js`, an `imports` edge can report
+`resolved_path: "dep.js"` and `resolution_status: "resolved"` from the
+inventory. The imports declared inside `dep.js` remain unknown. Add
+`--source-path dep.js` to the same command to follow the next link to
+`leaf.js`.
+
+Selection does not
 claim whole-application completeness or change integrity policy. Summary detail
 only reduces delivery; source selection reduces text acquisition and analysis.
 Explicit native provider or snapshot routing rejects `--source-path` and
@@ -380,12 +406,19 @@ JavaScript sources (`.js`, `.jsx`, `.mjs`, `.cjs`, and the React Native iOS
 `.jsbundle`) and TypeScript sources (`.ts`, `.tsx`, `.mts`, and `.cts`) are
 parsed as inert text; analysis does not execute them.
 
-Inventory recognizes Hermes bytecode, the compiled bundle React Native ships,
-from its magic header under any file name, including `main.jsbundle` and
-`index.android.bundle`. Such a file is reported with `file_kind`
+JavaScript application analysis recognizes Hermes bytecode, the compiled
+bundle React Native ships, by its eight-byte magic under any file name,
+including `main.jsbundle` and `index.android.bundle`. It reports `file_kind`
 `hermes-bytecode` and a limitation that names it. REA does not decompile or
 disassemble Hermes bytecode, so application coverage stays partial and the
 logic the bundle holds remains unknown, not absent.
+
+When inspecting a standalone bundle with `inspect-artifact`, the Hermes
+reader also needs the four-byte version after the magic. A file ending
+inside the magic or immediately after it fails with a `truncated` header at
+offset 0, with the bytes it holds available and 12 required. Obtain the complete bundle before
+retrying. Passing this header check does not validate the bytecode body
+or recover JavaScript source.
 
 JavaScript and HTML source ranges retain an initial UTF-8 BOM as one UTF-16
 code unit, matching the original bytes identified by the artifact digest.
@@ -461,7 +494,11 @@ Selected bounded text is then parsed as inert data to recover:
   AST literals, including webpack 4 `webpackJsonp` chunks and chunk module
   tables written as sparse arrays (an element's index, plus any
   `Array(n).concat` offset, is its module id), plus esbuild `__commonJS` module
-  tables; standalone bootstrap tables are recovered only in object form.
+  tables; standalone bootstrap tables are recovered only in object form, and
+  only when a parameterless function called with no arguments declares the
+  table in its own body, as webpack 5 emits. A webpack 4 bootstrap receives its
+  table as the argument, `!function(modules){...}({...})`, so its table is not
+  recovered.
   Array offsets require unchanged native `Array` intrinsics and prototype
   chains; unknown bindings, visible hook changes and invalid array lengths
   remain unresolved.
@@ -482,6 +519,18 @@ Selected bounded text is then parsed as inert data to recover:
   inferred-anchor limitation. When a Node Worker's options may set `eval` to
   a truthy value, which runs a string as code and rejects a URL, both forms
   keep their expression; omitted or provably falsy `eval` still resolves);
+- worklet modules loaded through `addModule` on `CSS.paintWorklet`,
+  `CSS.layoutWorklet`, `CSS.animationWorklet`, or the `audioWorklet` of a
+  context that an unmodified `AudioContext` or `OfflineAudioContext`
+  constructor created, directly or through stable bindings. As for service
+  workers, only a `new URL(path, import.meta.url)` argument resolves, and a
+  string keeps its expression. A context of unproven origin, such as a
+  parameter or a `this` property, records no reference. Neither does a load
+  after an earlier call that receives the bound context or its `audioWorklet`,
+  including a previous `addModule`, or after `eval` or `Function` code, because
+  that code may have replaced the method. A source that visibly writes to, or
+  passes on, the `Worklet` or `AudioWorklet` prototype or the global object
+  (as an argument or a method receiver) records none either;
 - Vite preload dependency tables (`__vite__mapDeps`): `./` entries resolve
   relative to the importing chunk; base-relative entries such as
   `assets/chunk.js` carry a `vite-output:` specifier and resolve under the one
@@ -663,7 +712,10 @@ roles or storage observations. Path `join`, `resolve`, and `fileURLToPath` use
 proven Node imports, as does a `worker_threads` Worker reached through a
 CommonJS or default-import module object; source-relative URL conversion
 additionally requires an unmodified global or proven Node `url.URL` constructor
-and `import.meta.url`.
+and `import.meta.url`. The source directory is an unmodified `__dirname` or
+`import.meta.dirname`, or a proven `path.dirname` of `__filename`,
+`import.meta.filename` or `fileURLToPath(import.meta.url)`; a visible write to
+that global or `import.meta` property keeps the expression unknown.
 Native constructor aliases retain that identity; their local spelling does not
 determine URL semantics, and replaced exports or local constructors remain unknown.
 Relative results of native path operations retain filesystem-expression context;
@@ -701,6 +753,16 @@ with `state: unavailable`; it is not treated as evidence that modules or source
 are absent.
 
 Source-map contents are parsed as local input. The graph stores original source names and optional content digests, not raw `sourcesContent` text.
+
+When a local `.map` file starts with the anti-XSSI prefix `)]}'`, open the
+complete result with `--detail complete`. In
+`normalized_result.graph.nodes[].observations[]`, find the
+`parse-local-source-map` operation and read `properties.limitation`. If
+the file ends after those four bytes, REA reports that the framing prefix is
+truncated before its line terminator. If a newline follows the prefix
+and the remaining text is just `{`, REA reports invalid JSON instead.
+Retrieve the complete map before drawing conclusions about original
+sources. Both cases leave the map unavailable in the application graph.
 
 Only explicitly present BrowserWindow values are observations. REA does not
 substitute version-dependent Electron defaults for omitted `webPreferences`.
@@ -1005,18 +1067,24 @@ spreads use iterative syntax traversal.
 `complete`, parses, static-analyzes and semantic-analyzes every selected
 source. `structure-only` returns the static and application-graph facts —
 package and Electron roles, preload and renderer structure, IPC and route
-structure — without building semantic IR, semantic graph content, semantic
-traces, or the application-graph source-module and export-binding nodes those
-facts feed. Each file's semantic coverage is recorded as not examined with
-that reason. The application graph's `coverage` is `partial`, with
+structure — without extracting semantic relations or the application-graph
+source-module and export-binding nodes those facts feed. The result can still
+include a `semantic_graph` that records the coverage gap. Each file's semantic
+coverage is recorded as not examined for that reason.
+
+The application graph's `coverage` is `partial`, with
 `truncated: false`, `omitted_count: null` and no extra limits: the number of
 omitted module and export nodes is not known, so a comparison reports those
 nodes as unknown rather than removed or added. The result states the omission
 once in `limitations`.
-Use it for a first pass over a large application when the structural surface
-is the question; request `complete` analysis afterwards, narrowed with
-`source_paths`, for semantic detail. The selection stays in Evidence
-parameters. The CLI accepts `--semantic-analysis structure-only`.
+
+Use `--semantic-analysis structure-only` for a first pass over a large
+application. For example, even if a selected function calls `Number(raw)`,
+a `trace-javascript-semantics` query for the `Number` boundary can return
+`status: "partial"` and `seed_node_ids: []` on that first pass. Rerun
+`analyze-javascript-application` with `--semantic-analysis complete`, then
+trace the new Evidence. Use `--source-path` to narrow the analysis if needed.
+Changing only `--detail` changes delivery and cannot recover skipped analysis.
 
 Member-mutation analysis also has a work allowance of 524,288 alias states
 per source, selected by the `javascript.member_mutation_alias_states` setting
@@ -1337,7 +1405,16 @@ Opaque identities never stand in for inventory paths and cannot collide with
 literal base, target or capture text.
 
 HTML script references resolve to exact inventoried files after applying the
-document base and query/fragment rules. As in a browser, the script URL and base
+base in effect at each script and the query/fragment rules. A later
+`<base href>` does not change an earlier reference. For example, suppose
+`index.html` at the artifact root contains `<script src="app.js"></script>`
+both before and after `<base href="./assets/">`. If both files exist, the
+earlier script resolves to `app.js` and the later one to `assets/app.js`.
+Compare `properties.base_href` and `properties.resolved_path` on the
+`loads` edges in `normalized_result.graph.edges` to distinguish references
+with the same `script_path`.
+
+As in a browser, the script URL and base
 href are read without surrounding whitespace or embedded tabs and newlines, and
 their percent-encoded path bytes are decoded; encoded dot and separator bytes
 are still rejected. CommonJS module lookups retain extension and directory
@@ -1347,7 +1424,9 @@ ESM, HTML, and URL references apply URL dot segments to empty path segments:
 such as `./assets//app.js` stays unavailable. CommonJS keeps filesystem path
 semantics and selects `app.js` for the same text.
 Unresolved HTML references retain their declaration, source range, and resolution
-reason in the renderer observations.
+reason in the renderer observations. Reported script `src` and base `href`
+values keep their written authority, port, query, and fragment, with only URL
+username/password credentials removed.
 HTML script source ranges follow the HTML parser across LF, CRLF, and bare CR
 line endings, preserving UTF-16 columns.
 Inline JavaScript in local HTML, meaning classic or module `<script>` bodies

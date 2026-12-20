@@ -37,8 +37,9 @@ relative to the current directory; MCP paths must be absolute.
     its table index, and `primary_index` is the entry the chain reaches. Hot and
     cold splitting produces these fragments, and they are not separate
     functions.
-  - `unknown` means that the unwind information is not file-backed or declares
-    an unknown version.
+  - `unknown` means that the unwind information is not file-backed, declares an
+    unknown version, or has a declared code array that leaves the file-backed
+    bytes.
 - `issues` flags `empty_range`, `unsorted`, `overlaps_previous`,
   `unwind_unmapped`, `unwind_version_unknown`, `unwind_codes_unmapped`
   (the declared code array leaves the file-backed bytes), `chain_parent_missing`,
@@ -62,8 +63,16 @@ findings that the table does not support.
 
 ## Failures
 
-A directory that is not backed by file bytes, a zero RVA with a nonzero size,
-or a file cut inside the table is refused as a malformed target, without
-partial success. A table with more entries than `max_entries` (default 2,097,152,
+If `inspect-pe-unwind-ranges --json` returns `unsupported_target`, check
+`details.failure_kind` before retrying.
+
+- A file cut inside the table so that the declared PE section extends past
+  the file returns `truncated` with `details.format` set to `native-binary`.
+  Retrieve the complete image.
+- A directory not backed by file bytes, or a zero RVA paired with
+  a nonzero size, returns `malformed`. Select a well-formed image.
+
+Neither failure returns partial function ranges. A table with more entries
+than `max_entries` (default 2,097,152,
 at most 16,777,216; CLI `--max-entries`) is refused with `details.limit`, whose
 `required_value` is the declared entry count. The default [read allowance](../../reference/limits-and-recovery.md#static-reader-read-allowance) is 64 MiB of reads (`max_file_bytes`, ceiling 512 MiB), whatever the file size.
