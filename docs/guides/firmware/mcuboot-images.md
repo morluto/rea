@@ -44,6 +44,24 @@ Inventory exposes up to three byte-range occurrences:
 | `protected-tlv.bin` | Optional `0x6908` protected TLV block following `payload.bin` |
 | `tlv.bin`           | Optional `0x6907` unprotected TLV block                       |
 
+### Locate a TLV value after extraction
+
+Use `area` together with `index` to identify a record. Each area starts
+at index 0. The record's `offset` points to its four-byte header in the
+original image. Its `length` counts only the value bytes.
+
+For example, a 32-byte image header and an eight-byte payload followed by
+two 12-byte TLV areas give these locations for their first records.
+
+| Member              | `source_location.offset` | Record `offset` | Value offset in member |
+| ------------------- | ------------------------ | --------------- | ---------------------- |
+| `protected-tlv.bin` | 40                       | 44              | 8                      |
+| `tlv.bin`           | 52                       | 56              | 8                      |
+
+Subtract the member's `source_location.offset` from the record offset,
+then add four. For a protected `sec-cnt` record with `length: 4` and
+value 7, bytes 8 through 11 of `protected-tlv.bin` are `07 00 00 00`.
+
 ### Find a record beyond the inline list
 
 Check `omitted_tlv_records` before using `tlv_records` to decide whether a
