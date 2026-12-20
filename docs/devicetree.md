@@ -63,8 +63,12 @@ null path; it is not silently treated as absent. Single-cell `interrupt-parent`,
 references resolve through phandle declarations. Missing or duplicate targets
 have null target paths. A node whose `phandle` and `linux,phandle` disagree
 adds a limitation, and references to either value stay unresolved. A present
-`phandle` that is not one cell also adds a limitation; `linux,phandle` cannot
-resolve that node when the canonical declaration is malformed. Binding-specific
+`phandle` or `linux,phandle` that is not one cell also adds a limitation and
+leaves that node's reference identity unresolved. A malformed `linux,phandle`
+prevents a valid `phandle` from resolving references, just as a malformed
+`phandle` prevents `linux,phandle` from doing so. For example, a `/provider`
+with `phandle = <7>` and a two-cell `linux,phandle` leaves
+`interrupt-parent = <7>` unresolved. Binding-specific
 reference arrays and overlays are not resolved; an empty reference list does not
 prove absence of hardware links.
 
