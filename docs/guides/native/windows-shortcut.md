@@ -22,6 +22,35 @@ preserve that exact selection:
 }
 ```
 
+## Check whether the recorded arguments are readable
+
+If you started with `inspect-artifact`, a `windows-shortcut` inventory with
+`coverage.scope: "root"` and `coverage.status: "complete"` covers the file
+bytes. Run `inspect-windows-shortcut` on the same file to check the fields
+declared by the header.
+
+For example, a 76-byte shortcut with only `HasArguments` and `IsUnicode`
+set can have complete root inventory coverage. The shortcut reader reports
+partial coverage with `coverage.failing_offset: 76` because the argument
+character count is missing. Treat the arguments as unknown and recover the
+complete file before concluding that the shortcut passed no arguments.
+
+### Distinguish an absent argument field from empty text
+
+With complete coverage, check `normalized_result.string_data.arguments`
+alongside the derived `arguments_present` observation. Two shortcuts can
+both report `false` and an argument length of zero.
+
+- With `HasArguments` clear, `arguments` is `null`.
+- With `HasArguments` set and a stored count of zero, `arguments.value`
+  is `""`. The two-byte count still occupies space in the file, so
+  `location.bytes` is 2 and `byte_length` is 0.
+
+A single space makes the `arguments_present` observation true. The observation alone
+cannot tell you how many arguments a program would parse. For a Unicode
+shortcut, `argument_length` counts UTF-16 code units. A single character
+such as U+1F680 occupies two units and four bytes, plus the two-byte count.
+
 ## Observations
 
 The inline Evidence result contains the artifact path, SHA-256, and byte
@@ -56,7 +85,17 @@ The report retains readable values and following fields. Command-line arguments
 are exempt from that format limit and count toward the retained string budget.
 [MS-SHLLINK StringData](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-shllink/17b69472-0f34-4bcf-b290-eccdb8de224b)
 
-`extra_data` enumerates every block: signature, size, and offset.
+`extra_data.blocks` lists each parsed block's signature, size and offset.
+The four-byte terminal record has its own `extra_data.terminal_offset`.
+A size value below 4 ends the list. For example, after a 76-byte header
+with no optional fields, `03 00 00 00` gives an empty block list and a
+terminal offset of 76. Two bytes appended after that record leave the
+terminal offset unchanged but make coverage partial at offset 80.
+
+With `04 00 00 00` instead, the declared block is too short for its
+eight-byte header. The terminal offset is null and
+`coverage.failing_offset` is 76.
+
 `EnvironmentVariableDataBlock` and `IconEnvironmentDataBlock` expose ANSI and
 Unicode targets. `TrackerDataBlock` exposes the NetBIOS machine id and droid /
 birth-droid GUIDs. Version-1 UUID MAC and timestamp values are labelled
@@ -111,9 +150,10 @@ examined by default. Retained string payload bytes across StringData,
 LinkInfo, and ExtraData are limited to 64 KiB by default (1 MiB maximum).
 Malformed `HeaderSize` or `LinkCLSID`, and exhausted budgets, fail without
 partial success. A file shorter than the 76-byte header whose first 20 bytes
-still carry a valid `HeaderSize` and `LinkCLSID` is reported as `truncated`
-with `details.available_bytes` and `details.required_bytes`; a shorter file
-with a wrong `HeaderSize` or `LinkCLSID` stays `malformed`. Truncation after a
+still carry a valid `HeaderSize` and `LinkCLSID`, or that ends inside those 20
+bytes while matching them, is reported as `truncated` with
+`details.available_bytes` and `details.required_bytes`; a shorter file with a
+wrong `HeaderSize` or `LinkCLSID` stays `malformed`. Truncation after a
 valid header, ExtraData size overruns, and odd Unicode lengths return partial
 coverage with `coverage.failing_offset`.
 A LinkInfo, VolumeID, or network-name string offset that points inside its

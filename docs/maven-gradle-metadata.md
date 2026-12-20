@@ -52,8 +52,15 @@ end-of-line handling, as Maven's reader applies it: CRLF and lone CR read as LF.
 POM coordinates, `modelVersion`, parent fields, dependency fields, and
 property values use Maven's trimming rules, retaining non-ASCII characters at
 their edges. Coordinate, `modelVersion`, parent, dependency and property values
-can contain text and CDATA. REA reports nested elements inside those values as
-malformed input.
+can contain text and CDATA. For example,
+`<version>1<![CDATA[2]]></version>` yields `coordinates.version` of `"12"`.
+A nested element such as `<version>1<ignored/>2</version>` makes the POM
+malformed even though the XML is well formed.
+`inspect-maven-gradle-metadata --json` returns `unsupported_target`
+with `details.failure_kind` set to
+`malformed`. The `file-snapshot-hash` in `details.partial_observation`
+identifies the rejected file by path, byte count and SHA-256.
+
 When a parent is declared, omitted project group/version fields point to the
 parent as possible sources. An omitted project `artifactId` is a missing child
 coordinate: [only group/version coordinates may be inherited](https://maven.apache.org/pom.html#Maven_Coordinates).
@@ -126,10 +133,40 @@ REA interprets familiar fields using the 1.1 rules and reports the limitation.
 Complete byte coverage means the whole file was examined. Declarations specific
 to an unfamiliar format version may still be unreported.
 
-`unresolved` names every property reference in the coordinates, packaging, and
-each dependency's scope, type, classifier, and optional, plus missing
+`unresolved` lists property references from the declarations REA reads,
+including coordinates, packaging and each dependency's version, scope,
+type, classifier and optional, plus missing
 coordinates that a parent would normally supply and other missing coordinates. These are explicit
 unknowns, not guesses.
+
+### Check whether a missing dependency moved into a Maven profile
+
+Suppose a POM with literal project coordinates declares one dependency,
+`org.example:demo`, with version `${demo.version}`. At project level,
+the dependency appears in `dependencies` and its version produces an
+`unresolved` row with `owner: "dependency"`, `index: 0` and `field: "version"`.
+
+Move that declaration into a profile with `<activeByDefault>true</activeByDefault>`
+and both lists can be empty while `coverage.status` remains `complete`.
+When comparing revisions, check `limitations` for unread profiles and
+inspect the original `<profile>` blocks before concluding that a dependency
+was removed or its version resolved.
+
+### Read a Gradle rich version
+
+For a dependency or constraint, REA fills `version` from the first
+non-null field among `requires`, `strictly` and `prefers`, in that order.
+`version_kind` describes that one string. Check `gradle_version` for the
+full declaration before comparing two dependencies.
+
+For example, a row with `requires: "1.+"`, `strictly: "[1,2)"` and
+`prefers: "1.4"` reports `version: "1.+"` and `version_kind: "dynamic"`.
+Omitting `requires` makes the displayed version the range `[1,2)`. This
+display order does not predict which version Gradle will select.
+
+A row declaring only `rejects: ["1.5"]` reports `version_kind: "missing"`
+and a missing version in `unresolved`. The rejected version remains in
+`gradle_version.rejects`.
 
 ### Locating an unresolved Gradle version
 

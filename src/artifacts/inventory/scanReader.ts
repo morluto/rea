@@ -26,7 +26,7 @@ import {
   streamChunkToBuffer,
 } from "../../resources/index.js";
 import {
-  ArtifactTraversalLimitFailure,
+  ArtifactTraversalTerminalFailure,
   ArtifactTraversalObservation,
   declaredArtifactEntries,
 } from "../ArtifactTraversalObservation.js";
@@ -136,7 +136,7 @@ export const scanReader = async (
     readonly traversal: ArtifactReaderTraversal;
     readonly rootContradiction: ArtifactContainerIntegrityPair | undefined;
     readonly rootDigest: DirectoryRootDigest | undefined;
-    readonly terminalLimit: ArtifactTraversalLimitFailure | undefined;
+    readonly terminalFailure: ArtifactTraversalTerminalFailure | undefined;
   }
 > => {
   const entries = emptyScan();
@@ -152,7 +152,7 @@ export const scanReader = async (
       traversal: { status: "complete", limitations: [] },
       rootContradiction: undefined,
       rootDigest: undefined,
-      terminalLimit: undefined,
+      terminalFailure: undefined,
     };
   const maximumEntries = acquisitionLimits?.maximumEntries;
   if (
@@ -186,7 +186,7 @@ export const scanReader = async (
         ? new DirectoryTreeDigestBuilder()
         : undefined,
   };
-  const terminalLimit = await visitArtifactEntries(context, reader, "");
+  const terminalFailure = await visitArtifactEntries(context, reader, "");
   const rootContradiction = containerContradiction(reader, integrity);
   const { occurrences } = entries;
   const parentResolution = resolveOccurrenceParents(
@@ -208,7 +208,7 @@ export const scanReader = async (
     traversal: context.traversal.snapshot(),
     rootContradiction,
     rootDigest: context.tree?.finish(),
-    terminalLimit,
+    terminalFailure,
   };
 };
 
@@ -295,7 +295,7 @@ const visitArtifactEntries = async (
   context: ScanContext,
   currentReader: ArtifactReader,
   prefix: string,
-): Promise<ArtifactTraversalLimitFailure | undefined> => {
+): Promise<ArtifactTraversalTerminalFailure | undefined> => {
   const stack: Array<{
     readonly reader: ArtifactReader;
     readonly prefix: string;
@@ -310,7 +310,7 @@ const visitArtifactEntries = async (
     },
   ];
   let failure: { readonly cause: unknown } | undefined;
-  let terminalLimit: ArtifactTraversalLimitFailure | undefined;
+  let terminalFailure: ArtifactTraversalTerminalFailure | undefined;
   try {
     while (stack.length > 0) {
       const frame = stack.at(-1);
@@ -323,11 +323,11 @@ const visitArtifactEntries = async (
       const entry = next.value;
       if (!(frame.reader instanceof DirectoryArtifactReader))
         admitExaminedEntry(context);
-      const logicalPath = normalizeArtifactPath(
+      const pathBeforeNormalization =
         frame.prefix.length === 0
           ? entry.path
-          : `${frame.prefix}/${entry.path}`,
-      );
+          : `${frame.prefix}/${entry.path}`;
+      const logicalPath = normalizeArtifactPath(pathBeforeNormalization);
       const expandableAsar = isExpandableAsar(entry, logicalPath);
       if (
         frame.reader.format !== "pyinstaller" &&
@@ -347,7 +347,11 @@ const visitArtifactEntries = async (
         entry,
         logicalPath,
         entry.kind === "metadata" ? frame.containerId : null,
-        { duplicateOrdinal, sourceFormat: frame.reader.format },
+        {
+          duplicateOrdinal,
+          sourceFormat: frame.reader.format,
+          pathBeforeNormalization,
+        },
       );
       let digested:
         | {
@@ -403,6 +407,10 @@ const visitArtifactEntries = async (
         occurrence.hash_status = digested.mismatched
           ? "mismatched"
           : "verified";
+        if (digested.classification.identityLimitation !== undefined)
+          occurrence.limitations.push(
+            digested.classification.identityLimitation,
+          );
         if (digested.mismatched)
           occurrence.limitations.push(
             digested.signingExplanation === undefined
@@ -446,8 +454,8 @@ const visitArtifactEntries = async (
         limitations: [cause.message],
       });
       context.tree?.incomplete(cause.message);
-    } else if (cause instanceof ArtifactTraversalLimitFailure) {
-      terminalLimit = cause;
+    } else if (cause instanceof ArtifactTraversalTerminalFailure) {
+      terminalFailure = cause;
     } else failure = { cause };
   } finally {
     for (const { iterator, prefix, reader } of stack.reverse()) {
@@ -456,7 +464,7 @@ const visitArtifactEntries = async (
       } catch (cause: unknown) {
         failure = {
           cause: ArtifactReaderFailure.withCleanup(
-            failure === undefined ? (terminalLimit ?? cause) : failure.cause,
+            failure === undefined ? (terminalFailure ?? cause) : failure.cause,
             ArtifactReaderFailure.cleanupObservation(
               cause,
               `artifact traversal for ${prefix || reader.format}`,
@@ -467,7 +475,7 @@ const visitArtifactEntries = async (
     }
   }
   if (failure !== undefined) throw failure.cause;
-  return terminalLimit;
+  return terminalFailure;
 };
 
 const recordTreeMember = (

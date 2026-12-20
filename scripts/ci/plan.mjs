@@ -3,6 +3,7 @@ import { appendFileSync, writeFileSync } from "node:fs";
 import { planChanges } from "./change-plan.mjs";
 import { gitRepository } from "./git-repository.mjs";
 import { CI_FLAGS as flags, testShardJob } from "./scopes.mjs";
+import { summaryTextLine } from "./summary-text.mjs";
 import { linuxX64TestShards } from "./test-selection.mjs";
 
 const plan = planChanges(
@@ -70,7 +71,16 @@ if (process.env.GITHUB_OUTPUT)
             shards: 1,
           })
         : "",
-      confirm_apple_tests: plan.confirmAppleTests,
+      confirm_apple_tests: plan.appleTestFiles.length > 0,
+      apple_test_selection: plan.appleTestFiles.length
+        ? JSON.stringify({
+            version: activeSelection.version,
+            mode: "selected",
+            reason: "Tests that may be gated to macOS",
+            files: plan.appleTestFiles,
+            shards: 1,
+          })
+        : "",
       apple_suites: JSON.stringify(plan.appleSuites),
       advertised_schema_checks: plan.advertisedSchemaChecks,
       test_shadow: recordedShadow,
@@ -90,6 +100,6 @@ if (process.env.GITHUB_OUTPUT)
 if (process.env.GITHUB_STEP_SUMMARY)
   appendFileSync(
     process.env.GITHUB_STEP_SUMMARY,
-    `### Selected CI lanes (${tier})\n\n${flags.filter((flag) => selected[flag]).join(", ") || "Formatting only"}\n\n${reasons.join("\n\n")}\n\nPortable tests (${testSelection.mode}): ${testSelection.reason}\n`,
+    `### Selected CI lanes (${tier})\n\n${flags.filter((flag) => selected[flag]).join(", ") || "Formatting only"}\n\n${reasons.map(summaryTextLine).join("\n\n")}\n\nPortable tests (${testSelection.mode}): ${summaryTextLine(testSelection.reason)}\n`,
   );
 console.log(JSON.stringify({ ...plan, testSelection: activeSelection }));

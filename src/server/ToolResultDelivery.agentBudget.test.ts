@@ -5,6 +5,8 @@ import { expect, it, vi } from "vitest";
 import { z } from "zod";
 import * as jsonSerialization from "../domain/jsonSerialization.js";
 import { createToolResultDelivery } from "./toolResult.js";
+import { analysisViewJavaScriptEvidence } from "../../tests/fixtures/analysisView.js";
+import { summarizeRetainedAnalysis } from "../application/analysisView/AnalysisViewService.js";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { EvidenceLedger } from "../application/investigation/EvidenceLedger.js";
@@ -96,6 +98,30 @@ const frameBytes = (result: unknown): number => {
   if (!measured.ok) throw new Error("unbounded measurement failed");
   return measured.bytes;
 };
+
+it("only appends a retained example when the entire MCP frame fits", () => {
+  const ledger = new EvidenceLedger();
+  const summary = summarizeRetainedAnalysis(analysisViewJavaScriptEvidence(), {
+    recordEvidence: (value) => ledger.record(value),
+    evidenceById: (id) => ledger.get(id),
+  });
+  if (!summary.ok) throw summary.error;
+  const recorded = ledger.record(summary.value);
+  const render = (bytes: number) =>
+    new ToolResultDelivery(bytes + 1024).toEvidenceToolResult(
+      summary.value,
+      toolContract("analyze_javascript_application"),
+      recorded,
+    );
+  const full = render(65536);
+  expect(full.content).toHaveLength(2);
+  const bytes = frameBytes(full);
+  expect(render(bytes)).toEqual(full);
+  const plain = { ...full, content: full.content.slice(0, 1) };
+  expect(render(bytes - 1)).toEqual(plain);
+  expect(render(frameBytes(plain))).toEqual(plain);
+  expect(render(frameBytes(plain) - 1).isError).toBe(true);
+});
 
 it("counts the delivery facts and the link in the frame check, at the exact boundary", async () => {
   const evidence = await largeEntropyEvidence();
@@ -739,4 +765,47 @@ it("scans a retained link when its escaped size may exceed either limit", async 
   } finally {
     serialize.mockRestore();
   }
+});
+
+it("keeps an intact short remediation action when bounding an over-budget MCP failure message", () => {
+  const ledger = new EvidenceLedger();
+  const request = new McpToolRequest(1, contract.name);
+  request.deliverySelection = {
+    detail: undefined,
+    pageable: true,
+    record: (value) => ledger.record(value),
+  };
+  const remediation = "Reduce the requested range and retry.";
+  const result = runMcpToolRequest(request, () =>
+    createToolResultDelivery(64 * 1024 * 1024, {
+      [AGENT_RESULT_BUDGET_ENVIRONMENT]: String(
+        MINIMUM_AGENT_RESULT_BUDGET_BYTES,
+      ),
+    }).toErrorToolResult(
+      new AnalysisResourceConstraintError(
+        contract.name,
+        "capacity",
+        `Budget failure diagnostic: ${"d".repeat(12_000)}`,
+        null,
+        { remediationAction: remediation },
+      ),
+      false,
+    ),
+  );
+  expect(result.isError).toBe(true);
+  const text = (result.content[0] as { readonly text: string }).text;
+  expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(
+    MINIMUM_AGENT_RESULT_BUDGET_BYTES,
+  );
+  const { error } = JSON.parse(text) as {
+    readonly error: {
+      readonly message: string;
+      readonly remediation: { readonly action: string };
+      readonly details: { readonly truncated_fields?: readonly string[] };
+    };
+  };
+  expect(error.message.endsWith("…")).toBe(true);
+  expect(error.remediation.action).toBe(remediation);
+  expect(error.details.truncated_fields).toEqual(["message"]);
+  expect(ledger.statistics().evidenceRecords).toBe(1);
 });

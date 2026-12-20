@@ -22,18 +22,27 @@ The capture must be a regular file. A symlink to a regular file is accepted;
 directories, named pipes and device files are rejected before reading capture
 bytes or creating output.
 
+The CLI returns an Evidence record. Read
+`normalized_result.analysis_input.input_path` from the JSON reply before
+starting analysis. For example, with `jq`:
+
 ```sh
-rea export-web-scripts /analysis/capture.json /analysis/exported-scripts --json
-rea analyze-javascript-application /analysis/exported-scripts/files --json
+rea export-web-scripts /analysis/capture.json /analysis/exported-scripts --json > export.json &&
+  input=$(jq -er '.normalized_result.analysis_input.input_path // empty' export.json) &&
+  rea analyze-javascript-application "$input" --json
 ```
 
-MCP uses `export_web_scripts` with `capture` or an absolute `capture_path`, and
-an absolute `output_directory`; supply exactly one capture selector. Its inline result includes `analysis_input`, which can be
-passed directly to `analyze_javascript_application`. When no script bytes are
-exportable, `analysis_input` is null and the manifest retains the unavailable
-sources and their reasons. Capture again with the corresponding content option.
+If no scripts were exported, `normalized_result.analysis_input` is null
+and the output directory contains only `manifest.json`. The export can still
+succeed. In that case `jq -e` exits nonzero and the command chain skips
+analysis. Read the recorded reasons for unavailable sources before deciding
+whether to capture again.
 
-The destination must not exist. Use a new directory for each capture; an
+MCP uses `export_web_scripts` with `capture` or an absolute `capture_path`, and
+an absolute `output_directory`. Supply exactly one capture selector. Pass a
+non-null `analysis_input` directly to `analyze_javascript_application`.
+
+The parent directory must exist. Use a new directory for each capture; an
 existing directory or symlink is rejected without overwriting its contents.
 REA creates private output, verifies every written file by digest and durable
 readback, and removes its own partial output on failure or cancellation.
@@ -42,12 +51,16 @@ A failed rollback reports residual paths.
 ## Sources and mappings
 
 Every source is returned inline with its URL and its script/frame identity or
-request transaction and event sequence references. The result also contains
-the input capture file's byte digest, original coverage, source Evidence link when
-provided, and the persisted manifest's digest and byte count. A capture supplied
-as Evidence has a null `capture_path` and `capture_sha256`; `source_evidence_id`
-names the complete record that was read. A saved Evidence
-envelope must have a valid semantic identifier and matching operation.
+request transaction and event sequence references. The result also records the
+original coverage and the persisted manifest's digest and byte count.
+
+- With `capture_path`, the manifest records the file path and the SHA-256 of
+  the file bytes in `capture_path` and `capture_sha256`. A saved Evidence
+  envelope must have a valid semantic identifier and matching operation.
+  Its identifier appears in `source_evidence_id`. For a saved normalized
+  result alone, `source_evidence_id` is null.
+- With the MCP `capture` argument, `capture_path` and `capture_sha256` are
+  null. `source_evidence_id` identifies the complete record that was read.
 
 Exported `relative_path` values are relative to `analysis_input.input_path`.
 The persisted `manifest.json` contains the same inline manifest fields, excluding

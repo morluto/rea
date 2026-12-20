@@ -234,7 +234,7 @@ export class GhidraClient {
     runStartup: (signal) => this.#start(signal),
     beforeNewStartup: () => this.#repeatedElapsedStartup(),
     cancelWait: (signal) => this.#startupWaitCancellation(signal),
-    blocksRestart: (failure) => failure.cleanupFailure !== undefined,
+    blocksRestart: (failure) => failure.cleanupIncomplete,
     retainBlockedAttempt: true,
     onStartupFailure: (failure, { cleared }) => {
       if (!cleared) return;
@@ -255,7 +255,7 @@ export class GhidraClient {
     activeClose: () => this.#closePromise,
     afterClose: () => ({ kind: "retry" }),
     onCloseRejected: (cause) =>
-      new GhidraSessionError(
+      GhidraSessionError.create(
         "process",
         "Ghidra cleanup remains incomplete",
         this.#diagnostics(),

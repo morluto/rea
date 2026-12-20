@@ -5,7 +5,7 @@ async function initializeGitHubStars(t) {
   const key = "rea-github-stars";
   const show = (stars) => {
     const formatted = new Intl.NumberFormat(
-      document.documentElement.lang,
+      document.documentElement.lang || undefined,
     ).format(stars);
     const label = t("REA on GitHub ({count})", { count: formatted });
     count.textContent = formatted;
@@ -21,32 +21,74 @@ async function initializeGitHubStars(t) {
   } catch {
     // Without storage the count appears once GitHub answers.
   }
-  if (savedStars !== null) show(savedStars.stars);
-  if (savedStars !== null && Date.now() - savedStars.time < 3_600_000) return;
+  if (savedStars !== null) {
+    show(savedStars.stars);
+    if (valid(savedStars.time)) {
+      const age = Date.now() - savedStars.time;
+      if (age >= 0 && age < 3_600_000) return;
+    }
+  }
 
+  let timeout;
   try {
+    const controller = new AbortController();
+    timeout = setTimeout(() => controller.abort(), 5000);
     const response = await fetch("https://api.github.com/repos/morluto/rea", {
       headers: { Accept: "application/vnd.github+json" },
       credentials: "omit",
-      signal: AbortSignal.timeout(5000),
+      signal: controller.signal,
     });
     if (!response.ok) return;
-    const repository = await response.json();
-    const stars = repository.stargazers_count;
+    const { stargazers_count: stars } = await response.json();
     if (!valid(stars)) return;
     show(stars);
-    try {
-      localStorage.setItem(key, JSON.stringify({ stars, time: Date.now() }));
-    } catch {
-      // Private browsing can refuse storage; the count still shows.
-    }
+    localStorage.setItem(key, JSON.stringify({ stars, time: Date.now() }));
   } catch {
-    // Keep the repository link usable when GitHub is unavailable.
+    return;
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
 async function initializeWebsite() {
-  const { t } = await import("./i18n.js");
+  let translate = (message, { count } = {}) =>
+    message.replace("{count}", () => count);
+  const t = (message, values) => translate(message, values);
+  let pendingLabels = new Map();
+  function setCopyLabel(element, getText, property = "textContent") {
+    const render = () => {
+      element[property] = getText();
+    };
+    render();
+    pendingLabels?.set(element, render);
+    return () => pendingLabels?.delete(element);
+  }
+
+  function selectionState() {
+    const selection = window.getSelection();
+    return [
+      selection?.rangeCount,
+      selection?.anchorNode,
+      selection?.anchorOffset,
+      selection?.focusNode,
+      selection?.focusOffset,
+    ];
+  }
+
+  let copyRevision = 0;
+  function beginCopy() {
+    const current = ++copyRevision;
+    const focus = document.activeElement;
+    const selection = selectionState();
+    const isCurrent = () => current === copyRevision;
+    return {
+      isCurrent,
+      canSelect: () =>
+        isCurrent() &&
+        document.activeElement === focus &&
+        selectionState().every((value, index) => value === selection[index]),
+    };
+  }
 
   function initializeCopyButtons() {
     document.querySelectorAll("[data-copy]").forEach((button) => {
@@ -60,6 +102,7 @@ async function initializeWebsite() {
         );
         if (target === null) return;
 
+        const { isCurrent, canSelect } = beginCopy();
         const status = document.getElementById("copy-status");
         const content = target.textContent.trim();
         const text =
@@ -68,10 +111,12 @@ async function initializeWebsite() {
             : content.replace(/\s+/g, " ");
         try {
           await navigator.clipboard.writeText(text);
-          button.textContent = t("Copied");
+          if (!isCurrent()) return;
+          setCopyLabel(button, () => t("Copied"));
           if (status !== null)
-            status.textContent = t("Code copied to clipboard.");
+            setCopyLabel(status, () => t("Code copied to clipboard."));
         } catch {
+          if (!canSelect()) return;
           const range = document.createRange();
           range.selectNodeContents(target);
           const selection = window.getSelection();
@@ -79,23 +124,23 @@ async function initializeWebsite() {
             selection.removeAllRanges();
             selection.addRange(range);
           }
-          button.textContent = t("Selected");
+          setCopyLabel(button, () => t("Selected"));
           if (status !== null)
-            status.textContent = t(
-              "Code selected. Use your keyboard to copy it.",
+            setCopyLabel(status, () =>
+              t("Code selected. Use your keyboard to copy it."),
             );
         }
 
         window.clearTimeout(restoreLabel);
         restoreLabel = window.setTimeout(() => {
-          button.textContent = label;
+          setCopyLabel(button, () => label);
         }, 2000);
       });
     });
   }
 
   initializeCopyButtons();
-  initializeSectionCopy(t);
+  initializeSectionCopy(t, beginCopy, setCopyLabel);
 
   function initializeStepComparisons() {
     document
@@ -132,16 +177,39 @@ async function initializeWebsite() {
 
   initializeStepComparisons();
 
+  const isPlainClick = (event) =>
+    !event.currentTarget.hasAttribute("download") &&
+    !event.defaultPrevented &&
+    (
+      event.currentTarget.getAttribute("target") ??
+      document.querySelector("base[target]")?.target
+    )?.toLowerCase() !== "_blank" &&
+    event.button === 0 &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.shiftKey &&
+    !event.altKey &&
+    event.currentTarget.href.split("#", 1)[0] ===
+      window.location.href.split("#", 1)[0];
+
   function initializeLinkedDetails() {
+    const findTarget = (name) =>
+      document.getElementById(name) ??
+      Array.from(document.getElementsByName(name)).find(
+        (element) => element instanceof HTMLAnchorElement,
+      );
+
     const revealTarget = (fragment) => {
-      if (!fragment.startsWith("#")) return;
-      let id;
-      try {
-        id = decodeURIComponent(fragment.slice(1));
-      } catch {
-        return;
+      const name = fragment.slice(1).split(":~:", 1)[0];
+      if (!fragment.startsWith("#") || !name) return;
+      let target = findTarget(name);
+      if (!target) {
+        try {
+          target = findTarget(decodeURIComponent(name));
+        } catch {
+          return;
+        }
       }
-      const target = document.getElementById(id);
       let opened = false;
       for (let element = target; element; element = element.parentElement) {
         if (element instanceof HTMLDetailsElement && !element.open) {
@@ -155,9 +223,9 @@ async function initializeWebsite() {
       revealTarget(window.location.hash),
     );
     document.querySelectorAll('a[href^="#"]').forEach((link) => {
-      link.addEventListener("click", () =>
-        revealTarget(link.getAttribute("href")),
-      );
+      link.addEventListener("click", (event) => {
+        if (isPlainClick(event)) revealTarget(link.hash);
+      });
     });
     revealTarget(window.location.hash);
   }
@@ -175,6 +243,7 @@ async function initializeWebsite() {
     updateVisibility();
 
     link.addEventListener("click", (event) => {
+      if (!isPlainClick(event)) return;
       event.preventDefault();
       const reduceMotion = window.matchMedia(
         "(prefers-reduced-motion: reduce)",
@@ -188,10 +257,18 @@ async function initializeWebsite() {
 
   initializeBackToTop();
 
+  try {
+    ({ t: translate } = await import("./i18n.js"));
+    for (const render of pendingLabels.values()) render();
+  } catch (cause) {
+    console.error("Website label translation failed", cause);
+  } finally {
+    pendingLabels = undefined;
+  }
   return initializeGitHubStars(t);
 }
 
-function initializeSectionCopy(t) {
+function initializeSectionCopy(t, beginCopy, setCopyLabel) {
   const data = document.getElementById("section-markdown");
   if (!data) return;
   const sections = JSON.parse(data.textContent);
@@ -201,29 +278,39 @@ function initializeSectionCopy(t) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "section-copy";
-    const label = t("Copy section as Markdown");
-    button.textContent = label;
+    const idleLabel = () => t("Copy section as Markdown");
+    setCopyLabel(button, idleLabel);
     button.setAttribute("aria-live", "polite");
     heading.after(button);
 
     let reset;
     button.addEventListener("click", async () => {
+      const { isCurrent, canSelect } = beginCopy();
       try {
         await navigator.clipboard.writeText(markdown);
-        button.textContent = t("Copied");
+        if (!isCurrent()) return;
+        setCopyLabel(button, () => t("Copied"));
         window.clearTimeout(reset);
         reset = window.setTimeout(() => {
-          button.textContent = label;
+          setCopyLabel(button, idleLabel);
         }, 2000);
       } catch {
+        if (!canSelect()) return;
         window.clearTimeout(reset);
-        button.textContent = label;
+        setCopyLabel(button, idleLabel);
         const field = document.createElement("textarea");
         field.className = "section-selection";
         field.readOnly = true;
         field.value = markdown;
-        field.setAttribute("aria-label", t("Copy manually"));
-        field.addEventListener("blur", () => field.remove());
+        const forgetLabel = setCopyLabel(
+          field,
+          () => t("Copy manually"),
+          "ariaLabel",
+        );
+        field.addEventListener("blur", () => {
+          forgetLabel();
+          field.remove();
+        });
         field.addEventListener("keydown", (event) => {
           if (event.key === "Escape") button.focus();
         });

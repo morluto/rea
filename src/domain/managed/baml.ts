@@ -19,9 +19,15 @@ const BAML_SIGNATURE = Buffer.concat([
   Buffer.from("MSBAML", "utf16le"),
 ]);
 
-export const hasBamlHeader = (prefix: Uint8Array): boolean =>
-  prefix.length >= BAML_SIGNATURE.length &&
-  BAML_SIGNATURE.equals(prefix.subarray(0, BAML_SIGNATURE.length));
+const BAML_FEATURE_LENGTH_BYTES = 4;
+
+export const hasBamlHeader = (prefix: Uint8Array, fileSize: number): boolean =>
+  fileSize < BAML_SIGNATURE.length
+    ? prefix.length === fileSize &&
+      fileSize > BAML_FEATURE_LENGTH_BYTES &&
+      BAML_SIGNATURE.subarray(0, fileSize).equals(prefix)
+    : prefix.length >= BAML_SIGNATURE.length &&
+      BAML_SIGNATURE.equals(prefix.subarray(0, BAML_SIGNATURE.length));
 
 export const BAML_READ_BUDGETS = {
   max_file_bytes: {

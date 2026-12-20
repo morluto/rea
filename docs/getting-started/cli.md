@@ -40,6 +40,13 @@ The CLI resolves the Evidence file path against the working directory. MCP
 clients pass an absolute path. REA reads and validates the saved record, then
 projects the requested view. The request stays small even for a large graph.
 
+For the request argument, `inspect-analysis-view` tries inline JSON before
+opening a file. If the request file has a name that is valid JSON, prefix it
+with `./`. For example, `rea inspect-analysis-view 123` treats `123` as a
+number and rejects it because the request must be an object. Use
+`rea inspect-analysis-view ./123` to read the request from the file.
+To read a file named `-`, use `./-` to avoid selecting standard input.
+
 An argument that accepts inline JSON or a JSON file path also accepts `-`, which
 reads the request from standard input, so a generated request needs no
 temporary file:
@@ -94,6 +101,16 @@ measures CLI command dispatch and result delivery; it is not provider-only or
 analysis-only time. The flag is off by default, and the record omits stages
 that REA did not measure. Root version reporting does not dispatch a command
 and has no command timing record.
+
+Commands such as `analyze-javascript-application` can also write
+`rea_progress` records to stderr. Keep stderr separate from the result and
+read it one line at a time. To extract the timing object with `jq` while
+keeping the original diagnostics:
+
+```bash
+rea analyze-javascript-application /absolute/path/to/app --json --timings > result.json 2> diagnostics.log
+jq -R 'fromjson? | .rea_timings? // empty' diagnostics.log
+```
 
 ## JSON Lines record output
 
@@ -330,6 +347,56 @@ table. This command does not require a native analysis provider. See
 [SQLite database snapshots](../guides/data/sqlite-databases.md) for database/WAL identity,
 source-file handling and row-value semantics.
 
+## Inspect JVM members
+
+Use a standalone class file, including one extracted from a JAR. These commands
+read declarations and symbolic references without loading the class or installing a JDK.
+
+```bash
+rea inspect-jvm-members /absolute/path/Example.class --table methods --limit 8 --json
+rea inspect-jvm-members /absolute/path/Example.class --table fields --json
+rea inspect-jvm-members /absolute/path/Example.class --table interfaces --name java/lang/Runnable --json
+rea inspect-jvm-members /absolute/path/Example.class --table class_constants --name '[Ljava/lang/String;' --json
+rea inspect-jvm-members /absolute/path/Example.class --table references --owner java/io/InputStream --name read --json
+rea inspect-jvm-members /absolute/path/Example.class --table methods --name read --descriptor '(I)V' --include-bytecode --json
+```
+
+Select `interfaces` to see which interfaces a class implements directly
+or an interface extends directly. Omit `--name` to list them in declaration
+order. REA does not load dependencies to find inherited types.
+
+Use `class_constants` to find every pool entry for a class, interface
+or array type. Use its stored name, such as `java/lang/String` or
+`[Ljava/lang/String;`. A match alone cannot establish a dependency.
+
+For fields, methods or references, use `--name` alone to find all overloads
+or add `--descriptor` to select an exact signature. Filters are case-sensitive. Offsets
+count matching rows. If `filter_coverage.unresolved` is nonzero,
+omit the filters to examine rows with undecodable text. Each
+row identifies the original entry by its zero-based table index, byte offset
+and length in the class file. A null name or descriptor means its modified
+UTF-8 could not be decoded. The constant-pool index remains available.
+
+Select `references` to see which fields, methods and interface methods
+appear in the constant pool. The owner is the class or interface named in
+the reference. Use `--owner` with its exact internal name to select that
+class or interface alone. Combine it with `--name` or `--descriptor` when
+needed. REA does not load dependencies or establish whether code
+uses the entry. Duplicate references keep their original pool indexes.
+
+For methods, add `--include-bytecode` to inspect the original code array as
+hex with its file offset, length and SHA-256. A native or abstract method
+can have no `Code` attribute. If a body cannot be read, the declaration
+and a reason remain available. Omit this flag for declarations alone.
+
+The default page contains up to 32 entries. Pass the returned
+`coverage.next_offset` as `--offset` until it is null. A page can end before
+the requested limit when the next row would exceed the byte budget.
+These are bytecode declarations. They do not reconstruct Java source.
+
+To compare one overload with a decompiler's output, see
+[Reconstruct source for one JVM class](../guides/artifacts/jvm-selected-class.md).
+
 ## Native analysis
 
 Inspect embedded Go build metadata without installing Go or configuring a
@@ -498,6 +565,57 @@ rea extract-artifact ./nand.ubi --json
 
 See [UBI images](../guides/firmware/ubi-images.md) for eraseblock layout, the volume
 table, LEB reassembly and missing-LEB refusals.
+
+List the stored entries in a JAR, WAR or EAR without starting Java:
+
+```sh
+rea inspect-artifact ./app.war --json
+```
+
+Use `extract-artifact` to retrieve an embedded JAR for separate inspection.
+The ZIP inventory lists stored paths, including `META-INF/versions/` paths in
+multi-release JARs.
+
+JAR inventory reports the manifest's multi-release declaration when the
+manifest is readable and the ZIP directory is complete. Duplicate manifest
+names, malformed attributes and unreadable manifests keep the effective
+declaration unknown. If the manifest exceeds 16,000,000 bytes, extract the
+selected entry with `extract-artifact` for separate examination. Inventory
+always reports stored class paths.
+
+If the JAR manifest fails its CRC32 check, inspection stops by default.
+Use `--integrity-policy record-and-continue` to inspect or extract intact
+entries by occurrence ID. REA marks the manifest unreadable, leaves its
+multi-release declaration unknown and refuses to extract the damaged entry.
+
+To inspect one class, select the occurrence ID for its exact stored path and
+pass it to `extract-artifact --occurrence-id`. A base class and an entry under
+`META-INF/versions/` have separate occurrence IDs. Use `inspect-artifact` on the
+extracted class file. Ask your agent to do this when the inventory has several
+versions or a nested archive.
+
+To choose the class entry for a Java release, give the internal class name,
+such as `app/Main`, and the Java release:
+
+```sh
+rea extract-artifact ./app.jar --jar-class '{"internal_name":"app/Main","java_release":17}' --json
+```
+
+To get several classes for the same release in one pass, supply their exact
+names together. If any name cannot be resolved, no files are written.
+
+```sh
+rea extract-artifact ./app.jar --jar-class '{"internal_name":["app/Main","app/Main$Options"],"java_release":17}' --json
+```
+
+Use each returned file path with `inspect-artifact`. The selector checks the
+manifest before choosing a versioned entry and refuses ambiguous results.
+Java looks up the stored UTF-8 name. If a ZIP Unicode Path field or legacy
+encoding changes the displayed path, JAR inventory preserves the lookup name in
+`format_metadata.stored_name`. A null name means the stored bytes are invalid
+UTF-8. An unreadable winning entry never falls back to an older version.
+`compare-artifacts` compares the stored names of JAR members as metadata,
+even when the displayed paths and content hashes agree.
 
 `inspect-artifact` and `extract-artifact` also read ZIP members compressed with
 Zstandard (standard method 93). They retain the shared ZIP CRC, declared-size,
@@ -1386,6 +1504,22 @@ counts revisions, not distinct Unknown IDs. It does not retain records in a
 separate or background MCP server process. To retain records across calls in an
 active MCP session, use the MCP tool `import_evidence_bundle` in that session.
 
+For CLI imports, pass the file written by `--evidence_output`. Redirecting
+the command's JSON to a file saves a different document. For example,
+use a small build directory and a fresh bundle path.
+
+```bash
+rea inspect-artifact ./build --detail summary --evidence_output bundle.json --json > summary.json
+rea evidence-import bundle.json --json
+```
+
+Here `summary.json` contains the summary and a receipt. Its
+`evidence_bundle.path` identifies the file to import. Using the summary
+itself can produce `evidence_integrity_mismatch` even with a freshly
+generated bundle. Redirecting `--detail complete --json` instead saves
+one Evidence record, which `evidence-import` rejects with `invalid_request`.
+Check which file you supplied before recreating the analysis.
+
 `rea compare` compares records by Evidence identity and explicit pairs. It does
 not read artifact contents: the inventories of two builds are unresolved
 records, or one opaque change when you pair them. Use `compare-artifacts`,
@@ -1551,6 +1685,22 @@ ignore policy is required before enumerating a directory that can be opened;
 an unreadable or invalid policy still fails the import. Project negations cannot
 override defaults or caller exclusions; caller patterns retain their own ordered
 negations. Configured secret exclusions remain final.
+
+In the `--exclude-paths` example above, `!keep.generated` restores a
+root-level `keep.generated`. It cannot restore `vendor/keep.generated`
+because `vendor/` stops traversal at the directory. To keep that file,
+exclude the directory's children and leave the directory open for traversal.
+
+```bash
+rea import-reference-source ./source --detail summary \
+  --exclude-paths '["vendor/*","*.generated","!keep.generated"]' --json
+```
+
+With no other exclusions, `outline.entries` now includes both copies of
+`keep.generated`. A sibling such as `vendor/pkg.js` appears in
+`exclusions` with pattern `vendor/*`. Check the excluded path before
+increasing the outline depth. A deeper outline cannot reveal a file the
+importer never visited.
 
 `--outline-depth` requires `--detail summary` and accepts a nonnegative safe
 integer. Depth 1 shows root children, depth 2 (the default) also shows their
@@ -1835,10 +1985,12 @@ Input-pair refusals, an occupied destination, a missing package tarball, and
 invalid labels fail before writing output. Host permission failures identify
 whether reading or writing was denied and retain the affected path.
 
-A failure during writing can leave a partial folder. Inspect it before removing
-it and retrying; the next attempt refuses a non-empty destination. When one
-file caused the failure, the diagnostic names that file. A folder-sync failure
-can report only its cause.
+A failure during writing, before the bundle is published, attempts to remove
+the partial folder. When that removal is verified the destination can be
+retried; when it cannot be verified the error reports the incomplete cleanup,
+and the destination must be inspected before retrying because a non-empty
+destination is refused. When one file caused the failure, the diagnostic
+names that file. A folder-sync failure can report only its cause.
 
 If `details.partial_observation.kind` is `environment-bundle-publication`, the
 bundle was already published. Its `directory` and `files` record the committed
@@ -2023,6 +2175,11 @@ redirected, which keeps large results smaller for agents and scripts; pipe
 through `jq .` for indented files. A formatting refusal exits nonzero even when
 the underlying operation succeeded.
 
+In `--format md` headings, dots separate nested keys. REA quotes a key as a
+JSON string if it is empty, contains a dot, or starts with a double quote.
+For example, a literal key named `build.id` appears as `"build.id"`, while
+`id` under `build` appears as `build.id`.
+
 `--format md` escapes backslashes, pipes, and inline Markdown syntax in table
 headers and cells so source text is displayed literally, and renders cell line
 breaks as `<br>`. Underscores between letters or digits, as in `source_index`,
@@ -2085,6 +2242,23 @@ result already contains the exact key with that leading whitespace, that key
 takes precedence. For array results, an exact key in any record takes
 precedence for the entire selection. To request a literal leading space or
 tab explicitly, put the path first or begin it with a dot, as in `setting,. source`.
+
+When scripting a successful JSON object result, check that each requested
+key exists. A missing key can still give exit status `0`. For example, run
+these commands with `GHIDRA_INSTALL_DIR` unset in both the environment and
+the user configuration.
+
+```sh
+rea config --get GHIDRA_INSTALL_DIR --json --filter-output value
+rea config --get GHIDRA_INSTALL_DIR --json --filter-output values
+rea config --get GHIDRA_INSTALL_DIR --json --filter-output setting,value
+```
+
+The first command prints `null` because the single selected field exists
+and has no configured value. The extra `s` in the second selector names
+a missing field, so the result is `{}`. The third command retains the
+keys in `{"setting":"GHIDRA_INSTALL_DIR","value":null}`. Selecting
+`setting,values` would leave only `setting` in that object.
 
 Array selectors retain an array result: `rows[0].name` selects the first row,
 and `rows[-1].name` selects the last. A slice excludes its end index;

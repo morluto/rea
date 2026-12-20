@@ -25,6 +25,13 @@ and original zero-based producer ordinals; duplicate or out-of-range selections
 are input errors. Every record is validated before selection, so selecting one
 entry does not hide a malformed entry elsewhere.
 
+A capture view's `offset` counts rows in the selected Evidence. For the
+`--record 2 --record 0` example above, request one row at a time with
+`limit: 1`. At `offset: 0`, `normalized_result.items[0].ordinal` is `2` and
+its `location.pointer` is `/log/entries/2`. At `offset: 1`, the ordinal is
+`0` and the pointer is `/log/entries/0`. Use the pointer to locate the
+request in the HAR and the offset to advance through the view.
+
 For agent discovery over MCP, request `detail: "summary"`. REA retains the
 complete selected Evidence in the session and returns identity and counts.
 Use `normalized_result.parent_evidence_id` with `inspect_analysis_view`:
@@ -49,16 +56,45 @@ until it is null. `total_records` counts the original
 capture while `retained_records` and page coverage count records in the parent.
 An exhausted page does not establish absence from unselected records.
 
+Check `reported.request.url` before sharing a HAR preview. The preview
+omits the separate `queryString` array, but a URL such as
+`https://example.test/search?q=sample` still includes the query value.
+To exclude the literal `sample`, inspect the original capture again.
+
+```sh
+rea inspect-web-network-capture session.har har --sensitive-value sample --detail complete --json
+```
+
+Page the new Evidence. Both preview and complete rows now show
+`reported.request.url: null`. When the HAR also records `sample` as the
+first query value, the complete row keeps the name `q` and sets its value
+to `null`. Check the row's `redactions` for `/request/url` and
+`/request/queryString/0/value` to distinguish these exclusions from
+missing data.
+
 Views do not reopen the file or rerun its decoder. They remain historical
 Evidence if the source changes or disappears; inspect the capture again to
-observe new bytes. With `detail` omitted, the inspection tool returns complete
-Evidence inline when it fits the
-[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
-Larger results can return a summary with `delivery` metadata. For CLI use,
-request `--detail complete`, save the inspection JSON, and pass it as inline
-Evidence to `inspect-analysis-view`. Use `--detail summary --evidence_output FILE`
-to save a bundle and print a compact summary. If a single complete record
-exceeds the page budget, export the retained Evidence to read that record in full.
+observe new bytes.
+
+`inspect_web_network_capture` is an
+[agent-budget operation](../../reference/limits-and-recovery.md#agent-result-budget).
+With `detail` omitted, the CLI and an MCP session that retains Evidence and
+offers `inspect_analysis_view` return complete Evidence inline when it fits the
+agent result budget, which defaults to 32,768 compact JSON bytes. Larger
+results include `delivery` facts and return a summary when it also fits. Follow
+`delivery.next` when present to page the retained complete record through
+`inspect_analysis_view`. When the summary is withheld, the CLI prints the
+delivery facts and MCP returns `resource_constraint` with its paging call at
+`details.reported_limits.agent_budget.next`. Sessions without retention or
+paging return complete Evidence within the transport limit.
+
+For CLI use, request `--detail complete`, save the inspection JSON, and pass it
+as inline Evidence to `inspect-analysis-view`. Use
+`--detail summary --evidence_output FILE` to save a bundle and print a compact
+summary. Explicit `detail: "complete"` requests the full Evidence inline, and
+explicit `detail: "summary"` requires an MCP session that retains Evidence. If a
+single complete record exceeds the page budget, export the retained Evidence to
+read that record in full.
 
 If decoding completes before cancellation or private-root cleanup fails, the
 failure retains the completed capture as Evidence with the requested record
@@ -158,6 +194,14 @@ MCP uses the same `capture_path`, `format: "saz"`, and optional
 requests, `_s.txt` responses, and `_m.xml` metadata by filename stem. Archive
 member names identify the source; zero-based ordinals follow each session's
 first member in ZIP directory order, not its numeric ID or capture time.
+
+If a request and response appear in separate records, compare their
+`reported.session_id` strings. REA preserves leading zeros in the decimal
+filename stem. For example, `raw/01_c.txt` and `raw/1_s.txt` produce two
+records, each missing the other half. Pairing `raw/01_c.txt` with
+`raw/01_s.txt` produces one record. An unrecognized file under `raw/`,
+such as `raw/notes.txt`, causes the entire archive to be rejected even
+when you select a single record.
 
 HTTP fields and ordered duplicate headers are retained, with stored body bytes
 in binary sidecars. Bodies are not dechunked or decompressed. Metadata is an
@@ -335,8 +379,10 @@ not register or wrap the Fiddler MCP server.
 ## Reading the evidence
 
 - `artifact` identifies the caller-selected file and stable snapshot digest.
-- `records` preserve producer order/ordinals and original JSON pointers, byte
-  ranges, or SAZ member names. No live browser transaction or scenario IDs are invented.
+- `records` follow the requested order when you select records and producer
+  order otherwise. Each record keeps its producer ordinal and original JSON
+  pointer, byte range, or SAZ member name. No live browser transaction or
+  scenario IDs are invented.
 - `reported` retains the producer's fields. HAR container metadata is returned
   separately, with `log.entries` replaced by `null` and `records_pointer`
   identifying the record collection. This is an inspection representation,
@@ -623,12 +669,23 @@ and this workflow does not reopen targets or rerun static analysis.
 
 CLI uses the same comparison and standard Evidence publication. Put
 `application`, `capture` and optional `origin` in the input JSON; delivery uses
-flags. With `detail` omitted, `compare_static_and_observed_endpoints` returns
-complete Evidence inline when it fits the
+flags.
+
+MCP defaults to `detail: "summary"`. It retains the complete comparison and
+returns counts and source coverage instead of the full report; page the
+retained parent through `inspect_analysis_view` kind `endpoint-comparison`
+collections `static-endpoints`, `observed-groups` and `matches`. An explicit
+`view` overrides `detail` and returns that page in the first call.
+`detail: "complete"` returns all facts inline.
+
+On the CLI, omitting `--detail` applies the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
-When the CLI summarizes a larger result, its `delivery` metadata explains how
-to recover the complete Evidence. An explicit `--detail summary` requires a
-bundle so all facts and their source closure survive process exit.
+Complete Evidence returns inline when it fits. A larger result returns
+`delivery` information for recovering the comparison, with a summary when
+that also fits the budget. Pass
+`--detail complete` to return all facts inline. An explicit `--detail summary`
+or `--view` requires `--evidence_output`. The bundle keeps the comparison and
+its inputs for later `inspect-analysis-view` calls.
 
 ```bash
 rea compare-static-and-observed-endpoints /evidence/compare-input.json \
@@ -1190,6 +1247,13 @@ Record selection takes place after complete decoding, so it cannot bypass
 whole-capture admission. A refusal names the exhausted control; increase that
 control and retry the same unchanged capture after cleanup. No completed capture
 Evidence exists for a refused decode.
+
+The decoder has a separate 30,000 ms deadline from process start through
+exit. If `inspect_web_network_capture` reports `deadlineExpired` for
+`capture_timeout_ms`, it returns no partial capture. To allow more time,
+increase `capture_timeout_ms` (CLI `--capture-timeout-ms`) on the next
+inspection. This leaves the byte and nesting limits and the MCP client's
+own deadline unchanged.
 
 Observed decoder memory exhaustion returns `resource_constraint`, with the
 selected capture, applicable limits and retained process diagnostics. Raising

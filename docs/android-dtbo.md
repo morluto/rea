@@ -35,7 +35,13 @@ Each `dt_table_entry` row yields an entry named `dtbo-<index>.dtbo` unless
 
 ## Child magic verification and limitations
 
-For every non-empty entry, the reader probes the first 4 bytes at `dt_offset`:
+For each non-empty entry, the reader probes up to 4 bytes at `dt_offset`,
+stopping at the end of that entry. For example, two adjacent uncompressed
+entries containing `d0 0d fe` and `ed` form the FDT magic in a hex dump of
+the partition. Both entries report `fdt_magic_valid: false` because neither
+contains the full magic. A table with only those payloads can have
+`complete` container coverage and still offer only `extract_artifact` as
+the next probe.
 
 - Uncompressed entries (`version = 0` or `compression = "none"`) set
   `fdt_magic_valid = true` when the payload begins with `0xd00dfeed`, and record
@@ -69,13 +75,33 @@ When one or more uncompressed entries start with `0xd00dfeed`, inspection probes
 propose `extract_artifact` followed by `inspect_devicetree` on the extracted
 `.dtbo` files (see [Flattened devicetree inspection](devicetree.md)).
 
+Check the extracted overlay even when container coverage is complete.
+For example, a version 0 table can declare one four-byte entry containing
+only `d0 0d fe ed`. The entry fits entirely within the partition and has
+`fdt_magic_valid: true`. Extraction writes all four bytes.
+
+```sh
+rea extract-artifact ./dtbo.img --output-root "$PWD/overlays" --json &&
+  rea inspect-devicetree ./overlays/dtbo-0.dtbo --json
+```
+
+Use a new output directory. In this example the second command reports
+`details.failure_kind: "truncated"` at `field: "header"`, with 4 bytes
+available and 28 required for the initial header check. Obtain a complete
+overlay before interpreting its nodes.
+
 ## Bounds, overlap checks, and admission limits
 
 - `dt_table_header` version other than `0` or `1` returns an unsupported-input
   refusal (`version`).
-- Files shorter than the 32-byte header, declared `header_size`, declared
-  `total_size`, or entry table return a truncated refusal before entry
-  admission limits are applied.
+- If the file contains only the three bytes `d7 b7 ab`, REA recognizes a
+  truncated DTBO image. `inspect-artifact --json` reports `unsupported_target`
+  with `details.failure_kind` set to `truncated` and `details.field` set to
+  `magic`. The 32 bytes in `details.required_bytes` cover the fixed header,
+  including the four-byte magic. Two matching bytes alone do not identify DTBO.
+- Once recognized, an image shorter than the fixed header, declared
+  `header_size`, declared `total_size`, or entry table returns a truncated
+  refusal before entry admission limits are applied.
 - `header_size` and `dt_entry_size` are bounded by intrinsic format invariants
   and declared `total_size` / file size; the reader reads only 32 bytes from
   `dt_table_header` and 32 decoded bytes per row.

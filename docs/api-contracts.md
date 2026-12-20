@@ -4,6 +4,15 @@
 (`format: "openapi-json"`, the default), OpenAPI YAML (`format: "openapi-yaml"`)
 and GraphQL SDL (`format: "graphql-sdl"`). No profile contacts endpoints.
 
+For YAML input, pass `--contract-format openapi-yaml` on the CLI or
+`format: "openapi-yaml"` in MCP. The filename extension does not select
+the parser. The CLI's `--format` option controls output, so you can read a
+YAML specification and return JSON:
+
+```sh
+rea inspect-api-contract ./openapi.yaml --contract-format openapi-yaml --detail complete --json
+```
+
 ## OpenAPI JSON
 
 The default profile reads one local OpenAPI
@@ -13,9 +22,24 @@ including those reached through same-document Path Item references. These facts
 describe declarations. AsyncAPI, callbacks/webhooks, schema graphs, contract
 diffs and traffic correlation are outside this version.
 
-YAML is composed into the same JSON-compatible shape before inventory, so
-anchors, aliases, recognised tags and comments change nothing in the reported
-facts. A local tag the parser cannot resolve (for example `!custom`) is refused
+YAML is composed into a JSON-compatible shape before inventory. Anchors,
+aliases and recognised tags are interpreted during composition. Comments
+leave the declarations unchanged but contribute to the artifact digest.
+
+For example, inspect a YAML document declaring `GET /notes` with
+`operationId: listNotes`, then add a comment above the document and
+inspect the same path again.
+
+```sh
+rea inspect-api-contract spec.yaml --contract-format openapi-yaml --detail complete --json
+```
+
+The `contract_id` and `operation_id` change. Filtering the new inventory
+by the earlier `operation_ids` value returns no rows. Use the earlier
+`operation_key` in the `operation_keys` filter to locate the same method
+and path, then compare `declared_id` and the other reported fields.
+
+A local tag the parser cannot resolve (for example `!custom`) is refused
 with an `AnalysisInputError` instead of being inventoried: the tag may define
 the value's meaning, so composing the document without it would report facts
 the author did not write. Remove the tag or use a recognised one to inventory
@@ -80,6 +104,26 @@ Later `rea inspect-analysis-view` can read that bundle through an exact
 unavailable. Publication never overwrites an existing file. CLI preserves its
 original path spelling in `caller_input_path`; analysis locations and MCP inputs
 use absolute filesystem paths.
+
+### Select one path when several share an operation
+
+Suppose `/first` and `/second` both reference `#/components/pathItems/Shared`
+and its GET operation declares `operationId: listItems`. Filtering by
+`declared_ids` alone returns two rows. Both have the same `source_pointer`
+of `/components/pathItems/Shared/get`, but their paths, operation keys
+and operation IDs differ.
+
+To select the declaration as used at `/second`, combine the declared ID
+and path in the same view. Choose a fresh bundle path.
+
+```sh
+rea inspect-api-contract ./openapi.json --detail summary \
+  --view '{"kind":"api-contract","collection":"operations","declared_ids":["listItems"],"paths":["/second"]}' \
+  --evidence_output ./second.evidence.json --json
+```
+
+The view now has one match. Deduplicating by source pointer would lose
+one of the two paths from the inventory.
 
 ## Identity, provenance and coverage
 
@@ -190,6 +234,38 @@ reason. Rejected schema construction keeps declarations but cannot supply truste
 bindings. Missing or duplicate fragment names remain explicit. Fragments are
 visited once in their declared type scope and linked by spread edges; cycles
 are never recursively expanded.
+
+### Find references to an aliased GraphQL field
+
+`field_keys` filters the `fields` collection. Passing it to `references`
+returns `invalid_request`. To find uses of `User.name`, first run the
+command above with this view and a fresh bundle path.
+
+```json
+{
+  "kind": "graphql-contract",
+  "collection": "fields",
+  "field_keys": ["User.name"]
+}
+```
+
+Copy the matching `field_id` from `summary.normalized_result.items` and
+the `parent_evidence_id` from `summary.normalized_result`. Substitute them
+for `FIELD_ID` and `PARENT_ID` below, using the same bundle.
+
+```sh
+rea inspect-analysis-view '{
+  "source": {"kind":"evidence-file","path":"./graphql.evidence.json","evidence_id":"PARENT_ID"},
+  "view": {"kind":"graphql-contract","collection":"references","schema_field_ids":["FIELD_ID"]}
+}' --json
+```
+
+For a query selecting `viewer { label: name }` where `viewer` returns
+`User`, the resolved row has `field_name: "name"` and `response_key: "label"`.
+The alias changes the response key while the reference still points to
+the same SDL declaration.
+
+### GraphQL coverage and limits
 
 The versioned `graphql-sdl-field-bindings-v1` profile records the GraphQL library
 version. It performs syntax parsing and schema construction for field resolution;

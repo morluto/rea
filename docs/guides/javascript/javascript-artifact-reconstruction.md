@@ -97,6 +97,22 @@ facts for that selection. Read declarations for source metadata and load edges
 for the selected candidate; there is no derived package `renderer` alias.
 Previously retained Evidence keeps its original properties.
 
+### Diagnose a missing renderer entry
+
+REA chooses the field before resolving its path. Suppose the package declares
+`"renderer": "missing.js"` and `"browser": "browser.js"`, and only
+`browser.js` exists. Run `rea analyze-javascript-application ./app --detail complete --json`
+and inspect the `loads` edges in `normalized_result.graph.edges` whose
+`properties.resolution_context` is `package-entrypoint`. The renderer edge
+still reports `source_field: "renderer"`, `resolution_status: "not-found"`
+and `resolved_path: null`. A separate resolved `main` edge describes the
+main process only.
+
+An empty `"renderer": ""` changes the selection. In the same example the
+edge then reports `source_field: "browser"` and `resolved_path: "browser.js"`.
+Check the selected field before concluding that the package lacks a
+browser script.
+
 ## Select sources before analysis
 
 Explicit `source_paths` retain the acquisition owner's requested order, including
@@ -380,12 +396,19 @@ JavaScript sources (`.js`, `.jsx`, `.mjs`, `.cjs`, and the React Native iOS
 `.jsbundle`) and TypeScript sources (`.ts`, `.tsx`, `.mts`, and `.cts`) are
 parsed as inert text; analysis does not execute them.
 
-Inventory recognizes Hermes bytecode, the compiled bundle React Native ships,
-from its magic header under any file name, including `main.jsbundle` and
-`index.android.bundle`. Such a file is reported with `file_kind`
+JavaScript application analysis recognizes Hermes bytecode, the compiled
+bundle React Native ships, by its eight-byte magic under any file name,
+including `main.jsbundle` and `index.android.bundle`. It reports `file_kind`
 `hermes-bytecode` and a limitation that names it. REA does not decompile or
 disassemble Hermes bytecode, so application coverage stays partial and the
 logic the bundle holds remains unknown, not absent.
+
+When inspecting a standalone bundle with `inspect-artifact`, the Hermes
+reader also needs the four-byte version after the magic. A file ending
+inside the magic or immediately after it fails with a `truncated` header at
+offset 0, with the bytes it holds available and 12 required. Obtain the complete bundle before
+retrying. Passing this header check does not validate the bytecode body
+or recover JavaScript source.
 
 JavaScript and HTML source ranges retain an initial UTF-8 BOM as one UTF-16
 code unit, matching the original bytes identified by the artifact digest.
@@ -720,6 +743,16 @@ with `state: unavailable`; it is not treated as evidence that modules or source
 are absent.
 
 Source-map contents are parsed as local input. The graph stores original source names and optional content digests, not raw `sourcesContent` text.
+
+When a local `.map` file starts with the anti-XSSI prefix `)]}'`, open the
+complete result with `--detail complete`. In
+`normalized_result.graph.nodes[].observations[]`, find the
+`parse-local-source-map` operation and read `properties.limitation`. If
+the file ends after those four bytes, REA reports that the framing prefix is
+truncated before its line terminator. If a newline follows the prefix
+and the remaining text is just `{`, REA reports invalid JSON instead.
+Retrieve the complete map before drawing conclusions about original
+sources. Both cases leave the map unavailable in the application graph.
 
 Only explicitly present BrowserWindow values are observations. REA does not
 substitute version-dependent Electron defaults for omitted `webPreferences`.
@@ -1356,7 +1389,16 @@ Opaque identities never stand in for inventory paths and cannot collide with
 literal base, target or capture text.
 
 HTML script references resolve to exact inventoried files after applying the
-document base and query/fragment rules. As in a browser, the script URL and base
+base in effect at each script and the query/fragment rules. A later
+`<base href>` does not change an earlier reference. For example, suppose
+`index.html` at the artifact root contains `<script src="app.js"></script>`
+both before and after `<base href="./assets/">`. If both files exist, the
+earlier script resolves to `app.js` and the later one to `assets/app.js`.
+Compare `properties.base_href` and `properties.resolved_path` on the
+`loads` edges in `normalized_result.graph.edges` to distinguish references
+with the same `script_path`.
+
+As in a browser, the script URL and base
 href are read without surrounding whitespace or embedded tabs and newlines, and
 their percent-encoded path bytes are decoded; encoded dot and separator bytes
 are still rejected. CommonJS module lookups retain extension and directory

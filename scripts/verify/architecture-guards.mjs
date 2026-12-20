@@ -74,6 +74,7 @@ const files = await mapWithConcurrency(sources, async (path) => {
   return {
     path: relative(root, path).split(sep).join("/"),
     content: blankComments(source),
+    recordPredicates: recordPredicateCounts(source),
     source,
   };
 });
@@ -234,9 +235,9 @@ check(
 );
 
 const RECORD_PREDICATE_COPIES = [];
-const mismatchedRecordCopies = files.filter(({ path, content }) => {
+const mismatchedRecordCopies = files.filter(({ path, recordPredicates }) => {
   if (path === "src/kernel/isRecord.ts") return false;
-  const { named, bodies } = recordPredicateCounts(content);
+  const { named, bodies } = recordPredicates;
   return (
     named !== 0 || bodies !== (RECORD_PREDICATE_COPIES.includes(path) ? 1 : 0)
   );
@@ -419,7 +420,7 @@ checkCounted(
   "local limit class (use decodeLimit from src/domain/parseFailure, a named BinaryResourceFailure allowance, or an AnalysisRefusal)",
   "local-limit-error-class",
   files,
-  localLimitErrorClassCount,
+  (_content, { source }) => localLimitErrorClassCount(source),
   ["src/domain/analysisView/EnvironmentStateExtraction.ts"],
 );
 
@@ -503,18 +504,11 @@ checkCounted(
   ["src/kernel/sha256Hex.ts"],
 );
 
-const inlineRecordCheck =
-  /typeof\s+([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*===\s*["']object["']\s*&&\s*\1\s*!==\s*null\s*&&\s*!Array\.isArray\(\s*\1\s*\)/gu;
 checkCounted(
   "inline non-array record check (use isRecord from src/kernel/isRecord)",
   "inline-record-check",
   files,
-  (content) =>
-    Math.max(
-      0,
-      (content.match(inlineRecordCheck)?.length ?? 0) -
-        recordPredicateCounts(content).bodies,
-    ),
+  (_content, { recordPredicates }) => recordPredicates.inline,
   ["src/kernel/isRecord.ts"],
 );
 

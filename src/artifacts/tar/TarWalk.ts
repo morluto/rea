@@ -2,7 +2,7 @@ import { setImmediate } from "node:timers/promises";
 
 import { bufferView } from "../../domain/binaryContainer.js";
 import { Budget } from "../../domain/budget.js";
-import { malformedInput } from "../../domain/parseFailure.js";
+import { malformedInput, truncatedInput } from "../../domain/parseFailure.js";
 import { isStrictUtf8 } from "../../domain/strictUtf8.js";
 import {
   isTarDirectoryHeader,
@@ -10,6 +10,7 @@ import {
   parseTarHeaderBlock,
   TAR_BLOCK_BYTES,
   TAR_TYPEFLAGS,
+  tarHeaderDialect,
   tarPaddedSize,
   tarStoredDataBytes,
   type TarHeaderDialect,
@@ -194,6 +195,19 @@ const typeflagText = (typeflag: number): string =>
 const tarFormatFailure = (detail: string, offset: number): unknown =>
   artifactParseFailure(malformedInput("tar", detail, { offset }), undefined);
 
+const tarTruncatedHeaderFailure = (
+  detail: string,
+  availableBytes: number,
+): unknown =>
+  artifactParseFailure(
+    truncatedInput("tar", detail, {
+      offset: 0,
+      field: "header",
+      extent: { availableBytes, requiredBytes: TAR_BLOCK_BYTES },
+    }),
+    undefined,
+  );
+
 const extendedHeaderLimit = (limits: TarReaderLimits, size: bigint): Error =>
   artifactReaderLimitFailure(
     "artifact_limits.tar.extended_header_bytes",
@@ -292,8 +306,14 @@ export const walkTar = async (
         break;
       }
       if (block.length < TAR_BLOCK_BYTES) {
-        if (headerOffset === 0)
+        if (headerOffset === 0) {
+          if (tarHeaderDialect(block) !== undefined)
+            throw tarTruncatedHeaderFailure(
+              `Tar header at offset 0 is cut off after ${String(block.length)} byte(s); the archive is truncated.`,
+              block.length,
+            );
           throw tarFormatFailure("first header block is incomplete", 0);
+        }
         stop(
           "truncated",
           headerOffset,
@@ -378,6 +398,17 @@ export const walkTar = async (
       }
       const dataOffset = stream.position;
       if (extension) {
+        if (
+          (typeflag === TAR_TYPEFLAGS.paxLocal && local !== undefined) ||
+          (typeflag === TAR_TYPEFLAGS.gnuLongName && longName !== undefined) ||
+          (typeflag === TAR_TYPEFLAGS.gnuLongLink && longLink !== undefined)
+        ) {
+          stopMalformedMember(
+            headerOffset,
+            "per-file extension follows another of the same type before its member",
+          );
+          break;
+        }
         if (declaredSize > BigInt(limits.extended_header_bytes))
           throw extendedHeaderLimit(limits, declaredSize);
         const data = await stream.read(size, signal);
@@ -427,7 +458,6 @@ export const walkTar = async (
               globalLinkIsLatin1 = pax.latin1.includes("linkpath");
             limitations.push(...latin1);
           } else {
-            retained.refund(chargedLocalLimitations);
             chargedLocalLimitations = latin1Bytes;
             local = pax.records;
             localLinkIsLatin1 = pax.latin1.includes("linkpath");

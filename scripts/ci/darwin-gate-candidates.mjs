@@ -14,4 +14,4 @@ export const mayGateTestToDarwin = (source) =>
   mayGateTest(source, PLATFORM_LITERAL);
 
 export const mayGateTestToWindows = (source) =>
-  mayGateTest(source, /["'`]win32["'`]/u);
+  mayGateTest(source, /["'`](?:win32|darwin|linux)["'`]/u);

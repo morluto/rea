@@ -1,5 +1,4 @@
 import { generateExampleCode } from "./aegis-otp.js";
-import { t } from "./i18n.js";
 
 async function initializeAegisDemo() {
   const demo = document.querySelector("[data-aegis-demo]");
@@ -7,7 +6,37 @@ async function initializeAegisDemo() {
   const clock = demo.querySelector("input[type=range]");
   const controls = demo.querySelectorAll("input, button");
   const status = demo.querySelector("[data-aegis-status]");
+  const checkResult = document.querySelector("[data-aegis-check-result]");
   let revision = 0;
+  let displayedTime;
+  let calculationUnavailable = false;
+  let checkLabel;
+
+  const renderTimeLabels = () => {
+    if (displayedTime) {
+      const { seconds, block } = displayedTime;
+      demo.querySelector("[data-aegis-window]").textContent = t(
+        "{start}–{end} seconds",
+        { start: block * 30, end: block * 30 + 29 },
+      );
+      clock.setAttribute(
+        "aria-valuetext",
+        t("{seconds} seconds, time block {block}", { seconds, block }),
+      );
+    }
+    status.textContent = calculationUnavailable
+      ? t(
+          "Interactive calculation is unavailable in this browser. The example shows the code at 59 seconds.",
+        )
+      : "";
+  };
+  const renderCheckLabel = () => {
+    if (checkLabel) checkResult.textContent = checkLabel();
+  };
+  const refreshLabels = () => {
+    renderTimeLabels();
+    renderCheckLabel();
+  };
 
   const updateTime = async (seconds) => {
     const currentRevision = ++revision;
@@ -19,28 +48,27 @@ async function initializeAegisDemo() {
       demo.querySelector("[data-aegis-block]").textContent = String(block);
       demo.querySelector("[data-aegis-division]").textContent =
         `floor(${seconds} / 30)`;
-      demo.querySelector("[data-aegis-window]").textContent = t(
-        "{start}–{end} seconds",
-        { start: block * 30, end: block * 30 + 29 },
-      );
       demo.querySelector("[data-aegis-code]").textContent = code;
-      clock.setAttribute(
-        "aria-valuetext",
-        t("{seconds} seconds, time block {block}", { seconds, block }),
-      );
-      status.textContent = "";
+      displayedTime = { seconds, block };
+      calculationUnavailable = false;
+      renderTimeLabels();
       return true;
     } catch {
       if (currentRevision === revision) {
-        status.textContent = t(
-          "Interactive calculation is unavailable in this browser. The example shows the code at 59 seconds.",
-        );
+        calculationUnavailable = true;
+        renderTimeLabels();
       }
       return false;
     }
   };
 
-  if (!(await updateTime(Number(clock.value)))) return;
+  if (!(await updateTime(Number(clock.value)))) return refreshLabels;
+  const syncRestoredClock = () => {
+    const seconds = Number(clock.value);
+    if (displayedTime.seconds !== seconds) void updateTime(seconds);
+  };
+  window.addEventListener("pageshow", syncRestoredClock);
+  syncRestoredClock();
   controls.forEach((control) => {
     control.disabled = false;
   });
@@ -55,11 +83,12 @@ async function initializeAegisDemo() {
   });
 
   const checkButton = document.querySelector("[data-aegis-check]");
-  const checkResult = document.querySelector("[data-aegis-check-result]");
   checkButton.disabled = false;
   checkButton.addEventListener("click", async () => {
-    checkButton.disabled = true;
-    checkResult.textContent = t("Checking…");
+    if (checkButton.getAttribute("aria-disabled") === "true") return;
+    checkButton.setAttribute("aria-disabled", "true");
+    checkLabel = () => t("Checking…");
+    renderCheckLabel();
     try {
       const response = await fetch(
         new URL("../showcase/aegis/test-vectors.json", import.meta.url),
@@ -73,18 +102,36 @@ async function initializeAegisDemo() {
           if (code === vector.sha1.slice(-digits)) passed += 1;
         }
       }
-      checkResult.textContent = t(
-        "{passed} / {total} checks passed (six reference cases, at six and eight digits).",
-        { passed, total: vectors.length * 2 },
-      );
+      checkLabel = () =>
+        t(
+          "{passed} / {total} checks passed (six reference cases, at six and eight digits).",
+          {
+            passed,
+            total: vectors.length * 2,
+          },
+        );
     } catch {
-      checkResult.textContent = t(
-        "Could not run the reference checks. Try again.",
-      );
+      checkLabel = () => t("Could not run the reference checks. Try again.");
     } finally {
-      checkButton.disabled = false;
+      renderCheckLabel();
+      checkButton.removeAttribute("aria-disabled");
     }
   });
+  return refreshLabels;
 }
 
-await initializeAegisDemo();
+let t = (message, values = {}) =>
+  message.replace(/\{([a-zA-Z][a-zA-Z0-9_]*)\}/g, (match, key) =>
+    Object.hasOwn(values, key) ? String(values[key]) : match,
+  );
+
+const refreshLabels = await initializeAegisDemo();
+import("./i18n.js").then(
+  ({ t: translate }) => {
+    t = translate;
+    refreshLabels?.();
+  },
+  (cause) => {
+    console.error("Aegis demo translation failed", cause);
+  },
+);

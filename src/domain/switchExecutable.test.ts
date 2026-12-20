@@ -16,7 +16,7 @@ import {
 
 it("parses NSO segment headers, flags and the module id", () => {
   const bytes = buildNso();
-  expect(hasNsoMagic(bytes)).toBe(true);
+  expect(hasNsoMagic(bytes, bytes.length)).toBe(true);
   const parsed = parseNsoHeader(bytes, bytes.length);
   if (!parsed.ok) throw parsed.error;
   expect(parsed.value).toMatchObject({
@@ -93,8 +93,8 @@ it("parses an NRO header and its ASET section", () => {
   const icon = Buffer.from("jpeg");
   const nacp = Buffer.alloc(16, 1);
   const bytes = buildNro({ assets: { icon, nacp } });
-  expect(hasNroMagic(bytes)).toBe(true);
-  expect(hasNsoMagic(bytes)).toBe(false);
+  expect(hasNroMagic(bytes, bytes.length)).toBe(true);
+  expect(hasNsoMagic(bytes, bytes.length)).toBe(false);
   const parsed = parseNroHeader(
     bytes.subarray(0, NRO_HEADER_SIZE),
     bytes.length,

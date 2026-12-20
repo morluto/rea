@@ -69,6 +69,21 @@ bootloader and the table, is one cause. When a table is found without a
 located bootloader and `flash_offset` is omitted, a limitation says that
 each partition's file offset assumes the dump starts at flash `0x0`.
 
+### A dump cut inside a partition table entry
+
+If the table at the default or selected offset begins with `0x50AA` and
+the dump ends partway through an entry, inspection can report a
+`truncated` failure for `partition_table`. The offset is the start of
+the incomplete entry in the file. The byte counts refer to that entry
+alone. For example, a table starting at `0x8000` in a dump ending at
+`0x802A` has 10 of the required 32 bytes at `0x8020`.
+
+For a shifted dump, subtract `flash_offset` from the table's flash address
+before comparing it with the reported file offset. If the dump starts at
+`0x1000`, the first entry of a table at flash address `0x8000` starts at
+file offset `0x7000`. Recover the missing bytes from the original capture.
+An end exactly between entries does not establish a cut entry.
+
 ## Caller inputs
 
 | Input                     | Meaning                                                                       |
@@ -187,6 +202,11 @@ builds apart (an app's `project_name`, `version`, `idf_ver`,
 and `secure_version`), the `checksum` and `appended_sha256` statuses,
 `coverage` and `limitations`. The summary's `inventory_evidence_ids` name the
 Evidence that holds the full facts, every segment included.
+
+To [check a build ELF](esp-image.md#checking-a-build-elf), choose the app
+by partition path and use its `facts.image.descriptor.app_elf_sha256`
+(`summary.descriptor.app_elf_sha256` in the summary). Several slots can
+hold the same build. The digest cannot tell you which slot is running.
 
 With `detail` omitted, the CLI and MCP return complete Evidence inline when it
 fits the

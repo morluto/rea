@@ -22,16 +22,43 @@ Encrypted PC-client packages start with the `V1MMWX` magic instead of the
 plain header. They keep their format identity but report `encrypted`
 directory status with unknown coverage: member identities and bytes remain
 unknown and no decryption is attempted, so extraction refuses with a typed
-error rather than producing ciphertext. Declared tables or data regions
-that exceed the file, truncated rows, invalid UTF-8 names, and counts that
-cannot fit their table are malformed-input errors. All member extents must
-fit the data region declared by one index-length convention.
+error rather than producing ciphertext. A file that ends just before the last
+`V1MMWX` byte is reported as truncated with `field: "magic"` and its available
+and required byte counts.
+
+For a damaged plaintext package, check `details.failure_kind` in the
+`inspect-artifact --json` response.
+
+- `truncated` covers a declared table or data region that extends past
+  the file. A file ending just after the `0xED` mark also reports
+  `truncated`, with 14 bytes available and 18 required for the header.
+  Retrieve the complete package.
+- `malformed` covers a declared index length too small for the declared
+  row count, invalid UTF-8 member names, and inconsistent member extents.
+  All members must fit the data region under the same index-length
+  convention.
 
 Coverage is complete only when the header, the parsed rows and the members
 account for every file byte. Members may share one stored range, so their
 union is measured. Unused index bytes after the last row, gaps between members
 and bytes after the last member belong to no entry. Coverage is then unknown,
 and a limitation gives their total length, range count and first offset.
+
+## Extract members that share a logical path
+
+A producer can prefix a member name with `/`. For example, `/pages/home.js`
+and `pages/home.js` both have the logical path `pages/home.js`. Inventory
+can be complete even though extracting both together fails with a path
+collision.
+
+Run `rea inspect-artifact app.wxapkg --detail complete --json` and compare
+`format_metadata.source_path` and `format_metadata.index` on the two
+occurrences. Set `member_id` to the desired `occurrence_id` and extract it
+into a fresh directory. Use a separate directory for the other occurrence.
+
+```sh
+rea extract-artifact app.wxapkg --occurrence-id "$member_id" --output-root "$PWD/selected" --json
+```
 
 ## Resource bounds
 

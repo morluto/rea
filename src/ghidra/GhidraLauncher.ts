@@ -74,6 +74,7 @@ import {
   type GhidraConfiguredMaxHeap,
   GhidraLaunchSupportError,
 } from "./GhidraJavaLaunch.js";
+import type { GhidraLaunchPreparation } from "./GhidraLaunchPreparation.js";
 import type { GhidraTransportKind } from "./GhidraTransport.js";
 import {
   snapshotGhidraExtensions,
@@ -268,6 +269,7 @@ export interface GhidraHeadlessLauncherOptions {
   readonly riscvLoadPreparation?: GhidraRiscvLoadPreparation;
   readonly spawnProcess?: typeof spawnOwnedProviderProcess;
   readonly javaLaunch?: typeof ghidraJavaLaunch;
+  readonly launchPreparation?: GhidraLaunchPreparation;
 }
 
 export class GhidraHeadlessLauncher implements GhidraLauncher {
@@ -589,6 +591,9 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
             stderr_truncated: bounded.truncated,
           });
         },
+        ...(this.options.launchPreparation === undefined
+          ? {}
+          : { launchPreparation: this.options.launchPreparation }),
         ...(options.signal === undefined ? {} : { signal: options.signal }),
       });
       configuredMaxHeap =

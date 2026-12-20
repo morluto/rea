@@ -1,4 +1,5 @@
 import {
+  elfDeclarationFailureMessage,
   elfHeaderTableBatches,
   readElfTableDeclarations,
   type ElfDeclarationRead,
@@ -22,7 +23,8 @@ export function* visitElfSectionHeaders(
   visit: SectionVisitor,
 ): Generator<ElfDeclarationRead, Result<ElfTableDeclarations, string>, Buffer> {
   const declarations = yield* readElfTableDeclarations(prefix, fileSize);
-  if (!declarations.ok) return declarations;
+  if (!declarations.ok)
+    return err(elfDeclarationFailureMessage(declarations.error));
   return yield* visitDeclaredElfSectionHeaders(declarations.value, visit);
 }
 

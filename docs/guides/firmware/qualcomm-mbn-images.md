@@ -8,6 +8,9 @@ equals the sum of the payload region sizes, and the whole code region lies
 inside the file. Version 3 also checks the signature and certificate-chain
 pointers against the derived layout. Every signature-based format is tried first.
 
+A file named `.mbn` with a known version and a short fixed header reports
+the available and required header byte counts.
+
 REA reads the header offline. It locates the signature and certificate
 chain and reports their sizes; it does not verify signatures, check
 certificates, recompute hashes, or bypass secure boot.
@@ -55,6 +58,19 @@ A region that extends past the end of the file is not listed and is not
 clamped. Its range is reported as a limitation, for example
 `signature range 240+256 exceeds the 400-byte file`, and inventory coverage
 is `unknown`.
+
+### Account for bytes after a legacy image
+
+If every region fits but inventory coverage is `unknown`, compare the file
+length with `header.header_bytes + header.image_size`. This sum gives the
+first offset past the declared legacy image.
+
+For example, a version 3 header of 40 bytes followed by 16 bytes of code,
+32 bytes of signature and 16 bytes of certificate chain ends at offset 104.
+Appending 16 zero bytes makes the file 120 bytes long. Extraction
+still succeeds and writes the same four files totaling 104 bytes. Keep
+the original file to examine the remaining 16 bytes. REA leaves them
+outside the extracted regions even when they look like padding.
 
 ## ELF images
 

@@ -265,7 +265,10 @@ export const readSuperPartitions = (
     readonly logicalBlockSize: number;
   },
   minorVersion: number,
-): SuperPartition[] => {
+): {
+  readonly partitions: SuperPartition[];
+  readonly superDeviceBytes: bigint;
+} => {
   const records = <T>(
     name: TableName,
     parse: (record: Buffer, offset: number, index: number) => T,
@@ -413,5 +416,5 @@ export const readSuperPartitions = (
       );
     previous = extent;
   }
-  return partitions;
+  return { partitions, superDeviceBytes: devices[0]!.sectors * SECTOR };
 };

@@ -116,7 +116,9 @@ describe("client registration status", () => {
           client: "claude_code",
           state: "missing",
           command: [],
-          remediation: expect.stringMatching(/\S/u),
+          remediation: expect.stringContaining(
+            "rea setup to add the REA registration",
+          ),
         }),
       ]),
     );
@@ -273,6 +275,9 @@ describe("client registration launcher identity", () => {
         command_identity: "owned",
         package_reference: "rea-agents",
         state: "stale",
+        remediation: expect.stringContaining(
+          "rea setup to refresh this registration",
+        ),
       }),
       expect.objectContaining({
         client: "codex",

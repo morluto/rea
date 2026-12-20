@@ -17,6 +17,18 @@ rea inspect-artifact ./ClassicApp.pef --json
 rea extract-artifact ./ClassicApp.pef --json
 ```
 
+## Recognize a cut signature
+
+Even a file of 4 to 7 bytes can produce an `apple-pef` diagnosis if all
+its bytes match the start of `Joy!peff`. For example, `Joy!pef` qualifies
+but `Joy!px` contradicts the signature. This check applies when the file
+itself ends there, not when a reader samples only part of a longer file.
+
+For the seven-byte example, `inspect-artifact --json` reports
+`details.failure_kind` as `truncated` and `details.field` as `header`.
+The 40 in `details.required_bytes` is the size of the whole container
+header. Recover the complete file before inspecting its sections.
+
 ## Container header
 
 Root `format_metadata` has kind `apple-pef` and records:
@@ -54,8 +66,18 @@ limitation and are refused on `open()`.
 
 ## CFM loader tables
 
-When a `loader` section (`section_kind === 4`) is present and in bounds,
-`loader` decodes the 56-byte `PEFLoaderInfoHeader` and its tables:
+Find the first section with `section_kind: "loader"` or
+`section_kind_code: 4`. REA reads only this loader section, even if
+another one has a complete header.
+
+Check both `in_bounds` and `packed_size`. For example, a 55-byte loader
+section can lie entirely inside the file but fall one byte short of the
+56-byte `PEFLoaderInfoHeader`. The root then reports `loader: null` even
+if a second section contains a valid loader. Check the limitations before
+drawing conclusions about missing imports or exports.
+
+When decoded, `loader` identifies the selected section in `section_index`
+and reports the following fields:
 
 - Entry points: `main_section`/`main_offset`, `init_section`/`init_offset`,
   `term_section`/`term_offset` (`-1` when absent).

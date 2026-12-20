@@ -9,6 +9,7 @@ import {
   isWindowsX64GatedTestSource,
 } from "./darwin-gated-tests.mjs";
 import { compareSelectionShadow } from "./selection-shadow.mjs";
+import { summaryCell, summaryTextLine } from "./summary-text.mjs";
 import { parseTestSelection } from "./test-selection.mjs";
 
 const root = process.cwd();
@@ -205,7 +206,7 @@ const summary = [
   "",
   ...(selection
     ? [
-        `Portable tests: ${selected ? `${selection.files.length} selected files` : "complete suite"}. ${selection.reason}.`,
+        `Portable tests: ${selected ? `${selection.files.length} selected files` : "complete suite"}. ${summaryTextLine(selection.reason)}.`,
         "",
       ]
     : []),
@@ -231,7 +232,7 @@ const summary = [
       ]
     : []),
   ...(skippedFiles.length ? [""] : []),
-  ...skippedFiles.map(({ name }) => `- ${name.replaceAll("|", "\\|")}`),
+  ...skippedFiles.map(({ name }) => `- ${summaryCell(name)}`),
   "",
   publishesHistory
     ? "Successful timing history is available."
@@ -244,10 +245,7 @@ const summary = [
   ...files
     .toSorted((left, right) => right.durationMs - left.durationMs)
     .slice(0, 20)
-    .map(
-      ({ name, durationMs }) =>
-        `| ${name.replaceAll("|", "\\|")} | ${durationMs} |`,
-    ),
+    .map(({ name, durationMs }) => `| ${summaryCell(name)} | ${durationMs} |`),
   "",
 ].join("\n");
 if (process.env.GITHUB_STEP_SUMMARY) {
