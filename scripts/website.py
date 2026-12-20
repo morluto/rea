@@ -234,6 +234,17 @@ def collect_contributors():
     return data
 
 
+def remove_publication_staging(directory, primary_error, label, completed):
+    try:
+        shutil.rmtree(directory)
+    except (OSError, KeyboardInterrupt) as cleanup:
+        detail = f"{label} staging cleanup stopped at {directory}: {cleanup!r}"
+        if primary_error is None:
+            cleanup.add_note(f"{completed} {detail}")
+            raise
+        primary_error.add_note(detail)
+
+
 def refresh_contributors(root):
     """Replace the snapshot only after both sources have been collected and checked."""
     data = collect_contributors()
@@ -274,14 +285,7 @@ def refresh_contributors(root):
         raise
     finally:
         if discard_staging:
-            try:
-                shutil.rmtree(directory)
-            except (OSError, KeyboardInterrupt) as cleanup:
-                detail = f"Contributor staging cleanup stopped at {directory}: {cleanup!r}"
-                if primary_error is None:
-                    cleanup.add_note(f"Contributor files were published. {detail}")
-                    raise
-                primary_error.add_note(detail)
+            remove_publication_staging(directory, primary_error, "Contributor", "Contributor files were published.")
     print(f"Refreshed {len(data['contributors'])} contributors.")
 
 
@@ -785,12 +789,22 @@ def new_page(root, route, title, description):
     for name, block in blocks.items():
         source = source.replace(f"    <!-- website:{name}:start -->\n", f"    <!-- website:{name}:start -->\n{block}")
     path.parent.mkdir(parents=True, exist_ok=True)
+    directory = Path(tempfile.mkdtemp(dir=site.parent, prefix=".new-page-"))
+    created = f"Created {path.relative_to(root)}."
+    primary_error = None
     try:
-        with path.open("x", encoding="utf-8") as output:
-            output.write(source)
-    except FileExistsError as error:
-        raise ValueError(f"Page already exists: {path.relative_to(site)}") from error
-    print(f"Created {path.relative_to(root)}. Write the page, add its index link, then remove the Draft label and noindex directive when ready.")
+        staged = directory / path.name
+        staged.write_text(source, encoding="utf-8")
+        try:
+            path.hardlink_to(staged)
+        except FileExistsError as error:
+            raise ValueError(f"Page already exists: {path.relative_to(site)}") from error
+    except BaseException as error:
+        primary_error = error
+        raise
+    finally:
+        remove_publication_staging(directory, primary_error, "Draft", created)
+    print(f"{created} Write the page, add its index link, then remove the Draft label and noindex directive when ready.")
     return path
 
 
@@ -927,6 +941,8 @@ def main():
             action = "HTML sync"
         elif args.command == "contributors":
             action = "Contributor refresh"
+        elif args.command == "new-page":
+            action = "Draft creation"
         print(f"{action} interrupted.", file=sys.stderr)
         for note in getattr(error, "__notes__", ()):
             print(note, file=sys.stderr)
