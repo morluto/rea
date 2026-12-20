@@ -1551,9 +1551,37 @@ it.for([
     includeBase: true,
     calls: [5, 100],
   },
+  {
+    scenario: "last push already checked",
+    push: "current",
+    sameHeadRuns: 0,
+    includeBase: true,
+    calls: [5],
+  },
+  {
+    scenario: "cancelled push outside the shallow checkout",
+    push: "gap",
+    sameHeadRuns: 0,
+    includeBase: true,
+    calls: [5, 1],
+  },
+  {
+    scenario: "successful push on divergent history",
+    push: "diverged",
+    sameHeadRuns: 0,
+    includeBase: true,
+    calls: [5, 1],
+  },
+  {
+    scenario: "unverified merge base for an earlier push",
+    push: "mismatch",
+    sameHeadRuns: 0,
+    includeBase: true,
+    calls: [5, 1],
+  },
 ])(
   "looks up the trusted CI baseline for $scenario",
-  async ({ sameHeadRuns, includeBase, calls }, { skip }) => {
+  async ({ sameHeadRuns, includeBase, calls, push }, { skip }) => {
     skip(process.platform === "win32", "the fake gh uses a POSIX shebang");
     const { directory, base } = await fixture();
     const foreignBase = await change(directory, ["README.md"]);
@@ -1567,7 +1595,11 @@ it.for([
 const fs = require("node:fs");
 const size = Number(process.argv.find((arg) => arg.startsWith("per_page=")).slice(9));
 fs.appendFileSync(process.env.GH_REQUEST_LOG, size + "\\n");
-console.log(JSON.stringify({ workflow_runs: JSON.parse(process.env.GH_FIXTURE_RUNS).slice(0, size) }));
+if (process.argv.includes(process.env.GH_COMPARE_PATH)) {
+  console.log(process.env.GH_COMPARISON);
+} else {
+  console.log(JSON.stringify({ workflow_runs: JSON.parse(process.env.GH_FIXTURE_RUNS).slice(0, size) }));
+}
 `,
     );
     await chmod(gh, 0o755);
@@ -1606,6 +1638,14 @@ console.log(JSON.stringify({ workflow_runs: JSON.parse(process.env.GH_FIXTURE_RU
           PATH: `${bin}:${process.env.PATH}`,
           GH_FIXTURE_RUNS: JSON.stringify(runs),
           GH_REQUEST_LOG: log,
+          GH_COMPARE_PATH: `repos/owner/repo/compare/${base}...${foreignBase}`,
+          GH_COMPARISON: JSON.stringify({
+            status: push === "diverged" ? "diverged" : "ahead",
+            merge_base_commit: { sha: push === "mismatch" ? head : base },
+          }),
+          ...(push && {
+            CI_PUSH_BEFORE: push === "current" ? base : foreignBase,
+          }),
           CI_REPOSITORY: "owner/repo",
           CI_DEFAULT_BRANCH: "main",
           HEAD_SHA: head,
@@ -1613,7 +1653,13 @@ console.log(JSON.stringify({ workflow_runs: JSON.parse(process.env.GH_FIXTURE_RU
         },
       },
     );
-    const expectedBase = includeBase && runs.length <= 100 ? base : "";
+    const expectedBase =
+      includeBase &&
+      runs.length <= 100 &&
+      push !== "diverged" &&
+      push !== "mismatch"
+        ? base
+        : "";
     const reason = expectedBase
       ? ""
       : "No trusted successful CI push baseline is an ancestor of this head";

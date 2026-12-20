@@ -161,8 +161,9 @@ it("checks new comments against the tested merge parent before restoring the sta
   );
 });
 
-it("checks the entire push when a PR passed before the comment rule existed", async () => {
-  const steps = (await workflow("ci.yml")).jobs.static!.steps!;
+it("checks the whole push and comments carried over from a cancelled push", async () => {
+  const { jobs } = await workflow("ci.yml");
+  const steps = jobs.static!.steps!;
   const index = steps.findIndex((step) => step.env?.PUSH_BASE);
   const step = steps[index];
   expect(step).toMatchObject({
@@ -193,18 +194,38 @@ it("checks the entire push when a PR passed before the comment rule existed", as
   ]);
   await workflowGit(checkout, ["fetch", "--depth=2", "origin", "HEAD"]);
   await workflowGit(checkout, ["checkout", "--detach", "FETCH_HEAD"]);
-  const run = (base: string) =>
+  const run = (base: string, checked = "") =>
     executeWorkflowFixture("bash", ["-ec", z.string().parse(step?.run)], {
       env: workflowFixtureEnvironment({
         GIT_DIR: join(checkout, ".git"),
         GIT_WORK_TREE: checkout,
         PUSH_BASE: base,
+        CHECKED_BASE: checked,
       }),
     });
-  await run(parent);
-  await expect(run(before)).rejects.toMatchObject({
+  expect((await run(parent, parent)).stdout).not.toContain("::warning::");
+  expect((await run(parent)).stdout).toContain("::warning::");
+  const failure = {
     code: 1,
     stderr: expect.stringContaining("inventory.mjs:1:21: new inline comment"),
+  };
+  await expect(run(parent, before)).rejects.toMatchObject(failure);
+  await expect(run(before)).rejects.toMatchObject(failure);
+  expect(step?.env?.CHECKED_BASE).toBe(
+    "${{ needs.changes.outputs.comment_base }}",
+  );
+  expect(jobs.changes!.outputs).toMatchObject({
+    comment_base: "${{ steps.comment_baseline.outputs.base }}",
+  });
+  expect(
+    jobs.changes!.steps!.find(({ id }) => id === "comment_baseline"),
+  ).toMatchObject({
+    if: step?.if,
+    env: {
+      CI_PUSH_BEFORE: "${{ github.event.before }}",
+      CI_BASELINE_EVENT: "push",
+    },
+    run: "node scripts/ci/baseline.mjs",
   });
 });
 
