@@ -115,7 +115,16 @@ A standalone `vbmeta.img` is a separate `AVB0` image. See
 [Android Verified Boot vbmeta images](guides/firmware/android-vbmeta.md).
 If no footer is recognized, the reader reports undecoded
 trailing bytes beyond the page-rounded image end. A vbmeta range that overlaps
-the header, a component, or the footer is malformed.
+the header, a component, the original image or the footer is malformed.
+
+Check the footer's original image size even if vbmeta clears every child.
+For example, take a version 0 image with a 4096-byte page, a 64-byte kernel
+and no other components. The kernel ends at offset 4160. If the footer
+declares an original image size of 8192, a 16-byte vbmeta range at offset
+8192 fits before a footer at 8208. Moving vbmeta back one byte to 8191
+overlaps the original image in the padding. `inspect-artifact --json`
+then refuses the image with `details.field: "avb_overlap"` and
+`failure_kind: "malformed"`. There is no partial inventory in this case.
 
 ## Bounded work
 
