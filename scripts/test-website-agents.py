@@ -715,6 +715,24 @@ class AgentPublishingChecks(unittest.TestCase):
                     ("Start", "https://rea.tools/guides/demo/start/"),
                 ])
 
+    def test_icon_links_keep_svg_accessible_names_in_both_exports(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<head></head><main><section class="article-section" id="demo"><h2>Demo</h2>'
+                            '<a href="notes.pdf"><svg aria-label="Read [notes]"><title>Icon</title></svg></a>'
+                            '<a href="more"><svg aria-hidden="true" aria-label="Hidden"></svg>'
+                            '<svg aria-label="Details"></svg></a></section></main>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                rendered = BeautifulSoup(MarkdownIt().render(content), "html.parser")
+                self.assertEqual([(a.text, a["href"]) for a in rendered.select("a")], [
+                    ("Read [notes]", "https://rea.tools/guides/demo/notes.pdf"),
+                    ("Details", "https://rea.tools/guides/demo/more"),
+                ])
+
     def test_icon_titles_survive_removal_of_graphics_from_both_exports(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
