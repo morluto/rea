@@ -415,3 +415,35 @@ await test("restoring a cached page preserves a paused fixed-speed game", async 
   assert.equal(await slider.inputValue(), "18");
   assert.equal(await page.locator("[data-dino-auto]").isChecked(), false);
 });
+
+await test("a canceled speed-check click leaves the replay unchanged", async (t) => {
+  const page = await dinoPage(t, (route) => route.abort());
+  await page.goto(origin + "/");
+  const check = page.locator("[data-speed-check]");
+  const cells = page.locator("[data-speed-updates]");
+  const status = page.locator("[data-speed-check-status]");
+  assert.equal(await cells.textContent(), "", "the replay cell starts empty");
+  assert.equal(await status.textContent(), "");
+  await page.evaluate(() => {
+    document.addEventListener("click", (event) => event.preventDefault(), {
+      capture: true,
+      once: true,
+    });
+  });
+  await check.click();
+  assert.equal(
+    await cells.textContent(),
+    "",
+    "a canceled click does not fill the replay cell",
+  );
+  assert.equal(
+    await status.textContent(),
+    "",
+    "a canceled click leaves the replay result empty",
+  );
+  await check.click();
+  assert.equal(await cells.textContent(), "6.000");
+  await status
+    .filter({ hasText: "Replayed the recovered rule." })
+    .waitFor({ timeout: 5000 });
+});

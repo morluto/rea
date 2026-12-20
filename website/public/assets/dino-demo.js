@@ -282,11 +282,11 @@ const updateDemoLabels = Array.from(
   document.querySelectorAll("[data-dino-demo]"),
   initializeDinoDemo,
 );
-
 let updateSpeedCheckStatus = () => {};
 const speedCheck = document.querySelector("[data-speed-check]");
 if (speedCheck !== null) speedCheck.hidden = false;
-speedCheck?.addEventListener("click", () => {
+speedCheck?.addEventListener("click", (event) => {
+  if (event.defaultPrevented) return;
   let matches = true;
   document.querySelectorAll("[data-speed-updates]").forEach((cell) => {
     const speed = simulateSpeed(
