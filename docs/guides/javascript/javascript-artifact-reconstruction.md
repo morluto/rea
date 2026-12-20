@@ -120,6 +120,17 @@ selected dependency files. First-party priority applies only to unscoped analysi
 Recovered syntax or incomplete semantic examination keeps Electron coverage
 partial even when useful windows or IPC facts were retained.
 
+When both `browser_windows` and `ipc.operations` are zero, check
+`normalized_result.summary.electron_semantics`. Three single-file examples
+give the same two counts:
+
+- With only `require("node:path")`, the field is absent.
+- With only `require("electron")`, it is `empty`. REA found an Electron
+  reference but recovered no boundary facts.
+- If that file also exposes a literal API through Electron's
+  `contextBridge.exposeInMainWorld`, it can report `recovered` with
+  `context_bridge_apis: 1`. The two zero counts alone would miss that API.
+
 For a question about known entry sources, supply exact artifact-relative file
 paths in `source_paths`, or repeat `--source-path` on either CLI route:
 
