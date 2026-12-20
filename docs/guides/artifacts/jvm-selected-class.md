@@ -73,6 +73,31 @@ rea extract-artifact demo.jar --jar-class '{"internal_name":"Hello","java_releas
 For the second row, inspect `/work/selected/META-INF/versions/11/Hello.class`.
 The output keeps the stored path even though the selector names release 17. Use a fresh output root for each comparison.
 
+### Check a damaged versioned entry after extraction
+
+A successful `--jar-class` extraction can still produce an unreadable
+class. For example, take a multi-release JAR with an intact Java 8
+`Demo.class` at the root and only the first 21 bytes of a Java 17 build
+at `META-INF/versions/17/Demo.class`. Both entries can have
+`hash_status: "verified"` in the archive inventory. Check their
+`artifact_format` values too. Here the base entry is `jvm-class` and the
+short entry is `file`.
+
+Selecting Java 17 writes the 21-byte entry without falling back to the
+base class. In this example, `inspect-jvm-members` on the extracted file
+returns `target_unavailable` with `details.constraint: "file_format_rejected"`.
+To examine the earlier implementation separately, select Java 8 in a
+fresh directory.
+
+```sh
+rea extract-artifact demo.jar --jar-class '{"internal_name":"Demo","java_release":8}' \
+  --output-root "$PWD/selected8" --json
+rea inspect-jvm-members ./selected8/Demo.class --table methods --name count --json
+```
+
+A recovered `count()I` declaration describes only the base class. Keep the
+Java 17 diagnostic with the archive evidence.
+
 ## Find the method
 
 For example, `sample/Example` has two methods called `read`. Select the
