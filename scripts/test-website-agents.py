@@ -207,6 +207,24 @@ class AgentPublishingChecks(unittest.TestCase):
                 self.assertEqual(rendered.p.get_text(), "git-tool.exe --help")
                 self.assertEqual(rendered.p.find_all("code")[-1].text, "--help")
 
+    def test_adjacent_keyboard_and_sample_spans_keep_literal_text(self):
+        from website_references import parse_markdown, render_markdown
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
+                            '<h2>Run</h2><p><kbd>Ctrl</kbd><kbd>+C</kbd> <code>rea</code><!-- hint --><samp>.exe</samp></p>'
+                            '<p><samp>out</samp><code>.txt </code></p><pre><kbd>x</kbd><samp>y</samp></pre>'
+                            '</section></main></body></html>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                rendered = BeautifulSoup(render_markdown(parse_markdown(content)), "html.parser")
+                self.assertEqual([item.text for item in rendered.select("p code")], ["Ctrl+C", "rea.exe", "out.txt "])
+                self.assertEqual(rendered.select_one("pre code").text, "xy\n")
+
     def test_adjacent_code_visibility_in_section_copy(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -214,11 +232,12 @@ class AgentPublishingChecks(unittest.TestCase):
             page.parent.mkdir(parents=True)
             page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
                             '<h2>Guide</h2><p><code>run</code><code hidden>old</code></p>'
-                            '<p><code hidden>old</code><code>run</code></p></section></main></body></html>')
+                            '<p><code hidden>old</code><code>run</code></p>'
+                            '<p><kbd>Alt</kbd><samp hidden>old</samp></p></section></main></body></html>')
             prepare_markdown(site)
             payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
             rendered = BeautifulSoup(MarkdownIt().render(json.loads(payload.string)["demo"]), "html.parser")
-            self.assertEqual([tag.text for tag in rendered.find_all("code")], ["run", "run"])
+            self.assertEqual([tag.text for tag in rendered.find_all("code")], ["run", "run", "Alt"])
 
     def test_markdown_destinations_preserve_literal_backslashes_in_queries(self):
         with tempfile.TemporaryDirectory() as directory:

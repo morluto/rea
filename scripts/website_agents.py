@@ -11,7 +11,7 @@ from urllib.parse import quote, urljoin
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Comment
 from markdownify import MarkdownConverter
 import yaml
 
@@ -84,14 +84,19 @@ class ReadingMarkdown(MarkdownConverter):
         return text.replace("<", "&lt;")
 
     def convert_soup(self, main):
-        if main.select_one("code[hidden]") is not None:
+        inline_code = ("code", "kbd", "samp")
+        if main.find(inline_code, hidden=True) is not None:
             main = copy(main)
-        for code in main.find_all("code"):
+        for code in main.find_all(inline_code):
             if code.parent is None or code.find_parent("pre") is not None:
                 continue
-            while getattr(code.next_sibling, "name", None) == "code":
-                sibling = code.next_sibling.extract()
-                code.extend(list(sibling.contents))
+            while (sibling := code.next_sibling) is not None:
+                if isinstance(sibling, Comment):
+                    sibling.extract()
+                elif sibling.name in inline_code:
+                    code.extend(list(sibling.extract().contents))
+                else:
+                    break
         return super().convert_soup(main)
 
     def convert_img(self, el, text, parent_tags):
@@ -127,6 +132,8 @@ class ReadingMarkdown(MarkdownConverter):
         delimiter = "`" * (longest + 1)
         padding = " " if text.strip(" ") else ""
         return f"{delimiter}{padding}{text}{padding}{delimiter}"
+
+    convert_kbd = convert_samp = convert_code
 
     def convert_br(self, el, text, parent_tags):
         if "pre" in parent_tags:
