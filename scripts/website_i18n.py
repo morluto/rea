@@ -4,6 +4,7 @@ from bisect import bisect_right
 from collections import Counter
 from dataclasses import dataclass
 from html import escape, unescape
+from xml.etree import ElementTree
 from html.parser import HTMLParser, attrfind_tolerant, tagfind_tolerant
 import json
 import os
@@ -1225,12 +1226,13 @@ def figure_resource_edits(document, path, site, code, figures):
         if ancestor:
             continue
         if stylesheet:
-            source = document.source[node.open_end:node.end_start]
+            raw = document.source[node.open_end:node.end_start]
+            source = ElementTree.fromstring(f"<style>{raw}</style>").text or ""
             updated = rewrite_stylesheet_urls(source, lambda value: relative_reference(
                 value, path, output, site, (), code, (),
             ))
             if updated != source:
-                yield node.open_end, node.end_start, updated
+                yield node.open_end, node.end_start, escape(updated, quote=False)
         if style:
             updated = rewrite_declaration_urls(style, lambda value: relative_reference(
                 value, path, output, site, (), code, (),

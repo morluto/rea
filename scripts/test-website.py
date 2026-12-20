@@ -3621,12 +3621,13 @@ class WebsiteTranslationChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
             path = site / "assets/figures/chart.svg"
-            source = ('<svg><style>.bar{fill:url(../colors.svg#red);stroke:url(#local)}</style>'
+            source = ('<svg><style>.bar{fill:url(../colors.svg#red);stroke:url(#local)}.x{fill:url(../colors&amp;tones.svg#red)}</style>'
                       '<g xml:base="https://example.org/"><style>.x{fill:url(other.svg)}</style></g></svg>')
             document = website_i18n.Document(source, track_attribute_spans=True)
             edits = website_i18n.figure_resource_edits(document, path, site, "fr", ())
             svg = ElementTree.fromstring(website_i18n.apply_edits(source, list(edits)))
             self.assertIn("../../../colors.svg#red", svg[0].text)
+            self.assertIn("../../../colors%26tones.svg#red", svg[0].text)
             self.assertIn("#local", svg[0].text)
             self.assertEqual(svg[1][0].text, ".x{fill:url(other.svg)}")
 
