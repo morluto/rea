@@ -5397,6 +5397,23 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 ("runtime", "Play"), ("runtime", "Pause"), ("runtime", "Reset"),
             })
 
+    def test_runtime_language_does_not_gate_translation_on_inactive_scripts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            (site / "assets").mkdir(parents=True)
+            for name in ("Inactive", "Legacy", "Explicit", "Empty"):
+                (site / "assets" / f"{name}.js").write_text(f't("{name}");')
+            page = site / "index.html"
+            page.write_text(
+                '<script language="vbscript" src="assets/Inactive.js"></script>'
+                '<script language="JavaScript" src="assets/Legacy.js"></script>'
+                '<script language="vbscript" type="module" src="assets/Explicit.js"></script>'
+                '<script language="vbscript" type="" src="assets/Empty.js"></script>'
+            )
+            self.assertEqual(required_messages(root, page, []),
+                             {("runtime", name) for name in ("Legacy", "Explicit", "Empty")})
+
     def test_script_data_blocks_do_not_require_runtime_translations(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
