@@ -42,6 +42,7 @@ import {
   minimalContractResult,
 } from "../../fixtures/minimalContractResult.js";
 import { minimalMachoImage } from "../../fixtures/nativeHeaders.js";
+import { sessionMaskReferences } from "../../../src/domain/native/nativeDataTypeReferences.fixture.js";
 import { gzipTarFixture, RELEASE_TAR_MEMBERS } from "../../fixtures/tar.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { buildMultiPayload, buildUImage } from "../../fixtures/uimage.js";
@@ -133,6 +134,7 @@ const authoredResults = new Map<string, JsonValue>([
       complete: false,
     },
   ],
+  ["find_native_type_references", sessionMaskReferences()],
   [
     "search_instructions",
     {

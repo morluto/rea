@@ -2997,6 +2997,62 @@ describe("GhidraClient operation progress heartbeats", () => {
 });
 
 describe("GhidraClient active request interruption", () => {
+  it("retains cancelled type-reference facts and redacts only the session token", async () => {
+    const launcher = new FixtureLauncher("type_reference_cancel_partial");
+    const client = clientFor(launcher);
+    await expect(client.start()).resolves.toMatchObject({ ok: true });
+    const controller = new AbortController();
+    const reason = new Error("caller stopped");
+    const pending = client.callTool(
+      "find_native_type_references",
+      { type: "/fixture/Session", document: null },
+      { signal: controller.signal },
+    );
+    await waitFor(() =>
+      expect(launcher.requests).toContain("find_native_type_references"),
+    );
+    controller.abort(reason);
+    const result = await pending;
+    if (result.ok) throw new Error("Expected active cancellation");
+    expect(result.error.cancellation?.reason).toBe(reason);
+    expect(result.error.partialObservation).toMatchObject({
+      kind: "native-type-reference-partial",
+      type: { name: "Session [REDACTED]" },
+      references: [
+        {
+          address: "0x401010",
+          procedure: { name: "total", address: "0x401000" },
+          matched: "mask [REDACTED]",
+        },
+      ],
+      total_references: null,
+      next_cursor: null,
+      observed_references: 1,
+      omitted_observed_references: 0,
+      coverage: {
+        functions_examined: 1,
+        functions_failed: 1,
+        functions_unexamined: 1,
+        complete: false,
+        failed_functions: [
+          {
+            procedure: { name: "failed", address: "0x401100" },
+            reason: "failed [REDACTED] /tmp/public-fixture",
+          },
+        ],
+      },
+      limitations: ["cancelled [REDACTED]; /tmp/public-fixture"],
+    });
+    expect(JSON.stringify(result.error.partialObservation)).not.toContain(
+      launcher.tokens[0],
+    );
+    await expect(client.callTool("list_segments", {})).resolves.toMatchObject({
+      ok: true,
+    });
+    expect(launcher.processes).toHaveLength(1);
+    expect(client.isReady()).toBe(true);
+  });
+
   it.each([
     "interruptible_tools",
     "interruptible_tools_reply_success",

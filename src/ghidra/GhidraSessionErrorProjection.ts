@@ -172,6 +172,24 @@ const projectPrimarySessionError = (
   };
   if (failure.configurationFailure !== undefined)
     return failure.configurationFailure;
+  if (
+    operation === "find_native_type_references" &&
+    failure.kind === "remote" &&
+    failure.remoteCode === "type_reference_analysis_changed"
+  )
+    return new AnalysisCapabilityUnavailableError(
+      "ghidra",
+      operation,
+      failure.message,
+      {
+        ...context,
+        retry: "same_call",
+        userMessage:
+          "The Ghidra analysis database changed while collecting type references.",
+        remediationAction:
+          "Let analysis or annotation updates finish, then repeat the same query.",
+      },
+    );
   if (failure.kind === "checkpoint") {
     if (failure.cause instanceof GhidraCheckpointBusyError)
       return new AnalysisCapabilityUnavailableError(
@@ -347,6 +365,41 @@ const projectPrimarySessionError = (
         },
       ],
     );
+  if (
+    failure.kind === "remote" &&
+    (failure.remoteCode === "data_type_not_found" ||
+      failure.remoteCode === "data_type_field_not_found")
+  ) {
+    const field =
+      failure.remoteCode === "data_type_not_found" ? "type" : "field";
+    const selected = request?.[field];
+    return new AnalysisInputError(
+      operation,
+      {
+        ...context,
+        userMessage: failure.message,
+        conformsToInputContract: true,
+        remediationAction:
+          field === "type"
+            ? "Select the type by the exact category path define_native_data_types or inspect_native_data_type reports, such as /rea_caller_defined/session, then retry. A path the database does not hold leaves the type's presence in the target unknown."
+            : "Inspect the type with inspect_native_data_type and select one of its reported field or enum member names, or omit field to find every use of the type, then retry.",
+        related: {
+          operations: ["inspect_native_data_type"],
+          parameters: [field],
+        },
+      },
+      [
+        {
+          path: [field],
+          reason: "invalid_value",
+          message: failure.message,
+          ...(typeof selected === "string"
+            ? { observed: { [field]: selected } }
+            : {}),
+        },
+      ],
+    );
+  }
   if (
     failure.kind === "remote" &&
     (failure.remoteCode === "procedure_not_found" ||

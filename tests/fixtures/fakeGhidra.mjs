@@ -318,6 +318,13 @@ const handleRequest = (socket, server, request, state) => {
     return;
   }
   if (
+    state.mode === "type_reference_cancel_partial" &&
+    request.method === "find_native_type_references"
+  ) {
+    state.heldRequest = request.id;
+    return;
+  }
+  if (
     state.mode.startsWith("interruptible_tools") &&
     request.method === "procedure_pseudo_code"
   ) {
@@ -508,6 +515,9 @@ function handleCancel(socket, request, state) {
           error: {
             code: "decompile_cancelled",
             message: "Ghidra decompilation was cancelled",
+            ...(state.mode === "type_reference_cancel_partial"
+              ? { partial_result: cancelledTypeReferences(state.token) }
+              : {}),
           },
         },
   )}\n`;
@@ -660,3 +670,47 @@ const handlePing = (socket, request, state) => {
 };
 
 await endpointPublication;
+
+function cancelledTypeReferences(token) {
+  return {
+    kind: "native-type-reference-partial",
+    operation: "find_native_type_references",
+    type: { id: "/fixture/Session", name: `Session ${token}`, kind: "struct" },
+    field: "mask",
+    references: [
+      {
+        address: "0x401010",
+        procedure: { name: "total", address: "0x401000" },
+        access: "read",
+        matched: `mask ${token}`,
+        source: "function-signature",
+      },
+    ],
+    total_references: null,
+    next_cursor: null,
+    observed_references: 1,
+    omitted_observed_references: 0,
+    coverage: {
+      stage: "decompilation",
+      listing_searched: true,
+      signature_functions: 3,
+      candidate_functions: 3,
+      functions_examined: 1,
+      functions_skipped_budget: 0,
+      functions_failed: 1,
+      functions_unexamined: 1,
+      failed_functions: [
+        {
+          procedure: { name: "failed", address: "0x401100" },
+          code: "decompile_failed",
+          reason: `failed ${token} /tmp/public-fixture`,
+        },
+      ],
+      max_functions: 64,
+      max_references: 10000,
+      references_budget_reached: false,
+      complete: false,
+    },
+    limitations: [`cancelled ${token}; /tmp/public-fixture`],
+  };
+}
