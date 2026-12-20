@@ -46,6 +46,17 @@ counts above four, invalid counts and incomplete tuples remain undecoded with a
 limitation. Addresses are bus-local; no `ranges` translation is attempted.
 Invalid or ambiguous strings remain raw, rather than being guessed.
 
+Read the cell counts on the immediate parent before interpreting `derived.reg`.
+For example, suppose the root declares one address cell and one size cell,
+and `/bus/dev` has `reg = <0x1000 0>`. The result depends on `/bus`.
+
+- If `/bus` declares neither count, the defaults of two and one apply. The
+  tuple is incomplete, so `derived.reg` is null and coverage is `partial`.
+- With one address cell and one size cell, the tuple gives address
+  `0x1000` and size `0x0`.
+- With one address cell and zero size cells, the same bytes give two
+  addresses, `0x1000` and `0x0`, each with a null size.
+
 The summary is labeled derived and includes root compatible/model, chosen
 bootargs/stdout-path and aliases. An undecodable alias retains its name with a
 null path; it is not silently treated as absent. Single-cell `interrupt-parent`, `remote-endpoint` and `msi-parent`

@@ -57,6 +57,17 @@ the paired entries) paired 1:1 in order with `u32` CRCs in ELF byte order from
 sections' file ranges, SHA-256 digests, and counts are reported in
 `names_section` and `crcs_section`.
 
+Check `crcs_section.count` before treating trailing NUL bytes as padding.
+For example, suppose `__version_ext_names` contains the eight bytes
+`printk\0\0`. The same bytes give different results depending on the CRCs.
+
+- With one CRC, the last NUL is padding and `names_section.count` is 1.
+- With two CRCs, the last NUL supplies an empty second name. The first row
+  remains readable and the second reports `version_ext_empty_name`. The
+  section pair is still `present`, with `partial` coverage.
+- With three CRCs, there are only two names. `extended_versions.reason`
+  is `version_ext_count_mismatch` and `entries` is empty.
+
 `.gnu.linkonce.this_module` is reported as present, absent, unknown, or
 unsupported. `unsupported` means the section is stored `SHF_COMPRESSED`; its
 file range is reported and the payload is not inflated.

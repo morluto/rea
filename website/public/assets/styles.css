@@ -3400,6 +3400,8 @@ html[dir="rtl"] .scroll-progress {
   .home-page-nav,
   .anchor-btn,
   .copy-button,
+  .aegis-clock-controls :is(label, input, .aegis-clock-scale, .actions),
+  [data-aegis-check],
   .dino-controls {
     display: none !important;
   }

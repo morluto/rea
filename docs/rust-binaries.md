@@ -58,8 +58,17 @@ of returning the complete graph:
 }
 ```
 
-`detail: "summary"` returns section ranges, root index, package/edge/cycle counts
-and compiler-hash count. A `view` selects compact delivery automatically;
+`detail: "summary"` returns section ranges, root index, package and edge counts,
+the number of packages participating in cycles, and the compiler-hash count.
+
+For example, suppose package 0 lists dependencies `[1, 1]`, package 1 lists
+`[2]` and package 2 lists `[1]`. In the summary, `auditable_metadata.counts`
+reports `edges: 4` because both references from package 0 are retained.
+The single cycle between packages 1 and 2 gives `cyclic_packages: 2`.
+The complete record lists `cyclic_dependency_indices: [1, 2]`. Package 0
+reaches the cycle but stays outside it.
+
+A `view` selects compact delivery automatically;
 combining it with explicit `detail: "complete"` is an input error. The complete
 parent Evidence is retained in the MCP session and remains exportable. Subsequent
 `inspect_analysis_view` calls accept that `parent_evidence_id`, or its portable

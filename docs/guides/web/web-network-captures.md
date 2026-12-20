@@ -56,6 +56,22 @@ until it is null. `total_records` counts the original
 capture while `retained_records` and page coverage count records in the parent.
 An exhausted page does not establish absence from unselected records.
 
+Check `reported.request.url` before sharing a HAR preview. The preview
+omits the separate `queryString` array, but a URL such as
+`https://example.test/search?q=sample` still includes the query value.
+To exclude the literal `sample`, inspect the original capture again.
+
+```sh
+rea inspect-web-network-capture session.har har --sensitive-value sample --detail complete --json
+```
+
+Page the new Evidence. Both preview and complete rows now show
+`reported.request.url: null`. When the HAR also records `sample` as the
+first query value, the complete row keeps the name `q` and sets its value
+to `null`. Check the row's `redactions` for `/request/url` and
+`/request/queryString/0/value` to distinguish these exclusions from
+missing data.
+
 Views do not reopen the file or rerun its decoder. They remain historical
 Evidence if the source changes or disappears; inspect the capture again to
 observe new bytes.

@@ -162,6 +162,9 @@ export default {
   async fetch(request, env) {
     if (!["GET", "HEAD"].includes(request.method))
       return env.ASSETS.fetch(request);
+    const url = new URL(request.url);
+    if (!url.pathname.endsWith("/") && !url.pathname.endsWith(".html"))
+      return env.ASSETS.fetch(request);
     const useMarkdown = prefersMarkdown(request.headers.get("Accept"));
     const probe = new Request(request);
     let probeChanged = false;
@@ -179,15 +182,13 @@ export default {
       }
     }
     const original = await env.ASSETS.fetch(probe);
-    const url = new URL(request.url);
-    const page = url.pathname.endsWith("/") || url.pathname.endsWith(".html");
-    if (page && multipartRanges(original) && !probeChanged)
+    if (multipartRanges(original) && !probeChanged)
       return varyOnAccept(new Response(original.body, original));
     const originalType = mediaType(original);
     const isHtml =
       originalType === "text/html" ||
       (originalType === undefined && original.status === 304);
-    if (!page || ![200, 206, 304].includes(original.status) || !isHtml)
+    if (![200, 206, 304].includes(original.status) || !isHtml)
       return htmlFallback(original, request, probeChanged, env);
     const markdown = new URL(url);
     markdown.pathname = url.pathname.endsWith("/")

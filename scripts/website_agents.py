@@ -290,7 +290,9 @@ def prepare_markdown(site):
         for template in soup.find_all("template"):
             if template.parent is not None:
                 template.decompose()
-        main = soup.select_one("main:not([hidden], [hidden] *)")
+        main = soup.select_one(
+            'main:not([hidden], [hidden] *, [aria-hidden="true" i], [aria-hidden="true" i] *)'
+        )
         if main is None:
             continue
         for node in main.find_all(excluded):

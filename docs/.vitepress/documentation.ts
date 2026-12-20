@@ -553,6 +553,11 @@ export const documentationSections = [
     text: "EVM contracts",
     items: [
       guideAtRoute("Offline EVM bytecode", "/evm-bytecode", "guides/evm/"),
+      guideAtRoute(
+        "Solidity metadata verification",
+        "/solidity-metadata",
+        "guides/evm/",
+      ),
     ],
   },
   {

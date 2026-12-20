@@ -78,6 +78,14 @@ be inflated, the header facts are still reported, coverage is `unknown`, a
 limitation names the cause, and the stored bytes are served as
 `compressed-body.gz` (plus `text.bin` for `gzdata`).
 
+For revision 4 `gzdata`, check `data_start` before looking for the stored
+stream. For example, with 16 bytes of text after the 64-byte header, the
+stream starts at offset 80. Damage to its gzip magic leaves `text.bin` and
+`compressed-body.gz` available. If the header instead declares
+`data_start: 16`, the offset falls inside the header. REA skips inflation
+and lists no segments. Both cases report `inflated_bytes: null` and
+`unknown` coverage, so read the limitations to distinguish them.
+
 ## Limits and limitations
 
 The reader admits files up to a fixed 128 MiB, as the DfuSe and Intel HEX

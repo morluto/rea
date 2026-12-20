@@ -35,7 +35,13 @@ Each `dt_table_entry` row yields an entry named `dtbo-<index>.dtbo` unless
 
 ## Child magic verification and limitations
 
-For every non-empty entry, the reader probes the first 4 bytes at `dt_offset`:
+For each non-empty entry, the reader probes up to 4 bytes at `dt_offset`,
+stopping at the end of that entry. For example, two adjacent uncompressed
+entries containing `d0 0d fe` and `ed` form the FDT magic in a hex dump of
+the partition. Both entries report `fdt_magic_valid: false` because neither
+contains the full magic. A table with only those payloads can have
+`complete` container coverage and still offer only `extract_artifact` as
+the next probe.
 
 - Uncompressed entries (`version = 0` or `compression = "none"`) set
   `fdt_magic_valid = true` when the payload begins with `0xd00dfeed`, and record

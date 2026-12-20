@@ -114,12 +114,12 @@ function initializeSectionEnhancements(t) {
     button.textContent = "#";
     button.addEventListener("click", () => {
       const url = new URL(sectionFragment(section), window.location.href).href;
-
       window.history.replaceState(window.history.state, "", url);
       syncCurrent(section.id);
       const revision = ++copyRevision;
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(url).then(
+      const write = copySectionLink(url);
+      if (write) {
+        write.then(
           () => {
             if (revision === copyRevision) announce(t("Link copied"));
           },
@@ -232,8 +232,18 @@ function initializeSectionEnhancements(t) {
   window.addEventListener("resize", scheduleUpdate, { passive: true });
   window.addEventListener("hashchange", scheduleUpdate);
   document.addEventListener("toggle", scheduleUpdate, true);
+  if ("ResizeObserver" in window)
+    new ResizeObserver(scheduleUpdate).observe(article);
   updateCurrent();
   return relabel;
+}
+
+function copySectionLink(url) {
+  try {
+    return navigator.clipboard?.writeText?.(url);
+  } catch {
+    return undefined;
+  }
 }
 
 function sectionFragment({ id }) {

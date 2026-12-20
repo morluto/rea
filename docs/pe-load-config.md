@@ -14,12 +14,21 @@ relative to the current directory; MCP paths must be absolute.
 
 The complete Evidence includes the artifact path, SHA-256, directory file ranges,
 and callback-array file ranges. `tls` reports the raw data range, index address,
-zero-fill size, characteristics and null-terminated callback array. Callback VAs
+zero-fill size, characteristics and any callbacks before the terminator. Callback VAs
 are hexadecimal strings to preserve 64-bit precision. RVA, mapped file offset,
 and section are derived locations; unknown mappings are `null`.
 TLS template file offsets require file-backed bytes within the declared image;
 file-alignment padding outside a section's virtual extent leaves the offset
 unknown while retaining the stored address range.
+
+When `examined_callbacks` is zero, check `tls` to distinguish three cases.
+
+- With no TLS directory, `tls` is `null`.
+- A TLS directory with `address_of_callbacks: "0x0"` has empty `callbacks`
+  and `callback_array_locations` arrays.
+- A nonzero address can point to an array whose first slot is null.
+  `callbacks` is still empty, but `callback_array_locations` records the
+  terminator's file range, four bytes for PE32 or eight bytes for PE32+.
 
 `load_config` reports fields only when its declared `Size` covers the entire
 field. MSVC x86 images often declare a 64-byte load-config data directory while

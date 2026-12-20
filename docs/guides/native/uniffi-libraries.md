@@ -23,6 +23,18 @@ The report groups the exports by namespace. Each namespace lists:
 - the count of RustBuffer, future and other runtime helpers, and any
   namespace symbol that follows none of these shapes.
 
+Legacy UDL-contract assignments take precedence. Otherwise REA uses the
+decoded crate name, or the decoded module path if there is no crate name.
+When neither field is available, REA derives the owner from the metadata
+symbol. A `NAMESPACE` or `UDL_FILE` buffer can therefore appear under the
+crate namespace that carries its scaffolding exports even when its own decoded
+`name` or `namespace` differs.
+
+If the selected owner has no reported export namespace, or a competing legacy
+contract leaves the assignment ambiguous, the buffer remains unassigned. The
+report adds a limitation and coverage omission. Read `symbol` and `fields` on
+each listed buffer for its own namespace declaration.
+
 Contract versions and checksums are read from function bodies that only
 return that constant:
 
