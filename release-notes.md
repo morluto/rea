@@ -1419,6 +1419,7 @@
 * **website:** resolve encoded home navigation targets ([#21655](https://github.com/morluto/rea/issues/21655)) ([cc38688](https://github.com/morluto/rea/commit/cc38688ffe38a6038a5b7dd07c70eb380ff91dfd))
 * **website:** resolve form submission destinations in translated pages ([#21469](https://github.com/morluto/rea/issues/21469)) ([2d30ff5](https://github.com/morluto/rea/commit/2d30ff5ee91a6a9c0b3eae863694cfd18a1419bc))
 * **website:** resolve root-relative Markdown links within the repository ([#20982](https://github.com/morluto/rea/issues/20982)) ([fa39777](https://github.com/morluto/rea/commit/fa39777bd3852f4afd5f4ee13f3e2564d618760b))
+* **website:** respect canceled Escape keys in guide search ([#22118](https://github.com/morluto/rea/issues/22118)) ([50ea9fe](https://github.com/morluto/rea/commit/50ea9feb5f8d5a605931efcac45ab3b82b04e61f))
 * **website:** respect explicit browser script preferences ([#19645](https://github.com/morluto/rea/issues/19645)) ([6e0c5ef](https://github.com/morluto/rea/commit/6e0c5ef5a63d80c035fe2b4c30a40e774fb63dc2))
 * **website:** respect inherited new-tab targets on fragment links ([#21598](https://github.com/morluto/rea/issues/21598)) ([9c9ca63](https://github.com/morluto/rea/commit/9c9ca63d4037858410fd148ca554dab50a018475))
 * **website:** respect modified clicks on fragment links ([#21366](https://github.com/morluto/rea/issues/21366)) ([55d48d5](https://github.com/morluto/rea/commit/55d48d52da5ecf2d8490c6033d9981cf8c57c929))
