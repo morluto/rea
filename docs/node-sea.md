@@ -112,10 +112,18 @@ root's `format_metadata`. The report has `fuse_sentinel: null` and a
 `fuse_contradiction` explaining the disagreement. Changing only the
 asset's final digit to `1` gives `fuse_state: "set"`.
 
-Compare the offsets of matching strings in the carrier with the members'
-`source_location` ranges. A match inside `note.txt` accounts for a scan
-result even though the asset contains ordinary text. Keep this distinction
-when reporting what the carrier would run.
+The report gives member ranges but does not list the byte offsets of
+matching strings. To locate them in the carrier, run:
+
+```sh
+LC_ALL=C grep -aobE 'NODE_SEA_FUSE_[0-9a-f]{32}:[01]' app
+```
+
+Compare the zero-based offset before each match with the members'
+`source_location` ranges. For example, if `note.txt` starts at 431 and
+spans 48 bytes, a match at 431 lies inside the asset. A match at 511
+lies outside it. The asset contributes to the scan even though it
+contains ordinary text.
 
 A file that ends inside a trailing fuse sentinel is not given one of those
 observations. When the file's final bytes are a proper prefix of the 48-byte
