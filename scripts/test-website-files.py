@@ -60,6 +60,22 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
             "index.html: missing image map: #Named",
         ])
 
+    def test_image_maps_require_a_nonempty_local_hash_reference(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<map name="diagram"></map><img usemap="#diagram">'
+                '<img usemap="diagram"><img usemap="other.html#diagram"><img usemap>'
+                '<img usemap="#"><template><img usemap="inert"></template><div usemap="unused"></div>'
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "invalid usemap" in error], [
+            "index.html: invalid usemap: 'diagram'",
+            "index.html: invalid usemap: 'other.html#diagram'",
+            "index.html: invalid usemap: ''",
+            "index.html: invalid usemap: '#'",
+        ])
+
     def test_command_buttons_require_live_target_ids(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -183,6 +199,23 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
             "index.html: missing aria-errormessage target: missing-error",
             "index.html: missing aria-details target: missing-details",
             "index.html: missing aria-flowto target: missing-next",
+        ])
+
+    def test_copy_targets_cannot_use_attribute_values_or_template_contents(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<button data-copy="command">Copy</button><input id="command" value="rea setup">'
+                '<button data-copy="example">Copy</button><template id="example">rea setup</template>'
+                '<img id="picture" alt="rea setup"><button data-copy="picture">Copy</button>'
+                '<button data-copy="valid">Copy</button><code id="valid"><span>rea setup</span></code>'
+                '<template><button data-copy="command">Inert</button></template>'
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "copy target" in error], [
+            "index.html: copy target command cannot supply textContent: <input>",
+            "index.html: copy target example cannot supply textContent: <template>",
+            "index.html: copy target picture cannot supply textContent: <img>",
         ])
 
     def test_empty_copy_targets_do_not_resolve_even_with_an_empty_id(self):
@@ -794,6 +827,21 @@ class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
             "valid.svg: missing local target: missing.png",
         ])
 
+    def test_standalone_svg_ids_must_be_nonempty_tokens(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "sprite.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg"><path id=""/><g id="two words"/>'
+                '<symbol id="bad&#9;tab"/><path id="café"/><path id="icon&#160;"/>'
+                '<use href="#missing"/></svg>', encoding="utf-8")
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if error.startswith("sprite.svg:")], [
+            "sprite.svg: invalid SVG ID ''",
+            "sprite.svg: invalid SVG ID 'two words'",
+            "sprite.svg: invalid SVG ID 'bad\\ttab'",
+            "sprite.svg: missing SVG fragment: #missing",
+        ])
+
     def test_svg_use_requires_a_local_symbol_target(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -1151,6 +1199,21 @@ class WebsiteRepositoryFragmentChecks(unittest.TestCase):
             self.assertEqual(VERIFY.check_repository_links(root), [
                 "website/index.md: missing Markdown fragment: ../docs/guide.md#gone",
                 "website/index.md: missing repository target: ../docs/missing.md#top",
+            ])
+
+    def test_markdown_headings_in_html_text_do_not_claim_fragment_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website").mkdir()
+            (root / "website/guide.md").write_text(
+                "<iframe>\n\n## Example\n\n## Setup\n\n</iframe>\n\n## Setup\n"
+            )
+            (root / "website/index.md").write_text(
+                "[Hidden](guide.md#example) [Live](guide.md#setup) [Extra](guide.md#setup-1)"
+            )
+            self.assertEqual(VERIFY.check_repository_links(root), [
+                "website/index.md: missing Markdown fragment: guide.md#example",
+                "website/index.md: missing Markdown fragment: guide.md#setup-1",
             ])
 
     def test_repository_links_ignore_headings_inside_inert_templates(self):

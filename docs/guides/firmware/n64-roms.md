@@ -96,9 +96,11 @@ coverage is `unknown` and a limitation names the cause:
 - Reserved header bytes at `0x18..0x1F` or `0x34..0x3A` are not zero.
 - The declared CRC pair differs from the computed pair for the named CIC.
 
-A file shorter than four bytes cannot identify the byte order. Once the
-first word matches, a file shorter than 64 bytes is recognized as `n64-rom`
-and refused as a truncated header before alignment checks. For example,
+A file shorter than four bytes cannot identify the byte order. A three-byte
+file that holds the first three bytes of one of the three magics is still
+recognized as `n64-rom` and refused as a truncated header. Once the first
+word matches, a file shorter than 64 bytes is recognized as `n64-rom` and
+refused as a truncated header before alignment checks. For example,
 a five-byte file starting with `37 80 40 12` reports `field: "header"`,
 `available_bytes: 5` and `required_bytes: 64`. Obtain the complete dump
 before checking its swap alignment.
@@ -148,10 +150,14 @@ does not apply it as a load base.
 
 To read the game code in a loader that accepts a raw big-endian MIPS image:
 
-1. Run `rea extract-artifact ./game.z64 --json` and note `boot_address` from
-   the root format metadata.
-2. Open `program.z64` as big-endian 32-bit MIPS (VR4300).
-3. Map file offset `0x1000` at `boot_address`, and start disassembly there.
+1. Run `rea inspect-artifact ./game.z64 --detail complete --json`. In the
+   `inventory_artifact` substep, read `format_metadata.boot_address` on the
+   root occurrence. For example, the JSON number `2147484672` is `0x80000400`.
+2. Run `rea extract-artifact ./game.z64 --output-root /absolute/new-directory --json`
+   with a fresh output directory. Locate `program.z64` in `artifacts` by its
+   `relative_path`. The extraction result omits the boot address.
+3. Open `program.z64` as big-endian 32-bit MIPS (VR4300).
+4. Map file offset `0x1000` at `boot_address`, and start disassembly there.
 
 ## Verification scope
 

@@ -58,12 +58,20 @@ const SPECIAL_OMISSION_KINDS: Readonly<
   7: "fifo",
 };
 
-export const hasRomfsMagic = (prefix: Uint8Array): boolean => {
-  if (prefix.length < ROMFS_MAGIC_BYTES.length) return false;
-  for (let i = 0; i < ROMFS_MAGIC_BYTES.length; i++) {
+export const hasRomfsMagic = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean => {
+  const length =
+    prefix.length >= ROMFS_MAGIC_BYTES.length
+      ? ROMFS_MAGIC_BYTES.length
+      : prefix.length === fileSize
+        ? prefix.length
+        : 0;
+  for (let i = 0; i < length; i++) {
     if (prefix[i] !== ROMFS_MAGIC_BYTES[i]) return false;
   }
-  return true;
+  return length > 0;
 };
 
 export const romfsPaddedStringBytes = (nameBytes: number): number =>
@@ -261,17 +269,29 @@ export async function inventoryRomfsImage(
   if (!Number.isSafeInteger(fileSize) || fileSize < 0)
     return err(malformedInput(ROMFS_FORMAT, "romfs file size is invalid"));
 
-  if (fileSize < ROMFS_MAGIC_BYTES.length)
-    return err(
-      unrecognizedInput(
-        ROMFS_FORMAT,
-        "Input is shorter than the 8-byte romfs magic",
-        { offset: 0, field: "magic" },
-      ),
-    );
-
   const prefixLen = Math.min(fileSize, ROMFS_SUPERBLOCK_MIN_BYTES);
   const prefix = await options.read(0, prefixLen);
+  if (fileSize < ROMFS_MAGIC_BYTES.length)
+    return err(
+      hasRomfsMagic(prefix, fileSize)
+        ? truncatedInput(
+            ROMFS_FORMAT,
+            `romfs magic requires ${String(ROMFS_MAGIC_BYTES.length)} bytes but only ${String(fileSize)} are available`,
+            {
+              offset: 0,
+              field: "magic",
+              extent: {
+                availableBytes: fileSize,
+                requiredBytes: ROMFS_MAGIC_BYTES.length,
+              },
+            },
+          )
+        : unrecognizedInput(
+            ROMFS_FORMAT,
+            "Input is shorter than the 8-byte romfs magic",
+            { offset: 0, field: "magic" },
+          ),
+    );
   for (let i = 0; i < ROMFS_MAGIC_BYTES.length; i++) {
     if (prefix[i] !== ROMFS_MAGIC_BYTES[i])
       return err(
@@ -832,7 +852,7 @@ export async function inventoryRomfsImage(
           if (truncated) {
             truncatedFileEncountered = true;
             complete = false;
-            const range = `[${formatHex32(dataOffset)}, ${formatHex32(dataEnd)})`;
+            const range = `[${formatHex32(dataOffset)}, 0x${dataEnd.toString(16).padStart(8, "0")})`;
             truncation = exceedsFullSize
               ? {
                   boundary: "full_size",

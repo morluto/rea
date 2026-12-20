@@ -283,9 +283,11 @@ schemes are absent; select a complete single-disk archive for inspection.
 
 When `inspect-apk-signature --json` returns `unsupported_target`, check
 `details.failure_kind`. A file without recognizable ZIP framing reports
-`unrecognized`. A ZIP with local headers but no end-of-central-directory
-record reports `malformed` with `details.format` set to `zip`. Retrieve a
-complete copy before checking the signing schemes.
+`unrecognized`. A file of one to three bytes that match the start of a ZIP
+signature reports `truncated` with `details.field` set to `header` and the
+available and required byte counts. A ZIP with local headers but no
+end-of-central-directory record reports `malformed` with `details.format` set
+to `zip`. Retrieve a complete copy before checking the signing schemes.
 
 A central directory that cannot be walked or whose declared record count
 does not account for all its bytes, or a malformed signing block or signer,

@@ -13,6 +13,17 @@ export const hasDdsHeader = (prefix: Uint8Array): boolean =>
   matchesMagic(prefix, DDS_MAGIC) &&
   (prefix.length < 8 || readUint32At(prefix, 4, true) === 124);
 
+export const endsInsideDdsMagic = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean =>
+  prefix.length > 0 &&
+  prefix.length === fileSize &&
+  prefix.length < DDS_MAGIC.length &&
+  DDS_MAGIC.every(
+    (byte, index) => index >= prefix.length || prefix[index] === byte,
+  );
+
 export const hasGlbHeader = (prefix: Uint8Array): boolean =>
   prefix.length >= GLB_MAGIC.length &&
   matchesMagic(prefix, GLB_MAGIC) &&

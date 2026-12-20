@@ -250,3 +250,50 @@ await test("dark-theme homepage content stays readable when printed", async (t) 
     selected: ["rgb(224, 239, 248)", "rgb(0, 0, 0)"],
   });
 });
+
+await test("a cached page picks up theme changes missed while frozen", async (t) => {
+  const page = await openThemePage(t, (route) => route.abort());
+  await page.goto(origin + "/");
+  const restore = (choice) =>
+    page.evaluate((value) => {
+      if (value === null) localStorage.removeItem("rea-theme");
+      else localStorage.setItem("rea-theme", value);
+      window.dispatchEvent(
+        new PageTransitionEvent("pageshow", { persisted: true }),
+      );
+      return [
+        document.documentElement.dataset.theme,
+        document.querySelector('meta[name="theme-color"]').content,
+        document
+          .querySelector("[data-theme-toggle]")
+          .getAttribute("aria-label"),
+      ];
+    }, choice);
+  assert.deepEqual(await restore("light"), [
+    "light",
+    "#ffffff",
+    "Switch to dark mode",
+  ]);
+  assert.deepEqual(await restore(null), [
+    "dark",
+    "#0b0e11",
+    "Switch to light mode",
+  ]);
+});
+
+await test("restoring the same stored choice keeps a page-only theme", async (t) => {
+  const page = await openThemePage(t, (route) => route.abort());
+  await page.goto(origin + "/");
+  await page.evaluate(() => {
+    Storage.prototype.setItem = () => {
+      throw new Error("Storage full");
+    };
+  });
+  await page.locator("[data-theme-toggle]").click();
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      new PageTransitionEvent("pageshow", { persisted: true }),
+    ),
+  );
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
+});

@@ -854,6 +854,34 @@ it.each([
   },
 );
 
+it.each([1, 2, 3])(
+  "reports a bzImage setup header cut after %i HdrS byte(s) as truncated",
+  async (signatureBytes) => {
+    const bytes = Buffer.alloc(0x202 + signatureBytes);
+    Buffer.from("HdrS").copy(bytes, 0x202, 0, signatureBytes);
+    const report = await parse(bytes);
+    expect(report.payload).toMatchObject({
+      container: "bzimage",
+      codec: null,
+      status: "truncated",
+      offset: null,
+      bytes: null,
+    });
+    expect(report.config).toMatchObject({
+      status: "incomplete",
+      reason: "payload_truncated",
+    });
+  },
+);
+
+it("keeps a non-matching setup header signature prefix a plain file", async () => {
+  const bytes = Buffer.alloc(0x205);
+  bytes.write("Hdx", 0x202, "latin1");
+  const report = await parse(bytes);
+  expect(report.payload.container).toBe("file");
+  expect(report.payload.status).toBe("uncompressed");
+});
+
 it("ignores marker bytes inside a gzip member", async () => {
   const bytes = Buffer.concat([
     kernelBuildConfigFixture().subarray(0, 64),
