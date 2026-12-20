@@ -9,6 +9,8 @@
 
 - Preserve an independent recovery snapshot when the first setup backup path is a hard link, instead of accepting the shared inode as the backup and restricting the live file's mode.
 
+- Avoid copying earlier checked environment records when grouping another read under the same query. [#22177](https://github.com/morluto/rea/pull/22177). Thanks @Plastic-time.
+
 - Keep NuGet package members ending in `.rels` in their folder role unless they sit directly in a `_rels/` folder or under `package/`. Thanks @mvanhorn.
 
 - Report an NTFS MFT file cut inside its four-byte `FILE` magic as truncated.
@@ -34,8 +36,6 @@
 - Report a NuGet package cut inside its ZIP signature as truncated.
 
 - Include named npm install steps in CI job timing reports. Thanks @Plastic-time.
-
-- Avoid copying earlier checked environment records when grouping another read under the same query. Thanks @Plastic-time.
 
 - Keep duplicate scan reports when paths are passed after jscpd's `--` separator. Thanks @Plastic-time.
 
