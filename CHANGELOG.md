@@ -8,6 +8,8 @@
 
 - Report the remainder of a stopped `batch_decompile` batch: `total` counts every requested address and `remaining` counts those without a retained item result, in the partial result, retained Evidence, and summary view.
 
+- Explain how to read all pages of retained Evidence without filling investigation storage when the requested analysis view is unsupported.
+
 - Mark created, deleted, unreadable, format-change and binary desktop state
   changes incomplete instead of reporting them complete with zero counts.
 
