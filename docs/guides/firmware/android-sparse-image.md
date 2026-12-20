@@ -74,6 +74,25 @@ The image has one child, `image.raw`, written in chunk order:
 classified like any other member: a boot image becomes `android-boot-image`,
 and ext4 or EROFS partitions stay `file`.
 
+## When two expanded images match
+
+Before treating matching `image.raw` hashes as evidence of identical
+original blocks, check `covered_bytes.dont_care` in each root's
+`format_metadata`. For example, compare two single-block images with a
+4,096-byte block size. Let `fill.img` contain one FILL chunk with pattern
+`00000000` and `skip.img` contain one DONT_CARE chunk.
+
+```sh
+rea compare-artifacts '{"left":{"kind":"path","path":"fill.img"},"right":{"kind":"path","path":"skip.img"}}' --json
+```
+
+Both children contain 4,096 zero bytes. The comparison counts one
+unchanged child and reports only the root (`.`) as changed in `content`
+and `size`. Inspecting `skip.img` shows `covered_bytes.dont_care: 4096`
+and a limitation on `image.raw`. All those zeros came from expansion.
+Keep the sparse inventory alongside the raw file to preserve that
+distinction.
+
 ## Failures and bounded work
 
 If the entire file is the three bytes `3a ff 26`, REA recognizes a sparse
