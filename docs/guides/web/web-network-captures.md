@@ -1056,7 +1056,7 @@ did not create show no `subscription`. A `reference` is an object
 holding fields of the
 entity a sent member names, as the state holds it (a parent beside `parentId`),
 or a list of them, one per id a sent list names, in its order (`many`, tags
-beside `tagIds`):
+beside `tagIds`, `tagIDs` or `TAG_IDS`):
 the member is accepted with any value, serving looks the entity up and refuses a
 call naming one the environment does not hold or holds in more than one
 collection, and the field is absent, from the entity and the create's answer,
