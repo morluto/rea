@@ -61,7 +61,7 @@
 
 - Preserve empty query and fragment delimiters in exported Markdown and localized website links. [#21988](https://github.com/morluto/rea/pull/21988). Thanks @MalikAhed.
 
-- Clarify how to read the complete JavaScript analysis when the skill-only setup guide's CLI example returns a shorter result.
+- Explain how to read a larger JavaScript analysis in the setup guide and request the complete record in the Electron walkthrough that uses its graph.
 
 - Keep the previous website link audit report when a write fails and preserve its file permissions when replacing it. [#22212](https://github.com/morluto/rea/pull/22212). Thanks @ShuaixinHuang.
 
