@@ -3089,6 +3089,10 @@ html[dir="rtl"] .aegis-calculation {
   unicode-bidi: isolate;
   text-align: left;
 }
+html[dir="rtl"] .contributors-search input:not(:placeholder-shown) {
+  direction: ltr;
+  text-align: right;
+}
 html[dir="rtl"] .percent-display {
   direction: ltr;
   unicode-bidi: isolate;
