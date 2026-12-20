@@ -69,6 +69,33 @@ it("recognizes an iNES header cut after the magic and reports it truncated", asy
   });
 });
 
+it.each(["N", "NE", "NES"])(
+  "recognizes %j inside the NES signature as an iNES header cut before the fourth byte",
+  async (magic) => {
+    const bytes = Buffer.from(magic, "latin1");
+    expect(classifyArtifactBytesAtPath("cut.nes", bytes)).toEqual({
+      kind: "container",
+      format: "ines",
+    });
+    const root = await createTestTempDirectory("rea-ines-cut-signature-");
+    const path = join(root, "cut.nes");
+    await writeFile(path, bytes);
+    expect(await parseBinaryTarget(path)).toMatchObject({
+      ok: true,
+      value: { kind: "archive", format: "ines" },
+    });
+    await expect(inventoryArtifact(path)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "ines",
+        field: "header",
+        offset: 0,
+      },
+    });
+  },
+);
+
 it("reuses scanned iNES region bytes for reconstruction without another full read", async () => {
   const root = await createTestTempDirectory("rea-ines-read-budget-");
   const path = join(root, "large-tail.nes");

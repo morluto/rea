@@ -28,10 +28,17 @@ const unsupported = (detail: string, at: FailureSite = {}) =>
     ...at,
   });
 
+const NES_SIGNATURE = [0x4e, 0x45, 0x53, 0x1a] as const;
+
 export const nesContainerFormat = (
   prefix: Buffer,
 ): "ines" | "nes-2.0" | "unif" | undefined => {
-  if (prefix.length < 4) return undefined;
+  if (prefix.length < NES_SIGNATURE.length) {
+    return prefix.length > 0 &&
+      prefix.every((byte, index) => byte === NES_SIGNATURE[index])
+      ? "ines"
+      : undefined;
+  }
   if (
     prefix[0] === 0x55 &&
     prefix[1] === 0x4e &&
