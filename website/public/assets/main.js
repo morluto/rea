@@ -188,7 +188,9 @@ async function initializeWebsite() {
     !event.metaKey &&
     !event.ctrlKey &&
     !event.shiftKey &&
-    !event.altKey;
+    !event.altKey &&
+    event.currentTarget.href.split("#", 1)[0] ===
+      window.location.href.split("#", 1)[0];
 
   function initializeLinkedDetails() {
     const findTarget = (name) =>
