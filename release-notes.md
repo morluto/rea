@@ -3696,6 +3696,7 @@
 * **swf:** distinguish one-byte files from incomplete probes ([#22032](https://github.com/morluto/rea/issues/22032)) ([6472dc5](https://github.com/morluto/rea/commit/6472dc5973c9dccf2bc4882997fa88fb5dee6bd5))
 * **uefi:** cover suppressed abort during worker startup ([#19774](https://github.com/morluto/rea/issues/19774)) ([f4fbec9](https://github.com/morluto/rea/commit/f4fbec9624c54760f0fde4f10d42ca473cbb777d))
 * **v8:** match cache headers and budget refusals across CLI and MCP ([#20484](https://github.com/morluto/rea/issues/20484)) ([0fb3db4](https://github.com/morluto/rea/commit/0fb3db4ed4f447c76eac14d255861281606d3b23))
+* validate browser comparison policies in the catalog ([#22658](https://github.com/morluto/rea/issues/22658)) ([1e8594d](https://github.com/morluto/rea/commit/1e8594d04db41c4f3a84f7ba9d7d34afe7e71c4f))
 * **verification:** force out-of-order file reads without timing assumptions ([#19307](https://github.com/morluto/rea/issues/19307)) ([5cd4789](https://github.com/morluto/rea/commit/5cd4789a9b7897a2a1e7d98c5433f0f10af45a7a))
 * **verify:** own JavaScript verifier MCP processes ([#13887](https://github.com/morluto/rea/issues/13887)) ([e4608e2](https://github.com/morluto/rea/commit/e4608e2bcf0c63e95452c7f5863048ba40f494c3))
 * **verify:** own MCP processes in the EVM and signal verifiers ([#19707](https://github.com/morluto/rea/issues/19707)) ([1613cbb](https://github.com/morluto/rea/commit/1613cbb07fb080d854b803fae79ac8afdcabd5c3))
