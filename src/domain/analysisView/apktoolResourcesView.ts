@@ -245,7 +245,7 @@ export const projectApktoolResourcesView = (
     const selected = selectByteBoundedViewRowsWithSingleRowFallback(
       table.entries,
       view,
-      { matches: () => true, project: (row) => row },
+      { matches: undefined, project: (row) => row },
       byteBoundedItemsPageOwner(parent.evidenceId, "resource_ids", context),
     );
     return ok(byteBoundedItemsPage(context, selected));
