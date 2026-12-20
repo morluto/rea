@@ -233,4 +233,40 @@ describe("godotPckByteAccountLimitations", () => {
       ),
     ]);
   });
+
+  it("shares a bounded 64 KiB read window across nearby alignment gaps", async () => {
+    const memberCount = 200;
+    const start = 112;
+    const entries = Array.from({ length: memberCount }, (_, index) => ({
+      byteOffset: start + index * 16,
+      declaredSize: 1,
+      encrypted: false,
+    }));
+    const packEnd = start + memberCount * 16;
+    const pack = Buffer.alloc(packEnd, 0);
+    const header = makeHeader({
+      pack_end: packEnd,
+      declared_file_count: memberCount,
+    });
+    const cleanRead = vi.fn(sliceReader(pack));
+    await expect(
+      godotPckByteAccountLimitations(header, 100, entries, cleanRead),
+    ).resolves.toEqual([]);
+    expect(cleanRead.mock.calls.length).toBeLessThanOrEqual(3);
+
+    const dirtyPack = Buffer.from(pack);
+    dirtyPack[start + 150 * 16 + 7] = 0x2a;
+    await expect(
+      godotPckByteAccountLimitations(
+        header,
+        100,
+        entries,
+        sliceReader(dirtyPack),
+      ),
+    ).resolves.toEqual([
+      expect.stringContaining(
+        `does not account for 15 byte(s) in 1 range(s) inside the pack, first at offset ${String(start + 150 * 16 + 1)}`,
+      ),
+    ]);
+  });
 });

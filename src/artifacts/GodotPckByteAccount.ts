@@ -1,6 +1,8 @@
 import { godotPckHeaderEnd } from "../domain/godotPckFormat.js";
 import type { GodotPckMetadata } from "../domain/formatMetadata/packageAndGameMetadata.js";
 
+const PADDING_READ_WINDOW_BYTES = 64 * 1024;
+
 type PckExtent = {
   readonly byteOffset: number;
   readonly declaredSize: number;
@@ -43,12 +45,33 @@ export const godotPckByteAccountLimitations = async (
   let firstUnaccountedOffset: number | undefined;
   let overlappingExtents = 0;
   let scanCursor = godotPckHeaderEnd(header.pack_start, header.format_version);
+  let readCount = 0;
+  let windowOffset = 0;
+  let windowBytes: Uint8Array = new Uint8Array(0);
   const isZeroRange = async (
     offset: number,
     length: number,
   ): Promise<boolean> => {
-    const bytes = await readRange(offset, length);
-    return bytes.length === length && bytes.every((byte) => byte === 0);
+    const end = offset + length;
+    if (offset < windowOffset || end > windowOffset + windowBytes.length) {
+      const fetchLength =
+        readCount === 0
+          ? length
+          : Math.max(
+              length,
+              Math.min(PADDING_READ_WINDOW_BYTES, header.pack_end - offset),
+            );
+      readCount += 1;
+      windowOffset = offset;
+      windowBytes = await readRange(offset, fetchLength);
+    }
+    const startIndex = offset - windowOffset;
+    const endIndex = startIndex + length;
+    if (startIndex < 0 || endIndex > windowBytes.length) return false;
+    for (let index = startIndex; index < endIndex; index += 1) {
+      if (windowBytes[index] !== 0) return false;
+    }
+    return true;
   };
   const isAlignedPadding = async (from: number, to: number): Promise<boolean> =>
     to % 16 === 0 && to - from <= 15 && (await isZeroRange(from, to - from));
