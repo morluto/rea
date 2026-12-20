@@ -49,6 +49,24 @@ relative to the current directory; MCP paths must be absolute.
 Select entries with `kind` (`all`, `primary`, `chained`, `issues`) and page
 them with `offset` and `limit`. `limit: 0` returns counts only.
 
+Switch to a positive limit before following `page.next_offset`. On a
+nonempty selection, a counts-only request can return the same offset
+you supplied. Repeating it with `--limit 0` makes no progress.
+
+For example, suppose two primary ranges overlap and both have readable
+unwind information. Inspect the counts, then request the flagged row.
+
+```sh
+rea inspect-pe-unwind-ranges application.exe --limit 0 --json
+rea inspect-pe-unwind-ranges application.exe --kind issues --limit 1 --json
+```
+
+The first page has `total: 2`, `returned: 0` and `next_offset: 0`.
+The second has `total: 1` and returns table index 1 with
+`overlaps_previous`. Both report `coverage.status: "complete"` and
+`coverage.entries_with_issues: 1`. Check the issue count even when
+every entry could be classified.
+
 ## Reading the result
 
 The primary entries are the compiler's non-leaf function starts. Leaf functions
