@@ -882,7 +882,10 @@ def main():
             handler = preview_handler(root / "website/_site", prefix)
             with ThreadingHTTPServer(("127.0.0.1", args.port), handler) as server:
                 print(f"Preview: http://127.0.0.1:{server.server_port}{prefix}", flush=True)
-                server.serve_forever()
+                try:
+                    server.serve_forever()
+                except KeyboardInterrupt:
+                    return 0
     except (OSError, ValueError, KeyError) as error:
         print(str(error), file=sys.stderr)
         for note in getattr(error, "__notes__", ()):
@@ -896,11 +899,12 @@ def main():
         extracting = args.command == "translations" and args.action == "extract"
         if preview_syncing or args.command == "sync" or extracting:
             action = "Translation extraction" if extracting else "HTML sync"
-            print(f"{action} interrupted.", file=sys.stderr)
-            for note in getattr(error, "__notes__", ()):
-                print(note, file=sys.stderr)
-            return 130
-        return 0
+        else:
+            action = f"Website {args.command}"
+        print(f"{action} interrupted.", file=sys.stderr)
+        for note in getattr(error, "__notes__", ()):
+            print(note, file=sys.stderr)
+        return 130
     return 0
 
 
