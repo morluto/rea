@@ -25,6 +25,8 @@
 
 - Report a MetaTrader MQL program cut inside its three-byte `EX-` or `EX5` magic as truncated.
 
+- Check contributor credit in release notes when a commit link uses uppercase hexadecimal digits or a mixed-case GitHub host. [#22245](https://github.com/morluto/rea/pull/22245). Thanks @Plastic-time.
+
 - Report a DDS texture cut inside its four-byte `DDS ` magic as truncated.
 
 - Report a tar archive, or a Debian package control or data tar, as malformed at a second per-file pax header, GNU long name or long link before the member they describe, instead of silently choosing between them. [#22237](https://github.com/morluto/rea/pull/22237). Thanks @Plastic-time.
