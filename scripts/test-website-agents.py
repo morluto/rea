@@ -724,14 +724,18 @@ class AgentPublishingChecks(unittest.TestCase):
                             '<h2>Guide</h2><a href="a"><svg><title>Get [PDF]</title></svg></a>'
                             '<a href="b" title="Download"><svg aria-hidden="true"><title>Arrow</title></svg></a>'
                             '<a href="c" aria-label="Help"><svg><title>Question</title></svg></a>'
-                            '<a href="d" title="Other">Visible</a></section></main></body></html>')
+                            '<a href="d" title="Other">Visible</a>'
+                            '<a href="e"><span hidden><svg><title>Hidden</title></svg></span>'
+                            '<span aria-hidden="true"><svg><title>Decorative</title></svg></span>'
+                            '<span><svg><title>Wrapped PDF</title></svg></span></a>'
+                            '</section></main></body></html>')
             prepare_markdown(site)
             payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
             for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
                 rendered = BeautifulSoup(MarkdownIt().render(content), "html.parser")
                 self.assertEqual([(a.text, a["href"]) for a in rendered.select("a")], [
                     (label, "https://rea.tools/guides/demo/" + suffix)
-                    for suffix, label in zip("abcd", ["Get [PDF]", "Download", "Help", "Visible"], strict=True)
+                    for suffix, label in zip("abcde", ["Get [PDF]", "Download", "Help", "Visible", "Wrapped PDF"], strict=True)
                 ])
 
     def test_link_labels_with_unmatched_brackets_keep_destinations(self):
