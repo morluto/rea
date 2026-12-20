@@ -324,6 +324,18 @@ const endsArgument = (tokens, index, allowAdditionalArguments = true) => {
   );
 };
 
+const hasModuleUrlBase = (tokens, comma) =>
+  [",", "import", ".", "meta", ".", "url"].every(
+    (text, offset) => tokens[comma + offset]?.text === text,
+  ) && endsArgument(tokens, comma + 5, false);
+
+const relativeUrlPath = (path) =>
+  /^[a-z][a-z0-9+.-]*:|^[/\\?#]/iu.test(path)
+    ? ""
+    : /^\.{1,2}\//u.test(path)
+      ? path
+      : `./${path}`;
+
 const moduleUrlPath = (specifier) => {
   const suffix = specifier.search(/[?#]/u);
   const path = suffix < 0 ? specifier : specifier.slice(0, suffix);
@@ -360,6 +372,10 @@ const moduleSpecifiers = function* (source, tokens, literals, commonJs) {
         (callee === "URL" && tokens[index - 3]?.text === "new"));
     if (call) {
       if (!endsArgument(tokens, index, !resolvesPath)) continue;
+      if (callee === "URL" && hasModuleUrlBase(tokens, index + 1)) {
+        yield moduleUrlPath(relativeUrlPath(path));
+        continue;
+      }
       const requirePath =
         callee === "require" ||
         (resolvesPath && tokens[index - 4]?.text === "require");
@@ -402,21 +418,15 @@ const fixtureUrlDirectory = (path, source, tokens, index) => {
     tokens[index - 1]?.text !== "(" ||
     tokens[index + 1]?.kind !== "id" ||
     tokens[index + 2]?.kind !== "substitution-end" ||
-    source[tokens[index + 2].start + 1] !== "`" ||
-    ![",", "import", ".", "meta", ".", "url"].every(
-      (text, offset) => tokens[index + 3 + offset]?.text === text,
-    ) ||
-    !endsArgument(tokens, index + 8, false)
+    tokens[index + 2].opensSubstitution ||
+    !hasModuleUrlBase(tokens, index + 3)
   )
     return undefined;
   const start = tokens[index].start + 1;
-  const prefix = source.slice(start, source.indexOf("${", start));
-  if (
-    !prefix.endsWith("/") ||
-    !(prefix.startsWith("./") || prefix.startsWith("../")) ||
-    /[\\?#]/u.test(prefix)
-  )
-    return undefined;
+  const prefix = relativeUrlPath(
+    source.slice(start, source.indexOf("${", start)),
+  );
+  if (!prefix.endsWith("/") || /[\\?#]/u.test(prefix)) return undefined;
   const decoded = moduleUrlPath(prefix);
   if (!decoded) return undefined;
   const directory = posix.join(posix.dirname(path), decoded);
