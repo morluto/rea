@@ -740,9 +740,21 @@ so splitting the graph path would assign the same ABI directory to both.
 
 File and slice occurrences supply component endpoints. Directory trees and
 symlinks retain their identities in
-the source inventory without being classified as code files. It does not decode DEX or
-claim observed runtime calls. DEX/JVM runtime hints summarize the classified
-bytecode component lists. Framework hints match complete native library names,
+the source inventory without being classified as code files.
+
+Check each component's `format` before interpreting `runtime_families`.
+For example, package the same Java class as `assets/misnamed.dex` and
+`assets/extra.bin`. Both paths appear in `components.jvm_classes` with
+`format: "jvm-class"` and the same SHA-256. Neither appears in
+`components.dex`. The observed class format takes precedence over the
+`.dex` suffix.
+
+If both entries contain ordinary text instead, the `.dex` path alone can
+put a row with `format: "file"` in `components.dex` and add the
+`dalvik-art` runtime hint. The projection does not decode DEX or establish
+which code ran.
+
+Framework hints match complete native library names,
 such as
 `libreactnativejni.so`, `libreactnative.so`, `libhermes.so`,
 `libhermes_executor.so`, `libflutter.so`, and `libunity.so`; unrelated names
