@@ -622,6 +622,19 @@ it("retains exact integer settings through a parsed Hermes launcher refresh", ()
   });
 });
 
+it("matches aliased argument annotations by resolved value during a refresh", () => {
+  const source =
+    "protocol: &protocol mcp\nmcp_servers:\n  rea:\n    args:\n      - *protocol # protocol note\n      - old # removed note\n";
+  const updated = editReaRegistration(source, { args: ["script", "mcp"] });
+  expect(parseHermesConfigurationYaml(updated)).toEqual({
+    protocol: "mcp",
+    mcp_servers: { rea: { args: ["script", "mcp"] } },
+  });
+  expect(updated).toMatch(/- mcp # protocol note/u);
+  expect(updated.split("# protocol note")).toHaveLength(2);
+  expect(updated.split("# removed note")).toHaveLength(2);
+});
+
 it("keeps argument annotations with unique values and retains removed annotations on the list", () => {
   const source =
     "mcp_servers:\n  rea:\n    args:\n      - mcp # mcp note\n      - old # removed note\n      - dup # first duplicate\n      - dup # second duplicate\n";
