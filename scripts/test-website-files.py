@@ -1697,12 +1697,12 @@ class WebsiteTranslationNamespaceChecks(unittest.TestCase):
 
     def test_text_and_entities_follow_the_active_parent_after_breakout(self):
         for content, expected in (
-            ('<svg><img alt="Diagram">Live &amp; caption</svg>', ["Live", "caption"]),
-            ('<math><p>First paragraph</p>Live &amp; caption</math>', ["First paragraph", "Live", "caption"]),
+            ('<svg><img alt="Diagram">Live &amp; caption</svg>', ["Live & caption"]),
+            ('<math><p>First paragraph</p>Live &amp; caption</math>', ["First paragraph", "Live & caption"]),
         ):
             source = f"<main>{content}</main>"
             messages = {("page:guide", text): text for text in expected}
-            messages.update({("page:guide", "Live"): "Texte", ("page:guide", "caption"): "visible"})
+            messages[("page:guide", "Live & caption")] = "Légende & texte"
             with self.subTest(content=content):
                 document = I18N.Document(source)
                 main = next(node for node in document.nodes if node.tag == "main")
@@ -1714,7 +1714,7 @@ class WebsiteTranslationNamespaceChecks(unittest.TestCase):
                 )
                 self.assertEqual(
                     I18N.render_prose(source, "guide", messages),
-                    source.replace("Live &amp; caption", "Texte &amp; visible"),
+                    source.replace("Live &amp; caption", "Légende &amp; texte"),
                 )
 
     def test_protected_foreign_content_stays_excluded_after_html_breakout(self):
