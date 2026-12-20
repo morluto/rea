@@ -2,8 +2,6 @@
 
 ## Unreleased
 
-- Preserve complete message and remediation text when only the other field exceeds the failure result budget, and report only the fields actually shortened. [#22280](https://github.com/morluto/rea/issues/22280). Thanks @wang-yp-whu.
-
 - Skip unrelated source files when discovering numeric environment limits in the CI guard. [#22176](https://github.com/morluto/rea/pull/22176). Thanks @Plastic-time.
 
 - Report the remainder of a stopped `batch_decompile` batch: `total` counts every requested address and `remaining` counts those without a retained item result, in the partial result, retained Evidence, and summary view.
@@ -2255,6 +2253,8 @@
 - Report a browser response's Content-Length when the same value is sent more than once, and keep it unknown when the repeated values differ. Thanks @mvanhorn.
 
 - Roll back shared HTML changes if page replacement fails, and report interrupted cleanup with its recovery path. [#22256](https://github.com/morluto/rea/pull/22256). Thanks @ShuaixinHuang.
+
+- Preserve complete message and remediation text when only the other field exceeds the failure result budget, and report only the fields actually shortened. [#22280](https://github.com/morluto/rea/issues/22280). Thanks @wang-yp-whu.
 
 ## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-09)
 
