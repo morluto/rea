@@ -3093,6 +3093,11 @@ html[dir="rtl"] .percent-display {
   direction: ltr;
   unicode-bidi: isolate;
 }
+html[dir="rtl"] .expert-rule span {
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-align: right;
+}
 @media (min-width: 851px) {
   html[dir="rtl"]
     .flow-steps:not(.aegis-calculation)
