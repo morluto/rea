@@ -131,6 +131,15 @@ the same result:
 
 A malformed selector such as `[` returns `invalid_request`.
 
+An open shadow root is a separate search scope. For example, if a
+`#host` element contains a shadow tree with a `#save` button, a
+[browser scenario](browser-scenario-contract.md) can click that button
+with the CSS locator `#save`. The same selector in
+`inspect-web-event-listeners` returns `not_found` because the document
+query does not enter the shadow tree. Selecting `#host` finds the host
+but omits the button's direct listener. Neither result establishes that
+the button has no handler.
+
 Two `click` rows can share the same callback location. Check `use_capture`
 before counting them as duplicates. For example, a button can register the
 same function twice:
