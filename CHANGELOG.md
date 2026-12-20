@@ -26,6 +26,8 @@
 
 - Stop a cancelled JavaScript application package-scope scan before starting a source worker.
 
+- Stop cancelled JavaScript artifact inventory indexing before checking source selectors or rereading source files.
+
 - Skip MCP tool input validation when the caller cancels while the runtime is starting. Other requests can keep using the same startup.
 
 - Drain buffered MCP stdio requests when stdin ends during eager startup.
