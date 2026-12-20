@@ -131,7 +131,7 @@ class ReadingMarkdown(MarkdownConverter):
         return super().process_text(el, parent_tags)
 
     def convert_code(self, el, text, parent_tags):
-        if "_noformat" in parent_tags or text == text.strip(" "):
+        if "_noformat" in parent_tags or text == text.strip(" \t"):
             return super().convert_code(el, text, parent_tags)
         longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
         delimiter = "`" * (longest + 1)
@@ -300,7 +300,9 @@ def prepare_markdown(site):
         indexable_paths.append(path)
         if path.relative_to(site).as_posix() in NOTES_FIXTURES:
             continue
-        soup = BeautifulSoup(source, "html.parser")
+        soup = BeautifulSoup(
+            source, "html.parser", preserve_whitespace_tags={"pre", "textarea", "code", "kbd", "samp"},
+        )
         for template in soup.find_all("template"):
             if template.parent is not None:
                 template.decompose()
