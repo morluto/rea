@@ -2,6 +2,7 @@
 
 from copy import copy
 import hashlib
+from io import BytesIO
 import json
 from pathlib import Path
 import re
@@ -174,10 +175,12 @@ def prepare_discovery(root, site):
         raise ValueError(f"Public skill name {name!r} must match its folder {source.name!r}")
     artifact = site / SKILL_ARCHIVE_PATH
     artifact.parent.mkdir(parents=True, exist_ok=True)
-    with ZipFile(artifact, "w") as archive:
+    contents = BytesIO()
+    with ZipFile(contents, "w") as archive:
         for path in [manifest, *sorted(source.glob("references/**/*.md"))]:
             relative = path.relative_to(source)
             write_download_member(archive, f"{name}/{relative.as_posix()}", skill if path == manifest else path.read_bytes())
+    artifact.write_bytes(contents.getvalue())
     artifact_url = f"{SITE_ORIGIN}/{SKILL_ARCHIVE_PATH}"
     write_json(site / SKILL_INDEX_PATH, {
         "$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
