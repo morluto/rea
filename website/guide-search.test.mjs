@@ -59,6 +59,17 @@ await test("guide search retries, reuses its index and opens the matching headin
   await links.filter({ hasText: "Choose a coding agent" }).waitFor();
   assert.equal(await status.textContent(), "Results (1)");
   await input.press("Tab");
+  await links.first().evaluate((link) => {
+    link.addEventListener("keydown", (event) => event.preventDefault(), {
+      once: true,
+    });
+  });
+  await page.keyboard.press("Escape");
+  assert.equal(await input.inputValue(), "AGENT  choose");
+  assert.equal(await status.textContent(), "Results (1)");
+  assert.ok(
+    await links.first().evaluate((el) => document.activeElement === el),
+  );
   await page.keyboard.press("Escape");
   assert.equal(await input.inputValue(), "");
   assert.equal(await links.count(), 0);
