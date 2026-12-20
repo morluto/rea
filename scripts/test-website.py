@@ -2166,6 +2166,22 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertTrue(any("broken.yml" in e for e in errors))
             self.assertTrue(any("extra.yaml" in e and "website-pages.yml" in e for e in errors))
 
+    def test_bad_workflow_duplicate_jobs_cannot_hide_publisher(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            workflows = root / ".github/workflows"
+            workflows.mkdir(parents=True)
+            (workflows / "website-pages.yml").write_text("jobs: {ship: {steps: [{uses: actions/deploy-pages@v4}]}}")
+            extra = workflows / "extra.yml"
+            extra.write_text("jobs: {ship: {steps: [{uses: actions/deploy-pages@v4}]}}\njobs: {}")
+            errors = VERIFY.check_publisher(root)
+            self.assertTrue(any("extra.yml" in error and "jobs" in error for error in errors))
+            extra.write_text("jobs: {<<: {ship: {steps: [{uses: actions/deploy-pages@v4}]}, ship: {steps: []}}}")
+            errors = VERIFY.check_publisher(root)
+            self.assertTrue(any("extra.yml" in error and "ship" in error for error in errors))
+            extra.write_text("defaults: &base {steps: []}\njobs: {test: {<<: *base, steps: []}}")
+            self.assertEqual(VERIFY.check_publisher(root), [])
+
     def test_bad_workflow_timestamp_keeps_other_publisher_diagnostics(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

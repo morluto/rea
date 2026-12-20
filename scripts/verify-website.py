@@ -985,6 +985,18 @@ def check_site(site, *, edition_codes=None, rtl_codes=None):
     return len(pages), references, indexable, errors
 
 
+class WorkflowLoader(yaml.SafeLoader):
+    def compose_mapping_node(self, anchor):
+        node = super().compose_mapping_node(anchor)
+        seen = set()
+        for key, _ in node.value:
+            if key.tag == "tag:yaml.org,2002:str":
+                if key.value in seen:
+                    raise ValueError(f"Duplicate workflow key {key.value!r} at line {key.start_mark.line + 1}")
+                seen.add(key.value)
+        return node
+
+
 def check_publisher(root):
     """Detect a second Pages action that could replace the website."""
     expected = root / ".github/workflows/website-pages.yml"
@@ -999,7 +1011,7 @@ def check_publisher(root):
         if path.suffix not in (".yml", ".yaml"):
             continue
         try:
-            workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+            workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=WorkflowLoader)
         except (OSError, ValueError, OverflowError, RecursionError, yaml.YAMLError) as error:
             errors.append(f"Cannot check publisher in {path.relative_to(root)}: {error}")
             continue
