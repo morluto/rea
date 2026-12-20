@@ -741,6 +741,10 @@ const DIRECTORY_MEMBER_FORMATS: readonly ArtifactInventoryResult["manifest"]["ro
     "elf",
     "pe",
     "plist",
+    "jvm-class",
+    "sqlite",
+    "evtx",
+    "python-pyc",
   ];
 
 const directoryProbes = (

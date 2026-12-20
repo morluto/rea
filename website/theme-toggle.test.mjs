@@ -626,3 +626,53 @@ await test("RTL homepages keep the expert rule equation in reading order", async
     `First digit at ${positions[0]}, final digit at ${positions[1]}`,
   );
 });
+
+await test("RTL homepages keep the home percent rule equation in reading order", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  const body =
+    '<!doctype html><html lang="ar" dir="rtl"><head>' +
+    '<link rel="stylesheet" href="/assets/styles.css"></head><body>' +
+    '<div class="agent-percent-rule"><code>10% of 200 = 20</code>' +
+    "<strong>200 + 20 = 220</strong></div></body></html>";
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === "/")
+      return route.fulfill({ contentType: "text/html", body });
+    if (url.pathname === "/assets/styles.css") {
+      return route.fulfill({
+        contentType: "text/css",
+        path: fileURLToPath(
+          new URL("public/assets/styles.css", import.meta.url),
+        ),
+      });
+    }
+    return route.abort();
+  });
+  await page.goto(origin + "/");
+  const characters = await page
+    .locator(".agent-percent-rule strong")
+    .evaluate((element) => {
+      const text = element.firstChild;
+      const range = document.createRange();
+      return [...text.textContent].flatMap((character, offset) => {
+        if (character.trim() === "") return [];
+        range.setStart(text, offset);
+        range.setEnd(text, offset + 1);
+        return [{ character, left: range.getBoundingClientRect().left }];
+      });
+    });
+  for (let index = 1; index < characters.length; index += 1) {
+    const previous = characters[index - 1];
+    const current = characters[index];
+    assert.ok(
+      previous.left < current.left,
+      `"${previous.character}" and "${current.character}" are out of reading order: ${JSON.stringify(characters)}`,
+    );
+  }
+});
