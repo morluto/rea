@@ -1738,6 +1738,10 @@ const yaraXFixture = async (
   rules: readonly (keyof typeof YARA_X_RECORDED_RULES)[],
 ) => {
   const root = await createTestTempDirectory("rea-yara-x-provider-");
+  await writeFile(
+    join(root, "package.json"),
+    JSON.stringify({ type: "module" }),
+  );
   const command = await writeYaraXStub(root);
   const sample = join(root, "sample.bin");
   await writeFile(sample, SAMPLE);
