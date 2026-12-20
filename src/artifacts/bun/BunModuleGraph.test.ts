@@ -747,3 +747,32 @@ it("preserves Bun metadata UTF-8 text and keeps undecodable bytes as hex", async
   ]);
   expect(decoded.compileExecArgv).toEqual({ text: null, hex: "ff" });
 });
+
+it.each([
+  ["bun-1.3.9", 0, "binary"],
+  ["bun-1.3.9", 1, "latin1"],
+  ["bun-1.3.9", 2, "utf16"],
+  ["bun-1.3.3", 2, "utf8"],
+] as const)(
+  "names %s module encoding %i as %s",
+  async (revision, encoding, encodingName) => {
+    const result = await locate(
+      elfAppendedBunPayload(
+        bunModuleGraphPayload({
+          revision,
+          modules: [
+            {
+              name: "/$bunfs/root/main.js",
+              contents: Buffer.from("\u00e9 = 1", "utf16le"),
+              encoding,
+            },
+          ],
+        }),
+      ),
+    );
+    if (result.status !== "present" || !result.graph)
+      throw new Error("missing graph");
+    const module = (await decodeBunModuleGraph(result.graph)).modules[0]!;
+    expect(module).toMatchObject({ encoding, encodingName });
+  },
+);
