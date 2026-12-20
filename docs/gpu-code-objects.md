@@ -275,7 +275,7 @@ selected payloads. `bytes_read` includes hashing and later descriptor reads.
 | Each input or output buffer                                                                   | 128 MiB | `max_object_bytes` (1..128 MiB)      |
 | Payload input, decoded output, native-section and AMDGPU note/structure reads, per inspection | 512 MiB | `max_work_bytes` (1..512 MiB)        |
 | Retained facts, including selected PTX and Clang directories                                  | 16 MiB  | `max_report_bytes` (1..16 MiB)       |
-| Native tables; decoded section names (each)                                                   | 16 MiB  | `max_structure_bytes` (64..512 MiB)  |
+| Native tables; decoded section names (each)                                                   | 16 MiB  | `max_structure_bytes` (64B..512MiB)  |
 | AMDGPU ELF note source bytes                                                                  | 8 MiB   | `max_metadata_bytes` (1..8 MiB)      |
 | Standalone PTX recognition scan                                                               | 16 MiB  | `max_report_bytes` (1..16 MiB)       |
 | Clang entries, PTX kernels/parameters, AMDGPU container entries                               | 65,536  | `max_parser_entries` (1..65,536)     |
