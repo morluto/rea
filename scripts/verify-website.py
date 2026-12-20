@@ -1103,6 +1103,9 @@ def check_example_archive(site):
     """Verify the downloadable ZIP contains the current six source files."""
     from stat import FILE_ATTRIBUTE_DIRECTORY
 
+    dos_volume_label = 0x08
+    dos_and_os2_hosts = (0, 6)
+
     def is_regular_file(path):
         try:
             return S_ISREG(path.stat().st_mode)
@@ -1135,6 +1138,7 @@ def check_example_archive(site):
                 try:
                     member = archive.getinfo(name)
                     if (member.external_attr & FILE_ATTRIBUTE_DIRECTORY
+                            or (member.create_system in dos_and_os2_hosts and member.external_attr & dos_volume_label)
                             or (member.create_system == 3 and not S_ISREG(member.external_attr >> 16))):
                         errors.append(f"Notes example ZIP needs a regular file: {name}")
                     archived = archive.read(name)

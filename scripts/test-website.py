@@ -1506,7 +1506,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 f"Notes example ZIP needs a regular file: {members[0].filename}",
             ])
 
-    def test_notes_download_rejects_dos_directory_flags_with_matching_bytes(self):
+    def test_notes_download_rejects_dos_non_file_flags_with_matching_bytes(self):
         from zipfile import ZipFile
 
         with tempfile.TemporaryDirectory() as directory:
@@ -1523,11 +1523,17 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             members[0].external_attr = 0x10
             members[1].external_attr = 0x20
             members[2].external_attr |= 0x10
+            members[3].create_system = 0
+            members[3].external_attr = 0x08
+            members[4].create_system = 6
+            members[4].external_attr = 0x28
+            members[5].external_attr |= 0x08
             with ZipFile(path, "w") as archive:
                 for member in members:
                     archive.writestr(member, b"same")
             self.assertCountEqual(VERIFY.check_example_archive(site), [
-                f"Notes example ZIP needs a regular file: {member.filename}" for member in (members[0], members[2])
+                f"Notes example ZIP needs a regular file: {member.filename}"
+                for member in (members[0], members[2], members[3], members[4])
             ])
 
     def test_damaged_compressed_member_preserves_later_download_diagnostics(self):
