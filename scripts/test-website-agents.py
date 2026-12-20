@@ -514,6 +514,19 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertIn('alt="Quick start"', page.read_text())
             self.assertIn("# Quick start", page.with_suffix(".md").read_text())
 
+    def test_guide_index_keeps_one_visible_heading_per_section_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/index.html"
+            page.parent.mkdir()
+            page.write_text('<head></head><main><h1>Demo</h1>'
+                            '<section id="one"><h2 hidden>Old</h2><h2> </h2><h2>First</h2><h2>More</h2></section>'
+                            '<section id="two"><h2>First</h2></section></main>')
+            prepare_markdown(site)
+            guide, = json.loads((site / "guide-search.json").read_text())
+            self.assertEqual(guide["sections"], [["First", "one"], ["First", "two"]])
+            self.assertIn("More", page.with_suffix(".md").read_text())
+
     def test_guide_index_does_not_offer_invisible_section_names(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
