@@ -749,6 +749,13 @@ def available_markdown_sidecar(site, path):
     return sidecar
 
 
+def check_draft_download(site, path):
+    download = available_markdown_sidecar(site, path)
+    for sibling in path.parent.glob("index.[hH][tT][mM][lL]"):
+        if sibling != path and sibling.is_file():
+            raise ValueError(f"{sibling.relative_to(site)} already reserves {download.relative_to(site)}")
+
+
 def new_page(root, route, title, description):
     """Create a draft reading page with correct depth, metadata and shared regions."""
     parts = PurePosixPath(route)
@@ -786,20 +793,25 @@ def new_page(root, route, title, description):
         if original in reading_pages(site):
             raise ValueError(f"{route}/ is a generated translation of {original.relative_to(site)}")
     path = site.joinpath(*parts.parts, "index.html")
+    for parent in path.relative_to(site).parents:
+        if (site / parent).is_symlink():
+            raise ValueError(f"Cannot create a page through a linked directory: {parent}")
     if not path.resolve().is_relative_to(site.resolve()):
         raise ValueError("The new page must stay inside website/public.")
     if path.exists() or path.is_symlink():
         raise ValueError(f"Page already exists: {path.relative_to(site)}")
-    available_markdown_sidecar(site, path)
+    check_draft_download(site, path)
     for language in inventory[1:]:
         edition = site / localized_path(path.relative_to(site), language["code"])
         for parent in edition.relative_to(site).parents:
             directory = site / parent
-            if not directory.is_dir() and (directory.exists() or directory.is_symlink()):
+            if directory.is_symlink():
+                raise ValueError(f"Cannot publish a page through a linked directory: {parent}")
+            if not directory.is_dir() and directory.exists():
                 raise ValueError(f"Publishing this page needs a directory at {parent.as_posix()}")
         if edition.exists() or edition.is_symlink():
             raise ValueError(f"Publishing this page would overwrite {edition.relative_to(site).as_posix()}")
-        available_markdown_sidecar(site, edition)
+        check_draft_download(site, edition)
     base = "../" * len(parts.parts) or "./"
     source = Template((root / "website/templates/page.html").read_text(encoding="utf-8")).substitute(
         title=escape(title, quote=True), description=escape(description, quote=True), base=base,

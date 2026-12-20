@@ -45,11 +45,6 @@ def json_bytes(value):
     return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
 
-def write_json(path, value):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(json_bytes(value))
-
-
 def escape_entity_prefixes(text):
     return re.sub(r"&(?=(?:[a-zA-Z][a-zA-Z0-9]*|#[0-9]+|#[xX][0-9a-fA-F]+);)", "&amp;", text)
 
@@ -310,7 +305,10 @@ def prepare_markdown(site):
         labelled_links = main.select("a[href][aria-labelledby]")
         if labelled_links:
             requested = {key for link in labelled_links for key in link["aria-labelledby"].split()}
-            labels = {node["id"]: label_text(node) for node in soup.select("[id]") if node["id"] in requested}
+            labels = {
+                node["id"]: (node.get("aria-label") or "").strip() or label_text(node)
+                for node in soup.select("[id]") if node["id"] in requested
+            }
             for link in labelled_links:
                 names = (labels.get(key) for key in dict.fromkeys(link["aria-labelledby"].split()))
                 if label := " ".join(filter(None, names)):
@@ -369,11 +367,14 @@ def prepare_markdown(site):
         if head_end is not None:
             source = source[:head_end] + links + source[head_end:]
         outputs.append((path, source, sidecar, f"---\n{header}---\n\n{markdown}\n"))
+    from website_i18n import publish_files
+    pending = {}
     for path, source, sidecar, content in outputs:
-        sidecar.write_text(content, encoding="utf-8")
-        path.write_text(source, encoding="utf-8")
+        pending[sidecar] = content.encode("utf-8")
+        pending[path] = source.encode("utf-8")
         count += 1
     for edition, guides in indexes.items():
-        write_json(edition / GUIDE_INDEX_PATH, guides)
+        pending[edition / GUIDE_INDEX_PATH] = json_bytes(guides)
+    publish_files(site, pending, label="Reading file", prefix=".reading-")
     print(f"Prepared Markdown for {count} reading pages.")
     return indexable_paths
