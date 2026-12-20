@@ -220,6 +220,38 @@ bindings. Missing or duplicate fragment names remain explicit. Fragments are
 visited once in their declared type scope and linked by spread edges; cycles
 are never recursively expanded.
 
+### Find references to an aliased GraphQL field
+
+`field_keys` filters the `fields` collection. Passing it to `references`
+returns `invalid_request`. To find uses of `User.name`, first run the
+command above with this view and a fresh bundle path.
+
+```json
+{
+  "kind": "graphql-contract",
+  "collection": "fields",
+  "field_keys": ["User.name"]
+}
+```
+
+Copy the matching `field_id` from `summary.normalized_result.items` and
+the `parent_evidence_id` from `summary.normalized_result`. Substitute them
+for `FIELD_ID` and `PARENT_ID` below, using the same bundle.
+
+```sh
+rea inspect-analysis-view '{
+  "source": {"kind":"evidence-file","path":"./graphql.evidence.json","evidence_id":"PARENT_ID"},
+  "view": {"kind":"graphql-contract","collection":"references","schema_field_ids":["FIELD_ID"]}
+}' --json
+```
+
+For a query selecting `viewer { label: name }` where `viewer` returns
+`User`, the resolved row has `field_name: "name"` and `response_key: "label"`.
+The alias changes the response key while the reference still points to
+the same SDL declaration.
+
+### GraphQL coverage and limits
+
 The versioned `graphql-sdl-field-bindings-v1` profile records the GraphQL library
 version. It performs syntax parsing and schema construction for field resolution;
 it does not establish whole-schema/operation validity, spread applicability,
