@@ -4,6 +4,8 @@
 
 - Keep a website draft route available after a failed write and report whether the page was created if staging cleanup fails. [#22283](https://github.com/morluto/rea/pull/22283). Thanks @ShuaixinHuang.
 
+- Report Python analysis-efficiency tests that unittest would silently skip because of their filenames. [#22348](https://github.com/morluto/rea/pull/22348). Thanks @Plastic-time.
+
 - Skip unrelated source files when discovering numeric environment limits in the CI guard. [#22176](https://github.com/morluto/rea/pull/22176). Thanks @Plastic-time.
 
 - Report the remainder of a stopped `batch_decompile` batch: `total` counts every requested address and `remaining` counts those without a retained item result, in the partial result, retained Evidence, and summary view.
