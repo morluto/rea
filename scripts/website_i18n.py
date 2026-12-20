@@ -731,6 +731,8 @@ def document_runtime(root, page, document, units):
             if not src:
                 continue
             script_type = (node.attrs.get("type") or "").strip(" \t\n\r\f").lower()
+            if node.namespace == "html" and "type" not in node.attrs and node.attrs.get("language"):
+                script_type = "text/" + node.attrs["language"].lower()
             if script_type not in RUNTIME_SCRIPT_TYPES:
                 continue
             try:
