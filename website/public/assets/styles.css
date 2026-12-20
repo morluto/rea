@@ -3396,6 +3396,7 @@ html[dir="rtl"] .scroll-progress {
   .scroll-progress,
   .toast,
   .toc,
+  .home-page-nav,
   .anchor-btn {
     display: none !important;
   }
