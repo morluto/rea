@@ -168,6 +168,19 @@ def check_repository_links(root):
         if source is None:
             continue
         sources[path] = html_references(source, include_css=True)
+    public = root / "website/public"
+    for path in sorted(public.rglob("*.[cC][sS][sS]")):
+        source = read_utf8(path, path.relative_to(root).as_posix(), errors)
+        if source is not None:
+            sources[path] = list(css_references(source))
+    for path in sorted(public.rglob("*.[sS][vV][gG]")):
+        try:
+            document = ET.parse(path).getroot()
+        except (OSError, ET.ParseError, LookupError, ValueError) as error:
+            errors.append(f"{path.relative_to(root).as_posix()}: cannot check repository links: {error}")
+            continue
+        sources[path] = [value for value, _ in svg_reference_attributes(document)]
+        sources[path].extend(value for value, _ in svg_css_targets(document))
     for path, references in sources.items():
         label = path.relative_to(root).as_posix()
         for reference, url, requires_directory in checked_references(references, label, errors):
@@ -197,7 +210,7 @@ def check_repository_links(root):
                 if repository_kind == "blob" and not repository_path and match["qualifier"] is None:
                     continue
                 target = resolve_target(root / repository_path, label, reference)
-            elif url.scheme or url.netloc or path.suffix.lower() == ".html":
+            elif url.scheme or url.netloc or path.suffix.lower() != ".md":
                 continue
             elif url.path.startswith("/"):
                 target = resolve_target(root / unquote(url.path.lstrip("/")), label, reference)

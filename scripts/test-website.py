@@ -2575,6 +2575,22 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 f"website/public/index.html: missing repository file: {missing_sprite}",
             ])
 
+    def test_repository_downloads_in_standalone_styles_and_figures(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            public = root / "website/public"
+            public.mkdir(parents=True)
+            raw = "https://raw.githubusercontent.com/morluto/rea/main/missing.png"
+            (public / "art.CSS").write_text(f'.hero {{background:url("{raw}")}}')
+            (public / "art.SVG").write_text(
+                f'<svg xmlns="http://www.w3.org/2000/svg"><image href="{raw}"/>'
+                '<image href="sibling.png"/></svg>')
+            self.assertCountEqual(VERIFY.check_repository_links(root), [
+                f"website/public/art.{suffix}: missing repository file: {raw}" for suffix in ("CSS", "SVG")
+            ])
+            (root / "missing.png").touch()
+            self.assertEqual(VERIFY.check_repository_links(root), [])
+
     def test_repository_checks_include_inline_svg_presentation_targets(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
