@@ -217,9 +217,9 @@ See [client configuration](client-configuration.md) for client-specific roots,
 profiles, and environment overrides. A mixed selection checks each distinct
 destination and plans only the copies that need installation; a destination
 whose installed files already match the bundled skill adds no install action.
-Every selected destination is still validated and reported in
-`doctor.scope.skill_clients`. Selecting the skill without a client uses
-`~/.agents/skills`.
+Setup still validates every selected destination. After setup completes,
+`doctor.scope.skill_clients` lists the selected skill clients. Selecting the skill
+without a client uses `~/.agents/skills`.
 Setup leaves existing skill copies in other locations untouched.
 Setup refuses symbolic links at the selected skill directory or its managed
 `references` directory, matching uninstall and update's ownership rules. Use a
