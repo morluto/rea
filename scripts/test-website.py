@@ -1226,6 +1226,28 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertTrue(any("cannot be read" in error and member.filename in error for error in errors))
             self.assertIn("Notes example ZIP has missing source: notes-example/main.js", errors)
 
+    def test_notes_download_survives_partial_write(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            source = site / "examples/notes-electron"
+            source.mkdir(parents=True)
+            for name in PREPARE.EXAMPLE_FILES:
+                (source / name).write_bytes(b"example")
+            archive = site / PREPARE.NOTES_DOWNLOAD_PATH
+            archive.write_bytes(b"published")
+            write = Path.write_bytes
+
+            def partial_write(path, data):
+                write(path, data[:4])
+                raise OSError("disk full")
+
+            with patch.object(Path, "write_bytes", partial_write), self.assertRaisesRegex(OSError, "disk full"):
+                PREPARE.prepare_notes_example(site)
+            self.assertEqual(archive.read_bytes(), b"published")
+            self.assertCountEqual(archive.parent.iterdir(), [source, archive])
+            PREPARE.prepare_notes_example(site)
+            self.assertEqual(VERIFY.check_example_archive(site), [])
+
     def test_invalid_utf8_archive_names_are_reported(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

@@ -4,6 +4,7 @@ from io import BytesIO
 from pathlib import Path
 import json
 import sys
+from tempfile import TemporaryDirectory
 from urllib.parse import urljoin
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
@@ -86,7 +87,10 @@ def prepare_notes_example(site):
         for name in EXAMPLE_FILES:
             write_download_member(archive, f"notes-example/{name}", (source / name).read_bytes(), compresslevel=9)
     destination = site / NOTES_DOWNLOAD_PATH
-    destination.write_bytes(contents.getvalue())
+    with TemporaryDirectory(dir=destination.parent) as directory:
+        staged = Path(directory) / destination.name
+        staged.write_bytes(contents.getvalue())
+        staged.replace(destination)
     print(f"Prepared examples/notes-example.zip ({len(EXAMPLE_FILES)} files).")
 
 
