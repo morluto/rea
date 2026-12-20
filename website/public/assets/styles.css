@@ -3093,7 +3093,8 @@ html[dir="rtl"] .percent-display {
   direction: ltr;
   unicode-bidi: isolate;
 }
-html[dir="rtl"] .expert-rule span {
+html[dir="rtl"] .expert-rule span,
+html[dir="rtl"] .agent-percent-rule strong {
   direction: ltr;
   unicode-bidi: isolate;
   text-align: right;
