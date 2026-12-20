@@ -98,11 +98,25 @@ would invent fields such as the complement byte at `0xBD`.
 
 ## Opening the program image
 
-`program.bin` is ARM7TDMI code with the cartridge mapped at `0x08000000`, and
-REA's `raw-binary` lane admits `arm`. The `base_address` option is available
-only with an ARM M-profile `architecture_variant`, which the ARM7TDMI is not,
-so REA cannot map the image at `0x08000000` today. Routing a console image
-through an installed Ghidra language is the open design in
+For a cartridge image, `program.bin` starts with the ARM branch at file
+offset zero. With [raw-binary](../../providers/raw-binary.md) and generic
+`arm`, `--entry-point` also sets the load address of that first byte.
+With Ghidra configured, inspect the complete extracted image at the
+cartridge base.
+
+```sh
+rea inspect-native-load-image ./program.bin --target-format raw-binary \
+  --architecture arm --entry-point 0x08000000 --provider ghidra --json
+```
+
+For example, `entry.target_offset: 192` places the branch destination at
+`0x080000C0`. Passing that address as `--entry-point` would shift the
+entire image forward by 192 bytes.
+
+The generic ARM selection uses Ghidra's `ARM:LE:32:v7` language. Check
+instruction support against the ARM7TDMI. A separate `--base-address`
+requires an ARM M-profile variant, which does not describe this CPU.
+Caller-selected Ghidra languages are discussed in
 [#5657](https://github.com/morluto/rea/issues/5657).
 
 ## Verification scope
