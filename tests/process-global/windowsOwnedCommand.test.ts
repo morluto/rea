@@ -32,6 +32,11 @@ it("imports the source Windows owner without dist using a fake native authority"
     false,
     {
       authority: {
+        imagePath: "C:\\Temp\\rea-native-fixture\\rea-windows-x64.node",
+        imageIdentity: {
+          volumeSerial: "0000000000000001",
+          fileId: "00000000000000000000000000000001",
+        },
         inspection: {
           abiVersion: 1,
           nodeApiVersion: 8,
@@ -232,6 +237,11 @@ it("supervises protocol stdin errors until the owned job and stream close", asyn
     cwd: undefined,
     environment: {},
     authority: {
+      imagePath: "C:\\Temp\\rea-native-fixture\\rea-windows-x64.node",
+      imageIdentity: {
+        volumeSerial: "0000000000000001",
+        fileId: "00000000000000000000000000000001",
+      },
       inspection: {
         abiVersion: 1,
         nodeApiVersion: 8,
@@ -387,6 +397,11 @@ it.runIf(process.platform === "win32")(
     const native = requireWindowsNativeAuthority();
     const observedCounts: number[] = [];
     const authority = {
+      imagePath: "C:\\Temp\\rea-native-fixture\\rea-windows-x64.node",
+      imageIdentity: {
+        volumeSerial: "0000000000000001",
+        fileId: "00000000000000000000000000000001",
+      },
       inspection: native.inspection,
       call(operation: string, arguments_: readonly unknown[]) {
         const result = native.call(operation, arguments_);

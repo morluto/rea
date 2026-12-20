@@ -8,6 +8,10 @@ The package owns the artifact path. The loader checks the package version,
 ABI, Node-API compatibility, PE architecture, and SHA-256 before loading it.
 There is no environment override for loading an arbitrary native module.
 
+The loader copies the verified addon into a per-user `%TEMP%\rea-native-<digest>`
+projection and loads it from there once. Native `loaded_image_verify` ties the
+loaded module to that projection by file identity before authority is granted.
+
 ## Build
 
 The artifact lane requires Linux, MinGW-w64 `x86_64-w64-mingw32-g++`,

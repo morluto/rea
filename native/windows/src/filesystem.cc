@@ -751,14 +751,39 @@ static napi_value snapshot(napi_env env, napi_value rootValue, Runtime& root,
   return promise;
 }
 
+static void loadedImageAnchor() {}
+
+static napi_value verifyLoadedImage(napi_env env, const std::wstring& expectedPath) {
+  HMODULE module = nullptr;
+  require(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                             reinterpret_cast<LPCWSTR>(&loadedImageAnchor), &module),
+          "Read loaded native module failed", expectedPath);
+  std::array<wchar_t, 32768> loadedPath;
+  const auto length = GetModuleFileNameW(module, loadedPath.data(), static_cast<DWORD>(loadedPath.size()));
+  require(length > 0 && length < loadedPath.size(), "Read loaded native module path failed", expectedPath);
+  auto loaded = openFile(std::wstring(loadedPath.data(), length));
+  auto expected = openFile(expectedPath);
+  FILE_ID_INFO loadedId{};
+  FILE_ID_INFO expectedId{};
+  require(GetFileInformationByHandleEx(loaded->get(), FileIdInfo, &loadedId, sizeof(loadedId)) &&
+          GetFileInformationByHandleEx(expected->get(), FileIdInfo, &expectedId, sizeof(expectedId)),
+          "Stable 128-bit Windows file identity is unavailable", expectedPath);
+  require(loadedId.VolumeSerialNumber == expectedId.VolumeSerialNumber &&
+          std::equal(std::begin(loadedId.FileId.Identifier), std::end(loadedId.FileId.Identifier),
+                     std::begin(expectedId.FileId.Identifier)),
+          "Loaded native image is not the expected projection", expectedPath, ERROR_ACCESS_DENIED);
+  return identity(env, expected->get(), expectedPath, expected->filesystem);
+}
+
 napi_value filesystemCall(napi_env env, const std::wstring& operation,
                           const std::vector<napi_value>& args, RuntimeContext& context) {
   if (operation == L"cutter_bridge_verify_directory") return verifyCutterBridgeDirectory(env, args);
   if (operation == L"config_path_owner_is_current_user") return configPathOwnerIsCurrentUser(env, args);
   if (operation == L"cutter_bridge_read_descriptor") return readCutterBridgeDescriptor(env, args);
-  const auto expected = operation == L"open" || operation == L"close" || operation == L"runtime_close" || operation == L"runtime_snapshot_cancel" ? 1
+  const auto expected = operation == L"open" || operation == L"close" || operation == L"runtime_close" || operation == L"runtime_snapshot_cancel" || operation == L"loaded_image_verify" ? 1
                       : operation == L"runtime_create" || operation == L"runtime_mkdir" || operation == L"runtime_open" ? 2 : 3;
   require(args.size() == static_cast<size_t>(expected), "Wrong native filesystem argument count", L"", ERROR_INVALID_PARAMETER);
+  if (operation == L"loaded_image_verify") return verifyLoadedImage(env, wide(env, args[0]));
   if (operation == L"open") {
     auto file = openFile(wide(env, args[0]));
     auto result = identity(env, file->get(), file->requestedPath, file->filesystem);

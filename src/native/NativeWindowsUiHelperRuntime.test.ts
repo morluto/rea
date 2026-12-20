@@ -63,7 +63,10 @@ describe("Windows native UI helper runtime", () => {
 
   it("creates, observes, and closes a Windows UI worker cleanly", async () => {
     let cleaned = 0;
+    const authority = authorityWith({ nativeUi: true, protocolStdin: true });
     const launcher: WindowsUiWorkerLauncher = (payload) => {
+      expect(payload.addonPath).toBe(authority.imagePath);
+      expect(payload.addonIdentity).toEqual(authority.imageIdentity);
       expect(payload.request).toMatchObject({
         pid: 42,
         window_id: 100,
@@ -87,7 +90,7 @@ describe("Windows native UI helper runtime", () => {
       "observe_native_ui",
       {},
       5000,
-      () => authorityWith({ nativeUi: true, protocolStdin: true }),
+      () => authority,
       launcher,
     );
     expect(runtime.resources()).toEqual([]);

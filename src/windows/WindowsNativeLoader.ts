@@ -1,14 +1,22 @@
 import { windowsNativeHostSupported } from "../domain/windowsNativeArtifactHost.js";
 import { HOST_PLATFORM, type HostPlatform } from "../platform/HostPlatform.js";
-import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
+import { createHash, randomUUID } from "node:crypto";
+import {
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { z } from "zod";
 
 import { PACKAGE_METADATA } from "../generatedPackageMetadata.js";
 import {
   WINDOWS_NATIVE_ARTIFACT,
+  type WindowsNativeManifest,
   parseWindowsNativeManifest,
   validateWindowsNativeArtifact,
 } from "../domain/windowsNativeArtifact.js";
@@ -45,6 +53,7 @@ const inspectionSchema = z.strictObject({
   processSample: z.literal(true).optional(),
   configPathOwnership: z.literal(true).optional(),
   nativeUi: z.literal(true).optional(),
+  loadedImageBinding: z.literal(true).optional(),
 });
 
 type NativeCall = (
@@ -57,8 +66,15 @@ const bindingSchema = z.strictObject({
   ),
 });
 
+export interface WindowsNativeImageIdentity {
+  readonly volumeSerial: string;
+  readonly fileId: string;
+}
+
 export interface WindowsNativeAuthority {
   readonly call: NativeCall;
+  readonly imagePath: string;
+  readonly imageIdentity: WindowsNativeImageIdentity;
   readonly inspection: z.infer<typeof inspectionSchema>;
 }
 
@@ -83,7 +99,8 @@ export interface WindowsNativeLoadHost {
   readonly packageVersion: string;
   readManifest(): unknown;
   readArtifact(): Buffer;
-  loadArtifact(): unknown;
+  projectArtifact(artifact: Buffer): string;
+  loadArtifact(imagePath: string): unknown;
 }
 
 const missingWindowsNativeFileReason = (file: string): string =>
@@ -144,6 +161,95 @@ const readPackagedWindowsNativeFile = <T>(file: string, read: () => T): T => {
   }
 };
 
+const openedImageSchema = windowsFileIdentitySchema.extend({
+  handle: windowsHandleSchema,
+});
+
+const verifyLoadedImage = (
+  call: NativeCall,
+  imagePath: string,
+  manifest: WindowsNativeManifest,
+): WindowsNativeImageIdentity => {
+  const loaded = windowsFileIdentitySchema.parse(
+    call("loaded_image_verify", [imagePath]),
+  );
+  const image = openedImageSchema.parse(call("open", [imagePath]));
+  let bytes: Buffer;
+  try {
+    if (
+      image.volumeSerial !== loaded.volumeSerial ||
+      image.fileId !== loaded.fileId
+    )
+      throw new Error("The opened native image is not the loaded image");
+    const chunks: Buffer[] = [];
+    let offset = 0;
+    while (offset < image.size) {
+      const chunk = z
+        .instanceof(Buffer)
+        .parse(call("read", [image.handle, offset, 65_536]));
+      if (chunk.length === 0) break;
+      chunks.push(chunk);
+      offset += chunk.length;
+    }
+    bytes = Buffer.concat(chunks);
+  } finally {
+    call("close", [image.handle]);
+  }
+  const valid = validateWindowsNativeArtifact(manifest, bytes);
+  if (!valid.ok) throw valid.error;
+  return { volumeSerial: loaded.volumeSerial, fileId: loaded.fileId };
+};
+
+export const projectWindowsNativeArtifact = (
+  artifact: Buffer,
+  root: string = tmpdir(),
+): string => {
+  const directory = join(
+    root,
+    `rea-native-${createHash("sha256").update(artifact).digest("hex")}`,
+  );
+  const target = join(directory, WINDOWS_NATIVE_ARTIFACT.artifact);
+  const existing = (): Buffer | undefined => {
+    try {
+      return readFileSync(target);
+    } catch (cause: unknown) {
+      if (
+        typeof cause === "object" &&
+        cause !== null &&
+        "code" in cause &&
+        cause.code === "ENOENT"
+      )
+        return undefined;
+      throw cause;
+    }
+  };
+  if (existing()?.equals(artifact) === true) return target;
+  mkdirSync(directory, { recursive: true });
+  const temporary = `${target}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temporary, artifact, { flag: "wx" });
+    try {
+      renameSync(temporary, target);
+    } catch (cause: unknown) {
+      if (existing()?.equals(artifact) !== true) throw cause;
+    }
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+  return target;
+};
+
+const dlopened = new Map<string, unknown>();
+
+const dlopenOnce = (imagePath: string): unknown => {
+  if (!dlopened.has(imagePath)) {
+    const module = { exports: {} };
+    process.dlopen(module, imagePath);
+    dlopened.set(imagePath, module.exports);
+  }
+  return dlopened.get(imagePath);
+};
+
 export const loadWindowsNativeAuthority = (
   host: WindowsNativeLoadHost,
 ): WindowsNativeLoadResult => {
@@ -175,14 +281,15 @@ export const loadWindowsNativeAuthority = (
     );
     const valid = validateWindowsNativeArtifact(manifest.value, artifact);
     if (!valid.ok) throw valid.error;
+    const imagePath = host.projectArtifact(artifact);
     let loadedModule: unknown;
     try {
-      loadedModule = host.loadArtifact();
+      loadedModule = host.loadArtifact(imagePath);
     } catch (cause: unknown) {
       return {
         available: false,
         failureStage: "load",
-        reason: `REA Windows native controls are unavailable: Windows refused to load the verified native/windows/build/rea-windows-x64.node: ${errorMessage(cause)} ${WINDOWS_NATIVE_LOAD_REFUSED_REMEDIATION}`,
+        reason: `REA Windows native controls are unavailable: Windows refused to load the verified native image ${imagePath}: ${errorMessage(cause)} ${WINDOWS_NATIVE_LOAD_REFUSED_REMEDIATION}`,
       };
     }
     const binding = bindingSchema.parse(loadedModule);
@@ -205,7 +312,26 @@ export const loadWindowsNativeAuthority = (
         reason: `REA Windows native inspection is invalid: ${parsed.error.message}`,
       };
     const inspection = parsed.data;
-    return { available: true, authority: { call: binding.call, inspection } };
+    let imageIdentity: WindowsNativeImageIdentity;
+    try {
+      if (inspection.loadedImageBinding !== true)
+        throw new Error("loadedImageBinding is required");
+      imageIdentity = verifyLoadedImage(
+        binding.call,
+        imagePath,
+        manifest.value,
+      );
+    } catch (cause: unknown) {
+      return {
+        available: false,
+        failureStage: "inspection",
+        reason: `REA Windows native loaded image is not the validated artifact: ${errorMessage(cause)}`,
+      };
+    }
+    return {
+      available: true,
+      authority: { call: binding.call, imagePath, imageIdentity, inspection },
+    };
   } catch (cause: unknown) {
     const recovery =
       cause instanceof MissingWindowsNativeFileError
@@ -245,17 +371,8 @@ const loadPackagedWindowsNativeAuthority = ({
           import.meta.url,
         ),
       ),
-    loadArtifact: () => {
-      const value: unknown = createRequire(import.meta.url)(
-        fileURLToPath(
-          new URL(
-            "../../native/windows/build/rea-windows-x64.node",
-            import.meta.url,
-          ),
-        ),
-      );
-      return value;
-    },
+    projectArtifact: (artifact) => projectWindowsNativeArtifact(artifact),
+    loadArtifact: dlopenOnce,
   });
 
 export const systemWindowsNativeAuthority = (

@@ -938,9 +938,16 @@ describe("Windows read-only process sampling", () => {
   it("executes end-to-end through NativeWindowsProvider with an owned worker", async () => {
     let cleaned = 0;
     const requests: Array<Record<string, unknown>> = [];
+    const authority = authorityWith({
+      processSample: true,
+      protocolStdin: true,
+    });
+    const addonPaths: string[] = [];
     const launcher: WindowsProcessSampleWorkerLauncher = () => ({
       resourceId: "windows-process-sample-worker:2003",
       request: async (payload) => {
+        addonPaths.push(payload.addonPath);
+        expect(payload.addonIdentity).toEqual(authority.imageIdentity);
         requests.push({ ...payload.request });
         return JSON.stringify({
           ok: true,
@@ -955,11 +962,7 @@ describe("Windows read-only process sampling", () => {
     const provider = new NativeWindowsProvider(
       {},
       "win32",
-      () =>
-        authorityWith({
-          processSample: true,
-          protocolStdin: true,
-        }),
+      () => authority,
       launcher,
     );
     const client = provider.createClient(peTarget);
@@ -970,6 +973,7 @@ describe("Windows read-only process sampling", () => {
       });
       expect(res.ok).toBe(true);
       if (!res.ok) return;
+      expect(addonPaths).toEqual([authority.imagePath]);
       expect(res.value.provider.id).toBe("native-windows");
       expect(res.value.result).toMatchObject({
         target_sha256: peTarget.sha256,

@@ -22,6 +22,7 @@ import {
 } from "../resources/index.js";
 import {
   requireWindowsNativeAuthority,
+  type WindowsNativeImageIdentity,
   WindowsNativeAuthorityUnavailableError,
   type WindowsNativeAuthority,
 } from "../windows/WindowsNativeLoader.js";
@@ -37,9 +38,6 @@ const MAX_SINGLE_LINE_BYTES = WINDOWS_PROCESS_SAMPLE_OUTPUT_BUDGET_BYTES;
 const WORKER_SCRIPT = fileURLToPath(
   new URL("../../scripts/windows-process-sample-worker.mjs", import.meta.url),
 );
-const PACKAGED_ADDON_PATH = fileURLToPath(
-  new URL("../../native/windows/build/rea-windows-x64.node", import.meta.url),
-);
 
 class WindowsProcessSampleWorkerError extends Error {
   constructor(message: string, options?: ErrorOptions) {
@@ -53,6 +51,7 @@ export interface OwnedWindowsProcessSampleWorker {
   request(
     payload: Readonly<{
       addonPath: string;
+      addonIdentity: WindowsNativeImageIdentity;
       request: Readonly<Record<string, unknown>>;
     }>,
   ): Promise<string>;
@@ -225,6 +224,7 @@ const launchOwnedWindowsProcessSampleWorker: WindowsProcessSampleWorkerLauncher 
     const request = (
       payload: Readonly<{
         addonPath: string;
+        addonIdentity: WindowsNativeImageIdentity;
         request: Readonly<Record<string, unknown>>;
       }>,
     ): Promise<string> => {
@@ -350,7 +350,8 @@ export const createWindowsProcessSampleRuntime = (
       const subscription = signal && addAbortListener(signal, onAbort);
       try {
         const replyPromise = worker.request({
-          addonPath: PACKAGED_ADDON_PATH,
+          addonPath: authority.imagePath,
+          addonIdentity: authority.imageIdentity,
           request,
         });
         const raced =
