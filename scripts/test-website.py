@@ -2074,6 +2074,18 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     self.assertIn(".github/workflows", errors[0])
                     self.assertIn(str(failure), errors[0])
 
+    def test_bad_workflow_nesting_does_not_hide_a_second_deployment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            workflows = root / ".github/workflows"
+            workflows.mkdir(parents=True)
+            (workflows / "broken.yml").write_text("jobs: " + "[" * 1200 + "]" * 1200)
+            for name in ("extra.yaml", "website-pages.yml"):
+                (workflows / name).write_text("jobs: {ship: {steps: [{uses: actions/deploy-pages@v4}]}}")
+            errors = VERIFY.check_publisher(root)
+            self.assertTrue(any("broken.yml" in e for e in errors))
+            self.assertTrue(any("extra.yaml" in e and "website-pages.yml" in e for e in errors))
+
     def test_bad_workflow_timestamp_keeps_other_publisher_diagnostics(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
