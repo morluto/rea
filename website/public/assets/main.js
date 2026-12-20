@@ -288,24 +288,30 @@ function initializeSectionCopy(t, beginCopy, setCopyLabel) {
   const data = document.getElementById("section-markdown");
   if (!data) return;
   const sections = JSON.parse(data.textContent);
+  const labels = import("./heading-text.js").catch((cause) => {
+    console.error("Section heading labels unavailable", cause);
+  });
   for (const [id, markdown] of Object.entries(sections)) {
     const heading = document.getElementById(id)?.querySelector(":scope > h2");
     if (!heading) continue;
     const button = document.createElement("button");
     button.type = "button";
     button.className = "section-copy";
-    const label = heading.cloneNode(true);
-    for (const node of label.querySelectorAll(
-      'button, .anchor-btn, [hidden], [inert], [aria-hidden="true" i], script, style, noscript',
-    ))
-      node.remove();
-    for (const node of label.querySelectorAll("br, img"))
-      node.replaceWith(node.alt ?? " ");
-    const title = label.textContent.replace(/\s+/g, " ").trim();
+    let title;
+    const updateName = (action) => {
+      if (title) button.setAttribute("aria-label", `${action}: ${title}`);
+    };
+    labels.then((module) => {
+      if (!module) return;
+      title = module.headingText(heading, (node) =>
+        node.matches("button, .anchor-btn"),
+      );
+      updateName(button.textContent);
+    });
     const setLabel = (getText) => {
       setCopyLabel(button, () => {
         const action = getText();
-        if (title) button.setAttribute("aria-label", `${action}: ${title}`);
+        updateName(action);
         return action;
       });
     };
