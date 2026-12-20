@@ -82,10 +82,7 @@ function initializeHomeNavigation() {
   const currentLabel = menu.querySelector("[data-home-nav-current]");
   if (currentLabel === null) return;
   const entries = Array.from(menu.querySelectorAll('a[href^="#"]'))
-    .filter(
-      (link) =>
-        link.href.split("#", 1)[0] === window.location.href.split("#", 1)[0],
-    )
+    .filter((link) => window.isSameDocumentFragment?.(link))
     .map((link) => {
       const fragment = link.getAttribute("href").slice(1).split(":~:", 1)[0];
       let target = document.getElementById(fragment);
@@ -157,26 +154,9 @@ function initializeHomeNavigation() {
       updateLayout();
     });
   };
-  const sameTabTarget = (link) => {
-    const target =
-      link.getAttribute("target") ||
-      document.querySelector("base[target]")?.target;
-    return (
-      !target || ["_self", "_top", "_parent"].includes(target.toLowerCase())
-    );
-  };
-  const isPlainClick = (event) =>
-    !event.currentTarget.hasAttribute("download") &&
-    !event.defaultPrevented &&
-    sameTabTarget(event.currentTarget) &&
-    event.button === 0 &&
-    !event.metaKey &&
-    !event.ctrlKey &&
-    !event.shiftKey &&
-    !event.altKey;
   entries.forEach(({ link, target }) => {
     link.addEventListener("click", (event) => {
-      if (!isPlainClick(event)) return;
+      if (!window.isPlainFragmentClick?.(event)) return;
       if (!sidebarLayout) menu.open = false;
       const heading = target.querySelector("h2") ?? target;
       if (heading.tabIndex < 0 && !heading.hasAttribute("tabindex"))

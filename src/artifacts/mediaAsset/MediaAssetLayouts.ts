@@ -371,6 +371,21 @@ export const oggOpusLayout = async (
       cutOff = page;
       break;
     }
+    if ((page.headerType & 0xf8) !== 0) {
+      limitations.push(
+        `The Ogg page at offset ${String(page.offset)} sets reserved header_type bits 0x${byteToHex(page.headerType & 0xf8)}; RFC 3533 requires them to be zero.`,
+      );
+      if (headPage === undefined) {
+        headPage = page;
+        headPacket = page.payload.subarray(
+          0,
+          Math.min(page.packetLength, MAX_INDEXED_OPUS_HEAD_BYTES),
+        );
+        at = retainPage(page);
+      }
+      brokenHeader = true;
+      break;
+    }
 
     if (headPage === undefined) {
       headPage = page;
