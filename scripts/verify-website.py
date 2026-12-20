@@ -439,7 +439,7 @@ class HtmlReferences(PageMetadata):
         if not any(name == "aria-owns" for name, _ in self.aria_targets):
             return
         parents = {}
-        pending = [(html5lib.parse(source, scripting=True), None)]
+        pending = [(html5lib.parse(source, scripting=False), None)]
         while pending:
             node, ancestor = pending.pop()
             identifier = node.get("id")
