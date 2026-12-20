@@ -667,6 +667,8 @@
 
 - Name N64 ROM destination code `Z` as Europe, like `P`, `X` and `Y`, instead of reporting a null `destination_name`. Thanks @mvanhorn.
 
+- Revoke a GDB session's verified inferior-TTY proof when a command uses GDB's built-in `w` alias for `with` or `pi` alias for `python-interactive`, as the full command names already do. Thanks @mvanhorn.
+
 - Reject a UBI volume table copy whose volume name holds a NUL byte within `name_len`, is not NUL-terminated at `name_len`, or repeats another volume's name, as Linux UBI attach does, instead of counting the copy valid and inventing sanitized volume paths. Thanks @mvanhorn.
 
 - Refuse a PyTorch checkpoint whose byteorder record is not exactly `little` or `big`, such as `little` with a trailing newline or a leading space, as `torch.load` does, instead of trimming it and reporting little-endian storage. Thanks @mvanhorn.
