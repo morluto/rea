@@ -25,6 +25,8 @@
 
 - Report a DDS texture cut inside its four-byte `DDS ` magic as truncated.
 
+- Stop a tar inventory as malformed at a second per-file pax header, GNU long name or long link before its member, instead of silently reading only the later one.
+
 - Report a plain Mega Drive ROM cut inside its four-byte `SEGA` magic as truncated. [#22121](https://github.com/morluto/rea/pull/22121). Thanks @XiaoBinGan.
 
 - Report a VS Code extension (.vsix) cut inside its four-byte ZIP signature as truncated.

@@ -402,6 +402,56 @@ describe.each([
     },
   );
 
+  it.each([
+    [
+      { name: "PaxHeader", type: "x", data: paxRecords({ path: "first" }) },
+      { name: "PaxHeader", type: "x", data: paxRecords({ path: "second" }) },
+    ],
+    [gnuLongNameMember("first"), gnuLongNameMember("second")],
+    [
+      { name: "././@LongLink", type: "K", data: "first\u0000" },
+      { name: "././@LongLink", type: "K", data: "second\u0000" },
+    ],
+  ])(
+    "reports a per-file extension that repeats before its member (case %#)",
+    async (first, second) => {
+      const result = await read(
+        build([
+          { name: "prior", data: "ok" },
+          first,
+          second,
+          { name: "member", data: "body" },
+        ]),
+      );
+      expect(result.entries.map((entry) => entry.path)).toEqual(["prior"]);
+      expect(result.coverage[0]?.status).toBe("unknown");
+      expect(result.metadata).toMatchObject({
+        end_state: "malformed",
+        end_offset: 2048,
+      });
+      expect(result.coverage[0]?.limitations.join(" ")).toContain(
+        "follows another of the same type before its member",
+      );
+    },
+  );
+
+  it("reads a pax path and a GNU long name that describe the same member", async () => {
+    const result = await read(
+      build([
+        {
+          name: "PaxHeader",
+          type: "x",
+          data: paxRecords({ path: "pax-name" }),
+        },
+        gnuLongNameMember("gnu-name"),
+        { name: "member", data: "body" },
+      ]),
+    );
+    expect(result.entries.map((entry) => entry.path)).toEqual(["pax-name"]);
+    expect(result.coverage[0]?.status).toBe("complete");
+    expect(result.metadata).toMatchObject({ end_state: "end-marker" });
+  });
+
   it("accepts a trailing global pax header", async () => {
     const result = await read(
       build([
@@ -1200,7 +1250,6 @@ describe("tar header edge cases", () => {
       Array.from({ length: count }, (_, index) =>
         Buffer.concat([local, fifo(index)]),
       ),
-      [...Array.from({ length: count }, () => local), fifo(0)],
     ];
     for (const [index, pieces] of archives.entries()) {
       const reader = new TarArtifactReader(

@@ -64,6 +64,7 @@ produces an inventory. After the first valid header, the reader keeps what
 it has read and reports `unknown` coverage instead of refusing:
 
 - A later header that fails its checksum, has no ustar magic, or holds a malformed pax record sets `end_state: "malformed"` at that header's offset.
+- A per-file pax header, GNU long name or long link that follows another of the same type before any member sets `end_state: "malformed"` at the second one. Readers disagree on which applies: GNU tar uses the later one, Python `tarfile` the earlier one, and libarchive refuses a repeated pax header and reports a repeated long name as damage.
 - A member whose data runs past the end of the stream is not listed. A header cut off by the end of the stream, or a gzip stream that ends early, sets `end_state: "truncated"`.
 - Corrupt deflate data or a gzip CRC mismatch sets `end_state: "malformed"`. Members whose bytes were fully decompressed before that point are kept.
 - A missing or short second zero block sets `end_state: "truncated"`. A full second block containing non-zero bytes sets `end_state: "malformed"`. A complete end marker after a per-file pax header, GNU long name or long link also reports `malformed` when the member it describes is missing. Earlier members remain available with `unknown` coverage.
