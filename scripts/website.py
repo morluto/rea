@@ -826,25 +826,24 @@ def main():
                 extract_catalogs(root)
                 return 0
             reports = []
-            validation_error = None
+            validation_errors = []
 
             def inspect_catalog(language, template, catalog):
-                nonlocal validation_error
                 code = language["code"]
-                if validation_error is not None or (args.language and code != args.language):
+                if args.language and code != args.language:
                     return
                 try:
                     messages, missing = checked_catalog(root, language, template, strict=args.strict, catalog=catalog)
                 except ValueError as error:
-                    validation_error = str(error)
+                    validation_errors.append(str(error))
                     return
                 reports.append(f"{code}: {len(messages)}/{len(template)} translated; {len(missing)} missing or fuzzy")
 
             extract_catalogs(root, check=True, inspect_catalog=inspect_catalog)
             for report in reports:
                 print(report)
-            if validation_error is not None:
-                raise ValueError(validation_error)
+            if validation_errors:
+                raise ValueError("\n".join(validation_errors))
             if args.language and not reports:
                 raise ValueError(f"Unknown translation language: {args.language}")
         elif args.command == "new-page":
