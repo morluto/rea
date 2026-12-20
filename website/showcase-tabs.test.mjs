@@ -728,3 +728,28 @@ await test("Aegis reference checks keep keyboard focus and ignore repeated activ
     await check.evaluate((button) => document.activeElement === button),
   );
 });
+
+await test("Aegis recalculates a restored clock on history navigation", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openAegis(browser);
+  await page.route(origin + "/other", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<p>Other page</p>" }),
+  );
+  const clock = page.getByRole("slider");
+  await clock.press("End");
+  const seconds = page.locator("[data-aegis-seconds]");
+  await seconds.filter({ hasText: "120" }).waitFor({ timeout: 3000 });
+  const code = await page.locator("[data-aegis-code]").textContent();
+  await page.goto(origin + "/other");
+  await page.goBack();
+  await seconds.filter({ hasText: "120" }).waitFor({ timeout: 3000 });
+  assert.equal(await page.locator("[data-aegis-code]").textContent(), code);
+  assert.equal(
+    await clock.getAttribute("aria-valuetext"),
+    "120 seconds, time block 4",
+  );
+  assert.equal(await clock.inputValue(), "120");
+});
