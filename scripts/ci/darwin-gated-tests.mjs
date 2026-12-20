@@ -145,12 +145,13 @@ const readOnlyArrayInitializer = (path) => {
     : undefined;
 };
 
-const processImport = (path) => {
+const namedNodeImport = (path, moduleName) => {
+  if (!path.isIdentifier()) return undefined;
   const binding = path.scope.getBinding(path.node.name);
   if (!binding?.path.isImportSpecifier()) return undefined;
   const declaration = binding.path.parentPath.node;
   if (
-    !["node:process", "process"].includes(declaration.source.value) ||
+    ![`node:${moduleName}`, moduleName].includes(declaration.source.value) ||
     declaration.importKind === "type" ||
     binding.path.node.importKind === "type"
   )
@@ -163,6 +164,12 @@ const processMemberName = (node) =>
   node.object.type === "Identifier" && node.object.name === "process"
     ? directMemberName(node)
     : undefined;
+
+const hostValue = (member, platform) => {
+  if (member === "platform") return platform;
+  if (member === "arch" && platform === "win32") return "x64";
+  return UNKNOWN;
+};
 
 const evaluate = (path, platform, values = new Map()) => {
   const { node } = path;
@@ -178,9 +185,8 @@ const evaluate = (path, platform, values = new Map()) => {
     case "BooleanLiteral":
       return node.value;
     case "Identifier": {
-      const imported = processImport(path);
-      if (imported === "platform") return platform;
-      if (imported === "arch" && platform === "win32") return "x64";
+      const imported = namedNodeImport(path, "process");
+      if (imported !== undefined) return hostValue(imported, platform);
       const init = constantInitializer(path);
       if (init === undefined) return UNKNOWN;
       if (values.has(init.node)) return values.get(init.node);
@@ -189,12 +195,8 @@ const evaluate = (path, platform, values = new Map()) => {
       values.set(init.node, value);
       return value;
     }
-    case "MemberExpression": {
-      const member = processMemberName(node);
-      if (member === "platform") return platform;
-      if (member === "arch" && platform === "win32") return "x64";
-      return UNKNOWN;
-    }
+    case "MemberExpression":
+      return hostValue(processMemberName(node), platform);
     case "UnaryExpression": {
       if (node.operator !== "!") return UNKNOWN;
       const value = visit(path.get("argument"));
@@ -227,6 +229,10 @@ const evaluate = (path, platform, values = new Map()) => {
         : UNKNOWN;
     }
     case "CallExpression": {
+      if (node.arguments.length === 0) {
+        const imported = namedNodeImport(path.get("callee"), "os");
+        return hostValue(imported, platform);
+      }
       const { callee } = node;
       if (
         directMemberName(callee) !== "includes" ||
