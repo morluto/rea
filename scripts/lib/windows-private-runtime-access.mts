@@ -62,7 +62,6 @@ export function verifyRuntimeAccess(
   return role;
 }
 
-/** Keep a published fixture until its commands and the hosted observers have stopped. */
 export function ownWindowsRuntimeAccess(
   fixture: Pick<VerifierFixture, "releaseAfter">,
   closeCommands: () => Promise<void>,

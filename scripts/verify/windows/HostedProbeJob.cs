@@ -1,4 +1,3 @@
-// Credentialed processes and Task Scheduler start outside the runner's process tree.
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -78,7 +77,6 @@ public sealed class HostedProbeJob : IDisposable
         Check(AssignProcessToJobObject(job, process.SafeHandle));
     }
 
-    // The fixed scheduled action joins before it reads the owner's path or starts the reader.
     public static void JoinScheduledObserver(string name)
     {
         using (var observer = OpenJobObject(1, false, name))
