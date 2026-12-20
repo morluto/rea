@@ -794,6 +794,7 @@ const PATH_SCOPES = {
     "src/application/ValidateSelectedWebScript.ts",
     ...WEB_SCRIPT_EXPORT_INPUTS,
     "src/composition/webSourceLocations.ts",
+    "src/server/webSourceLocationToolBindings.ts",
     "src/server/createServer.ts",
     "src/contracts/webScriptToolContracts.ts",
     "src/process/**",

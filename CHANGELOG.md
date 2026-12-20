@@ -74,6 +74,8 @@
 
 - Run the real-browser and browser source-map checks when browser script export changes.
 
+- Run real source-map verification for changes to the MCP source location binding.
+
 - Run the packet-capture verifier when its MCP tool bindings change.
 
 - Run the signal-recording verifier when its MCP tool bindings change.
