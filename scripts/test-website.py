@@ -1440,6 +1440,40 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "^Incomplete GitHub commit history$"):
                 WEBSITE.collect_contributors()
 
+    def test_interrupted_refresh_restores_grid_before_propagating_cancel(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            snapshot = root / "website/public/contributors/people.json"
+            snapshot.parent.mkdir(parents=True)
+            snapshot.write_bytes(b"old snapshot")
+            grid = snapshot.with_name("avatars.png")
+            replace = Path.replace
+
+            def interrupt_snapshot(source, destination):
+                if destination == snapshot:
+                    if committed:
+                        replace(source, destination)
+                    raise KeyboardInterrupt
+                return replace(source, destination)
+
+            for previous, committed in ((None, False), (b"previous", False), (b"previous", True)):
+                if previous is not None:
+                    grid.write_bytes(previous)
+                with (
+                    self.subTest(previous=previous, committed=committed),
+                    patch.object(WEBSITE, "collect_contributors", return_value={"contributors": []}),
+                    patch("website_contributor_grid.write_avatar_grid", side_effect=lambda people, path: path.write_bytes(b"new")),
+                    patch.object(Path, "replace", interrupt_snapshot),
+                    self.assertRaises(KeyboardInterrupt),
+                ):
+                    WEBSITE.refresh_contributors(root)
+                if committed:
+                    self.assertEqual(json.loads(snapshot.read_text()), {"contributors": []})
+                    self.assertEqual(grid.read_bytes(), b"new")
+                else:
+                    self.assertEqual(snapshot.read_bytes(), b"old snapshot")
+                    self.assertEqual(grid.read_bytes() if grid.exists() else None, previous)
+
     def test_failed_refresh_preserves_the_directory_and_readme_grid(self):
         data = json.loads((ROOT / "website/public/contributors/people.json").read_text())
         with tempfile.TemporaryDirectory() as directory:
