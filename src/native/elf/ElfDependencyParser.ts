@@ -18,12 +18,8 @@ import {
 } from "../../domain/elfDynamicEntry.js";
 import {
   elfHeaderTableBatches,
-  readElfTableDeclarations,
+  readElfTableDeclarationsAfterLayout,
 } from "../../domain/elfDeclaredRanges.js";
-import {
-  readElfHeaderLayout,
-  requireElfMagic,
-} from "../../domain/elfFixedHeader.js";
 import {
   elfHashEntryLayout,
   readElfGnuHashSymbolCountSteps,
@@ -886,10 +882,11 @@ const parseElfDependenciesCore = function* (
     Math.min(fileSize, 64),
     "ELF header",
   );
-  requireElfMagic(headerBytes);
-  const layout = readElfHeaderLayout(headerBytes, fileSize);
-  if (!layout.ok) throw layout.error;
-  const declarations = readElfTableDeclarations(headerBytes, fileSize);
+  const declarations = readElfTableDeclarationsAfterLayout(
+    headerBytes,
+    fileSize,
+    "native-binary",
+  );
   let declaration = declarations.next();
   while (!declaration.done) {
     const { offset, size } = declaration.value;

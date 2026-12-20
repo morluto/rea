@@ -8,7 +8,13 @@ import {
   PT_INTERP,
 } from "./elfProgramHeader.js";
 import { readElfRawTableDeclarations } from "./elfRawTableDeclarations.js";
-import { readElfFixedHeader, type ElfFixedHeader } from "./elfFixedHeader.js";
+import {
+  admitElfFixedHeaderFacts,
+  readElfFixedHeader,
+  readElfHeaderFactsWithLayout,
+  readElfHeaderLayout,
+  type ElfFixedHeader,
+} from "./elfFixedHeader.js";
 import { err, ok, type Result } from "./result.js";
 
 const SHN_LORESERVE = 0xff00;
@@ -188,7 +194,24 @@ export function* readElfTableDeclarationsWithPolicy(
   Result<ElfTableDeclarationsObservation, string>,
   Buffer
 > {
-  const fixed = readElfFixedHeader(bytes, fileSize);
+  return yield* readDeclarationsAfterHeader(
+    bytes,
+    fileSize,
+    sectionRanges,
+    readElfFixedHeader(bytes, fileSize),
+  );
+}
+
+function* readDeclarationsAfterHeader(
+  bytes: Buffer,
+  fileSize: number,
+  sectionRanges: ElfSectionRangePolicy,
+  fixed: Result<ElfFixedHeader, string>,
+): Generator<
+  ElfDeclarationRead,
+  Result<ElfTableDeclarationsObservation, string>,
+  Buffer
+> {
   if (!fixed.ok) return fixed;
   const header = fixed.value;
   const raw = readElfRawTableDeclarations(bytes, header);
@@ -311,6 +334,23 @@ export function* readElfTableDeclarations(
     bytes,
     fileSize,
     "strict",
+  );
+  return result.ok ? ok(result.value.declarations) : result;
+}
+
+export function* readElfTableDeclarationsAfterLayout(
+  bytes: Buffer,
+  fileSize: number,
+  foreignFormat?: string,
+): Generator<ElfDeclarationRead, Result<ElfTableDeclarations, string>, Buffer> {
+  const layout = readElfHeaderLayout(bytes, fileSize, foreignFormat);
+  if (!layout.ok) throw layout.error;
+  const facts = readElfHeaderFactsWithLayout(bytes, fileSize, layout.value);
+  const result = yield* readDeclarationsAfterHeader(
+    bytes,
+    fileSize,
+    "strict",
+    facts.ok ? admitElfFixedHeaderFacts(facts.value, fileSize) : facts,
   );
   return result.ok ? ok(result.value.declarations) : result;
 }

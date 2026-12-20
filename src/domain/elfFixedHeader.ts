@@ -44,14 +44,6 @@ const elfMagicMismatch = (bytes: Buffer): string | undefined =>
     ? "not an ELF image"
     : undefined;
 
-export const requireElfMagic = (bytes: Buffer): void => {
-  const mismatch = elfMagicMismatch(bytes);
-  if (mismatch !== undefined)
-    throw new BinaryFormatFailure("unrecognized", mismatch, {
-      format: "native-binary",
-    });
-};
-
 export const ELF_IDENTIFICATION_BYTES = 16;
 
 const truncatedHeaderMessage = (
@@ -61,17 +53,23 @@ const truncatedHeaderMessage = (
 ) =>
   `truncated ELF header: an ELF${elfClass} header needs ${minimumSize} bytes; the file has ${totalBytes}`;
 
+export interface ElfHeaderLayout {
+  readonly elfClass: 32 | 64;
+  readonly littleEndian: boolean;
+  readonly minimumSize: 52 | 64;
+}
+
 export const readElfHeaderLayout = (
   bytes: Buffer,
   totalBytes: number,
-): Result<
-  { elfClass: 32 | 64; littleEndian: boolean; minimumSize: 52 | 64 },
-  BinaryFormatFailure
-> => {
+  foreignFormat = "elf",
+): Result<ElfHeaderLayout, BinaryFormatFailure> => {
   const mismatch = elfMagicMismatch(bytes);
   if (mismatch !== undefined)
     return err(
-      new BinaryFormatFailure("unrecognized", mismatch, { format: "elf" }),
+      new BinaryFormatFailure("unrecognized", mismatch, {
+        format: foreignFormat,
+      }),
     );
   if (bytes.length < ELF_IDENTIFICATION_BYTES)
     return err(
@@ -143,8 +141,16 @@ export const readElfHeaderFacts = (
   totalBytes = bytes.length,
 ): Result<ElfHeaderFacts, string> => {
   const layout = readElfHeaderLayout(bytes, totalBytes);
-  if (!layout.ok) return err(layout.error.message);
-  const { elfClass, littleEndian, minimumSize } = layout.value;
+  return layout.ok
+    ? readElfHeaderFactsWithLayout(bytes, totalBytes, layout.value)
+    : err(layout.error.message);
+};
+
+export const readElfHeaderFactsWithLayout = (
+  bytes: Buffer,
+  totalBytes: number,
+  { elfClass, littleEndian, minimumSize }: ElfHeaderLayout,
+): Result<ElfHeaderFacts, string> => {
   if (bytes.length < minimumSize)
     return err(truncatedHeaderMessage(elfClass, minimumSize, totalBytes));
   const reader = new BinaryReader(bytes, littleEndian, "elf");

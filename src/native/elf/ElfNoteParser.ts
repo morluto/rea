@@ -7,13 +7,10 @@ import { readElfSectionHeader } from "../../domain/elfSectionHeader.js";
 import { readElfProgramHeader } from "../../domain/elfProgramHeader.js";
 import {
   elfHeaderTableBatches,
-  readElfTableDeclarations,
+  readElfTableDeclarationsAfterLayout,
 } from "../../domain/elfDeclaredRanges.js";
 import { assertArtifactReadActive } from "../../resources/index.js";
-import {
-  readElfHeaderLayout,
-  type ElfFixedHeader,
-} from "../../domain/elfFixedHeader.js";
+import type { ElfFixedHeader } from "../../domain/elfFixedHeader.js";
 import {
   ELF_NOTE_HEADER_BYTES,
   elfNoteAlignment as noteAlignment,
@@ -768,9 +765,10 @@ const parseElfNoteSteps = function* (
   visitNote: VisitElfNote,
 ): ElfNoteSteps<ElfNoteTableScan> {
   const headerBytes = yield* readElfStep(fileSize, 0, Math.min(fileSize, 64));
-  const layout = readElfHeaderLayout(headerBytes, fileSize);
-  if (!layout.ok) throw layout.error;
-  const declarations = readElfTableDeclarations(headerBytes, fileSize);
+  const declarations = readElfTableDeclarationsAfterLayout(
+    headerBytes,
+    fileSize,
+  );
   let declaration = declarations.next();
   while (!declaration.done) {
     const { offset, size } = declaration.value;
