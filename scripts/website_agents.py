@@ -252,12 +252,10 @@ def index_guide(site, edition, path, main, indexes):
     parts = path.parent.relative_to(edition).parts
     if not parts or parts[0] not in {"guides", "get-started", "first-investigation", "faq"}:
         return ""
-    title = main.select_one("h1:not([hidden], [hidden] *)")
-    if not title:
-        return ""
-
-    title_text = label_text(title, visible_only=True)
-    if not title_text:
+    for title in main.select("h1:not([hidden], [hidden] *)"):
+        if title_text := label_text(title, visible_only=True):
+            break
+    else:
         return ""
     target = edition / GUIDE_INDEX_PATH
     if edition not in indexes and (target.exists() or target.is_symlink()):

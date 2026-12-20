@@ -721,7 +721,8 @@ class AgentPublishingChecks(unittest.TestCase):
             site = Path(directory)
             page = site / "guides/a/index.html"
             page.parent.mkdir(parents=True)
-            page.write_text('<html><head></head><body><main><h1 hidden>Old</h1><h1>Guide</h1>'
+            page.write_text('<html><head></head><body><main><h1 hidden>Old</h1>'
+                            '<h1><span hidden>Draft</span></h1><h1>Guide</h1><h1>Later</h1>'
                             '<section hidden id="old"><h2>Old</h2></section>'
                             '<div hidden><section id="nested"><h2>Nested</h2></section></div>'
                             '<section id="draft"><h2 hidden>Draft</h2></section>'
