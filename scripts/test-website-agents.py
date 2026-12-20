@@ -349,7 +349,8 @@ class AgentPublishingChecks(unittest.TestCase):
             page = site / "guides/demo/index.html"
             page.parent.mkdir(parents=True)
             page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
-                            '<h2>Patterns</h2><p>Match <code> foo </code> or <code> a`b </code>.</p>'
+                            '<h2>Patterns <code> a  b </code><br>and <kbd>&#9;</kbd> #</h2>'
+                            '<p>Match <code> foo </code> or <code> a`b </code>.</p>'
                             '<p>Run <code>echo "a  b"</code> and compare <samp>  a   b  </samp>.</p>'
                             '<p>Split on <code>&#9;</code> or match <samp>&#9;name&#9;</samp>.</p>'
                             '<p>Compare <samp>&nbsp;trace&nbsp;</samp>.</p>'
@@ -359,6 +360,8 @@ class AgentPublishingChecks(unittest.TestCase):
             payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
             for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
                 rendered = BeautifulSoup(render_markdown(parse_markdown(content)), "html5lib")
+                self.assertEqual([node.text for node in rendered.select("h2 code")], [" a  b ", "\t"])
+                self.assertTrue(rendered.h2.text.endswith(" #"))
                 self.assertEqual([node.text for node in rendered.select("p code")], [
                     " foo ", " a`b ", 'echo "a  b"', "  a   b  ", "\t", "\tname\t", "\u00a0trace\u00a0", " ",
                 ])

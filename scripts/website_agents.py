@@ -112,6 +112,9 @@ class ReadingMarkdown(MarkdownConverter):
     def convert_hN(self, n, el, text, parent_tags):
         if "_inline" not in parent_tags:
             text = re.sub(r"(?<!\S)(#+)\s*$", r"\\\1", text)
+            if self.options["heading_style"].lower() == "atx" and el.find(("code", "kbd", "samp")) is not None:
+                line = re.sub(r"\r\n?|\n", " ", text.strip())
+                return f"\n\n{'#' * max(1, min(6, n))} {line}\n\n"
         return super().convert_hN(n, el, text, parent_tags)
 
     def convert_a(self, el, text, parent_tags):
