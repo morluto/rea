@@ -48,6 +48,18 @@ header. Both forms of complete header return `unsupported` because REA
 does not decode compressed Prefetch files. Use an uncompressed capture
 to inspect the Prefetch fields.
 
+### Check the common header before the version
+
+For an uncompressed capture, REA checks that the 84-byte common header
+fits before deciding whether it supports the recorded version. For example,
+a v26 file with the `SCCA` signature and 83 captured bytes reports
+`details.failure_kind: "truncated"` for `common_header`, with 84 bytes
+required. At 84 bytes the same v26 header reports `unsupported` for
+`version`. Recovering the missing byte resolves the header length only.
+
+A v23 capture at that same 84-byte boundary can already report the
+executable name and hash while `run_count` and `run_time_slots` remain null.
+
 ## What the header reports
 
 For the v17 and v23 generations this reader reports:

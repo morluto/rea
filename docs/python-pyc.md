@@ -226,8 +226,21 @@ name-table entry (`co_names`, varnames, freevars, cellvars, and
 Copied constant tables and each reported nested code relationship count
 against that same object budget. Integer digits and expanded
 set or dictionary keys, including a shared tuple repeated at each level, count
-against the string budget. Magics outside the pinned identity table, trailing
-marshal bytes, and a non-code top-level object are typed failures.
+against the string budget. Magics outside the pinned identity table and
+a non-code top-level object are typed failures.
+
+### Distinguish missing marshal bytes from extra bytes
+
+For a complete report, `coverage.marshal_bytes` excludes the 16-byte header.
+For example, a 122-byte CPython 3.12 file can report 106 marshal bytes.
+Appending even one zero byte makes inspection fail with
+`details.failure_kind: "malformed"` because bytes follow the top-level
+object. A second serialized object also counts as trailing data.
+
+A file ending inside a 32-bit marshal field can give the same failure
+kind. Check the error message to distinguish an incomplete field from
+trailing bytes. In either case, `details.partial_observation` identifies
+the selected file by size and SHA-256.
 
 For a short file, check `details.failure_kind`. An incorrect CR or LF byte
 in the magic yields `malformed` as soon as that byte is present. Otherwise:

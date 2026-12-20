@@ -881,3 +881,26 @@ await test("navigation menus leave a canceled Escape to the active control", asy
     });
   }
 });
+
+await test("back-to-top follows a fragment resolved against another document", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html><head><base href="/other/"></head>
+      <body id="top" style="height:3000px">
+      <a class="back-to-top" href="#top">Top</a>
+      <script src="/main.js"></script>`,
+  );
+  await page.route("https://rea.tools/other/", (route) =>
+    route.fulfill({ contentType: "text/html", body: '<p id="top">Other</p>' }),
+  );
+  const top = page.locator(".back-to-top");
+  await top.waitFor({ state: "hidden" });
+  await page.evaluate(() => window.scrollTo(0, 600));
+  await top.waitFor();
+  await top.click();
+  assert.equal(page.url(), "https://rea.tools/other/#top");
+});
