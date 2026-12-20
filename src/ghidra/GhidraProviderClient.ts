@@ -820,6 +820,11 @@ export const createGhidraProviderClient = (input: {
       ...(softFloat ? { mipsSoftFloat: true as const } : {}),
       ...(call0 ? { xtensaCall0: true as const } : {}),
       ...(elfImageBase === undefined ? {} : { elfImageBase }),
+      ...(armVariant !== undefined &&
+      committedProfile.parameters.processor_labels ===
+        GHIDRA_PROCESSOR_LABELS_NOT_APPLIED
+        ? { applyProcessorLabels: false as const }
+        : {}),
       ...(riscvCallingConvention === undefined
         ? {}
         : { riscvCallingConvention }),
@@ -858,11 +863,6 @@ export const createGhidraProviderClient = (input: {
         : importLanguage === undefined
           ? {}
           : { languageOverride: importLanguage }),
-      ...(armVariant !== undefined &&
-      committedProfile.parameters.processor_labels ===
-        GHIDRA_PROCESSOR_LABELS_NOT_APPLIED
-        ? { applyProcessorLabels: false as const }
-        : {}),
       ...(config.ghidraDisabledAnalyzers === undefined
         ? {}
         : { disabledAnalyzers: config.ghidraDisabledAnalyzers }),
