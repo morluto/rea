@@ -358,9 +358,8 @@ export const decodeBaml = (
     number,
     { property: string; element: BamlElement }[]
   >();
-  let extensionDepth = 0;
-  const isExtensionRoot = (element: BamlElement): boolean =>
-    element.role !== "element" || element.type === typeName(-KNOWN.binding);
+  let keyRootDepth = 0;
+  let bindingDepth = 0;
   const deferred: DeferredSection[] = [];
   const currentElement = (): ElementFrame | undefined => elementFrames.at(-1);
   const currentProperty = (): string | null => {
@@ -447,7 +446,8 @@ export const decodeBaml = (
     );
     charge(element.type, element.property);
     elements.push(element);
-    if (isExtensionRoot(element)) extensionDepth += 1;
+    if (element.role !== "element") keyRootDepth += 1;
+    if (element.type === typeName(-KNOWN.binding)) bindingDepth += 1;
     const frame: ElementFrame = {
       kind: "element",
       element,
@@ -462,7 +462,6 @@ export const decodeBaml = (
     type === typeName(-KNOWN.staticExtension) ||
     type === typeName(-KNOWN.typeExtension);
   const isExtensionElement = (element: BamlElement): boolean =>
-    element.role !== "element" ||
     element.property === "Binding.RelativeSource" ||
     element.property === "Binding.Converter" ||
     element.type === typeName(-KNOWN.relativeSource) ||
@@ -555,10 +554,10 @@ export const decodeBaml = (
     const { element } = frame;
     const parentElement = elementFrames.at(-1)?.element;
     if (
-      extensionDepth > 0 &&
       parentElement !== undefined &&
       element.property !== null &&
-      isExtensionElement(parentElement)
+      (keyRootDepth > 0 ||
+        (bindingDepth > 0 && isExtensionElement(parentElement)))
     ) {
       const children = extensionChildren.get(parentElement.index) ?? [];
       children.push({ property: element.property, element });
@@ -642,10 +641,9 @@ export const decodeBaml = (
         });
       }
     }
-    if (isExtensionRoot(element)) {
-      extensionDepth -= 1;
-      if (extensionDepth === 0) extensionChildren.clear();
-    }
+    if (element.role !== "element") keyRootDepth -= 1;
+    if (element.type === typeName(-KNOWN.binding)) bindingDepth -= 1;
+    if (keyRootDepth === 0 && bindingDepth === 0) extensionChildren.clear();
   };
 
   const customValue = (

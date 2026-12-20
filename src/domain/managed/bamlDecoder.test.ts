@@ -1074,3 +1074,88 @@ it("does not charge unused nested extensions against max_text_bytes", () => {
     decode(document, { max_text_bytes: tightBudget }).elements,
   ).toHaveLength(depth + 1);
 });
+
+it("retains nested resource-key properties inside static resources and charges them", () => {
+  const staticResourceStart = (typeId: number): Buffer => {
+    const buffer = Buffer.alloc(4);
+    buffer[0] = 48;
+    buffer.writeInt16LE(typeId, 1);
+    return buffer;
+  };
+  const staticResourceEnd = () => Buffer.of(49);
+  const style = knownType("System.Windows.Style");
+  const document = bamlDocument(
+    baml.stringInfo(0, "Base"),
+    baml.attributeInfo(
+      0,
+      knownType("System.Windows.StaticResourceExtension"),
+      0,
+      "ResourceKey",
+    ),
+    baml.attributeInfo(
+      1,
+      knownType("System.Windows.ComponentResourceKey"),
+      0,
+      "TypeInTargetAssembly",
+    ),
+    baml.attributeInfo(
+      2,
+      knownType("System.Windows.Markup.TypeExtension"),
+      0,
+      "TypeName",
+    ),
+    baml.elementStart(knownType("System.Windows.ResourceDictionary")),
+    baml.deferable(
+      baml.keyString(0, 0),
+      staticResourceStart(knownType("System.Windows.StaticResourceExtension")),
+      baml.complexStart(0),
+      baml.elementStart(knownType("System.Windows.ComponentResourceKey")),
+      baml.complexStart(1),
+      baml.elementStart(knownType("System.Windows.Markup.TypeExtension")),
+      baml.property(2, "local:Theme"),
+      baml.elementEnd(),
+      baml.complexEnd(),
+      baml.elementEnd(),
+      baml.complexEnd(),
+      staticResourceEnd(),
+      baml.elementStart(style),
+      baml.propertyWithStaticResourceId(knownProperty("Control.Background"), 0),
+      baml.elementEnd(),
+    ),
+    baml.elementEnd(),
+  );
+  const expanded =
+    "{StaticResource ResourceKey={ComponentResourceKey TypeInTargetAssembly={x:Type TypeName=local:Theme}}}";
+  const decoded = decode(document);
+  expect(decoded.elements[4]?.properties).toEqual([
+    {
+      property: "Control.Background",
+      value_kind: "static-resource",
+      value: `{StaticResource ${expanded}}`,
+      converter: null,
+    },
+  ]);
+  expect(decoded.resource_references).toEqual([
+    {
+      element: 4,
+      property: "Control.Background",
+      kind: "StaticResource",
+      key: expanded,
+    },
+  ]);
+  const parsedBytes =
+    Buffer.byteLength("System.Windows.ResourceDictionary") +
+    Buffer.byteLength("System.Windows.StaticResourceExtension") +
+    Buffer.byteLength("System.Windows.ComponentResourceKey") +
+    Buffer.byteLength("StaticResourceExtension.ResourceKey") +
+    Buffer.byteLength("System.Windows.Markup.TypeExtension") +
+    Buffer.byteLength("ComponentResourceKey.TypeInTargetAssembly") +
+    Buffer.byteLength("TypeExtension.TypeName") +
+    Buffer.byteLength("local:Theme");
+  const maximum = parsedBytes + Buffer.byteLength(expanded) - 1;
+  expect(failure(document, { max_text_bytes: maximum })).toMatchObject({
+    kind: "limit",
+    field: "extension",
+    limit: { name: "max_text_bytes", maximum },
+  });
+});
