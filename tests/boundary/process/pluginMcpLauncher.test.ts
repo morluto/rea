@@ -126,6 +126,24 @@ it("reports how to repair an incomplete artifact or unbuilt source checkout", as
   });
 });
 
+it.each(["scripts/rea.mjs", "dist/mcp/main.js"])(
+  "reports an incomplete plugin when %s is a directory",
+  async (path) => {
+    const { root, entry } = await pluginFixture(
+      'process.stdout.write("unexpected");',
+    );
+    const file = join(root, path);
+    await rm(file);
+    await mkdir(file);
+    const { child, closed } = start(entry, root);
+    child.stdin.end();
+    const result = await closed;
+    expect(result.code).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("runtime is missing; reinstall the plugin");
+  },
+);
+
 it("preserves runtime startup failures", async () => {
   const { root, entry } = await pluginFixture(
     'throw new Error("runtime failed");',
