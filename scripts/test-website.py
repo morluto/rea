@@ -1811,6 +1811,25 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             other.write_text("jobs: [")
             self.assertIn("examples.yaml", VERIFY.check_publisher(root)[0])
 
+    def test_sync_mixed_case_html_matches_sitemap_verification(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            page = site / "Guide.HtMl"
+            page.write_text("    <!-- website:footer:start -->\n    <!-- website:footer:end -->")
+            with patch.object(website_i18n, "languages", return_value=[]), patch.object(
+                WEBSITE, "shared_blocks", return_value={"footer": "Updated\n"}
+            ):
+                with self.assertRaisesRegex(ValueError, "Guide.HtMl"):
+                    WEBSITE.sync_pages(root, check=True)
+                self.assertEqual(WEBSITE.sync_pages(root), [page])
+                self.assertIn("Updated", page.read_text())
+                self.assertEqual(WEBSITE.sync_pages(root), [])
+            PREPARE.prepare_sitemap(site)
+            self.assertIn("Guide.HtMl", (site / "sitemap.xml").read_text())
+            self.assertFalse(any(e.startswith("sitemap.xml:") for e in VERIFY.check_site(site)[3]))
+
     def test_sync_rejects_nested_shared_regions_before_writing(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
