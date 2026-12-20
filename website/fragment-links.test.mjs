@@ -401,6 +401,8 @@ await test("new-tab fragment links leave disclosures closed in the current tab",
     <base target="_blank">
     <a href="#entry" target="_BLANK">Read elsewhere</a>
     <a href="#entry">Inherited target</a>
+    <a href="#entry" target="docs">Named window</a>
+    <a href="#entry" target="">Empty override</a>
     <a href="#entry" target="_self">Read here</a>
     <details><summary>More</summary><p id="entry">Entry</p></details>
     <script src="main.js"></script>`,
@@ -412,7 +414,12 @@ await test("new-tab fragment links leave disclosures closed in the current tab",
     }),
   );
   await page.locator(".back-to-top[hidden]").waitFor({ state: "attached" });
-  for (const name of ["Read elsewhere", "Inherited target"]) {
+  for (const name of [
+    "Read elsewhere",
+    "Inherited target",
+    "Named window",
+    "Empty override",
+  ]) {
     const popup = page.waitForEvent("popup", { timeout: 5000 });
     await page.getByRole("link", { name }).click();
     const tab = await popup;
@@ -891,7 +898,7 @@ await test("back-to-top follows a fragment resolved against another document", a
     browser,
     `<!doctype html><head><base href="/other/"></head>
       <body id="top" style="height:3000px">
-      <a class="back-to-top" href="#top">Top</a>
+      <a class="back-to-top" style="position:fixed" href="#top">Top</a>
       <script src="/main.js"></script>`,
   );
   await page.route("https://rea.tools/other/", (route) =>
