@@ -22,6 +22,7 @@ from zipfile import ZIP_DEFLATED, ZipInfo
 SITE_ORIGIN = "https://rea.tools"
 NOTES_FIXTURES = {"examples/notes-electron/index.html", "examples/notes-web/index.html"}
 FIXTURE_REGIONS = {"examples/notes-web/index.html": ("theme",)}
+REDIRECT_RULES_PATH = "_redirects"
 REDIRECT_ROUTES = {
     "showcases": ("showcase", "REA showcases"),
     "environments": ("guides/rl-environments", "Build RL environments"),
@@ -63,6 +64,19 @@ def write_download_member(archive, name, contents, *, compresslevel=None):
 def social_image_path(route):
     source = SOCIAL_FIGURES.get(route)
     return f"assets/share/{Path(source).stem}.png" if source else "assets/rea-social-card.png"
+
+
+def read_contributors(path):
+    def unique_fields(pairs):
+        fields = {}
+        for key, value in pairs:
+            if key in fields:
+                raise ValueError(f"{path}: duplicate contributor field: {key}")
+            fields[key] = value
+        return fields
+
+    data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
+    return checked_contributors(data)
 
 
 def checked_contributors(data):
@@ -127,7 +141,7 @@ def sized_avatar(address, size):
 def contributor_block(root):
     """Render equal-sized profile links from the checked GitHub snapshot."""
     path = root / "website/public/contributors/people.json"
-    data = checked_contributors(json.loads(path.read_text(encoding="utf-8")))
+    data = read_contributors(path)
     cards = []
     for person in ranked_contributors(data):
         login = escape(person["login"], quote=True)
@@ -235,6 +249,10 @@ def refresh_contributors(root):
                 destination.unlink()
             raise
     print(f"Refreshed {len(data['contributors'])} contributors.")
+
+
+def html_documents(site):
+    return sorted(site.rglob("*.[hH][tT][mM][lL]"))
 
 
 def authored_markdown(root):
@@ -672,13 +690,24 @@ def new_page(root, route, title, description):
     if not route or parts.is_absolute() or ".." in parts.parts or "\\" in route or parts.suffix:
         raise ValueError("Use a relative directory route, such as blog/my-article.")
     site = root / "website/public"
-    alias = parts.parts[0].casefold() if parts.parts else ""
+    folded = PurePosixPath(route.casefold())
+    alias = folded.parts[0] if folded.parts else ""
+    if alias == REDIRECT_RULES_PATH:
+        raise ValueError(f"{REDIRECT_RULES_PATH} is reserved for generated redirect rules. Choose another route.")
     if alias in REDIRECT_ROUTES:
         target, _ = REDIRECT_ROUTES[alias]
         raise ValueError(f"{parts.parts[0]}/ is a published redirect to {target}/. Choose another route.")
+    from website_agents import GUIDE_INDEX_PATH, generated_asset_paths
+    for name in generated_asset_paths():
+        if folded.is_relative_to(name.casefold()):
+            raise ValueError(f"{name} is a generated file. Choose another route.")
     from website_i18n import languages, localized_path, reading_pages
     inventory = languages(root)
-    if alias in {language["code"].casefold() for language in inventory[1:]}:
+    edition_codes = {language["code"].casefold() for language in inventory[1:]}
+    edition_route = PurePosixPath(*folded.parts[1:]) if alias in edition_codes else folded
+    if edition_route.is_relative_to(GUIDE_INDEX_PATH):
+        raise ValueError(f"{GUIDE_INDEX_PATH} is a generated file. Choose another route.")
+    if alias in edition_codes:
         original = site.joinpath(*parts.parts[1:], "index.html")
         if original in reading_pages(site):
             raise ValueError(f"{route}/ is a generated translation of {original.relative_to(site)}")
@@ -759,6 +788,8 @@ def main():
         if args.command == "translations":
             if args.action == "extract" and (args.language is not None or args.strict):
                 parser.error("--language and --strict apply to translations status or check only. Extract updates all catalogs.")
+            if args.language is not None and not args.language.strip():
+                parser.error("--language requires a nonempty language code")
             from website_i18n import checked_catalog, extract_catalogs
             if args.action == "extract":
                 extract_catalogs(root)
@@ -821,12 +852,19 @@ def main():
                 server.serve_forever()
     except (OSError, ValueError, KeyError) as error:
         print(str(error), file=sys.stderr)
+        for note in getattr(error, "__notes__", ()):
+            print(note, file=sys.stderr)
         return 1
     except subprocess.CalledProcessError as error:
         if error.stderr:
             print(error.stderr, file=sys.stderr)
         return error.returncode
-    except KeyboardInterrupt:
+    except KeyboardInterrupt as error:
+        if args.command == "translations" and args.action == "extract":
+            print("Translation extraction interrupted.", file=sys.stderr)
+            for note in getattr(error, "__notes__", ()):
+                print(note, file=sys.stderr)
+            return 130
         return 0
     return 0
 

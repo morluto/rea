@@ -16,8 +16,8 @@ from zlib import error as DeflateError
 
 import yaml
 
-from website_references import html_named_anchors, render_markdown
-from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, link_relations, page_url, ranked_contributors, social_image_path, sync_pages
+from website_references import html_named_anchors, render_markdown, valid_html_id
+from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, html_documents, link_relations, page_url, ranked_contributors, read_contributors, social_image_path, sync_pages
 from website_i18n import is_language_code
 from website_references import (
     css_references,
@@ -32,9 +32,10 @@ from website_references import (
     srcset_references,
     svg_css_references,
     svg_presentation_urls,
-    svg_reference_attributes,
+    SVG_FRAGMENT_ELEMENTS, svg_reference_attributes,
 )
 
+INLINE_FRAGMENT_TAGS = frozenset(tag.lower() for tag in SVG_FRAGMENT_ELEMENTS)
 LEGACY_ORIGIN = "morluto.github.io"
 HTML_IDREF_TOKENS = re.compile(r"[^ \t\n\r\f]+")
 RAW_REPOSITORY_ROUTES = {
@@ -70,7 +71,7 @@ def markdown_ids(source):
             for child in token.children or ():
                 if child.type == "html_inline":
                     parser.feed(child.content)
-        if token.type != "heading_open" or parser.template_depth:
+        if token.type != "heading_open" or parser.template_depth or parser.cdata_elem is not None:
             continue
         text = "".join(heading_text(tokens[index + 1].children or ())).lower()
         slug = "".join(c for c in text if c in "-_ " or unicodedata.category(c)[0] in "LMN").replace(" ", "-")
@@ -160,7 +161,7 @@ def check_repository_links(root):
         source = markdown_source(path)
         if source is not None:
             sources[path] = list(markdown_references(source))
-    for path in sorted((root / "website/public").rglob("*.html")):
+    for path in html_documents(root / "website/public"):
         source = read_utf8(path, path.relative_to(root).as_posix(), errors)
         if source is None:
             continue
@@ -196,7 +197,7 @@ def check_repository_links(root):
                 if repository_kind == "blob" and not repository_path and match["qualifier"] is None:
                     continue
                 target = resolve_target(root / repository_path, label, reference)
-            elif url.scheme or url.netloc or path.suffix == ".html":
+            elif url.scheme or url.netloc or path.suffix.lower() == ".html":
                 continue
             elif url.path.startswith("/"):
                 target = resolve_target(root / unquote(url.path.lstrip("/")), label, reference)
@@ -239,12 +240,14 @@ class HtmlReferences(PageMetadata):
         self.h1_count = 0
         self.text = []
         self.copy_targets = []
+        self.textless_ids = {}
         self.aria_targets = []
-        self.owned_ids = set()
+        self.owner_by_id = {}
         self.ownership_errors = []
         self.form_targets = []
         self.header_ids = {}
         self.header_targets = []
+        self.header_errors = []
         self.image_maps = set()
         self.image_map_targets = []
         self.command_targets = []
@@ -286,9 +289,7 @@ class HtmlReferences(PageMetadata):
         if tag == "a" and attributes.get("name"):
             self.has_named_anchors = True
         identifier = attributes.get("id")
-        if namespace == "html" and "id" in attributes and (
-            not identifier or re.search(r"[ \t\n\r\f]", identifier)
-        ):
+        if namespace == "html" and "id" in attributes and not valid_html_id(identifier):
             self.invalid_ids.append(identifier or "")
         if identifier is not None:
             if identifier in self.ids:
@@ -300,14 +301,14 @@ class HtmlReferences(PageMetadata):
             ):
                 self.non_labelable_ids.add(identifier)
             self.ids.add(identifier)
-        selected_use_href = None
+        selected_fragment_href = None
         elements = self._elements.elements
-        if tag == "use" and elements and elements[-1][:2] == ("use", "svg"):
-            selected_use_href = "href" if "href" in attributes else "xlink:href"
+        if namespace == "svg" and tag in INLINE_FRAGMENT_TAGS:
+            selected_fragment_href = "href" if "href" in attributes else "xlink:href"
         for attribute in reference_attributes(tag):
             reference = attributes.get(attribute)
             if reference is not None:
-                self.references.append((reference, attribute == selected_use_href))
+                self.references.append((reference, attribute == selected_fragment_href))
         self.references.extend((reference, False) for reference in srcset_references(tag, attributes))
         self.references.extend((reference, False) for reference in refresh_references(tag, attrs))
         if namespace == "svg":
@@ -315,17 +316,26 @@ class HtmlReferences(PageMetadata):
         if style := attributes.get("style"):
             self.style_references.extend(declaration_urls(style))
         if namespace == "html":
+            if identifier and (tag == "template" or tag in self._elements.HTML_VOID_ELEMENTS):
+                self.textless_ids[identifier] = tag
             if tag == "map":
                 self.image_maps.update(value for value in (identifier, attributes.get("name")) if value)
-            if tag == "img" and (attributes.get("usemap") or "").startswith("#"):
-                self.image_map_targets.append(attributes["usemap"])
+            if tag == "img" and "usemap" in attributes:
+                self.image_map_targets.append(attributes["usemap"] or "")
             if tag in ("td", "th"):
                 table = next((element for element in reversed(elements) if element[:2] == ("table", "html")), None)
                 if tag == "th" and identifier:
                     self.header_ids[identifier] = table
             if tag in ("td", "th") and attributes.get("headers"):
+                seen = set()
                 for target in HTML_IDREF_TOKENS.findall(attributes["headers"]):
-                    self.header_targets.append((tag, target, table))
+                    if target in seen:
+                        self.header_errors.append(f"repeated {tag}[headers] target: {target}")
+                    elif tag == "th" and target == identifier:
+                        self.header_errors.append(f"th[headers] references itself: {target}")
+                    else:
+                        self.header_targets.append((tag, target, table))
+                    seen.add(target)
             if identifier and "popover" in attributes:
                 self.popover_ids.add(identifier)
             if "popovertarget" in attributes and (
@@ -353,10 +363,10 @@ class HtmlReferences(PageMetadata):
             for target in dict.fromkeys(HTML_IDREF_TOKENS.findall(owns)):
                 if target == identifier:
                     self.ownership_errors.append(f"aria-owns references its own element: {target}")
-                elif target in self.owned_ids:
+                elif target in self.owner_by_id:
                     self.ownership_errors.append(f"multiple aria-owns owners for: {target}")
                 else:
-                    self.owned_ids.add(target)
+                    self.owner_by_id[target] = identifier
         if active := attributes.get("aria-activedescendant"):
             self.aria_targets.append(("aria-activedescendant", active))
         for attribute in (
@@ -366,6 +376,18 @@ class HtmlReferences(PageMetadata):
             if value := attributes.get(attribute):
                 for target in HTML_IDREF_TOKENS.findall(value):
                     self.aria_targets.append((attribute, target))
+
+    def ownership_cycles(self):
+        visited = set()
+        for start in self.owner_by_id:
+            current = start
+            chain = set()
+            while current in self.owner_by_id and current not in visited:
+                chain.add(current)
+                visited.add(current)
+                current = self.owner_by_id[current]
+            if current in chain:
+                yield current
 
     def handle_stylesheet(self, text):
         self.style_references.extend(css_references(text))
@@ -578,6 +600,43 @@ def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None):
     return len(indexable), errors
 
 
+def reject_json_constant(value):
+    raise ValueError(f"invalid JSON constant {value}")
+
+
+def check_guide_index(path, site, errors, check_local_reference, check_fragment):
+    label = path.relative_to(site).as_posix()
+    source = read_utf8(path, label, errors)
+    if source is None:
+        return
+    try:
+        guides = json.loads(source, parse_constant=reject_json_constant)
+    except ValueError as error:
+        errors.append(f"{label}: invalid JSON: {error}")
+        return
+    if not isinstance(guides, list):
+        errors.append(f"{label}: expected a list of guides")
+        return
+    for position, guide in enumerate(guides, 1):
+        if not (
+            isinstance(guide, dict)
+            and all(isinstance(guide.get(key), str) and guide[key].strip() for key in ("title", "path"))
+            and isinstance(guide.get("sections"), list)
+            and all(isinstance(pair, list) and len(pair) == 2 and all(isinstance(s, str) for s in pair)
+                    for pair in guide["sections"])
+        ):
+            errors.append(f"{label}: invalid guide at position {position}")
+            continue
+        route = guide["path"]
+        checked = checked_reference(route, label, errors)
+        if checked is None:
+            continue
+        target = check_local_reference(path, label, *checked, document_links=True)
+        if target is not None:
+            for _, fragment in guide["sections"]:
+                check_fragment(target, label, f"{route}#{fragment}", fragment)
+
+
 def check_site(site):
     """Check assets, HTML fragment destinations and SVG syntax."""
     site = site.resolve()
@@ -619,30 +678,34 @@ def check_site(site):
         if not target.is_file():
             errors.append(f"{label}: missing local target: {reference}")
             return
-        if document_links and target in pages:
-            identifiers = browser_fragment_ids(url.fragment)
+        if document_links:
+            check_fragment(target, label, reference, url.fragment)
+        return target
+
+    def check_fragment(target, label, reference, fragment):
+        if target in pages:
+            identifiers = browser_fragment_ids(fragment)
             if (
                 identifiers
                 and identifiers.isdisjoint(pages[target].ids)
                 and identifiers.isdisjoint(pages[target].named_anchors)
             ):
                 errors.append(f"{label}: missing HTML fragment: {reference}")
-        return target
 
     def check_local_references(path, label, raw_references):
         for reference in checked_references(raw_references, label, errors):
             check_local_reference(path, label, *reference)
 
-    def check_document_reference(path, label, reference, is_use_target, *, obsolete_hint=""):
+    def check_document_reference(path, label, reference, checks_svg_fragment, *, obsolete_hint=""):
         checked = checked_reference(reference, label, errors, obsolete_hint=obsolete_hint)
         if checked is None:
             return
         target = check_local_reference(path, label, *checked, document_links=True)
         _, url, _ = checked
-        if is_use_target and target is not None and url.fragment and (url.path or not url.query):
+        if checks_svg_fragment and target is not None and url.fragment and (url.path or not url.query):
             sprite_links.append((label, reference, target, unquote(url.fragment)))
 
-    for path in sorted(site.rglob("*.html")):
+    for path in html_documents(site):
         label = path.relative_to(site).as_posix()
         source = read_utf8(path, label, errors)
         if source is None:
@@ -658,6 +721,7 @@ def check_site(site):
     if index not in pages and index not in unreadable:
         errors.append(f"{site}/index.html is missing; run scripts/prepare-website.py")
 
+    checked_indexes = set()
     for path, page in pages.items():
         label = path.relative_to(site).as_posix()
         if "guide-search" in page.meta:
@@ -672,6 +736,9 @@ def check_site(site):
                 checked = checked_reference(values[0], label, errors)
                 if checked is None or check_local_reference(path, label, *checked) != expected:
                     errors.append(f"{label}: guide-search must point to {expected.relative_to(site).as_posix()}")
+                elif expected not in checked_indexes:
+                    checked_indexes.add(expected)
+                    check_guide_index(expected, site, errors, check_local_reference, check_fragment)
         for identifier in page.invalid_ids:
             errors.append(f"{label}: invalid HTML ID {identifier!r}")
         for identifier in page.duplicate_ids:
@@ -679,6 +746,8 @@ def check_site(site):
         for tag, attribute in page.empty_asset_attributes:
             errors.append(f"{label}: empty {attribute} on <{tag}>")
         errors.extend(f"{label}: {error}" for error in page.ownership_errors)
+        for identifier in page.ownership_cycles():
+            errors.append(f"{label}: aria-owns cycle involving {identifier}")
         for attribute, target in page.aria_targets:
             if target not in page.ids:
                 errors.append(f"{label}: missing {attribute} target: {target}")
@@ -693,6 +762,7 @@ def check_site(site):
                 errors.append(f"{label}: form association {attribute} requires a form: {target}")
             elif attribute == "input[list]" and target not in page.datalist_ids:
                 errors.append(f"{label}: form association {attribute} requires a datalist: {target}")
+        errors.extend(f"{label}: {error}" for error in page.header_errors)
         for tag, target, table in page.header_targets:
             if target not in page.ids:
                 errors.append(f"{label}: missing {tag}[headers] target: {target}")
@@ -701,7 +771,9 @@ def check_site(site):
             elif page.header_ids[target] is not table:
                 errors.append(f"{label}: {tag}[headers] requires a header in the same table: {target}")
         for target in page.image_map_targets:
-            if target[1:] not in page.image_maps:
+            if not target.startswith("#") or len(target) == 1:
+                errors.append(f"{label}: invalid usemap: {target!r}")
+            elif target[1:] not in page.image_maps:
                 errors.append(f"{label}: missing image map: {target}")
         for target in page.command_targets:
             if not target:
@@ -720,9 +792,11 @@ def check_site(site):
                 errors.append(f"{label}: empty copy target")
             elif identifier not in page.ids:
                 errors.append(f"{label}: missing copy target: {identifier}")
+            elif identifier in page.textless_ids:
+                errors.append(f"{label}: copy target {identifier} cannot supply textContent: <{page.textless_ids[identifier]}>")
         text_urls = [match.group().rstrip(".,;)") for match in SITE_TEXT_URL.finditer(" ".join(page.text))]
-        for reference, is_use_target in page.references + [(url, False) for url in text_urls]:
-            check_document_reference(path, label, reference, is_use_target, obsolete_hint="; use rea.tools")
+        for reference, checks_svg_fragment in page.references + [(url, False) for url in text_urls]:
+            check_document_reference(path, label, reference, checks_svg_fragment, obsolete_hint="; use rea.tools")
         check_local_references(path, label, page.style_references)
 
     for path in sorted(site.rglob("*.[cC][sS][sS]")):
@@ -754,13 +828,14 @@ def check_site(site):
                 errors.append(f"{label}: duplicate SVG ID {identifier!r}")
             identifiers.add(identifier)
         svg_ids[path] = identifiers
-        for reference, is_use_target in svg_reference_attributes(root_element):
-            check_document_reference(path, label, reference, is_use_target)
+        for reference, checks_svg_fragment in svg_reference_attributes(root_element):
+            check_document_reference(path, label, reference, checks_svg_fragment)
         check_local_references(path, label, svg_css_references(root_element))
     for label, reference, target, fragment in sprite_links:
         if target in svg_ids and fragment not in svg_ids[target]:
             errors.append(f"{label}: missing SVG fragment: {reference}")
-    indexable, metadata_errors = check_search_metadata(site, pages, unreadable, resolve_target=resolve_target)
+    search_pages = {path: page for path, page in pages.items() if path.suffix == ".html"}
+    indexable, metadata_errors = check_search_metadata(site, search_pages, unreadable, resolve_target=resolve_target)
     errors.extend(metadata_errors)
     return len(pages), references, indexable, errors
 
@@ -859,7 +934,7 @@ def main():
         sync_pages(root, check=True)
         from PIL import Image
         directory = root / "website/_site/contributors"
-        people = ranked_contributors(json.loads((directory / "people.json").read_text()))
+        people = ranked_contributors(read_contributors(directory / "people.json"))
         with Image.open(directory / "avatars.png") as grid:
             if grid.info.get("contributor_ids") != ",".join(str(p["id"]) for p in people):
                 errors.append("Contributor grid differs from the directory; refresh contributors.")

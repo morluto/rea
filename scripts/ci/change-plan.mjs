@@ -52,12 +52,15 @@ const PORTABLE_CI_REPORTERS = new Set([
   "scripts/ci/job-timings.mjs",
   "scripts/ci/job-timings-batch.mjs",
   ...PR_CI_HEALTH_INPUTS,
+  "scripts/ci/summary-text.mjs",
   "scripts/ci/test-progress-reporter.mjs",
   "scripts/ci/test-report.mjs",
   "scripts/ci/test-timing-reporter.mjs",
   "scripts/ci/test-history.mjs",
 ]);
 const STATIC_CODE_ONLY_INPUTS = [
+  "scripts/ci/duplicate-report-path.mjs",
+  "scripts/ci/static-check-report.mjs",
   "scripts/lib/module-layers.baseline.json",
   "scripts/lib/module-layers.*",
   "scripts/lib/module-boundaries.*",
@@ -251,7 +254,7 @@ export function planChanges(request, repository) {
       )
         continue;
       if (
-        ["compile:termux", "build:termux", "build:termux:run"].includes(script)
+        /^(?:pre|post)?(?:compile:termux|build:termux(?::run)?)$/u.test(script)
       ) {
         selected.workflows = true;
         reasons.push(

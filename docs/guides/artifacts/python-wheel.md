@@ -142,7 +142,10 @@ with the ZIP sizes for unencrypted members with supported hashes, so
 When `inspect-python-wheel --json` returns `unsupported_target`, check
 `details.failure_kind`. If the file contains only `PK`, the reader recognizes
 a partial ZIP signature and reports `truncated` with `details.field` set to
-`header`, 2 bytes available and 4 required. Retrieve the complete wheel.
+`header`, 2 bytes available and 4 required. A file that holds the whole
+signature but ends inside the fixed ZIP record it opens is also `truncated`
+at `header`. `details.required_bytes` is that record's size, for example 30
+for a local file header. Retrieve the complete wheel.
 A file containing only `PKX` returns `unrecognized` because the third byte
 rules out the supported ZIP signatures. Check which file you selected.
 

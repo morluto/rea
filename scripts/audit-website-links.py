@@ -17,7 +17,7 @@ from urllib.request import Request, urlopen
 
 import idna
 
-from website import authored_markdown
+from website import authored_markdown, html_documents
 from website_references import URL_EDGE_SPACE, css_references, html_references, markdown_references, split_reference, svg_css_references, svg_references, url_path_requires_directory
 
 
@@ -123,8 +123,11 @@ def github_target(url):
     if kind == "commit" and len(parts) == 4:
         return GitHubTarget(f"{repo}/commits/{quote(parts[3], safe='')}")
     if kind == "releases":
-        if (parts[3:4] == ["download"] or parts[3:5] == ["latest", "download"]) and url_path_requires_directory(url.path):
-            raise InvalidLink("GitHub release download needs a file path")
+        if parts[3:4] == ["download"] or parts[3:5] == ["latest", "download"]:
+            if len(parts) < 6 or url_path_requires_directory(url.path):
+                raise InvalidLink("GitHub release download needs a file path")
+            if not parts[4]:
+                raise InvalidLink("GitHub release download needs a tag")
         if parts[3:] == ["latest"]:
             return GitHubTarget(f"{repo}/releases/latest")
         if len(parts) == 6 and parts[3:5] == ["latest", "download"]:
@@ -284,7 +287,7 @@ def external_links(root):
             yield path, text
 
     public = root / "website/public"
-    for path, text in text_sources(sorted(public.rglob("*.html"))):
+    for path, text in text_sources(html_documents(public)):
         for value in html_references(text, include_css=True):
             add(value, path)
     for path, text in text_sources(sorted(public.rglob("*.[cC][sS][sS]"))):

@@ -13,7 +13,8 @@ to distinguish the two size errors.
 - If a block extends beyond the declared `totalsize` even though the file
   contains that many bytes, the layout is `malformed`. Select a well-formed DTB.
 - If the header is shorter than the version requires or `totalsize` exceeds
-  the file length, the DTB is `truncated`. Compare `details.available_bytes`
+  the file length, the DTB is `truncated`. A file that ends inside the
+  four-byte FDT magic reports `field: "header"` and `required_bytes: 28`. Compare `details.available_bytes`
   with `details.required_bytes` and retrieve the complete file.
 
 [DTSpec §5.4.1](https://devicetree-specification.readthedocs.io/en/stable/flattened-format.html#lexical-structure)

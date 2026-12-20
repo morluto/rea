@@ -361,6 +361,15 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
                     self.assertEqual(AUDIT.probe_url(url + "/")["status"], "broken")
                     lookup.assert_not_called()
 
+    def test_incomplete_release_downloads_are_broken_before_asset_lookup(self):
+        base = "https://github.com/example/project/releases/"
+        for route in ("latest/download", "download", "download/v1", "download//tool.zip"):
+            with self.subTest(route=route), patch.object(AUDIT, "github_api") as lookup:
+                report = AUDIT.probe_url(base + route + "?download=1")
+                self.assertEqual(report["status"], "broken")
+                self.assertIn("GitHub release download", report["reason"])
+                lookup.assert_not_called()
+
     def test_release_downloads_require_file_paths_before_asset_lookup(self):
         release = {"assets": [{"name": "tool.zip", "state": "uploaded"}]}
         for route in ("latest/download", "download/release/v1"):
@@ -440,6 +449,28 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
             self.assertEqual(report["status"], "broken" if reason else "ok", report)
             if reason:
                 self.assertIn(reason, report["reason"])
+
+
+class WebsiteHtmlDiscoveryChecks(unittest.TestCase):
+    def test_mixed_case_html_reaches_site_repository_and_external_checks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            (site / "index.html").write_text('<a href="Guide.HtMl#absent">Guide</a>')
+            repo = "https://github.com/morluto/rea/blob/main/missing.md"
+            external = "https://example.org/guide"
+            (site / "Guide.HtMl").write_text(
+                f'<a href="{repo}">Source</a><a href="{external}">Guide</a><img src="absent.png">'
+            )
+            errors = VERIFY.check_site(site)[3]
+            self.assertFalse(any(error.startswith("Guide.HtMl: needs") for error in errors))
+            self.assertIn("Guide.HtMl: missing local target: absent.png", errors)
+            self.assertIn("index.html: missing HTML fragment: Guide.HtMl#absent", errors)
+            self.assertEqual(VERIFY.check_repository_links(root), [
+                f"website/public/Guide.HtMl: missing repository target: {repo}",
+            ])
+            self.assertCountEqual(AUDIT.external_links(root).links, [repo, external])
 
 
 class WebsiteXlinkReferenceChecks(unittest.TestCase):
