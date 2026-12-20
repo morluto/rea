@@ -84,7 +84,7 @@ it("resolves enabled builtin scopes in the same tree as registered commands", ()
 
 it("offers only document formats for mcp add", () => {
   const add = ["rea", "mcp", "add"];
-  const formats = ["toon", "json", "yaml", "md", "jsonl"];
+  const formats = ["toon", "json", "yaml", "md"];
   expect(complete([...add, "--format", ""])).toEqual(formats);
   expect(complete([...add, "--format="])).toEqual(
     formats.map((format) => `--format=${format}`),
