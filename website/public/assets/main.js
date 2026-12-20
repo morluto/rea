@@ -53,10 +53,30 @@ async function initializeGitHubStars(t) {
 async function initializeWebsite() {
   const { t } = await import("./i18n.js").catch(englishLabels);
 
+  function selectionState() {
+    const selection = window.getSelection();
+    return [
+      selection?.rangeCount,
+      selection?.anchorNode,
+      selection?.anchorOffset,
+      selection?.focusNode,
+      selection?.focusOffset,
+    ];
+  }
+
   let copyRevision = 0;
   function beginCopy() {
     const current = ++copyRevision;
-    return () => current === copyRevision;
+    const focus = document.activeElement;
+    const selection = selectionState();
+    const isCurrent = () => current === copyRevision;
+    return {
+      isCurrent,
+      canSelect: () =>
+        isCurrent() &&
+        document.activeElement === focus &&
+        selectionState().every((value, index) => value === selection[index]),
+    };
   }
 
   function initializeCopyButtons() {
@@ -71,7 +91,7 @@ async function initializeWebsite() {
         );
         if (target === null) return;
 
-        const isCurrent = beginCopy();
+        const { isCurrent, canSelect } = beginCopy();
         const status = document.getElementById("copy-status");
         const content = target.textContent.trim();
         const text =
@@ -85,7 +105,7 @@ async function initializeWebsite() {
           if (status !== null)
             status.textContent = t("Code copied to clipboard.");
         } catch {
-          if (!isCurrent()) return;
+          if (!canSelect()) return;
           const range = document.createRange();
           range.selectNodeContents(target);
           const selection = window.getSelection();
@@ -244,7 +264,7 @@ function initializeSectionCopy(t, beginCopy) {
 
     let reset;
     button.addEventListener("click", async () => {
-      const isCurrent = beginCopy();
+      const { isCurrent, canSelect } = beginCopy();
       try {
         await navigator.clipboard.writeText(markdown);
         if (!isCurrent()) return;
@@ -254,7 +274,7 @@ function initializeSectionCopy(t, beginCopy) {
           button.textContent = label;
         }, 2000);
       } catch {
-        if (!isCurrent()) return;
+        if (!canSelect()) return;
         window.clearTimeout(reset);
         button.textContent = label;
         const field = document.createElement("textarea");
