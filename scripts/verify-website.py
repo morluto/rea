@@ -17,7 +17,7 @@ from zlib import error as DeflateError
 import yaml
 
 from website_references import html_named_anchors, render_markdown, valid_html_id
-from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, html_documents, link_relations, page_url, ranked_contributors, social_image_path, sync_pages
+from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, html_documents, link_relations, page_url, ranked_contributors, read_contributors, social_image_path, sync_pages
 from website_i18n import is_language_code
 from website_references import (
     css_references,
@@ -934,7 +934,7 @@ def main():
         sync_pages(root, check=True)
         from PIL import Image
         directory = root / "website/_site/contributors"
-        people = ranked_contributors(json.loads((directory / "people.json").read_text()))
+        people = ranked_contributors(read_contributors(directory / "people.json"))
         with Image.open(directory / "avatars.png") as grid:
             if grid.info.get("contributor_ids") != ",".join(str(p["id"]) for p in people):
                 errors.append("Contributor grid differs from the directory; refresh contributors.")

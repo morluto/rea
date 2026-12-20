@@ -1526,6 +1526,27 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             record = {**person, "login": login, "html_url": "https://github.com/" + link}
             WEBSITE.checked_contributors({**snapshot, "contributors": [record]})
 
+    def test_contributor_cards_reject_ambiguous_snapshot_fields(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "website/public/contributors/people.json"
+            path.parent.mkdir(parents=True)
+            template = root / "website/templates/contributors.html.tmpl"
+            template.parent.mkdir()
+            template.write_text("$cards", encoding="utf-8")
+            person = {"id": 7, "login": "demo", "type": "User", "commits": 3,
+                      "html_url": "https://github.com/demo", "avatar_url": "https://avatars.githubusercontent.com/u/7"}
+            source = json.dumps({"repository": "morluto/rea", "revision": "a" * 40,
+                                 "updated": "2026-01-01", "contributors": [person]})
+            path.write_text(source, encoding="utf-8")
+            self.assertIn("@demo", WEBSITE.contributor_block(root))
+            for field, extra in (("commits", "99"), ("contributors", "[]")):
+                with self.subTest(field=field):
+                    token = f'"{field}":'
+                    path.write_text(source.replace(token, f"{token} {extra}, {token}"), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, f"duplicate contributor field: {field}"):
+                        WEBSITE.contributor_block(root)
+
     def test_contributor_snapshot_rejects_malformed_identity_and_unsafe_links(self):
         original = json.loads((ROOT / "website/public/contributors/people.json").read_text())
         for field, value in (("commits", 0), ("id", True), ("id", 0), ("login", ""), ("type", "unknown"),
