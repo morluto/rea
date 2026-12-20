@@ -778,7 +778,11 @@ there (Miniflux's `PUT /v1/entries/{id}/bookmark` stars and unstars).
 
 Its answer has the status and content type of the plan's recorded response,
 with the written entity or its identity rendered in, no body, or the recorded
-body. A call whose body is not an object, sends a member the capture did not
+body. A bulk write cannot reuse a recorded body that uses target ids as
+object keys (for example, `{"1":"deleted","2":"deleted"}`). A later call
+may name different targets.
+
+A call whose body is not an object, sends a member the capture did not
 show stored, sends a fixed member with another value or a member of another
 JSON type, or lacks a required member is a tool error naming the accepted
 members; so is a call sending query parameters other than the exemplar's (they
