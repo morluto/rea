@@ -1263,6 +1263,15 @@ node ceiling omits endpoints, even an empty relation list leaves relationship
 coverage unknown. The graph reports `coverage.omitted_relations: null` when the
 node ceiling stops retention.
 
+When comparing partial graphs, keep the order of `--source-path` flags
+fixed. For example, let `a.mjs` and `b.mjs` each export one constant.
+With `--source-path a.mjs --source-path b.mjs --max-semantic-nodes 1`,
+the only node in `normalized_result.semantic_graph.nodes` is the module
+for `a.mjs`. Reversing the paths gives that slot to `b.mjs` even though
+both files are unchanged. Replacing the application limit with
+`--max-semantic-nodes-per-file 1` retains one module node per file in
+either order. Semantic coverage remains partial in all four runs.
+
 Unknown records have independent defaults of 100000 across the application and
 20000 per source. Select `max_semantic_unknowns` and
 `max_semantic_unknowns_per_file` (CLI: `--max-semantic-unknowns` and
