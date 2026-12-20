@@ -33,11 +33,16 @@ The complete Evidence includes the artifact SHA-256, validated header fields,
 64-bit memory reservations as exact hexadecimal strings, and a flat node tree
 with explicit parent paths. Each property retains its file offset, byte length,
 and up to 256 raw bytes as hex. `truncated` qualifies the preview only; parsing
-coverage includes the entire declared tree. Bytes beyond the declared
-`totalsize` are never examined; a parse over a longer artifact reports
-`coverage.status: "partial"` with their count as `coverage.trailing_bytes` and a
-limitation naming the declared extent. Version 16 has no declared structure
-size, so `header.size_dt_struct` is null.
+coverage includes the entire declared tree. Version 16 has no declared
+structure size, so `header.size_dt_struct` is null.
+
+The tree parser stops at `header.totalsize`, but `artifact.sha256` covers
+the whole file. For example, append one byte to a complete 502-byte DTB
+without changing its header. The report still lists the same nodes and
+properties, with `artifact.bytes: 503`, `coverage.status: "partial"` and
+`coverage.trailing_bytes: 1`. Changing only that last byte changes the
+digest again. Check the trailing extent before attributing a digest
+difference to a change in the tree.
 
 Derived fields carry `confidence: derived`: standard ASCII string lists, scalar
 phandles and cell counts, and `reg` tuples using the parent's `#address-cells`
