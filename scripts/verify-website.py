@@ -226,6 +226,15 @@ def check_repository_links(root):
     return errors
 
 
+def link_requires_file(attributes):
+    relations = link_relations(attributes)
+    if "preload" in relations and (attributes.get("as") or "").lower() in {
+        "audio", "font", "image", "script", "style", "track", "video",
+    }:
+        return True
+    return not {"stylesheet", "icon", "apple-touch-icon", "mask-icon", "modulepreload"}.isdisjoint(relations)
+
+
 class HtmlReferences(PageMetadata):
     """Collect document IDs and references without fetching external URLs."""
 
@@ -323,8 +332,7 @@ class HtmlReferences(PageMetadata):
                          or attribute in {"poster", "background"}
                          or namespace == "svg" and tag in {"image", "feimage"} and attribute in {"href", "xlink:href"}
                          or attribute == "href" and tag == "link"
-                         and not {"stylesheet", "icon", "apple-touch-icon", "mask-icon", "modulepreload"}.isdisjoint(
-                             link_relations(attributes)))
+                         and link_requires_file(attributes))
                 self.references.append((reference, attribute == selected_fragment_href, not asset))
         candidate_attribute = srcset_attribute(tag, attributes)
         if candidate_attribute is not None and candidate_attribute in attributes:

@@ -2970,6 +2970,17 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             errors = VERIFY.check_site(site)[3]
             self.assertEqual(len([e for e in errors if "invalid HTML ID" in e]), 4)
 
+    def test_preload_assets_require_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "docs").mkdir()
+            (site / "docs/index.html").write_text("<h1>Docs</h1>")
+            (site / "index.html").write_text(
+                '<link rel="PRELOAD" as="Image" href="docs/?image">'
+                '<link rel="preload" as="fetch" href="docs/?fetch">')
+            self.assertEqual([e for e in VERIFY.check_site(site)[3] if "missing local target" in e],
+                             ["index.html: missing local target: docs/?image"])
+
     def test_assets_cannot_resolve_to_a_directory_index(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
