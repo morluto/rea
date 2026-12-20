@@ -714,6 +714,14 @@ reverse is also true. Event count has no separate ceiling.
 
 ## Data minimization
 
+In `inspect-web-page --detail complete --json`, read
+`normalized_result.metadata.responses[].content_length` as the declared
+length. Two identical `Content-Length: 4` headers yield `4`. A streamed
+response without that header can deliver four bytes and still report
+`null`. A declared zero is recorded as `0`. Check `content_encoding`
+before comparing the length with the body your application reads. A gzip
+response declaring 35 bytes can expand to 2,048 bytes in the browser.
+
 Response metadata parses repeated CDP header field lines independently. The
 Link projection retains their declarations in order. `csp.directives` lists the
 directives of every CSP policy in order, across field lines and comma-separated
