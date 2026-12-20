@@ -1965,6 +1965,34 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertEqual([e for e in errors if "missing HTML fragment" in e],
                              ["index.html: missing HTML fragment: #arrow"])
 
+    def test_inline_svg_presentation_fragments_require_element_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<a name="paint"></a><svg>'
+                '<path fill="url(#paint)" filter="url(#top)" marker-end="url(#%6Fk)"/>'
+                '<marker id="ok"/></svg>', encoding="utf-8")
+            errors = [error for error in VERIFY.check_site(site)[3] if "missing HTML fragment" in error]
+            self.assertCountEqual(errors, [
+                "index.html: missing HTML fragment: #paint",
+                "index.html: missing HTML fragment: #top",
+            ])
+
+    def test_svg_presentation_targets_do_not_resolve_directory_indexes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "palette").mkdir()
+            (site / "palette/index.html").write_text('<p id="blur">Example</p>', encoding="utf-8")
+            (site / "index.html").write_text('<svg><path filter="url(palette/#blur)"/></svg>', encoding="utf-8")
+            (site / "chart.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg"><path filter="url(palette/#blur)"/></svg>',
+                encoding="utf-8")
+            errors = [error for error in VERIFY.check_site(site)[3] if "missing local target" in error]
+            self.assertCountEqual(errors, [
+                "index.html: missing local target: palette/#blur",
+                "chart.svg: missing local target: palette/#blur",
+            ])
+
     def test_svg_geometry_and_inline_paint_check_selected_fragments(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
