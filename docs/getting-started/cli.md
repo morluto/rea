@@ -2167,6 +2167,33 @@ the YAML output for `"report\n\n"` returns exactly two trailing line breaks.
 YAML also preserves spaces in fields made up entirely of blank lines.
 Double-quoted YAML strings use JSON escapes without line wrapping to preserve
 single-space lines and characters that span multiple UTF-16 code units.
+
+Parse YAML before comparing filtered values. Selecting only `value` can
+produce a double-quoted string with `\n` escapes where selecting
+`setting,value` shows the same text as an indented block. Both preserve
+the leading spaces on the first line.
+
+If a configured path looks right but fails an exact comparison, check
+for an invisible leading U+FEFF. REA preserves it as part of the selected
+string. To check the first character of the effective path, run this
+command with `jq` in the same shell where the comparison failed.
+
+```sh
+rea config --get GHIDRA_INSTALL_DIR --json --filter-output value | jq 'explode[0]'
+```
+
+A leading U+FEFF prints `65279`. A path starting with `/` prints `47`.
+Correct the setting at its source if the prefix was unintended.
+
+To reproduce the `65279` result in a POSIX shell, the following example
+supplies a sample path with U+FEFF. It overrides the saved setting for
+this command only.
+
+```sh
+GHIDRA_INSTALL_DIR="$(printf '\357\273\277/opt/ghidra')" \
+  rea config --get GHIDRA_INSTALL_DIR --json --filter-output value | jq 'explode[0]'
+```
+
 Use `--json` to stream the result without TOON staging or to save it for a
 JSON consumer. Valued output flags (`--format`, `--filter-output`,
 `--token-limit`, `--token-offset`) accept `--flag value` or `--flag=value`; a
