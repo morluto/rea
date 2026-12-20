@@ -1,5 +1,8 @@
 import { hasBamlHeader } from "./managed/baml.js";
-import { LABVIEW_RSRC_MAGIC } from "./labview/labviewArtifact.js";
+import {
+  LABVIEW_RSRC_MAGIC,
+  startsWithLabviewRsrcMagic,
+} from "./labview/labviewArtifact.js";
 import type { ArtifactFormatId } from "./artifactGraph.js";
 import {
   ANDROID_BOOT_MAGIC,
@@ -200,10 +203,9 @@ const megaDriveLayout = (
     ? layout
     : undefined;
 };
-const hasLabviewRsrcHeader = (prefix: Buffer): boolean =>
-  prefix.length >= LABVIEW_RSRC_MAGIC.length &&
-  prefix.subarray(0, LABVIEW_RSRC_MAGIC.length).toString("latin1") ===
-    LABVIEW_RSRC_MAGIC;
+const hasLabviewRsrcHeader = (prefix: Buffer, fileSize: number): boolean =>
+  prefix.length >= Math.min(fileSize, LABVIEW_RSRC_MAGIC.length) &&
+  startsWithLabviewRsrcMagic(prefix);
 
 export const ARTIFACT_FORMAT_RECOGNIZERS = [
   ({ prefix, fileSize }) => {
@@ -240,7 +242,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasApplePefMagic(prefix) || hasTruncatedApplePefMagic(prefix, fileSize)
       ? { state: "recognized", format: "apple-pef" }
       : undefined,
-  when("mql-program", hasMqlProgramMagic),
+  ({ prefix, fileSize }) =>
+    hasMqlProgramMagic(prefix, fileSize)
+      ? { state: "recognized", format: "mql-program" }
+      : undefined,
   ({ prefix, fileSize }) =>
     hasRomfsMagic(prefix, fileSize)
       ? { state: "recognized", format: "romfs" }
@@ -379,7 +384,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     truncatedSwfSignature(prefix, fileSize) !== undefined
       ? { state: "recognized", format: "swf" }
       : undefined,
-  when("ntfs-mft", hasMftFileRecordHeader),
+  ({ prefix, fileSize }) =>
+    hasMftFileRecordHeader(prefix, fileSize)
+      ? { state: "recognized", format: "ntfs-mft" }
+      : undefined,
   ({ prefix, fileSize }) =>
     hasSystemdJournalHeader(prefix, fileSize)
       ? { state: "recognized", format: "systemd-journal" }
@@ -399,7 +407,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? { state: "recognized", format: "kubernetes-audit-log" }
       : undefined;
   },
-  when("evtx", hasEvtxHeader),
+  ({ prefix, fileSize }) =>
+    hasEvtxHeader(prefix, fileSize)
+      ? { state: "recognized", format: "evtx" }
+      : undefined,
   when("sqlite", hasSqliteHeader),
   ({ prefix, fileSize }) =>
     hasHermesBytecodeHeader(prefix, fileSize)
@@ -443,7 +454,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     }
     return { state: "recognized", format: "devicetree" };
   },
-  when("labview-rsrc", hasLabviewRsrcHeader),
+  ({ prefix, fileSize }) =>
+    hasLabviewRsrcHeader(prefix, fileSize)
+      ? { state: "recognized", format: "labview-rsrc" }
+      : undefined,
   when("plist", hasBinaryPlistHeaderPrefix),
   ({ prefix, fileSize }) =>
     megaDriveLayout(prefix, fileSize) === "plain"

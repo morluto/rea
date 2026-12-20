@@ -63,8 +63,10 @@ export const hashReadableToCompletion = async (
     (chunk) => {
       observeChunk?.(chunk);
       if (chunk.length > 0)
-        (probe ??=
-          createArtifactClassificationProbe(asarHeaderAdmission)).write(chunk);
+        (probe ??= createArtifactClassificationProbe(
+          asarHeaderAdmission,
+          "member",
+        )).write(chunk);
     },
   );
   return {

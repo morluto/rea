@@ -145,9 +145,16 @@ describe("MetaTrader program header", () => {
   });
 
   it("recognizes only the EX- and EX5 magics", () => {
-    expect(hasMqlProgramMagic(mqlProgram())).toBe(true);
-    expect(hasMqlProgramMagic(mqlProgram({ container: "ex4" }))).toBe(true);
-    expect(hasMqlProgramMagic(Buffer.from("EX4\u0002"))).toBe(false);
+    expect(hasMqlProgramMagic(mqlProgram(), mqlProgram().length)).toBe(true);
+    expect(
+      hasMqlProgramMagic(
+        mqlProgram({ container: "ex4" }),
+        mqlProgram({ container: "ex4" }).length,
+      ),
+    ).toBe(true);
+    expect(hasMqlProgramMagic(Buffer.from("EX4\u0002"), 4)).toBe(false);
+    expect(hasMqlProgramMagic(Buffer.from("EX"), 64)).toBe(false);
+    expect(hasMqlProgramMagic(Buffer.from("EX"), 2)).toBe(true);
     expect(
       failureOf(() => parseMqlProgramHeader(Buffer.from("MZ"), 2)),
     ).toMatchObject({ kind: "unrecognized", field: "magic" });

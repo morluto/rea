@@ -464,6 +464,11 @@ export const documentationSections = [
         "guides/native/",
       ),
       guideAtRoute(
+        "Export Java source with Vineflower",
+        "/jvm-analysis",
+        "guides/artifacts/",
+      ),
+      guideAtRoute(
         "Maven POM and Gradle module metadata",
         "/maven-gradle-metadata",
       ),
@@ -478,6 +483,11 @@ export const documentationSections = [
       guideAtRoute(
         "Python wheel inspection",
         "/python-wheel",
+        "guides/artifacts/",
+      ),
+      guideAtRoute(
+        "Reconstruct source for one JVM class",
+        "/jvm-selected-class",
         "guides/artifacts/",
       ),
       guideAtRoute(

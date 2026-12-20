@@ -34,9 +34,17 @@ export const ZIP_APPLICATION_PACKAGE_FORMATS = [
   "app-pack",
 ] as const;
 
+export const ZIP_JVM_ARCHIVE_FORMATS = ["jar", "war", "ear"] as const;
+
+export const isZipJvmArchiveFormat = (
+  format: string,
+): format is (typeof ZIP_JVM_ARCHIVE_FORMATS)[number] =>
+  ZIP_JVM_ARCHIVE_FORMATS.some((candidate) => candidate === format);
+
 export const ZIP_PACKAGE_FORMATS = [
   "zip",
   ...ZIP_APPLICATION_PACKAGE_FORMATS,
+  ...ZIP_JVM_ARCHIVE_FORMATS,
 ] as const;
 export type ZipPackageFormat = (typeof ZIP_PACKAGE_FORMATS)[number];
 
@@ -263,25 +271,54 @@ export const hasTrailingZipArchive = async (
   return false;
 };
 
-export const zipPackageFormatForPath = (
-  path: string,
-): ZipPackageFormat | undefined => {
+type ZipPackageName = ZipPackageFormat | "aar" | "aab";
+const zipPackageName = (path: string): ZipPackageName | undefined => {
   const lower = path.toLowerCase();
   if (lower.endsWith(".zip")) return "zip";
   if (lower.endsWith(".ipa")) return "ipa";
-  if (lower.endsWith(".aab")) return "zip";
+  if (lower.endsWith(".aab")) return "aab";
+  if (lower.endsWith(".aar")) return "aar";
   if (lower.endsWith(".apk")) return "apk";
   if (lower.endsWith(".msix") || lower.endsWith(".msixbundle")) return "msix";
   if (lower.endsWith(".appx") || lower.endsWith(".appxbundle")) return "appx";
   if (lower.endsWith(".hap")) return "hap";
   if (lower.endsWith(".hsp")) return "hsp";
-  return undefined;
+  return ZIP_JVM_ARCHIVE_FORMATS.find((format) => lower.endsWith(`.${format}`));
+};
+
+const inventoryFormat = (name: ZipPackageName): ZipPackageFormat =>
+  name === "aab" || name === "aar" ? "zip" : name;
+
+export const zipPackageFormatForPath = (
+  path: string,
+): ZipPackageFormat | undefined => {
+  const name = zipPackageName(path);
+  return name === undefined ? undefined : inventoryFormat(name);
+};
+
+export type AndroidZipProbe = "manifest-or-dex" | "dex-only";
+
+export const zipRootPackageSelection = (
+  path: string,
+): {
+  readonly format: ZipPackageFormat;
+  readonly androidProbe: AndroidZipProbe | null;
+} => {
+  const name =
+    path.slice(-4).toLowerCase() === ".app"
+      ? "app-pack"
+      : (zipPackageName(path) ?? "zip");
+  const androidProbe =
+    name === "aar"
+      ? "dex-only"
+      : name === "zip" || isZipJvmArchiveFormat(name)
+        ? "manifest-or-dex"
+        : null;
+  return { format: inventoryFormat(name), androidProbe };
 };
 
 export const zipRootPackageFormat = (path: string): ZipPackageFormat =>
-  path.slice(-4).toLowerCase() === ".app"
-    ? "app-pack"
-    : (zipPackageFormatForPath(path) ?? "zip");
+  zipRootPackageSelection(path).format;
 
 export const ZIP_NON_ENTRY_LIMITATION =
   "ZIP inventory lists central-directory entries only. Non-entry bytes, including leading bytes before the first entry such as a self-extractor stub, an APK Signing Block before the central directory or a ZIP comment after it, are not occurrences.";

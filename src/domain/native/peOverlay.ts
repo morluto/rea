@@ -108,6 +108,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "windows-shortcut",
   "perf-data",
   "python-pyc",
+  "jvm-class",
   "baml",
   "devicetree",
   "esp-nvs",

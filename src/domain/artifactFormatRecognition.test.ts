@@ -898,12 +898,10 @@ it("recognizes a Linux romfs image from its -rom1fs- prefix", () => {
   );
 });
 
-it("recognizes EVTX by its complete signature, independently of structural validity", () => {
-  expect(recognize(Buffer.from("ElfFile\0"))).toMatchObject(
-    recognizedFormat("evtx"),
-  );
+it("recognizes EVTX by its signature or a file cut inside it, independently of structural validity", () => {
+  for (const bytes of [Buffer.from("ElfFile\0"), Buffer.from("ElfFile")])
+    expect(recognize(bytes)).toMatchObject(recognizedFormat("evtx"));
   for (const bytes of [
-    Buffer.from("ElfFile"),
     Buffer.from("ElfFIle\0"),
     Buffer.from("ElfFileX"),
     Buffer.from("ElfChnk\0"),

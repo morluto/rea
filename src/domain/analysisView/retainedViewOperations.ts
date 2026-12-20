@@ -114,6 +114,7 @@ export const RETAINED_VIEW_OPERATIONS = {
   inspect_web_page: AGENT_BUDGET,
   observe_web_execution: AGENT_BUDGET,
   decode_android_resources: AGENT_BUDGET,
+  decompile_jvm_artifact: AGENT_BUDGET,
   trace_android_references: AGENT_BUDGET,
   extract_artifact: AGENT_BUDGET,
   trace_web_source_location: AGENT_BUDGET,

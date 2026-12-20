@@ -82,6 +82,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   "windows-shortcut": "artifact",
   "perf-data": "artifact",
   "python-pyc": "artifact",
+  "jvm-class": "artifact",
   baml: "artifact",
   devicetree: "artifact",
   "esp-nvs": "artifact",
