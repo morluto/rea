@@ -1581,6 +1581,7 @@
 * **website:** resume showcase rotation when reduced motion is off ([#20950](https://github.com/morluto/rea/issues/20950)) ([7624d56](https://github.com/morluto/rea/commit/7624d5698a67cb4dc9cb2f24bb48346e739f5098))
 * **website:** retain breadcrumb current labels outside wrapped links ([#21587](https://github.com/morluto/rea/issues/21587)) ([b942b4d](https://github.com/morluto/rea/commit/b942b4d8a78b5a37c7bec7f54ab238b2650b15b9))
 * **website:** retain breadcrumb metadata when the current page is linked ([#21849](https://github.com/morluto/rea/issues/21849)) ([b3bd90e](https://github.com/morluto/rea/commit/b3bd90ea5019c44f9d0fb146b48932f9af617e45))
+* **website:** retain destinations of titled icon links in Markdown exports ([#22478](https://github.com/morluto/rea/issues/22478)) ([2789ad9](https://github.com/morluto/rea/commit/2789ad937b541e09145ba878b201fc9135cba75b))
 * **website:** retain external link audit results after text read failures ([#21512](https://github.com/morluto/rea/issues/21512)) ([13be306](https://github.com/morluto/rea/commit/13be3067747649d2a8db11432ce11b03efdc8267))
 * **website:** retain image link alternatives in breadcrumb metadata ([#21629](https://github.com/morluto/rea/issues/21629)) ([d4c33c5](https://github.com/morluto/rea/commit/d4c33c5cf046c90d9275478152b693c6be7533f8))
 * **website:** retain image-only guide titles and section labels in search ([#21545](https://github.com/morluto/rea/issues/21545)) ([c29a6c9](https://github.com/morluto/rea/commit/c29a6c9571a69ab9fb559383dc5a1f8da14cf030))
