@@ -102,6 +102,15 @@ void testMissingExpectedTrusteeRefusal() {
          "missing current-user trustee reports observed readback with ERROR_ACCESS_DENIED");
 }
 
+void testProtectedRepairSelection() {
+  expect(rea::privateDaclNeedsProtectedRepair({true, 3, false, false}),
+         "a populated DACL without the protected bit selects the post-creation repair");
+  expect(!rea::privateDaclNeedsProtectedRepair({true, 2, true, false}),
+         "an already protected DACL does not repeat the repair");
+  expect(!rea::privateDaclNeedsProtectedRepair({false, 0, false, false}),
+         "an absent DACL is refused rather than repaired");
+}
+
 }
 
 int main() {
@@ -110,6 +119,7 @@ int main() {
   testUnprotectedRootRefusal();
   testUnrelatedPrincipalRefusal();
   testMissingExpectedTrusteeRefusal();
+  testProtectedRepairSelection();
   if (failures != 0) {
     std::cerr << failures << " assertion(s) failed\n";
     return EXIT_FAILURE;

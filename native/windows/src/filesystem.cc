@@ -127,6 +127,8 @@ struct Security {
   std::vector<unsigned char> acl;
   SECURITY_DESCRIPTOR descriptor{};
   PSID userSid() const { return reinterpret_cast<const TOKEN_USER*>(user.data())->User.Sid; }
+  PSID systemSid() const { return const_cast<unsigned char*>(system.data()); }
+  PACL dacl() const { return reinterpret_cast<PACL>(const_cast<unsigned char*>(acl.data())); }
   Security() {
     Handle token;
     HANDLE raw;
@@ -152,6 +154,43 @@ struct Security {
   }
 };
 
+class PrivateDaclSnapshot {
+ public:
+  PrivateDaclSnapshot(HANDLE handle, const std::wstring& path) {
+    const DWORD code = GetSecurityInfo(handle, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                                       &owner_, nullptr, &acl_, nullptr, &raw_);
+    if (code != ERROR_SUCCESS) throw Failure("Read private DACL by handle failed", path, code);
+    require(GetSecurityDescriptorControl(raw_, &control_, &revision_), "Read DACL control flags failed", path);
+  }
+  PrivateDaclSnapshot(const PrivateDaclSnapshot&) = delete;
+  PrivateDaclSnapshot& operator=(const PrivateDaclSnapshot&) = delete;
+  ~PrivateDaclSnapshot() { LocalFree(raw_); }
+  PSID owner() const { return owner_; }
+  PACL acl() const { return acl_; }
+  PrivateDaclReadback readback(const Security& expected) const {
+    return {acl_ != nullptr && (control_ & SE_DACL_PRESENT) != 0,
+            acl_ == nullptr ? 0u : static_cast<std::uint32_t>(acl_->AceCount), (control_ & SE_DACL_PROTECTED) != 0,
+            EqualSid(expected.userSid(), expected.systemSid()) != FALSE};
+  }
+
+ private:
+  PSID owner_ = nullptr;
+  PACL acl_ = nullptr;
+  PSECURITY_DESCRIPTOR raw_ = nullptr;
+  SECURITY_DESCRIPTOR_CONTROL control_ = 0;
+  DWORD revision_ = 0;
+};
+
+static void hardenCreatedPrivateDacl(HANDLE handle, const Security& security, const std::wstring& path) {
+  if (!privateDaclNeedsProtectedRepair(PrivateDaclSnapshot(handle, path).readback(security))) return;
+  const DWORD applied = SetSecurityInfo(handle, SE_FILE_OBJECT,
+                                        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                                        nullptr, nullptr, security.dacl(), nullptr);
+  require(applied == ERROR_SUCCESS, "Re-apply the protected private DACL after creation failed", path, applied);
+  require(!privateDaclNeedsProtectedRepair(PrivateDaclSnapshot(handle, path).readback(security)),
+          "Created private DACL still allows inheritance after it was re-applied", path, ERROR_ACCESS_DENIED);
+}
+
 static Handle createRelative(HANDLE parent, const std::wstring& name, DWORD access, bool directory,
                              Security& security, const std::wstring& path) {
   require(!name.empty() && name.find_first_of(L"\\/:\"<>|?*") == std::wstring::npos && name.size() < 32768,
@@ -164,7 +203,7 @@ static Handle createRelative(HANDLE parent, const std::wstring& name, DWORD acce
   InitializeObjectAttributes(&attributes, &coordinate, OBJ_CASE_INSENSITIVE, parent, &security.descriptor);
   IO_STATUS_BLOCK observation{};
   HANDLE raw = INVALID_HANDLE_VALUE;
-  const auto status = NtCreateFile(&raw, access | SYNCHRONIZE, &attributes, &observation, nullptr,
+  const auto status = NtCreateFile(&raw, access | SYNCHRONIZE | WRITE_DAC, &attributes, &observation, nullptr,
                                    FILE_ATTRIBUTE_NORMAL,
                                    directory ? FILE_SHARE_READ | FILE_SHARE_DELETE : FILE_SHARE_READ,
                                    FILE_CREATE,
@@ -226,26 +265,13 @@ static Handle openRelative(HANDLE parent, const std::wstring& name, DWORD access
 
 static void verifyPrivate(HANDLE handle, const std::wstring& path, bool root) {
   Security expected;
-  PSID owner = nullptr;
-  PACL acl = nullptr;
-  PSECURITY_DESCRIPTOR raw = nullptr;
-  const DWORD code = GetSecurityInfo(handle, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
-                                     &owner, nullptr, &acl, nullptr, &raw);
-  if (code != ERROR_SUCCESS) throw Failure("Read private DACL by handle failed", path, code);
-  const auto descriptor = std::unique_ptr<void, decltype(&LocalFree)>(raw, LocalFree);
-  require(owner != nullptr && EqualSid(owner, expected.userSid()), "Private object owner is not the current user", path,
-          ERROR_ACCESS_DENIED);
-  SECURITY_DESCRIPTOR_CONTROL control;
-  DWORD revision;
-  require(GetSecurityDescriptorControl(raw, &control, &revision), "Read DACL control flags failed", path);
-  PrivateDaclTrusteeVerifier trustees({
-      acl != nullptr && (control & SE_DACL_PRESENT) != 0,
-      acl == nullptr ? 0u : static_cast<std::uint32_t>(acl->AceCount),
-      (control & SE_DACL_PROTECTED) != 0,
-      EqualSid(expected.userSid(), expected.system.data()) != FALSE,
-  });
+  const PrivateDaclSnapshot observed(handle, path);
+  require(observed.owner() != nullptr && EqualSid(observed.owner(), expected.userSid()),
+          "Private object owner is not the current user", path, ERROR_ACCESS_DENIED);
+  PrivateDaclTrusteeVerifier trustees(observed.readback(expected));
   if (const auto admission = trustees.verifyAdmission(root); !admission.ok)
     throw Failure(admission.constraint, path, admission.win32Code);
+  const auto acl = observed.acl();
   for (DWORD index = 0; index < acl->AceCount; ++index) {
     void* rawAce;
     require(GetAce(acl, index, &rawAce), "Read private DACL entry failed", path);
@@ -402,6 +428,7 @@ void createRuntime(const std::wstring& parentPath, const std::wstring& prefix,
                                       DELETE | FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | READ_CONTROL,
                                       true, security, owner->path);
     owner->parents.back() = openComponent(parent->path, 0, true, FILE_SHARE_READ | FILE_SHARE_WRITE);
+    hardenCreatedPrivateDacl(owner->directory.get(), security, owner->path);
     verifyPrivate(owner->directory.get(), owner->path, true);
   } catch (Failure& primary) {
     cleanupFailedRuntime(owner, primary);
@@ -455,6 +482,7 @@ static void directory(Runtime& root, const std::wstring& relative) {
     auto created = createRelative(parent->get(), path.substr(path.find_last_of(L'\\') + 1),
                                   FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | READ_CONTROL,
                                   true, security, path);
+    hardenCreatedPrivateDacl(created.get(), security, path);
     verifyPrivate(created.get(), path, false);
   } catch (const Failure& failure) {
     if (failure.win32 != ERROR_ALREADY_EXISTS && failure.win32 != ERROR_FILE_EXISTS) throw;
@@ -472,6 +500,7 @@ static Handle createPrivateFile(Runtime& root, const std::wstring& relative,
   Security security;
   auto file = createRelative(parent->get(), path.substr(path.find_last_of(L'\\') + 1),
                               access, false, security, path);
+  hardenCreatedPrivateDacl(file.get(), security, path);
   verifyPrivate(file.get(), path, false);
   return file;
 }

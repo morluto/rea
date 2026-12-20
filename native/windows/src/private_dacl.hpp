@@ -32,6 +32,10 @@ inline std::string formatPrivateDaclTrusteeReadback(const char* constraint,
   return text;
 }
 
+inline bool privateDaclNeedsProtectedRepair(const PrivateDaclReadback& readback) {
+  return readback.hasAcl && !readback.protectedDacl;
+}
+
 class PrivateDaclTrusteeVerifier {
  public:
   explicit PrivateDaclTrusteeVerifier(PrivateDaclReadback readback) noexcept
