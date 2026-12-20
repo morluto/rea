@@ -106,6 +106,7 @@ class ContractInventory {
     string,
     { readonly start: number; readonly end: number }
   >();
+  readonly checkedResponseSources = new Set<string>();
   readonly diagnostics: ApiContractDiagnostic[] = [];
   readonly #diagnosticPointers = new Map<
     ApiContractDiagnostic["code"],
@@ -533,6 +534,9 @@ function* collectResponseReferences(
     }
     return ok(undefined);
   }
+  const sourceChecked =
+    referenced && inventory.checkedResponseSources.has(operationPointer);
+  if (sourceChecked && operation === undefined) return ok(undefined);
   const start = rows.length;
   let examined = 0;
   for (const status in responses) {
@@ -542,7 +546,10 @@ function* collectResponseReferences(
     if (!examinedAdmission.ok) return examinedAdmission;
     const response = asRecord(responses[status]);
     let source: string | undefined;
-    if (response === undefined || !responseStatus.test(status)) {
+    if (
+      !sourceChecked &&
+      (response === undefined || !responseStatus.test(status))
+    ) {
       source = `${pointer}/${escapeJsonPointerToken(status)}`;
       const diagnosed = inventory.diagnostic(
         "invalid-operation-responses",
@@ -552,8 +559,8 @@ function* collectResponseReferences(
           : "A response status must be default, a status code, or a range such as 2XX.",
       );
       if (!diagnosed.ok) return diagnosed;
-      if (response === undefined) continue;
     }
+    if (response === undefined) continue;
     if (operation === undefined || !Object.hasOwn(response, "$ref")) continue;
     source ??= `${pointer}/${escapeJsonPointerToken(status)}`;
     const reference = response.$ref;
@@ -577,11 +584,14 @@ function* collectResponseReferences(
       ...resolved.value,
     });
   }
-  if (referenced && operation !== undefined)
-    inventory.sharedResponseRanges.set(operationPointer, {
-      start,
-      end: rows.length,
-    });
+  if (referenced) {
+    inventory.checkedResponseSources.add(operationPointer);
+    if (operation !== undefined)
+      inventory.sharedResponseRanges.set(operationPointer, {
+        start,
+        end: rows.length,
+      });
+  }
   return ok(undefined);
 }
 

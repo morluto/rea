@@ -886,6 +886,31 @@ it("diagnoses a shadowed shared operation's responses", () => {
   expect(value.source_coverage.status).toBe("partial");
 });
 
+it("charges a shadowed shared operation's response checks once", () => {
+  const paths = Object.fromEntries(
+    Array.from({ length: 120 }, (_, index) => [
+      `/endpoint-${index}`,
+      {
+        $ref: "#/components/pathItems/Shared",
+        get: { responses: { "200": { description: "Inline" } } },
+      },
+    ]),
+  );
+  const responses = Object.fromEntries(
+    Array.from({ length: 500 }, (_, index) => [
+      `s${index}`,
+      { description: "ok" },
+    ]),
+  );
+  const value = report({
+    ...document(paths),
+    components: { pathItems: { Shared: { get: { responses } } } },
+  });
+  expect(value.operations).toHaveLength(120);
+  expect(value.diagnostics).toHaveLength(500);
+  expect(value.response_references).toEqual([]);
+});
+
 it("bounds an expanded inline response key before retaining its pointer", () => {
   const result = parse(
     document({
