@@ -99,9 +99,17 @@ const keyBinding = (tokens, start, groups) => {
   const token = tokens[start];
   if (token?.kind === "id")
     return { binding: token.text, member: true, end: start + 1 };
-  if (token?.text !== "{") return undefined;
   const close = groups.get(start);
   if (close === undefined) return undefined;
+  if (token?.text === "[") {
+    const field = tokens[start + 1];
+    return close === start + 2 &&
+      field?.kind === "id" &&
+      KEY_FIELDS.includes(field.text)
+      ? { binding: field.text, member: false, end: close + 1 }
+      : undefined;
+  }
+  if (token?.text !== "{") return undefined;
   for (let index = start + 1; index < close; index += 1) {
     const field = tokens[index];
     if (

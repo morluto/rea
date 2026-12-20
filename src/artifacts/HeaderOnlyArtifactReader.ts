@@ -1,4 +1,9 @@
 import { readArtifactFileBytes } from "./ArtifactFileRange.js";
+import {
+  BINARY_PLIST_HEADER_BYTES,
+  endsInsideBinaryPlistMagic,
+  hasBinaryPlistHeaderPrefix,
+} from "../domain/apple/appleArchiveFormat.js";
 import { hasHermesBytecodeHeader } from "../domain/javascript/hermesBytecode.js";
 import { truncatedInput } from "../domain/parseFailure.js";
 import {
@@ -20,6 +25,15 @@ const headers = {
     malformed: "Hermes bytecode magic does not match",
     required:
       "Hermes bytecode header needs its 8-byte magic and 4-byte version",
+  },
+  plist: {
+    label: "plist",
+    bytes: BINARY_PLIST_HEADER_BYTES,
+    matches: (prefix: Uint8Array, fileSize: number) =>
+      hasBinaryPlistHeaderPrefix(prefix) ||
+      endsInsideBinaryPlistMagic(prefix, fileSize),
+    required: `Binary plist header needs ${String(BINARY_PLIST_HEADER_BYTES)} bytes`,
+    admitsOtherEncodings: true,
   },
   "windows-shortcut": {
     label: "Windows shortcut",
@@ -53,8 +67,14 @@ export class HeaderOnlyArtifactReader extends PositionalArtifactReader<never> {
       initial.size,
       signal,
     );
-    if (!header.matches(prefix, initial.size))
+    if (!header.matches(prefix, initial.size)) {
+      if ("admitsOtherEncodings" in header)
+        return {
+          entries: [],
+          coverage: { status: "complete", limitations: [] },
+        };
       throw malformedArtifact(this.format, header.malformed);
+    }
     if (available < header.bytes)
       throw artifactParseFailure(
         truncatedInput(

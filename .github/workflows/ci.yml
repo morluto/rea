@@ -70,6 +70,7 @@ jobs:
       qualification_run_id: ${{ steps.qualification.outputs.run_id }}
       code: ${{ steps.plan.outputs.code }}
       comment_merge: ${{ steps.comments.outputs.merge }}
+      comment_base: ${{ steps.comment_baseline.outputs.base }}
       build_cache: >-
         ${{ steps.plan.outputs.runtime == 'true' ||
            steps.plan.outputs.package == 'true' ||
@@ -179,6 +180,17 @@ jobs:
           CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           CI_BASELINE_EVENT: schedule
         run: node scripts/ci/baseline.mjs
+      - name: Find the last successful push for comment checks
+        id: comment_baseline
+        if: github.event_name == 'push' && inputs.source_sha == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.sha }}
+          CI_REPOSITORY: ${{ github.repository }}
+          CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          CI_BASELINE_EVENT: push
+          CI_PUSH_BEFORE: ${{ github.event.before }}
+        run: node scripts/ci/baseline.mjs
       - name: Prepare parser for TypeScript line deletions
         id: comments
         if: github.event_name == 'pull_request' && env.CI_FULL != 'true'
@@ -259,11 +271,20 @@ jobs:
         if: github.event_name == 'push' && inputs.source_sha == ''
         env:
           PUSH_BASE: ${{ github.event.before }}
+          CHECKED_BASE: ${{ needs.changes.outputs.comment_base }}
         run: |
-          if ! git cat-file -e "${PUSH_BASE:?}^{commit}" 2>/dev/null; then
-            git fetch --no-tags --depth=1 origin "$PUSH_BASE"
+          check_comments_since() {
+            if ! git cat-file -e "$1^{commit}" 2>/dev/null; then
+              git fetch --no-tags --depth=1 origin "$1"
+            fi
+            npm run lint:comments -- --staged "$1"
+          }
+          check_comments_since "${PUSH_BASE:?}"
+          if [[ -z "$CHECKED_BASE" ]]; then
+            echo "::warning::No verified earlier push. Only the current push was checked for comments."
+          elif [[ "$CHECKED_BASE" != "$PUSH_BASE" ]]; then
+            check_comments_since "$CHECKED_BASE"
           fi
-          npm run lint:comments -- --staged "$PUSH_BASE"
       - name: Restore static task cache
         if: needs.changes.outputs.code == 'true'
         id: static-cache

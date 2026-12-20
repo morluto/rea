@@ -165,6 +165,8 @@ await test("a stale code copy cannot replace another button's announcement or se
     route.fulfill({
       contentType: "text/html",
       body: `<!doctype html>
+        <section id="guide"><h2>Guide</h2></section>
+        <script type="application/json" id="section-markdown">{"guide":"# Guide"}</script>
         <button data-copy="first">First</button><code id="first">one</code>
         <button data-copy="second">Second</button><code id="second">two</code>
         <p id="copy-status" role="status"></p>
@@ -215,6 +217,28 @@ await test("a stale code copy cannot replace another button's announcement or se
   assert.equal(await page.evaluate(() => getSelection().toString()), "two");
   assert.equal(await first.textContent(), "First");
   assert.equal(await second.textContent(), "Selected");
+
+  const section = page.locator(".section-copy");
+  for (const [older, newer] of [
+    [section, first],
+    [first, section],
+  ]) {
+    await page.evaluate(() => {
+      getSelection().removeAllRanges();
+      const pending = Promise.withResolvers();
+      window.finishFirst = () => pending.reject(new Error("Denied"));
+      navigator.clipboard.writeText = () => {
+        navigator.clipboard.writeText = () => Promise.resolve();
+        return pending.promise;
+      };
+    });
+    await older.press("Enter");
+    await newer.press("Enter");
+    await page.evaluate(() => window.finishFirst());
+    assert.equal(await newer.textContent(), "Copied");
+    assert.equal(await page.locator(".section-selection").count(), 0);
+    assert.equal(await page.evaluate(() => getSelection().toString()), "");
+  }
 });
 
 await test("a future GitHub star timestamp cannot suppress cache refresh", async (t) => {

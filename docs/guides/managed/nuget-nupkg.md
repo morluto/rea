@@ -102,15 +102,26 @@ still succeeds with a limitation. OPC part names match without regard to ASCII
 case. Multiple equivalent ZIP member names leave the manifest ambiguous, even
 when the target exactly spells one member name.
 
-The `.nuspec` is chosen from a unique OPC relationship with Type
-`http://schemas.microsoft.com/packaging/2010/07/manifest` when that target
-exists in the ZIP. `TargetMode` must be omitted or exactly `Internal` for
+REA selects a single ZIP member across eligible OPC relationships with
+Type `http://schemas.microsoft.com/packaging/2010/07/manifest`. Several
+relationships can resolve to that same member.
+`TargetMode` must be omitted or exactly `Internal` for
 the relationship to select a package member. Both `Relationships` and
 `Relationship` must use the OPC relationships namespace. The inspector skips
 other child elements and considers eligible relationships beside them.
-Without an eligible target, it
-uses a unique `.nuspec` at the package root. Multiple conflicting manifests
-are not decoded.
+
+Check `nuspec.path` and `nuspec.source` to identify which member supplied
+the package identity. For example, consider a ZIP containing `Root.nuspec`
+and `content/Other.nuspec`.
+
+- With no eligible target, REA selects `Root.nuspec` with source
+  `root-nuspec`.
+- Targets `/CONTENT/OTHER.nuspec` and `/content/./Other.nuspec` both select
+  `content/Other.nuspec` with source `opc-relationship`. Its role in
+  `contents` remains `content`.
+- Change the second target to `/Root.nuspec` and the relationships select
+  two different members. Both `nuspec` and `identity` become `null` even
+  though only one manifest is at the root.
 
 ## Limits and failures
 

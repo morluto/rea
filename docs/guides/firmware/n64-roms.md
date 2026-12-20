@@ -156,8 +156,16 @@ To read the game code in a loader that accepts a raw big-endian MIPS image:
 2. Run `rea extract-artifact ./game.z64 --output-root /absolute/new-directory --json`
    with a fresh output directory. Locate `program.z64` in `artifacts` by its
    `relative_path`. The extraction result omits the boot address.
-3. Open `program.z64` as big-endian 32-bit MIPS (VR4300).
-4. Map file offset `0x1000` at `boot_address`, and start disassembly there.
+3. Check the size of `program.z64` before mapping it. Reading the first
+   four-byte instruction at offset `0x1000` requires at least `0x1004`
+   bytes. Obtain a longer capture if the file ends earlier.
+4. Open `program.z64` as big-endian 32-bit MIPS (VR4300).
+5. Map file offset `0x1000` at `boot_address`, and start disassembly there.
+
+For example, a 4,098-byte z64 capture can report a boot address and yield
+all three members, including a complete `ipl3.bin`. Its extracted
+`program.z64` still has only two bytes after IPL3. Any zero padding used
+for the checksum calculation adds no bytes to the extracted program.
 
 ## Verification scope
 
