@@ -315,6 +315,16 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
             self.assertEqual(AUDIT.probe_url("https://github.com/morluto/rea")["status"], "ok")
         lookup.assert_called_once_with("repos/morluto/rea")
 
+    def test_github_object_routes_require_object_responses(self):
+        for route in ("", "/issues/7", "/pull/7", "/commit/abcd", "/releases/latest", "/releases/tag/v1"):
+            for payload in (None, [], "unavailable"):
+                with self.subTest(route=route, payload=payload), patch.object(AUDIT, "github_api", return_value=payload):
+                    report = AUDIT.probe_url("https://github.com/example/project" + route)
+                    self.assertEqual(report["status"], "unknown")
+        with patch.object(AUDIT, "github_api", return_value=[]):
+            sha = "a" * 40
+            self.assertEqual(AUDIT.probe_url(f"https://github.com/example/project/tree/{sha}")["status"], "ok")
+
     def test_repository_urls_keep_the_repository_lookup(self):
         sha = "a" * 40
         for value, endpoint, response in (
@@ -632,6 +642,24 @@ class WebsiteMetaRefreshReferenceChecks(unittest.TestCase):
             "index.html: missing local target: missing.html",
             "index.html: missing local target: missing notes.html",
         ])
+
+    def test_refresh_delays_with_leading_and_repeated_decimal_points(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            (site / "index.html").write_text(
+                '<meta http-equiv="refresh" content=".5; url=gone.html">'
+                '<meta http-equiv="refresh" content="1.2.3; url=https://example.org/next">'
+                '<meta http-equiv="refresh" content=".; url=ignored.html">'
+                '<meta http-equiv="refresh" content="..5; url=ignored.html">'
+            )
+            errors = VERIFY.check_site(site)[3]
+            links = AUDIT.external_links(root).links
+        self.assertEqual([error for error in errors if "missing local target" in error], [
+            "index.html: missing local target: gone.html",
+        ])
+        self.assertEqual(list(links), ["https://example.org/next"])
 
     def test_refresh_uses_the_rest_of_an_unclosed_quoted_target(self):
         with tempfile.TemporaryDirectory() as directory:

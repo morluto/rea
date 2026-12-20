@@ -278,6 +278,7 @@ def prepare_markdown(site):
 
     indexes = {}
     count = 0
+    outputs = []
     indexable_paths = []
     for path, source, metadata in indexable_pages(site):
         indexable_paths.append(path)
@@ -334,7 +335,9 @@ def prepare_markdown(site):
             source = source[:body_end] + section_payload(main, canonical) + source[body_end:]
         if head_end is not None:
             source = source[:head_end] + links + source[head_end:]
-        sidecar.write_text(f"---\n{header}---\n\n{markdown}\n", encoding="utf-8")
+        outputs.append((path, source, sidecar, f"---\n{header}---\n\n{markdown}\n"))
+    for path, source, sidecar, content in outputs:
+        sidecar.write_text(content, encoding="utf-8")
         path.write_text(source, encoding="utf-8")
         count += 1
     for edition, guides in indexes.items():

@@ -154,6 +154,7 @@ function initializeHomeNavigation() {
     );
   };
   const isPlainClick = (event) =>
+    !event.currentTarget.hasAttribute("download") &&
     !event.defaultPrevented &&
     sameTabTarget(event.currentTarget) &&
     event.button === 0 &&

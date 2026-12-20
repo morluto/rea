@@ -1220,6 +1220,28 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertTrue(any("cannot be read" in error and member.filename in error for error in errors))
             self.assertIn("Notes example ZIP has missing source: notes-example/main.js", errors)
 
+    def test_notes_download_survives_partial_write(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            source = site / "examples/notes-electron"
+            source.mkdir(parents=True)
+            for name in PREPARE.EXAMPLE_FILES:
+                (source / name).write_bytes(b"example")
+            archive = site / PREPARE.NOTES_DOWNLOAD_PATH
+            archive.write_bytes(b"published")
+            write = Path.write_bytes
+
+            def partial_write(path, data):
+                write(path, data[:4])
+                raise OSError("disk full")
+
+            with patch.object(Path, "write_bytes", partial_write), self.assertRaisesRegex(OSError, "disk full"):
+                PREPARE.prepare_notes_example(site)
+            self.assertEqual(archive.read_bytes(), b"published")
+            self.assertCountEqual(archive.parent.iterdir(), [source, archive])
+            PREPARE.prepare_notes_example(site)
+            self.assertEqual(VERIFY.check_example_archive(site), [])
+
     def test_invalid_utf8_archive_names_are_reported(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -1543,6 +1565,15 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             record = {**person, "avatar_url": base + path}
             WEBSITE.checked_contributors({**snapshot, "contributors": [record]})
 
+    def test_contributor_profile_cannot_match_a_multi_segment_login(self):
+        snapshot = json.loads((ROOT / "website/public/contributors/people.json").read_text())
+        person = {**snapshot["contributors"][0], "type": "User"}
+        for login, path in (("user/project", "user/project"), ("user/project", "user%2Fproject"),
+                            ("..", "%2E%2E"), ("user\\project", "user%5Cproject")):
+            record = {**person, "login": login, "html_url": "https://github.com/" + path}
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "username"):
+                WEBSITE.checked_contributors({**snapshot, "contributors": [record]})
+
     def test_contributor_profile_matches_login_and_keeps_app_urls(self):
         snapshot = json.loads((ROOT / "website/public/contributors/people.json").read_text())
         WEBSITE.checked_contributors(snapshot)
@@ -1689,6 +1720,28 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     self.assertEqual(len(errors), 1)
                     self.assertIn("website-pages.yml", errors[0])
                     self.assertIn("2 deployment steps", errors[0])
+
+    def test_publisher_check_reports_an_unavailable_workflow_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for failure in (FileNotFoundError("missing"), PermissionError("denied")):
+                with self.subTest(failure=failure), patch.object(Path, "iterdir", side_effect=failure):
+                    errors = VERIFY.check_publisher(root)
+                    self.assertEqual(len(errors), 1)
+                    self.assertIn(".github/workflows", errors[0])
+                    self.assertIn(str(failure), errors[0])
+
+    def test_bad_workflow_timestamp_keeps_other_publisher_diagnostics(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            workflows = root / ".github/workflows"
+            workflows.mkdir(parents=True)
+            (workflows / "dated.yml").write_text("name: 2026-02-30")
+            for name in ("extra.yaml", "website-pages.yml"):
+                (workflows / name).write_text("jobs: {ship: {steps: [{uses: actions/deploy-pages@v4}]}}")
+            errors = VERIFY.check_publisher(root)
+            self.assertTrue(any("dated.yml" in error for error in errors))
+            self.assertTrue(any("extra.yaml" in error and "website-pages.yml" in error for error in errors))
 
     def test_bad_workflow_does_not_hide_duplicate_publishers(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -2363,6 +2416,19 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             (site / "zh-CN/guide-search.json").unlink()
             page.write_text('<html lang="zh-CN"><head><meta name="guide-search" content="../../guide-search.json"></head></html>')
             self.assertTrue(any("guide-search" in e for e in VERIFY.check_site(site)[3]))
+
+    def test_guide_results_report_duplicate_routes_and_keep_checking_sections(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text('<head><meta name="guide-search" content="guide-search.json"></head>')
+            (site / "demo.html").write_text('<h2 id="step">Step</h2>')
+            (site / "guide-search.json").write_text(json.dumps([
+                {"title": "Demo", "path": "demo.html", "sections": []},
+                {"title": "Other", "path": "demo.html", "sections": [["Old", "old"]]},
+            ]))
+            errors = VERIFY.check_site(site)[3]
+            self.assertIn("guide-search.json: duplicate guide path: demo.html", errors)
+            self.assertIn("guide-search.json: missing HTML fragment: demo.html#old", errors)
 
     def test_inline_svg_style_urls_are_checked_outside_templates(self):
         from website_references import html_references
@@ -3235,6 +3301,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
             (site / "downloads/guide.pdf").touch()
             source = (
                 '<meta http-equiv="refresh" content="5; URL=../downloads/guide.pdf">'
+                '<meta http-equiv="refresh" content=".5; URL=../downloads/guide.pdf">'
                 '<meta http-equiv="refresh" content="0; url=\'../downloads/guide.pdf\'">'
                 '<meta http-equiv="refresh" content="0; url=https://example.com/guide.pdf">'
                 '<meta http-equiv="refresh" content="5">'
@@ -3247,6 +3314,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
         self.assertEqual(
             output,
             '<meta http-equiv="refresh" content="5; URL=../../downloads/guide.pdf">'
+            '<meta http-equiv="refresh" content=".5; URL=../../downloads/guide.pdf">'
             '<meta http-equiv="refresh" content="0; url=&#x27;../../downloads/guide.pdf&#x27;">'
             '<meta http-equiv="refresh" content="0; url=https://example.com/guide.pdf">'
             '<meta http-equiv="refresh" content="5">'
