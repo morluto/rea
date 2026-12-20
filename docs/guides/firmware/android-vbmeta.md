@@ -96,8 +96,10 @@ When the range is non-empty, extraction writes:
 | `descriptor-<index>-<name>.bin` | one complete stored descriptor, including its 16-byte header |
 
 Descriptor indexes start at zero. Names are `property`, `hashtree`, `hash`,
-`kernel-cmdline`, `chain-partition`, or `unknown`. Each child records its file
-offset, size, index, and exact tag in `android-vbmeta-descriptor` metadata.
+`kernel-cmdline`, `chain-partition`, or `unknown`. Each child occurrence
+records its file offset and size in `source_location` and `declared_size`; its
+`android-vbmeta-descriptor` metadata records the index, exact tag, tag name,
+and descriptor size.
 These bytes are copied from the carrier; decoded fields are not serialized
 back into a replacement descriptor. If a malformed descriptor stops the walk,
 the descriptors before it remain available as children alongside the header's

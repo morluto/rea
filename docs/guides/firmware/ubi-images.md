@@ -106,14 +106,33 @@ replaces the `volumes` array with `volume_count` and
 
 For each `(vol_id, lnum)` the copy with the highest `sqnum` wins; older
 copies are counted as stale. Two copies with the same `sqnum` refuse the
-image, as in Linux UBI, since neither is newer. As in Linux UBI, a newer copy whose `copy_flag`
-marks a wear-leveling copy wins only when its data matches its VID
-`data_crc`; otherwise the older copy is used and the inventory names that
-limitation. A static volume holds LEBs `0` to
+image, as in Linux UBI, since neither is newer. A newer wear-leveling
+copy (`copy_flag` set) wins only when its data matches its VID `data_crc`.
+If it fails that check and the older block is also a wear-leveling copy,
+the older copy must pass its own check before REA can use it.
+
+A static volume holds LEBs `0` to
 `used_ebs - 1`, each contributing its VID `data_size` bytes, so the last LEB
 stops at its stored size. A dynamic volume holds full usable LEBs
 (`leb_size - data_pad`) from LEB 0 to its highest mapped LEB; trailing
 unmapped LEBs are not part of the output.
+
+### Check which wear-leveling copy survived
+
+A mapped LEB can still be unreadable. For example, take a dynamic volume
+with just LEB 0, stored in two wear-leveling copies at PEB 2 and PEB 3.
+PEB 3 has the higher `sqnum`. In each case below, `mapped_leb_count` is 1
+and `missing_leb_count` is 0.
+
+| Copies passing the data CRC check | `source_ranges` | `hash_status` |
+| --------------------------------- | --------------- | ------------- |
+| Both                              | PEB 3           | `verified`    |
+| Only PEB 2                        | PEB 2           | `verified`    |
+| Neither                           | Empty           | `unavailable` |
+
+When neither copy passes, the volume stays listed with `extractable: false`
+and `data_bytes: null`. Check those fields before treating a volume with
+no missing blocks as ready to extract.
 
 ### Trace extracted bytes to physical eraseblocks
 

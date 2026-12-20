@@ -41,9 +41,9 @@ DOCTYPE, or has no `Event`/`System` element keeps its header facts and reports
 the reason in `xml_problem`; its XML-derived fields stay `null`. One such
 record does not end the walk or discard its neighbours. `summary.events_without_xml`
 counts them, and `source_coverage.event_xml` is `decoded` only when every
-listed record's document was read. Typed payload values, event templates,
-substitution arrays, `UserData` contents and per-record checksums are not
-resolved.
+listed record's document was read. REA reads `EventData` values as text.
+It does not resolve event templates, substitution arrays or per-record
+checksums.
 
 An ordinary Windows record's payload is a BinXML token stream, not serialized
 XML, so its document is reported as `xml_problem: "binary-xml"` — unsupported
@@ -55,6 +55,23 @@ and the count that reached it; `source_coverage.xml_projection_limit` says
 whether the ceiling refused any listed record. Handling the ceiling is the
 record's own `Data` shape, not `max_records`, which pages records rather than
 bounding one record's nodes.
+
+## Interpret a decoded document with no payload values
+
+Check `source_coverage.typed_payload_values` separately from `event_xml`.
+For example, each of these one-record pages reports `event_xml: "decoded"`.
+The text inside `EventData` determines whether the page has a payload value.
+
+| XML fragment                | Reported `data`                   | `typed_payload_values` |
+| --------------------------- | --------------------------------- | ---------------------- |
+| `<EventData/>`              | Empty array                       | `not-decoded`          |
+| `<Data Name="n"/>`          | One entry with `value: null`      | `not-decoded`          |
+| `<Data Name="n">   </Data>` | One entry with three spaces       | `decoded`              |
+| `<Data Name="n">007</Data>` | One entry with the string `"007"` | `decoded`              |
+
+If `data` is empty, also check `user_data_element`. For example,
+`<UserData><EventXML><Field>x</Field></EventXML></UserData>` reports
+`"EventXML"` there. The fields inside that element remain undecoded.
 
 ## Match a record across pages and copies
 

@@ -27,7 +27,7 @@ configuration state:
   single-page blobs, and v2 multi-chunk `BLOB_IDX` + `BLOB_DATA` payloads with
   SHA-256 digests and bounded hex previews.
 - Mark an older setting `superseded: true` when a complete replacement for the
-  same namespace, key and type has a higher page sequence number or occupies a
+  same namespace, key bytes and type has a higher page sequence number or occupies a
   later slot on the same page.
 - Verify ESP-IDF `esp_rom_crc32_le(0xFFFFFFFF, ...)` checksums on every page
   header, 32-byte item header, and variable-length payload, and apply ESP-IDF's
@@ -45,6 +45,19 @@ if a newer copy of the string `host` fails its data CRC, both rows can show
 still show readable `value_text` with `completeness: "crc_mismatch"`. Treat
 the earlier copy as the last intact observation and check `anomalies` for
 the damaged page and slot.
+
+### When two complete settings show the same key
+
+Two `u32` entries in the same namespace can both display `é` and remain
+`superseded: false` even with complete coverage. For example, if the first
+slot stores `c3 a9` and the next stores `e9`, the second key displays as
+Latin-1 and appears in `anomalies`. Both values remain distinct. If both
+slots store `c3 a9`, the later complete entry supersedes the first.
+
+Before combining rows by their displayed key, check the original dump.
+The 16-byte key field starts eight bytes after each item's `file_offset`.
+For entries at offsets 96 and 128, compare the bytes starting at 104 and
+136 up to the first NUL in each field.
 
 ## CLI and MCP usage
 

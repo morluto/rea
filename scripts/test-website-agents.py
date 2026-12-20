@@ -528,6 +528,19 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertIn('alt="Quick start"', page.read_text())
             self.assertIn("# Quick start", page.with_suffix(".md").read_text())
 
+    def test_guide_index_keeps_one_visible_heading_per_section_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/index.html"
+            page.parent.mkdir()
+            page.write_text('<head></head><main><h1>Demo</h1>'
+                            '<section id="one"><h2 hidden>Old</h2><h2> </h2><h2>First</h2><h2>More</h2></section>'
+                            '<section id="two"><h2>First</h2></section></main>')
+            prepare_markdown(site)
+            guide, = json.loads((site / "guide-search.json").read_text())
+            self.assertEqual(guide["sections"], [["First", "one"], ["First", "two"]])
+            self.assertIn("More", page.with_suffix(".md").read_text())
+
     def test_guide_index_does_not_offer_invisible_section_names(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -727,6 +740,47 @@ class AgentPublishingChecks(unittest.TestCase):
                     ("Read notes", "https://rea.tools/guides/demo/more/"),
                     ("Download [WebAssembly]", "https://rea.tools/guides/demo/labels/"),
                     ("Start", "https://rea.tools/guides/demo/start/"),
+                ])
+
+    def test_icon_links_keep_svg_accessible_names_in_both_exports(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<head></head><main><section class="article-section" id="demo"><h2>Demo</h2>'
+                            '<a href="notes.pdf"><svg aria-label="Read [notes]"><title>Icon</title></svg></a>'
+                            '<a href="more"><svg aria-hidden="true" aria-label="Hidden"></svg>'
+                            '<svg aria-label="Details"></svg></a></section></main>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                rendered = BeautifulSoup(MarkdownIt().render(content), "html.parser")
+                self.assertEqual([(a.text, a["href"]) for a in rendered.select("a")], [
+                    ("Read [notes]", "https://rea.tools/guides/demo/notes.pdf"),
+                    ("Details", "https://rea.tools/guides/demo/more"),
+                ])
+
+    def test_icon_titles_survive_removal_of_graphics_from_both_exports(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
+                            '<h2>Guide</h2><a href="a"><svg><title>Get [PDF]</title></svg></a>'
+                            '<a href="b" title="Download"><svg aria-hidden="true"><title>Arrow</title></svg></a>'
+                            '<a href="c" aria-label="Help"><svg><title>Question</title></svg></a>'
+                            '<a href="d" title="Other">Visible</a>'
+                            '<a href="e"><span hidden><svg><title>Hidden</title></svg></span>'
+                            '<span aria-hidden="true"><svg><title>Decorative</title></svg></span>'
+                            '<span><svg><title>Wrapped PDF</title></svg></span></a>'
+                            '</section></main></body></html>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                rendered = BeautifulSoup(MarkdownIt().render(content), "html.parser")
+                self.assertEqual([(a.text, a["href"]) for a in rendered.select("a")], [
+                    (label, "https://rea.tools/guides/demo/" + suffix)
+                    for suffix, label in zip("abcde", ["Get [PDF]", "Download", "Help", "Visible", "Wrapped PDF"], strict=True)
                 ])
 
     def test_link_labels_with_unmatched_brackets_keep_destinations(self):

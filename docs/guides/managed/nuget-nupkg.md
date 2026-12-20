@@ -73,10 +73,28 @@ relationship diagnostics apply the same exclusion.
 `target_framework` and dependencies (`id`, `version` range as spelled,
 `include`, `exclude`). Ungrouped dependencies appear
 as a group with `target_framework: null` when the `.nuspec` has no `<group>`.
-Beside `<group>` elements, in any `<dependencies>` element, they are omitted and
+Beside NuGet `<group>` elements, in any `<dependencies>` element, they are omitted and
 a limitation gives their count: NuGet's restore-time reader ignores them, and
 `nuget pack` refuses that mix. Version ranges are recorded as text; restore
 results are unknown.
+
+Check the XML namespace before treating a group as a NuGet declaration.
+For example, suppose the package uses the default NuGet namespace and
+contains these dependencies.
+
+```xml
+<dependencies xmlns:ext="urn:example">
+  <ext:group targetFramework="net8.0">
+    <ext:dependency id="Grouped" />
+  </ext:group>
+  <dependency id="Declared" version="1.0" />
+</dependencies>
+```
+
+The foreign group leaves `Declared` visible with `target_framework: null`.
+Bind `ext` to the same namespace as the package instead and the result
+changes to `Grouped` under `net8.0`, with one omitted ungrouped dependency
+in `limitations`. The prefix itself can stay the same.
 
 `contents` lists file ZIP members with the stored ZIP `name`, a logical `path`
 (backslashes as `/`, leading `./` removed), uncompressed and compressed sizes,
