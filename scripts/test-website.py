@@ -358,6 +358,30 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
             self.assertEqual(page.read_text(), "previous")
             self.assertFalse((preview / "report.json").exists())
 
+    def test_link_report_protects_resolved_site_directories_before_discovery(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website").mkdir()
+            for name in ("public", "_site"):
+                actual = root / name
+                actual.mkdir()
+                alias = root / "website" / name
+                alias.symlink_to(actual, target_is_directory=True)
+                target = actual / "guide-search.json"
+                target.write_text("original")
+                for path in (target, alias / target.name):
+                    with (
+                        self.subTest(path=path),
+                        patch.object(AUDIT, "__file__", str(root / "scripts/audit-website-links.py")),
+                        patch.object(sys, "argv", ["audit", "--report", str(path)]),
+                        patch.object(AUDIT, "external_links", return_value=AUDIT.ExternalLinkDiscovery({}, [])) as discover,
+                        contextlib.redirect_stderr(io.StringIO()),
+                        self.assertRaises(SystemExit),
+                    ):
+                        AUDIT.main()
+                    discover.assert_not_called()
+                    self.assertEqual(target.read_text(), "original")
+
     def test_link_report_cannot_replace_publication_inputs(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
