@@ -665,6 +665,16 @@ it.each([
   },
 );
 
+it("retains runtime checks for unknown static task context input files", async () => {
+  expect(
+    await classifyPaths(["scripts/ci/static-task-context.reader.mjs"]),
+  ).toMatchObject({
+    code: true,
+    runtime: true,
+    testSelection: { mode: "full" },
+  });
+});
+
 it("retains runtime checks when the static task context recorder changes with the planner", async () => {
   expect(
     await classifyPaths([

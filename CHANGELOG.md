@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep runtime CI checks enabled for unknown files that share the static task context recorder’s basename. [#22186](https://github.com/morluto/rea/issues/22186).
+
 - Skip unrelated source files when discovering numeric environment limits in the CI guard. [#22176](https://github.com/morluto/rea/pull/22176). Thanks @Plastic-time.
 
 - Report the remainder of a stopped `batch_decompile` batch: `total` counts every requested address and `remaining` counts those without a retained item result, in the partial result, retained Evidence, and summary view.
