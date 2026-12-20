@@ -60,6 +60,22 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
             "index.html: missing image map: #Named",
         ])
 
+    def test_image_maps_require_a_nonempty_local_hash_reference(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<map name="diagram"></map><img usemap="#diagram">'
+                '<img usemap="diagram"><img usemap="other.html#diagram"><img usemap>'
+                '<img usemap="#"><template><img usemap="inert"></template><div usemap="unused"></div>'
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "invalid usemap" in error], [
+            "index.html: invalid usemap: 'diagram'",
+            "index.html: invalid usemap: 'other.html#diagram'",
+            "index.html: invalid usemap: ''",
+            "index.html: invalid usemap: '#'",
+        ])
+
     def test_command_buttons_require_live_target_ids(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
