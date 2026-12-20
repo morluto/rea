@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Skip unrelated source files when discovering numeric environment limits in the CI guard. Thanks @Plastic-time.
+
 - Report the remainder of a stopped `batch_decompile` batch: `total` counts every requested address and `remaining` counts those without a retained item result, in the partial result, retained Evidence, and summary view.
 
 - Mark created, deleted, unreadable, format-change and binary desktop state
