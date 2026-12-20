@@ -121,12 +121,13 @@ export const runEager = async (
       const started = await startMcpTransport(
         {
           ...dependencies,
-          serve: async (factory, options) => {
+          serve: (factory, options) => {
             if (startup.signal.aborted) throw startup.signal.reason;
-            startupInput?.handoff();
-            const handle = await dependencies.serve(factory, options);
-            if (!startup.signal.aborted) startupInput?.resume();
-            return handle;
+            const bufferedStdin = startupInput?.handoff();
+            return dependencies.serve(
+              factory,
+              bufferedStdin?.length ? { ...options, bufferedStdin } : options,
+            );
           },
         },
         session,

@@ -38,6 +38,23 @@ by default; `--integrity-policy record-and-continue` retains the observed bytes
 and an explicit untrusted contradiction. An all-zero MD5 is an unknown claim,
 not a verified digest.
 
+For a readable plaintext member, check `format_metadata.md5_status`
+before interpreting `hash_status: "verified"`. For example, inspect two
+format 1 packs containing the same four bytes in `res://main.txt`. One
+directory entry carries the matching MD5 and the other carries 16 zero
+bytes.
+
+| Member field                 | Matching MD5 | Zero-filled MD5 |
+| ---------------------------- | ------------ | --------------- |
+| `hash_status`                | `verified`   | `verified`      |
+| `format_metadata.md5_status` | `declared`   | `all-zero`      |
+| `declared_integrity`         | MD5 claim    | absent          |
+
+Both inventories can have complete coverage. If the stored member MD5
+is the only difference, `compare-artifacts` reports a content change
+on the root and counts `main.txt` as unchanged. Consult the member's
+limitations to see which pack supplied no integrity claim.
+
 Artifact comparison pairs members by `logical_path`, the stored path without
 `res://` and any redundant leading `/` or `./` segments after it, and compares
 their bytes and occurrence facts. It does not compare

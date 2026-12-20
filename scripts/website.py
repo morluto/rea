@@ -923,14 +923,15 @@ def main():
         elif args.command == "links":
             run_script(root, "audit-website-links.py", ["--report", args.report] if args.report else [])
         else:
-            preview_syncing = True
-            sync_pages(root)
-            preview_syncing = False
-            run_script(root, "prepare-website.py")
+            if not 0 <= args.port <= 65535:
+                parser.error("--port must be between 0 and 65535")
             prefix = args.base_path
-
             handler = preview_handler(root / "website/_site", prefix)
             with ThreadingHTTPServer(("127.0.0.1", args.port), handler) as server:
+                preview_syncing = True
+                sync_pages(root)
+                preview_syncing = False
+                run_script(root, "prepare-website.py")
                 print(f"Preview: http://127.0.0.1:{server.server_port}{prefix}", flush=True)
                 try:
                     server.serve_forever()

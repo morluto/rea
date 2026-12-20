@@ -12,8 +12,14 @@ const parsePackageJson = (contents) =>
 
 const readJson = async (path) => parsePackageJson(await readFile(path, "utf8"));
 
+const DECLARATION_FIELDS = [
+  "dependencies",
+  "devDependencies",
+  "optionalDependencies",
+];
+
 const directDeclarationProblems = (manifest, lockedRoot) =>
-  ["dependencies", "devDependencies"].flatMap((kind) => {
+  DECLARATION_FIELDS.flatMap((kind) => {
     const declared = manifest[kind] ?? {};
     const locked = lockedRoot[kind] ?? {};
     return [...new Set([...Object.keys(declared), ...Object.keys(locked)])]

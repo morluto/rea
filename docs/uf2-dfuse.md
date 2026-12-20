@@ -141,6 +141,22 @@ are complete on their own. The reader preserves their bytes and payload regions
 and explains this exception in a limitation. A group containing an ordinary
 absolute block still needs its declared block numbers.
 
+### Distinguish repeated numbers from repeated writes
+
+Compare `repeated_block_count` with `duplicate_bytes` before discarding
+a block as a resend. Suppose two main-flash blocks in one family each
+declare a block count of two and carry the same four bytes.
+
+| Block numbers | Target addresses   | `repeated_block_count` | `duplicate_bytes` | `data_bytes` |
+| ------------- | ------------------ | ---------------------- | ----------------- | ------------ |
+| 0, 0          | `0x1000`, `0x1004` | 1                      | 0                 | 8            |
+| 0, 1          | `0x1000`, `0x1000` | 0                      | 4                 | 4            |
+
+In the first case, dropping the second block would lose four bytes.
+Coverage is unknown because number 1 is missing. In the second case
+both numbers are present and coverage can be complete even though the
+second block adds no new bytes.
+
 ## UF2 facts, limitations and failures
 
 | Situation                                                     | Outcome                                                                                        |

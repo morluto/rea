@@ -225,7 +225,9 @@ class Document(HTMLParser):
         return self.offsets[line - 1] + column
 
     def handle_starttag(self, tag, attrs):
-        self._start_tag(tag, attrs, self_closing=False)
+        namespace = self._start_tag(tag, attrs, self_closing=False)
+        if namespace == "html" and tag == "textarea":
+            self.set_cdata_mode(tag)
 
     def _close_implicit(self, node, position):
         self.stack.pop()
@@ -595,6 +597,8 @@ def document_prose_units(document, path):
                 for child in node.children:
                     if isinstance(child, Node):
                         visit(child)
+            return
+        if node.namespace == "html" and node.tag == "textarea" and node.attrs.get("name"):
             return
         if node.tag in PROSE and inline(node) and node.children:
             text, slots = unit_text(document, node)
@@ -1443,7 +1447,7 @@ def figure_resource_edits(document, path, site, code, figures):
             continue
         has_href = node.tag in ("a", "image", "feimage", "use", "lineargradient", "radialgradient", "pattern",
                                 "textpath", "mpath")
-        style = node.attrs.get("style") if node.tag != "tspan" and "style" in node.attribute_spans else None
+        style = node.attrs.get("style") if "style" in node.attribute_spans else None
         paints = SVG_URL_PRESENTATION_ATTRIBUTES.intersection(node.attribute_spans) if node.namespace == "svg" else set()
         if not has_href and not style and not paints:
             continue
