@@ -2,6 +2,20 @@
 
 REA integrates native Chrome DevTools Protocol inspection and precise V8 coverage through two composable tools. Supply an existing loopback CDP endpoint and a page target from `list_browser_targets`. With omitted origins, REA selects the page's current HTTP(S) origin. The browser and page remain externally owned.
 
+If you listed targets through a
+[browser WebSocket](browser-observation.md#browsers-without-http-discovery),
+reuse that endpoint and pass the page's `target_id` separately. For example,
+with `BROWSER_WS` set to the loopback `ws://127.0.0.1:9222/devtools/browser/<id>`
+URL, select the intended page from `normalized_result.targets`:
+
+```bash
+rea list-browser-targets "$BROWSER_WS" --json
+rea inspect-web-event-listeners "$BROWSER_WS" TARGET_ID '#submit' --json
+```
+
+A page WebSocket ending in `/devtools/page/<target_id>` returns
+`invalid_request` for the endpoint even when the page ID is correct.
+
 ## Observe execution
 
 ```bash
