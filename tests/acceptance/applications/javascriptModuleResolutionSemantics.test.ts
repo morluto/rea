@@ -105,8 +105,6 @@ console.log(JSON.stringify({
   missing: resolveFile("./absent.mjs"),
 }));`,
     });
-    // import.meta.resolve returns missing file URLs. A nonthrowing call alone
-    // establishes neither file existence nor relative-versus-package identity.
     expect(await runNodeJsonControl(root, join(root, "oracle.mjs"))).toEqual({
       valid: Object.values(valid).map((path) => ({ path, exists: true })),
       rejected: Object.values(rejected).map((code) => ({ code })),

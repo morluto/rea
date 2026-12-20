@@ -4,7 +4,6 @@ import { z } from "zod";
 import { fixedTupleSchema } from "./fixedTupleSchema.js";
 
 const diagnostics = z.array(z.string().min(1)).min(1).exactOptional();
-/** Discovery describes possible static calls beyond the returned provider graph. */
 export const relationshipDiscoveryDirectionSchema = z.strictObject({
   status: coverageStatusSchema,
   reason: z.string().min(1).exactOptional(),
@@ -39,7 +38,6 @@ export const unknownRelationshipCoverageSchema = z.strictObject({
   discovery,
 });
 
-/** Explicit coverage state for a provider's observed caller/callee set. */
 export const relationshipCoverageSchema = z.discriminatedUnion("status", [
   completeRelationshipCoverageSchema,
   partialRelationshipCoverageSchema,
@@ -48,16 +46,6 @@ export const relationshipCoverageSchema = z.discriminatedUnion("status", [
 
 export type RelationshipCoverage = z.infer<typeof relationshipCoverageSchema>;
 
-/**
- * Persisted format-2 Evidence/snapshot reader schema.
- *
- * Format-2 records written before `limited_directions` became required on live
- * provider replies (for example IDA `procedure_callees` when upstream omitted
- * its truncation marker) may omit `limited_directions` on `partial` and
- * `unknown` coverage. Keeping it optional here preserves saved investigations
- * and their committed `evidence_id`s until `EVIDENCE_FORMAT_REVISION` advances,
- * while live provider replies enforce `relationshipCoverageSchema`.
- */
 export const evidenceRelationshipCoverageSchema = z.discriminatedUnion(
   "status",
   [
@@ -75,7 +63,6 @@ export type EvidenceRelationshipCoverage = z.infer<
   typeof evidenceRelationshipCoverageSchema
 >;
 
-/** Ensure a persisted format-2 coverage carries `limited_directions` for live tool outputs. */
 export const withRequiredLimitedDirections = (
   coverage: EvidenceRelationshipCoverage,
   fallbackDirections: Extract<
@@ -93,7 +80,6 @@ export type RelationshipDiscoveryStatus = z.infer<
   typeof relationshipDiscoveryDirectionSchema
 >["status"];
 
-/** Combine discovery facts without treating missing historical metadata as proof. */
 export const combineRelationshipDiscovery = (
   current: RelationshipDiscoveryStatus,
   coverage: EvidenceRelationshipCoverage | null | undefined,
@@ -105,7 +91,6 @@ export const combineRelationshipDiscovery = (
   return "complete";
 };
 
-/** Reasons the observed relationship inventory cannot establish completeness. */
 export const relationshipCoverageLimitations = (
   coverage: EvidenceRelationshipCoverage | null | undefined,
 ): readonly string[] => {

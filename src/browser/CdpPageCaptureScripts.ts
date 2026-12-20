@@ -98,7 +98,6 @@ export const captureScripts = async (
   };
 };
 
-/** Settle once after the last CDP read, before normalizing completeness. */
 export const finalizeScriptInventory = (
   snapshot: CapturedScriptSnapshot,
   events: CdpCaptureEvents,

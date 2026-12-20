@@ -161,8 +161,6 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-msvc-lib-");
     const source = join(root, "absolute-paths.lib");
-    // lib.exe records the absolute object path it was given in the
-    // NUL-terminated "//" table that follows its two linker members.
     await writeFile(
       source,
       Buffer.concat([
@@ -223,5 +221,43 @@ cliTest(
     expect(await readFile(join(output, "reflect.obj"), "utf8")).toBe(
       "reflect bytes",
     );
+  },
+);
+
+cliTest(
+  "keeps reading past an Arm64EC index outside its COFF position",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-coff-ar-");
+    const source = join(root, "import.lib");
+    await writeFile(
+      source,
+      Buffer.concat([
+        AR_MAGIC,
+        arMember("/", "first-linker"),
+        arMember("/", "second-linker"),
+        arMember("first.obj/", "first"),
+        arMember("/<ECSYMBOLS>/", "ec-index"),
+        arMember("next.obj/", "next"),
+      ]),
+    );
+
+    const inspected = await cli.run({
+      arguments: ["inspect-artifact", source, "--json"],
+    });
+    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
+    const inspection = artifactInspectionResultSchema.parse(
+      parseEvidence(inspected.json).normalized_result,
+    );
+    const inventory = artifactInventoryResultSchema.parse(
+      inspection.substeps[0]?.evidence.normalized_result,
+    );
+    expect(inventory.coverage.status).toBe("unknown");
+    expect(
+      inventory.occurrences.map(({ logical_path }) => logical_path),
+    ).toEqual([".", "first.obj", "next.obj"]);
+    expect(inventory.occurrences[0]?.format_metadata).toMatchObject({
+      kind: "ar",
+      symbol_tables: 2,
+    });
   },
 );

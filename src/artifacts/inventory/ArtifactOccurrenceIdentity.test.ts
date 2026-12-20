@@ -1,19 +1,23 @@
+import { createHash } from "node:crypto";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
+import canonicalize from "canonicalize";
 import { describe, expect, it } from "vitest";
 
 import {
   inventoryArtifact,
   withArtifactResourceScope,
 } from "../../../tests/fixtures/artifactInventory.js";
+import { sha256 } from "../../../tests/support/sha256.js";
 import { extractArtifact } from "../extraction/ArtifactExtraction.js";
 import {
   artifactEdgeId,
   artifactGraphDigest,
   artifactIdForContent,
   artifactManifestId,
+  occurrenceIdForLocation,
 } from "../../domain/artifactIdentity.js";
 import { compareArtifacts } from "../../domain/artifactComparison.js";
 import { parseArtifactInventoryEvidence } from "../../domain/artifactInventoryEvidence.js";
@@ -40,6 +44,48 @@ const observeArchive = async (order: readonly string[]) => {
 };
 
 describe("content identity and occurrence facts", () => {
+  it("preserves canonical digests for occurrence and edge identities", () => {
+    const id = (prefix: string, facts: Record<string, unknown>) =>
+      prefix + createHash("sha256").update(canonicalize(facts)!).digest("hex");
+    const rootArtifactId = `art_${"a".repeat(64)}`;
+    const logicalPath = 'Resources/日本語/🦊-"quote"-\\-\r\n';
+    const entryKind = "file";
+    const input = { rootArtifactId, logicalPath, entryKind } as const;
+    const facts = {
+      root_artifact_id: rootArtifactId,
+      logical_path: logicalPath,
+      entry_kind: entryKind,
+    };
+    expect(occurrenceIdForLocation({ ...input, logicalPath: "." })).toBe(
+      id("occ_", { root: rootArtifactId }),
+    );
+    expect(occurrenceIdForLocation(input)).toBe(id("occ_", facts));
+    expect(occurrenceIdForLocation({ ...input, logicalPath: "\ud800" })).toBe(
+      "occ_f82e853e04e3e33e316d9456716b5fa784cbb8b2cbbc265dd6484eb8344880e4",
+    );
+    expect(() =>
+      occurrenceIdForLocation({ ...input, duplicateOrdinal: Number.NaN }),
+    ).toThrow("NaN is not allowed");
+    const occurrenceId = occurrenceIdForLocation({
+      ...input,
+      duplicateOrdinal: 2,
+    });
+    expect(occurrenceId).toBe(id("occ_", { ...facts, duplicate_ordinal: 2 }));
+    const edge = {
+      parent_artifact_id: rootArtifactId,
+      occurrence_id: occurrenceId,
+      relation: "contains",
+    } as const;
+    const child = { artifact_id: null, logical_path: logicalPath };
+    expect(artifactEdgeId(edge, child)).toBe(
+      id("edge_", {
+        ...edge,
+        child_artifact_id: null,
+        logical_path: logicalPath,
+      }),
+    );
+  });
+
   it("retains all roles and permissions for identical bytes in either archive order", async () => {
     const left = await observeArchive(names);
     const right = await observeArchive([...names].reverse());
@@ -172,7 +218,6 @@ describe("content identity and occurrence facts", () => {
 });
 
 describe("directly selected executable formats", () => {
-  // A 64-bit little-endian arm64 MH_EXECUTE header.
   const executable = () => {
     const bytes = thinMach(0xcffaedfe, 0x0100000c);
     bytes.writeUInt32LE(2, 12);
@@ -239,14 +284,9 @@ const zipInventoryEvidence = (path: string, inventory: Inventory) =>
     },
   );
 
-// Identifiers are ASCII, so code-unit order is the canonical order.
 const byCodeUnit = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;
 
-/**
- * Rebuild an inventory page as earlier releases committed it, when virtual
- * directory nodes shared the raw-content identity domain.
- */
 const withLegacyVirtualIdentities = (current: Inventory): Inventory => {
   const legacyId = new Map(
     current.nodes
@@ -317,7 +357,6 @@ const writeZip = async (
 };
 
 describe("virtual directory identity", () => {
-  // The exact canonical JSON hashed to fingerprint an empty directory.
   const directoryFingerprint = '{"children":[],"kind":"directory"}';
 
   it.each([
@@ -355,9 +394,20 @@ describe("virtual directory identity", () => {
         size: 0,
         content_state: "virtual",
       });
-      // Same digest input, different representation: identities must differ.
-      expect(empty?.sha256).toBe(file?.sha256);
-      expect(empty?.artifact_id).not.toBe(file?.artifact_id);
+      const contentSha = sha256(directoryFingerprint);
+      expect(file?.sha256).toBe(contentSha);
+      expect(empty?.sha256).toBe(contentSha);
+      expect(file?.artifact_id).toBe(
+        `art_${sha256(`{"sha256":"${contentSha}"}`)}`,
+      );
+      expect(empty?.artifact_id).toBe(
+        `art_${sha256(`{"content_state":"virtual","sha256":"${contentSha}"}`)}`,
+      );
+      const { graph_sha256: graphSha, root_artifact_id: rootId } =
+        inventory.manifest;
+      expect(inventory.manifest.manifest_id).toBe(
+        `agm_${sha256(`{"graph_sha256":"${graphSha}","root_artifact_id":"${rootId}"}`)}`,
+      );
       expect(() =>
         parseArtifactInventoryEvidence(zipInventoryEvidence(path, inventory)),
       ).not.toThrow();

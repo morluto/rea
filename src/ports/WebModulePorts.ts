@@ -12,7 +12,6 @@ import type { ExecutionOptions } from "./AnalysisProvider.js";
 
 type JsonObject = Record<string, JsonValue>;
 
-/** Verified selected source and capture metadata; provider protocols stay outside. */
 export interface WebModuleArtifacts extends SelectedWebScriptArtifacts {
   readonly importMap: {
     readonly file: WebModuleFile;
@@ -21,7 +20,6 @@ export interface WebModuleArtifacts extends SelectedWebScriptArtifacts {
   } | null;
 }
 
-/** Read selected local artifacts without refetching website assets. */
 export interface WebModuleArtifactPort {
   close?(): Promise<void>;
   load(
@@ -30,7 +28,6 @@ export interface WebModuleArtifactPort {
   ): Promise<Result<WebModuleArtifacts, AnalysisError>>;
 }
 
-/** Replaceable native resolution engine, with no provider protocol in callers. */
 export interface WebModuleResolutionPort {
   close?(): Promise<void>;
   resolve(

@@ -33,11 +33,6 @@ export type ReferenceSourceVcsInfo =
   | { readonly kind: "none"; readonly head: null; readonly dirty: null }
   | { readonly kind: "unknown"; readonly head: null; readonly dirty: null };
 
-/**
- * Read Git metadata for a directory using isomorphic-git.
- *
- * No git subprocess or network is used; only the local `.git` object store is read.
- */
 export const readReferenceSourceVcs = async (
   root: string,
   resources: ArtifactResourceScope,
@@ -74,7 +69,6 @@ const resolveSourceVcs = async (
   resources: ArtifactResourceScope,
   signal?: AbortSignal,
 ): Promise<ReferenceSourceVcsInfo> => {
-  // isomorphic-git is loaded on first use so CLI and MCP startup skip it.
   const { resolveRef } = await import("isomorphic-git");
   let firstReadFailure: { readonly cause: unknown } | undefined;
   const readMetadataBytes = async (path: string): Promise<Buffer> => {
@@ -101,7 +95,6 @@ const resolveSourceVcs = async (
             cause instanceof RegularFileReadFailure
               ? cause.operationCause
               : cause;
-          // The Git directory owner interprets absence of optional metadata.
           if (errorCode(physical) === "ENOENT") throw physical;
           firstReadFailure ??= { cause: physical };
           throw new ArtifactReaderFailure(
@@ -148,8 +141,6 @@ const resolveSourceVcs = async (
     ...fs,
     promises: {
       ...fs.promises,
-      // Ref lookup may skip a directory-shaped candidate. Retain its physical
-      // read failure even if a later candidate resolves or fails cleanup.
       readFile: async (
         path: string | undefined,
         options:
@@ -157,12 +148,9 @@ const resolveSourceVcs = async (
           | { readonly encoding?: BufferEncoding | null }
           | null = null,
       ) => {
-        // The library probes readFile() without a path to detect promise APIs.
-        // Reject that invocation without attributing it to a source read.
         if (path === undefined)
           throw new TypeError("Git metadata path is required");
         try {
-          // Keep filesystem reads and cleanup resources in host spelling.
           const bytes = await readMetadataBytes(path.replaceAll("/", sep));
           const encoding =
             typeof options === "string"

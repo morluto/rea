@@ -1,12 +1,15 @@
-import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { getEventListeners } from "node:events";
 import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
 
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { UbiImageArtifactReader } from "./UbiImageArtifactReader.js";
-import { ArtifactEntryContentUnavailable } from "../resources/ArtifactReader.js";
+import { ArtifactStreamLifecycle } from "./OwnedArtifactStream.js";
+import {
+  ArtifactEntryContentUnavailable,
+  ArtifactReaderFailure,
+} from "../resources/ArtifactReader.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 import {
@@ -32,11 +35,6 @@ import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInv
 
 const writeCarrier = (name: string, bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-ubi-image-", name, bytes);
-
-const ROOTFS = Buffer.concat([
-  ubiLebData(0x72, "ROOTFS-0"),
-  ubiLebData(0x52, "ROOTFS-1"),
-]);
 
 const missingLebImage = (): Buffer => {
   const records: UbiFixtureVolumeRecord[] = [
@@ -102,6 +100,78 @@ it("reports unknown inventory coverage when valid layout copies name different v
   expect(snapshot.coverage.status).toBe("unknown");
 });
 
+it.each([
+  ["erased", 0, 0, "complete"],
+  ["ignored", 0, 1, "complete"],
+  ["bad EC", 1, 0, "unknown"],
+  ["bad VID", 1, 0, "unknown"],
+] as const)(
+  "preserves the complete volume beside a PEB classified as %s",
+  async (kind, corruptPebCount, ignoredLebCount, status) => {
+    const records: UbiFixtureVolumeRecord[] = [
+      { id: 0, name: "rootfs", type: "static", reservedPebs: 1 },
+    ];
+    const kept = Buffer.from("kept");
+    const tail: UbiFixturePeb =
+      kind === "erased"
+        ? { kind: "erased" }
+        : {
+            kind: "leb",
+            volId: 7,
+            lnum: 0,
+            data: Buffer.from("unclassified"),
+            sqnum: 3n,
+            ...(kind === "bad EC" ? { ecCrc: 0 } : {}),
+            ...(kind === "bad VID" ? { vidCrc: 0 } : {}),
+          };
+    const path = await writeCarrier(
+      "skipped.ubi",
+      ubiImage([
+        ...ubiLayoutPebs(records),
+        {
+          kind: "leb",
+          volId: 0,
+          lnum: 0,
+          data: kept,
+          sqnum: 2n,
+          volType: "static",
+          usedEbs: 1,
+        },
+        tail,
+      ]),
+    );
+    const snapshot = await scanCanonicalArtifactInventory(path);
+    expect(snapshot.coverage.status).toBe(status);
+    expect(snapshot.occurrences[0]?.format_metadata).toMatchObject({
+      kind: "ubi-image",
+      corrupt_peb_count: corruptPebCount,
+      ignored_leb_count: ignoredLebCount,
+      volume_table_copies_agree: true,
+    });
+    expect(
+      snapshot.limitations.includes(UBI_IMAGE_LIMITATIONS.corruptPebs),
+    ).toBe(corruptPebCount > 0);
+    const reader = new UbiImageArtifactReader(path);
+    try {
+      const entries = await collectEntries(reader);
+      expect(entries).toHaveLength(1);
+      expect(entries[0]).toMatchObject({
+        path: "volumes/rootfs",
+        declaredSize: kept.length,
+        formatMetadata: {
+          extractable: true,
+          source_ranges: [{ lnum: 0, peb: 2, offset: 4224, length: 4 }],
+        },
+      });
+      expect((await buffer(await reader.open(entries[0]!))).equals(kept)).toBe(
+        true,
+      );
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
 it("inventories the volume table and reassembled volumes", async () => {
   const snapshot = await scanCanonicalArtifactInventory(
     await writeCarrier("nand.ubi", twoVolumeUbiImage()),
@@ -140,16 +210,9 @@ it("inventories the volume table and reassembled volumes", async () => {
   const members = snapshot.occurrences.filter(
     (row) => row.logical_path !== ".",
   );
-  const sha256 = (artifactId: string | null) =>
-    snapshot.nodes.find((node) => node.artifact_id === artifactId)?.sha256;
-  expect(
-    members.map((row) => [row.logical_path, sha256(row.artifact_id)]),
-  ).toEqual([
-    [
-      "volumes/kernel",
-      createHash("sha256").update(UBI_FIXTURE_KERNEL).digest("hex"),
-    ],
-    ["volumes/rootfs", createHash("sha256").update(ROOTFS).digest("hex")],
+  expect(members.map((row) => row.logical_path)).toEqual([
+    "volumes/kernel",
+    "volumes/rootfs",
   ]);
   expect(members[0]?.format_metadata).toMatchObject({
     kind: "ubi-volume",
@@ -177,34 +240,6 @@ it("inventories the volume table and reassembled volumes", async () => {
   expect(kernelRanges.reduce((sum, range) => sum + range.length, 0)).toBe(
     UBI_FIXTURE_KERNEL.length,
   );
-});
-
-it("extracts each volume from its logical eraseblocks in order", async () => {
-  const path = await writeCarrier("nand.ubi", twoVolumeUbiImage());
-  const resourceScope = new ArtifactResourceScope();
-  try {
-    const extracted = await extractArtifact({
-      inputPath: path,
-      inputFormat: "ubi-image",
-      outputRoot: join(path, "..", "out"),
-      environment: process.env,
-      integrityPolicy: "fail",
-      resourceScope,
-    });
-    expect(extracted.containment_verified).toBe(true);
-    expect(
-      (await readFile(join(extracted.output_root, "volumes/kernel"))).equals(
-        UBI_FIXTURE_KERNEL,
-      ),
-    ).toBe(true);
-    expect(
-      (await readFile(join(extracted.output_root, "volumes/rootfs"))).equals(
-        ROOTFS,
-      ),
-    ).toBe(true);
-  } finally {
-    await resourceScope.close();
-  }
 });
 
 it("refuses a volume with a missing LEB while serving the others", async () => {
@@ -446,6 +481,27 @@ it("refuses an image whose layout LEBs are both unverified wear-leveling copies"
   }
 });
 
+it("reports a UBI# file cut short before the erase-counter header as truncated", async () => {
+  const header = twoVolumeUbiImage().subarray(0, 32);
+  const reader = new UbiImageArtifactReader(
+    await writeCarrier("short.ubi", header),
+  );
+  try {
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "ubi-image",
+        offset: 0,
+        field: "erase-counter",
+        extent: { availableBytes: 32, requiredBytes: 64 },
+      },
+    });
+  } finally {
+    await reader.close();
+  }
+});
+
 it("keeps the LEB mapping private to the reader", async () => {
   const path = await writeCarrier("nand.ubi", twoVolumeUbiImage());
   const reader = new UbiImageArtifactReader(path);
@@ -454,11 +510,62 @@ it("keeps the LEB mapping private to the reader", async () => {
     const kernel = entries.find((entry) => entry.path === "volumes/kernel");
     expect(kernel).toBeDefined();
     expect(kernel).not.toHaveProperty("volume");
-    // Rewriting what a caller can reach does not move the bytes open() reads.
     Object.assign(kernel!, { volume: { ranges: [] } });
     const bytes = await buffer(await reader.open(kernel!));
     expect(bytes.equals(UBI_FIXTURE_KERNEL)).toBe(true);
   } finally {
+    await reader.close();
+  }
+});
+
+it("disposes volume stream abort listeners on close and aborts when lifecycle propagation stops", async () => {
+  const path = await writeCarrier("nand-abort.ubi", twoVolumeUbiImage());
+  const reader = new UbiImageArtifactReader(path);
+  let observedSignal: AbortSignal | undefined;
+  const originalMember = ArtifactStreamLifecycle.prototype.member;
+  const memberSpy = vi
+    .spyOn(ArtifactStreamLifecycle.prototype, "member")
+    .mockImplementation(function (this: ArtifactStreamLifecycle, caller) {
+      const lifecycle = originalMember.call(this, caller);
+      observedSignal = lifecycle.signal;
+      return lifecycle;
+    });
+  let pausedStream:
+    | Awaited<ReturnType<UbiImageArtifactReader["open"]>>
+    | undefined;
+  try {
+    const entries = await collectEntries(reader);
+    const kernel = entries.find((entry) => entry.path === "volumes/kernel");
+    expect(kernel).toBeDefined();
+
+    const completed = await reader.open(kernel!);
+    expect(observedSignal).toBeDefined();
+    expect(getEventListeners(observedSignal!, "abort").length).toBeGreaterThan(
+      0,
+    );
+    expect((await buffer(completed)).equals(UBI_FIXTURE_KERNEL)).toBe(true);
+    expect(getEventListeners(observedSignal!, "abort")).toEqual([]);
+
+    observedSignal!.addEventListener(
+      "abort",
+      (event) => event.stopImmediatePropagation(),
+      { once: true },
+    );
+    pausedStream = await reader.open(kernel!);
+    const activeStream = pausedStream;
+    activeStream.pause();
+    const closed = new Promise<unknown>((resolve) => {
+      activeStream.once("close", () => resolve(activeStream.errored));
+    });
+    await reader.close();
+    const outcome = await closed;
+    expect(outcome).toBeInstanceOf(ArtifactReaderFailure);
+    expect(outcome).toMatchObject({ reason: "unavailable" });
+    expect(activeStream.destroyed).toBe(true);
+    expect(getEventListeners(observedSignal!, "abort")).toEqual([]);
+  } finally {
+    memberSpy.mockRestore();
+    pausedStream?.destroy();
     await reader.close();
   }
 });

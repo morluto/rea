@@ -14,7 +14,7 @@ import {
   ArtifactReaderFailure,
   type ArtifactReaderTraversal,
   malformedArtifact,
-  truncatedArtifact,
+  truncatedArtifactFor,
 } from "../resources/index.js";
 import {
   PositionalArtifactReader,
@@ -32,16 +32,11 @@ import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 
-/** An open carrier and the check that keeps a read bound to an active reader. */
 interface FitCarrierRead {
   readonly handle: Pick<FileHandle, "read">;
   readonly assertActive: () => void;
 }
 
-/**
- * Describe the bytes after the FIT that no entry exposes. Only mkimage's zero
- * padding after external image data is accounted for.
- */
 const unexposedTrailingBytes = async (
   { handle, assertActive }: FitCarrierRead,
   {
@@ -65,10 +60,35 @@ const unexposedTrailingBytes = async (
   return `${String(trailing)} byte(s) after the FIT devicetree and its external image data, starting at offset ${String(extent)}, were not exposed as entries.`;
 };
 
-/**
- * Unreadable image fields and unexplained bytes after the FIT both leave
- * coverage unknown. Keep each reason beside the status.
- */
+const zeroFilled = async (
+  { handle, assertActive }: FitCarrierRead,
+  start: number,
+  bytes: number,
+): Promise<boolean> => {
+  const chunks = readFileHandleChunks(handle, {
+    start,
+    end: start + bytes - 1,
+  });
+  for await (const chunk of chunks as AsyncIterable<Buffer>) {
+    assertActive();
+    if (!chunk.every((byte) => byte === 0)) return false;
+  }
+  return chunks.readCoverage().bytes === BigInt(bytes);
+};
+
+const unexposedInteriorGaps = async (
+  carrier: FitCarrierRead,
+  { interiorGaps }: Pick<FitStructure, "interiorGaps">,
+): Promise<readonly string[]> => {
+  const unexposed: string[] = [];
+  for (const { start, bytes, mkimageFill } of interiorGaps)
+    if (!mkimageFill || !(await zeroFilled(carrier, start, bytes)))
+      unexposed.push(
+        `${String(bytes)} byte(s) between the FIT devicetree and its external image data, starting at offset ${String(start)}, were not exposed as entries.`,
+      );
+  return unexposed;
+};
+
 const fitCoverage = async (
   carrier: FitCarrierRead,
   structure: FitStructure,
@@ -81,25 +101,28 @@ const fitCoverage = async (
   for (const image of undecodable)
     for (const limitation of image.limitations)
       if (!limitations.includes(limitation)) limitations.push(limitation);
+  const interiorGaps = await unexposedInteriorGaps(carrier, structure);
+  limitations.push(...interiorGaps);
   const trailing = await unexposedTrailingBytes(carrier, structure, fileSize);
   if (trailing !== undefined) limitations.push(trailing);
   return {
     status:
-      undecodable.length === 0 && trailing === undefined
+      undecodable.length === 0 &&
+      interiorGaps.length === 0 &&
+      trailing === undefined
         ? "complete"
         : "unknown",
     limitations,
   };
 };
 
-/** Inventory U-Boot FIT /images nodes as stored byte ranges without loading them. */
 export class FitArtifactReader extends PositionalArtifactReader<FitMetadata> {
   override readonly format = "fit" as const;
+  protected override readonly malformedEntryLabel = "FIT image";
   readonly #path: string;
   readonly #integrity: ArtifactIntegrityPolicyName;
   readonly #expandedBytes: number | undefined;
 
-  /** `expandedBytes` is `artifact_limits.expanded_bytes`. */
   constructor(
     path: string,
     admitted?: StableRegularFileDescriptor,
@@ -110,16 +133,6 @@ export class FitArtifactReader extends PositionalArtifactReader<FitMetadata> {
     this.#path = path;
     this.#integrity = integrity;
     this.#expandedBytes = expandedBytes;
-  }
-
-  formatMetadata(): FitMetadata | undefined {
-    return this.snapshotMetadata(structuredClone);
-  }
-
-  protected override entryEndedEarly(
-    entry: PositionalArtifactEntry,
-  ): ArtifactReaderFailure {
-    return malformedArtifact("fit", `FIT image ended early: ${entry.path}`);
   }
 
   protected override async prepareEntries(
@@ -137,6 +150,23 @@ export class FitArtifactReader extends PositionalArtifactReader<FitMetadata> {
     try {
       ({ totalsize } = readDevicetreeHeader(prefix).header);
     } catch (cause) {
+      if (
+        cause instanceof BinaryFormatFailure &&
+        cause.failure.kind === "truncated"
+      ) {
+        const extent = cause.failure.extent;
+        throw truncatedArtifactFor("fit", "FIT devicetree")(cause.message, {
+          cause,
+          offset: 0,
+          field: "devicetree-header",
+          ...(extent === undefined
+            ? {}
+            : {
+                availableBytes: extent.availableBytes,
+                requiredBytes: extent.requiredBytes,
+              }),
+        });
+      }
       if (cause instanceof BinaryFormatFailure)
         throw malformedArtifact(
           "fit",
@@ -150,9 +180,8 @@ export class FitArtifactReader extends PositionalArtifactReader<FitMetadata> {
       throw cause;
     }
     if (totalsize > initial.size)
-      throw truncatedArtifact(
-        "fit",
-        `FIT devicetree is truncated: totalsize ${String(totalsize)} exceeds the ${String(initial.size)}-byte file`,
+      throw truncatedArtifactFor("fit", "FIT devicetree")(
+        `totalsize ${String(totalsize)} exceeds the ${String(initial.size)}-byte file`,
         {
           offset: 0,
           field: "totalsize",
@@ -166,14 +195,11 @@ export class FitArtifactReader extends PositionalArtifactReader<FitMetadata> {
         `FIT devicetree is ${String(totalsize)} bytes, above the fixed 16 MiB devicetree allowance; embedded image data this large is not supported (mkimage -E stores data externally). No runtime override.`,
         { boundary: "memory" },
       );
-    // Only the devicetree is read; external image data stays on disk.
     const structure = readFitStructure(
       await readFileHandleRange(handle, 0, totalsize, assertActive),
       this.#path,
       initial.size,
     );
-    // image-data links repeat one range; every image is hashed and extracted,
-    // so charge each one against the expansion budget before hashing.
     const sizes = structure.images.map(({ size }) => size);
     admitRepeatedStoredRanges(sizes, initial.size, this.#expandedBytes);
     const entries: PositionalArtifactEntry[] = [];
@@ -222,7 +248,6 @@ export class FitArtifactReader extends PositionalArtifactReader<FitMetadata> {
     };
   }
 
-  /** One streamed pass per image feeds every supported digest. */
   async #verifyHashes(
     image: FitImageDeclaration,
     signal?: AbortSignal,

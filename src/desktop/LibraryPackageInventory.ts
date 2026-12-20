@@ -35,7 +35,6 @@ import { hostReadFailure, isRefusedRead } from "./HostFileRead.js";
 import { queryDpkgOwnership } from "./DpkgOwnershipQuery.js";
 import { queryUtf8Text, succeeded, type QueryRunner } from "./HostQuery.js";
 
-/** The library fields of a Debian package's inventory. */
 export type LibraryPackages = {
   readonly [
     Name in "library_packages" | "missing_libraries" | "unpackaged_libraries"
@@ -47,7 +46,6 @@ export type LibraryPackages = {
 
 const QUERY_BATCH = 200;
 
-/** The Ubuntu 24.04 base-files package supplies these exact usr-merge links. */
 const suppliedByComputerBase = (
   path: string,
   target: string,
@@ -60,7 +58,6 @@ const suppliedByComputerBase = (
     (machine === 62 && path === "/lib64")) &&
   (target === `usr${path}` || target === `/usr${path}`);
 
-/** Do not enqueue another lookup read after cancellation; keep failed I/O primary. */
 const lookupRead = async <T>(
   signal: AbortSignal | undefined,
   read: () => Promise<T>,
@@ -71,7 +68,6 @@ const lookupRead = async <T>(
   return value;
 };
 
-/** Library lookup distinguishes expected refusals from a failed physical read. */
 const probeLibraryFile = async (
   path: string,
   signal: AbortSignal | undefined,
@@ -93,7 +89,6 @@ const probeLibraryFile = async (
   }
 };
 
-/** Remove dot traversal only after the filesystem resolves every preceding link. */
 const ownershipSpelling = async (
   path: string,
   signal?: AbortSignal,
@@ -112,7 +107,6 @@ const ownershipSpelling = async (
   return spelling;
 };
 
-/** Intermediate file/directory links needed to resolve a selected library. */
 const requiredAliases = async (
   path: string,
   machine: number,
@@ -139,8 +133,6 @@ const requiredAliases = async (
       const prefix = lookup.slice(0, end);
       if (!(await lookupRead(signal, () => lstat(prefix))).isSymbolicLink())
         continue;
-      // Canonical parents identify the link entry, not its target. Keep ../
-      // in the target spelling until the kernel resolves preceding links.
       const alias = posix.join(
         await lookupRead(signal, () => realpath(posix.dirname(prefix))),
         posix.basename(prefix),
@@ -158,8 +150,6 @@ const requiredAliases = async (
       const targetLookup = posix.isAbsolute(target)
         ? target
         : `${posix.dirname(prefix)}/${target}`;
-      // Target spelling owns the next ownership context. A physical link may
-      // be reached again through another alias without forming a cycle.
       const targetKey = compositeKey([
         targetLookup,
         directory ? "directory" : "file",
@@ -168,8 +158,6 @@ const requiredAliases = async (
       visitedTargets.add(targetKey);
       activeLinks.add(alias);
       try {
-        // Selected leaves retain the existing DSO-owner fallback. Recursively
-        // reached links need independent ownership, including their leaf.
         abortIfNeeded(signal);
         await visit(targetLookup, directory, true);
       } finally {
@@ -213,7 +201,6 @@ const elfDependencies = async (
   }
 };
 
-/** `ldconfig -p`, which a user's PATH may not reach in /sbin. */
 const linkerCache = async (
   runQuery: QueryRunner,
   signal: AbortSignal | undefined,
@@ -225,7 +212,6 @@ const linkerCache = async (
   return undefined;
 };
 
-/** Owners of each path from batched `dpkg-query -S`, which exits 1 when some path has none. */
 const packageOwners = async (
   paths: readonly string[],
   runQuery: QueryRunner,
@@ -239,7 +225,6 @@ const packageOwners = async (
     }
   >
 > => {
-  // dpkg-query reads an argument with glob characters as a pattern.
   const unique = [...new Set(paths)];
   const literal = unique.filter(literalDpkgOwnershipPath);
   const owners = new Map<string, readonly string[]>();
@@ -292,15 +277,11 @@ interface LibraryOwnershipLookup {
   readonly candidates: readonly string[];
 }
 
-/** Reconcile equivalent query spellings without merging links with their targets. */
 const libraryOwnership = (
   located: readonly LibraryOwnershipLookup[],
   knownOwners: ReadonlyMap<string, readonly string[]>,
 ) => {
   const names: string[] = [];
-  // Distinct query spellings can address the same leaf entry. Keep every
-  // observed owner, but do not report that entry unowned if another spelling
-  // identifies it. Intermediate links remain independent of their targets.
   const dispositions = new Map<
     string,
     { path: string; owned: boolean; unknown: boolean }
@@ -331,11 +312,6 @@ const libraryOwnership = (
   return { names, unpackaged, unresolved };
 };
 
-/**
- * The packages owning the shared libraries an executable loads, from its
- * DT_NEEDED closure resolved through RUNPATH, RPATH and `ldconfig -p`, with
- * `dpkg-query -S` naming each library's package.
- */
 export const inspectLibraryPackages = async (
   executable: string,
   ownPackage: string,
@@ -363,8 +339,6 @@ export const inspectLibraryPackages = async (
     {
       resolvePath: async (path) => {
         try {
-          // Admit the full lookup before deriving its ownership leaf: splitting
-          // a regular file's trailing slash or dot component would erase ENOTDIR.
           const probe = await probeLibraryFile(path, signal);
           if (probe.kind !== "file" || !probe.isFile) return undefined;
           const resolvedPath = await lookupRead(signal, () => realpath(path));
@@ -408,8 +382,6 @@ export const inspectLibraryPackages = async (
         candidates: ownershipCandidates([ownershipPath, path, resolvedPath]),
       }),
     ),
-    // An intermediate lookup alias is its own required entry. Ownership of
-    // its physical target cannot establish who supplies that link.
     ...closure.requiredAliases.map<LibraryOwnershipLookup>(
       ({ path, ownershipPath }) => ({
         kind: "alias",
@@ -443,7 +415,6 @@ export const inspectLibraryPackages = async (
   };
 };
 
-/** The sources of every version of each package, from batched `apt-cache policy`; undefined when apt could not be asked. */
 const packageSources = async (
   names: readonly string[],
   runQuery: QueryRunner,
@@ -468,7 +439,6 @@ const packageSources = async (
   return sources;
 };
 
-/** The packages the computer can install by name, and the rest, as `installableLibraryPackages` decides from `apt-cache policy`; undefined when apt could not be asked. */
 export const installablePackages = async (
   names: readonly string[],
   available: {
@@ -488,12 +458,6 @@ export const installablePackages = async (
     : installableLibraryPackages(names, { ...available, sources });
 };
 
-/**
- * Keep the library packages the computer can install: those some version of
- * which the Ubuntu 24.04 archive or a declared vendor source offers, as
- * `apt-cache policy` listed them for `installablePackages`; the rest are
- * recorded as uninstallable.
- */
 export const installableLibraries = (
   libraries: LibraryPackages,
   split: Awaited<ReturnType<typeof installablePackages>>,

@@ -21,7 +21,6 @@ afterEach(async () => {
   inspectionResources = createInspectionResources();
 });
 
-/** Controlled Java-shaped command exercising the real process owner, not a JVM. */
 const writeJavaProbe = async (
   home: string,
   stderrText: string,
@@ -40,8 +39,6 @@ const writeJavaProbe = async (
   );
 };
 
-// Windows executes the controlled JS prerequisite with the real owned Node exe;
-// POSIX executes its selected shebang path. Neither fixture is a real JVM.
 const probeHost =
   process.platform !== "win32"
     ? undefined
@@ -59,7 +56,6 @@ const probeHost =
                 ...spawn,
                 command: process.execPath,
                 arguments: [`${command}.cjs`, ...spawn.arguments],
-                // The controlled Node prerequisite needs Windows runtime state.
                 hostEnvironment: {
                   SystemRoot: process.env.SystemRoot,
                   TEMP: tmpdir(),
@@ -264,7 +260,6 @@ it("bounds the Java version probe and reports an over-budget probe as a failed J
     join(installDir, "Ghidra", "application.properties"),
     `application.version=${SUPPORTED_GHIDRA_VERSION}\napplication.java.min=17\n`,
   );
-  // The real command owner observes output beyond its one-MiB aggregate budget.
   await writeJavaProbe(
     configuredHome,
     "java.version = 21.0.11\n",

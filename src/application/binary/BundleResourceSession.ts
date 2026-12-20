@@ -12,7 +12,6 @@ import {
   BUNDLE_RESOURCE_OPERATIONS,
 } from "../../ports/BundleResourceOperations.js";
 
-/** Provider-specific owner of the four read-only app-resource operations. */
 export interface BundleResourceClientFactory {
   createClient(
     root: ResolvedAppBundleResourceRoot,
@@ -31,7 +30,6 @@ export interface ActiveBundleResourceSession {
   readonly runId: string;
 }
 
-/** Route each resource read to the owner that understands its format. */
 export const combineBundleResourceClients = (
   artifactClient: AnalysisClient,
   nativeClient: AnalysisClient,

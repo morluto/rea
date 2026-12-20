@@ -37,6 +37,7 @@ const MIGRATED_PROVIDER_ROOTS = new Set([
   "ida",
   "inspector",
   "javascript",
+  "jvm",
 ]);
 const CENTRALIZED_CONSTRUCTOR_OWNER =
   /^src\/(?:frida\/FridaInstrumentationManager|cutter\/CutterBridge(?:Client|Service)|gdb\/GdbSessionManager|rizin\/RizinDebugSessionManager)\.(?:js|ts)$/u;
@@ -45,7 +46,6 @@ const repositoryPath = (root, path) =>
 
 const packageImports = new Map();
 
-/** Read the package map once per repository root. */
 const readPackageImports = (root) => {
   if (!packageImports.has(root)) {
     try {
@@ -63,10 +63,6 @@ const readPackageImports = (root) => {
   return packageImports.get(root);
 };
 
-/**
- * The file an exact-string package-map specifier names, as Node loads it.
- * Conditional, array, pattern, undeclared and non-relative mappings are refused.
- */
 export const packageImportTarget = (root, specifier) => {
   const target = readPackageImports(root)[specifier];
   if (typeof target !== "string" || !target.startsWith("./"))
@@ -78,14 +74,6 @@ export const packageImportTarget = (root, specifier) => {
   );
 };
 
-/**
- * The own source file a package-map specifier names.
- *
- * The map points at built output under `dist/`, so the same ownership rule is
- * applied to the source file that produces it. Without this the gate silently
- * accepts every `#`-prefixed import, which is the spelling the package map exists
- * to encourage.
- */
 const packageMapTarget = (root, specifier) => {
   const target = packageImportTarget(root, specifier);
   const source = repositoryPath(root, target)
@@ -153,7 +141,6 @@ const failedBoundary = (file, target, typeOnly) => {
   return undefined;
 };
 
-/** Each own-source import of a file, resolved to its repository path. */
 export const resolveModuleImports = (file, source, root) => {
   const absoluteFile = resolve(root, file);
   const importer = repositoryPath(root, absoluteFile);
@@ -172,11 +159,9 @@ export const resolveModuleImports = (file, source, root) => {
   return imports;
 };
 
-/** Check resolved source ownership, including type imports and reexports. */
 export const inspectModuleBoundaries = (file, source, root) =>
   inspectResolvedModuleBoundaries(resolveModuleImports(file, source, root));
 
-/** Check already resolved imports, as returned by resolveModuleImports. */
 export const inspectResolvedModuleBoundaries = (imports) => {
   const violations = [];
   for (const { file, line, specifier, typeOnly, target } of imports) {

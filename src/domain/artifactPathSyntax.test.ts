@@ -51,6 +51,10 @@ describe("artifact path syntax", () => {
 });
 
 it.each([
+  ["./plain.js", "./plain.js"],
+  ["./a%zz.js", "./a%zz.js"],
+  ["./a\0b.js", null],
+  ["./a\0%20b.js", null],
   ["./路𐐷/caf%C3%a9%20menu.js", "./路𐐷/café menu.js"],
   ["./a%20literal%zz%25.js", "./a literal%zz%.js"],
   ["./%F0%90%90%B7.js", "./𐐷.js"],

@@ -99,6 +99,7 @@ it.each([
   ["REA_GHIDRA_LANGUAGE_ID", "x86:LE:64:default"],
   ["REA_GHIDRA_NATIVEAOT_JAR", "/tmp/extension.jar"],
   ["REA_GHIDRA_DISABLED_ANALYZERS", "Stack"],
+  ["REA_GHIDRA_ANALYZER_OPTIONS", '{"Stack":{"Create Local Variables":false}}'],
 ])(
   "refuses %s with checkpoints rather than silently dropping the selected input",
   (setting, value) => {
@@ -561,7 +562,6 @@ describe("configuration failure diagnostics", () => {
       });
       expect(projected.message).toMatch(/absolute/iu);
       expect(projected.remediation.action).toMatch(/correct/iu);
-      // The rejected value itself is not echoed.
       expect(JSON.stringify(projected)).not.toContain(value);
     },
   );

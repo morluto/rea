@@ -10,7 +10,6 @@ import {
 
 const repository = z.string().regex(/^[\w.-]+\/[\w.-]+$/u);
 
-/** Read the reviewed Git snapshot and live PR before Release Please can mutate tags. */
 export async function verifyNotesPublication(run, options) {
   const repo = repository.parse(options.repository);
   const source = await resolveReleaseCommit(run, options.source);

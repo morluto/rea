@@ -24,10 +24,6 @@ import * as toolResultEncoding from "../../../src/server/toolResultEncoding.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
-// An invalid budget seed leaves delivery unbudgeted, so the response frame
-// is the only bound and the transport retains a failure that exceeds it.
-// Under a budget, the delivery summarizes such a failure first
-// (failureBudgetMcp.test.ts).
 const delivery = createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE, {
   [AGENT_RESULT_BUDGET_ENVIRONMENT]: "unbudgeted",
 });
@@ -136,8 +132,6 @@ it.each(SUPPORTED_PROTOCOL_VERSIONS)(
         expect(parseMcpToolError(result)).toMatchObject({
           error: { code: "resource_constraint" },
         });
-        // Delivery can try a compact projection before transport sees the error.
-        // Count only encodings of the original diagnostic.
         const initial = encode.mock.calls[0]![0];
         expect(initial).toMatchObject({ error: { code: "invalid_request" } });
         const original = encode.mock.calls.filter(([value]) =>
@@ -153,8 +147,6 @@ it.each(SUPPORTED_PROTOCOL_VERSIONS)(
   },
 );
 
-// The delivered error carries its JSON once, as text, so only a diagnostic
-// larger than the whole budget is oversized.
 const oversizedFailure = () =>
   failureWithName(STDIO_DEFAULT_MAX_BUFFER_SIZE + 64 * 1024);
 
@@ -274,7 +266,6 @@ it("retains the complete oversized diagnostic before removing its private struct
     return ok("added");
   }, "retained");
   expect(retained).toHaveLength(1);
-  // The delivered reference names the record that was actually retained.
   expect(reportedLimits.evidence_reference).toEqual({
     kind: "retained-evidence",
     evidence_id: retained[0]?.evidence_id,
@@ -415,8 +406,6 @@ it("keeps the untrusted target-content marker on an oversized error's replacemen
     expect(retained[0]?.raw_result).toMatchObject({
       _meta: UNTRUSTED_TARGET_CONTENT,
     });
-    // SDK-built input validation errors bypass ToolResultDelivery; the
-    // transport still marks them for target-content tools only.
     const invalidTarget = await client.callTool({
       name: "list_strings",
       arguments: {},
@@ -434,8 +423,6 @@ it("keeps the untrusted target-content marker on an oversized error's replacemen
   }
 });
 
-// The delivered error wire omits only the private structured carrier; its
-// `isError` flag and any provenance marker count against the result budget.
 const deliveredErrorBytes = (
   nameBytes: number,
   targetContent: boolean,

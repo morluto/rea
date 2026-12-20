@@ -10,7 +10,6 @@ import { supportedClients } from "../../src/application/SupportedClients.js";
 import { systemUninstallHost } from "../../src/application/Uninstall.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
-/** Marker and config paths the registration cases write and read. */
 type JsonClientLocation = {
   readonly markerPath: string;
   readonly configPath: string;
@@ -29,10 +28,6 @@ type JsonClientRegistrationContractInput = {
   readonly displayName: string;
   readonly initialSettings: Record<string, unknown>;
   readonly settingsWithoutServers: Record<string, unknown>;
-  /**
-   * Sibling server left beside `rea`. Defaults to `{ command: "other-server" }`.
-   * A caller passes its own object when that object is the preserved caller data.
-   */
   readonly unrelatedServer?: Record<string, unknown>;
 } & (
   | {
@@ -41,11 +36,6 @@ type JsonClientRegistrationContractInput = {
       readonly resolveLocation?: undefined;
     }
   | {
-      /**
-       * Expected paths when they are not `join(home, directory, filename)`.
-       * Trae's directory follows the platform, and FreeBuff's marker and
-       * config file live in different roots.
-       */
       readonly resolveLocation: (
         home: string,
         platform: NodeJS.Platform,
@@ -55,7 +45,6 @@ type JsonClientRegistrationContractInput = {
     }
 );
 
-/** Run the JSON registration contract against each client's independently supplied location. */
 export const jsonClientRegistrationContract = (
   options: JsonClientRegistrationContractInput,
 ): void => {
@@ -93,7 +82,6 @@ export const jsonClientRegistrationContract = (
       const location = expectedLocation(home);
       expect(client.markerPath).toBe(location.markerPath);
       expect(client.configPath).toBe(location.configPath);
-      // The marker and the config file can live in different directories.
       await mkdir(location.markerPath, { recursive: true });
       await mkdir(dirname(location.configPath), { recursive: true });
       return { home, client };

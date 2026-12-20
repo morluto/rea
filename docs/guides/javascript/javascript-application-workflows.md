@@ -82,6 +82,22 @@ Filters match exact retained paths and kinds. Omission includes all values;
 path. Multiple identities can share a path. The default offset is 0 and limit
 is 64; follow `coverage.next_offset` for later matching rows in retained order.
 
+Set `where.imports_node_id` to a module's retained `node_id` to list modules
+with a direct imports edge to it. Each importing module is listed once, even
+when several bindings link the same pair. Path and kind filters apply to
+the importing module. Results cover only the retained graph.
+
+For example, suppose only `main.js` imports `dep.js`. First select
+`where: { "path": "dep.js", "kind": "javascript-module" }`. Copy the
+`node_id` from the matching row in `normalized_result.rows`. Replace
+the entire `where` object with `{ "imports_node_id": "<copied node_id>" }`
+on the same parent to find `main.js`. Keeping `path: "dep.js"` would ask
+whether `dep.js` imports itself and return an empty page here.
+
+A filename in `imports_node_id` returns `invalid_request`. A well-formed
+node ID absent from the parent instead returns an empty page, so verify the
+target in that parent before interpreting `coverage.total: 0`.
+
 Each row contains its `node_id`, kind, path, canonical identity, retained
 source-range observation count, and distinct supporting authority/state/confidence
 combinations in `basis`. These counts do not prove unique reference sites or
@@ -95,6 +111,27 @@ request from a JSON file; portable input uses `source.kind: "inline"` with the
 complete parent Evidence.
 
 ## Retained file and native facts
+
+Call `analyze_javascript_application` with `detail: "summary"` and omit
+`view`. The producer accepts only `javascript-routes` as a view. Use
+`inspect_analysis_view` for `javascript-facts` and `javascript-fact-groups`.
+
+When the reader is loaded and the response has room, the second MCP text
+block contains a JSON `example`. Pass that object's `name` and `arguments`
+to the MCP client to read root package metadata. Keep `arguments.source`
+and change `arguments.view` to ask a different question.
+
+The example filters for `where.kinds: ["package"]`. If it returns an empty
+page, keep `where.paths: ["package.json"]`, remove `where.kinds` and set
+`property_keys: ["text_status", "operation"]`. An `artifact` row with
+`text_status: "outside-analysis-scope"` means REA inventoried the manifest
+but skipped its contents. An `unknown` row can identify the operation
+`select-javascript-sources`. Add `package.json` to `source_paths`, rerun
+the analysis and query the new parent for package metadata.
+
+If the client shows only structured content, use
+`normalized_result.parent_evidence_id` for the complete analysis. The
+top-level `evidence_id` identifies the summary itself.
 
 Read metadata, native inventory and unavailable processing scopes directly from
 retained application observations:
@@ -173,7 +210,12 @@ scalar, read that group's observations, with provenance, through
 such groups by paging `javascript-facts` with the same `where`.
 
 Rows follow retained node/observation order. The default offset/limit is 0/64;
-follow `coverage.next_offset`. Page totals count matching retained observations,
+follow `coverage.next_offset`. `javascript-facts`, `javascript-fact-groups`,
+`javascript`, and module `page` views size pages using the analysis-view byte
+budget and may end before `limit`. An oversized row or required page context is
+preserved for transport delivery, with at most one row per page. Empty or
+exhausted pages remain empty. Selected filters and source coverage stay intact.
+Page totals count matching retained observations,
 while `source_coverage` preserves caller selection and application/semantic
 partial or unknown states. An empty or exhausted page does not establish absence
 outside examined coverage. Complete source Evidence remains available through
@@ -183,9 +225,20 @@ and application implementation as MCP.
 ## Feature tracing
 
 Select one literal seed kind: node ID, route, string, API, IPC channel, module,
-or native export. Matching is exact or literal substring matching; regular
-expressions and executable predicates are not accepted. The trace includes all
-matching seeds and the complete graph reachable in the selected direction.
+or native export. A `string` seed defaults to `match: "contains"` (literal
+substring). All other kinds default to `match: "exact"`. Both modes ignore
+case unless you set `case_sensitive: true`. Regular expressions and executable
+predicates are not accepted.
+
+For the [CLI example](#cli-and-verification) below, a `module` seed with
+`value: "MAIN"` misses `main.js` unless you set `match: "contains"`.
+With `value: "MAIN.js"`, the default exact match finds both a
+`javascript-asset` and a `javascript-module` for that file. In
+`normalized_result`, `coverage.total_seed_matches` counts matching graph
+nodes. Check `seed_matches[].kind` to distinguish them.
+
+The trace includes all matching seeds and the complete graph reachable in
+the selected direction.
 `both` follows relationships in either direction, except that a container
 reached through `contains` from one of its children only leads further up its
 containment chain, so a shared asset or artifact root does not pull in its
@@ -208,8 +261,11 @@ large application can exceed one MCP response. Over MCP, pass
 `view: {"kind":"summary"}` or a `feature-trace` page of `paths`, `nodes`,
 `edges`, `seed_matches` or `native_handoffs` to retain the complete trace in
 the session and return only selected rows with the trace's identity and
-coverage. Page the retained trace with `inspect_analysis_view`; an oversized
-complete reply offers its first `paths` page as a ready-to-call continuation.
+coverage. Page the retained trace with `inspect_analysis_view`; pages fit the
+analysis-view page byte budget, so a page may end before `limit` and continue via
+`coverage.next_offset`, while a single row exceeding the budget returns on its
+own for transport delivery. An oversized complete reply offers its first `paths`
+page as a ready-to-call continuation.
 See [MCP contracts](../../reference/mcp-contracts.md) for filters. A handoff binds
 the exact native artifact digest and requested exports from the application
 graph. Trace direction selects the reachable addons; requested
@@ -254,6 +310,15 @@ registrations/removals and dispatch, Node timers and cancellation handles, async
 `node:child_process` creation and ownership, configuration sources and direct
 defaults, request construction and response consumers, parse/coercion/
 validation boundaries, and built-in resource acquisition/release.
+
+For a `spawn` imported from `node:child_process`, check the order of
+option spreads before relying on a literal `stdio` value. With an unknown
+parameter `options`, `spawn("tool", [], { stdio: "inherit", ...options })`
+can override that value. In `normalized_result.semantic_graph`, the
+`child-process` node has `properties.stdio_mode: "dynamic"` and its
+`connects-stdio` relation is a candidate. Moving `...options` before
+`stdio: "inherit"` gives mode `inherit` and a resolved relation.
+
 Calls without a listener are omitted only for a proven native Node.js
 EventEmitter receiver with an unchanged listener contract. Replaced methods,
 escaped constructors and changes through shared module exports retain a
@@ -353,6 +418,17 @@ source offsets. Function-local directive literals contribute their values while
 preserving escape spelling: `"use\x20strict"` differs from `"use strict"`.
 Quote style, formatting, and local names remain normalized. Equal duplicate
 fingerprints remain ambiguous.
+
+For example, `function first(x) { return x; }` and
+`function second(y) { return y; }` can share a fingerprint. A
+`trace_javascript_semantics` query with `seed.kind: "function"` and their
+`fingerprint_sha256` returns both IDs in `seed_node_ids` with status
+`ambiguous`. To trace one definition, locate the intended function in
+`normalized_result.semantic_graph.nodes` by name and source location.
+Set `query.seed` to `{"kind":"semantic-node","node_id":"<copied node_id>"}`
+and reuse the same analysis Evidence. This selects one starting node while
+preserving any uncertainty in its relationships.
+
 Fingerprints are static candidates, not behavioral-equivalence proofs or a
 version-independent identity. Re-analyze affected sources and obtain new seeds
 after analyzer corrections; previously retained Evidence remains queryable using
@@ -392,7 +468,8 @@ valid inputs.
 
 Endpoint observations keep their value in `properties.value`. When
 `properties.resolution` is `partial`, that value is the unresolved source
-expression, with an identity distinct from an exact endpoint of the same text.
+expression without URL userinfo, with an identity distinct from an exact
+endpoint of the same text.
 Semantic request and response nodes keep their endpoint in `properties.endpoint`. Endpoint
 lookup identities are preserved independently of the primitive-value lattice's
 byte budget. An oversized normalized literal can become unknown while the same
@@ -469,10 +546,29 @@ remain `changed` while retaining any separate relationship uncertainty.
 An unknown item with no observed content, property, or relationship difference
 does not emit a `changed_from` edge; its pairing and uncertainty remain in the item.
 
+For an `endpoint` item, read `match.status` separately from `status`.
+Suppose both versions of `main.js` start with
+`fetch(API_BASE, {method: "GET"})` and only a later declaration changes.
+With `API_BASE` unresolved, the comparison can pair the call sites
+(`match.status: "matched"`, `match.basis: "semantic-key"`) while reporting
+`status: "unknown"` even with empty `dimensions`. The destination could
+differ at runtime. Replacing the identifier with the literal `"API_BASE"`
+instead leaves two unmatched endpoints with unknown status. Equal text
+alone cannot establish that one target replaced the other.
+
 Within a valid `file_occurrence`, `container_sha256` records provenance and does
 not by itself count as a semantic property change. The graph retains the original
 occurrence; its path and source digest still participate in comparison.
 Unrecognized occurrence metadata remains part of property comparison.
+
+An IPC handler with a literal channel pairs by side, operation, receiver kind and
+channel, so an edit elsewhere in its file does not report it as removed and added.
+The comparison covers the source of a function written inline in the registration,
+not the functions it calls or the values it captures. When that source was not
+recorded, as for `ipcMain.handle("save", save)`, a pair in an edited file is never
+`unchanged`. The same holds for registrations on a window's `webContents.ipc`,
+because the window is known only by its position in the source. Handlers with
+dynamic channels do not pair by this key.
 
 One-sided absence is `added` or `removed` only when the opposite input graph has
 complete coverage. With partial, unavailable, or truncated input, the same
@@ -695,43 +791,70 @@ coverage, and limitations; it does not execute JavaScript. See
 
 ## CLI and verification
 
-All six CLI commands accept inline JSON or a path to a JSON file. The CLI
-returns an Evidence record directly. Later workflow inputs can contain full
-records, or exact retained references when `--evidence-bundle PATH` selects an
-authenticated exported bundle. A separate CLI process has no retained MCP
-connection state. See [CLI Evidence reuse](../../getting-started/cli.md#import-export-and-compare-evidence).
+All six CLI commands accept inline JSON or a path to a JSON file. File inputs
+must be regular files or symlinks to regular files. Directories, named pipes
+and device files fail before JSON parsing.
 
-File inputs must be regular files; symlinks to regular files are accepted.
-Directories, named pipes and device files produce an input error before JSON
-parsing.
+`analyze_javascript_application` is an agent-budget operation. With `detail`
+omitted, the CLI and an MCP session that retains Evidence and offers
+`inspect_analysis_view` return complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+which defaults to 32,768 compact JSON bytes. Larger results can return a summary
+when it fits. Other MCP sessions deliver complete Evidence within the transport
+limit. Use `detail: "complete"` to request full inline delivery. On the CLI,
+`--detail summary` requires `--evidence_output` to save the complete Evidence.
 
-For a literal string trace, analyze your supplied tree once, then build the
-input from the saved Evidence (replace the target and seed):
+The summary's `normalized_result.parent_evidence_id` identifies the complete
+record. In the same MCP session, use that ID in a
+`{"kind":"retained-evidence","evidence_id":…}` application reference. Follow
+`delivery.next` to page the complete Evidence. When the summary itself exceeds
+the budget or cannot be retained, MCP returns `resource_constraint` with the
+paging call at `details.reported_limits.agent_budget.next`.
+
+On the CLI, `delivery.next` identifies the saved bundle or cache file when
+one exists. With `--no-retain`, a zero cache allowance, or a failed save, the CLI
+may return `delivery.retained: "not-retained"` with no paging call. Use
+`delivery.rerun.complete` to request full output or `delivery.rerun.retained` to
+save the complete Evidence to a new bundle.
+
+For a small working example, run these commands in an empty directory:
 
 ```bash
-rea analyze-javascript-application /absolute/path/to/app --json > application-evidence.json
-node --input-type=module -e '
-import { readFileSync, writeFileSync } from "node:fs";
-const application = JSON.parse(readFileSync("application-evidence.json", "utf8"));
-writeFileSync("trace-input.json", JSON.stringify({
-  application, seed: { kind: "string", value: "search-result" }, direction: "both"
-}));'
-rea trace-application-feature ./trace-input.json --json
+mkdir app
+printf '%s\n' 'export const answer = 42' > app/main.js
+rea analyze-javascript-application app --detail summary --evidence_output graph.json --json > response.json
+
+node -p 'JSON.stringify({
+  application: {
+    kind: "retained-evidence",
+    evidence_id: require("./response.json").summary.normalized_result.parent_evidence_id
+  },
+  seed: {kind: "module", value: "main.js"},
+  direction: "both"
+})' | rea trace-application-feature - --evidence-bundle graph.json --json
 ```
 
-MCP analysis returns the complete Evidence record, with the operation result
-in `normalized_result` and its identity in `evidence_id`. If the connected server advertises retained references, reuse its
-exact returned ID as `{"kind":"retained-evidence","evidence_id":"RETURNED_ID"}`
-in `application`, or `left`/`right` for comparisons. For summary or inspection
-replies, use `normalized_result.parent_evidence_id` to select the complete source.
-`RETURNED_ID` is a template, not a literal valid ID. Native-observation arrays
-and `reconcile_javascript_runtime`'s nested static layers and runtime-observation
-array also accept references where advertised, independently mixed with inline
-records. Exact identity, coverage and partial or unknown facts are preserved.
-References are scoped to one connection; `close_binary` clears them. Export a
-bundle before closing and import it on another connection, or supply the full
-inline Evidence there. Versions before 4.1.0 accept full inline Evidence only; installing
-newer skill instructions does not change that schema. See
+Check `normalized_result.source_evidence_id` against the parent ID and
+`normalized_result.coverage` for seed matches and source coverage.
+`summary.evidence_id` identifies the summary itself. Using it with this bundle
+gives `details.reason: "missing"`. If you only have the bundle, use
+[`inspect-evidence-bundle`](../../getting-started/cli.md#import-export-and-compare-evidence)
+to find the `analyze_javascript_application` record. For your own tree, replace
+`app` and choose a [seed](#feature-tracing) from that graph.
+
+For MCP, use the complete record's `evidence_id` or a summary or inspection
+view's `normalized_result.parent_evidence_id`. Substitute that ID for
+`RETURNED_ID` in `{"kind":"retained-evidence","evidence_id":"RETURNED_ID"}`.
+Pass the reference as `application`, or as `left` and `right` for comparisons.
+Native-observation arrays and the nested static layers and runtime observations
+in `reconcile_javascript_runtime` can mix references with inline records where
+advertised. Both forms preserve identity, coverage and partial or unknown facts.
+
+On the same MCP connection, `close_binary` preserves retained records.
+A successful `reset_investigation` clears them. To reuse records on another
+connection, export and import a bundle or supply complete inline Evidence.
+Versions before 4.1.0 accept only full inline Evidence. Installing newer skill
+instructions leaves that schema unchanged. See
 [MCP Evidence inputs](../../reference/mcp-contracts.md#retained-application-evidence-inputs).
 
 For two operator-provided directories or ASARs, run:

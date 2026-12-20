@@ -20,7 +20,7 @@ const nativeSymbolSchema = z.strictObject({
   address: z.string().nullable(),
   module_name: z.string().nullable(),
   module_path: z.string().nullable(),
-  source: z.enum(["macho-export", "function-dossier"]),
+  source: z.enum(["macho-export", "native-export", "function-dossier"]),
 });
 
 export type NativeSymbol = z.infer<typeof nativeSymbolSchema>;
@@ -112,7 +112,6 @@ const distinctNativeSources = (
   },
   context: z.RefinementCtx,
 ): void => {
-  // Borrowing frames defer malformed carriers to the semantic source owner.
   if (
     typeof input.managed_boundaries?.evidence_id !== "string" ||
     input.native_observations.some(
@@ -139,7 +138,6 @@ const distinctNativeSources = (
   }
 };
 
-/** Public workflow sources may be inline records or exact retained identities. */
 export const managedNativeVerificationRequestSchema = z
   .strictObject(nativeVerificationShape(evidenceInputSchema))
   .superRefine(distinctNativeSources);
@@ -152,7 +150,6 @@ const verificationCoverageSchema = z.strictObject({
     ),
 });
 
-/** Provider-neutral managed/native verification result. */
 export const managedNativeVerificationResultSchema = z
   .strictObject({
     verification_id: prefixedDigestSchema("mnv"),

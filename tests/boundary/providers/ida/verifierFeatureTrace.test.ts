@@ -50,12 +50,10 @@ describe("the real IDA lane's feature trace assertions", () => {
               target_address: "0x1000",
               containing_procedure: containing(false),
             },
-            // A substring match such as main_helper, referenced from code.
             {
               target_address: "0x2000",
               containing_procedure: containing(true),
             },
-            // A string containing the query, referenced from data outside functions.
             {
               target_address: "0x3000",
               containing_procedure: containing(false),

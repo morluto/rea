@@ -6,7 +6,11 @@ import { expect } from "vitest";
 
 import { LABVIEW_TOOL_CONTRACTS } from "../../../src/contracts/labview/labviewToolContracts.js";
 import { labviewArtifactSchema } from "../../../src/domain/labview/labviewArtifact.js";
-import { labviewContainer } from "../../fixtures/labview/rsrc.js";
+import {
+  buildLabviewRsrc,
+  labviewContainer,
+} from "../../fixtures/labview/rsrc.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
@@ -38,8 +42,6 @@ cliTest(
     expect(response.isError, JSON.stringify(response)).not.toBe(true);
 
     for (const value of [result.json, response.structuredContent]) {
-      // The advertised output admits complete or summary detail; this small
-      // container is delivered complete, so read it as the complete report.
       const evidence = contract.outputSchema.parse(value);
       const report = labviewArtifactSchema.parse(evidence.normalized_result);
       expect(report.artifact).toMatchObject({
@@ -64,5 +66,79 @@ cliTest(
         { coding: "none", decoded_bytes: null, stored_bytes: 4 },
       ]);
     }
+  },
+);
+
+cliTest(
+  "reports truncated LabVIEW RSRC containers with byte extents",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-labview-cli-truncated-");
+    const rangePath = join(root, "range.vi");
+    const rangeBytes = buildLabviewRsrc([
+      { ident: "DFDS", sections: [Buffer.from("123456789")] },
+    ]);
+    const infoOffset = rangeBytes.readUInt32BE(16);
+    const availableBytes = rangeBytes.length - infoOffset;
+    rangeBytes.writeUInt32BE(infoOffset, 24);
+    rangeBytes.writeUInt32BE(availableBytes + 10, 28);
+    await writeFile(rangePath, rangeBytes);
+    const range = await cli.run({
+      arguments: ["inspect-labview-artifact", rangePath, "--json"],
+    });
+    expect(range.exitCode, range.stdout + range.stderr).toBe(1);
+    const expectedRangeFailure = {
+      code: "unsupported_target",
+      category: "unsupported_target",
+      retry_class: "never",
+      details: {
+        operation: "inspect_labview_artifact",
+        path: rangePath,
+        failure_kind: "truncated",
+        format: "labview-rsrc",
+        offset: infoOffset,
+        field: "data offset",
+        available_bytes: availableBytes,
+        required_bytes: availableBytes + 10,
+      },
+    };
+    expect(range.json).toMatchObject(expectedRangeFailure);
+    const call = await cli.sharedMcpCall!();
+    const rangeMcp = await call("inspect_labview_artifact", {
+      path: rangePath,
+    });
+    expect(rangeMcp.isError).toBe(true);
+    expect(parseMcpToolError(rangeMcp).error).toMatchObject(
+      expectedRangeFailure,
+    );
+
+    const startsPath = join(root, "starts.vi");
+    const startsBytes = buildLabviewRsrc([
+      { ident: "LVSR", sections: [Buffer.from("x")] },
+    ]);
+    const info = startsBytes.readUInt32BE(16);
+    const blockInfo = info + startsBytes.readUInt32BE(info + 44);
+    const startsAt = blockInfo + startsBytes.readUInt32BE(blockInfo + 4 + 8);
+    const listEnd = info + startsBytes.readUInt32BE(info + 48);
+    startsBytes.writeUInt32BE(10, blockInfo + 4 + 4);
+    await writeFile(startsPath, startsBytes);
+    const starts = await cli.run({
+      arguments: ["inspect-labview-artifact", startsPath, "--json"],
+    });
+    expect(starts.exitCode, starts.stdout + starts.stderr).toBe(1);
+    expect(starts.json).toMatchObject({
+      code: "unsupported_target",
+      category: "unsupported_target",
+      retry_class: "never",
+      details: {
+        operation: "inspect_labview_artifact",
+        path: startsPath,
+        failure_kind: "truncated",
+        format: "labview-rsrc",
+        offset: startsAt,
+        field: "LVSR",
+        available_bytes: listEnd - startsAt,
+        required_bytes: 11 * 20,
+      },
+    });
   },
 );

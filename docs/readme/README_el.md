@@ -46,6 +46,8 @@
 μήνυμα που μπορείς να επικολλήσεις ώστε ο agent σου να εγκαταστήσει το REA για
 σένα.
 
+Δεν έχετε χρησιμοποιήσει ποτέ βοηθό ΤΝ; Ξεκινήστε με τον [οδηγό για αρχάριους](https://rea.tools/el/guides/new-to-ai-agents/). Ο όρος σάς είναι καινούργιος; Διαβάστε [τι είναι η αντίστροφη μηχανική](https://rea.tools/el/guides/what-is-reverse-engineering/).
+
 Αφού εγκαταστήσεις το [Node.js](https://rea.tools/el/get-started/#install-node),
 εκτέλεσε αυτή την εντολή από έναν έμπιστο φάκελο έξω από το έργο που θέλεις να
 αναλύσεις:
@@ -128,6 +130,8 @@ Hopper για σένα, αφού σε ρωτήσει. Μετά δοκίμασε
 [Διάβασε τη μελέτη περίπτωσης](https://rea.tools/el/showcase/th04/) ·
 [Αποθετήριο ανακατασκευής](https://github.com/N0zoM1z0/th04)
 
+[Δείτε όλες τις μελέτες περίπτωσης](https://rea.tools/el/showcase/)
+
 Χρησιμοποίησες το REA σε κάτι ενδιαφέρον; Μοιράσου το σε ένα
 [issue](https://github.com/morluto/rea/issues) ή ένα
 [pull request](https://github.com/morluto/rea/pulls) με τον στόχο, την ερώτησή
@@ -161,7 +165,7 @@ Electron, ιστοτόπους, assemblies .NET, εφαρμογές Android, fir
 
 Για αποσυμπίληση κώδικα μηχανής, διάλεξε έναν πάροχο που υποστηρίζει τη μορφή
 του στόχου σου και το λειτουργικό σύστημα του υπολογιστή σου. Δες την
-[επιλογή παρόχου εις βάθος ανάλυσης](../reference/supported-targets.md#choosing-a-deep-analysis-provider).
+[επιλογή παρόχου εις βάθος ανάλυσης](../reference/supported-targets.md#choosing-a-deep-analysis-provider). Χρησιμοποιείτε ήδη Ghidra ή IDA; Δείτε [Ghidra ή IDA με βοηθό ΤΝ](https://rea.tools/el/guides/ghidra-ida-ai-agent/).
 
 ## Επίσης περιλαμβάνονται
 

@@ -1,18 +1,13 @@
+import { strictLfRows } from "./desktopTextSyntax.js";
 import { hexDigitValue } from "../../kernel/hexDigitValue.js";
 import type { AptRepository } from "./desktopCapture.js";
 import { byteToHex } from "../../kernel/byteToHex.js";
-import { trimEdges } from "../../kernel/trimEdges.js";
+import { trimEdges, trimTrailing } from "../../kernel/trimEdges.js";
 import { err, ok, type Result } from "../result.js";
 import { isStrictUtf8 } from "../strictUtf8.js";
 
-/**
- * One `deb` line, or one deb822 stanza, of an apt sources file. A stanza's
- * URIs and suites stay lists: apt reads every pair of them, and expanding
- * the pairs would let a 1 MiB file make millions of entries.
- */
 export interface AptSourceStanza {
   readonly file: string;
-  /** apt's number for the entry: a one-line entry's line, a deb822 entry's stanza, counted from 1. */
   readonly position: number;
   readonly format: "one-line" | "deb822";
   readonly oneLine?: Omit<OneLineIdentity, "uri">;
@@ -20,9 +15,7 @@ export interface AptSourceStanza {
   readonly suites: readonly string[];
   readonly components: readonly string[];
   readonly architectures: readonly string[];
-  /** Keyring paths and key fingerprints the entry is signed by. */
   readonly signedBy: readonly string[];
-  /** The armored key block Signed-By holds in place of paths or fingerprints; null when it holds none. */
   readonly inlineKey: string | null;
 }
 
@@ -33,38 +26,30 @@ interface OneLineIdentity {
 }
 
 interface AptSourceUri {
-  /** The authored URI without credentials, or null when their boundary is unclear. */
   readonly uri: string | null;
   readonly credentials: boolean;
 }
 
-/** One `deb` entry of an apt sources file for one URI and suite. */
 export interface AptSourceEntry extends Omit<
   AptSourceStanza,
   "uris" | "suites" | "format" | "oneLine"
 > {
   readonly uri: string | null;
-  /** Whether the entry's URI held a user name or password, which `uri` leaves out. */
   readonly credentials: boolean;
   readonly suite: string;
-  /** Empty for a flat repository, whose suite is a path ending in `/`. */
   readonly components: readonly string[];
-  /** Effective component words when the one-line grammar changed their spelling. */
   readonly repoComponents?: readonly string[];
 }
 
 const ARMOR_BEGIN = "-----BEGIN PGP PUBLIC KEY BLOCK-----";
 const ARMOR_END = "-----END PGP PUBLIC KEY BLOCK-----";
 
-/** APT separates source-field values with ASCII whitespace; other characters are data. */
 const fieldValues = (value: string | undefined): readonly string[] =>
   (value ?? "").split(/[ \t\n\v\f\r]+/u).filter((part) => part.length > 0);
 
-/** Architecture and Signed-By options also admit comma-separated values. */
 const optionValues = (value: string | undefined): readonly string[] =>
   (value ?? "").split(/[\s,]+/u).filter((part) => part.length > 0);
 
-/** Resolve an explicit list. Modifier-only entries depend on APT's host defaults. */
 const sourceArchitectures = (
   options: ReadonlyMap<string, string>,
 ): string[] => {
@@ -73,27 +58,20 @@ const sourceArchitectures = (
   const selected = new Set([...base, ...optionValues(options.get("arch+"))]);
   for (const removed of optionValues(options.get("arch-")))
     selected.delete(removed);
-  // APT still selects architecture-independent packages when all named targets were removed.
   return selected.size === 0 ? ["all"] : [...selected];
 };
 
-/** Keep redundant path separators that APT preserves in Repo-URI. */
 const withoutOptionalTrailingSlash = (uri: string): string =>
   uri.replace(/(?<!\/)\/$/u, "");
 
-// APT decodes one-line URI escapes before separating userinfo. A slash,
-// even when escaped, ends the authority.
 const ONE_LINE_ESCAPED_USER_INFO =
   /^[a-z][a-z0-9+.-]*:\/\/(?:(?!%2f)[^/])*%40/iu;
 
-/** A URI's user name and password: up to the last `@` before its path, as apt reads them. */
 const USER_INFO = /^(?<scheme>[a-z][a-z0-9+.-]*:\/\/)[^/]*@/iu;
 
-/** A URI without the user name and password it may hold before its host. */
 export const withoutCredentials = (uri: string): string =>
   uri.replace(USER_INFO, "$<scheme>");
 
-/** A line of apt's output with every URI in it stripped of a user name and password, whether or not apt printed them. */
 export const withoutCredentialsIn = (text: string): string =>
   text.replace(/(?<scheme>[a-z][a-z0-9+.-]*:\/\/)[^\s/]*@/giu, "$<scheme>");
 
@@ -103,7 +81,6 @@ const withTrailingSlash = (uri: string): string =>
 const SCHEME_PREFIX = /^([a-z][a-z0-9+.-]*):/iu;
 const LONG_MAX = (1n << 63n) - 1n;
 const LONG_MIN = -(1n << 63n);
-/** Largest magnitude strtol can return: LONG_MAX, or LONG_MIN's absolute value. */
 const PORT_MAGNITUDE_LIMIT = LONG_MAX + 1n;
 
 const isAsciiSpace = (character: string): boolean =>
@@ -114,11 +91,6 @@ const isAsciiSpace = (character: string): boolean =>
   character === "\f" ||
   character === "\r";
 
-/**
- * APT assigns `atoi(suffix)` to an unsigned 32-bit port. The magnitude stops
- * growing once it passes the signed 64-bit limit; further digits are skipped.
- * Trailing junk ends the conversion, and a zero result is omitted.
- */
 const aptPort = (suffix: string): number => {
   let index = 0;
   while (index < suffix.length && isAsciiSpace(suffix[index] ?? "")) index += 1;
@@ -151,7 +123,6 @@ const aptPort = (suffix: string): number => {
   return Number(BigInt.asUintN(32, BigInt.asIntN(32, value)));
 };
 
-/** The first path slash, ignoring a slash inside an IPv6 bracket. */
 const authorityEnd = (value: string): number => {
   let inBracket = false;
   for (let index = 0; index < value.length; index += 1) {
@@ -163,10 +134,6 @@ const authorityEnd = (value: string): number => {
   return value.length;
 };
 
-/**
- * One pass over a host: copy every non-bracket character once, and remember
- * the debracketed offset where a port suffix may begin.
- */
 const debracketHost = (
   host: string,
 ): {
@@ -199,19 +166,12 @@ const debracketHost = (
   return { text: pieces.join(""), portEnd, open: inBracket };
 };
 
-/**
- * APT's deb822 Repo-URI host and port. Path octets stay as authored. An
- * unclosed IPv6 bracket or a port that consumes the host drops the authority.
- * `scheme:host/path` gains the slashes APT inserts; `scheme:/path` does not.
- */
 const renderHostUri = (
   schemeText: string,
   authority: string,
   path: string,
   sawSlashes: boolean,
 ): string => {
-  // `file://` has no path, and APT keeps both slashes. A path after the
-  // empty host, as in `file:///srv`, drops that host.
   if (authority.length === 0)
     return sawSlashes && path.length === 0
       ? `${schemeText}://`
@@ -247,8 +207,6 @@ const aptAuthorityUri = (uri: string): string => {
     const end = authorityEnd(rest);
     return renderHostUri(schemeText, rest.slice(0, end), rest.slice(end), true);
   }
-  // `copy:/srv` is a path. `http:127.0.0.1:18743/archive` is a host APT
-  // rewrites with `//`.
   if (after.startsWith("/")) return `${schemeText}:${after}`;
   const end = authorityEnd(after);
   return renderHostUri(
@@ -259,15 +217,9 @@ const aptAuthorityUri = (uri: string): string => {
   );
 };
 
-/** APT fixes up deb822 URIs before emitting Repo-URI, leaving path octets intact. */
 const deb822RepoUri = (uri: string): string =>
   withTrailingSlash(aptAuthorityUri(uri));
 
-/**
- * The key block a deb822 Signed-By field holds, as apt writes it to a key
- * file: each line stripped and a `.` line made empty, from its BEGIN line to
- * its last END line; null when the field holds no key block.
- */
 const inlineKeyBlock = (value: string): string | null => {
   if (!value.includes(ARMOR_BEGIN)) return null;
   const lines = value.split("\n").map((line) => {
@@ -279,7 +231,6 @@ const inlineKeyBlock = (value: string): string | null => {
   return `${lines.slice(begin, end < begin ? lines.length : end + 1).join("\n")}\n`;
 };
 
-/** APT expands this variable in repository URIs and suites using APT::Architecture. */
 const expandAptArchitecture = (
   value: string,
   architecture: string | undefined,
@@ -291,11 +242,9 @@ const expandAptArchitecture = (
     : value.replaceAll(variable, architecture);
 };
 
-/** The source suite as selected by APT, including the flat suite `/`. */
 export const aptIndexSourceSuite = (target: AptIndexTarget): string =>
   target.release || "/";
 
-/** Match the selected release without changing an authored suite. */
 const isRelease = (suite: string, target: AptIndexTarget): boolean =>
   expandAptArchitecture(suite, target.configuredArchitecture) ===
   aptIndexSourceSuite(target);
@@ -346,31 +295,8 @@ const stanza = (
   };
 };
 
-/** Keep the position of undecodable lines without inserting replacement text. */
-function* sourceLines(text: string | Buffer): Generator<string | undefined> {
-  if (typeof text === "string") {
-    for (let start = 0; ;) {
-      const end = text.indexOf("\n", start);
-      yield text.slice(start, end === -1 ? text.length : end);
-      if (end === -1) return;
-      start = end + 1;
-    }
-  }
-  for (let start = 0; start <= text.length;) {
-    const end = text.indexOf(0x0a, start);
-    const line = text.subarray(start, end === -1 ? text.length : end);
-    // APT ignores the whole comment after its ASCII marker, even if its
-    // bytes do not decode. Keep it distinct from a blank line or an entry.
-    if (line[0] === 0x23) yield "#";
-    else yield isStrictUtf8(line) ? line.toString("utf8") : undefined;
-    if (end === -1) break;
-    start = end + 1;
-  }
-}
-
 const ONE_LINE_PREFIX = /^[ \t\r]*deb[ \t\v][ \t\v\f\r]*/u;
 
-/** APT cuts a one-line comment only outside unmatched square brackets. */
 const withoutOneLineComment = (line: string): string => {
   if (!line.includes("#")) return line;
   let brackets = 0;
@@ -388,7 +314,6 @@ interface AptListWord {
   readonly effective: string;
 }
 
-/** APT removes raw quotes and decodes percent escapes once in byte order. */
 const decodeAptListWord = (word: string): string | undefined => {
   if (!/["%]/u.test(word)) return word;
   const input = Buffer.from(word);
@@ -412,7 +337,6 @@ const decodeAptListWord = (word: string): string | undefined => {
   return isStrictUtf8(bytes) ? bytes.toString("utf8") : undefined;
 };
 
-/** ParseQuoteWord groups quotes and brackets before interpreting escapes. */
 const readAptListWord = (
   text: string,
   start: number,
@@ -475,12 +399,11 @@ const readAptListOptions = (
   return undefined;
 };
 
-/** The `deb` lines of a one-line `sources.list` file; `deb-src` lines and comments are skipped. */
 export const parseOneLineSources = (
   text: string | Buffer,
   file: string,
 ): readonly AptSourceStanza[] =>
-  [...sourceLines(text)].flatMap((line, index) => {
+  [...strictLfRows(text, true)].flatMap((line, index) => {
     if (line === undefined) return [];
     const source = withoutOneLineComment(line);
     const prefix = ONE_LINE_PREFIX.exec(source)?.[0];
@@ -516,7 +439,6 @@ export const parseOneLineSources = (
     ];
   });
 
-// Match the ASCII whitespace recognized by APT's tag reader within a line.
 const isDeb822LineWhitespace = (character: string): boolean =>
   character === " " ||
   character === "\t" ||
@@ -527,10 +449,6 @@ const isDeb822LineWhitespace = (character: string): boolean =>
 const trimDeb822Line = (value: string): string =>
   trimEdges(value, isDeb822LineWhitespace);
 
-/**
- * Fields of each deb822 paragraph by lowercase name; continuation lines keep
- * their line breaks. Stop reading when the paragraph limit is reached.
- */
 export const deb822Paragraphs = (
   text: string | Buffer,
   limit = Number.POSITIVE_INFINITY,
@@ -541,14 +459,11 @@ export const deb822Paragraphs = (
   let last: string | undefined;
   let readable = true;
   const finish = () => {
-    // A sources-file stanza's position still counts when it cannot be read.
     if (!readable) found.push(new Map());
     else if (current.size > 0) {
-      // TagSection trims trailing whitespace but keeps interior continuations.
       for (const [name, value] of current) {
-        let end = value.length;
-        while (end > 0 && value.charCodeAt(end - 1) === 0x0a) end--;
-        if (end !== value.length) current.set(name, value.slice(0, end));
+        const trimmed = trimTrailing(value, (character) => character === "\n");
+        if (trimmed !== value) current.set(name, trimmed);
       }
       found.push(current);
     }
@@ -556,12 +471,11 @@ export const deb822Paragraphs = (
     last = undefined;
     readable = true;
   };
-  for (const line of sourceLines(text)) {
+  for (const line of strictLfRows(text, true)) {
     if (line === undefined) {
       readable = false;
       continue;
     }
-    // APT skips CRs after a line feed before classifying the next record.
     const afterLeadingCr = line.replace(/^\r+/u, "");
     if (afterLeadingCr.length === 0) {
       finish();
@@ -570,7 +484,6 @@ export const deb822Paragraphs = (
     else if (/^[ \t\v\f]/u.test(afterLeadingCr) && last !== undefined) {
       const content = trimDeb822Line(line);
       const previous = current.get(last) ?? "";
-      // APT skips an initial newline only before a space-led continuation.
       current.set(
         last,
         previous === "" && line.startsWith(" ")
@@ -588,11 +501,8 @@ export const deb822Paragraphs = (
   return found;
 };
 
-// APT's numeric conversion skips leading ASCII whitespace, including a
-// retained newline before a tab-led continuation. Its word comparison is exact.
 const APT_DISABLED = /^(?:no|false|without|off|disable|\n*[+-]?(?:0+|0x0+))$/u;
 
-/** The `deb` stanzas of a deb822 `.sources` file; disabled paragraphs are skipped but still counted. */
 export const parseDeb822Sources = (
   text: string | Buffer,
   file: string,
@@ -621,35 +531,24 @@ export const parseDeb822Sources = (
     ];
   });
 
-/** One index `apt-get indextargets` lists, with the release facts apt read for it. */
 export interface AptIndexTarget {
-  /** The index as `apt-cache policy` prints it. */
   readonly description: string;
-  /** The sources file and position of the entry apt read it from. */
   readonly sourcesFile: string;
   readonly position: number;
-  /** Without a user name or password, as `baseUri`, whether or not apt printed them. */
   readonly repoUri: string;
   readonly repoUriCredentialsRemoved?: true;
-  /** APT's selected suite after variable expansion; empty for the flat suite `/`. */
   readonly release: string;
-  /** Effective APT::Architecture from apt-config, distinct from an index's architecture. */
   readonly configuredArchitecture?: string;
-  /** The entry's component the index belongs to; null for a flat repository. */
   readonly component: string | null;
-  /** The URI of the folder holding the release's InRelease, Release and Release.gpg. */
   readonly baseUri: string;
-  /** The index file in apt's lists folder, where the release files are too. */
   readonly filename: string;
   readonly origin: string | null;
-  /** The release's Suite (apt's `a=`) and Codename (`n=`). */
   readonly suite: string | null;
   readonly codename: string | null;
 }
 
 const SOURCES_ENTRY = /^(?<file>\/.*):(?<position>[1-9]\d*)$/u;
 
-/** The index targets of `apt-get indextargets` output; a paragraph missing a field REA needs is skipped. */
 export const parseAptIndexTargets = (
   output: string | Buffer,
   configuredArchitecture?: string,
@@ -694,10 +593,6 @@ export const parseAptIndexTargets = (
     ];
   });
 
-/**
- * The sources entry an index target comes from: the stanza at its file and
- * position, with its URI and suite when the stanza lists several.
- */
 export const entryForTarget = (
   target: AptIndexTarget,
   stanzas: readonly AptSourceStanza[],
@@ -710,7 +605,6 @@ export const entryForTarget = (
   if (at === undefined) return undefined;
   const { uris, suites, format, oneLine, ...entry } = at;
   const single = format === "one-line";
-  // A one-line entry has one URI and one suite. Only deb822 needs a URI lookup.
   const matches = single
     ? uris
     : uris.filter(({ uri }) => {
@@ -744,8 +638,6 @@ export const entryForTarget = (
   const componentSpellingChanged = effectiveComponents.some(
     (value, index) => value !== entry.components[index],
   );
-  // Keep positional lookup for old source spellings. When newly interpreting
-  // one-line syntax, require the observed suite/component to agree.
   if (
     (effectiveSuite !== suite &&
       effectiveSuite !== aptIndexSourceSuite(target) &&
@@ -784,7 +676,6 @@ type RepositoryDeclaration = ReplayRepository & Pick<AptRepository, "source">;
 const oneLineSource = (repository: ReplayUriRepository): boolean =>
   repository.sources_file?.endsWith(".sources") !== true;
 
-/** Recover a complete stored word without guessing missing separators or quotes. */
 const legacyAptListToken = (value: string): string | undefined => {
   const words = aptListWords(value);
   const first = words?.[0];
@@ -793,7 +684,6 @@ const legacyAptListToken = (value: string): string | undefined => {
     : undefined;
 };
 
-/** Detect credentials left in a legacy or externally supplied capture. */
 export const aptRepositoryHoldsCredentials = (
   repository: ReplayUriRepository,
 ): boolean => {
@@ -822,7 +712,6 @@ const isDeb822ReplayToken = (value: string): boolean =>
   !/[\s\p{Cc}]/u.test(value) &&
   !value.includes("$(ARCH)");
 
-/** Admit one AgentEnv deb822 URI and the APT Repo-URI it reproduces. */
 const replayUri = (
   repository: ReplayUriRepository,
 ): Result<
@@ -859,7 +748,6 @@ const replayUri = (
       reason: "agentenv installs apt repositories over http or https only",
     });
 
-  // A one-line escape can break the indextargets field before REA reads it.
   if (oneLine && /%(?:0[0-9a-f]|1[0-9a-f]|7f)/iu.test(uri))
     return err({
       kind: "uri",
@@ -890,7 +778,6 @@ const replayUri = (
   return ok({ uri: declaration, repoUri });
 };
 
-/** The concrete deb822 URI and suite that reproduce the captured source index. */
 export const aptRepositoryReplay = (
   repository: ReplayRepository,
 ): Result<
@@ -949,12 +836,6 @@ export const aptRepositoryReplay = (
   return ok({ ...uri.value, suite, components });
 };
 
-/**
- * The package files, as `apt-cache policy` prints them, that apt reads once
- * these repositories are declared: every index of the same URI and suite in
- * one of their components. Check the source index against the deb822 spelling
- * used by the exported declaration, since APT reads .list URI tokens differently.
- */
 export const declaredPackageFiles = (
   repositories: readonly RepositoryDeclaration[],
   targets: ReadonlyMap<string, AptIndexTarget>,
@@ -993,7 +874,6 @@ export const declaredPackageFiles = (
   return files;
 };
 
-/** The packages of `supplied` whose declared sources include one of the repository's package files, sorted. */
 export const repositorySupplies = (
   repository: RepositoryDeclaration,
   supplied: ReadonlyMap<string, readonly string[]>,
@@ -1006,7 +886,6 @@ export const repositorySupplies = (
     .sort();
 };
 
-/** The `NAME='value'` assignments `apt-config shell` prints; apt writes a quote in a value as `'\''`. */
 export const parseAptConfigShell = (
   output: string,
 ): ReadonlyMap<string, string> => {
@@ -1024,8 +903,6 @@ export const parseAptConfigShell = (
     }
     const start = prefix.lastIndex;
     let end = output.indexOf("'", start);
-    // Only apt's close/escaped-quote/reopen sequence continues the value.
-    // Literal newlines inside the quotes are data, not record boundaries.
     while (end >= 0 && output.startsWith(`'\\''`, end))
       end = output.indexOf("'", end + 4);
     if (end < 0) break;
@@ -1041,12 +918,10 @@ export const parseAptConfigShell = (
 
 const QUOTED = new Set('\\|{}[]<>"^~_=!@#$%^&*');
 
-/** apt's file name for a URI in its lists directory: no scheme or credentials, special characters quoted, `/` as `_`. */
 export const aptListFileName = (uri: string): string => {
   const path = uri
     .replace(/^[a-z][a-z0-9+.-]*:(?:\/\/)?/iu, "")
     .replace(/^[^/@]*@/u, "")
-    // APT removes authority brackets before encoding the path for the cache.
     .replace(/^\[([^\]]+)\](?=[:/]|$)/u, "$1");
   let quoted = "";
   for (const character of path) {
@@ -1061,7 +936,6 @@ export const aptListFileName = (uri: string): string => {
   return quoted.replaceAll("/", "_");
 };
 
-/** Ubuntu Pro's ESM repositories, which apt reaches only with the host's Ubuntu Pro credentials. */
 export const isUbuntuProRepository = (
   origin: string | null,
   uri: string | null,
@@ -1069,7 +943,6 @@ export const isUbuntuProRepository = (
   (origin ?? "").startsWith("UbuntuESM") ||
   /^https?:\/\/esm\.ubuntu\.com(?:[/:]|$)/iu.test(uri ?? "");
 
-/** A good signature's signing and primary key fingerprints, uppercase. */
 export interface ValidSignature {
   readonly signing: string;
   readonly primary: string;
@@ -1078,11 +951,6 @@ export interface ValidSignature {
 const UNTRUSTED_SIGNATURE =
   /^\[GNUPG:\] (?:BADSIG|EXPSIG|EXPKEYSIG|REVKEYSIG|ERRSIG) (?<key>[0-9A-Fa-f]+)(?: |$)/u;
 
-/**
- * The first VALIDSIG in `gpgv --status-fd` output whose key no bad, expired,
- * revoked or unverifiable signature names. gpgv's exit status is not used: a
- * release also signed by a key the keyring lacks makes gpgv fail.
- */
 export const validSignature = (status: string): ValidSignature | undefined => {
   const lines = status.split("\n").map((line) => line.trim());
   const untrusted = lines.flatMap((line) => {
@@ -1104,11 +972,9 @@ export const validSignature = (status: string): ValidSignature | undefined => {
   return undefined;
 };
 
-/** Whether a key file holds an ASCII-armored key, by content as agentenv decides it. */
 export const isArmoredKey = (bytes: Uint8Array): boolean =>
   Buffer.from(bytes).toString("latin1").trimStart().startsWith(ARMOR_BEGIN);
 
-/** The binary keyring an ASCII-armored key file decodes to, or undefined when it holds no key block. */
 export const dearmorPublicKeys = (bytes: Uint8Array): Buffer | undefined => {
   const blocks: Buffer[] = [];
   let state: "outside" | "headers" | "body" = "outside";

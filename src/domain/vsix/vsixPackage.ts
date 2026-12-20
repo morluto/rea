@@ -5,31 +5,24 @@ import {
 import { z } from "zod";
 
 import { BinaryReader } from "../binaryContainer.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import { coverageStatusSchema } from "../coverage.js";
+import { zipLogicalPath } from "../zipLogicalPath.js";
 
-/** Format identity for typed VS Code extension package parse failures. */
 export const VSIX_PACKAGE_FORMAT = "vsix-package";
 
 const uint = z.number().int().min(0).max(0xffffffff);
 
-/** Hard ceiling on the caller-selected input read budget. */
 export const MAX_INSPECT_VSIX_PACKAGE_FILE_BYTES = 536870912;
-/** Hard ceiling on ZIP members inventoried in one package. */
 export const MAX_INSPECT_VSIX_PACKAGE_ENTRIES = 65536;
-/** Hard ceiling on decoded vsixmanifest / package.json bytes. */
 export const MAX_INSPECT_VSIX_PACKAGE_MANIFEST_BYTES = 16 * 1024 * 1024;
-/** Fixed ceiling on XML nodes a selected extension.vsixmanifest may expand into. */
 export const MAX_INSPECT_VSIX_PACKAGE_MANIFEST_XML_NODES = 1_048_576;
-/** Fixed ceiling on JSON values a selected package.json may expand into. */
 export const MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES = 1_048_576;
-/** Hard ceiling on decoded bytes hashed for one interesting member. */
 export const MAX_INSPECT_VSIX_PACKAGE_MEMBER_BYTES = 16 * 1024 * 1024;
-/** Commands listed in the contributes summary; remaining stay in the total. */
 export const VSIX_COMMANDS_CAP = 32;
 
-/** Each per-call budget's schema bounds and omitted value. */
 export const VSIX_PACKAGE_BUDGETS = {
   max_file_bytes: {
     unit: "bytes",
@@ -58,28 +51,9 @@ export const VSIX_PACKAGE_BUDGETS = {
 } as const;
 export type VsixPackageBudget = keyof typeof VSIX_PACKAGE_BUDGETS;
 
-/** The per-call control that stopped a package read, from the schema's bounds. */
 export const vsixPackageBudgetLimit =
   parameterBudgetLimitFor<VsixPackageBudget>(VSIX_PACKAGE_BUDGETS);
 
-/** Path-derived or magic-derived ZIP member kinds for a .vsix package. */
-export const VSIX_MEMBER_KINDS = [
-  "vsixmanifest",
-  "package_json",
-  "content_types",
-  "opc",
-  "signature",
-  "javascript",
-  "native_addon",
-  "wasm",
-  "executable",
-  "shell_script",
-  "nested_archive",
-  "unknown",
-] as const;
-export type VsixMemberKind = (typeof VSIX_MEMBER_KINDS)[number];
-
-/** Members hashed and listed individually because they can carry native code. */
 export const VSIX_INTERESTING_MEMBER_KINDS = [
   "native_addon",
   "wasm",
@@ -90,18 +64,26 @@ export const VSIX_INTERESTING_MEMBER_KINDS = [
 export type VsixInterestingMemberKind =
   (typeof VSIX_INTERESTING_MEMBER_KINDS)[number];
 
+export const VSIX_MEMBER_KINDS = [
+  "vsixmanifest",
+  "package_json",
+  "content_types",
+  "opc",
+  "signature",
+  "javascript",
+  ...VSIX_INTERESTING_MEMBER_KINDS,
+  "unknown",
+] as const;
+export type VsixMemberKind = (typeof VSIX_MEMBER_KINDS)[number];
+
 export const isVsixInterestingMemberKind = (
   kind: VsixMemberKind,
 ): kind is VsixInterestingMemberKind =>
   (VSIX_INTERESTING_MEMBER_KINDS as readonly string[]).includes(kind);
 
-/** Logical ZIP path with unified separators and without a leading `./`. */
-export const vsixPackageLogicalPath = (name: string): string =>
-  name.replaceAll("\\", "/").replace(/^(?:\.\/)+/u, "");
-
 /** True when a ZIP name leaves the package root or is an absolute path. */
 export const vsixPackagePathTraverses = (name: string): boolean => {
-  const logical = vsixPackageLogicalPath(name);
+  const logical = zipLogicalPath(name);
   if (logical.startsWith("/") || /^[a-zA-Z]:(?:\/|$)/u.test(logical))
     return true;
   return logical.split("/").includes("..");
@@ -112,9 +94,8 @@ const fileName = (logical: string): string => {
   return slash === -1 ? logical : logical.slice(slash + 1);
 };
 
-/** Folder and suffix conventions for one ZIP member name. */
 export const vsixPackagePathKind = (name: string): VsixMemberKind => {
-  const logical = vsixPackageLogicalPath(name);
+  const logical = zipLogicalPath(name);
   const lower = logical.toLowerCase();
   if (lower === "[content_types].xml") return "content_types";
   if (lower === "extension.vsixmanifest") return "vsixmanifest";
@@ -143,8 +124,6 @@ export const vsixPackagePathKind = (name: string): VsixMemberKind => {
     base.endsWith(".bat")
   )
     return "shell_script";
-  // Shared libraries carry native code like an executable; .so may be
-  // versioned (libfoo.so.1.2).
   if (
     base.endsWith(".exe") ||
     base.endsWith(".com") ||
@@ -172,7 +151,6 @@ export const vsixPackagePathKind = (name: string): VsixMemberKind => {
   return "unknown";
 };
 
-/** Observed container kind from leading magic bytes; undefined when unknown. */
 export const vsixMemberMagicKind = (
   bytes: Uint8Array,
 ): VsixMemberKind | undefined => {
@@ -207,11 +185,9 @@ export const vsixMemberMagicKind = (
   return undefined;
 };
 
-/** Eager VS Code activation events that run without a later user trigger. */
 export const vsixActivationIsEager = (event: string): boolean =>
   event === "*" || event === "onStartupFinished";
 
-/** Complete bounded inspection of one VS Code .vsix ZIP. */
 export const inspectVsixPackageInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to a VS Code .vsix package",
@@ -260,10 +236,15 @@ const contributeKeySchema = z.strictObject({
 const contributeCommandSchema = z.strictObject({
   command: nullableText,
   title: nullableText,
+  default_title: z
+    .string()
+    .min(1)
+    .exactOptional()
+    .describe(
+      "Default localized title from extension/package.nls.json for a manifest title key.",
+    ),
 });
 
-// A side is null when its manifest was not read, so no disagreement is
-// claimed against a declaration that was never seen.
 const declaredIdsSchema = z.strictObject({
   vsixmanifest: z.array(z.string().min(1)).nullable(),
   package_json: z.array(z.string().min(1)).nullable(),
@@ -308,13 +289,13 @@ const memberKindCountsSchema = z.strictObject(
   >,
 );
 
-/** Observed .vsix identity, manifests, and ZIP inventory; unknowns stay null. */
+const manifestSourceSchema = () =>
+  z
+    .strictObject({ path: z.string().min(1), bytes: uint.nullable() })
+    .nullable();
+
 export const vsixPackageSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   vsix_identity: z
     .strictObject({
       id: nullableText,
@@ -367,18 +348,8 @@ export const vsixPackageSchema = z.strictObject({
   member_kind_counts: memberKindCountsSchema,
   interesting_members: z.array(interestingMemberSchema),
   duplicate_paths: z.array(z.string().min(1)),
-  vsixmanifest: z
-    .strictObject({
-      path: z.string().min(1),
-      bytes: uint.nullable(),
-    })
-    .nullable(),
-  package_json: z
-    .strictObject({
-      path: z.string().min(1),
-      bytes: uint.nullable(),
-    })
-    .nullable(),
+  vsixmanifest: manifestSourceSchema(),
+  package_json: manifestSourceSchema(),
   coverage: z.strictObject({
     status: coverageStatusSchema,
     entries: uint,

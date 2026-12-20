@@ -75,8 +75,11 @@ accepts its own selected path directly: the ASAR, or the unpacked
 
 ## CLI
 
-The one-shot CLI returns complete Evidence by default. For compact output,
-explicitly retain it in a bundle:
+The one-shot CLI returns complete Evidence inline when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget).
+Larger results can return a summary with `delivery` metadata. Pass
+`--detail complete` for the full result inline. To save the full Evidence in
+a bundle and return a compact summary, run this command.
 
 ```bash
 rea inspect-desktop-application /artifacts/MyApplication \
@@ -136,13 +139,52 @@ release ships: Qt (`Qt5Core.dll`, `Qt6Core.dll`, `platforms/qwindows.dll`,
 `qt.conf`), SDL (`SDL2.dll`, `SDL3.dll`), wxWidgets, GTK (`ui-framework`) and
 the Microsoft Visual C++ runtime (`vcruntime140.dll`, `msvcp140.dll`;
 `runtime-library`). They are file-name conventions with
-`runtime_presence: "unknown"`. A native candidate's main executables get
+`runtime_presence: "unknown"`.
+
+The scan uses file paths to infer third-party services and update configuration.
+
+| Category          | Service                        | Files                                                                                                    |
+| ----------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `crash-reporting` | Sentry                         | `sentry.dll`, `libsentry.so`, `libsentry.dylib`, `Sentry.framework`                                      |
+| `crash-reporting` | BugSplat                       | `BugSplat.dll`, `BugSplat64.dll`, `BugSplatRc.dll`, `BugSplatRc64.dll`, `BsSndRpt.exe`, `BsSndRpt64.exe` |
+| `crash-reporting` | Firebase Crashlytics           | `FirebaseCrashlytics.framework`, `Crashlytics.framework`                                                 |
+| `crash-reporting` | Bugsnag                        | `Bugsnag.dll`, `Bugsnag.framework`                                                                       |
+| `crash-reporting` | App Center Crashes             | `Microsoft.AppCenter.Crashes.dll`, `AppCenterCrashes.framework`                                          |
+| `analytics`       | App Center Analytics           | `Microsoft.AppCenter.Analytics.dll`, `AppCenterAnalytics.framework`                                      |
+| `analytics`       | Firebase Analytics             | `FirebaseAnalytics.framework`                                                                            |
+| `analytics`       | Mixpanel                       | `Mixpanel.framework`                                                                                     |
+| `auto-update`     | Sparkle                        | `Sparkle.framework`                                                                                      |
+| `auto-update`     | WinSparkle                     | `WinSparkle.dll`                                                                                         |
+| `auto-update`     | electron-updater configuration | `resources/app-update.yml`, the feed configuration electron-builder adds during packaging                |
+
+A shipped library does not show that the service is initialized, configured or
+sending data, and a missing marker does not show that a service is absent:
+statically linked or renamed code is not found. Crashpad and Squirrel.Mac are
+not named, because Chromium and Electron ship them whether or not the
+application reports crashes or updates itself. A native candidate's main executables get
 `inspect_pe_imports` and `inspect_pe_resources` (resource-tree inventory) probes
 (ELF and Mach-O get `inspect_binary_hardening` and `open_binary`). Headers are
-read for host-marked executables, for `Contents/MacOS/` entries and for
-extensionless files at the root, so Unix mains are found on a Windows host too. Each Godot pack carrier, including
+read for host-marked executables, for `Contents/MacOS/` entries, for
+extensionless files at the root, and for extensionless files in a root `bin/`
+or `usr/bin/` directory, so Unix mains are found on a Windows host too. Each Godot pack carrier, including
 an executable with a trailer pack, gets an `open_binary` probe that selects it
 for `inspect_artifact`.
+
+For `.deps.json` manifests, `inspect_desktop_application` parses the manifest
+in a bounded single-pass JSON scanner sharing the 32 MiB directory
+representation budget (counting retained targets, library/section storage,
+assets, diagnostics, and parser nesting stack frames beyond schema depth without
+a separate fixed nesting cap) and records a `dotnet-deps-manifest` file fact
+in `row.facts` with
+`runtime_target` (the declared target string or `null`), `targets` (the
+declared target frameworks/RIDs), and `assets` (`target`, `library`
+`Name/Version` key, `asset_path`, `file_name`, and `asset_kind` of
+`"runtime"`, `"native"`, or `"resource"` from `runtime`, `native`, `resources`,
+and `runtimeTargets` sections). To look up a DLL, select the
+`dotnet-deps-manifest` fact for the manifest and match the DLL name against
+`assets[].file_name`. Filter by `assets[].target` if the manifest lists several
+targets. Each match reports the asset path and library key as declared,
+including keys for project assemblies.
 
 ## Probe ranking
 
@@ -155,6 +197,25 @@ release names as its own:
 - native main executables and Godot packs;
 - the Electron application ASAR or unpacked `resources/app` folder, so managed
   or native helpers it bundles do not lead.
+
+Three probes point at readers for content the scan recognises:
+
+- `inspect_artifact` for a managed assembly whose CLI header declares a
+  Resources directory, such as a WPF assembly with its `.g.resources`. Extract
+  that set, then decode its `.baml` views with `inspect_baml`. Localized
+  satellite assemblies (`*.resources.dll`) get no probe of either kind;
+  `deferred_probes` counts them as one `satellite-resources` group.
+- `recover_protobuf_descriptors` for each of the release's own assemblies when
+  `Google.Protobuf.dll` ships with it.
+- `inspect_uniffi_library` for a PE library that exports UniFFI scaffolding
+  (`ffi_<namespace>_uniffi_contract_version` or `UNIFFI_META_*`). The scan
+  reads the export names with the same reader as `inspect_native_exports`; it
+  skips a library with more than 8,192 names, more than 256 KiB of export
+  data, or a malformed export directory. The rationale names the namespace
+  when the contract function is found.
+
+An assembly the release names as its own keeps all of its probes even when its
+name matches a runtime or satellite pattern.
 
 `dependency` probes read the other managed assemblies. Runtime and framework
 facades (`System.*`, `Microsoft.*`, `mscorlib`, `netstandard`, WPF assemblies,
@@ -184,9 +245,19 @@ observations, not an atomic directory snapshot. Unread bytes remain unknown.
 
 ## Resource bounds and reuse
 
-Defaults are 20,000 examined entries and 8 MiB of total probe reads. Callers may
-select up to 100,000 entries and 64 MiB. A separate 32 MiB representation
-budget bounds retained rows, paths and facts before growth. Each retained path
+Use `--max-entries` (`max_entries` on MCP) to examine 1 to 100,000 directory
+entries, with 20,000 by default. Set `--max-probe-bytes` (`max_probe_bytes`)
+to allow 4,096 to 67,108,864 bytes of total probe reads, with 8 MiB by default.
+
+If `coverage.status` is `partial`, check `limitations` before interpreting an
+empty candidate list. For example, with `--max-entries 1`, the `resources`
+directory alone can exhaust the count before the scan reaches
+`resources/app/package.json`. If traversal reached `max_entries`, rerun the
+inspection with a higher entry limit. Paging retained files cannot reveal
+unvisited paths.
+
+A separate 32 MiB representation budget bounds retained rows, paths and
+facts before growth. Each retained path
 is charged at the larger of its UTF-16 heap size and its escaped JSON size, so
 typical macOS bundle paths fit about 20,000 rows, and control-character paths
 fewer. Limits and failed probes produce partial coverage. Traversal and reads

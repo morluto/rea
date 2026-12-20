@@ -31,7 +31,6 @@ const addresses = Array.from(
 
 const longCaveat = "long provider caveat ".repeat(600);
 
-/** A provider that, like Ghidra, names each function's terminal call address. */
 const addressCaveats: AnalysisOperationPort = {
   execute: (operation, parameters) => {
     const observe = (value: unknown, limitations: readonly string[] = []) =>
@@ -223,8 +222,6 @@ it("returns a bounded caveat summary and keeps each function's caveats in its fi
   expect(evidence.normalized_result).toMatchObject({
     counts: { written: 20, failed: 0 },
   });
-  // 40 address-specific caveats plus one oversized caveat: 8 kept and 33
-  // counted, beside the workflow line. Target uncertainty is in the subject.
   expect(evidence.subject.identity).toEqual({
     kind: "unknown",
     reason: "derived-from-linked-evidence",

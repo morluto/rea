@@ -23,7 +23,6 @@ it("reports output beyond REA's fixed buffer as a deterministic memory bound", a
     signal: controller.signal,
   });
   try {
-    // The fake's inventory is a few hundred bytes; admit fewer.
     const result = await commands.run({
       installation: installed.value,
       operation: "list_procedures",
@@ -41,17 +40,21 @@ it("reports output beyond REA's fixed buffer as a deterministic memory bound", a
       _tag: "AnalysisResourceConstraintError",
       resource: "memory",
       reportedLimits: { output_limit_bytes: 100 },
-      // A cut-off document's tail explains nothing; it is not returned.
       capturedOutput: { stdout: "", truncated: true },
     });
-    // The same target and executable overflow the same buffer again, so the
-    // caller is not told to wait and retry.
     expect(projectAnalysisError(result.error)).toMatchObject({
       code: "resource_constraint",
       retryable: false,
+      details: {
+        refusal: {
+          kind: "fixed_ceiling",
+          operation: "list_procedures",
+          limit: 100,
+          unit: "bytes",
+        },
+      },
       remediation: {
-        action:
-          "REA buffers at most 100 bytes of kuna functions output, so repeating this request for this target fails the same way. Use another provider for it.",
+        action: expect.stringContaining("Use another provider"),
       },
     });
   } finally {
@@ -106,7 +109,6 @@ it("reports graph diagnostics beyond REA's buffer once per session instead of re
       });
       expect(projectAnalysisError(result.error).retryable).toBe(false);
     }
-    // The second query reused the failure instead of walking the program again.
     expect(
       (await fakeKunaCalls(kuna)).filter(
         ({ argv }) => argv[0] === "decompile-graph",

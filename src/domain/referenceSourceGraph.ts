@@ -3,13 +3,13 @@ import { posix } from "node:path";
 
 import { z } from "zod";
 
-import { canonicalJson } from "./comparisonSemantics.js";
+import { sameOrderedStrings } from "./canonicalOrdering.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import {
   createReferenceSourcePathLookup,
   isPortableAbsoluteReferenceTarget,
 } from "./referenceSourcePathIdentity.js";
-import { firstNonIncreasingIndex } from "./canonicalOrdering.js";
+import { addSortedUniqueIssue } from "./zodCollectionSteps.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 import { digestSchema, prefixedDigestSchema } from "./digests.js";
 import { nonEmptyTextSchema } from "./textSchemas.js";
@@ -41,7 +41,6 @@ const entryBaseShape = {
   path: relativePathSchema,
   classifications: z.array(classificationSchema).min(1),
   limitations: z.array(nonEmptyTextSchema),
-  // Host presentation is retained evidence, separate from relocatable semantics.
   local_diagnostics: z.array(nonEmptyTextSchema).exactOptional(),
 };
 
@@ -197,12 +196,10 @@ const graphShape = {
   limitations: z.array(nonEmptyTextSchema),
 };
 
-/** A graph whose fields and invariants hold, before its commitment is checked. */
 export const historicalSourceGraphStructureSchema = z
   .strictObject(graphShape)
   .superRefine(checkGraphInvariants);
 
-/** Whether a structurally valid graph's root commitment matches its entries. */
 export const historicalSourceGraphCommitmentHolds = (
   graph: z.infer<typeof historicalSourceGraphStructureSchema>,
 ): boolean =>
@@ -242,7 +239,6 @@ export type HistoricalSourceManifest = z.infer<
   typeof historicalSourceManifestBaseSchema
 >;
 
-/** Whether source facts prevent an inventory from being claimed complete. */
 export const historicalSourceInventoryHasPartialFacts = (
   input: Pick<
     HistoricalSourceGraphInput,
@@ -271,12 +267,10 @@ export const historicalSourceInventoryHasPartialFacts = (
       resolution === "unknown",
   );
 
-/** Stable identity used to sort and deduplicate source parse failures. */
 export const historicalSourceParseFailureKey = (
   failure: HistoricalSourceGraphInput["parse_failures"][number],
 ): string => `${failure.path}\u0000${failure.parser}\u0000${failure.reason}`;
 
-/** Stable identity used to sort and deduplicate source relationships. */
 export const historicalSourceRelationshipKey = (
   relationship: HistoricalSourceGraphInput["relationships"][number],
 ): string =>
@@ -286,41 +280,23 @@ const checkSortedUnique = (
   values: readonly string[],
   field: string,
   context: z.RefinementCtx,
-): void => {
-  const index = firstNonIncreasingIndex(values);
-  if (index !== undefined)
-    context.addIssue({
-      code: "custom",
-      message: `${field} must be sorted and unique by Unicode code point`,
-      path: [field, index],
-    });
+): void => addSortedUniqueIssue(values, [field], field, context);
+
+export const historicalSourceIndexes = (
+  entries: readonly z.infer<typeof sourceEntrySchema>[],
+): Pick<HistoricalSourceGraphInput, "languages" | "manifests"> => {
+  const languages = new Set<string>();
+  const manifests: string[] = [];
+  for (const entry of entries) {
+    if (entry.kind !== "file") continue;
+    if (entry.language !== null) languages.add(entry.language);
+    if (entry.classifications.includes("manifest")) manifests.push(entry.path);
+  }
+  return {
+    languages: [...languages].sort(compareUnicodeCodePoints),
+    manifests: manifests.sort(compareUnicodeCodePoints),
+  };
 };
-
-/** Derive the canonical language index from inventoried source files. */
-export const historicalSourceLanguages = (
-  entries: readonly z.infer<typeof sourceEntrySchema>[],
-): string[] =>
-  [
-    ...new Set(
-      entries.flatMap((entry) =>
-        entry.kind === "file" && entry.language !== null
-          ? [entry.language]
-          : [],
-      ),
-    ),
-  ].sort(compareUnicodeCodePoints);
-
-/** Derive the canonical manifest path index from inventoried source files. */
-export const historicalSourceManifests = (
-  entries: readonly z.infer<typeof sourceEntrySchema>[],
-): string[] =>
-  entries
-    .flatMap((entry) =>
-      entry.kind === "file" && entry.classifications.includes("manifest")
-        ? [entry.path]
-        : [],
-    )
-    .sort(compareUnicodeCodePoints);
 
 type GraphStructure = z.infer<typeof historicalSourceGraphStructureSchema>;
 
@@ -378,8 +354,6 @@ const checkSymlinks = (
       posix.join(posix.dirname(entry.path), entry.target),
     );
     const escapesRoot = resolved.startsWith("../") || resolved === "..";
-    // The root is implicit; every other internal target needs an exact or
-    // uniquely Unicode-equivalent recorded inventory identity.
     const inventoried =
       resolved === "." || lookupPath.resolve(resolved) !== undefined;
     const exactExcluded = excludedPaths.resolve(resolved);
@@ -476,22 +450,12 @@ function checkGraphInvariants(
     context,
   );
 
-  for (const [field, derive, message] of [
-    [
-      "languages",
-      historicalSourceLanguages,
-      "languages must be derived from file entries",
-    ],
-    [
-      "manifests",
-      historicalSourceManifests,
-      "manifests must be derived from classified file entries",
-    ],
+  const indexes = historicalSourceIndexes(graph.entries);
+  for (const [field, message] of [
+    ["languages", "languages must be derived from file entries"],
+    ["manifests", "manifests must be derived from classified file entries"],
   ] as const)
-    if (
-      canonicalJson(graph[field], "Reference source graph") !==
-      canonicalJson(derive(graph.entries), "Reference source graph")
-    )
+    if (!sameOrderedStrings(graph[field], indexes[field]))
       context.addIssue({ code: "custom", message, path: [field] });
 
   const paths = new Set(graph.entries.map(({ path }) => path));
@@ -546,7 +510,6 @@ const computeRootSha256 = (
     "Reference source graph",
   );
 
-/** Build and internally commit a normalized historical source graph. */
 export const createHistoricalSourceGraph = (
   input: unknown,
 ): HistoricalSourceGraph => {
@@ -557,7 +520,6 @@ export const createHistoricalSourceGraph = (
   });
 };
 
-/** Commit semantic graph facts while retaining host-local diagnostic metadata separately. */
 const computeHistoricalSourceGraphSha256 = (
   graph: HistoricalSourceGraph,
 ): string =>
@@ -571,7 +533,6 @@ const computeHistoricalSourceGraphSha256 = (
     "Reference source graph",
   );
 
-/** Build a deterministic, relocation-independent manifest for a source graph. */
 export const createHistoricalSourceManifest = (
   input: unknown,
 ): HistoricalSourceManifest => {

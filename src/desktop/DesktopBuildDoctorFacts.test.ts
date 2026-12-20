@@ -16,6 +16,7 @@ import { promisify } from "node:util";
 import { expect, it, vi } from "vitest";
 import { scopeChecksOf } from "../application/Doctor.fixture.js";
 
+import { commandOutput } from "../../tests/fixtures/commandOutput.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { runDoctor, systemDoctorHost } from "../application/Doctor.js";
 import { readDesktopBuildFacts } from "./DesktopBuildDoctorFacts.js";
@@ -102,12 +103,7 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
         signal: new AbortController().signal,
         run: async (_command, args) => {
           const stdout = args[0] === "info" ? `${directory}\n` : "";
-          return {
-            stdout,
-            stderr: "",
-            stdoutBytes: Buffer.byteLength(stdout),
-            stderrBytes: 0,
-          };
+          return commandOutput(stdout);
         },
         clientIds: [],
         registrations: async () => [],
@@ -297,12 +293,7 @@ it.skipIf(process.platform === "win32").each([false, true])(
                   search_path: [{ path: config, exists: true }],
                 })
               : "agent-env 0.9.1485\n";
-          return {
-            stdout,
-            stderr: "",
-            stdoutBytes: Buffer.byteLength(stdout),
-            stderrBytes: 0,
-          };
+          return commandOutput(stdout);
         },
         clientIds: [],
         registrations: async () => [],
@@ -602,7 +593,6 @@ it.skipIf(process.platform === "win32")(
       const stdout = path === runner ? "agent-env 0.9.1485" : root;
       return { stdout, stderr: "", stdoutBytes: stdout.length, stderrBytes: 0 };
     });
-    // Project registrations are read only for the platform REA runs on.
     const host = systemDoctorHost({
       environment: { HOME: home, USERPROFILE: home, PATH: "" },
       platform: process.platform,
@@ -716,54 +706,23 @@ it.skipIf(process.platform === "win32")(
     );
     const archive = join(root, "custom.tar.gz");
     await execute("tar", ["-czf", archive, "-C", packed, "runtime"]);
-    await writeFile(
-      join(home, ".claude.json"),
-      JSON.stringify({
-        mcpServers: {
-          rea: {
-            command: process.execPath,
-            args: ["/opt/rea/scripts/rea.mjs", "mcp"],
-            env: {
-              REA_DOCKER_COMMAND: docker,
-              REA_BUILD_COMPUTER_REA_ARCHIVE: archive,
-              REA_AGENT_ENV_COMMAND: join(bin, "agent-env"),
+    const writeRegistration = (runner: string) =>
+      writeFile(
+        join(home, ".claude.json"),
+        JSON.stringify({
+          mcpServers: {
+            rea: {
+              command: process.execPath,
+              args: ["/opt/rea/scripts/rea.mjs", "mcp"],
+              env: {
+                REA_DOCKER_COMMAND: docker,
+                REA_BUILD_COMPUTER_REA_ARCHIVE: archive,
+                REA_AGENT_ENV_COMMAND: runner,
+              },
             },
           },
-        },
-      }),
-    );
-    const facts = await readFacts(
-      {
-        HOME: home,
-        USERPROFILE: home,
-        PATH: `${bin}:/usr/bin:/bin`,
-        XDG_CACHE_HOME: join(root, "cache"),
-      },
-      ["claude_code"],
-    );
-    expect(facts.registrations[0]).toMatchObject({
-      registered: true,
-      unrecorded: [],
-      unresolved: [],
-    });
-    expect(facts.registrations[0]?.differing ?? []).toEqual([]);
-    expect(facts.registrations[0]?.unchecked ?? []).toEqual([]);
-    expect((await readFile(pythonCalls, "utf8")).split("\n")).toContain("-I");
-    expect(JSON.stringify(facts.registrations)).not.toContain(root);
-    const registration = (runner: string) =>
-      JSON.stringify({
-        mcpServers: {
-          rea: {
-            command: process.execPath,
-            args: ["/opt/rea/scripts/rea.mjs", "mcp"],
-            env: {
-              REA_DOCKER_COMMAND: docker,
-              REA_BUILD_COMPUTER_REA_ARCHIVE: archive,
-              REA_AGENT_ENV_COMMAND: runner,
-            },
-          },
-        },
-      });
+        }),
+      );
     const clientFacts = () =>
       readFacts(
         {
@@ -774,37 +733,32 @@ it.skipIf(process.platform === "win32")(
         },
         ["claude_code"],
       );
-    await writeFile(
-      join(home, ".claude.json"),
-      registration(join(root, "missing-runner")),
-    );
+    await writeRegistration(join(bin, "agent-env"));
+    const facts = await clientFacts();
+    expect(facts.registrations[0]).toMatchObject({
+      registered: true,
+      unrecorded: [],
+      unresolved: [],
+    });
+    expect(facts.registrations[0]?.differing ?? []).toEqual([]);
+    expect(facts.registrations[0]?.unchecked ?? []).toEqual([]);
+    expect((await readFile(pythonCalls, "utf8")).split("\n")).toContain("-I");
+    expect(JSON.stringify(facts.registrations)).not.toContain(root);
+    await writeRegistration(join(root, "missing-runner"));
     expect((await clientFacts()).registrations[0]?.unchecked).toContain(
       "REA_BUILD_COMPUTER_REA_ARCHIVE",
     );
     const wrapper = join(root, "wrapper");
     await program(wrapper, 'echo "agent-env 0.9.1431"');
-    await writeFile(join(home, ".claude.json"), registration(wrapper));
+    await writeRegistration(wrapper);
     expect((await clientFacts()).registrations[0]?.unchecked).toContain(
       "REA_BUILD_COMPUTER_REA_ARCHIVE",
     );
-    await writeFile(
-      join(home, ".claude.json"),
-      registration(join(bin, "agent-env")),
-    );
+    await writeRegistration(join(bin, "agent-env"));
     await rm(archive);
-    expect(
-      (
-        await readFacts(
-          {
-            HOME: home,
-            USERPROFILE: home,
-            PATH: `${bin}:/usr/bin:/bin`,
-            XDG_CACHE_HOME: join(root, "cache"),
-          },
-          ["claude_code"],
-        )
-      ).registrations[0]?.differing,
-    ).toContain("REA_BUILD_COMPUTER_REA_ARCHIVE");
+    expect((await clientFacts()).registrations[0]?.differing).toContain(
+      "REA_BUILD_COMPUTER_REA_ARCHIVE",
+    );
   },
 );
 
@@ -1008,12 +962,7 @@ it.skipIf(process.platform === "win32")(
             await slowReleased;
           }
           const stdout = "agent-env 0.9.1431\n";
-          return {
-            stdout,
-            stderr: "",
-            stdoutBytes: Buffer.byteLength(stdout),
-            stderrBytes: 0,
-          };
+          return commandOutput(stdout);
         },
         clientIds: ["a", "b"],
         registrations: async (_clients, _settings, _owned, observe) => {
@@ -1042,11 +991,8 @@ it.skipIf(process.platform === "win32")(
       );
       for (let turn = 0; turn < 5; turn += 1)
         await new Promise((resolve) => setImmediate(resolve));
-      // The failed close must not report while client b is still inspecting.
       expect(settled).toBe(false);
       releaseSlow();
-      // The doctor reports a typed cleanup failure naming the retained runner
-      // file, so the CLI and MCP error documents keep it and its recovery.
       const failure = await outcome;
       expect(failure).toBeInstanceOf(ProviderCleanupError);
       const cleanup = failure as ProviderCleanupError;
@@ -1056,7 +1002,6 @@ it.skipIf(process.platform === "win32")(
       expect(cleanup.cleanupResources).toEqual(resources.cleanupResources);
     } finally {
       releaseSlow();
-      // Join the inspection before restoring the close it observes.
       await outcome;
       close.mockRestore();
       await resources.retryCleanup();

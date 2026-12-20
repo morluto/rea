@@ -131,7 +131,6 @@ it("distinguishes an unsupported extension tag from a forbidden MessagePack toke
   );
 });
 it("admits unsigned integer map keys only for the schema that declares them", () => {
-  // {0x2c0a: 1}, as in PAL `.registers`.
   const registers = Buffer.from("81cd2c0a01", "hex");
   expect(() => readAmdMetadata(registers)).toThrow(
     expect.objectContaining({ kind: "malformed" }),
@@ -139,7 +138,6 @@ it("admits unsigned integer map keys only for the schema that declares them", ()
   expect(readAmdMetadata(registers, "string-or-unsigned")).toEqual({
     "11274": 1,
   });
-  // {1: 0, 1: 0} repeats a key; {"1": 0, 1: 0} only collides when normalized.
   expect(() =>
     readAmdMetadata(Buffer.from("8201000100", "hex"), "string-or-unsigned"),
   ).toThrow(expect.objectContaining({ kind: "malformed" }));
@@ -174,7 +172,6 @@ it("accepts non-negative signed MessagePack integer keys and rejects negative or
       readAmdMetadata(Buffer.from(negativeHex, "hex"), "string-or-unsigned"),
     ).toThrow(expect.objectContaining({ kind: "malformed" }));
   }
-  // Same numeric value encoded with different integer tags is a duplicate key.
   for (const dupHex of [
     "82cd2c0a01d12c0a02",
     "820101d00102",
@@ -185,7 +182,6 @@ it("accepts non-negative signed MessagePack integer keys and rejects negative or
       readAmdMetadata(Buffer.from(dupHex, "hex"), "string-or-unsigned"),
     ).toThrow(expect.objectContaining({ kind: "malformed" }));
   }
-  // Signed non-negative integer key colliding with same decimal string spelling.
   expect(() =>
     readAmdMetadata(
       Buffer.from("82a5313132373401d12c0a02", "hex"),

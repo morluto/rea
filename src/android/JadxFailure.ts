@@ -1,3 +1,4 @@
+import type { FileSnapshotPartialObservation } from "../domain/fileSnapshotObservation.js";
 import { jadxOperationTimeoutGuidance } from "./JadxOperationTimeout.js";
 import { JadxInterruption } from "./JadxInterruption.js";
 import { z } from "zod";
@@ -59,7 +60,6 @@ type DiagnosticFailure = {
   | { readonly kind: "timeout"; readonly timeoutMs: number }
 );
 
-/** Freeze failure selection now; read diagnostics once after owned finalization. */
 export const captureJadxFailure = (
   context: FailureContext,
 ): (() => AnalysisError) => {
@@ -110,9 +110,6 @@ const observeJadxFailure = (
       return { ...diagnostic, cause: reason, kind: "cancelled" };
     return physicalFailure(reason);
   };
-  // Caller reasons are opaque even when they are instances of our own errors.
-  // Only the owning interruption boundary can select this path; a recorded
-  // physical failure keeps precedence over a later abort using the same object.
   if (observed?.kind === "interrupted" && cause === observed.reason)
     return interruptionFailure(observed.reason);
   if (cause instanceof JadxInterruption && observed === undefined)
@@ -129,9 +126,6 @@ const observeJadxFailure = (
         : cancelledBy(request.operation, carriedReason(cancellation.reason));
   if (cause instanceof RegularFileCleanupFailure) {
     const reason = errorMessage(cause.cleanupCause);
-    // A finished copy or its cancellation can sit on this close or inside a
-    // nested one when another descriptor also rejected close. Name every
-    // descriptor that failed; the copied output path stays on the observation.
     const closeFailures = snapshotCloseFailures(cause);
     const descriptorPaths = [
       ...new Set(closeFailures.map((failure) => failure.path)),
@@ -220,7 +214,7 @@ const observeJadxFailure = (
         path: completed.snapshotPath,
         sha256: completed.sha256,
         bytes: completed.bytes,
-      });
+      } satisfies FileSnapshotPartialObservation);
       cancellationError.retainDiagnostics({
         snapshot_copy: "completed",
         source_path: completed.sourcePath,
@@ -269,10 +263,6 @@ const observeJadxFailure = (
   );
 };
 
-/**
- * A finished copy can be the close outcome or the value inside a nested
- * cancellation thrown after the destination close succeeded.
- */
 const completedSnapshotCopy = (
   cause: unknown,
 ): ReturnType<typeof androidSnapshotCopy> => {
@@ -284,7 +274,6 @@ const completedSnapshotCopy = (
   return completedSnapshotCopy(cause.outcome.cause);
 };
 
-/** This close and any nested close whose failure is its operation outcome. */
 const snapshotCloseFailures = (
   cause: RegularFileCleanupFailure,
 ): readonly RegularFileCleanupFailure[] => {
@@ -297,7 +286,6 @@ const snapshotCloseFailures = (
   return failures;
 };
 
-/** Cancellation recorded on this close or on a nested descriptor close. */
 const nestedFileCancellation = (
   cause: unknown,
 ): { readonly reason: unknown } | undefined => {
@@ -311,7 +299,6 @@ const nestedFileCancellation = (
   return undefined;
 };
 
-/** The operation error under nested close failures, not the close wrapper. */
 const nestedOperationCause = (cause: unknown): unknown => {
   if (
     cause instanceof RegularFileCleanupFailure &&
@@ -352,21 +339,17 @@ const presentDiagnosticFailure = (
       },
       {
         ...options,
-        // REA bounds JADX stdio output at fixed sizes with no runtime override.
         retryable: false,
         fixedAllowance: ceiling,
       },
     );
   }
   if (failure.kind === "startup") {
-    // Before the handshake the retained stderr is the only evidence of why the
-    // launcher stopped; a heap shortage there is a resource limit, not setup.
     if (jadxHeapExhausted(output?.stderr ?? ""))
       return new AnalysisResourceConstraintError(
         failure.operation,
         "memory",
         "The JADX worker JVM ran out of heap before REA's Android bridge answered",
-        // The bridge never reported its heap, so the limit stays unknown.
         { observed_max_heap_bytes: null },
         {
           ...options,

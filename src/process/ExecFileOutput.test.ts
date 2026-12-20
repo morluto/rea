@@ -1,3 +1,4 @@
+import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { execFile } from "node:child_process";
 import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -152,8 +153,6 @@ describe("execFileOutput", () => {
         "setInterval(() => {}, 1000);",
         `process.${stream}.write("x".repeat(4096));`,
       ].join("\n");
-      // Hold the parent's deadline until the real child confirms overflow's
-      // stop signal. Startup speed cannot reorder the tested interruptions.
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       const execution = execFileOutput(process.execPath, ["-e", script], {
         maxBuffer: 64,
@@ -237,7 +236,6 @@ describe("execFileOutput cancellation lifecycle", () => {
       const directory = await createTestTempDirectory("rea-exec-stop-");
       const ready = join(directory, "ready");
       const stopped = join(directory, "stopped");
-      // The child records the signal it received only after a cleanup delay.
       const script = [
         'const fs = require("node:fs");',
         'for (const name of ["SIGINT", "SIGTERM"])',
@@ -312,13 +310,32 @@ describe("execFileOutput cancellation lifecycle", () => {
   );
 });
 
+it.each([undefined, "SIGTERM"] as const)(
+  "rejects timer overflow before spawn and accepts the maximum delay (stop signal %s)",
+  async (stopSignal) => {
+    const options = stopSignal === undefined ? {} : { stopSignal };
+    const command = "/nonexistent/rea-command";
+    await expect(
+      execFileOutput(command, [], {
+        ...options,
+        timeout: MAX_NODE_TIMER_DELAY_MS + 1,
+      }),
+    ).rejects.toMatchObject({ code: "ERR_OUT_OF_RANGE" });
+    await expect(
+      execFileOutput(command, [], {
+        ...options,
+        timeout: MAX_NODE_TIMER_DELAY_MS,
+      }),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+  },
+);
+
 describe.skipIf(process.platform === "win32")(
   "execFileOutput stop signal at a timeout",
   () => {
     it.each([-1, Number.NaN, 1.5, Number.POSITIVE_INFINITY, 2 ** 53])(
       "refuses a malformed timeout (%s) in both modes before starting the command",
       async (timeout) => {
-        // Starting this command would fail with ENOENT instead.
         await expect(
           execFileOutput("/nonexistent/rea-command", [], {
             timeout,
@@ -340,8 +357,6 @@ describe.skipIf(process.platform === "win32")(
       const ready = join(directory, "ready");
       const stopped = join(directory, "stopped");
       const release = join(directory, "release");
-      // Publish the signal by rename so the poller never reads a created but
-      // still-empty file while the child is alive.
       const script = [
         'const fs = require("node:fs");',
         'for (const name of ["SIGINT", "SIGTERM"]) process.on(name, () => {',
@@ -400,7 +415,6 @@ const descendantCommand = async (pid: number): Promise<string> => {
   });
 };
 
-/** Signal only a still-running descendant whose command line contains `marker`. */
 const stopOwnedDescendant = async (
   pid: number,
   marker: string,
@@ -431,7 +445,6 @@ describe.skipIf(process.platform === "win32")(
       const release = join(directory, "release");
       const finished = join(directory, "finished.json");
       await mkdir(scratch);
-      // The stop signal reaches the whole group; this descendant outlives it.
       const childSource = [
         'const fs = require("node:fs");',
         'process.on("SIGTERM", () => {});',
@@ -558,7 +571,6 @@ describe.skipIf(process.platform === "win32")(
         await writeFile(release, "")
           .then(() => vi.runAllTimersAsync())
           .finally(() => vi.useRealTimers());
-        // Settlement is the behavior under test. Join the real descendant independently.
         try {
           if (!(await waitForFile(finished))) {
             const pid = Number(await readFile(pidPath, "utf8").catch(() => ""));
@@ -652,7 +664,6 @@ describe.skipIf(process.platform === "win32")(
       try {
         expect(await waitForFile(ready)).toBe(true);
         controller.abort("caller stopped");
-        // Both processes ignore SIGTERM; only the grace SIGKILL ends them.
         await vi.advanceTimersByTimeAsync(5_000);
         vi.useRealTimers();
         let timer: NodeJS.Timeout | undefined;
@@ -725,7 +736,6 @@ describe("execFileOutput failure metadata", () => {
         stdoutInvalidUtf8: true,
       });
       expect(projected).not.toHaveProperty("stderrInvalidUtf8");
-      // The command started and exited, so the failure is not a spawn failure.
       expect(projected).not.toHaveProperty("spawnFailed");
       if (projected === undefined) throw new Error("Expected a failure");
       expect(execFileFailureCapturedOutput(projected)).toMatchObject({
@@ -736,8 +746,6 @@ describe("execFileOutput failure metadata", () => {
       );
     },
   );
-  // Without stopSignal the command takes Node's execFile; adb always passes
-  // one and takes the owned spawn route. Both throw ENOTDIR synchronously.
   it.skipIf(process.platform === "win32").each([
     { route: "execFile", options: {} },
     { route: "spawn", options: { stopSignal: "SIGTERM" as const } },
@@ -877,13 +885,11 @@ describe("execFileOutput cancellation provenance", () => {
       const directory = await createTestTempDirectory("rea-exec-late-abort-");
       const exited = join(directory, "exited");
       const release = join(directory, "release");
-      // The descendant inherits the pipes and holds them until released.
       const descendant = [
         'const fs = require("node:fs");',
         `const poll = setInterval(() => { if (fs.existsSync(${JSON.stringify(release)})) clearInterval(poll); }, 10);`,
         "setTimeout(() => clearInterval(poll), 30000).unref();",
       ].join("\n");
-      // The launcher exits on its own, leaving the descendant running.
       const script = [
         'const { spawn } = require("node:child_process");',
         'const fs = require("node:fs");',
@@ -903,8 +909,6 @@ describe("execFileOutput cancellation provenance", () => {
       );
       try {
         expect(await waitForFile(exited)).toBe(true);
-        // The direct child has exited; its descendant still holds the pipes,
-        // so the command has not completed when the caller aborts.
         expect(
           await Promise.race([
             settled,
@@ -913,8 +917,6 @@ describe("execFileOutput cancellation provenance", () => {
         ).toBe("pending");
         controller.abort(reason);
       } finally {
-        // Join the command even when a readiness assertion failed, so the
-        // descendant sees the release before the temporary directory goes.
         await writeFile(release, "");
         await settled;
       }
@@ -1014,3 +1016,26 @@ it.skipIf(process.platform === "win32").each([
     }
   },
 );
+
+it("stops an owned command even when another listener stops abort propagation", async () => {
+  const controller = new AbortController();
+  controller.signal.addEventListener(
+    "abort",
+    (event) => event.stopImmediatePropagation(),
+    { once: true },
+  );
+  const reason = new Error("cancel command");
+  const execution = execFileOutput(
+    process.execPath,
+    ["-e", "process.stdout.write('finished')"],
+    {
+      signal: controller.signal,
+      stopSignal: "SIGTERM",
+    },
+  );
+  controller.abort(reason);
+  await expect(execution).rejects.toMatchObject({
+    _tag: "ExecFileOutputCancelledError",
+    cause: reason,
+  });
+});

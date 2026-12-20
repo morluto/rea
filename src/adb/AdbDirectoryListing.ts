@@ -16,11 +16,6 @@ interface AdbDirectoryEntry {
   readonly link_target: string | null;
 }
 
-/**
- * List direct children with Android 8 Toybox's batched `find -exec` and
- * `stat -c` support. Names and link targets are NUL-framed; neither is ever
- * inserted into a line-oriented metadata record or command substitution.
- */
 export const ADB_DIRECTORY_BATCH_SCRIPT = String.raw`metadata=$(stat -c '%A|%U|%G|%s|%y' "$@") || exit
 printf '%s\n' "$metadata" | {
   while IFS= read -r metadata; do
@@ -71,7 +66,6 @@ const parseEntry = (
   };
 };
 
-/** Parse metadata/name/target NUL triples from `ADB_DIRECTORY_BATCH_SCRIPT`. */
 export const parseAdbDirectoryListing = (
   stdout: Buffer,
 ): {

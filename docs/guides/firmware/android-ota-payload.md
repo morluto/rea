@@ -46,6 +46,19 @@ and `estimate_cow_size`. Operation types include REPLACE, ZERO,
 REPLACE_BZ/XZ/ZSTD, SOURCE_COPY, BSDIFF family, PUFFDIFF, ZUCCHINI and
 LZ4DIFF.
 
+Check each occurrence's `format_metadata.name` before matching partitions
+across payloads. REA assigns paths in manifest order and skips suffixes
+already in use. Two inventories can both have complete coverage and list
+`boot-2.img` for different partition names.
+
+| Names in manifest order          | Path for the partition named `boot-2` | Name behind `boot-2.img` |
+| -------------------------------- | ------------------------------------- | ------------------------ |
+| `boot`, `boot-2`, `boot`, `boot` | `boot-2.img`                          | `boot-2`                 |
+| `boot`, `boot`, `boot`, `boot-2` | `boot-2-1.img`                        | `boot`                   |
+
+In the second payload, the third `boot` already occupies `boot-2.img`.
+Keep the inventory with the extracted files to preserve that distinction.
+
 Repeated encodings of the singular old/new `PartitionInfo` messages merge
 their fields under Protobuf rules. A later size-only or empty message does
 not erase an earlier declared hash; a repeated scalar field keeps its last
@@ -61,9 +74,12 @@ facts, not a cryptographic check. `payload_properties.txt` and
 that already lists `payload.bin` still classifies that member by `CrAU`
 magic; zip inventory does not recurse into its partitions.
 
-Bytes beyond all declared operation data and any payload signature leave the
-inventory coverage `unknown`. REA reports their file offset and length while
-retaining the declared partition entries.
+Bytes outside all declared operation data and the payload signature leave
+inventory coverage `unknown`, including gaps before or between those ranges.
+When the declared blob fits in the file, REA reports their byte count and
+first file offset while retaining the declared partition entries. Truncated
+blobs keep their truncation limitations. Metadata and payload signature bytes, including
+their internal padding, remain within their declared ranges.
 
 ## Extraction
 
@@ -75,20 +91,35 @@ or decompressing them. A mismatch prevents reconstruction. The reconstructed
 image is checked against `new_partition_info.hash` when that hash is
 present. Any other operation type leaves the occurrence inventoried with
 `hash_status: unavailable` and refuses extraction of that member.
-Delta payloads therefore inventory completely and fail a full extract.
+A full extraction fails if any partition is unavailable.
+
+Check each partition's `extractable` and `operation_counts` fields before
+ruling out extraction. A `delta` payload with `minor_version: 4` can
+still yield a complete `boot.img` using only REPLACE operations. A partition
+that requires SOURCE_COPY needs bytes from an earlier image and remains
+unavailable. REA does not apply the update to that earlier image.
 
 A truncated file whose header and manifest still fit keeps the partition
 table and records that the blob was truncated. An incomplete signature is
 skipped, with its declared size retained and its count left unknown. Manifest
-and signature size limits apply only when those regions fit in the file.
+and signature size limits apply only when those regions fit in the file. A
+payload cut inside the 24-byte header, including one that ends inside the
+`CrAU` magic, or before the declared manifest ends returns `unsupported_target` with `details.failure_kind` `truncated`,
+`details.offset` and `details.field` (`header` at 0, or `manifest` at 24),
+and `details.available_bytes` and `details.required_bytes`. If the manifest
+shows that operation bytes end beyond the payload, inventory reports unknown
+coverage and marks the affected partition unavailable for extraction. A short
+operation read during domain reconstruction carries a `data` extent relative
+to the payload blob.
 
 ## Bounded work
 
 The reader admits at most 16 MiB of manifest, 4096 partitions, 65,536
 operations per partition, 262,144 operations in total, 1,048,576 source
 and destination extents in total, 1 MiB per signature blob, 64
-signatures, 256 dynamic groups and 4096 apex entries. Those ceilings are
-resource policy. Shared artifact identity hashing has separate
+signatures, 256 dynamic groups, 4096 dynamic-group partition-name entries
+in total and 4096 apex entries. Those ceilings are resource policy. Shared
+artifact identity hashing has separate
 cost. Partition reconstruction is bounded at 32 MiB per image and runs when
 a member is opened, not during inventory of the manifest. REPLACE_ZSTD
 decode is bounded to destination extent bytes, never above that 32 MiB

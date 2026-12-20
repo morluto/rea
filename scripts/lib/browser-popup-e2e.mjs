@@ -1,3 +1,7 @@
+import {
+  browserVerifierMcpClient,
+  browserVerifierMcpTransport,
+} from "./browser-verifier-mcp.mjs";
 import { requireMcpOutput } from "./mcp-verifier-results.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -6,8 +10,6 @@ import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { chromium } from "playwright-core";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 import { createBrowserScenarioProvider } from "../../dist/composition/browserScenario.js";
 import { PlaywrightScenarioEvents } from "../../dist/browser/PlaywrightScenarioEvents.js";
@@ -16,10 +18,7 @@ import { browserScenarioSchema } from "../../dist/domain/browserScenario.js";
 import { compareBrowserScenarios } from "../../dist/domain/browserScenarioDiff.js";
 import { browserScenarioCaptureSchema } from "../../dist/domain/browserScenarioCapture.js";
 import { parseEvidence } from "../../dist/domain/evidence.js";
-import { completeEvidenceClient } from "./complete-evidence.mjs";
 
-// Readiness includes descendant document loads, so complete network capture
-// does not depend on whether an inline script runs before an iframe finishes.
 const document = (path) => {
   const icon = '<link rel="icon" href="data:,">';
   if (path.startsWith("/nested"))
@@ -182,15 +181,8 @@ const verifyTransports = async (executable, origin) => {
     ),
     origin,
   );
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [entrypoint, "mcp"],
-    env,
-    stderr: "pipe",
-  });
-  const client = completeEvidenceClient(
-    new Client({ name: "popup-real-e2e", version: "1" }),
-  );
+  const transport = browserVerifierMcpTransport(entrypoint, env);
+  const client = browserVerifierMcpClient("popup-real-e2e");
   try {
     await client.connect(transport);
     const captured = await client.callTool(
@@ -215,7 +207,6 @@ const verifyTransports = async (executable, origin) => {
   }
 };
 
-/** Verify popup timing, selection, coverage, and shared-context isolation on Chromium. */
 export async function verifyPopupEventCoverage(executable) {
   let slowChild = true;
   let childTimer;
@@ -227,8 +218,6 @@ export async function verifyPopupEventCoverage(executable) {
     } else {
       response.setHeader("Content-Type", "text/html");
       if (slowChild && request.url === "/child") {
-        // Keep one response open while the nested page can announce readiness.
-        // This exposes premature capture cutoff even on fast local browsers.
         response.writeHead(200);
         response.write(document("/child"));
         childStarted.resolve();

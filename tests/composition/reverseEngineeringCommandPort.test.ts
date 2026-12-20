@@ -15,6 +15,7 @@ import type { runOwnedCommand } from "../../src/process/OwnedCommand.js";
 import {
   fixtureCommandRepair,
   ownedOutput,
+  unusedReverseEngineeringCommands,
 } from "../support/reverseEngineeringCompositionFixtures.js";
 
 it("uses provider profiles supplied through the application port", async () => {
@@ -259,26 +260,7 @@ it.each([
     const run = vi.fn(async () => ownedOutput());
     const service = new ReverseEngineeringService({
       stat,
-      commands: {
-        objdump: () =>
-          ok({
-            executable: "unused-objdump",
-            arguments: [path],
-            repair: fixtureCommandRepair,
-            identity: {
-              id: "test.objdump",
-              name: "Test objdump",
-              version: null,
-            },
-          }),
-        rizin: () =>
-          ok({
-            executable: "unused-rizin",
-            arguments: [path],
-            repair: fixtureCommandRepair,
-            identity: { id: "test.rizin", name: "Test Rizin", version: null },
-          }),
-      },
+      commands: unusedReverseEngineeringCommands(path),
       processes: { lookup: findsNoExecutable, runOwned: run },
     });
 
@@ -357,15 +339,12 @@ it.each([
         diagnostics: { boundary: "provider-lookup", command, ...reason },
       },
     });
-    // Capability discovery reports the refusal and its repair, as it does
-    // for a launch failure.
     expect(service.observedLaunchFailures()).toEqual({
       [operation]: {
         reason: projection.message,
         remediation: projection.remediation.action,
       },
     });
-    // Cancellation is reported before the lookup refusal.
     const controller = new AbortController();
     const abortReason = new Error("caller stopped");
     controller.abort(abortReason);

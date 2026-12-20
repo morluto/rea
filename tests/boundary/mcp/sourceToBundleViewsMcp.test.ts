@@ -1,6 +1,6 @@
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
@@ -10,6 +10,7 @@ import { sourceToBundleComparisonResultSchema } from "../../../src/domain/javasc
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
 import { importReferenceSource } from "../../support/referenceSourceResourceScope.js";
 import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
 
@@ -26,7 +27,6 @@ it.each(["compact"] as const)(
       parent.normalized_result,
     );
     expect(full.summary).toMatchObject({ split: 1, unknown: 2 });
-    // Static source-to-bundle mappings are inferences; no view may strengthen them.
     expect(parent.confidence).toBe("inferred");
     const fileParent = await call("compare_source_to_bundle", {
       ...inputs,
@@ -137,51 +137,30 @@ const comparisonFixture = async (profile: "compact") => {
   const root = await createTestTempDirectory("rea-source-view-");
   const previous = join(root, "previous"),
     current = join(root, "current");
-  await mkdir(join(previous, "src"), { recursive: true });
-  await mkdir(join(previous, "src/other"), { recursive: true });
-  await writeFile(
-    join(previous, "src/other/a.js"),
-    "export const unrelated = 3;\n",
-  );
-  await mkdir(join(current, "dist"), { recursive: true });
-  await writeFile(join(previous, "src/a.js"), "export const value = 1;\n");
-  await writeFile(
-    join(previous, "src/unseen.js"),
-    "export const unseen = 1;\n",
-  );
-  for (const name of ["one", "two"]) {
-    await writeFile(
-      join(current, `dist/${name}.js`),
-      `var value = 2;\n//# sourceMappingURL=${name}.js.map\n`,
-    );
-    await writeFile(
-      join(current, `dist/${name}.js.map`),
-      JSON.stringify({
-        version: 3,
-        file: `${name}.js`,
-        sources: ["../src/a.js"],
-        sourcesContent: ["export const value = 2;\n"],
-        names: [],
-        mappings: "AAAA",
-      }),
-    );
-  }
-  await writeFile(join(previous, "src/b.js"), "export const other = 1;\n");
-  await writeFile(
-    join(current, "dist/three.js"),
-    "var other = 2;\n//# sourceMappingURL=three.js.map\n",
-  );
-  await writeFile(
-    join(current, "dist/three.js.map"),
-    JSON.stringify({
+  await writeFixtureFiles(previous, {
+    "src/other/a.js": "export const unrelated = 3;\n",
+    "src/a.js": "export const value = 1;\n",
+    "src/unseen.js": "export const unseen = 1;\n",
+    "src/b.js": "export const other = 1;\n",
+  });
+  const bundleFiles: Record<string, string> = {};
+  for (const [name, source, binding] of [
+    ["one", "a", "value"],
+    ["two", "a", "value"],
+    ["three", "b", "other"],
+  ] as const) {
+    bundleFiles[`dist/${name}.js`] =
+      `var ${binding} = 2;\n//# sourceMappingURL=${name}.js.map\n`;
+    bundleFiles[`dist/${name}.js.map`] = JSON.stringify({
       version: 3,
-      file: "three.js",
-      sources: ["../src/b.js"],
-      sourcesContent: ["export const other = 2;\n"],
+      file: `${name}.js`,
+      sources: [`../src/${source}.js`],
+      sourcesContent: [`export const ${binding} = 2;\n`],
       names: [],
       mappings: "AAAA",
-    }),
-  );
+    });
+  }
+  await writeFixtureFiles(current, bundleFiles);
   const reference = await importReferenceSource({
     root: previous,
     caller: "source-view-test",
@@ -366,7 +345,6 @@ const assertCandidateBoundaryPages = async (
   });
 };
 
-/** Each refused reference names its own field or file fact. */
 const expectReferenceRefusals = async ({
   client,
   inputs,
@@ -390,8 +368,6 @@ const expectReferenceRefusals = async ({
       reference: { kind: "file", path },
     }),
   ).toMatchObject({
-    // A well-formed graph whose entries disagree with its root commitment is
-    // an integrity failure of the selected file, not a request error.
     code: "evidence_integrity_mismatch",
     category: "integrity_mismatch",
     retry_class: "never",

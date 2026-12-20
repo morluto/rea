@@ -8,7 +8,6 @@ import {
   type ArtifactResourceScope,
 } from "../resources/index.js";
 
-/** Per-process ceilings inherited by an owned Linux producer. */
 export interface LinuxResourceLimits {
   readonly address_space_bytes: number;
   readonly file_bytes: number;
@@ -63,7 +62,6 @@ const readRow = (
   return { soft, hard };
 };
 
-/** Describe a typed report refusal or its physical I/O failure. */
 export const describeLinuxResourceLimitsFailure = (cause: unknown): string => {
   if (cause instanceof ProcessAdmissionError) {
     const name = cause.detail?.name;
@@ -79,10 +77,6 @@ export const describeLinuxResourceLimitsFailure = (cause: unknown): string => {
   return `Could not read inherited Linux resource limits at ${REPORT_PATH}: ${errorMessage(cause)}`;
 };
 
-/**
- * Pin soft and hard ceilings together, ending at the prlimit option terminator.
- * Callers that append the producer command themselves use this prefix.
- */
 export const prlimitCeilingArguments = (
   limits: LinuxResourceLimits,
 ): string[] => [
@@ -93,13 +87,11 @@ export const prlimitCeilingArguments = (
   "--",
 ];
 
-/** Pin soft and hard ceilings together, then hand the producer argv to the limiter. */
 export const prlimitArgumentVector = (
   limits: LinuxResourceLimits,
   command: string,
 ): string[] => [...prlimitCeilingArguments(limits), command];
 
-/** Never raise either inherited soft policy or hard ceiling. */
 export const clampLinuxResourceLimits = (
   configured: LinuxResourceLimits,
   report: string,
@@ -116,7 +108,6 @@ export const clampLinuxResourceLimits = (
   return effective;
 };
 
-/** Read the trusted kernel report with a fixed allocation before spawning. */
 export const readLinuxResourceLimits = async (
   configured: LinuxResourceLimits,
   resourceScope?: ArtifactResourceScope,

@@ -82,7 +82,7 @@ const clientFor = async (path: string, bytes: Buffer) => {
   const config = parseConfig({ HOPPER_LAUNCHER_PATH: process.execPath });
   if (!config.ok) throw config.error;
   const provider = new HopperProvider(config.value, silentLogger, {});
-  return provider.createClient(
+  const client = await provider.createClient(
     {
       path,
       sha256: createHash("sha256").update(bytes).digest("hex"),
@@ -96,6 +96,23 @@ const clientFor = async (path: string, bytes: Buffer) => {
       { macho_container: "thin" },
     ),
   );
+
+  const sourcePath = state.path;
+  const call = vi
+    .spyOn(HopperClient.prototype, "callTool")
+    .mockResolvedValue(ok([]));
+  try {
+    state.path = "";
+    const initialized = await client.execute("list_documents", {});
+    if (!initialized.ok) throw initialized.error;
+    return client;
+  } catch (cause: unknown) {
+    await client.close();
+    throw cause;
+  } finally {
+    state.path = sourcePath;
+    call.mockRestore();
+  }
 };
 
 it("preserves file-offset reads and retries the exact descriptor after close fails", async () => {

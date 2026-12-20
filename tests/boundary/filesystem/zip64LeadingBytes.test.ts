@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { hasTrailingZipArchive } from "../../../src/domain/zipPackageFormat.js";
-import { artifactOccurrenceAt } from "../../fixtures/artifactEntryOrder.js";
+import { artifactOccurrenceAt } from "../../fixtures/artifactEvidence.js";
 import {
   classifyAndHashRoot,
   inventoryArtifact,
@@ -117,8 +117,6 @@ describe("Zip64 trailing directory refusals", () => {
   );
 
   it("leaves an unadjusted record with an extensible sector unrecognized", async () => {
-    // Neither the shifted declared pointer nor the fixed-size fallback
-    // locates a record that is followed by its own extensible data sector.
     const { bytes } = await zip64LeadingBytes({ extensionBytes: 8 });
     expect(
       await hasTrailingZipArchive(bytes.length, async (at, length) =>

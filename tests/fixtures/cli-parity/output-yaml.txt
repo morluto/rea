@@ -12,7 +12,6 @@ normalized_result:
   window:
     offset: 0
     length: 20
-
 <end>
 --- stderr
 <end>

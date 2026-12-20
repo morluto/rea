@@ -107,7 +107,6 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       "app/widget/app/page.js": "export default function Page(){return null;}",
     });
     await mkdir(input);
-    // ASAR matches unpack globs against absolute source filenames.
     await createPackageWithOptions(source, archive, {
       unpack: `**/${nestedManifest}`,
     });

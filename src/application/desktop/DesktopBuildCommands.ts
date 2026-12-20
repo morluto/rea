@@ -23,9 +23,7 @@ import {
 } from "../../desktop/BuildComputerController.js";
 import type { ControlledComputer } from "../../ports/BuildComputerControl.js";
 
-/** The work folder REA keeps under the computer user's home; every capture leaves it out. */
 export const WORK = ".rea-build";
-/** The checkpoint options the draft and the export read the seed and the end with. */
 export const ENDS = [
   "--seed-checkpoint",
   SEED_CHECKPOINT,
@@ -40,13 +38,11 @@ const cliFailureSchema = z.looseObject({
   details: z.record(z.string(), jsonValueSchema).optional(),
 });
 
-/** A failure a REA command in the computer reported, and the whole projection it reported it as. */
 export interface CommandFailure {
   readonly failure: z.infer<typeof cliFailureSchema>;
   readonly reported: Readonly<Record<string, JsonValue>>;
 }
 
-/** What REA reads from a command it ran in the computer: its Evidence result, or the failure it reported. */
 export type CommandOutput =
   | { readonly kind: "result"; readonly result: unknown }
   | ({ readonly kind: "failure" } & CommandFailure);
@@ -67,13 +63,6 @@ const cleanupTargetsSchema = z.object({
   cleanup_reason: z.string().optional(),
 });
 
-/**
- * A failure a REA command in the computer reported, as this step's error:
- * its message after `lead`, its remediation, the whole failure under
- * `details.diagnostics.command_failure`, and an incomplete cleanup's targets,
- * such as run tokens and paths, kept as this error's own, since its
- * remediation names them as listed.
- */
 export const reportedFailure = (
   operation: string,
   { failure, reported }: CommandFailure,
@@ -99,7 +88,6 @@ export const reportedFailure = (
   });
 };
 
-/** A valid request the build's current state cannot take, with what to do instead. */
 export const refused = (
   operation: string,
   userMessage: string,
@@ -111,7 +99,6 @@ export const refused = (
     conformsToInputContract: true,
   });
 
-/** Run one `rea` command in the computer; the controller owns the reply's fields. */
 export const runRea = (
   computer: ControlledComputer,
   argv: readonly string[],
@@ -124,7 +111,6 @@ export const runRea = (
 ): ReturnType<typeof runControllerRea> =>
   runControllerRea(computer, argv, { ...options, work: WORK });
 
-/** `value` with `redact` applied to each of its strings and keys. */
 const redactedJson = (
   value: JsonValue,
   redact: (text: string) => string,
@@ -141,12 +127,6 @@ const redactedJson = (
   );
 };
 
-/**
- * The Evidence result, or the reported failure, a REA command wrote to a file
- * of `bytes` in the computer, with the control token replaced in every
- * string, as in a command's own output; the Evidence is checked first, since
- * its digest covers what the command wrote.
- */
 export const readOutput = async (
   computer: ControlledComputer,
   path: string,

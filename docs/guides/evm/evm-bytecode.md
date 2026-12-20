@@ -46,8 +46,10 @@ util-linux compatibility, and REA does not substitute another command.
 - Carrier SHA-256 identifies the exact original file, including prefix/casing
   and whitespace. Decoded-byte SHA-256 identifies actual selected EVM bytes.
   Neither digest is the Ethereum Keccak code hash.
-- Full bytecode, upstream function offsets and original producer representation
-  are returned inline by default. Offsets are byte positions in decoded bytecode.
+- By default, full bytecode, upstream function offsets and original producer
+  representation are returned inline when they fit the agent result budget;
+  larger results follow the summary delivery below. Offsets are byte positions
+  in decoded bytecode.
 - Upstream also returns terminal metadata during selector recovery. Its reported
   values remain in `raw_result`; integer precision and non-text-key coverage are
   unknown in the JS binding. Full bytecode retains the original encoded metadata.
@@ -74,10 +76,18 @@ util-linux compatibility, and REA does not substitute another command.
 
 ## Selected interface delivery and retained views
 
-Existing CLI calls and MCP calls with omitted or `complete` detail keep the
-complete inline result. On a retaining MCP server, select `detail: "summary"`
-when the question needs every inferred function and its identity/uncertainty,
-without bytecode text or duplicated raw stdout:
+With `detail` omitted, `inspect_evm_interface` returns the complete result
+inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+On MCP, a session that retains Evidence and offers `inspect_analysis_view`
+can return a summary above the budget. Other sessions receive the complete
+result within the transport limit. The one-shot CLI has no summary delivery
+and returns the complete result. The linked budget reference explains paging
+and rerun options when an MCP summary is withheld. `detail: "complete"`
+requests the complete result inline.
+On a retaining MCP server, select
+`detail: "summary"` when the question needs every inferred function and its
+identity/uncertainty without bytecode text or duplicated raw stdout:
 
 ```json
 {

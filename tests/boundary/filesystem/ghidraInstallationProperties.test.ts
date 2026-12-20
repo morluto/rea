@@ -27,14 +27,11 @@ const controls = vi.hoisted(() => ({
 }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
-  return {
-    ...actual,
-    open: async (...args: Parameters<typeof actual.open>) => {
-      const handle = await actual.open(...args);
-      controls.file?.(handle, String(args[0]));
-      return handle;
-    },
-  };
+  const { withObservedOpens } =
+    await import("../../fixtures/descriptorCloseFailure.js");
+  return withObservedOpens(actual, {
+    opened: (path, handle) => controls.file?.(handle, String(path)),
+  });
 });
 afterEach(() => {
   controls.file = undefined;

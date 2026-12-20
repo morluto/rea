@@ -150,7 +150,6 @@ cliTest(
 cliTest.for([1, 2])(
   "waits for a healthy CLI owner and reports %i failed owners",
   async (failureCount, { processes }) => {
-    // A child process owns the registry and the fixture file for its lifetime.
     const root = await createTestTempDirectory("rea-cli-mixed-close-");
     const resourceModule = new URL(
       "../../../src/cli/cliResources.ts",

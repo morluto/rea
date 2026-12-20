@@ -1,15 +1,24 @@
 import {
   ArtifactReaderFailure,
+  selectedFileRequirement,
   projectOwnedArtifactInputFailure,
   type ArtifactFilePrimaryFacts,
   type RequestField,
   artifactOperationReason,
 } from "../resources/index.js";
-import type { AnalysisError } from "../domain/analysisErrorBase.js";
+import type {
+  AnalysisError,
+  AnalysisErrorOptions,
+} from "../domain/analysisErrorBase.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { ArtifactOperationError } from "../domain/artifactOperationError.js";
-import { parseFailureAnalysisError } from "../domain/parseFailureAnalysisError.js";
+import {
+  parseFailureAnalysisError,
+  parseLimitConstraint,
+} from "../domain/parseFailureAnalysisError.js";
+import { decodeLimit } from "../domain/parseFailure.js";
+import type { AnalysisParameterLimit } from "../domain/analysisSettings.js";
 import type { ProviderFailureDialect } from "./classifyProviderFailure.js";
 
 type ArtifactOperation = ConstructorParameters<
@@ -20,19 +29,12 @@ export type OfflineArtifactDialectOptions = {
   readonly providerId: string;
   readonly path: string;
   readonly description: string;
-  /** The request field that selected the file; `path` when omitted. */
   readonly field?: RequestField;
-  /**
-   * Format- or provider-specific errors examined before the shared
-   * `ParseFailureError`, owned input, and selected-file projections.
-   */
   readonly recognise?: (
     cause: unknown,
     origin: ArtifactFilePrimaryFacts["origin"],
   ) => AnalysisError | undefined;
-  /** Projection for a selected file exceeding the caller's `file-size` budget. */
   readonly fileSize?: (cause: ArtifactReaderFailure) => AnalysisError;
-  /** A provider-specific projection for failures outside the shared file and parser cases. */
   readonly unclassified?: (
     cause: unknown,
     origin: ArtifactFilePrimaryFacts["origin"],
@@ -42,11 +44,6 @@ export type OfflineArtifactDialectOptions = {
   | { readonly operation: string; readonly fallbackMessage?: never }
 );
 
-/**
- * Shared `ProviderFailureDialect` for offline single-file artifact providers:
- * classifies provider-specific refusals, `ParseFailureError`, owned artifact
- * input errors, and selected-file errors through `classifyProviderFailure`.
- */
 export const offlineArtifactFailureDialect = (
   facts: ArtifactFilePrimaryFacts,
   options: OfflineArtifactDialectOptions,
@@ -94,3 +91,35 @@ export const offlineArtifactFailureDialect = (
     },
   };
 };
+
+export const artifactFileSizeConstraint = (
+  operation: string,
+  format: string,
+  cause: ArtifactReaderFailure,
+  limit: AnalysisParameterLimit,
+  details: AnalysisErrorOptions = {},
+) =>
+  parseLimitConstraint(
+    operation,
+    "file-size",
+    decodeLimit(
+      format,
+      cause.message,
+      { name: limit.parameter, maximum: limit.effective_value },
+      { cause },
+    ),
+    {
+      ...details,
+      retryable: false,
+      limit: { ...limit, ...selectedFileRequirement(cause) },
+    },
+  );
+
+export const artifactFileSizeConstraintFor =
+  (
+    operation: string,
+    format: string,
+    readLimit: () => AnalysisParameterLimit,
+  ) =>
+  (cause: ArtifactReaderFailure) =>
+    artifactFileSizeConstraint(operation, format, cause, readLimit());

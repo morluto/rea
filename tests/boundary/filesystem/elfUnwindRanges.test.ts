@@ -110,7 +110,7 @@ describe("ELF unwind range budgets", () => {
     }
   });
 
-  it("tells a caller over the symbol-name text allowance to request a smaller page", async () => {
+  it("reports max_text_bytes when symbol-name text on one page exceeds it", async () => {
     const root = await createTestTempDirectory("rea-elf-unwind-names-");
     const path = join(root, "program");
     await writeFile(
@@ -128,10 +128,15 @@ describe("ELF unwind range budgets", () => {
           limit: 300,
           maximum_bytes: MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES,
         },
-        fixedAllowance: {
-          name: "The ELF unwind symbol-name text allowance",
-          limit: MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES,
-          narrowing: expect.stringContaining("smaller limit than 300"),
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_text_bytes",
+          effective_value: MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES,
+          default_value: MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES,
+          minimum: 1,
+          maximum: 256 * 1024 * 1024,
+          unit: "bytes",
+          applies_at: "next_call",
         },
         cause: {
           failure: {
@@ -144,11 +149,55 @@ describe("ELF unwind range budgets", () => {
           },
         },
       });
-      const remediation = projectAnalysisError(result.error).remediation.action;
-      expect(remediation).toContain("smaller limit than 300");
-      expect(remediation).not.toContain("max_ranges budget");
+      expect(result.error).toHaveProperty("fixedAllowance", undefined);
+      expect(result.error).not.toHaveProperty("limit.required_value");
+      const projected = projectAnalysisError(result.error);
+      expect(projected.message).toContain("smaller limit than 300");
+      expect(projected.message).toContain("offset");
+      expect(projected.remediation.action).toContain("max_text_bytes");
+      expect(projected.remediation.action).not.toContain("max_ranges budget");
       const smaller = await service.inspect({ path, limit: 200 });
       expect(smaller.ok).toBe(true);
+      const raised = await service.inspect({
+        path,
+        limit: 300,
+        max_text_bytes: 20 * 1024 * 1024,
+      });
+      expect(raised.ok).toBe(true);
+    } finally {
+      await service.close();
+    }
+  });
+
+  it("refuses a symbol name exceeding a lowered max_text_bytes and succeeds once raised", async () => {
+    const root = await createTestTempDirectory("rea-elf-unwind-text-low-");
+    const path = join(root, "program");
+    await writeFile(path, elfUnwindFixture());
+    const service = createElfUnwindRangesService();
+    try {
+      const refused = await service.inspect({ path, max_text_bytes: 1 });
+      if (refused.ok) throw new Error("Expected a max_text_bytes refusal");
+      expect(refused.error).toMatchObject({
+        _tag: "AnalysisResourceConstraintError",
+        retryable: false,
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_text_bytes",
+          effective_value: 1,
+          default_value: MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES,
+          minimum: 1,
+          maximum: 256 * 1024 * 1024,
+          unit: "bytes",
+          applies_at: "next_call",
+        },
+      });
+      expect(refused.error).not.toHaveProperty("limit.required_value");
+      const raised = await service.inspect({ path, max_text_bytes: 5 });
+      if (!raised.ok) throw raised.error;
+      expect(raised.value.parameters).toEqual({ path, max_text_bytes: 5 });
+      const defaulted = await service.inspect({ path });
+      if (!defaulted.ok) throw defaulted.error;
+      expect(defaulted.value.parameters).toEqual({ path });
     } finally {
       await service.close();
     }

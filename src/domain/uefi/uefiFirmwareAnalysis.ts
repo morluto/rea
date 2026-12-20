@@ -13,12 +13,10 @@ const target = {
   ),
 };
 
-/** Canonical display form of a UEFI GUID or the raw parse failure kind. */
 export const guidSchema = z
   .string()
   .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u);
 
-/** FFS file type names; the numeric code is retained alongside every name. */
 export const ffsTypeNameSchema = z.enum([
   "raw",
   "freeform",
@@ -38,7 +36,6 @@ export const ffsTypeNameSchema = z.enum([
   "pad",
   "unknown",
 ]);
-/** FFS file state observations after erase-polarity normalization. */
 export const ffsStateFlagSchema = z.enum([
   "header-construction",
   "header-valid",
@@ -47,7 +44,6 @@ export const ffsStateFlagSchema = z.enum([
   "deleted",
   "header-invalid",
 ]);
-/** Declared FFS integrity observations; mismatches are observations, not verdicts. */
 export const ffsChecksumVerdictSchema = z.enum([
   "valid",
   "invalid",
@@ -73,7 +69,6 @@ const alignmentSchema = z.enum([
   "16777216",
 ]);
 
-/** Section type names retained alongside their numeric codes. */
 export const uefiSectionTypeNameSchema = z.enum([
   "compression",
   "guid-defined",
@@ -92,10 +87,6 @@ export const uefiSectionTypeNameSchema = z.enum([
   "mm-depex",
   "unknown",
 ]);
-/**
- * Compression classification for guided or uncompressed sections; kinds that
- * cannot be decoded are reported as gaps, never silently skipped.
- */
 export const uefiCompressionSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("none") }),
   z.strictObject({
@@ -115,10 +106,8 @@ export const uefiCompressionSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-/** null denotes the original image. A decoded stream is identified by its carrier. */
 const sourceStream = z.string().nullable();
 
-/** One flat FFS section record; sub volumes stay linked by logical path. */
 export const uefiSectionRecordSchema = z.strictObject({
   logical_path: z.string(),
   parent_logical_path: z.string(),
@@ -135,7 +124,6 @@ export const uefiSectionRecordSchema = z.strictObject({
   compression: uefiCompressionSchema,
   sub_volumes: z.array(z.string()),
 });
-/** One flat FFS file record inside its owning volume. */
 export const uefiFfsFileRecordSchema = z.strictObject({
   source_stream: sourceStream,
   declared_length: bytes,
@@ -183,7 +171,6 @@ const firmwareScanLimits = {
     .describe("Maximum FFS files mapped before partial coverage"),
 } as const;
 
-/** Explicit UEFI firmware inspection and extraction intent, engine-independent. */
 export const uefiInputSchemas = {
   inspect_uefi_firmware: z.strictObject({
     ...target,
@@ -259,16 +246,13 @@ export const uefiInputSchemas = {
   }),
 } as const;
 
-/** Supported UEFI firmware operations. */
 export type UefiOperation = keyof typeof uefiInputSchemas;
-/** Correlated, validated UEFI firmware request. */
 export type UefiRequest = {
   [Name in UefiOperation]: {
     operation: Name;
     input: z.infer<(typeof uefiInputSchemas)[Name]>;
   };
 }[UefiOperation];
-/** Validate the operation with its exact input contract. */
 export const uefiRequestSchema = z.discriminatedUnion("operation", [
   z.strictObject({
     operation: z.literal("inspect_uefi_firmware"),
@@ -289,15 +273,12 @@ const parserSchema = z.strictObject({
   version: z.string(),
 });
 
-/** Completed UEFI result retained when cleanup cannot be confirmed. */
 export interface UefiPartialObservation {
   readonly kind: "uefi";
   readonly result: JsonValue;
-  /** Completed producer data, artifact identity and analysis metadata. */
   readonly provenance?: JsonValue;
 }
 
-/** How the flash image entry point was established for cartography. */
 const entryBasisSchema = z.enum([
   "fv-at-zero",
   "amd-psp-first",
@@ -305,7 +286,6 @@ const entryBasisSchema = z.enum([
   "unknown",
 ]);
 
-/** One mapped firmware volume with its flat FFS file records. */
 export const uefiVolumeRecordSchema = z.strictObject({
   source_stream: sourceStream,
   parent_logical_path: z.string().nullable(),
@@ -325,7 +305,6 @@ export const uefiVolumeRecordSchema = z.strictObject({
   block_map: z.array(z.strictObject({ num_blocks: bytes, length: bytes })),
   ffs_files: z.array(uefiFfsFileRecordSchema),
 });
-/** One undecoded image region; classification stays an observation. */
 export const uefiUnknownRegionSchema = z.strictObject({
   source_stream: sourceStream,
   offset: bytes,
@@ -342,7 +321,6 @@ export const uefiUnknownRegionSchema = z.strictObject({
   ]),
   erasure: z.enum(["0xff", "0x00", "none"]),
 });
-/** One integrity observation; mismatches are recorded, never smoothed away. */
 export const uefiIntegrityRecordSchema = z.strictObject({
   kind: z.enum([
     "fv-checksum-mismatch",
@@ -359,7 +337,6 @@ export const uefiIntegrityRecordSchema = z.strictObject({
   detail: z.string(),
 });
 
-/** One AMI NVRAM variable entry; data bytes are referenced, never interpreted. */
 export const uefiNvramVariableRecordSchema = z.strictObject({
   offset: bytes,
   name: z.string().nullable(),
@@ -380,7 +357,6 @@ export const uefiNvramVariableRecordSchema = z.strictObject({
   data_length: bytes,
   data_sha256: digestSchema,
 });
-/** One top-level AMI NVRAM chain with its flattened nested variables. */
 export const uefiNvramStoreRecordSchema = z.strictObject({
   offset: bytes,
   name: z.string().nullable(),
@@ -388,7 +364,6 @@ export const uefiNvramStoreRecordSchema = z.strictObject({
   trailing_padding: bytes.nullable(),
 });
 
-/** EDK2 variable State after flash bit-clearing (VariableFormat.h). */
 export const uefiEdk2VariableStateSchema = z.enum([
   "added",
   "in-deleted-transition",
@@ -396,7 +371,6 @@ export const uefiEdk2VariableStateSchema = z.enum([
   "header-only",
   "unknown",
 ]);
-/** One EDK2 variable header; data bytes are referenced, never interpreted. */
 export const uefiEdk2NvramVariableRecordSchema = z.strictObject({
   offset: bytes,
   name: z.string().nullable(),
@@ -413,10 +387,6 @@ export const uefiEdk2NvramVariableRecordSchema = z.strictObject({
   data_length: bytes,
   data_sha256: digestSchema,
 });
-/**
- * One EDK2 `VARIABLE_STORE_HEADER` region (gEfiVariableGuid or
- * gEfiAuthenticatedVariableGuid).
- */
 export const uefiEdk2NvramStoreRecordSchema = z.strictObject({
   offset: bytes,
   store_guid: guidSchema,
@@ -427,7 +397,6 @@ export const uefiEdk2NvramStoreRecordSchema = z.strictObject({
   variables: z.array(uefiEdk2NvramVariableRecordSchema),
 });
 
-/** The mapped FFS file that owns an extracted payload. */
 export const uefiExtractedFileOwnerSchema = z.strictObject({
   guid: guidSchema,
   ui_string: z.string().nullable(),
@@ -435,7 +404,6 @@ export const uefiExtractedFileOwnerSchema = z.strictObject({
   logical_path: z.string(),
 });
 
-/** Portable results retain observed boundaries, unknowns and integrity notes. */
 export const uefiResultSchemas = {
   inspect_uefi_firmware: z.strictObject({
     parser: parserSchema,
@@ -563,7 +531,6 @@ export const uefiResultSchemas = {
   }),
 } as const;
 
-/** Inferred record and result types shared by the engine, provider and contracts. */
 export type UefiVolumeRecord = z.infer<typeof uefiVolumeRecordSchema>;
 export type UefiFfsFileRecord = z.infer<typeof uefiFfsFileRecordSchema>;
 export type UefiSectionRecord = z.infer<typeof uefiSectionRecordSchema>;

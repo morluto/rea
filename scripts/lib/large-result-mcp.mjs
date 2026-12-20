@@ -2,7 +2,6 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { completeEvidenceClient } from "./complete-evidence.mjs";
 
-/** Own one SDK client with an explicit receive budget for a large complete result. */
 export const withLargeResultMcp = async (
   { entrypoint, environment, maxBufferSize },
   useClient,

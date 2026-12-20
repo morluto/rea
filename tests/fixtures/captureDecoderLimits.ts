@@ -6,7 +6,6 @@ import {
   supportsJavaScriptRuntime,
 } from "../../src/domain/runtimeVersion.js";
 
-/** Default Job Object limit used by capture decoder fixtures. */
 export const NODE_CAPTURE_PROCESS_MEMORY_LIMIT_BYTES =
   javaScriptWorkerMemoryLimitBytes(DEFAULT_CAPTURE_DECODER_OLD_GENERATION_MIB);
 

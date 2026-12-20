@@ -1,8 +1,9 @@
 import {
   globalClient,
   registerMcpClientOnHost,
+  registrationSettingsFixture,
 } from "../../tests/fixtures/mcpRegistration.js";
-import { chmod, readFile, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, readFile, stat, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -24,12 +25,7 @@ const launcher = {
   command: "/fixture/server path",
   args: ["", "a'b", "--mcp"],
 };
-const settingsFixture = async (original: string) => {
-  const directory = await createTestTempDirectory("rea-native-registration-");
-  const path = join(directory, "settings.json");
-  await writeFile(path, original);
-  return { directory, path };
-};
+const settingsFixture = registrationSettingsFixture("rea-native-registration-");
 
 it.each([
   {
@@ -108,7 +104,6 @@ it.each([
   },
 );
 
-// POSIX modes are verified only off Windows; the Windows mode request has its own case below.
 it.skipIf(process.platform === "win32")(
   "secures fx permissions on owned directory and staged file, including a semantic no-op",
   async () => {
@@ -277,7 +272,6 @@ it.runIf(process.platform === "win32")(
       },
     });
     const published = await readFile(path, "utf8");
-    // Fx writes a new profile's servers under mcpServers.
     expect(JSON.parse(published).mcpServers.rea.command).toEqual([
       launcher.command,
       ...launcher.args,
@@ -361,7 +355,6 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-// Only the POSIX path opens the private directory to verify its mode.
 it.skipIf(process.platform === "win32")(
   "retains the private directory close owner during a semantic no-op",
   async () => {
@@ -403,8 +396,6 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-// Fx v0.0.16's profile reader chooses mcp over mcpServers. Its native writer
-// keeps the sole existing key, creates mcpServers, and refuses both keys.
 it.each(["mcp", "mcpServers"])(
   "preserves Fx peers and selected metadata in a sole %s profile table",
   async (key) => {
@@ -435,7 +426,6 @@ it.each(["mcp", "mcpServers"])(
         rea: { ...previous, command: [launcher.command, ...launcher.args] },
       },
     });
-    // Match the independent native reader's selected table, including its peers.
     const nativeServers = document.mcp ?? document.mcpServers;
     expect(nativeServers.peer).toEqual({ command: "peer" });
     expect(nativeServers.rea.environment).toEqual({ KEEP: "1" });

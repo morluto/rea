@@ -41,7 +41,6 @@ const INVENTORY_LIMITATION =
 const BOOTLOADER = espImage({ segments: ESP32C3_BOOTLOADER_SEGMENTS });
 const APP = espImage({ segments: ESP32C3_APP_SEGMENTS });
 
-/** A C3 dump: factory and ota_0 hold the app, ota_1 is erased, otadata selects ota_0. */
 const DUMP = espFlashDump({
   bootloader: { at: 0, bytes: BOOTLOADER },
   parts: [
@@ -127,7 +126,6 @@ describe("ESP flash layout inventory", () => {
         }[];
       }
     ).apps;
-    // Each image names its entry, so no lookup by index is needed.
     expect(
       apps.map(({ path, partition_index, facts }) => [
         path,
@@ -249,7 +247,6 @@ describe("ESP flash layout coverage and selection", () => {
   it("keeps usable partitions beside a truncated and a missing one", async () => {
     const cut = DUMP.subarray(0, 0x2_8000);
     const snapshot = await scanCanonicalArtifactInventory(await writeDump(cut));
-    // The table names every partition, so the end of the file hides no entry.
     expect(snapshot.coverage.status).toBe("complete");
     const ota0 = snapshot.occurrences.find(
       ({ logical_path }) => logical_path === "partitions/ota_0.bin",
@@ -260,7 +257,6 @@ describe("ESP flash layout coverage and selection", () => {
         "partitions/ota_0.bin is truncated: the dump holds 32768 of its 65536 bytes.",
       ],
     });
-    // ota_1 lies past the end: an entry holding none of its bytes.
     expect(root(snapshot)).toMatchObject({ partitions_outside_dump: [] });
     expect(
       snapshot.occurrences.find(
@@ -281,7 +277,6 @@ describe("ESP flash layout coverage and selection", () => {
     const { apps } = root(snapshot) as {
       apps: { partition_index: number }[];
     };
-    // An app partition the file holds none of has no image facts.
     expect(apps.map(({ partition_index: index }) => index)).toEqual([3, 4]);
     expect(
       snapshot.occurrences.some(
@@ -291,7 +286,6 @@ describe("ESP flash layout coverage and selection", () => {
   });
 
   it("reports written bytes in an app slot the bootloader finds empty", async () => {
-    // ota_1's header is erased, but an older image sits 0x8000 into the slot.
     const dump = espFlashDump({
       bootloader: { at: 0, bytes: BOOTLOADER },
       parts: [
@@ -323,7 +317,6 @@ describe("ESP flash layout coverage and selection", () => {
     ).toMatchObject({
       facts: { status: "erased" },
     });
-    // Only the erased app slot holds bytes the bootloader does not read.
     const erasedSlotWarnings = snapshot.limitations.filter((text) =>
       /bootloader.*no app/iu.test(text),
     );
@@ -336,7 +329,6 @@ describe("ESP flash layout coverage and selection", () => {
     expect(warning).toMatch(
       /erased flash.*bootloader.*no app.*not erased.*not read as an image/iu,
     );
-    // A partition erased throughout has no written bytes.
     expect(row("partitions/nvs.bin")).toMatchObject({
       written_offset: null,
       written_end: null,
@@ -373,8 +365,6 @@ describe("ESP flash layout coverage and selection", () => {
       segments: ESP32C3_BOOTLOADER_SEGMENTS,
       chipId: 0x0000,
     });
-    // Cover the bootloader bytes with a declared partition so no undescribed gap
-    // masks the omitted bootloader region's effect on coverage.
     const dump = espFlashDump({
       size: 0x1_0000,
       bootloader: { at: 0x1000, bytes: esp32 },
@@ -427,7 +417,6 @@ describe("ESP flash layout coverage and selection", () => {
     } finally {
       await reader.close();
     }
-    // The caller's selection decides before another container's signature.
     const zipLike = await writeDump(
       Buffer.concat([Buffer.from("PK\x03\x04"), pattern(0x1_0000, 3)]),
       "dump.zip",
@@ -572,7 +561,6 @@ describe("ESP flash layout extraction and lifecycle", () => {
       status: "unrecognized",
       limitations: [espImageDecoding.ESP8266_REGION_REFUSAL],
     });
-    // The whole-file advice would name the dump, which is not the image.
     expect(JSON.stringify(snapshot)).not.toContain(
       espImageDecoding.ESP8266_REFUSAL,
     );
@@ -707,7 +695,6 @@ describe("ESP flash layout preparation interruption", () => {
   it.each(["cancel", "close"] as const)(
     "settles the written-bytes scan on %s after an admitted chunk",
     async (action) => {
-      // Only the written-bytes scan reads this data partition's bytes.
       const dataOffset = 0x1_0000;
       const reader = new EspFlashImageArtifactReader(
         await writeDump(
@@ -790,7 +777,6 @@ describe("ESP flash layout preparation interruption", () => {
 
 describe("ESP flash layout written bytes of overlapping partitions", () => {
   it("reads the bytes they cover once and keeps each partition's own facts", async () => {
-    // 60 data partitions over one MiB: 40 cover all of it, 20 its first half.
     const parts = Array.from({ length: 60 }, (_, index) => ({
       label: `p${String(index)}`,
       type: 1,
@@ -834,7 +820,6 @@ describe("ESP flash layout written bytes of overlapping partitions", () => {
         },
       }))
         entries.push(entry);
-      // Each covered byte is read once, not once per partition over it.
       expect(read).toBeLessThan(2 * bytes.length);
       expect(
         entries.flatMap(({ path: entryPath, formatMetadata }) =>
@@ -869,7 +854,6 @@ describe("ESP flash layout written bytes of overlapping partitions", () => {
 
 describe("ESP flash layout app images of overlapping partitions", () => {
   it("decodes each declared range once and keeps each partition's facts", async () => {
-    // 60 app partitions over one image: 40 hold all of it, 20 cut it short.
     const image = espImage({
       segments: [{ address: 0x3c00_0020, data: Buffer.alloc(0xf_0000, 0x5a) }],
     });
@@ -893,7 +877,6 @@ describe("ESP flash layout app images of overlapping partitions", () => {
     const decode = vi.spyOn(regionReads, "decodeEspFlashImage");
     try {
       await collectEntries(reader);
-      // The bootloader, the whole image and the image cut at 0x80000.
       expect(decode).toHaveBeenCalledTimes(3);
       const apps = reader.formatMetadata()?.apps ?? [];
       expect(

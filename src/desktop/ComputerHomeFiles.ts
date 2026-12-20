@@ -2,9 +2,7 @@ import { z } from "zod";
 
 import { canonicalBase64Schema } from "../domain/stringPatterns.js";
 
-/** Where a data-plane file part names its path in the home. */
 export const DATA_OBJECTS = "urn:agentenv:data-objects/v1";
-/** A `data/get` answer: file parts, each naming its home path, or an error. */
 export const dataGetSchema = z.union([
   z.object({
     result: z.object({
@@ -31,11 +29,6 @@ const answerSchema = z.union([
   z.object({ error: z.looseObject({ message: z.string() }) }),
 ]);
 
-/**
- * Write files under a computer user's home, by home path, through the
- * driver's `data/add`, sent by `post` to the computer's own RPC route;
- * `redacted` strips the control token from an error the computer returns.
- */
 export const writeHomeFiles = async (
   post: (body: unknown) => Promise<unknown>,
   redacted: (text: string) => string,
@@ -58,7 +51,6 @@ export const writeHomeFiles = async (
     throw new Error(`data/add failed: ${redacted(answer.error.message)}`);
 };
 
-/** The decoded file parts under paths of a computer user's home, each with the home path it names, through the driver's `data/get` sent by `post`. */
 export const readHomeFiles = async (
   post: (body: unknown) => Promise<unknown>,
   redacted: (text: string) => string,

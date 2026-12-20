@@ -42,6 +42,8 @@ REA는 에이전트를 네이티브 바이너리, JavaScript와 Electron 앱, .N
 내 컴퓨터와 에이전트에 맞춰 단계별로 안내하고, 붙여 넣기만 하면 에이전트가
 REA를 대신 설정해 주는 프롬프트도 제공합니다.
 
+AI 에이전트를 써 본 적이 없다면 [입문자 가이드](https://rea.tools/ko/guides/new-to-ai-agents/)부터 시작하세요. 리버스 엔지니어링이라는 말이 처음이라면 [리버스 엔지니어링이란?](https://rea.tools/ko/guides/what-is-reverse-engineering/)을 읽어 보세요.
+
 [Node.js](https://rea.tools/ko/get-started/#install-node)가 설치되어 있다면,
 분석하려는 프로젝트 밖의 신뢰할 수 있는 폴더에서 다음 명령을 실행하세요.
 
@@ -115,6 +117,8 @@ PC-98 게임이 탄환 고리의 간격을 정하고 플레이어를 겨냥하�
 [사례 연구 읽기](https://rea.tools/ko/showcase/th04/) ·
 [재구현 저장소](https://github.com/N0zoM1z0/th04)
 
+[모든 사례 보기](https://rea.tools/ko/showcase/)
+
 REA로 흥미로운 것을 분석해 보셨나요? 대상, 질문, 알아낸 내용을 담아
 [issue](https://github.com/morluto/rea/issues)나
 [pull request](https://github.com/morluto/rea/pulls)로 공유해 주세요.
@@ -143,7 +147,7 @@ Android 앱, 펌웨어, 그리고 기록된 실행 중 동작과 네트워크 �
 <a id="choosing-a-deep-analysis-provider"></a>
 
 네이티브 디컴파일에는 대상 형식과 내 운영체제를 지원하는 제공자를 고르세요.
-[심층 분석 제공자 선택](../reference/supported-targets.md#choosing-a-deep-analysis-provider)을 참고하세요.
+[심층 분석 제공자 선택](../reference/supported-targets.md#choosing-a-deep-analysis-provider)을 참고하세요. 이미 Ghidra나 IDA를 쓰고 있다면 [AI 에이전트로 Ghidra나 IDA 사용하기](https://rea.tools/ko/guides/ghidra-ida-ai-agent/)를 참고하세요.
 
 ## 함께 제공되는 것
 

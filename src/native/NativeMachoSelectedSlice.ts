@@ -10,7 +10,7 @@ import {
   truncatedInput,
 } from "../domain/parseFailure.js";
 import type { MachoCommandNames } from "../domain/apple/machoCommandNames.js";
-import type { NativeMachoSource } from "./NativeMachoSource.js";
+import type { MachoTargetSource } from "../resources/index.js";
 import {
   lipoDescribesCpu,
   type LipoArchitecture,
@@ -23,9 +23,8 @@ export interface ResolvedMachoSlice {
   readonly tableEnd: number;
 }
 
-/** Resolve a unique FAT declaration without replacing observed lipo facts. */
 export const resolveSelectedMachoSlice = async (
-  source: NativeMachoSource,
+  source: MachoTargetSource,
   selected: LipoArchitecture,
   maximumRecords: number,
 ): Promise<ResolvedMachoSlice> => {
@@ -117,9 +116,8 @@ export const resolveSelectedMachoSlice = async (
   };
 };
 
-/** Bind the selected FAT declaration to the admitted thin header. */
 export const assertSelectedMachoSlice = (
-  source: NativeMachoSource,
+  source: MachoTargetSource,
   selected: ResolvedMachoSlice,
   binary: MachoCommandNames,
 ): void => {

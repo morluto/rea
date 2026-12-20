@@ -6,11 +6,6 @@ import { jsonValueSchema } from "../jsonValue.js";
 
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const decimal = z.string().regex(/^(?:0|[1-9][0-9]*)$/u);
-/**
- * Model reads report known coverage: header, metadata and tensor progress and
- * the range and storage checks are derived from what was read, so they never
- * report `unknown`.
- */
 
 export const modelSourceSchema = z.strictObject({
   path: localPathStringSchema,
@@ -28,7 +23,6 @@ const location = {
   json_pointer: z.string().nullable(),
 };
 
-/** Arrays retain declared types/counts and bounded observations, never an implicit full vocabulary. */
 export const modelMetadataSchema = z.strictObject({
   index: count,
   key: z.string(),
@@ -46,9 +40,7 @@ export const modelTensorSchema = z.strictObject({
   type: z.string(),
   type_id: count.nullable(),
   shape: z.array(decimal),
-  /** Null only for PyTorch tensors whose element size is unknown. */
   data_offset: count.nullable(),
-  /** Null where storage bytes have no plain file position, such as ZIP records. */
   file_offset: count.nullable(),
   byte_length: count.nullable(),
   parameter_count: decimal,
@@ -68,27 +60,22 @@ export const modelFormatSchema = z.enum([
 const pickleStreamSchema = z.strictObject({
   index: count,
   role: z.enum(["data", "magic", "protocol", "sys-info", "storage-keys"]),
-  /** Archive record holding the stream; null when it is read from the file itself. */
   member: z.string().nullable(),
-  /** File offset of the stream's first byte; null inside an archive record. */
   file_offset: count.nullable(),
   length: count,
   protocol: count.nullable(),
   opcode_count: count,
   persistent_ids: count,
-  /** Values left on the stack after STOP, which an unpickler ignores. */
   trailing_values: count,
 });
 
-/** Every import or call the stream states; nothing was imported or called. */
 export const pickleReferenceSchema = z.strictObject({
   index: count,
   stream: count,
-  /** File offset, or the offset inside the stream's archive record. */
   offset: count,
   opcode: z.string(),
-  /** `module.name`; null when the stream does not state it. */
   name: z.string().nullable(),
+  extension_code: count.exactOptional(),
   allow_listed: z.boolean(),
 });
 
@@ -99,6 +86,7 @@ export const pickleSchema = z.strictObject({
   callables: z.array(
     z.strictObject({
       name: z.string().nullable(),
+      extension_code: count.exactOptional(),
       allow_listed: z.boolean(),
       references: count,
       first_stream: count,
@@ -115,10 +103,8 @@ export const pytorchStorageSchema = z.strictObject({
   location: z.string().nullable(),
   element_count: decimal.nullable(),
   byte_length: count.nullable(),
-  /** ZIP record that holds the storage bytes. */
   record: z.string().nullable(),
   record_bytes: count.nullable(),
-  /** File offset of legacy storage bytes after their element-count field. */
   file_offset: count.nullable(),
   validation: z.enum(["consistent", "unknown"]),
 });
@@ -150,10 +136,8 @@ export const modelArtifactObjectSchema = z.strictObject({
   artifact: modelSourceSchema,
   format: modelFormatSchema,
   version: count.nullable(),
-  /** Null when the file does not declare its storage byte order. */
   byte_order: z.enum(["little", "big"]).nullable(),
   alignment: count.nullable(),
-  /** Null where tensor bytes have no single file position. */
   tensor_data_offset: count.nullable(),
   metadata: z.array(modelMetadataSchema),
   tensors: z.array(modelTensorSchema),
@@ -182,9 +166,7 @@ export const modelArtifactObjectSchema = z.strictObject({
   limitations: z.array(z.string()),
 });
 
-/** Facts proven before an interrupted model read reached final file identity checks. */
 export const modelArtifactPartialTensorSchema = modelTensorSchema.extend({
-  // Partial tensors are GGUF directory rows, which always declare a data offset.
   data_offset: modelTensorSchema.shape.data_offset.unwrap(),
   file_offset: modelTensorSchema.shape.file_offset.nullable(),
   storage_validation: z.enum([
@@ -221,7 +203,6 @@ export const modelArtifactPartialSchema = z.strictObject({
   limitations: z.array(z.string()),
 });
 
-/** Lookup indexes are safe only after positional identities and uniqueness are proven. */
 export const modelArtifactSchema = modelArtifactObjectSchema.superRefine(
   (report, context) => {
     const collections = [
@@ -264,7 +245,6 @@ export const modelArtifactSchema = modelArtifactObjectSchema.superRefine(
 
 export type ModelArtifact = z.infer<typeof modelArtifactSchema>;
 export type ModelTensor = z.infer<typeof modelTensorSchema>;
-/** GGUF and safetensors rows always state both offsets. */
 export type LocatedModelTensor = ModelTensor & {
   data_offset: number;
   file_offset: number;

@@ -5,7 +5,13 @@
 `capture-browser-scenario INPUT_JSON` CLI command. The request is declarative:
 it admits a fixed action vocabulary, explicit HTTP(S) targets, deterministic
 browser settings, explicit storage seeds, and provider-owned
-liveness deadlines. `INPUT_JSON` may be inline JSON or a JSON file path.
+liveness deadlines. Both `capture-browser-scenario` and
+`validate-browser-scenario` accept inline JSON, a JSON file path, or `-`
+to read the scenario from standard input.
+
+In launch mode, the CLI resolves a relative `browser.executable_path` from
+the working directory where you run REA, even when the scenario file lives
+elsewhere. For MCP, supply an absolute executable path.
 
 The minimal request contains only browser launch/connect selection, `start_url`,
 and at least one `actions` entry. Launch `headless` defaults to `true` and can
@@ -58,8 +64,7 @@ budgets; it does not change those liveness deadlines.
 
 `validate-browser-scenario INPUT_JSON` checks one scenario against the same
 `browserScenarioSchema` refinement that `capture_browser_scenario` admits, and
-stops there. `INPUT_JSON` may be inline JSON, a JSON file path, or `-` for
-standard input.
+stops there.
 
 ```bash
 rea validate-browser-scenario ./browser-scenario.json --json
@@ -71,6 +76,13 @@ would report, so a correction made here is the correction capture needs:
 duplicate or reserved step IDs, duplicate secret identities and
 environment-variable names, undeclared secret references, request-step
 violations, and unknown fields.
+
+Use a unique `step_id` for each action. REA reserves `scenario_start` for
+the initial state at `normalized_result.steps[0]`. If the second action
+uses that ID, both validation and capture report the input path
+`["actions", 1, "step_id"]`. Rename it to an unused ID such as
+`scenario_start_2`. The two actions then occupy step indices 1 and 2 in
+the capture, while validation reports `"actions": 2`.
 
 Validation performs no browser discovery, launch, attachment, or navigation and
 constructs no provider. It does not read secret environment variables, so a
@@ -101,8 +113,13 @@ already-installed Chrome-family browser and the URL with your running fixture:
 ```
 
 ```bash
-rea capture-browser-scenario ./browser-scenario.json --json > browser-capture.json
+rea capture-browser-scenario ./browser-scenario.json --detail complete --json > browser-capture.json
 ```
+
+Use `--detail complete` to save the full Evidence in the redirected JSON
+file. Without it, a large capture can leave only a summary or delivery
+information in that file. See [retained views](#summary-delivery-and-retained-views)
+to page a saved capture.
 
 The default capture includes the final URL. Select DOM, screenshots, or events
 only when they help answer the question. REA launches and cleans up the browser
@@ -154,12 +171,12 @@ Save it as `browser-search.json` and run it the same way as the minimal
 example:
 
 ```bash
-rea capture-browser-scenario ./browser-search.json --json > browser-search-capture.json
+rea capture-browser-scenario ./browser-search.json --detail complete --json > browser-search-capture.json
 ```
 
-Through MCP, pass the same object as the `capture_browser_scenario` arguments.
-The final step's DOM and accessibility artifacts retain the page state at that
-capture time inline. REA still launches and cleans up the browser profile.
+Through MCP, add `detail: "complete"` to the `capture_browser_scenario`
+arguments to request the final step's DOM and accessibility artifacts
+inline, subject to the transport limit. REA still launches and cleans up the browser profile.
 
 Action `timeout_ms` and `wait_for_timeout.duration_ms` accept integers from 1
 through 2,147,483,647 milliseconds, matching the underlying timer representation.
@@ -198,7 +215,10 @@ also does not assert that the page's background work has finished.
 The browser boundary is part of the contract. Launch mode requires a
 caller-selected executable and always uses a provider-owned temporary profile
 that is closed and deleted during cleanup. Connect mode accepts only an
-explicit-port loopback CDP endpoint. The Playwright driver preserves this
+explicit-port loopback CDP endpoint: HTTP discovery such as
+`http://127.0.0.1:9222`, or a browser socket such as
+`ws://127.0.0.1:9222/devtools/browser/<id>`, which Evidence records with its
+`<id>` redacted. The Playwright driver preserves this
 distinction: it closes and deletes provider-owned profiles, but only disconnects
 from an external CDP browser. Real-browser verification checks both outcomes and
 confirms that an attached external browser remains alive.
@@ -220,8 +240,9 @@ That cleanup requires REA to remain running. Abrupt termination, including
 Windows process-tree termination or POSIX `SIGKILL`, can leave the launch
 profile and Playwright artifacts behind. A profile can retain cookies, history,
 cache and origin storage. Later REA runs currently do not reclaim these paths.
-Playwright 1.58.2 can also leave an artifacts directory when launch preparation
-fails before a browser process exists, such as for a missing executable.
+REA supplies an artifacts directory inside the owned launch profile. When no
+artifacts directory is supplied, Playwright 1.65.2 can leave its default
+directory after a launch preparation failure, such as a missing executable.
 POSIX wrappers can request awaited cancellation with `SIGINT` or `SIGTERM`;
 Windows process termination is not an equivalent graceful-cancellation channel.
 Do not identify owned artifacts by directory prefix or creation time alone.
@@ -264,9 +285,19 @@ token. Other literal values are ordinary evidence; secrecy is not inferred from
 names.
 A secret may be declared solely to
 redact matching observed content; every secret reference in an action, URL,
-storage value still needs a declaration. Ordinary query values
-and fragments remain intact. Durable results replace resolved secret values
-with their secret references.
+storage value still needs a declaration. Durable results replace resolved
+secret values with their secret references.
+
+When the server compares raw query strings, check how the step appends
+structured `query` entries. Adding an entry named `tag` with value `x y`
+to `/items?flag&q=a%20b` produces different request targets:
+
+- A `start_url` or `goto` destination with structured entries uses form
+  encoding for the entire query: `/items?flag=&q=a+b&tag=x+y`.
+- A `request` step keeps the query in `path` and appends the encoded entry:
+  `/items?flag&q=a%20b&tag=x%20y`.
+
+A URL fragment stays in the navigation URL and is never sent to the server.
 
 The exact `start_url`, navigation destinations, and storage-seed origins define
 the inputs to a scenario; ordinary page requests are handled by the browser.
@@ -276,12 +307,14 @@ validation.
 
 Cookies are installed before the initial navigation. Local storage entries are
 seeded once per browser storage partition; session storage entries are seeded
-once per origin in each instrumented top-level browsing context. Seeding occurs
-before the first document scripts for the selected page and its instrumented
-frames. An origin first reached by a later action
-receives its seed on that first visit. Application updates, deletions, and
-empty values then persist across later navigations in the same area; a new
-scenario starts with its own seeds. Partitioned frames can receive separate
+once per origin in each instrumented top-level browsing context. In `launch`
+mode, seeding occurs before the first document scripts for the selected page,
+its instrumented frames, and browser-intercepted popups (including `target="_blank"`
+and `window.open` windows). An origin first reached by a later action
+receives its seed on that first visit. Application updates, deletions, `clear()`,
+`window.name`, and cloned `window.open` session state then behave naturally
+across later navigations in the same area without synthetic storage markers; a
+new scenario starts with its own seeds. Partitioned frames can receive separate
 local storage seeds even when they share an origin. The pre-script mechanism
 uses CDP debugger instrumentation. The observer resumes only pauses whose top
 frame belongs to its private seed script; page breakpoints and `debugger`
@@ -291,12 +324,16 @@ that exact frame's reported security origin before selecting a seed. It does
 not infer the origin from a frame URL or serialized storage key. Unresolved
 frame identity or security origin fails initialization rather than silently
 running with an unknown initial state.
-Popup discovery does not establish that its first script was paused by the
-selected page's storage instrumentation. When non-cookie seeds are declared
-and a popup is discovered, the capture retains completed observations and
-marks `storage` coverage missing, with equality ineligible. This applies even
-if popup lifecycle events were not selected. Popup first-script storage
-initialization is not currently guaranteed.
+In `connect` mode, REA does not install browser-wide target auto-attach on an
+external browser, so popup first-script storage initialization is not guaranteed.
+When non-cookie seeds are declared and an uninstrumented popup is discovered (all
+popups in `connect` mode, or any popup in `launch` mode that bypassed
+browser-level interception or was not instrumented before it resumed, for
+example because the scenario was closing), the capture retains completed
+observations and marks
+`storage` coverage missing, with equality ineligible. This applies even if popup
+lifecycle events were not selected. Use `launch` mode when popup pre-script
+seeding is required.
 
 The result is Evidence with an initial state followed by one record per
 declared action. Each step reports action status, elapsed time, sanitized URLs,
@@ -779,10 +816,35 @@ and their completeness records are not rewritten.
 browser scenario captures. Over MCP, each may instead be a retained Evidence
 reference to the capture or its summary; see
 [comparison input shapes](../../reference/mcp-contracts.md#comparison-input-shapes).
+
+For the CLI, extract `normalized_result` from each complete
+`capture-browser-scenario` reply. Passing the whole Evidence record to
+`compare-web-captures` returns `invalid_request`. For example, if you ran
+the [minimal launch example](#minimal-launch-example) twice with
+`--detail complete --json`, compare the saved replies with `jq`:
+
+```bash
+jq -e '.normalized_result' before-capture.json > before-scenario.json &&
+  jq -e '.normalized_result' after-capture.json > after-scenario.json &&
+  rea compare-web-captures before-scenario.json after-scenario.json --json
+```
+
+Read `normalized_result.overall_status` in the comparison reply.
 Steps align only by exact, unique `step_id`.
 Duplicate IDs, missing counterparts, changed action kinds, and incompatible
 browser/origin capture context are returned as alignment failures. They prevent
 an unchanged claim; observed differences may still prove a changed result.
+
+An `unchanged` comparison does not establish that the two scenario inputs
+were identical. For example, change the minimal example's `duration_ms` from
+100 to 400 while keeping `step_id: "settle"`. If the page stays stable,
+the comparison can still report `unchanged`. The `action_state` comparison
+uses the action kind, status, before and after URLs, and error. To check
+the requested wait, compare the original action definitions.
+
+Renaming only that step to `later` instead leaves `settle` in
+`alignment.before_only` and `later` in `alignment.after_only`. With no
+other changes, `overall_status` becomes `unknown`.
 
 The comparison records its full normalization commitment and SHA-256 digest.
 Built-in rules exclude step elapsed time and event sequence/index fields,
@@ -807,6 +869,34 @@ replacements over named artifact kinds. Rules and artifact-kind lists are
 sorted canonically before application, making the same policy reproducible
 regardless of input order. Rules operate only on already-redacted durable
 capture fields and are preserved in the result.
+
+Rules run in ascending `rule_id` order. A later rule can match text inserted
+by an earlier one. For example, pass this policy with `--normalization-json`
+when comparing two DOM captures that differ only in their build label:
+
+```json
+{
+  "rules": [
+    {
+      "rule_id": "a",
+      "artifacts": ["dom"],
+      "match": "build-before",
+      "replacement": "build-after"
+    },
+    {
+      "rule_id": "b",
+      "artifacts": ["dom"],
+      "match": "build-after",
+      "replacement": "build"
+    }
+  ]
+}
+```
+
+Both labels become `build`, even if you reverse the array. Swapping the IDs
+instead runs the second replacement first. The labels then become
+`build-after` and `build`, so the comparison reports a change. Check
+`normalized_result.normalization.rules` for the applied order.
 
 Cookies, local storage, and session storage are compared as unordered inventories
 after caller literal rules apply. Enumeration order alone does not establish a
@@ -845,8 +935,20 @@ built-in rule identities participate in the normalization digest.
 ## Summary delivery and retained views
 
 `capture_browser_scenario` accepts `detail: "summary"` to retain the complete
-capture in the MCP session and return its summary. The default remains
-`complete`. Delivery detail does not change scenario parameters or identity.
+capture in the MCP session and return its summary. Delivery detail does not
+change scenario parameters or identity.
+
+With `detail` omitted, an MCP session that retains Evidence and offers
+`inspect_analysis_view` returns the complete capture inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+For a larger capture, REA retains the complete Evidence and returns a summary
+if it fits with the delivery metadata and can be retained.
+
+If the summary also exceeds the budget or cannot be retained, MCP returns
+`resource_constraint` with `details.reported_limits.agent_budget.next.arguments`.
+Pass those arguments to `inspect_analysis_view` to page the retained capture.
+Do not rerun the scenario to retrieve the result. Its actions have already
+run and repeating them can change application state.
 
 The summary reports each step's status, error, URL and captured/missing/truncated
 section names. It omits `not_requested` sections and repeated `before_url` values.

@@ -22,8 +22,22 @@ requires an absolute filesystem path and preserves that exact selection:
 
 ## Selected code objects
 
-Complete output remains the default. To read selected code objects from a large
-report, request MCP `detail: "summary"`. The summary contains artifact/header
+With `detail` omitted, the CLI returns complete Evidence inline when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget).
+MCP uses the same budget when the session retains Evidence and offers
+`inspect_analysis_view` for paging. Other MCP sessions return complete Evidence
+subject to the transport limit.
+
+Above the budget, REA can return a summary with delivery facts. Follow
+`delivery.next` when present to page the complete report. If the summary is
+withheld, the CLI prints the delivery facts and MCP returns
+`resource_constraint` with its paging call at
+`details.reported_limits.agent_budget.next`. `detail: "complete"` requests the
+full Evidence inline even when it exceeds the agent result budget; the MCP
+transport limit still applies.
+
+To read selected code objects from a large report, request MCP
+`detail: "summary"`. The summary contains artifact/header
 identity, source coverage and a limitation count; its
 `normalized_result.parent_evidence_id` identifies the complete retained report.
 Use that parent ID with `inspect_analysis_view` and:
@@ -74,6 +88,20 @@ offline queries. MCP views read retained Evidence, and offline views read the
 bundle; neither requires the original pyc to remain present. Parse budgets and
 complete-source retention still apply to summary delivery.
 
+### Page through functions with the same name
+
+Use `next_offset` to continue a filtered view. A row's `source_index`
+points into the complete code object list and can skip over objects
+excluded by the filter.
+
+For example, compile a module in CPython 3.12 with two functions, `first`
+and `second`, each defining a nested function named `parse`. Select
+`names: ["parse"]`, `fields: ["qualname", "firstlineno"]` and `limit: 1`.
+In a module containing only those four functions, the first page can show
+`first.<locals>.parse` at `source_index: 2` with `next_offset: 1`. Request
+`offset: 1` with the same filter to see `second.<locals>.parse` at
+`source_index: 4`. Using offset 2 would skip both matches.
+
 ## Observations
 
 The inline Evidence result contains the artifact path, SHA-256, and byte length.
@@ -108,6 +136,23 @@ Each object reports name, optional qualname,
 filename, the signed 32-bit `co_firstlineno` value, argument counts, flags,
 names, locals (or `localsplusnames` on 3.11+), const
 summaries, and bytecode length plus SHA-256.
+
+A matching `bytecode.sha256` can hide a change in a function's return
+value. For example, compile two versions of `color.py` with CPython
+3.12.15. The only function, `color()`, returns `"red"` in the first
+version and `"blue"` in the second. Save the two compiled files under
+different names.
+
+```sh
+rea inspect-python-pyc red.pyc --detail complete --json
+rea inspect-python-pyc blue.pyc --detail complete --json
+```
+
+Find `color` in `normalized_result.code_objects`. Both rows have
+`bytecode.bytes: 4` and the same `bytecode.sha256`. The instructions
+reference the same constant slot, but `consts[1].value` changes from
+`"red"` to `"blue"`. Compare the constants alongside the bytecode
+before treating two implementations as equivalent.
 
 CPython 3.14 marshals folded slice subscripts such as `a[1:10:2]` as slice
 constants. They are summarized as `slice`, walked for nested code like other
@@ -198,11 +243,37 @@ name-table entry (`co_names`, varnames, freevars, cellvars, and
 Copied constant tables and each reported nested code relationship count
 against that same object budget. Integer digits and expanded
 set or dictionary keys, including a shared tuple repeated at each level, count
-against the string budget. Magics outside the pinned identity table, truncated
-headers, trailing marshal bytes, and a non-code top-level object are typed
-failures. A recognized magic with no pinned marshal code layout is a typed
-unsupported failure too: the header is qualified from its packed 16-byte
-fields, but no code object is reported and the result is never partial success.
+against the string budget. Magics outside the pinned identity table and
+a non-code top-level object are typed failures.
+
+### Distinguish missing marshal bytes from extra bytes
+
+For a complete report, `coverage.marshal_bytes` excludes the 16-byte header.
+For example, a 122-byte CPython 3.12 file can report 106 marshal bytes.
+Appending even one zero byte makes inspection fail with
+`details.failure_kind: "malformed"` because bytes follow the top-level
+object. A second serialized object also counts as trailing data.
+
+A file ending inside a 32-bit marshal field can give the same failure
+kind. Check the error message to distinguish an incomplete field from
+trailing bytes. In either case, `details.partial_observation` identifies
+the selected file by size and SHA-256.
+
+For a short file, check `details.failure_kind`. An incorrect CR or LF byte
+in the magic yields `malformed` as soon as that byte is present. Otherwise:
+
+- Before the four-byte magic is complete, the result is `truncated` at
+  `details.field: "magic"`.
+- A complete magic identifying an unsupported header size yields
+  `unsupported` immediately. For example, CPython 3.7 alpha magics 3390 and
+  3391 identify 12-byte headers even when only four bytes are available.
+- For other magics, including unknown ones, a file shorter than 16 bytes
+  yields `truncated` at `details.field: "header"`. Check `details.offset`,
+  `details.available_bytes` and `details.required_bytes` for the extent.
+
+A complete 16-byte header can still identify a magic with no pinned marshal
+layout. REA then reports `unsupported` without returning a partial code
+object.
 
 A decoded header does not prove the matching `.py` is present. `python_version`
 is the magic table, not a running interpreter. This workflow does not recover

@@ -3,7 +3,6 @@ import { privateIdaInput } from "../../../../scripts/lib/ida-private-input.mjs";
 
 const target = "/samples/target.exe.i64";
 const metadata = {
-  // A database saved beside its executable still records that executable.
   input_path: "/samples/target.exe",
   idb_path: "/tmp/rea-ida-1/target.exe.i64",
 };

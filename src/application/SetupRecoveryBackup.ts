@@ -19,7 +19,6 @@ export interface RecoveryBackupSelectionFailure {
   readonly detail: string;
 }
 
-/** Select a persistent snapshot only when its bytes match this transaction's original. */
 export const selectCurrentRecoveryBackup = async (
   firstBackupPath: string,
   original: string | Buffer,
@@ -34,9 +33,13 @@ export const selectCurrentRecoveryBackup = async (
     Result<RecoveryBackupSelection, RecoveryBackupSelectionFailure>
   > => {
     let bytes: Buffer;
+    let hardLinked = false;
     try {
       bytes = await readRegularFile(path, {
         symlinks: "reject",
+        admit: (state) => {
+          hardLinked = state.nlink > 1;
+        },
         ...(resources === undefined ? {} : { resources }),
       });
     } catch (cause: unknown) {
@@ -49,6 +52,12 @@ export const selectCurrentRecoveryBackup = async (
         detail: `The recovery backup could not be checked: ${errorMessage(cause)}`,
       });
     }
+    if (hardLinked)
+      return err({
+        kind: "occupied",
+        path,
+        detail: `The recovery path has multiple hard links, so the original cannot be preserved there: ${path}`,
+      });
     if (bytes.equals(expected)) return ok({ backupPath: path, present: true });
     return err({
       kind: "occupied",
@@ -72,17 +81,10 @@ const copyExclusive = (source: string, destination: string): Promise<void> =>
   copyFile(source, destination, fsConstants.COPYFILE_EXCL);
 
 export interface RecoveryBackupPreservationOptions {
-  /** Copy without replacing an existing destination; reject one with EEXIST. */
   readonly copy?: (source: string, destination: string) => Promise<void>;
-  /** Scope that retains a backup read whose handle cleanup failed. */
   readonly resources?: ArtifactResourceScope;
 }
 
-/**
- * Preserve a transaction's original bytes before it edits the file: keep a
- * matching first backup, otherwise copy them to the content-addressed recovery
- * path without replacing an earlier file, then verify the selected snapshot.
- */
 export const preserveCurrentRecoveryBackup = async (
   firstBackupPath: string,
   source: string,

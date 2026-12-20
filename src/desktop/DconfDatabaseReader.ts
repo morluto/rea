@@ -35,7 +35,6 @@ const DCONF_NOT_INSTALLED =
 const DCONF_TIMEOUT_MS = 30_000;
 const DCONF_MAX_BUFFER = 16 * 1024 * 1024;
 
-/** Retire a retained command family before its parent-owned database descriptor. */
 class DconfReadHandle extends OwnedFileHandle {
   retainedProcess: ProviderProcessSupervisor | undefined;
   readonly inspections = new ArtifactResourceScope();
@@ -67,26 +66,17 @@ class DconfReadHandle extends OwnedFileHandle {
   }
 }
 
-/** The keyfile text of a dconf database, or why it could not be read. */
 export type DconfDump =
   | { readonly ok: true; readonly text: string }
   | DconfDumpFailure;
 
-/**
- * A dconf read that did not produce a view. `error` is display text;
- * `kind` and `code` are the facts a caller branches on.
- */
 export interface DconfDumpFailure {
   readonly ok: false;
   readonly error: string;
   readonly kind: DconfViewFailureKind;
-  /** Host errno name, or null when this failure is not an errno. */
   readonly code: string | null;
-  /** Child status when the selected command exited. */
   readonly exitCode: number | null;
-  /** Selected executable, or null before one was chosen. */
   readonly command: string | null;
-  /** Trimmed child stderr, or null when the child wrote none. */
   readonly stderr: string | null;
 }
 
@@ -121,7 +111,6 @@ const retainedStderr = (failure: ProviderOutcome): string | null => {
   return text.length === 0 ? null : text;
 };
 
-/** Project one owned-command outcome without rereading its message. */
 const dconfCommandFailure = (
   failure: ProviderOutcome,
   command: string | undefined,
@@ -185,11 +174,6 @@ const dconfCommandFailure = (
   }
 };
 
-/**
- * Read an offline dconf database through a parent-owned read-only descriptor.
- * The profile contains no selected path syntax, and cwd/PATH stay unchanged for
- * wrapper interpreters and helpers. file-db has no live D-Bus authority.
- */
 export const dumpDconfDatabase = async (
   database: string,
   environment: NodeJS.ProcessEnv,
@@ -208,10 +192,6 @@ export const dumpDconfDatabase = async (
       undefined,
       signal,
       async (source) => {
-        // dconf silently treats an unreadable file-db as empty. Refuse a host
-        // without descriptor paths rather than publish a false empty view.
-        // Refer to the owning process: a shell background job replaces stdin,
-        // and another interpreter may close inherited non-stdio descriptors.
         const sourcePath = `/proc/${process.pid}/fd/${source.fd}`;
         try {
           await stat(sourcePath);
@@ -233,8 +213,6 @@ export const dumpDconfDatabase = async (
           });
         }
         const command = environment.REA_DCONF_COMMAND ?? "dconf";
-        // Preserve the first refusal's candidate spelling for diagnostics. cwd and
-        // PATH stay unchanged for interpreter and helper lookup as well.
         const startedIn = process.cwd();
         const direct = command.includes("/") || command.includes(sep);
         const candidates = direct
@@ -285,16 +263,12 @@ export const dumpDconfDatabase = async (
             );
             return { ok: true, text: output.stdout.text };
           } catch (cause: unknown) {
-            // Baseline identity inspection can fail before a supervisor exists.
-            // Adopt its exact owners before cancellation or diagnostic projection.
             retainArtifactCommandCleanup(
               cause,
               owner.inspections,
               "dconf dump",
             );
             const failure = providerOutcomeOf(cause);
-            // Only POSIX PATH-search spawn failures permit another candidate.
-            // An actual child exit, cancellation or host capacity failure is final.
             if (
               !direct &&
               failure?.kind === "launch-failed" &&

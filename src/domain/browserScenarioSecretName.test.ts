@@ -11,9 +11,6 @@ if (contract === undefined)
   throw new Error("capture_browser_scenario is not in its family");
 
 it("advertises the environment variable names a secret may not be given", () => {
-  // A `.refine` refuses a name only after the caller sends it. `=` and NUL break
-  // the launched process's environment before any action runs, so a client that
-  // validates a request against `tools/list` must be able to see that too.
   const advertised = advertisedInputJsonSchema(contract);
   const validate = new Ajv2020({
     strict: false,

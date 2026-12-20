@@ -5,7 +5,6 @@ import { passing, xml, xmlDraft } from "./appTaskDraft.fixture.js";
 const FILE = ".local/share/notes/list.note";
 const CONTENT = "/root/children/[name=text]/children/[name=note-content]";
 
-/** A note whose text is free lines, as Gnote keeps a shopping list. */
 const note = (text: string) =>
   `<note><title>Shopping List</title><text><note-content>${text}</note-content></text></note>`;
 const draftOf = (before: string, after: string) =>
@@ -27,7 +26,6 @@ describe("draftTaskFiles for lines added to free text", () => {
       expect(
         passing(FILE, xml(note(`${LIST}\nolive oil`)), checks).every(Boolean),
       ).toBe(true);
-      // Whole free text has no item boundary the current checks can select.
       expect(
         passing(
           FILE,

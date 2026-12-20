@@ -24,7 +24,6 @@ import {
 } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
 
-// Inert process models exercise escalation without waiting for real I/O.
 const MOCK_SHUTDOWN_GRACE_MS = 1;
 
 const requestSchema = z.object({
@@ -763,8 +762,6 @@ test("retires a transport failure before the next command reuses the worker", as
       const stop = child.kill.bind(child);
       child.kill = (signal: NodeJS.Signals = "SIGTERM") => {
         events.push(`kill:${generation}`);
-        // Leave signalCode unset until a later turn. A synchronous SIGTERM
-        // does not update it, so reuse cannot depend on that field.
         queueMicrotask(() => {
           if (child.exitCode !== null || child.signalCode !== null) return;
           stop(signal);
@@ -903,8 +900,6 @@ test("closes the real JavaScript CLI worker through its resource cleanup", async
   const root = await createTestTempDirectory("rea-warm-cli-graceful-");
   let worker: ChildProcessWithoutNullStreams | undefined;
   const session = createCliCommandSession({
-    // Verify real EOF cleanup, whose process-ownership checks depend on host I/O,
-    // independently of the default one-second force-escalation policy.
     shutdownGraceMs: 5_000,
     spawnWorker: (environment) => {
       worker = spawn(

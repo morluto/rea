@@ -44,6 +44,8 @@ iar rezultatele includ dovezile și limitările din spatele fiecărei concluzii.
 Te poartă prin fiecare pas pentru calculatorul și agentul tău și îți oferă un
 mesaj pe care îl poți lipi, ca agentul să configureze REA în locul tău.
 
+N-ai folosit niciodată un agent AI? Începe cu [ghidul pentru începători](https://rea.tools/ro/guides/new-to-ai-agents/). Termenul e nou pentru tine? Citește [ce este ingineria inversă](https://rea.tools/ro/guides/what-is-reverse-engineering/).
+
 Cu [Node.js](https://rea.tools/ro/get-started/#install-node) instalat, rulează
 comanda de mai jos dintr-un director de încredere, aflat în afara proiectului pe
 care vrei să-l analizezi:
@@ -122,6 +124,8 @@ Află cum distanțează jocul pentru PC-98 un inel de proiectile și cum îl în
 spre jucător. [Citește studiul de caz](https://rea.tools/ro/showcase/th04/) ·
 [Repository-ul reconstrucției](https://github.com/N0zoM1z0/th04)
 
+[Vezi toate studiile de caz](https://rea.tools/ro/showcase/)
+
 Ai folosit REA pentru ceva interesant? Povestește-ne într-un
 [issue](https://github.com/morluto/rea/issues) sau într-un
 [pull request](https://github.com/morluto/rea/pulls), cu ținta, întrebarea ta și
@@ -155,7 +159,7 @@ timpul execuției și în rețea. Consultă
 
 Pentru decompilarea nativă, alege un furnizor care acceptă formatul țintei și
 sistemul de operare al calculatorului tău. Consultă
-[alegerea unui furnizor de analiză aprofundată](../reference/supported-targets.md#choosing-a-deep-analysis-provider).
+[alegerea unui furnizor de analiză aprofundată](../reference/supported-targets.md#choosing-a-deep-analysis-provider). Folosești deja Ghidra sau IDA? Vezi [Ghidra sau IDA cu un agent AI](https://rea.tools/ro/guides/ghidra-ida-ai-agent/).
 
 ## Mai primești și
 

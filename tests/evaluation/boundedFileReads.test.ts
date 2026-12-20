@@ -1,3 +1,4 @@
+import { phaseGate, phaseArrival } from "../support/lifecycleHarness.js";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,26 +11,37 @@ import {
 describe("mapWithConcurrency", () => {
   it("caps peak in-flight callbacks and preserves input order", async () => {
     const items = Array.from({ length: 16 }, (_, index) => index);
-    let inFlight = 0;
-    let peakInFlight = 0;
-
-    const results = await mapWithConcurrency(
+    const first = phaseGate();
+    const full = phaseArrival();
+    const slow = phaseGate();
+    const later = phaseArrival();
+    const finished: number[] = [];
+    const started: number[] = [];
+    const pending = mapWithConcurrency(
       items,
       async (item, index) => {
-        inFlight += 1;
-        peakInFlight = Math.max(peakInFlight, inFlight);
-        // Reverse relative completion timing so out-of-order completion still
-        // writes back to the original slot.
-        await new Promise((resolve) =>
-          setTimeout(resolve, (items.length - item) % 4),
-        );
-        inFlight -= 1;
+        started.push(index);
+        if (started.length === 3) full.arrive();
+        if (index < 3) await first.hold();
+        if (index === 0) await slow.hold();
+        finished.push(index);
+        if (finished.length === items.length - 1) later.arrive();
         return `${index}:${item * 2}`;
       },
       3,
     );
-
-    expect(peakInFlight).toBe(3);
+    try {
+      await full.reached(pending, "three occupied read slots");
+      expect(started).toEqual([0, 1, 2]);
+      first.release();
+      await later.reached(pending, "remaining reads");
+      expect(finished).not.toContain(0);
+    } finally {
+      first.release();
+      slow.release();
+      await Promise.allSettled([pending]);
+    }
+    const results = await pending;
     expect(results).toEqual(items.map((item, index) => `${index}:${item * 2}`));
   });
 
@@ -83,36 +95,25 @@ describe("mapWithConcurrency", () => {
   it("stops dispatching new items after a rejection", async () => {
     const started: number[] = [];
     const items = Array.from({ length: 12 }, (_, index) => index);
-    let releaseFirstItem!: () => void;
-    const firstItemGate = new Promise<void>((resolve) => {
-      releaseFirstItem = resolve;
-    });
-    let firstItemFinished!: () => void;
-    const firstItemDone = new Promise<void>((resolve) => {
-      firstItemFinished = resolve;
-    });
-
-    await expect(
-      mapWithConcurrency(
-        items,
-        async (item) => {
-          started.push(item);
-          if (item === 0) {
-            await firstItemGate;
-            firstItemFinished();
-            return item;
-          }
-          if (item === 1) throw new Error("boom");
-          return item;
-        },
-        2,
-      ),
-    ).rejects.toThrow("boom");
-
-    releaseFirstItem();
-    await firstItemDone;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-
+    const first = phaseGate<void, number>();
+    const held = first.hold();
+    const failure = new Error("boom");
+    const pending = mapWithConcurrency(
+      items,
+      (item) => {
+        started.push(item);
+        if (item === 0) return held;
+        if (item === 1) return Promise.reject(failure);
+        return Promise.resolve(item);
+      },
+      2,
+    );
+    try {
+      await expect(pending).rejects.toBe(failure);
+    } finally {
+      first.release(0);
+      await Promise.allSettled([held, pending]);
+    }
     expect(started).toEqual([0, 1]);
   });
 

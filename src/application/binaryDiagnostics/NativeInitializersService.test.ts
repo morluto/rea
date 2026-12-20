@@ -227,20 +227,17 @@ it("accepts an arm64e or arm64e.x1 request only for a report of that subtype", a
       ...selected,
       slice: { ...selected.slice, cpu_subtype: cpuSubtype },
     }).inspect({ path: report.artifact.path, architecture });
-  // arm64 (0x0), arm64v8 (0x1) and arm64e.x1 (0xc) are not what arm64e names.
   for (const cpuSubtype of [0, 1, 0x8000000c])
     expect(await inspect(cpuSubtype)).toMatchObject({
       ok: false,
       error: { _tag: "AnalysisOutputError" },
     });
-  // arm64e with capability bits.
   expect((await inspect(0x80000002)).ok).toBe(true);
   expect((await inspect(0x8000000c, "arm64e.x1")).ok).toBe(true);
   expect(await inspect(0x80000002, "arm64e.x1")).toMatchObject({
     ok: false,
     error: { _tag: "AnalysisOutputError" },
   });
-  // A family name may read the family's only slice, such as /bin/ls's arm64e.
   const lone = await serviceFor({
     ...selected,
     slice: { ...selected.slice, cpu_subtype: 0x80000002 },

@@ -1,4 +1,8 @@
 import {
+  committedProvidersEqual,
+  type CommittedProviderIdentity,
+} from "../../domain/analysisProfile.js";
+import {
   canBorrowParsedJsonSnapshot,
   freezeJsonSnapshot,
   immutableJsonSnapshotMember,
@@ -19,6 +23,7 @@ import {
   type EvidenceSubjectTarget,
 } from "../../domain/evidence.js";
 import { readEvidence } from "../../domain/evidenceValidation.js";
+import type { EvidenceInputPath } from "../../domain/evidenceInputContract.js";
 import { EvidenceIntegrityError } from "../../domain/evidenceErrors.js";
 import {
   type AnalysisInputIssue,
@@ -37,7 +42,25 @@ import type { JavaScriptSemanticGraph } from "../../domain/javascript/javascript
 import { javascriptRuntimeReconciliationResultSchema } from "../../domain/javascript/javascriptRuntimeReconciliationSchemas.js";
 import { managedApplicationGraphResultSchema } from "../../domain/managed/managedApplicationGraph.js";
 
-/** Supported immutable source for an application-level graph workflow. */
+const STATIC_APPLICATION_PRODUCERS = [
+  "analyze_javascript_application",
+] as const;
+
+export const applicationGraphSummaryProducers = (
+  path: EvidenceInputPath,
+): readonly string[] | undefined => {
+  const [field, index, member] = path;
+  const graphInput =
+    path.length === 1 &&
+    (field === "application" || field === "left" || field === "right");
+  const staticLayer =
+    path.length === 3 &&
+    field === "static_layers" &&
+    typeof index === "number" &&
+    member === "analysis";
+  return graphInput || staticLayer ? STATIC_APPLICATION_PRODUCERS : undefined;
+};
+
 export interface ApplicationGraphEvidenceSource {
   readonly evidence: Evidence;
   readonly graph: JavaScriptApplicationGraph;
@@ -49,7 +72,6 @@ export interface ApplicationGraphEvidenceSource {
   readonly semanticGraph: JavaScriptSemanticGraph | null;
 }
 
-/** Carry a subject only when it identifies the graph's root artifact. */
 export const applicationGraphSubjectTarget = (
   source: ApplicationGraphEvidenceSource,
 ): EvidenceSubjectTarget | undefined => {
@@ -74,12 +96,10 @@ export const applicationGraphSubjectTarget = (
     : undefined;
 };
 
-/** Caller-owned Evidence failed validation at the application graph boundary. */
 export interface ApplicationGraphEvidenceInputFailure {
   readonly issues: readonly AnalysisInputIssue[];
 }
 
-/** Convert typed parser issues into this workflow's caller-facing input error. */
 export const applicationGraphEvidenceInputError = (
   operation: string,
   failure: ApplicationGraphEvidenceInputFailure | EvidenceIntegrityError,
@@ -88,7 +108,6 @@ export const applicationGraphEvidenceInputError = (
     ? failure
     : new AnalysisInputError(operation, undefined, failure.issues);
 
-/** Authenticate a graph and project validation issues for the consuming workflow. */
 export const readApplicationGraph = (
   operation: string,
   input: unknown,
@@ -114,7 +133,6 @@ const ownedApplicationSources = new WeakMap<
   ApplicationGraphEvidenceSource
 >();
 
-/** Retain the producer-validated meaning of its exact immutable result snapshot. */
 export const rememberOwnedApplicationGraphEvidence = (
   evidence: Evidence,
   result: JavaScriptApplicationAnalysisResult,
@@ -123,7 +141,7 @@ export const rememberOwnedApplicationGraphEvidence = (
     !isImmutableEvidence(evidence) ||
     evidence.normalized_result !== result ||
     evidence.operation !== "analyze_javascript_application" ||
-    !providerMatches(evidence, JAVASCRIPT_APPLICATION_PROVIDER)
+    !committedProvidersEqual(evidence.provider, JAVASCRIPT_APPLICATION_PROVIDER)
   )
     throw new TypeError(
       "Owned application Evidence must bind its exact validated immutable result",
@@ -135,7 +153,6 @@ export const rememberOwnedApplicationGraphEvidence = (
   return evidence;
 };
 
-/** Parse and authenticate one REA-produced JavaScript Application Graph Evidence. */
 export const parseApplicationGraphEvidence = (
   input: unknown,
   path: readonly (string | number)[] = [],
@@ -340,9 +357,14 @@ const assertResultEvidenceLinksInEnvelope = (
     | "Runtime reconciliation result"
     | "Managed application graph result",
 ): void => {
-  const unmatchedLink = resultEvidenceLinks.find(
-    (evidenceId) => !evidence.evidence_links.includes(evidenceId),
-  );
+  if (resultEvidenceLinks.length === 0) return;
+  const missing = new Set(resultEvidenceLinks);
+  for (const id of evidence.evidence_links) {
+    missing.delete(id);
+    if (missing.size === 0) return;
+  }
+  // Set iteration retains the first unmatched ID in result order.
+  const unmatchedLink = missing.values().next().value;
   if (unmatchedLink !== undefined)
     throw invalidEvidence(
       [...path, "normalized_result"],
@@ -370,18 +392,6 @@ const assertApplicationSubject = (
     );
 };
 
-const providerMatches = (
-  evidence: Evidence,
-  provider: {
-    readonly id: string;
-    readonly name: string;
-    readonly version: string;
-  },
-): boolean =>
-  evidence.provider.id === provider.id &&
-  evidence.provider.name === provider.name &&
-  evidence.provider.version === provider.version;
-
 const requirePredicate = (
   evidence: Evidence,
   expected: string,
@@ -397,14 +407,10 @@ const requirePredicate = (
 
 const requireProvider = (
   evidence: Evidence,
-  expected: {
-    readonly id: string;
-    readonly name: string;
-    readonly version: string;
-  },
+  expected: Readonly<CommittedProviderIdentity>,
   path: readonly (string | number)[],
 ): void => {
-  if (!providerMatches(evidence, expected))
+  if (!committedProvidersEqual(evidence.provider, expected))
     throw invalidEvidence(
       path,
       "provider",
@@ -412,7 +418,6 @@ const requireProvider = (
     );
 };
 
-/** Authenticate artifact-bound Evidence that may extend a native handoff. */
 export const parseNativeApplicationEvidence = (
   inputs: readonly unknown[],
   path: readonly (string | number)[] = [],

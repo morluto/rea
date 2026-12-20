@@ -43,6 +43,8 @@ Electron แอสเซมบลี .NET และเว็บไซต์ ค�
 คู่มือจะพาคุณทำทีละขั้นตอนสำหรับคอมพิวเตอร์และเอเจนต์ของคุณ และมีข้อความให้คัดลอก
 ไปวาง เพื่อให้เอเจนต์ตั้งค่า REA ให้คุณ
 
+ไม่เคยใช้เอเจนต์ AI มาก่อน? เริ่มจาก[คู่มือสำหรับมือใหม่](https://rea.tools/th/guides/new-to-ai-agents/) ไม่คุ้นกับคำนี้? อ่าน[วิศวกรรมย้อนกลับคืออะไร](https://rea.tools/th/guides/what-is-reverse-engineering/)
+
 เมื่อติดตั้ง [Node.js](https://rea.tools/th/get-started/#install-node) แล้ว ให้รัน
 คำสั่งนี้จากโฟลเดอร์ที่เชื่อถือได้ ซึ่งอยู่นอกโปรเจกต์ที่คุณจะวิเคราะห์:
 
@@ -115,6 +117,8 @@ flag กับโปรแกรมต้นฉบับ [อ่านกรณ�
 [อ่านกรณีศึกษา](https://rea.tools/th/showcase/th04/) ·
 [รีโพซิทอรีการสร้างขึ้นใหม่](https://github.com/N0zoM1z0/th04)
 
+[ดูกรณีศึกษาทั้งหมด](https://rea.tools/th/showcase/)
+
 เคยใช้ REA กับอะไรที่น่าสนใจไหม? แบ่งปันผ่าน
 [issue](https://github.com/morluto/rea/issues) หรือ
 [pull request](https://github.com/morluto/rea/pulls) พร้อมบอกเป้าหมาย คำถามของคุณ
@@ -145,7 +149,7 @@ REA รองรับไบนารีเนทีฟ แอป JavaScript แ
 
 สำหรับการดีคอมไพล์เนทีฟ ให้เลือกเครื่องมือวิเคราะห์ที่รองรับรูปแบบไฟล์เป้าหมายและ
 ระบบปฏิบัติการของคุณ ดู
-[การเลือกเครื่องมือวิเคราะห์เชิงลึก](../reference/supported-targets.md#choosing-a-deep-analysis-provider)
+[การเลือกเครื่องมือวิเคราะห์เชิงลึก](../reference/supported-targets.md#choosing-a-deep-analysis-provider) ใช้ Ghidra หรือ IDA อยู่แล้ว? ดู[ใช้ Ghidra หรือ IDA กับเอเจนต์ AI](https://rea.tools/th/guides/ghidra-ida-ai-agent/)
 
 ## มีอะไรให้อีก
 

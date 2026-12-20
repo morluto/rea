@@ -2,7 +2,6 @@ import { z } from "zod";
 
 const MAX_TRANSPORT_ID = "18446744073709551615";
 
-/** Canonical positive uint64 identity; independent of JSON number precision. */
 export const adbTransportIdSchema = z
   .string()
   .regex(/^[1-9]\d*$/u)
@@ -35,7 +34,6 @@ export const adbTransportIdentitySchema = z.discriminatedUnion("status", [
 ]);
 export type AdbTransportIdentity = z.output<typeof adbTransportIdentitySchema>;
 
-/** Admit source decimal text once; never round a transport identity through Number. */
 export const parseAdbTransportIdentity = (
   source_token: string | null,
   source_line: string,

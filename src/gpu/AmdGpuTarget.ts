@@ -9,9 +9,6 @@ const noteTarget = new RegExp(
   "iu",
 );
 
-// LLVM's EF_AMDGPU_MACH values occupy the low byte of ELF e_flags. Keep this
-// table limited to processor names explicitly assigned by LLVM; feature bits
-// outside the processor mask have separate, code-object-version semantics.
 const ELF_PROCESSORS: Readonly<Record<number, string>> = {
   0x20: "gfx600",
   0x21: "gfx601",
@@ -82,7 +79,6 @@ export interface AmdGpuTargetIdentity {
   readonly processor: string;
 }
 
-/** Retain exact target spelling separately from its canonical processor identity. */
 const readTargetMatch = (
   match: RegExpExecArray | null,
 ): AmdGpuTargetIdentity | null =>
@@ -90,7 +86,6 @@ const readTargetMatch = (
     ? null
     : { key: match[1], processor: match[2].toLowerCase() };
 
-/** Clang HIP bundle IDs carry an AMD triple followed by an optional target ID. */
 export const isAmdGpuBundleId = (name: string): boolean =>
   bundleTriple.test(name);
 
@@ -101,22 +96,18 @@ export const readAmdGpuBundleTarget = (
   return readTargetMatch(bundleTarget.exec(name));
 };
 
-/** Preserve the full target ID separately from its processor identity. */
 export const readAmdGpuNoteTarget = (
   target: string,
 ): AmdGpuTargetIdentity | null => readTargetMatch(noteTarget.exec(target));
 
-/** Decode the processor field from AMDGPU ELF e_flags (EF_AMDGPU_MACH). */
 export const readAmdGpuElfProcessor = (flags: number): string | null =>
   ELF_PROCESSORS[flags & 0xff] ?? null;
 
-/** AMDGPU runtime ABIs that LLVM assigns to ELF EI_OSABI. */
 export type AmdGpuAbi = "amdhsa" | "amdpal" | "mesa3d" | "unknown";
 const ELF_ABIS: Readonly<Record<number, AmdGpuAbi>> = {
   64: "amdhsa", // ELFOSABI_AMDGPU_HSA
   65: "amdpal", // ELFOSABI_AMDGPU_PAL
   66: "mesa3d", // ELFOSABI_AMDGPU_MESA3D
 };
-/** Select the metadata schema from the declared ABI, never from note contents. */
 export const readAmdGpuElfAbi = (osAbi: number): AmdGpuAbi =>
   ELF_ABIS[osAbi] ?? "unknown";

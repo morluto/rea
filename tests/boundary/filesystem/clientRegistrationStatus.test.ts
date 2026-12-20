@@ -30,6 +30,28 @@ afterEach(() => {
 });
 
 describe("client registration status", () => {
+  it("scopes each missing registration repair to its own client", async () => {
+    const home = await createTestTempDirectory("rea-missing-registrations-");
+    await Promise.all([
+      mkdir(join(home, ".codex")),
+      mkdir(join(home, ".cursor")),
+    ]);
+
+    const statuses = await readClientRegistrationStatuses(home, undefined, {
+      platform: HOST_PLATFORM.platform,
+    });
+    for (const client of ["codex", "cursor"]) {
+      expect(statuses.find((status) => status.client === client)).toMatchObject(
+        {
+          state: "missing",
+          remediation: expect.stringContaining(
+            `rea setup --client ${client} to add the REA registration`,
+          ),
+        },
+      );
+    }
+  });
+
   it("discovers a stale legacy Claude Code registration without a marker directory", async () => {
     const home = await createTestTempDirectory("rea-claude-config-only-");
     await writeFile(
@@ -116,7 +138,9 @@ describe("client registration status", () => {
           client: "claude_code",
           state: "missing",
           command: [],
-          remediation: expect.stringMatching(/\S/u),
+          remediation: expect.stringContaining(
+            "rea setup --client claude_code to add the REA registration",
+          ),
         }),
       ]),
     );
@@ -238,7 +262,6 @@ describe("client registration environment validation", () => {
     );
 
     const byClient = new Map(statuses.map((status) => [status.client, status]));
-    // The failing resolver must not invalidate non-Kimi/Codex registrations.
     expect(byClient.has("cursor")).toBe(true);
     expect(byClient.get("cursor")?.state).not.toBe("invalid");
     expect(byClient.has("lm_studio")).toBe(true);
@@ -274,6 +297,9 @@ describe("client registration launcher identity", () => {
         command_identity: "owned",
         package_reference: "rea-agents",
         state: "stale",
+        remediation: expect.stringContaining(
+          "rea setup to refresh this registration",
+        ),
       }),
       expect.objectContaining({
         client: "codex",
@@ -437,8 +463,6 @@ describe("commandcode registration status", () => {
   const entry = resolve("scripts/rea.mjs");
   const ownedArgs = (): readonly string[] => [entry, "mcp"];
 
-  // Published command-code1.88.5 file loading accepts defaults and type aliases;
-  // its management/add-json parser has a different, stricter grammar.
   it.each([
     { fields: {}, state: "aligned" },
     { fields: { type: "stdio" }, state: "aligned" },
@@ -621,8 +645,6 @@ describe("Ghidra multi-function deadline registration advice", () => {
       const entry = CURRENT_ENTRYPOINT_PATH;
       if (entry === undefined) throw new Error("missing current entrypoint");
       const configPath = join(home, ".codex/config.toml");
-      // One 600-second Ghidra decompile plus 330 s startup and 120 s headroom
-      // needs 1050 seconds. Setup raises a shorter choice and keeps a longer one.
       const original = `[mcp_servers.rea]\ncommand = ${JSON.stringify(process.execPath)}\nargs = [${JSON.stringify(entry)}, "mcp"]\nstartup_timeout_sec = 30\ntool_timeout_sec = ${timeout}\n[mcp_servers.rea.env]\nREA_ANALYSIS_PROVIDER = "${provider}"\nREA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS = "600"\n`;
       await writeFile(configPath, original);
       const [status] = await readClientRegistrationStatuses(home, entry, {

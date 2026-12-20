@@ -18,16 +18,34 @@ isomorphic-git, it was 1.9 MB, nearly all source text. An MCP call that omits
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
 Otherwise the observation is retained, and the call returns a summary with
 counts: coverage scripts, functions, executed functions, requests, sources and
-captured UTF-16 units. On that page the summary was 7.5 KB. Page it with
+captured UTF-16 units. On that page the summary was 7.5 KB.
+
+When the complete observation and its summary both exceed the agent result
+budget, or the summary cannot be retained, a retaining session returns
+`resource_constraint` and keeps the complete observation. Follow
+`details.reported_limits.agent_budget.next.arguments` to page that record.
+Those arguments select `evidence-json`; the same retained parent also supports
+the web-execution views below. The observation has already run, so repeating
+it resets coverage counters. Sessions without retention or without
+`inspect_analysis_view` return complete Evidence within the transport limit,
+and explicit `detail: "complete"` requests it inline within that limit.
+
+Page the retained observation with
 `inspect_analysis_view` view `{"kind":"web-execution","collection":...}`:
 
 - `functions`: coverage rows, filtered by `script_ids` or `executed_only`;
 - `requests`: filtered by `methods`;
-- `sources`: script metadata with the lowercase SHA-256, UTF-8 byte count and
-  UTF-16 code-unit count for captured text, or a reason for unavailable or
-  excluded text;
+- `sources`: script metadata filtered by `script_ids`, with the lowercase
+  SHA-256, UTF-8 byte count and UTF-16 code-unit count for captured text,
+  or a reason for unavailable or excluded text;
 - `source-text`: one script's text by `script_id`, `offset` and `limit` in
   UTF-16 code units.
+
+For functions, requests and sources, `offset` counts matching rows. The page
+byte budget can shorten a page even when more rows match. Keep the same
+filters and use `coverage.next_offset` as the next `offset` until it is `null`.
+Adding the requested `limit` to the current offset can skip rows. For
+`source-text`, the continuation offset counts UTF-16 code units.
 
 Use `view.collection` to interpret every row in `items`. Both tools' full
 output schemas validate rows against that collection.
@@ -42,7 +60,12 @@ Wait for the actual armed progress event before performing an action. MCP emits 
 Results retain:
 
 - The selected target, frame and document loader identity; local armed/end timestamps and separate backend monotonic coverage timestamps.
-- Every admitted producer function/block range, exclusive end offset and execution count in UTF-16 code units, with verified bounds when exact text is available. Nested/overlapping counts are preserved and must not be summed.
+- Each admitted function or block range has `start_offset` and exclusive
+  `end_offset` in UTF-16 code units. Use these offsets to slice the matching
+  script text. `source_bounds` is `verified` when REA checked the range against
+  captured text and `unknown` when the text was unavailable. The range's
+  `count` records executions. Do not add counts across nested or overlapping
+  ranges.
 - Main-document script inventory, exact session script IDs, resource start coordinates, sourceURL/source-map declarations, producer hash and independently computed UTF-8 text digest.
 - Armed-window requests from the selected main frame and selected origins, complete reported initiator objects (including stack hierarchy/descriptions), derived callsites, exact script-ID associations and unresolved async parent IDs. Source association does not establish UI causality. Callsite and listener `line_number`/`column_number` values are CDP's zero-based lines and UTF-16 columns in the resource named by `url`. With a `script_id`, that is the script's enclosing resource: the script file for an external script, or the HTML document for an inline script. `resource_start` is where the script text starts in that resource. A callsite with an empty `script_id` comes from the request's reported initiator rather than a script call frame, such as markup that the parser read in a document or a module import in a script file. It still locates a position in `url`, but has no session-script association, so it cannot be joined to captured source or `resource_start`. `trace_web_source_location` takes one-based, script-relative lines and zero-based UTF-16 columns.
 
@@ -70,7 +93,31 @@ Observed script metadata remains available when ownership is unknown; source tex
 rea inspect-web-event-listeners http://127.0.0.1:9222 TARGET_ID '#submit' --json
 ```
 
-MCP: `inspect_web_event_listeners` with the same scope and an explicit CSS `selector`. Native DOM selection inspects the first matching node in the main document. A missing match is an explicit empty result.
+MCP: `inspect_web_event_listeners` with the same scope and an explicit CSS `selector`. Native DOM selection inspects the first matching node in the main document.
+
+If `normalized_result.listeners` is empty, check `selected_node.match` in
+the same result:
+
+- `not_found` means the selector matched no node. `backend_node_id` is null.
+- `found` means the first match returned no direct listeners. For example,
+  if only the second of two buttons has a click handler, `button` can return
+  an empty list. Use `#submit` if that is the second button's ID.
+
+A malformed selector such as `[` returns `invalid_request`.
+
+Two `click` rows can share the same callback location. Check `use_capture`
+before counting them as duplicates. For example, a button can register the
+same function twice:
+
+```js
+button.addEventListener("click", handle, { capture: true, once: true });
+button.addEventListener("click", handle);
+```
+
+Repeated inspections leave both registrations in place. After a click that
+invokes both, only the row with `use_capture: false` remains. Its
+`execution` is still `unknown` because the listener list records only
+current registrations.
 
 The result contains directly registered listener types/flags, callback coordinates, source identity/text/digest and execution unknowns. REA uses native DOM/DOMDebugger operations and releases its own remote object group. It never invokes a listener or dispatches an event. Delegated ancestor listeners, descendants, closed shadow roots and framework registries are not enumerated.
 

@@ -1,3 +1,4 @@
+import { listElectronTargetsInputSchema } from "../domain/javascript/electronObservation.js";
 import { createServer } from "node:http";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { writeFile } from "node:fs/promises";
@@ -283,7 +284,6 @@ it("leaves another owner's retained ASAR descriptor to that owner's retry", asyn
     authorizedElectronFile(location, undefined, undefined, undefined, files),
   ).rejects.toBeInstanceOf(ArtifactReaderFailure);
 
-  // A provider's shutdown retries only the descriptors it owns.
   await new CdpElectronProvider().close();
   expect(handleState.events).toEqual(["open", "close"]);
 
@@ -344,7 +344,7 @@ it.each(["completed", "read-failed", "cancelled"] as const)(
     const provider = new CdpElectronProvider();
     try {
       const result = await provider.listTargets(
-        { cdp_endpoint: endpoint },
+        listElectronTargetsInputSchema.parse({ cdp_endpoint: endpoint }),
         { signal: controller.signal },
       );
       if (result.ok) throw new Error("Expected ASAR finalization failure");

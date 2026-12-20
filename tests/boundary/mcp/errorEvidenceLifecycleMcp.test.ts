@@ -26,8 +26,6 @@ import {
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// Public SDK validation, transport recovery, ledger and checkpoint owners are
-// real. This fixture requires no target or simulated provider execution.
 const fixture = () =>
   createApplicationMcpHarness({
     serverOptions: {
@@ -144,8 +142,6 @@ it("publishes an oversized validation-error reference only after an earlier rese
     const [reset, reply] = await Promise.all([resetting, invalid]);
     expect(reset.isError, JSON.stringify(reset)).not.toBe(true);
     const id = retainedReference(reply);
-    // A returned reference belongs to the new investigation, and can actually
-    // be exported through the public operation after the reset has completed.
     const exportReply = await test.client.callTool({
       name: "export_evidence_bundle",
       arguments: { path: exported },
@@ -309,7 +305,6 @@ it("cancels queued SDK error recovery before it can write into the next investig
     });
     checkpointCleanup.release();
     expect((await resetting).isError).not.toBe(true);
-    // A public read after reset confirms the new investigation has no late write.
     const current = await test.client.callTool({
       name: "get_evidence_bundle",
       arguments: {},
@@ -400,8 +395,6 @@ it("waits for handler cleanup when cancellation suppresses its unsent SDK reply"
           const recorded = fixture.session.recordEvidence(record);
           if (!recorded.ok) throw recorded.error;
           try {
-            // Opposite RPC directions may reuse IDs. Outbound pings are not
-            // publication of this tool's eventual, cancellable response.
             const requestId = context.mcpReq.id;
             if (typeof requestId !== "number")
               throw new Error(

@@ -21,7 +21,19 @@ REA_BROWSER_EXECUTABLE=/absolute/path/to/chrome \
   --json
 ```
 
-The MCP input expresses the same choices:
+The CLI resolves a relative manifest path against the current working
+directory. To use an import map, supply both `--import-map-path` with an
+absolute local path and `--import-map-base-url` with the HTTP(S) base used
+to resolve entries. Omit both flags to trace without a map.
+
+The trailing slash matters when the map base names a directory. With the
+example above and `{"imports":{"lib":"./lib.js"}}`, `import "lib"` resolves
+to `https://example.test/maps/lib.js`. Changing only the map base to
+`https://example.test/maps` resolves it to `https://example.test/lib.js`.
+In both cases, an unmapped `import "./local.js"` resolves against the
+importer URL to `https://example.test/app/local.js`.
+
+In MCP, use absolute local paths for `manifest_path` and `import_map.path`:
 
 ```json
 {
@@ -51,14 +63,28 @@ capability limitations.
 - Static imports, re-exports and literal dynamic imports receive the native
   engine's resolved URL or exact rejection message. Empty strings are retained.
 - Computed dynamic imports retain their expression and source positions with
-  `computed-specifier` unknown resolution. Erased type-only imports/exports and
-  inferred bundler IDs are excluded from native import claims.
+  `computed-specifier` unknown resolution. For example, neither
+  `const path = "./dep.js"; import(path)` nor `import("./" + "dep.js")`
+  produces a literal specifier. If these are the only imports,
+  `normalized_result.engine` is `null` because there is nothing to resolve.
+  A template without substitutions, such as ``import(`./dep.js`)``,
+  does supply a literal specifier for native resolution. Inferred bundler
+  IDs are excluded from native import claims.
+- In a selected `.ts` file, `import type { X } from "./a.js"` produces no
+  import record. Moving `type` inside the braces, as in
+  `import { type X } from "./a.js"`, retains `./a.js` for native resolution.
+  The same distinction applies to `export type` and inline type re-exports.
+  Check `normalized_result.parser.diagnostics`: without compiler options,
+  REA cannot tell whether the emitted code keeps a side-effect dependency.
 - Locations use UTF-16 offsets and columns, with one-based lines. Parse recovery
   diagnostics and unparseable input are explicit.
-- Query variants and fragments remain distinct. An exact reported URL is an
-  `exact-reported-url` candidate. A response URL stripped of its fragment is a
-  weaker `response-url-without-fragment` content candidate. Multiple captured
-  versions are all returned; the trace selects none as canonical.
+- An `exact-reported-url` candidate matches the entire resolved URL, including
+  its query and fragment. For the weaker `response-url-without-fragment` match,
+  REA removes the fragment from the **resolved import URL** and compares it
+  with the reported URL of each `scenario-response`. For example, an import
+  resolving to `dep.js?v=1#one` can match a response at `dep.js?v=1`, but
+  not a response at `dep.js?v=1#two` or a `page-script` at `dep.js?v=1`.
+  All matching versions are returned. The trace selects none as canonical.
 - Candidate metadata remains reported capture evidence; only the selected
   source's bytes are reverified. Missing/lazy targets can resolve successfully
   with no captured candidate. Every relationship reports execution as unknown.

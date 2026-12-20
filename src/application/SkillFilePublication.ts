@@ -7,17 +7,15 @@ import { fileHandleMatchesBytes } from "../filesystem/fileHandleMatchesBytes.js"
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { OwnedStagedOutput } from "../filesystem/OwnedStagedOutput.js";
 import { sameRegularFileState } from "../filesystem/RegularFile.js";
-import { publicationPathMatchesSelection } from "./PublicationFileSelection.js";
+import { publicationPathMatchesSelection } from "../filesystem/PublicationFileSelection.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** The read owner's byte-exact original and selected identity. */
 export interface SkillFileSnapshot {
   readonly bytes: Buffer;
   readonly mode: number;
   readonly state: Stats;
 }
 
-/** The selected destination no longer has the state admitted for publication. */
 export class SkillDestinationChangedError extends Error {
   readonly _tag = "SkillDestinationChangedError";
   constructor(
@@ -41,7 +39,6 @@ export interface SkillPublicationCleanupOwner {
   close(): Promise<void>;
 }
 
-/** Staging cleanup failed before a publication could be returned to its caller. */
 export class SkillFilePreparationFailure extends Error {
   readonly _tag = "SkillFilePreparationFailure";
   constructor(
@@ -58,7 +55,6 @@ export class SkillFilePreparationFailure extends Error {
   }
 }
 
-/** One byte-oriented publication, retained before entering a fallible publish. */
 export class SkillFilePublication {
   #attempted = false;
   #restored = false;
@@ -129,7 +125,6 @@ export class SkillFilePublication {
       try {
         await staging.close();
       } catch (cleanupCause: unknown) {
-        // Even an open failure leaves the staging directory owned and retryable.
         if (publication === undefined) {
           const lease = new AnalysisCleanupLease(
             () => staging.close(),
@@ -165,7 +160,6 @@ export class SkillFilePublication {
       throw new SkillDestinationChangedError(this.path);
     this.#attempted = true;
     if (this.original === undefined) {
-      // Exclusive creation preserves a file created after the absence check.
       try {
         await link(this.stagedPath, this.path);
       } catch (cause: unknown) {
@@ -174,7 +168,6 @@ export class SkillFilePublication {
           "code" in cause &&
           cause.code === "EEXIST"
         ) {
-          // EEXIST proves the exclusive link did not publish our staging file.
           this.#attempted = false;
           throw new SkillDestinationChangedError(this.path, cause);
         }
@@ -197,10 +190,8 @@ export class SkillFilePublication {
     await this.#assertReadback(before, this.bytes);
   }
 
-  /** Restore through the owned descriptor; a changed name never grants write authority. */
   async restore(): Promise<void> {
     if (!this.#attempted || this.#restored) return;
-    // A rejected exclusive link or rename may leave the original selection intact.
     if (await publicationPathMatchesSelection(this.path, this.original?.state))
       return;
     await this.assertCurrent();

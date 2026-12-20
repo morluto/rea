@@ -14,7 +14,6 @@ const nativeString = z
     /^[^\x00]*$/u,
     "Native launch and breakpoint strings cannot contain NUL",
   );
-/** Objective-C class names and selectors never contain spaces or brackets. */
 const objcName = nativeString
   .min(1)
   .regex(/^[^\s\x5b\x5d]+$/u, "Use the bare name without spaces or brackets");
@@ -35,7 +34,6 @@ const objcMethodBreakpoint = {
   ),
 };
 
-/** Outcome labels shared by the LLDB bridge and observed Evidence. */
 export const nativeCallProcessOutcomeSchema = z.enum([
   "exited",
   "duration-elapsed",
@@ -44,7 +42,6 @@ export const nativeCallProcessOutcomeSchema = z.enum([
   "resource-limit",
 ]);
 
-/** One function or Objective-C method whose entries are observed. */
 export const nativeCallBreakpointSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     ...functionBreakpoint,
@@ -76,10 +73,6 @@ const nativeCallEnvironmentSchema = jsonRecordSchema(
   environmentNameSchema,
 );
 
-/**
- * Launch the active Mach-O as an owned process under LLDB and observe calls.
- * Duration and event bounds keep runtime observation finite.
- */
 export const nativeCallObservationInputSchema = z.strictObject({
   capture_limits: nativeCallCaptureLimitsInputSchema
     .optional()
@@ -128,14 +121,12 @@ export type NativeCallObservationInput = z.infer<
   typeof nativeCallObservationInputSchema
 >;
 
-/** A code address with the image and symbol LLDB attributes to it. */
 export const nativeCodeLocationSchema = z.strictObject({
   load_address: hexSchema,
   file_address: hexSchema.nullable(),
   module: z.string().nullable(),
   module_path: z.string().nullable(),
   symbol: z.string().nullable(),
-  /** LLDB line-table attribution; does not verify source file contents. */
   source_location: z
     .strictObject({
       file_path: z.string().min(1).nullable(),
@@ -149,31 +140,25 @@ export const nativeCodeLocationSchema = z.strictObject({
     ),
 });
 
-/** One observed entry into a requested function or method. */
 export const nativeCallEventSchema = z.strictObject({
   sequence: z.int().nonnegative(),
   elapsed_ms: z.number().nonnegative(),
   thread_id: z.int().nonnegative(),
   breakpoint_index: z.int().nonnegative(),
   ...nativeCodeLocationSchema.shape,
-  /** Dynamic class of an instance-method receiver, read without running code. */
   receiver_class: z.string().nullable(),
-  /** Selector string read from the `_cmd` register of an Objective-C method. */
   selector: z.string().nullable(),
   registers: z.array(z.strictObject({ name: z.string(), value: hexSchema })),
   backtrace: z.array(nativeCodeLocationSchema),
 });
 
-/** Retained native output with explicit stream completeness and byte counts. */
 export const nativeCapturedOutputSchema = z.strictObject({
   text: z.string(),
-  /** Bytes observed by the bridge, not a total when complete is false. */
   bytes: z.int().nonnegative(),
   truncated: z.boolean(),
   complete: z.boolean(),
 });
 
-/** Observed calls, the process lifecycle, and breakpoint resolution. */
 export const nativeCallObservationResultSchema = z.strictObject({
   capture_limits: nativeCallCaptureLimitsSchema.optional(),
   target: z.strictObject({
@@ -184,7 +169,6 @@ export const nativeCallObservationResultSchema = z.strictObject({
     environment: nativeCallEnvironmentSchema,
     working_directory: z.string().nullable(),
     launch_identity: z.strictObject({
-      /** A pathname hash does not verify the bytes mapped into the process. */
       loaded_image_sha256: z.null(),
       file_device: z.string().nullable(),
       file_inode: z.string().nullable(),
@@ -207,12 +191,10 @@ export const nativeCallObservationResultSchema = z.strictObject({
     outcome: nativeCallProcessOutcomeSchema,
     exit_status: z.int().nullable(),
     exit_description: z.string().nullable(),
-    /** REA confirmed the process is gone when observation ended. */
     terminated: z.boolean(),
     elapsed_ms: z.number().nonnegative(),
     stdout: nativeCapturedOutputSchema,
     stderr: nativeCapturedOutputSchema,
-    /** Signal and exception stops LLDB reported; the process continued past each. */
     other_stops: z.array(z.string()),
   }),
   breakpoints: z.array(
@@ -239,11 +221,8 @@ export const nativeCallObservationResultSchema = z.strictObject({
     event_limit_reached: z.boolean(),
     resource_limit_reached: z.boolean(),
     capture_limit: z.enum(["trace_bytes", "trace_frames"]).optional(),
-    /** Aggregate breakpoint-location metadata exhausted its retained-byte budget. */
     breakpoint_locations_truncated: z.boolean().optional(),
-    /** Other stops that may be unrecorded breakpoint hits; events may be missing. */
     unattributed_breakpoint_stops: z.int().positive().optional(),
-    /** Requests that matched no code in any image loaded while observing. */
     unresolved_breakpoints: z.array(z.int().nonnegative()),
   }),
   limitations: z.array(z.string()),

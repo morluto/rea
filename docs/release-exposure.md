@@ -6,10 +6,10 @@ The report does not establish that an application is secure. A check that could 
 
 ```bash
 rea audit-release-exposure /Applications/Example.app --json
-rea audit-release-exposure ./dist/MyApp.app --fail_on high --json
+rea audit-release-exposure ./dist/MyApp.app --fail-on high --json
 ```
 
-Without `--fail_on`, the exit status reflects only whether the audit finished. With `--fail_on high`, `--fail_on medium`, or `--fail_on low`, a completed audit exits `3` when an `exposed` check meets that severity. `high` matches high. `medium` matches high and medium. `low` matches high, medium, and low. `unknown` and `not_assessed` do not change the exit status. A tool failure is still exit `1`.
+Without `--fail-on`, the exit status reflects only whether the audit finished. With `--fail-on high`, `--fail-on medium`, or `--fail-on low`, a completed audit exits `3` when an `exposed` check meets that severity. `high` matches high. `medium` matches high and medium. `low` matches high, medium, and low. `unknown` and `not_assessed` do not change the exit status. A tool failure is still exit `1`.
 
 The CLI resolves a relative path against the caller's working directory. MCP requires an absolute filesystem path and returns the same report. MCP has no exit status.
 
@@ -26,8 +26,8 @@ The audit composes existing readers. It does not reread Electron fuse bytes itse
 
 | Check                           | Exposed when                                                                   | Severity |
 | ------------------------------- | ------------------------------------------------------------------------------ | -------- |
-| `javascript.source_map_sources` | A shipped source map has `sourcesContent`                                      | high     |
-| `javascript.source_maps`        | A shipped source map has no embedded sources                                   | medium   |
+| `javascript.source_map_sources` | A shipped source map embeds nonempty text for a declared source                | high     |
+| `javascript.source_maps`        | A fully parsed source map has no embedded source text                          | medium   |
 | `electron.run_as_node`          | The fuse implication is honored                                                | high     |
 | `electron.asar_integrity`       | Embedded ASAR integrity is not enforced                                        | medium   |
 | `electron.only_load_from_asar`  | Loading is not restricted to `app.asar`                                        | medium   |
@@ -41,6 +41,12 @@ The audit composes existing readers. It does not reread Electron fuse bytes itse
 | `native.hardening`              | Not assessed in this audit                                                     |          |
 | `macho.hardened_runtime`        | Not assessed in this audit                                                     |          |
 | `android.manifest`              | Not assessed in this audit                                                     |          |
+
+For the two JavaScript checks, read `observation.counts`. A map with one
+source and `"sourcesContent":[""]` counts toward `without_sources`, as does
+a map with only a null entry. Text past the end of the `sources` array does
+not count as embedded. If the only map ends at the anti-XSSI prefix `)]}'`,
+it counts toward `unparsed` and both checks remain `unknown`.
 
 `native.pdb_path` retains undecodable CodeView paths as hex in
 `observation.pdb_path_bytes` with the containing image path and an explicit
@@ -92,6 +98,8 @@ A map read counts against the source-map allowance when it starts, so an oversiz
 ## Status
 
 `exposed` means the check's condition was observed. `not_observed` means that condition was absent in a completed scan. A check that does not apply to this artifact, for example Electron fuses on an app bundle with no Electron Framework, or on a directory whose native images were all read and hold no fuse sentinel, is omitted as described under [checks that cannot apply](#checks-that-cannot-apply). `unknown` means the check could not be decided, including a directory with no `resources/app.asar` or `resources/app` layout where those reads are missing or incomplete, safe fuses from an incomplete inventory, an unopened packaged native image, or a dropped image when the sample did not read an executable named as the Electron host or every executable that could be it, a missing fuse sentinel on an Electron target, a universal binary with a slice that has no sentinel or an undecided fuse, a file that changed after inventory, Electron fuses on a selected ASAR (which does not include the executable that holds them), a PE inside a package that was too large to read, Go or Rust metadata on a native image stored inside a package, and Go or Rust metadata that was not present. Absence of that metadata is not proof the binary is something else. `not_assessed` means this audit did not run the check.
+
+`summary.no_exposure_observed_in_assessed_checks` is `false` when any check is `exposed`, `true` when at least one check is `not_observed` and none is `exposed`, and `null` when no check was assessed. Treat `null` as unknown, not as absence of exposure. The report schema refuses a summary that reports `true` without an assessed check, including one saved by an earlier REA version.
 
 Cancellation during a Go, Rust, fuse, or desktop read returns a typed cancellation error. Its partial observation holds the report with completed facts, and checks whose readers did not run are `unknown`. Cancellation during the member scan returns the same typed cancellation error. Its partial observation holds the members examined before the cancellation, with member coverage `unknown` and a limitation saying the scan was cancelled. Cancellation before the scan can be assembled, such as during inventory, returns no partial report. If a reader still owns a resource that could not be closed, the workflow returns `cleanup_incomplete` with that owner and any partial report it could assemble. See [lifecycle completion](development/tool-design.md#own-the-lifecycle).
 

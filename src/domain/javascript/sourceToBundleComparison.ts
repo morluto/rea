@@ -1,10 +1,12 @@
+import { appendToMapList } from "../appendToMapList.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { absenceClaimable } from "../comparisonSemantics.js";
 import { joinCoverageStatus } from "../coverage.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 
-import type { JavaScriptApplicationGraph } from "./javascriptApplicationGraph.js";
+import { applicationCoverageKnowledge } from "./javascriptApplicationEvidenceSchemas.js";
+import type { ApplicationGraphComparisonSource } from "./javascriptApplicationGraph.js";
 import type { HistoricalSourceGraph } from "../referenceSourceGraph.js";
 import {
   SOURCE_TO_BUNDLE_SIGNAL_WEIGHTS,
@@ -26,11 +28,7 @@ import {
 
 interface SourceToBundleComparisonInput {
   readonly reference: HistoricalSourceGraph;
-  readonly application: {
-    readonly evidenceId: string;
-    readonly rootArtifactSha256: string;
-    readonly graph: JavaScriptApplicationGraph;
-  };
+  readonly application: ApplicationGraphComparisonSource;
 }
 
 interface ClassifiedMapping {
@@ -45,7 +43,6 @@ interface ComparisonProjection {
   readonly currentNodes: ReturnType<typeof sourceBearingNodes>;
   readonly index: SourceToBundleCandidateIndex;
   readonly absenceComplete: boolean;
-  readonly factors: CoverageFactors;
 }
 
 interface MappingProjection {
@@ -53,24 +50,25 @@ interface MappingProjection {
   readonly candidateEvaluations: number;
 }
 
-/** Compare historical source files to static source-bearing application nodes. */
 export const compareSourceToBundle = (
   input: SourceToBundleComparisonInput,
 ): SourceToBundleComparisonResult => {
   const projection = projectComparison(input);
   const mappings = compareMappings(input, projection);
-  const factors = {
-    ...projection.factors,
-  };
-  const mappedCurrentIds = new Set(
-    mappings.items.flatMap(({ current_node_ids: nodeIds, candidates }) => [
-      ...nodeIds,
-      ...candidates
-        .filter((candidate) => nodeIds.includes(candidate.current_node_id))
-        // optional-fact-default: omitted without occurrence provenance, when the only represented node is the candidate's own, already in nodeIds.
-        .flatMap((candidate) => candidate.representation_node_ids ?? []),
-    ]),
-  );
+  const mappedCurrentIds = new Set<string>();
+  for (const { current_node_ids: nodeIds, candidates } of mappings.items) {
+    for (const id of nodeIds) mappedCurrentIds.add(id);
+    const selected = new Set(nodeIds);
+    for (const candidate of candidates) {
+      if (
+        candidate.representation_node_ids === undefined ||
+        !selected.has(candidate.current_node_id)
+      )
+        continue;
+      for (const id of candidate.representation_node_ids)
+        mappedCurrentIds.add(id);
+    }
+  }
   const unmappedCurrentNodeIds = projection.currentNodes
     .map(({ node_id: nodeId }) => nodeId)
     .filter((nodeId) => !mappedCurrentIds.has(nodeId));
@@ -88,9 +86,9 @@ export const compareSourceToBundle = (
     summary: comparisonSummary(mappings.items),
     items: mappings.items,
     unmapped_current_node_ids: unmappedCurrentNodeIds,
-    coverage: comparisonCoverage(projection, mappings, factors),
+    coverage: comparisonCoverage(projection, mappings, input),
     evidence_links: [input.application.evidenceId],
-    limitations: comparisonLimitations(factors),
+    limitations: comparisonLimitations(input),
   };
   return sourceToBundleComparisonResultSchema.parse({
     ...semanticResult,
@@ -101,10 +99,8 @@ export const compareSourceToBundle = (
 const projectComparison = (
   input: SourceToBundleComparisonInput,
 ): ComparisonProjection => {
-  const allSources = historicalSourceFiles(input.reference);
-  const allCurrentNodes = sourceBearingNodes(input.application.graph.nodes);
-  const sources = allSources;
-  const currentNodes = allCurrentNodes;
+  const sources = historicalSourceFiles(input.reference);
+  const currentNodes = sourceBearingNodes(input.application.graph.nodes);
   const index = buildSourceToBundleCandidateIndex(currentNodes);
   return {
     sources,
@@ -113,9 +109,6 @@ const projectComparison = (
     absenceComplete:
       input.reference.inventory_state === "complete" &&
       absenceClaimable(input.application.graph.coverage),
-    factors: {
-      input,
-    },
   };
 };
 
@@ -170,11 +163,11 @@ const compareMappings = (
 const comparisonCoverage = (
   projection: ComparisonProjection,
   mappings: MappingProjection,
-  factors: CoverageFactors,
+  input: SourceToBundleComparisonInput,
 ): SourceToBundleComparisonResult["coverage"] => ({
-  status: coverageStatus(factors),
-  reference_inventory_state: factors.input.reference.inventory_state,
-  application_graph_status: factors.input.application.graph.coverage.status,
+  status: coverageStatus(input),
+  reference_inventory_state: input.reference.inventory_state,
+  application_graph_status: input.application.graph.coverage.status,
   retained_source_files: projection.sources.length,
   retained_application_nodes: projection.currentNodes.length,
   candidate_evaluations: mappings.candidateEvaluations,
@@ -290,7 +283,7 @@ const markMergedMappings = (
   input: SourceToBundleComparisonInput,
   items: readonly SourceToBundleComparisonItem[],
 ): SourceToBundleComparisonItem[] => {
-  const sourcesByNode = new Map<string, SourceToBundleComparisonItem[]>();
+  const sourcesByNode = new Map<string, string[]>();
   for (const item of items) {
     if (item.status !== "unchanged" || item.current_node_ids.length !== 1)
       continue;
@@ -300,12 +293,10 @@ const markMergedMappings = (
     );
     if (candidate === undefined) continue;
     const key = sourceToBundleCandidateIdentity(candidate);
-    sourcesByNode.set(key, [...(sourcesByNode.get(key) ?? []), item]);
+    appendToMapList(sourcesByNode, key, item.source_path);
   }
   const mergedSources = new Set(
-    [...sourcesByNode.values()]
-      .filter((group) => group.length > 1)
-      .flatMap((group) => group.map(({ source_path: path }) => path)),
+    [...sourcesByNode.values()].filter((group) => group.length > 1).flat(),
   );
   return items.map((item) => {
     if (!mergedSources.has(item.source_path)) return item;
@@ -339,51 +330,46 @@ const mappingId = (
 
 const comparisonSummary = (
   items: readonly SourceToBundleComparisonItem[],
-): SourceToBundleComparisonResult["summary"] => ({
-  unchanged: countStatus(items, "unchanged"),
-  modified: countStatus(items, "modified"),
-  removed: countStatus(items, "removed"),
-  split: countStatus(items, "split"),
-  merged: countStatus(items, "merged"),
-  duplicated: countStatus(items, "duplicated"),
-  unknown: countStatus(items, "unknown"),
-});
+): SourceToBundleComparisonResult["summary"] => {
+  const summary = {
+    unchanged: 0,
+    modified: 0,
+    removed: 0,
+    split: 0,
+    merged: 0,
+    duplicated: 0,
+    unknown: 0,
+  };
+  for (const { status } of items) summary[status] += 1;
+  return summary;
+};
 
-const countStatus = (
-  items: readonly SourceToBundleComparisonItem[],
-  status: SourceToBundleComparisonItem["status"],
-): number => items.filter((item) => item.status === status).length;
-
-interface CoverageFactors {
-  readonly input: SourceToBundleComparisonInput;
-}
-
-/** Unknown or unavailable input coverage keeps the comparison unknown. */
 const coverageStatus = (
-  factors: CoverageFactors,
+  input: SourceToBundleComparisonInput,
 ): SourceToBundleComparisonResult["coverage"]["status"] => {
-  const graph = factors.input.application.graph.coverage.status;
-  const status = joinCoverageStatus([
-    factors.input.reference.inventory_state,
-    graph === "unavailable" ? "unknown" : graph,
-  ]);
+  const graph = applicationCoverageKnowledge(
+    input.application.graph.coverage.status,
+  );
+  const status = joinCoverageStatus([input.reference.inventory_state, graph]);
   return status === "complete" ? "complete-within-inputs" : status;
 };
 
-const comparisonLimitations = (factors: CoverageFactors): string[] =>
+const comparisonLimitations = (
+  input: SourceToBundleComparisonInput,
+): string[] =>
   uniqueSorted([
     "Static digest and location signals do not establish runtime behavior, semantic equivalence, or absence of dynamically generated modules.",
-    ...factors.input.reference.limitations,
-    ...factors.input.application.graph.limitations,
-    ...(factors.input.reference.inventory_state === "complete"
+    ...input.reference.limitations,
+    ...input.application.graph.limitations,
+    ...(input.reference.inventory_state === "complete"
       ? []
       : [
-          `Historical source inventory is ${factors.input.reference.inventory_state}; unmatched files remain unknown.`,
+          `Historical source inventory is ${input.reference.inventory_state}; unmatched files remain unknown.`,
         ]),
-    ...(factors.input.application.graph.coverage.status === "complete"
+    ...(input.application.graph.coverage.status === "complete"
       ? []
       : [
-          `Application graph coverage is ${factors.input.application.graph.coverage.status}; unmatched files remain unknown.`,
+          `Application graph coverage is ${input.application.graph.coverage.status}; unmatched files remain unknown.`,
         ]),
   ]);
 

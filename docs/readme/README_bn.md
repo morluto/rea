@@ -44,6 +44,8 @@ REA আপনার এজেন্টকে নেটিভ বাইনার�
 এটি আপনার কম্পিউটার ও এজেন্টের জন্য প্রতিটি ধাপ দেখিয়ে দেয়, এবং একটি
 প্রম্পট দেয় যা পেস্ট করলে আপনার এজেন্ট নিজেই REA সেট আপ করে দেবে।
 
+আগে কখনো এআই এজেন্ট ব্যবহার করেননি? [নতুনদের গাইড](https://rea.tools/bn/guides/new-to-ai-agents/) দিয়ে শুরু করুন। শব্দটা নতুন? পড়ুন [রিভার্স ইঞ্জিনিয়ারিং কী](https://rea.tools/bn/guides/what-is-reverse-engineering/)।
+
 [Node.js](https://rea.tools/bn/get-started/#install-node) ইনস্টল করা থাকলে,
 যে প্রজেক্ট বিশ্লেষণ করতে চান তার বাইরের একটি বিশ্বস্ত ফোল্ডার থেকে এটি চালান:
 
@@ -120,6 +122,8 @@ PC-98 গেমটি কীভাবে বুলেটের একটি র�
 খুঁজে বের করুন। [কেস স্টাডি পড়ুন](https://rea.tools/bn/showcase/th04/) ·
 [পুনর্গঠনের রিপোজিটরি](https://github.com/N0zoM1z0/th04)
 
+[সব কেস স্টাডি দেখুন](https://rea.tools/bn/showcase/)
+
 মজার কিছুতে REA ব্যবহার করেছেন? টার্গেট, আপনার প্রশ্ন আর যা খুঁজে পেয়েছেন
 তা নিয়ে একটি [issue](https://github.com/morluto/rea/issues) বা
 [pull request](https://github.com/morluto/rea/pulls)-এ শেয়ার করুন।
@@ -148,7 +152,7 @@ Android অ্যাপ, ফার্মওয়্যার, এবং রে�
 <a id="choosing-a-deep-analysis-provider"></a>
 
 নেটিভ ডিকম্পাইলেশনের জন্য এমন একটি বিশ্লেষণ টুল বেছে নিন যা আপনার টার্গেটের
-ফরম্যাট ও অপারেটিং সিস্টেম সমর্থন করে। দেখুন [গভীর বিশ্লেষণের টুল বাছাই](../reference/supported-targets.md#choosing-a-deep-analysis-provider)।
+ফরম্যাট ও অপারেটিং সিস্টেম সমর্থন করে। দেখুন [গভীর বিশ্লেষণের টুল বাছাই](../reference/supported-targets.md#choosing-a-deep-analysis-provider)। আগে থেকেই Ghidra বা IDA ব্যবহার করেন? দেখুন [এআই এজেন্টের সঙ্গে Ghidra বা IDA ব্যবহার](https://rea.tools/bn/guides/ghidra-ida-ai-agent/)।
 
 ## আরও যা আছে
 

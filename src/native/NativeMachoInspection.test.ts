@@ -50,8 +50,6 @@ const capture = (tool: string, stdout: string): NativeCommandCapture => ({
   signal: null,
 });
 
-// Some selector tests stop on lipo admission or a cancelled command; thin
-// images also never need a FAT slice resolver.
 const unexpectedSliceResolution = (): never => {
   throw new Error("Unexpected FAT slice resolution");
 };
@@ -275,7 +273,6 @@ describe("Mach-O tool architecture selection", () => {
       expect(commands.find(({ tool }) => tool === "dyld_info")?.args).toContain(
         selected,
       );
-      // Dispatch metadata reads only the admitted slice and never ranks again.
       const index = names.findIndex((name) => name === selected);
       const admitted = {
         offset: (index + 1) * 4096,
@@ -581,7 +578,6 @@ describe("Mach-O UUID reconciliation", () => {
 describe("Mach-O slice command scheduling", () => {
   const SLICE_TOOLS = ["nm", "dyld_info", "dyld_info", "dwarfdump"];
 
-  /** Finish later-launched slice commands first and record overlap. */
   const reorderingRunner = (failing: ReadonlySet<string> = new Set()) => {
     const fixtures = new NativeFixtureRunner();
     let inFlight = 0;
@@ -668,7 +664,19 @@ describe("Mach-O encryption reporting", () => {
         slice_end: end,
         container_start: 32768 + start,
         container_end: 32768 + end,
-        mapping: { status: "mapped", fragments: [], sections: [] },
+        mapping: {
+          status: "mapped",
+          fragments: [
+            {
+              slice_start: start,
+              slice_end: end,
+              segment: "__TEXT",
+              vm_start: `0x${(0x100000000 + start).toString(16)}`,
+              vm_end: `0x${(0x100000000 + end).toString(16)}`,
+            },
+          ],
+          sections: [],
+        },
       },
     });
   const inspectEncryption = async (encryption: MachoEncryptionRead) => {
@@ -703,10 +711,8 @@ describe("Mach-O encryption reporting", () => {
       "x86_64",
       "arm64",
     ]);
-    expect(limitations).toContainEqual(
-      expect.stringMatching(
-        /36864-38912.*input file offsets.*end exclusive.*arm64.*ciphertext.*cryptid 1.*disassembly.*decompilation.*strings.*references.*do not describe program code/iu,
-      ),
+    expect(limitations).toContain(
+      "Bytes 36864-38912 (input file offsets, end exclusive) of the arm64 slice are ciphertext (cryptid 1), at VM addresses 0x100001000-0x100001800 (end exclusive); disassembly, decompilation, strings and references derived from them do not describe program code.",
     );
   });
 

@@ -5,7 +5,6 @@ import {
   segmentsOf,
 } from "./environmentStateRules.js";
 
-/** Ordered starts and the two latest completions from distinct writes through each start, allowing one exclusion. */
 class CompletionHistory {
   readonly #starts: number[] = [];
   readonly #ends: {
@@ -16,7 +15,6 @@ class CompletionHistory {
   constructor(private readonly retain: (bytes: number) => void) {}
 
   reserve(start: number): void {
-    // Reserve the prefix summary array and up to two distinct write entries.
     if (this.#starts.at(-1) !== start) this.retain(ENTRY_BYTES * 3);
   }
 
@@ -42,10 +40,6 @@ class CompletionHistory {
     end: number | undefined,
     exclude?: number,
   ): boolean {
-    // Admit same-start writes for a point observation; a known zero-length write
-    // is still excluded by its completion below. Otherwise starts at read end are disjoint.
-    // Find writes begun before the read completed. Unknown read completion
-    // admits every captured write; all histories are built in chronology order.
     let low = 0;
     let high = this.#starts.length;
     while (low < high) {
@@ -79,7 +73,6 @@ class CompletionPrefix {
   parameter: CompletionPrefix | undefined;
 
   constructor(private readonly retain: (bytes: number) => void) {
-    // Node, child maps, parameter link and both history owners with their arrays.
     retain(ENTRY_BYTES * 10);
     this.children = new Map();
     this.decoded = new Map();
@@ -90,8 +83,6 @@ class CompletionPrefix {
       return (this.parameter ??= new CompletionPrefix(this.retain));
     const held = this.children.get(segment);
     if (held !== undefined) return held;
-    // Reserve edge entries, inverse-match membership and both retained spellings
-    // before decoding or allocating. A once-decoded segment cannot grow in length.
     this.retain(ENTRY_BYTES * 4 + textBytes(segment.length) * 2);
     const child = new CompletionPrefix(this.retain);
     const decoded = decodedSegment(segment);
@@ -103,7 +94,6 @@ class CompletionPrefix {
     return child;
   }
 
-  /** Keep verbatim, once-decoded and inverse-decoded matches distinct: decoding is not transitive. */
   matching(segment: string): Set<CompletionPrefix> {
     if (isParam(segment))
       return new Set([
@@ -120,7 +110,6 @@ class CompletionPrefix {
   }
 }
 
-/** Index captured write intervals by the same segment-prefix relation as write attribution. */
 export class CapturedWriteCompletion {
   readonly #root: CompletionPrefix;
 
@@ -128,7 +117,6 @@ export class CapturedWriteCompletion {
     this.#root = new CompletionPrefix(retain);
   }
 
-  /** Admit writes in nondecreasing chronology start order. */
   write(
     path: string,
     end: number | undefined,
@@ -138,8 +126,6 @@ export class CapturedWriteCompletion {
     start ??= -Infinity;
     let node = this.#root;
     const ancestors = [node];
-    // Finish budgeted path admission before publishing any completion summary.
-    // A refused edge may leave reserved empty prefixes, but no write facts.
     for (const segment of segmentsOf(path)) {
       node = node.child(segment);
       ancestors.push(node);
@@ -152,7 +138,6 @@ export class CapturedWriteCompletion {
     for (const history of histories) history.append(start, end, id);
   }
 
-  /** Unknown completion or read start cannot prove that a related write finished. */
   runningAt(
     path: string,
     start: number | undefined,

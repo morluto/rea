@@ -22,7 +22,9 @@ configuration, startup deadlines, resource controls, and cleanup recovery.
 require a procps-compatible system `ps` for process ownership checks.
 [Windows P0](windows-ghidra-p0.md) has its own admission and lifecycle boundary;
 [NativeAOT observations](ghidra-nativeaot.md) include a built-in read-only PE
-snapshot parser and a separate optional annotation extension. Check the
+snapshot parser and a separate optional annotation extension. The
+[MIPS](ghidra-mips.md), [PSP/Allegrex](ghidra-psp.md) and
+[32-bit ARM](ghidra-arm.md) lanes pin their own import languages. Check the
 [release boundary](../getting-started/installation.md#released-package-and-main) when using npm.
 
 See [import language and analysis seeds](../getting-started/installation.md#ghidra-import-language-and-analysis-seeds)
@@ -35,6 +37,15 @@ undefined. Installation `application.properties` has a fixed 1 MiB read allowanc
 with no runtime override. The failure retains that allowance and directs recovery
 at the selected installation metadata.
 
+If `rea doctor --provider ghidra --json` fails, find the `java` check in
+`providerInspections[].checks[]`. Even when `detail` identifies a full JDK,
+`ok: false` with `code: "version_unresolved"` can mean REA could not read
+Ghidra's Java requirements. If `remediation` names an unavailable
+`application.properties` or a missing `application.java.min`, point
+`GHIDRA_INSTALL_DIR` at the extracted release root containing
+`Ghidra/application.properties`. Run doctor again to learn the supported
+Java range before changing `JAVA_HOME`.
+
 Xtensa ELF files (`EM_XTENSA = 94`) use the header-selected Ghidra import
 language and report the canonical `xtensa` architecture in CLI/MCP results.
 Ghidra opens an Xtensa ELF only when its `.xtensa.info` section declares
@@ -44,8 +55,14 @@ linked file. REA refuses a file that declares absolute literals, because
 Ghidra's Xtensa language computes every L32R address from the instruction's
 address and never reads `LITBASE`. It also refuses a file whose section is
 missing or unreadable or declares other values. No setting changes this check.
-A call0 file opens with a limitation: Ghidra's default calling convention
-assumes that a8-a11, not a12-a15, keep their values across a call. A `0`
+For a call0 file, REA assigns Ghidra's `__call0` prototype to every function,
+external function and function definition after a fresh import's analysis.
+Ghidra then assumes that a12-a15 keep their values across a call and that
+a8-a11 may change, as call0 specifies; its default prototype assumes that
+a8-a11 keep theirs. A call to an address with no function, such as an ESP8266
+mask-ROM routine, keeps the default prototype. In existing-project mode
+(`REA_GHIDRA_PROJECT_PATH`), REA reads the project as the caller left it: it
+does not assign `__call0`, and a limitation says so. A `0`
 declaration states the toolchain's literal mode; it does not prove that
 hand-written code never sets `LITBASE`. Processor extensions and
 calling-convention compatibility remain specific to the selected Ghidra
@@ -409,8 +426,27 @@ rea inspect-native-load-image <path> --provider ghidra --detail summary --eviden
 ```
 
 Read selected pages later through `inspect-analysis-view` using the returned
-parent ID and an `evidence-file` source pointing to that bundle. Complete
-delivery remains the default in both adapters.
+parent ID and an `evidence-file` source pointing to that bundle. With `detail`
+omitted, the CLI and MCP return complete Evidence inline when it fits the
+[agent result budget](../reference/limits-and-recovery.md#agent-result-budget),
+and the retained summary otherwise.
+
+In MCP, the retained summary requires a session that retains Evidence and
+offers `inspect_analysis_view`. If the complete result and its summary both
+exceed the budget, or the summary cannot be retained, the call returns
+`resource_constraint` and keeps the complete Evidence. Follow
+`details.reported_limits.agent_budget.next` to page the retained record
+instead of repeating Ghidra work. A withheld summary does not mean the
+relocation inventory is empty; the retained complete Evidence remains available
+for paging. MCP sessions without retention or that view return complete Evidence
+within the transport limit.
+
+Explicit `detail: "complete"` requests full inline Evidence within the MCP
+transport limit. Explicit `detail: "summary"` retains the complete Evidence
+and returns verification state, observed identity and counts; page the
+retained record with `normalized_result.parent_evidence_id`. On the CLI,
+`--detail complete` prints the full report inline, while summary delivery
+keeps the `--evidence_output` requirement shown above.
 
 An unsuccessful numeric procedure lookup reports the current Ghidra image base
 and gives the CLI commands above alongside the corresponding MCP operations.
@@ -440,17 +476,18 @@ owned and block new admission until cleanup succeeds; the physical failure
 and exact cancellation reason remain available. Provider shutdown joins all
 profile stages before retrying their retained descriptors.
 
-| Concern                 | Ghidra contract                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Decompiler lifetime     | One persistent `DecompInterface` is opened for the imported Program and disposed during bridge shutdown. Native decompilation has no fixed per-function deadline unless the launch setting `REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS` or runtime override `ghidra.decompile_timeout_seconds` sets one; a decompile that reaches it fails only that request with `remote_code` `decompile_timed_out`, the Program and session stay open, and the next decompile uses a fresh decompiler process. External functions or functions without bodies return `null`; cancellation and native failure remain distinct.                 |
-| Serialization           | A FIFO sends one Program request at a time. Caller cancellation removes queued work promptly. Cancelling the active request follows [active request cancellation](#active-request-cancellation). This is an adapter safety commitment, not a claim that every Ghidra API is thread-safe.                                                                                                                                                                                                                                                                                                                                   |
-| Function identity       | Every function result carries the entry address and Ghidra FunctionManager classification for external, thunk, and resolved thunk target. These are observations, not proof that unresolved targetless calls have been recovered.                                                                                                                                                                                                                                                                                                                                                                                          |
-| Assembly and pseudocode | Assembly is complete Ghidra Listing text; pseudocode is Ghidra decompiler output. Neither is original source, and cross-provider comparison never treats Hopper and Ghidra text as equal or unequal semantic facts.                                                                                                                                                                                                                                                                                                                                                                                                        |
-| Instruction fast path   | `read_function_instructions` returns every raw Listing instruction for the requested function without invoking the decompiler or whole-program name/string inventories.                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| Calls and references    | Callers/callees contain only resolved functions. Reference edges preserve exact ReferenceManager type and call/jump/data/read/write/indirect/computed/conditional/terminal/external facts. Targetless computed flow remains unknown. A computed call's recorded targets stay observed callees, but they are static candidates rather than an exhaustive set, so callee coverage is `partial` and names those call sites. Synthetic entry-point references without actionable memory sources are omitted explicitly.                                                                                                        |
-| CFG                     | Dossiers use `BasicBlockModel` and retain only non-call successors inside the function body. CFG topology is address-normalized for comparison; provider-specific block construction remains a declared difference.                                                                                                                                                                                                                                                                                                                                                                                                        |
-| P-code value flow       | Function dossiers include up to 3,000 high-p-code operations, at most 64 inputs per operation, and 12,000 def-use edges. Results identify memory reads/writes, branches, and calls by p-code opcode, and mark decompiler-dead operations. Large results report truncation, an omitted-operation lower bound, and known omitted-input/edge counts. The dossier is an intra-function graph; `trace_native_values` composes derived parameter/argument and return/output dependencies across resolved calls. It does not resolve memory aliasing, call side effects, runtime behavior, persistent state, or business meaning. |
-| Result extent           | Function instruction scans and native API boundary observations remain complete. P-code flow is the explicit bounded exception; its count fields distinguish exact retained counts from lower-bound or known-omitted counts. Caller cancellation and provider failures remain distinct.                                                                                                                                                                                                                                                                                                                                    |
+| Concern                 | Ghidra contract                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Decompiler lifetime     | One persistent `DecompInterface` is opened for the imported Program and disposed during bridge shutdown. Native decompilation has no fixed per-function deadline unless the launch setting `REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS` or runtime override `ghidra.decompile_timeout_seconds` sets one; a decompile that reaches it fails only that request with `remote_code` `decompile_timed_out`, the Program and session stay open, and the next decompile uses a fresh decompiler process. External functions or functions without bodies return `null`; cancellation and native failure remain distinct.                                                                                                                                                                                                     |
+| Serialization           | A FIFO sends one Program request at a time. Caller cancellation removes queued work promptly. Cancelling the active request follows [active request cancellation](#active-request-cancellation). This is an adapter safety commitment, not a claim that every Ghidra API is thread-safe.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Function identity       | Every function result carries the entry address and Ghidra FunctionManager classification for external, thunk, and resolved thunk target. These are observations, not proof that unresolved targetless calls have been recovered.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Assembly and pseudocode | Assembly is complete Ghidra Listing text; pseudocode is Ghidra decompiler output. Neither is original source, and cross-provider comparison never treats Hopper and Ghidra text as equal or unequal semantic facts.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Instruction fast path   | `read_function_instructions` returns every raw Listing instruction for the requested function without invoking the decompiler or whole-program name/string inventories.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Calls and references    | Callers include procedures that call a Ghidra thunk of the selected function, such as an ELF PLT entry. The thunk itself is omitted. Its callees include its target. If a call into a thunk's interior has no listed caller, caller coverage reports the omission. Typed references preserve exact ReferenceManager types and call/jump/data/read/write/indirect/computed/conditional/terminal/external facts. Synthetic entry references without memory sources are omitted explicitly. In `procedure_callees`, a decoded call without a recorded destination makes coverage `partial`. For computed calls with recorded targets, coverage can be `complete` while `relationship_coverage.discovery.callees.status` is `unknown`. Its reason lists up to four such sites. Other results may omit `discovery`. |
+| CFG                     | Dossiers use `BasicBlockModel` and retain only non-call successors inside the function body. CFG topology is address-normalized for comparison; provider-specific block construction remains a declared difference.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| P-code value flow       | Function dossiers include up to 3,000 high-p-code operations, at most 64 inputs per operation, and 12,000 def-use edges. Results identify memory reads/writes, branches, and calls by p-code opcode, and mark decompiler-dead operations. Large results report truncation, an omitted-operation lower bound, and known omitted-input/edge counts. The dossier is an intra-function graph; `trace_native_values` composes derived parameter/argument and return/output dependencies across resolved calls. It does not resolve memory aliasing, call side effects, runtime behavior, persistent state, or business meaning.                                                                                                                                                                                     |
+| Result extent           | Function instruction scans and native API boundary observations remain complete. P-code flow is the explicit bounded exception; its count fields distinguish exact retained counts from lower-bound or known-omitted counts. Caller cancellation and provider failures remain distinct.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Parameter lists         | `native_api.parameter_list.basis` is `signature` when Ghidra fixes HighFunction inputs from a non-default signature: an empty one as a void-input lock, or every valid parameter type-locked. Otherwise it is `recovered`, and the decompiler may have omitted parameters. `variadic` is the HighFunction prototype's varargs flag; no storage is reported for the variable arguments, and `inspect_native_api` lists them as a residual unknown. `false` reports the selected prototype, not proof that the source function is fixed-arity. `signature_source` names the signature's origin, which may be analysis or an import, so a `signature` basis is not source-level proof.                                                                                                                            |
 
 Runtime updates apply to newly accepted operations on the existing Program.
 They preserve accepted budgets and do not clear cleanup blockers or change the
@@ -509,7 +546,31 @@ external implementations are not inspected. The repair re-disassembles affected
 terminal calls and refits their owning functions, preserving independent function
 entries. If a recovered caller reveals a decoded return, its propagated no-return
 flag and affected callers are repaired in the same pass. Unknown imports and
-genuine no-return imports keep their flags. Analysis profiles version this repair
+genuine no-return imports keep their flags.
+
+Ghidra's disassembler applies a callee's no-return flag only to a call whose
+target it decodes. A computed call that analysis resolves later, such as a
+RISC-V `auipc`+`jalr` pair, keeps its fallthrough, although the decompiler stops
+at it. After the clearing passes, the repair therefore ends each computed call
+that has no decoded target and whose only resolved target is a non-external,
+non-thunk function that keeps its flag, when the instruction stream proves that
+target. A resolved reference alone is a candidate, not proof that no other value
+reaches the call. The proof follows the call's target back through the call's
+p-code and at most three preceding instructions that only fall through and that
+no other code enters. That window must be straight-line: a branch in a preceding
+instruction's p-code or in the call's p-code before the call, such as the
+conditional branch of x86 `cmov` or ARM `adreq`, fails the proof. It accepts
+only constants combined by copy, addition, subtraction, masking, bitwise
+negation, left shifts and extension, and the result must equal the callee's
+address. A target read from memory or from a register that this window does not
+set fails the proof, so a call through a writable function pointer keeps its
+fallthrough. The repair sets Ghidra's `CALL_RETURN` flow override, as Ghidra's
+`FixupNoReturnFunctionsScript` does, and refits the owning functions. The call
+keeps its reference to the callee. Instruction flow, basic-block successors and
+terminal-call limitations then agree with the pseudocode. The repair does not
+change conditional calls, calls without that proof, calls with another resolved
+target or an existing flow override, calls with delay slots, or calls whose
+target is a thunk or an external function. Analysis profiles version this repair
 so snapshots produced before it are not reused. Windows P0 does not run it.
 
 Ghidra applies most loader relocations, but it cannot apply some, such as an
@@ -611,6 +672,46 @@ not sum it as unique memory.
 page. These blocks are never searched. Cancellation returns a typed error,
 discards the active Ghidra database, and does not return a successful partial page.
 Hopper byte search remains unavailable until its implementation is verified.
+
+## Instruction search
+
+`search_instructions`
+(`rea search-instructions PATH --scalar 0x5a827999 --provider ghidra`) finds
+analyzed instructions in Ghidra's Listing by mnemonic, operand text and decoded
+immediate value, without the decompiler. Supply at least one of `mnemonic`,
+`operand` and `scalar`; every supplied criterion must match one instruction.
+In `literal` mode (the default) `mnemonic` compares the whole mnemonic and
+`operand` finds text inside one operand's representation; `regex` mode uses
+Java Pattern and searches both. Matching ignores case unless `case_sensitive`
+is true.
+
+`scalar` accepts decimal or `0x` hexadecimal, optionally negated, within 64
+bits. It is compared with both the signed and unsigned reading of each decoded
+`Scalar` operand object, after the optional `scalar_mask`, so `-1` matches an
+all-ones immediate of any width and `0xffffffff` matches a 32-bit one. Only
+immediate (`Scalar`) operands match, including memory displacements such as
+the `-8` in `[rbp-8]`. Branch and call targets and RIP- or PC-relative
+addresses are address operands, not scalars, and never match. Each
+match reports the operand index and the immediate that matched. Constants built
+across instructions (`movz`/`movk`, `lui`/`addi`) or loaded from data are not
+reconstructed; use `search_bytes` for a known encoding.
+
+`procedure` limits the search to one function body; inclusive `start` and `end`
+select one address space, including an overlay. Without either, loaded,
+initialized, non-overlay memory is searched and other blocks are listed in
+`searched.skipped`. Bytes that auto-analysis did not disassemble are never
+searched, so an empty result does not establish absence.
+
+A page stops at `limit` matches (default 100, 1 to 1000) or after examining
+`ghidra.instruction_search_max_instructions` instructions (default 1000000,
+launch seed `REA_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS`). A page that
+reaches the budget returns its matches with `truncated: true`; `budget` names
+the setting and the value applied. Continue with `next_cursor`, or raise the
+setting with `update_analysis_settings` for the next page. The cursor is bound
+to the target, analysis profile, query, scope and document; a mismatch returns
+`invalid_request` on `cursor` without schema-repair recovery. Pages are not
+replayed from snapshots, because the budget changes their coverage. Other
+providers report the operation unavailable.
 
 MIPS16 shared-image admission requires examined dynamic REL declarations.
 RELR dynamic tags or nonempty `SHT_RELR` sections leave relocation coverage

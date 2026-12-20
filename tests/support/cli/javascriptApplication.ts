@@ -40,11 +40,6 @@ export const runNodeJsonControl = async (
   return JSON.parse(stdout) as unknown;
 };
 
-/**
- * Use an explicit caller when the test owns the server. Otherwise reuse the
- * file-scoped session from `cliTest`, and start a fresh server only for
- * drivers created outside that fixture.
- */
 export const resolveJavaScriptApplicationMcpCall = async (
   cli: TestCli,
   mcpCall: SharedMcpCall | undefined,
@@ -61,7 +56,14 @@ const analysisEnvelopeSchema = z.object({
 export const parseApplicationResult = (document: unknown) =>
   analysisEnvelopeSchema.parse(document).normalized_result;
 
-/** Analyze a path through the default CLI or MCP format detection. */
+export const javascriptDirectoryCliArguments = (root: string): string[] => [
+  "analyze-javascript-application",
+  root,
+  "--artifact-format",
+  "directory",
+  "--json",
+];
+
 export const analyzeJavaScriptPath = async (
   surface: "CLI" | "stdio MCP",
   cli: TestCli,
@@ -82,11 +84,6 @@ export const analyzeJavaScriptPath = async (
   return parseApplicationResult(response.structuredContent);
 };
 
-/**
- * Analyze a directory. A supplied MCP caller reuses its test-owned connection.
- * CLI uses the driver's file-scoped process when present, and a fresh process
- * otherwise.
- */
 export const analyzeJavaScriptDirectory = async (
   surface: "CLI" | "stdio MCP",
   cli: TestCli,
@@ -143,20 +140,13 @@ export const compareJavaScriptApplicationVersions = async (
   );
 };
 
-/** Compare the CLI and default stdio MCP Evidence before querying the same server. */
 export const analyzeJavaScriptDirectoryWithMcpEvidence = async (
   cli: TestCli,
   root: string,
 ) => {
   const output = toolContract("analyze_javascript_application").outputSchema;
   const cliResponse = await cli.run({
-    arguments: [
-      "analyze-javascript-application",
-      root,
-      "--artifact-format",
-      "directory",
-      "--json",
-    ],
+    arguments: javascriptDirectoryCliArguments(root),
   });
   expect(cliResponse.exitCode).toBe(0);
   const cliEvidence = output.parse(cliResponse.json);

@@ -1,3 +1,4 @@
+import { sha256 } from "../support/sha256.js";
 import {
   artifactInventoryResultSchema,
   type ArtifactInventoryResult,
@@ -10,17 +11,53 @@ import {
   createEvidence,
   evidenceSubjectInput,
   type Evidence,
+  type EvidenceSubjectTarget,
 } from "../../src/domain/evidence.js";
 
-export const occurrenceAt = (evidence: Evidence, path: string) => {
-  const found = artifactInventoryResultSchema
-    .parse(evidence.normalized_result)
-    .occurrences.find(({ logical_path }) => logical_path === path);
-  if (found === undefined) throw new Error(`Missing ${path}`);
-  return found;
+export const recreateArtifactSummary = (
+  target: EvidenceSubjectTarget,
+  summary: Evidence,
+  normalizedResult: Evidence["normalized_result"],
+  parameters: Evidence["parameters"] = summary.parameters,
+): Evidence =>
+  createEvidence(target, summary.provider, {
+    predicateType: summary.predicate_type,
+    operation: summary.operation,
+    parameters,
+    result: normalizedResult,
+    ...(summary.analysis_profile === null
+      ? {}
+      : { analysisProfile: summary.analysis_profile }),
+    rawResult: summary.raw_result,
+    confidence: summary.confidence,
+    authority: summary.authority,
+    environment: summary.environment,
+    limitations: summary.limitations,
+    ...(summary.relationship_coverage === null
+      ? {}
+      : { relationshipCoverage: summary.relationship_coverage }),
+    locations: summary.locations,
+    evidenceLinks: summary.evidence_links,
+  });
+
+export const artifactOccurrenceAt = (
+  inventory: ArtifactInventoryResult,
+  path: string,
+) => {
+  const occurrence = inventory.occurrences.find(
+    (item) => item.logical_path === path,
+  );
+  if (occurrence === undefined)
+    throw new Error(`Missing inventory path: ${path}`);
+  return occurrence;
 };
 
-/** Recommit altered inventory occurrences as a historically recorded observation. */
+export const occurrenceAt = (evidence: Evidence, path: string) =>
+  artifactOccurrenceAt(
+    artifactInventoryResultSchema.parse(evidence.normalized_result),
+    path,
+  );
+
 export const historicalInventoryEvidence = (
   source: Evidence,
   alter: (
@@ -58,7 +95,6 @@ export const historicalInventoryEvidence = (
   });
 };
 
-/** Partition a real scan into authenticated partial observations for merge tests. */
 export const fragmentInventoryEvidence = (
   evidence: Evidence,
   count: number,
@@ -88,3 +124,9 @@ export const fragmentInventoryEvidence = (
     }),
   );
 };
+
+export const fixtureArtifact = (path: string, bytes: Uint8Array) => ({
+  path,
+  sha256: sha256(bytes),
+  bytes: bytes.length,
+});

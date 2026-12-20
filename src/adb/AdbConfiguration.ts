@@ -5,6 +5,7 @@ import {
   cancelledBy,
   carriedReason,
 } from "../domain/analysisErrorCore.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { isQualifiedCallerPath } from "../filesystem/callerPath.js";
 import { findWindowsExecutable } from "../process/WindowsExecutable.js";
 import { ProviderStartupDeadline } from "../process/ProviderDeadline.js";
@@ -25,30 +26,24 @@ import {
 } from "./AdbProcess.js";
 import { classifyLaunchFailure } from "../process/classifyProviderOutcome.js";
 
-/** Environment key selecting the caller's adb binary. */
 export const ADB_BINARY_ENV = "REA_ADB_PATH";
 
 const VERSION_TIMEOUT_MS = 10_000;
 
 const ADB_VERSION_REMEDIATION = `Set ${ADB_BINARY_ENV} to an Android SDK Platform-Tools adb binary whose \`adb version\` reports its version, or put one on PATH.`;
-/** Repair when the selected adb binary does not exist. */
-const ADB_MISSING_REMEDIATION = `Set ${ADB_BINARY_ENV} to an absolute path to an existing adb binary.`;
-/** Repair when execution of the adb binary selected by the environment is denied. */
+const ADB_MISSING_REMEDIATION = toolSetupRemediation(
+  "adb",
+  `Set ${ADB_BINARY_ENV} to an absolute path to an existing adb binary.`,
+);
 const ADB_NOT_EXECUTABLE_REMEDIATION = `Set ${ADB_BINARY_ENV} to an absolute path to the adb executable file, not a directory, and check execute permission on it and search permission on its parent directories.`;
 const VERSION_MAX_OUTPUT_BYTES = 64 * 1024;
 
-/** How the adb binary was selected for this provider instance. */
 export interface AdbBinarySelection {
   readonly binary: string;
   readonly pathSource: "environment" | "path";
   readonly environment: Readonly<Record<string, string | undefined>>;
 }
 
-/**
- * Resolve the caller-supplied adb binary. `REA_ADB_PATH` must be absolute so
- * the selection stays explicit. Windows resolves the default from the selected
- * PATH before launch; POSIX retains execFile PATH lookup.
- */
 export const resolveAdbBinary = async (
   environment: Readonly<Record<string, string | undefined>>,
   platform: NodeJS.Platform,
@@ -130,7 +125,6 @@ export type AdbConfigurationFailureCode =
   | "binary_not_executable"
   | "version_unresolved";
 
-/** Why the selected adb binary is unusable, with the owner's repair instruction. */
 export class AdbConfigurationFailure extends Error {
   constructor(
     readonly code: AdbConfigurationFailureCode,
@@ -148,16 +142,11 @@ export interface AdbClientIdentity {
   readonly installedPath: string | null;
 }
 
-/**
- * Parse `adb version` output. The first line carries the protocol version,
- * `Version ` the build version (no colon), and `Installed as` the binary path.
- */
 export const parseAdbVersionOutput = (stdout: string): AdbClientIdentity => {
-  const build = /^Version\s+(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)\s*$/mu.exec(
-    stdout,
-  );
-  // The literal delimiter and line ending belong to the protocol; path
-  // whitespace belongs to the reported executable identity.
+  const build =
+    /^Version\s+((?:\d+:)?\d+\.\d+\.\d+(?:[-+~][0-9A-Za-z.+~-]+)?)\s*$/mu.exec(
+      stdout,
+    );
   const installed = /^Installed as ([^\n]*)$/mu
     .exec(stdout)?.[1]
     ?.replace(/\r$/u, "");
@@ -168,10 +157,6 @@ export const parseAdbVersionOutput = (stdout: string): AdbClientIdentity => {
   };
 };
 
-/**
- * Probe the selected adb binary without contacting devices. `adb version`
- * never starts the adb server, so this stays a pure client check.
- */
 export const inspectAdbClient = async (
   host: AdbCommandHost,
   signal?: AbortSignal,
@@ -184,7 +169,6 @@ export const inspectAdbClient = async (
   );
   if (!outcome.ok) {
     const failure = outcome.failure;
-    // The process never started: the launcher's errno is not an exit status.
     const launch = failure.launch;
     if (
       failure.command === undefined &&
@@ -232,7 +216,6 @@ export const inspectAdbClient = async (
   return identity;
 };
 
-/** The version probe did not exit on its own. */
 const versionProbeFailure = (
   host: AdbCommandHost,
   failure: AdbRunFailure,
@@ -270,7 +253,6 @@ const versionProbeFailure = (
       remediationAction: `This ${String(VERSION_TIMEOUT_MS)} ms adb version probe has no runtime override. Allow execution, cleanup and delivery headroom in the outer MCP client deadline. Confirm outstanding work and cleanup before retrying.`,
     });
   const launch = failure.launch;
-  // The host, not the selected binary, refused this launch.
   if (launch?.kind === "host-exhausted" || launch?.kind === "argument-list")
     return classifyLaunchFailure(launch, {
       providerId: "adb",
@@ -286,7 +268,6 @@ const versionProbeFailure = (
   );
 };
 
-/** The selected adb binary could not be started: a repair to its selection. */
 const adbLaunchRefusal = (
   host: AdbCommandHost,
   launch: LauncherFailure,
@@ -299,7 +280,6 @@ const adbLaunchRefusal = (
     path_source: host.pathSource,
     filesystem_error: code,
   };
-  // Nothing executable resolves at the selected path.
   if (launch.kind === "missing")
     return new AdbConfigurationFailure(
       "binary_missing",
@@ -325,7 +305,6 @@ const adbLaunchRefusal = (
   );
 };
 
-/** Availability in the shape shared by every provider. */
 const rejectionCodeOf = (
   code: AdbConfigurationFailureCode,
 ): ProviderRejectionCode =>
