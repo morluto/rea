@@ -175,8 +175,8 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     expect(result.ok).toBe(true);
     expect(JSON.parse(await readFile(args, "utf8")).args).toContain("-f");
     if (result.ok)
-      expect(result.value.limitations).toContainEqual(
-        expect.stringContaining("lower bounds"),
+      expect(result.value.limitations).toContain(
+        "Fast scanning may omit repeated string matches, so string match counts are lower bounds.",
       );
   });
 
