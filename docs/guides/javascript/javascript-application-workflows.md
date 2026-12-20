@@ -351,6 +351,22 @@ element selection is known and iterator closing cannot invoke a return hook.
 Holes, accessors, and unknown iteration keep the affected dependencies
 uncertain.
 
+For example, `const config = ["original"]; const [selected] = config;`
+produces a resolved `destructures` relation from slot `/0` to `selected`.
+Insert this write before the destructuring declaration:
+
+```js
+Object.getPrototypeOf([][Symbol.iterator]()).next = () => ({
+  value: "other",
+  done: false,
+});
+```
+
+The write changes the shared array iterator even though it never names
+`config`. In `normalized_result.semantic_graph.relations`, the same
+dependency now has `resolution: "candidate"`. The literal in slot `/0`
+alone cannot establish the value bound to `selected`.
+
 Binary, logical, unary, template, conditional, and sequence expressions retain
 `influences` edges from supported immediate inputs to the result, then to a
 direct declaration, assignment, call argument, or return. These are static
