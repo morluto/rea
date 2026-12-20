@@ -497,7 +497,7 @@ class WebsiteHtmlDiscoveryChecks(unittest.TestCase):
                 f'<a href="{repo}">Source</a><a href="{external}">Guide</a><img src="absent.png">'
             )
             errors = VERIFY.check_site(site)[3]
-            self.assertFalse(any(error.startswith("Guide.HtMl: needs") for error in errors))
+            self.assertTrue(any(error.startswith("Guide.HtMl: needs") for error in errors))
             self.assertIn("Guide.HtMl: missing local target: absent.png", errors)
             self.assertIn("index.html: missing HTML fragment: Guide.HtMl#absent", errors)
             self.assertEqual(VERIFY.check_repository_links(root), [

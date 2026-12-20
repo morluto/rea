@@ -870,9 +870,8 @@ def check_site(site, *, edition_codes=None):
     for label, reference, target, fragment in sprite_links:
         if target in svg_ids and fragment not in svg_ids[target]:
             errors.append(f"{label}: missing SVG fragment: {reference}")
-    search_pages = {path: page for path, page in pages.items() if path.suffix == ".html"}
     indexable, metadata_errors = check_search_metadata(
-        site, search_pages, unreadable, resolve_target=resolve_target, edition_codes=edition_codes,
+        site, pages, unreadable, resolve_target=resolve_target, edition_codes=edition_codes,
     )
     errors.extend(metadata_errors)
     return len(pages), references, indexable, errors
