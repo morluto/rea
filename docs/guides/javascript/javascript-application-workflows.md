@@ -328,6 +328,15 @@ registrations/removals and dispatch, Node timers and cancellation handles, async
 defaults, request construction and response consumers, parse/coercion/
 validation boundaries, and built-in resource acquisition/release.
 
+For `net.connect` from `node:net`, compare the `call-site` nodes with
+the `acquires` relations in `normalized_result.semantic_graph`. For
+example, `net.connect({ host: "example.org", port: -1 })` retains the
+call site but has no acquisition because the literal port is invalid.
+Changing the port to either `443` or `process.env.PORT` produces a
+`resolved` acquisition in this example. The resolution identifies the
+resource operation. It does not establish that the environment supplied
+a valid port or that a connection succeeded.
+
 For a `spawn` imported from `node:child_process`, check the order of
 option spreads before relying on a literal `stdio` value. With an unknown
 parameter `options`, `spawn("tool", [], { stdio: "inherit", ...options })`
