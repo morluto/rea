@@ -783,8 +783,17 @@ is not a five-second total capture cutoff. Cancellation interrupts active reads
 and queued jobs produce cancelled states without calling their provider APIs.
 This drain does not wait for long-lived unfinished streaming connections and
 does not refetch unfinished response bodies. Failed or unexposed reads retain
-per-content states and make selected event coverage incomplete. Body events can
-arrive during later steps or final drain; event bounds describe receipt during
+per-content states and make selected event coverage incomplete.
+
+A failed request can still have complete event coverage. For example, if
+Chromium aborts a script request after a 404 response, look for a
+`request-failed` event and a `network-content` event with the same
+`transaction_id`. With response bodies selected, the latter can report
+`body.state: "unavailable"` and `body.reason: "request-failed"`. No body
+read was attempted for that failed request. Two captures of this failure
+can remain eligible for equality and compare as `unchanged`.
+
+Body events can arrive during later steps or final drain. Event bounds describe receipt during
 the step, while the source event reference establishes the transaction phase.
 Comparison attributes content, like every other event of its transaction, to
 the step that sent the request (the receipt step when that request was not
