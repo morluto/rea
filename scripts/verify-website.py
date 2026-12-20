@@ -30,8 +30,8 @@ from website_references import (
     url_path_requires_directory,
     srcset_attribute,
     srcset_references,
-    svg_css_references,
-    svg_presentation_urls,
+    svg_css_targets,
+    svg_presentation_targets,
     SVG_FRAGMENT_ELEMENTS, svg_reference_attributes,
 )
 
@@ -168,6 +168,7 @@ def check_repository_links(root):
         parser = HtmlReferences()
         parser.feed(source)
         sources[path] = [reference for reference, _ in parser.references]
+        sources[path].extend(reference for reference, _ in parser.presentation_targets)
     for path, references in sources.items():
         label = path.relative_to(root).as_posix()
         for reference, url, requires_directory in checked_references(references, label, errors):
@@ -258,6 +259,7 @@ class HtmlReferences(PageMetadata):
         self.non_labelable_ids = set()
         self.empty_asset_attributes = []
         self.style_references = []
+        self.presentation_targets = []
 
     def handle_element_start(self, tag, attrs):
         inside_template = self.template_depth > 0
@@ -312,7 +314,7 @@ class HtmlReferences(PageMetadata):
         self.references.extend((reference, False) for reference in srcset_references(tag, attributes))
         self.references.extend((reference, False) for reference in refresh_references(tag, attrs))
         if namespace == "svg":
-            self.style_references.extend(svg_presentation_urls(attributes))
+            self.presentation_targets.extend(svg_presentation_targets(attributes))
         if style := attributes.get("style"):
             self.style_references.extend(declaration_urls(style))
         if namespace == "html":
@@ -696,14 +698,17 @@ def check_site(site):
         for reference in checked_references(raw_references, label, errors):
             check_local_reference(path, label, *reference)
 
-    def check_document_reference(path, label, reference, checks_svg_fragment, *, obsolete_hint=""):
+    def check_reference(path, label, reference, checks_svg_fragment, *, document_links=True, obsolete_hint=""):
         checked = checked_reference(reference, label, errors, obsolete_hint=obsolete_hint)
         if checked is None:
             return
-        target = check_local_reference(path, label, *checked, document_links=True)
+        target = check_local_reference(path, label, *checked, document_links=document_links)
         _, url, _ = checked
         if checks_svg_fragment and target is not None and url.fragment and (url.path or not url.query):
-            sprite_links.append((label, reference, target, unquote(url.fragment)))
+            fragment = unquote(url.fragment)
+            if not document_links and target in pages and fragment not in pages[target].ids:
+                errors.append(f"{label}: missing HTML fragment: {reference}")
+            sprite_links.append((label, reference, target, fragment))
 
     for path in html_documents(site):
         label = path.relative_to(site).as_posix()
@@ -796,7 +801,9 @@ def check_site(site):
                 errors.append(f"{label}: copy target {identifier} cannot supply textContent: <{page.textless_ids[identifier]}>")
         text_urls = [match.group().rstrip(".,;)") for match in SITE_TEXT_URL.finditer(" ".join(page.text))]
         for reference, checks_svg_fragment in page.references + [(url, False) for url in text_urls]:
-            check_document_reference(path, label, reference, checks_svg_fragment, obsolete_hint="; use rea.tools")
+            check_reference(path, label, reference, checks_svg_fragment, obsolete_hint="; use rea.tools")
+        for reference, checks_fragment in page.presentation_targets:
+            check_reference(path, label, reference, checks_fragment, document_links=False)
         check_local_references(path, label, page.style_references)
 
     for path in sorted(site.rglob("*.[cC][sS][sS]")):
@@ -829,8 +836,9 @@ def check_site(site):
             identifiers.add(identifier)
         svg_ids[path] = identifiers
         for reference, checks_svg_fragment in svg_reference_attributes(root_element):
-            check_document_reference(path, label, reference, checks_svg_fragment)
-        check_local_references(path, label, svg_css_references(root_element))
+            check_reference(path, label, reference, checks_svg_fragment)
+        for reference, checks_fragment in svg_css_targets(root_element):
+            check_reference(path, label, reference, checks_fragment, document_links=False)
     for label, reference, target, fragment in sprite_links:
         if target in svg_ids and fragment not in svg_ids[target]:
             errors.append(f"{label}: missing SVG fragment: {reference}")

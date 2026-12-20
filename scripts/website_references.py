@@ -285,22 +285,35 @@ def _rewrite_urls(source, components, tokens, rewrite):
     return serialize(components) if changed else source
 
 
-def svg_presentation_urls(attributes):
+def svg_presentation_targets(attributes):
     for name, value in attributes.items():
         if name in SVG_URL_PRESENTATION_ATTRIBUTES and value:
-            yield from declaration_urls(f"{name}:{value}")
+            for reference in declaration_urls(f"{name}:{value}"):
+                yield reference, name != "cursor"
 
 
-def svg_css_references(root):
+def svg_presentation_urls(attributes):
+    for reference, _ in svg_presentation_targets(attributes):
+        yield reference
+
+
+def svg_css_targets(root):
     namespace = "{http://www.w3.org/2000/svg}"
     for element in root.iter():
         if not element.tag.startswith(namespace):
             continue
         if element.tag == namespace + "style":
-            yield from css_references("".join(element.itertext()))
+            for reference in css_references("".join(element.itertext())):
+                yield reference, False
         if style := element.get("style"):
-            yield from declaration_urls(style)
-        yield from svg_presentation_urls(element.attrib)
+            for reference in declaration_urls(style):
+                yield reference, False
+        yield from svg_presentation_targets(element.attrib)
+
+
+def svg_css_references(root):
+    for reference, _ in svg_css_targets(root):
+        yield reference
 
 
 def html_named_anchors(source):
