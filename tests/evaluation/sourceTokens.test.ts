@@ -133,6 +133,16 @@ it("reads a regular expression after a for-await statement head", () => {
   }
 });
 
+it("keeps punctuation separate from decimals and compound operators", () => {
+  const source = "@wrap({x:[.5,...xs]}) class C{n=~1;}";
+  const { tokens } = tokenize(source);
+  expect(tokens.map(({ text }) => text)).toEqual(
+    "@ wrap ( { x : [ .5 , ... xs ] } ) class C { n = ~ 1 ; }".split(" "),
+  );
+  for (const { text, start } of tokens)
+    expect(source.slice(start, start + text.length)).toBe(text);
+});
+
 it("keeps division after an await expression", () => {
   const { tokens } = tokenize("const q = await (load()) / 2;");
   expect(
