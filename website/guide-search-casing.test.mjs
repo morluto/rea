@@ -105,6 +105,7 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
   document.documentElement.lang = "ja";
   assert.deepEqual(await lookup("Ｇｈｉｄｒａ セットアップ"), ["#ja-ghidra"]);
   assert.deepEqual(await lookup("Ghidra セットアップ"), ["#ja-ghidra"]);
+  assert.deepEqual(await lookup("Ghidra ｾｯﾄｱｯﾌﾟ"), ["#ja-ghidra"]);
   document.documentElement.lang = "tr";
   assert.deepEqual(await lookup("BİLGİSAYARINIZI"), ["#computer"]);
   assert.deepEqual(await lookup("BILGISAYARINIZI"), []);
