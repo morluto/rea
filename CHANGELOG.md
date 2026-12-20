@@ -87,6 +87,8 @@
 
 - Report cancellation during JavaScript artifact reader cleanup before classifying the input.
 
+- Honor JavaScript artifact cancellation when the final nested ASAR reader finishes closing, before sorting or validating the collected source files. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Optionally return Apktool's decoded resource ID declarations in the Android resource inspection result.
 
 - Mark Android boot and vendor-boot image coverage unknown when trailing bytes are not decoded as an AVB footer. Thanks @Plastic-time.
