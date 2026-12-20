@@ -2889,6 +2889,7 @@
 * **android-vbmeta:** separate child source ranges from descriptor metadata ([#22534](https://github.com/morluto/rea/issues/22534)) ([efc971f](https://github.com/morluto/rea/commit/efc971fde97ad8dc123e09e87aabe6c8d42425e3))
 * **android:** check overlay structure after a DTBO magic match ([#22211](https://github.com/morluto/rea/issues/22211)) ([31a3950](https://github.com/morluto/rea/commit/31a39501f9f975709ed32ab69a7191a892f03718))
 * **android:** correct APK signature failure codes for damaged ZIPs ([#21684](https://github.com/morluto/rea/issues/21684)) ([b43bd61](https://github.com/morluto/rea/commit/b43bd614fb5ac08d46596da8dbcdd451839b3244))
+* **android:** distinguish method page offsets from overload selectors ([#22950](https://github.com/morluto/rea/issues/22950)) ([05637db](https://github.com/morluto/rea/commit/05637dba10b3798585c121b7a0f6793d4a425277))
 * **android:** distinguish retained string offsets from Apktool decode offsets ([#21256](https://github.com/morluto/rea/issues/21256)) ([b1839ae](https://github.com/morluto/rea/commit/b1839aefe1301f55388c06e0aaeb7c236be87afe))
 * **android:** distinguish sparse ZIP entries from expanded partitions ([#21963](https://github.com/morluto/rea/issues/21963)) ([012840d](https://github.com/morluto/rea/commit/012840d82852d6dce932b378ab31802c0b6fc70d))
 * **android:** distinguish the boot magic check from versioned header sizes ([#21600](https://github.com/morluto/rea/issues/21600)) ([987aff8](https://github.com/morluto/rea/commit/987aff89c1664a6a6aec4a6a2d7508dfdf4b40d7))
