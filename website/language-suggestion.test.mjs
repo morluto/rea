@@ -224,11 +224,13 @@ for (const focusInside of [true, false]) {
   });
 }
 
-await test("a restored page honors a choice made while it was cached", async (t) => {
+await test("restored pages honor saved choices", async (t) => {
   const { notices, focusPicker, remember } = setupLanguageTest(t, ["hi"]);
   await import("./public/assets/i18n.js?restored");
-  const restore = () =>
-    window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+  const restore = () => {
+    const event = new Event("pageshow");
+    window.dispatchEvent(Object.assign(event, { persisted: true }));
+  };
   restore();
   assert.equal(notices.length, 1);
   document.activeElement = notices[0].children[0];
