@@ -236,7 +236,10 @@ def render_markdown(tokens):
     return _MARKDOWN.renderer.render(tokens, _MARKDOWN.options, {})
 
 
-SVG_FRAGMENT_ELEMENTS = ("use", "linearGradient", "radialGradient", "pattern", "textPath", "mpath", "feImage")
+SVG_FRAGMENT_ELEMENTS = (
+    "use", "linearGradient", "radialGradient", "pattern", "textPath", "mpath", "feImage",
+    "animate", "animateMotion", "animateTransform", "set",
+)
 SVG_FRAGMENT_TAGS = frozenset(f"{{http://www.w3.org/2000/svg}}{tag}" for tag in SVG_FRAGMENT_ELEMENTS)
 
 SVG_FILE_ELEMENTS = ("image", "feImage", "script")

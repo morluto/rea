@@ -180,6 +180,17 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
             with self.subTest(data=data), patch.object(AUDIT, "github_api", return_value=data):
                 self.assertEqual(audit_fixture_url(url)["status"], status)
 
+    def test_github_draft_release_pages_are_not_public_links(self):
+        base = "https://github.com/example/project/"
+        for route in ("releases/tag/v1", "releases/latest"):
+            for draft, status in ((True, "broken"), (False, "ok")):
+                with self.subTest(route=route, draft=draft), patch.object(
+                    AUDIT, "github_api", return_value={"draft": draft}
+                ):
+                    self.assertEqual(audit_fixture_url(base + route)["status"], status)
+        with patch.object(AUDIT, "github_api", return_value={"draft": True}):
+            self.assertEqual(audit_fixture_url(base + "pull/42")["status"], "ok")
+
     def test_uploaded_asset_in_a_draft_is_not_a_public_download(self):
         url = "https://github.com/example/project/releases/download/v1/tool.zip"
         release = {"draft": True, "assets": [{"name": "tool.zip", "state": "uploaded"}]}
@@ -950,6 +961,39 @@ class WebsiteSearchChecks(unittest.TestCase):
             page.write_text("<html><head></head><body>Unlisted</body></html>")
             PREPARE.prepare_search_images(site)
             self.assertNotIn("application/ld+json", page.read_text())
+
+    def test_sharing_batch_can_retry_after_late_metadata_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            first = site / "a.html"
+            last = site / "z.html"
+
+            def page(name):
+                return ('<html lang="en"><head><meta property="og:image" content="card.png">'
+                        f'<meta property="og:url" content="https://rea.tools/{name}">'
+                        '<meta property="og:title" content="Notes"><meta property="og:type" content="website">'
+                        '</head><body>Notes</body></html>')
+
+            first.write_text(page(first.name))
+            last.write_text('<html lang="en"><head><meta property="og:image" content="card.png"></head></html>')
+            with self.assertRaisesRegex(ValueError, "z.html.*incomplete"):
+                PREPARE.prepare_search_images(site)
+            self.assertEqual(first.read_text(), page(first.name))
+            last.write_text(page(last.name))
+            replace = Path.replace
+
+            def fail_last(path, target):
+                if target == last:
+                    raise OSError("locked")
+                return replace(path, target)
+
+            with patch.object(Path, "replace", fail_last), self.assertRaisesRegex(OSError, "locked"):
+                PREPARE.prepare_search_images(site)
+            for path in (first, last):
+                self.assertEqual(path.read_text(), page(path.name))
+            PREPARE.prepare_search_images(site)
+            for path in (first, last):
+                self.assertEqual(path.read_text().count("application/ld+json"), 1)
 
     def test_duplicate_sharing_url_does_not_publish_conflicting_json_ld(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -2975,6 +3019,22 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 "chart.svg: missing local target: palette/#blur",
             ])
 
+    def test_svg_animation_targets_check_the_selected_href(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<h1>Home</h1><img src="motion.svg"><svg><animate href="motion.svg#inline"/></svg>')
+            (site / "motion.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
+                '<rect id="box"/><animate href="#lost"/><set xlink:href="#state"/>'
+                '<animateTransform href="#box" xlink:href="#ignored"/><animateMotion href="#path"/>'
+                '<animateTransform href="#shape"/><a href="#box">Go</a></svg>')
+            errors = VERIFY.check_site(site)[3]
+            self.assertCountEqual([e for e in errors if "missing SVG fragment" in e], [
+                "index.html: missing SVG fragment: motion.svg#inline",
+                *(f"motion.svg: missing SVG fragment: #{target}" for target in ("lost", "state", "path", "shape")),
+            ])
+
     def test_svg_geometry_and_inline_paint_check_selected_fragments(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -3106,6 +3166,9 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 '<a href="docs/">Docs</a><iframe src="docs/"></iframe>'
                 '<script src="docs/?js"></script><img src="docs" srcset="docs/?large 2x">'
                 '<input type="IMAGE" src="docs/?input"><link rel="shortcut ICON" href="docs/?icon">'
+                '<link rel="MANIFEST" href="docs/?manifest"><link rel="alternate" href="docs/">'
+                '<link rel="apple-touch-icon-precomposed" href="docs/?touch">'
+                '<link rel="apple-touch-startup-image" href="docs/?startup">'
                 '<svg><image href="docs/?svg"/><image xlink:href="docs/?legacy"/>'
                 '<feImage href="docs/?filter"/></svg>'
                 '<video poster="docs/?poster"></video><link rel="stylesheet" href="docs/?css">')
@@ -3113,7 +3176,8 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertCountEqual([e for e in errors if "missing local target" in e], [
                 f"index.html: missing local target: {target}"
                 for target in ("docs/?js", "docs", "docs/?large", "docs/?poster", "docs/?css",
-                               "docs/?input", "docs/?icon", "docs/?svg", "docs/?legacy", "docs/?filter")
+                               "docs/?input", "docs/?icon", "docs/?manifest", "docs/?touch",
+                               "docs/?startup", "docs/?svg", "docs/?legacy", "docs/?filter")
             ])
 
     def test_filter_images_validate_the_selected_fragment(self):
@@ -3390,6 +3454,21 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 [error for error in errors if "guide-search.json:" in error],
                 [f"guide-search.json: duplicate guide path: {routes[2]}"],
             )
+
+    def test_guide_sections_reject_duplicate_destinations_and_keep_distinct_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text('<head><meta name="guide-search" content="guide-search.json"></head>')
+            (site / "demo.html").write_text('<h2 id="step">Step</h2><h2 id="%73tep">Literal</h2>')
+            (site / "guide-search.json").write_text(json.dumps([
+                {"title": "Demo", "path": "demo.html", "sections": [
+                    ["Step", "step"], ["Alias", "s%74ep"], ["Literal", "%73tep"], ["Missing", "old"],
+                ]},
+            ]))
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "duplicate guide section" in e],
+                             ["guide-search.json: duplicate guide section: demo.html#s%74ep"])
+            self.assertIn("guide-search.json: missing HTML fragment: demo.html#old", errors)
 
     def test_guide_results_report_duplicate_routes_and_keep_checking_sections(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -4388,6 +4467,29 @@ class WebsiteTranslationChecks(unittest.TestCase):
         self.assertEqual(website_i18n.render_attributes(source, "guide", messages),
                          source.replace("Amount", "Montant", 1))
 
+    def test_prose_context_uses_only_active_shared_comments(self):
+        messages = {("page:guide", "Home"): "Accueil", ("shared", "Home"): "Sommaire"}
+        for name in ("header", "footer", "sharing"):
+            with self.subTest(region=name):
+                start = f"<!-- website:{name}:start -->"
+                end = f"<!-- website:{name}:end -->"
+                example = f'<script>const example = "{start}";</script><template>{start}</template>'
+                region = f'{start}<a>Home</a><template>{end}</template>Home{end}'
+                source = f'<body>{example}<p>Home</p>{region}<p>Home</p></body>'
+                self.assertEqual(
+                    website_i18n.render_prose(source, "guide", messages),
+                    f'<body>{example}<p>Accueil</p>{region.replace("Home", "Sommaire")}<p>Accueil</p></body>',
+                )
+
+    def test_attribute_context_ignores_header_examples_in_script_and_template(self):
+        source = ('<script>const example = "<!-- website:header:start -->";</script>'
+                  '<img alt="Local"><template><!-- website:header:start --></template><img alt="Local">'
+                  '<!-- website:header:start --><img alt="Shared">'
+                  '<!-- website:header:end --><img alt="Local">')
+        messages = {("page:guide", "Local"): "Page", ("shared", "Shared"): "Commun"}
+        self.assertEqual(website_i18n.render_attributes(source, "guide", messages),
+                         source.replace('alt="Local"', 'alt="Page"').replace('alt="Shared"', 'alt="Commun"'))
+
     def test_attribute_context_tracks_shared_header_boundaries(self):
         source = ('<img alt="Before"><!-- website:header:start -->'
                   '<img alt="Inside" title="Label"><!-- website:header:end --><img alt="After">')
@@ -5242,6 +5344,22 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertIn("#local", svg[0][0].get("style"))
             self.assertEqual(svg[1][0].get("style"), "fill:url(colors.svg#red)")
 
+    def test_localized_figure_scripts_keep_shared_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            path = site / "assets/figures/demo.svg"
+            path.parent.mkdir(parents=True)
+            source = ('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
+                      '<script href="../player.js?v=1"/><script xlink:href="init.js"/>'
+                      '<script href="https://example.org/app.js"/><g xml:base="https://example.org/">'
+                      '<script href="remote.js"/></g></svg>')
+            edits = website_i18n.figure_resource_edits(website_i18n.FigureDocument(source), path, site, "fr", set())
+            rendered = ET.fromstring(website_i18n.apply_edits(source, edits))
+            self.assertEqual(rendered[0].get("href"), "../../../player.js?v=1")
+            self.assertEqual(rendered[1].get("{http://www.w3.org/1999/xlink}href"), "../../../figures/init.js")
+            self.assertEqual(rendered[2].get("href"), "https://example.org/app.js")
+            self.assertEqual(rendered[3][0].get("href"), "remote.js")
+
     def test_localized_figure_links_reach_shared_downloads(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -5496,6 +5614,23 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 ("runtime", "Play"), ("runtime", "Pause"), ("runtime", "Reset"),
             })
 
+    def test_runtime_language_does_not_gate_translation_on_inactive_scripts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            (site / "assets").mkdir(parents=True)
+            for name in ("Inactive", "Legacy", "Explicit", "Empty"):
+                (site / "assets" / f"{name}.js").write_text(f't("{name}");')
+            page = site / "index.html"
+            page.write_text(
+                '<script language="vbscript" src="assets/Inactive.js"></script>'
+                '<script language="JavaScript" src="assets/Legacy.js"></script>'
+                '<script language="vbscript" type="module" src="assets/Explicit.js"></script>'
+                '<script language="vbscript" type="" src="assets/Empty.js"></script>'
+            )
+            self.assertEqual(required_messages(root, page, []),
+                             {("runtime", name) for name in ("Legacy", "Explicit", "Empty")})
+
     def test_script_data_blocks_do_not_require_runtime_translations(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -5582,6 +5717,29 @@ class WebsiteTranslationChecks(unittest.TestCase):
             keys = required_messages(root, page, template, runtime_labels=[])
             self.assertIn(("figure:flow.svg", "Start"), keys)
             self.assertNotIn(("figure:other.svg", "Start"), keys)
+
+    def test_inline_svg_paints_follow_edition_and_require_figure_labels(self):
+        from website_references import html_references
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/guide/index.html"
+            page.parent.mkdir(parents=True)
+            source = ('<svg><rect fill="url(../assets/figures/map.svg#key)" filter="url(#local)"/>'
+                      '<path stroke="url(../assets/colors.svg#red)"/></svg>'
+                      '<template><svg><g fill="url(../assets/figures/old.svg)"/></svg></template>')
+            page.write_text(source)
+            template = [polib.POEntry(msgctxt="figure:" + name, msgid="Key") for name in ("map.svg", "old.svg")]
+            keys = required_messages(root, page, template, runtime_labels=[])
+            self.assertIn(("figure:map.svg", "Key"), keys)
+            self.assertNotIn(("figure:old.svg", "Key"), keys)
+            result = website_i18n.rewrite_edition_tags(
+                root, page, source, {"code": "fr"}, figures={"assets/figures/map.svg"},
+            )
+            self.assertCountEqual(html_references(result, include_css=True), [
+                "../../assets/localized/fr/figures/map.svg#key", "#local", "../../assets/colors.svg#red",
+            ])
+            self.assertIn("url(../assets/figures/old.svg)", result)
 
     def test_inline_svg_stylesheet_uses_translated_figures_and_shared_assets(self):
         from website_references import html_references
@@ -6341,6 +6499,24 @@ class WebsiteTranslationChecks(unittest.TestCase):
         result = website_i18n.render_attributes(rendered, "guide", messages)
         self.assertIn('<textarea name="query" placeholder="Saisir">Read &amp; write</textarea>', result)
         self.assertIn("<p>Lire et écrire</p>", result)
+
+    def test_named_select_preserves_implicit_option_values_during_translation(self):
+        source = ('<select name="mode"><option label="Preview">Read &amp; write'
+                  '<optgroup label="Modes"><option>Review<option value="">Choose'
+                  '<option value="edit">Edit</optgroup></select><p>Review</p>')
+        messages = {("page:guide", text): translated for text, translated in (
+            ("Preview", "Aperçu"), ("Modes", "Modes"), ("Review", "Réviser"),
+            ("Choose", "Choisir"), ("Edit", "Modifier"),
+        )}
+        units = prose_units(source, "guide")
+        self.assertEqual([unit[1] for unit in units], ["Choose", "Edit", "Review"])
+        rendered = website_i18n.render_prose(source, "guide", messages, units=units)
+        self.assertEqual(
+            website_i18n.render_attributes(rendered, "guide", messages),
+            '<select name="mode"><option label="Aperçu">Read &amp; write'
+            '<optgroup label="Modes"><option>Review<option value="">Choisir'
+            '<option value="edit">Modifier</optgroup></select><p>Réviser</p>',
+        )
 
     def test_input_captions_translate_without_rewriting_submitted_values(self):
         source = ('<input type="BUTTON" value="Preview"><input type="reset" value="Clear">'

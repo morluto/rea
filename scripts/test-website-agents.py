@@ -1000,6 +1000,24 @@ class AgentPublishingChecks(unittest.TestCase):
                     "https://rea.tools/guides/demo/chart%20(1.png",
                 ])
 
+    def test_exclamation_before_a_link_does_not_embed_an_image(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
+                            '<h2>Example</h2><p>Done!<a href="next">Continue</a></p>'
+                            '<code>run!</code><img src="real.png" alt="Photo"></section></main></body></html>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                rendered = BeautifulSoup(MarkdownIt().render(content), "html.parser")
+                self.assertEqual([a.get("href") for a in rendered.find_all("a")],
+                                 ["https://rea.tools/guides/demo/next"])
+                self.assertEqual([img.get("alt") for img in rendered.find_all("img")], ["Photo"])
+                self.assertIn("Done!Continue", rendered.get_text())
+                self.assertIn("run!", rendered.get_text())
+
     def test_literal_link_syntax_does_not_create_exported_links(self):
         from website_references import markdown_references
 

@@ -250,7 +250,10 @@ def link_requires_file(attributes):
         "audio", "font", "image", "script", "style", "track", "video",
     }:
         return True
-    return not {"stylesheet", "icon", "apple-touch-icon", "mask-icon", "modulepreload"}.isdisjoint(relations)
+    return not {
+        "stylesheet", "icon", "apple-touch-icon", "apple-touch-icon-precomposed",
+        "apple-touch-startup-image", "mask-icon", "manifest", "modulepreload",
+    }.isdisjoint(relations)
 
 
 class HtmlReferences(PageMetadata):
@@ -698,6 +701,13 @@ def guide_object(pairs):
     return fields
 
 
+def guide_fragment(page, value):
+    fragment, directive = split_browser_fragment(value)
+    if page and fragment not in page.ids and fragment not in page.named_anchors:
+        fragment = unquote(fragment)
+    return fragment, directive
+
+
 def check_guide_index(path, site, pages, errors, check_local_reference, check_fragment):
     label = path.relative_to(site).as_posix()
     source = read_utf8(path, label, errors)
@@ -749,15 +759,17 @@ def check_guide_index(path, site, pages, errors, check_local_reference, check_fr
                     or (language and edition != path.parent)):
                 errors.append(f"{label}: expected an edition-relative HTML guide: {route}")
                 continue
-            fragment, directive = split_browser_fragment(url.fragment)
-            if page and fragment not in page.ids and fragment not in page.named_anchors:
-                fragment = unquote(fragment)
-            destination = (target, url.query, fragment, directive)
+            destination = (target, url.query, guide_fragment(page, url.fragment))
             if destination in targets and not repeated:
                 errors.append(f"{label}: duplicate guide path: {route}")
             targets.add(destination)
+            sections = set()
             section_links = (f"{route}#{fragment}" for _, fragment in guide["sections"])
             for reference, section_url, _ in checked_references(section_links, label, errors):
+                key = guide_fragment(page, section_url.fragment)
+                if key in sections:
+                    errors.append(f"{label}: duplicate guide section: {reference}")
+                sections.add(key)
                 check_fragment(target, label, reference, section_url.fragment)
 
 
