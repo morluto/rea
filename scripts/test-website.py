@@ -1954,6 +1954,18 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             snapshot = WEBSITE.collect_contributors()
         self.assertEqual(snapshot["contributors"], [{**person, "commits": 1}])
 
+    def test_avatar_sizes_preserve_other_query_fields(self):
+        import website_contributor_grid
+
+        base = "https://avatars.githubusercontent.com/u/1"
+        address = base + "?v=4&s=12&tag=a&empty=&tag=b&%73=18"
+        expected = base + "?v=4&tag=a&empty=&tag=b&s="
+        self.assertEqual(WEBSITE.sized_avatar(address, 112), expected + "112")
+        with patch.object(website_contributor_grid, "urlopen", side_effect=OSError) as request:
+            with self.assertRaises(OSError):
+                website_contributor_grid.avatar({"avatar_url": address})
+            request.assert_called_once_with(expected + "64", timeout=30)
+
     def test_invalid_user_avatar_paths_do_not_bypass_identity_checks(self):
         with tempfile.TemporaryDirectory() as directory:
             person = {"id": 42, "type": "User", "login": "reader", "commits": 1,
