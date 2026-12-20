@@ -61,6 +61,20 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertEqual(index.read_text(), "handwritten")
             self.assertFalse(page.with_suffix(".md").exists())
 
+    def test_markdown_collision_between_generated_downloads_keeps_both_pages(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            pages = [site / "guide.HTML", site / "guide.html"]
+            pages[0].write_text("<head></head><main>First</main>")
+            if pages[1].exists():
+                self.skipTest("requires case-sensitive filenames")
+            pages[1].write_text("<head></head><main>Second</main>")
+            originals = [page.read_bytes() for page in pages]
+            with self.assertRaisesRegex(ValueError, "guide.md"):
+                prepare_markdown(site)
+            self.assertEqual([page.read_bytes() for page in pages], originals)
+            self.assertFalse((site / "guide.md").exists())
+
     def test_markdown_collision_on_later_page_keeps_earlier_pages_unchanged(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
