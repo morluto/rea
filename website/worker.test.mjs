@@ -657,3 +657,18 @@ await test("a failed discard cannot replace the selected representation", async 
     );
   }
 });
+
+await test("retryable sidecar responses cannot cache HTML across Accept values", async () => {
+  for (const markdownStatus of [408, 429]) {
+    for (const accept of ["text/html", "text/markdown"]) {
+      const response = await fetchAsset(
+        "/guide/",
+        { headers: { Accept: accept, "If-None-Match": '"html"' } },
+        { markdownStatus },
+      );
+      assert.equal(response.status, 304);
+      assert.equal(response.headers.get("Vary"), "Accept");
+      assert.doesNotMatch(response.headers.get("Link"), /text\/markdown/);
+    }
+  }
+});
