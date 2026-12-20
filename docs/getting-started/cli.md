@@ -624,7 +624,18 @@ names together. If any name cannot be resolved, no files are written.
 rea extract-artifact ./app.jar --jar-class '{"internal_name":["app/Main","app/Main$Options"],"java_release":17}' --json
 ```
 
-Use each returned file path with `inspect-artifact`. The selector checks the
+Read `normalized_result.artifacts[].relative_path` before pairing the files
+with the requested classes. REA selects each class independently and lists
+the results in path order. For example, suppose a multi-release JAR has
+both base classes and only `Main` has a Java 17 override.
+
+| Requested release | First result                          | Second result            |
+| ----------------- | ------------------------------------- | ------------------------ |
+| 8                 | `app/Main$Options.class`              | `app/Main.class`         |
+| 17                | `META-INF/versions/17/app/Main.class` | `app/Main$Options.class` |
+
+The same request order can put `Main` at different array indexes. Use
+each returned file path with `inspect-artifact`. The selector checks the
 manifest before choosing a versioned entry and refuses ambiguous results.
 Java looks up the stored UTF-8 name. If a ZIP Unicode Path field or legacy
 encoding changes the displayed path, JAR inventory preserves the lookup name in
