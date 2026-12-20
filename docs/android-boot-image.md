@@ -35,13 +35,19 @@ Entry names that are empty, `.`, `..`, or contain `/` become
 `-<index>`. If that name is already used, the suffix gains another number
 until the path is unique.
 
-To match a vendor_boot v4 fragment to its table entry, check the child's
-`format_metadata.name_bytes_hex`. For example, two names can start with
+When different vendor_boot v4 names normalize to the same path, compare
+the children's `format_metadata.name_bytes_hex`. For example, two names can start with
 `c3 a9` (é) and `65 cc 81` (e plus a combining acute accent), each padded
 with zeros to 32 bytes. In either order the first fragment gets
 `vendor_ramdisk/é` and the second gets `vendor_ramdisk/é-1`. The suffix
 identifies the collision in this table. The raw field tells you
 which spelling that entry used.
+
+Entries with identical stored names share the same `name_bytes_hex`.
+Within one image, use `format_metadata.index` to match a child to its
+table row and `source_location.offset` and `source_location.length` to
+match its stored fragment range. The index and generated path follow
+the order of that image's entries.
 
 OS version and security patch level are decoded from the packed `os_version`
 word. A month outside 1 through 12 leaves the patch level null and keeps
