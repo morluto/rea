@@ -242,11 +242,13 @@ When both kinds occur, `coverage.status` is `unknown`.
 
 ELF symbol names come from at most 65536 symbols across all `SHT_SYMTAB` and
 `SHT_DYNSYM` tables together, and section `REL` / `RELA` relocations from at
-most 1048576 records across all relocation sections together. Mach-O symbol
-names come from at most 65536 symbols across all `LC_SYMTAB` commands
-together; a repeated `LC_SYMTAB` over the same ranges is ignored with a
-limitation. Reaching any of these budgets makes the report `incomplete` with a
-limitation.
+most 1048576 records across all relocation sections together. Mach-O object
+sections likewise stop relocation scanning after 1048576 records across all
+sections; slots whose relocations were not read are listed as unresolved.
+Mach-O symbol names come from at most 65536 symbols across all `LC_SYMTAB`
+commands together; a repeated `LC_SYMTAB` over the same ranges is ignored with
+a limitation. Reaching any of these budgets makes the report `incomplete` with
+a limitation.
 
 A symbol name that cannot be read, because its string table is missing, its
 offset lies outside the table, or its terminator cannot be established, is

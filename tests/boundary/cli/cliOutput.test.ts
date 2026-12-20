@@ -415,7 +415,7 @@ describe("CLI output filter slice validation", () => {
   workspaceCliTest(
     "rejects non-integer array indices with a CLI filter error",
     async ({ cli }) => {
-      for (const index of ["1.75", "-1.75"]) {
+      for (const index of ["1.75", "-1.75", "[0"]) {
         const result = await cli.run(
           freshProviderFilter(`capabilities[${index}].provider.id`),
         );

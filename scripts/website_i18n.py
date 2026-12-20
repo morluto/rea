@@ -24,6 +24,7 @@ from website_references import (
     css_references, rewrite_stylesheet_urls, SVG_URL_PRESENTATION_ATTRIBUTES, svg_presentation_urls,
     declaration_urls, local_reference, reference_attributes, refresh_target, rewrite_declaration_urls,
     SVG_FILE_ELEMENTS, preserve_empty_delimiters, split_reference, srcset_attribute, srcset_candidates, srcset_references,
+    url_path_requires_directory,
 )
 
 
@@ -580,6 +581,11 @@ def document_prose_units(document, path):
     source = document.source
     units = []
     shared_bounds = document.shared_regions.values()
+    submitted_lists = {
+        node.attrs["list"] for node in document.nodes
+        if node.namespace == "html" and node.tag == "input" and not node.in_template
+        and node.attrs.get("name") and node.attrs.get("list")
+    }
 
     def context(start):
         if any(begin < start < end for begin, end in shared_bounds):
@@ -615,10 +621,12 @@ def document_prose_units(document, path):
             return
         if node.namespace == "html" and node.tag == "option" and "value" not in node.attrs:
             owner = node.parent
-            while owner and owner.tag not in {"select", "datalist"}:
+            while owner:
+                if owner.tag == "datalist" and owner.attrs.get("id") in submitted_lists:
+                    return
+                if owner.tag == "select" and owner.attrs.get("name"):
+                    return
                 owner = owner.parent
-            if owner and owner.tag == "select" and owner.attrs.get("name"):
-                return
         if node.tag in PROSE and inline(node) and node.children:
             text, slots = unit_text(document, node)
             if translatable(PLACEHOLDER.sub("", text).strip()):
@@ -1102,7 +1110,7 @@ def relative_reference(reference, source_path, output_path, site, available, cod
     if relative.as_posix() in figures and code != "en":
         relative = localized_figure_path(relative, code)
     destination = os.path.relpath(site / relative, output_path.parent).replace(os.sep, "/")
-    if parsed.path.endswith("/") and not destination.endswith("/"):
+    if url_path_requires_directory(parsed.path) and not destination.endswith("/"):
         destination += "/"
     result = urlunsplit(("", "", quote(destination, safe="/"), parsed.query, parsed.fragment))
     return preserve_empty_delimiters(reference, result)

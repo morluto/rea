@@ -14,7 +14,10 @@ import { z } from "zod";
 import * as canonicalInventory from "../../../src/artifacts/inventory/scanCanonical.js";
 import { AsarArtifactReader } from "../../../src/artifacts/AsarArtifactReader.js";
 import { JavaScriptJsonDocuments } from "../../../src/application/javascript/JavaScriptJsonDocuments.js";
-import { DirectoryArtifactReader } from "../../../src/resources/index.js";
+import {
+  ArtifactResourceScope,
+  DirectoryArtifactReader,
+} from "../../../src/resources/index.js";
 import { JavaScriptAnalysisWorker } from "../../../src/javascript/analysis/JavaScriptAnalysisWorker.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
@@ -481,6 +484,64 @@ it("stops scanning preload package scopes before acquiring a source worker", asy
   } finally {
     await teardown(controller, observed, call);
   }
+});
+
+it("cancels after preload analyzer cleanup without acquiring the main analyzer", async () => {
+  const test = await fixture();
+  const root = await oneFileApplication();
+  await writeFile(join(root, "package.json"), '{"type":"module"}');
+  const closing = phaseGate();
+  const release = ArtifactResourceScope.prototype.release;
+  const releases: Array<{ resource: string; outcome: string }> = [];
+  vi.spyOn(ArtifactResourceScope.prototype, "release").mockImplementation(
+    async function (this: ArtifactResourceScope, owner) {
+      if (owner.kind !== "javascript-source-analysis")
+        return release.call(this, owner);
+      if (releases.length === 0) await closing.hold();
+      const outcome = await release.call(this, owner);
+      releases.push({ resource: owner.resource, outcome: outcome.kind });
+      return outcome;
+    },
+  );
+  const observed = observeToolCall(TOOL, { kind: "none" });
+  const controller = new AbortController();
+  const reason = new Error("cancel during preload analyzer cleanup");
+  const call = startCall(test.client, root, controller.signal);
+  try {
+    await closing.reached(call, "preload analyzer cleanup");
+    controller.abort(reason);
+    await observed.cancelled(
+      SERVER_SIDE,
+      "preload cleanup cancellation delivery",
+    );
+    closing.release();
+    expect(await call).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    await observed.settled(SERVER_SIDE, "preload cleanup settlement");
+    expect(parseMcpToolError(await test.delivered()).error.code).toBe(
+      "cancelled",
+    );
+    expect(releases).toEqual([
+      { resource: "JavaScript preload discovery", outcome: "released" },
+    ]);
+    expect(observed.replies).toEqual([]);
+    await expect(test.client.ping()).resolves.toEqual({});
+  } finally {
+    closing.release();
+    await teardown(controller, observed, call);
+  }
+
+  const control = await test.client.callTool(analysisCall(root));
+  expect(parseEvidence(control.structuredContent).operation).toBe(TOOL);
+  expect(releases.slice(1)).toEqual([
+    { resource: "JavaScript preload discovery", outcome: "released" },
+    {
+      resource: expect.stringMatching(/^JavaScript source analyzer for /u),
+      outcome: "released",
+    },
+  ]);
 });
 
 it("cancels between files of a multi-file application, keeping the parsed files", async () => {

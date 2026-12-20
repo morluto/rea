@@ -53,8 +53,8 @@ MCP's `open_binary` can select an incomplete file. In both the CLI and MCP,
 inspection and extraction report `truncated` with `available_bytes` and
 `required_bytes` in two cases.
 
-- Below 27 bytes, the file ends immediately after `DfuSe` or has version 1
-  after that signature. The minimum is 27 bytes.
+- Below 27 bytes, the file ends within or immediately after `DfuSe`, or
+  has version 1 after the signature. The minimum is 27 bytes.
 - At 27 bytes or more, the file starts with `DfuSe` and version 1, lacks a
   valid suffix and ends before `DFUImageSize`. REA reports the declared size
   as `required_bytes`.
@@ -65,6 +65,8 @@ suffix can go unrecognized. Obtain the complete update from its source
 before retrying.
 
 Recognition uses file bytes. The container formats are `uf2` and `dfuse`.
+When a file contains only `D`, general artifact recognition selects `dds`
+because that byte also starts the DDS signature.
 
 ## UF2 regions and metadata
 

@@ -182,7 +182,10 @@ export default {
       }
     }
     const original = await env.ASSETS.fetch(probe);
-    if (multipartRanges(original) && !probeChanged)
+    if (
+      !probeChanged &&
+      (multipartRanges(original) || [412, 416].includes(original.status))
+    )
       return varyOnAccept(new Response(original.body, original));
     const originalType = mediaType(original);
     const isHtml =

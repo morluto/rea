@@ -330,7 +330,7 @@ class HtmlReferences(PageMetadata):
         if tag == "a" and attributes.get("name"):
             self.has_named_anchors = True
         identifier = attributes.get("id")
-        if namespace == "html" and "id" in attributes and not valid_html_id(identifier):
+        if "id" in attributes and not valid_html_id(identifier):
             self.invalid_ids.append(identifier or "")
         if identifier is not None:
             if identifier in self.ids:
@@ -1015,7 +1015,7 @@ def check_site(site, *, edition_codes=None, rtl_codes=None):
             identifier = element.get("id")
             if identifier is None:
                 continue
-            if not HTML_IDREF_TOKENS.fullmatch(identifier):
+            if not valid_html_id(identifier):
                 errors.append(f"{label}: invalid SVG ID {identifier!r}")
             if identifier in identifiers:
                 errors.append(f"{label}: duplicate SVG ID {identifier!r}")
@@ -1050,7 +1050,7 @@ def check_site(site, *, edition_codes=None, rtl_codes=None):
 
 class WorkflowLoader(yaml.SafeLoader):
     yaml_implicit_resolvers = {
-        initial: [rule for rule in rules if rule[0] != "tag:yaml.org,2002:bool"]
+        initial: [rule for rule in rules if rule[0] not in ("tag:yaml.org,2002:bool", "tag:yaml.org,2002:null")]
         for initial, rules in yaml.SafeLoader.yaml_implicit_resolvers.items()
     }
 

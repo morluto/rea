@@ -755,6 +755,15 @@ Selecting a body allows that lookup even when full header values are omitted
 from Evidence. Views use any retained type declarations to interpret captures
 that predate `media_type_source`. Earlier REA versions can reject captures
 that include the new field.
+
+A captured body can have `media_type: null` even when the response has
+a single `Content-Type` field. For example, a combined value of
+`application/json; charset=utf-8, application/octet-stream` leaves the
+type unknown. A comma inside a quoted parameter is different. Two
+identical fields with `application/json; note="one,two"` retain that value.
+Check `body.state` and `body.bytes` separately to determine whether REA
+captured the body.
+
 Headers preserve producer order and duplicates. Authorization,
 Proxy-Authorization, Cookie, and Set-Cookie values are null with
 `redacted: true`; ordinary values remain intact. Declared UTF-8 secret values
@@ -837,6 +846,14 @@ jq -e '.normalized_result' before-capture.json > before-scenario.json &&
   jq -e '.normalized_result' after-capture.json > after-scenario.json &&
   rea compare-web-captures before-scenario.json after-scenario.json --json
 ```
+
+You can run this comparison after both browser processes have exited.
+The reply can still show `provider.id: "rea-cdp-browser"` and
+`mode: "launch"` in `parameters.before_browser` and
+`parameters.after_browser`. The two modes describe the saved captures.
+Check `operation: "compare_web_captures"` and
+`parameters.comparison_kind: "browser_scenario"` to identify the local
+comparison. It neither connects to a live target nor replays the actions.
 
 Read `normalized_result.overall_status` in the comparison reply.
 Steps align only by exact, unique `step_id`.
