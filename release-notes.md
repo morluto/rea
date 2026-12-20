@@ -2775,6 +2775,7 @@
 * **gpu:** correct default CLI delivery for code object inventories ([#21361](https://github.com/morluto/rea/issues/21361)) ([c7c957c](https://github.com/morluto/rea/commit/c7c957c07982163256d38a499176ef013e7def35))
 * **gpu:** describe the oversized page fallback ([c6f4c38](https://github.com/morluto/rea/commit/c6f4c38f31570e0dbc9f363d6c2ac88c8b83a51d))
 * **gpu:** state the truncated result for a file cut inside the DDS magic ([#22113](https://github.com/morluto/rea/issues/22113)) ([fc7df0d](https://github.com/morluto/rea/commit/fc7df0dfe4ce301b504afe9aa5c8bcceba3437ee))
+* **gradle:** interpret rich versions beyond the displayed selector ([#22288](https://github.com/morluto/rea/issues/22288)) ([0724df8](https://github.com/morluto/rea/commit/0724df811821ee69685ddba7c1fcc3794e60cc60))
 * **gradle:** map unresolved version indexes to dependency and constraint rows ([#20653](https://github.com/morluto/rea/issues/20653)) ([1952d21](https://github.com/morluto/rea/commit/1952d21da6d198eb131c6050c11a1e8ded9bc7db))
 * **guidance:** explain how to continue and restart a paged search ([#21260](https://github.com/morluto/rea/issues/21260)) ([e7ba250](https://github.com/morluto/rea/commit/e7ba250eafb7aa8559ea7997b85cf14920456901))
 * **guide:** distinguish npx setup refreshes from global updates ([#20637](https://github.com/morluto/rea/issues/20637)) ([0ee3d50](https://github.com/morluto/rea/commit/0ee3d50de1508ac1d40011e6c00bcae03f0a0295))
