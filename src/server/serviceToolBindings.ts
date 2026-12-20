@@ -33,7 +33,7 @@ import type { PacketCaptureService } from "../application/captures/PacketCapture
 import type { FirmwareAnalysisService } from "../application/firmware/FirmwareAnalysisService.js";
 import { recordEvidenceSources } from "../application/investigation/recordEvidenceSources.js";
 import type { JavaScriptRecoveryService } from "../application/javascript/JavaScriptRecoveryService.js";
-import type { SignalRecordingService } from "../application/signals/SignalRecordingService.js";
+import { bindSignalRecordingTools } from "./signals/signalRecordingToolBindings.js";
 import { OFFLINE_INSPECTION_TOOL_BINDINGS } from "./offlineInspectionToolBindings.js";
 import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
 import type { WorkflowSession } from "../application/SessionWorkflowEvidence.js";
@@ -213,16 +213,7 @@ const SERVICE_TOOL_BINDINGS = {
       run: (input, options) => service.inspectFields(input, options),
     },
   })) satisfies Bind<PacketCaptureService>,
-  signalRecording: ((service) => ({
-    decode_signal_recording: {
-      admission: "application",
-      run: (input, options) => service.decode(input, options),
-    },
-    inspect_signal_decoders: {
-      admission: "sdk",
-      run: (input, options) => service.inspectDecoders(input, options),
-    },
-  })) satisfies Bind<SignalRecordingService>,
+  signalRecording: bindSignalRecordingTools,
   firmwareAnalysis: ((service) =>
     contractServiceBindings(service, [
       "inspect_firmware_regions",

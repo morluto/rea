@@ -358,7 +358,8 @@ class HtmlReferences(PageMetadata):
                          or namespace == "svg" and tag in INLINE_FILE_TAGS and attribute in {"href", "xlink:href"}
                          or attribute == "href" and tag == "link"
                          and link_requires_file(attributes))
-                self.references.append((reference, attribute == selected_fragment_href, not asset))
+                svg_target = attribute == selected_fragment_href
+                self.references.append((reference, svg_target, not (asset or svg_target)))
         candidate_attribute = srcset_attribute(tag, attributes)
         if candidate_attribute is not None and candidate_attribute in attributes:
             found_candidate = False
@@ -856,7 +857,7 @@ def check_site(site, *, edition_codes=None, rtl_codes=None):
             return
         if stylesheet and target.suffix.lower() == ".css":
             stylesheet_links.setdefault(path, set()).add(target)
-        if checks_svg_fragment and url.fragment and (url.path or not url.query):
+        if checks_svg_fragment and url.fragment:
             check_svg_fragment(target, label, reference, unquote(url.fragment), document_links=document_links)
 
     for path in html_documents(site):

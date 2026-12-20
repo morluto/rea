@@ -133,7 +133,9 @@ def github_target(url):
                 raise InvalidLink("GitHub release download needs a tag")
         if parts[3:] == ["latest"]:
             return GitHubTarget(f"{repo}/releases/latest", is_release=True)
-        if len(parts) == 6 and parts[3:5] == ["latest", "download"]:
+        if parts[3:5] == ["latest", "download"]:
+            if len(parts) != 6:
+                raise InvalidLink("Latest release download needs a single asset name")
             return GitHubTarget(f"{repo}/releases/latest", release_asset=parts[5], is_release=True)
         if len(parts) >= 5 and parts[3] == "tag":
             tag = "/".join(parts[4:])
