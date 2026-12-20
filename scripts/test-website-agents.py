@@ -427,6 +427,20 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertEqual(guide["sections"], [["Get started", "intro"]])
             self.assertIn("<span hidden>Draft<i hidden>Nested</i></span>", page.read_text())
 
+    def test_hidden_main_decorations_stay_out_of_search_and_downloads(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/index.html"
+            page.parent.mkdir()
+            page.write_text('<head></head><main><h1>Guide<span aria-hidden="TRUE">Icon</span></h1>'
+                            '<p aria-hidden="True">Decoration</p><p aria-hidden="false">Keep</p></main>')
+            prepare_markdown(site)
+            guide, = json.loads((site / "guide-search.json").read_text())
+            self.assertEqual(guide["title"], "Guide")
+            download = page.with_suffix(".md").read_text()
+            self.assertNotIn("Decoration", download)
+            self.assertIn("Keep", download)
+
     def test_hidden_main_does_not_replace_the_active_guide(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
