@@ -96,7 +96,8 @@ async function initializeAegisDemo() {
     await updateTime(Number(clock.value));
   });
   demo.querySelectorAll("[data-aegis-time]").forEach((button) => {
-    button.addEventListener("click", async () => {
+    button.addEventListener("click", async (event) => {
+      if (event.defaultPrevented) return;
       clock.value = button.getAttribute("data-aegis-time");
       await updateTime(Number(clock.value));
     });
@@ -104,7 +105,8 @@ async function initializeAegisDemo() {
 
   const checkButton = document.querySelector("[data-aegis-check]");
   checkButton.disabled = false;
-  checkButton.addEventListener("click", async () => {
+  checkButton.addEventListener("click", async (event) => {
+    if (event.defaultPrevented) return;
     if (checkButton.getAttribute("aria-disabled") === "true") return;
     checkButton.setAttribute("aria-disabled", "true");
     checkLabel = () => t("Checking…");
