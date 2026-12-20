@@ -360,6 +360,93 @@ describe("served updates and deletes", () => {
     expectReloadsUnchanged(books);
   });
 
+  it("withholds a delete when a numeric receipt could be the count", () => {
+    const books = servedFrom([
+      ...BOOK_INIT_ROWS,
+      ["DELETE", "/api/books/1", { deletedCount: 1 }, 200],
+      ["GET", "/api/books/1", BOOK_NOT_FOUND, 404],
+    ]);
+    expect(books.state.writes.get("delete_books_by_id")).toMatchObject({
+      served: false,
+      reason: "unconfirmed",
+    });
+  });
+
+  it("does not treat a numeric update count as a book id", () => {
+    const first = { id: 1, title: "Sun" };
+    const second = { id: 2, title: "Moon" };
+    const changed = { id: 1, title: "Cloud" };
+    const books = servedFrom([
+      ["GET", "/api/books", [first, second]],
+      ["GET", "/api/books/1", first],
+      ["GET", "/api/books/2", second],
+      ["PATCH", "/api/books/1", { affectedRows: 1 }, 200, { title: "Cloud" }],
+      ["GET", "/api/books/1", changed],
+      ["GET", "/api/books", [changed, second]],
+      ["PATCH", "/api/books/1", { affectedRows: 1 }, 200, { title: "Sun" }],
+      ["GET", "/api/books/1", first],
+      ["GET", "/api/books", [first, second]],
+    ]);
+    expect(books.state.writes.get("patch_books_by_id")).toMatchObject({
+      served: false,
+      reason: "unconfirmed",
+    });
+  });
+
+  it.each([
+    [2, true],
+    [1, false],
+  ] as const)(
+    "checks a second numeric receipt of %i against a different target",
+    (value, served) => {
+      const books = servedFrom([
+        ...BOOK_INIT_ROWS,
+        ["DELETE", "/api/books/1", { removed: 1 }, 200],
+        ["GET", "/api/books/1", BOOK_NOT_FOUND, 404],
+        ["DELETE", "/api/books/2", { removed: value }, 200],
+        ["GET", "/api/books/2", BOOK_NOT_FOUND, 404],
+      ]);
+      expect(books.state.writes.get("delete_books_by_id")?.served).toBe(served);
+      if (served)
+        expect(books.answer("delete_books_by_id", { id: "2" }).body).toEqual({
+          removed: 2,
+        });
+    },
+  );
+
+  it("rejects a later conflicting receipt after two matching targets", () => {
+    const a = { id: 1, title: "Sun" };
+    const b = { id: 2, title: "Moon" };
+    const c = { id: 3, title: "Sky" };
+    const books = servedFrom([
+      ["GET", "/api/books", [a, b, c]],
+      ["GET", "/api/books/1", a],
+      ["GET", "/api/books/2", b],
+      ["GET", "/api/books/3", c],
+      ["DELETE", "/api/books/1", { removed: 1 }, 200],
+      ["GET", "/api/books/1", BOOK_NOT_FOUND, 404],
+      ["DELETE", "/api/books/2", { removed: 2 }, 200],
+      ["GET", "/api/books/2", BOOK_NOT_FOUND, 404],
+      ["DELETE", "/api/books/3", { removed: 1 }, 200],
+      ["GET", "/api/books/3", BOOK_NOT_FOUND, 404],
+    ]);
+    expect(books.state.writes.get("delete_books_by_id")).toMatchObject({
+      served: false,
+      reason: "unconfirmed",
+    });
+  });
+
+  it("still substitutes a string identity in a single receipt", () => {
+    const books = servedFrom([
+      ...BOOK_INIT_ROWS,
+      ["DELETE", "/api/books/1", { removed: "1" }, 200],
+      ["GET", "/api/books/1", BOOK_NOT_FOUND, 404],
+    ]);
+    expect(books.answer("delete_books_by_id", { id: "2" }).body).toEqual({
+      removed: "2",
+    });
+  });
+
   it("removes a deleted book; a later read answers the recorded 404 as a missing entity", () => {
     const books = servedFrom();
     expect(books.answer("delete_books_by_id", { id: "2" })).toMatchObject({
