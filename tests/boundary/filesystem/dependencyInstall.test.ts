@@ -88,6 +88,22 @@ describe("dependency install freshness", () => {
   });
 
   it.each([
+    "package.json",
+    "package-lock.json",
+    "node_modules/.package-lock.json",
+    "node_modules/alpha/package.json",
+  ])("accepts a single leading UTF-8 BOM in %s", async (path) => {
+    const root = await fixture();
+    const file = join(root, path);
+    await writeFile(file, "\uFEFF" + (await readFile(file, "utf8")));
+    const result = spawnSync(process.execPath, [script], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    expect(result.status, result.stderr).toBe(0);
+  });
+
+  it.each([
     [
       {
         dependencies: { alpha: "1.0.0" },
@@ -167,6 +183,9 @@ describe("dependency install freshness", () => {
   it.each([
     ['{"name":"alpha"}', "has no version"],
     ['{"name":', "is not valid JSON"],
+    ['\uFEFF\uFEFF{"version":"1.0.0"}', "is not valid JSON"],
+    [' \uFEFF{"version":"1.0.0"}', "is not valid JSON"],
+    ['\uFEFF{"version":"0.9.0"}', 'version "0.9.0", expected 1.0.0'],
   ])(
     "rejects an unusable installed manifest (%s)",
     async (manifest, reason) => {

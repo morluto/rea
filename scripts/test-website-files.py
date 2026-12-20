@@ -60,6 +60,53 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
             "index.html: missing image map: #Named",
         ])
 
+    def test_image_maps_require_a_nonempty_local_hash_reference(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<map name="diagram"></map><img usemap="#diagram">'
+                '<img usemap="diagram"><img usemap="other.html#diagram"><img usemap>'
+                '<img usemap="#"><template><img usemap="inert"></template><div usemap="unused"></div>'
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "invalid usemap" in error], [
+            "index.html: invalid usemap: 'diagram'",
+            "index.html: invalid usemap: 'other.html#diagram'",
+            "index.html: invalid usemap: ''",
+            "index.html: invalid usemap: '#'",
+        ])
+
+    def test_dialog_commands_require_dialog_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<button command="SHOW-MODAL" commandfor="panel">Open</button>'
+                '<button command="request-close" commandfor="menu">Close</button>'
+                '<button command="show-popover" commandfor="menu">Show</button>'
+                '<button command="close" commandfor="settings">Close</button>'
+                '<button command="--refresh" commandfor="panel">Refresh</button>'
+                '<div id="panel"></div><dialog id="settings"></dialog><div popover id="menu"></div>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "commandfor" in error], [
+            "index.html: show-modal commandfor requires a dialog: panel",
+            "index.html: request-close commandfor requires a dialog: menu",
+        ])
+
+    def test_popover_commands_allow_script_handled_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<button command="show-popover" commandfor="target">Open</button>'
+                '<div id="target"></div>'
+                '<script>document.getElementById("target").addEventListener("command", '
+                '(event) => event.currentTarget.textContent = event.command);</script>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "commandfor" in error], [])
+
     def test_command_buttons_require_live_target_ids(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -130,6 +177,26 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
         self.assertEqual([error for error in errors if "form association" in error], [
             f"index.html: form association label[for] requires a labelable element: {target}"
             for target in ("panel", "secret", "drawing", "first-invalid")
+        ])
+
+    def test_input_list_requires_an_input_type_that_accepts_suggestions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<datalist id="choices"><option value="1"></datalist>'
+                '<input type="HIDDEN" list="choices"><input type="password" list="choices">'
+                '<input type="checkbox" list="choices"><input type="radio" list="choices">'
+                '<input type="file" list="choices"><input type="submit" list="choices">'
+                '<input type="image" list="choices"><input type="reset" list="choices">'
+                '<input type="button" list="choices"><input type="range" list="choices">'
+                '<input type="color" list="choices"><input type="unknown" list="choices">'
+                '<input list="choices"><template><input type="radio" list="choices"></template>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "input[list]" in error], [
+            f"index.html: input[list] does not apply to type={kind}: choices"
+            for kind in ("hidden", "password", "checkbox", "radio", "file", "submit", "image", "reset", "button")
         ])
 
     def test_output_for_requires_live_element_ids(self):
@@ -389,6 +456,26 @@ class WebsiteSrcsetChecks(unittest.TestCase):
             )
             errors = [error for error in VERIFY.check_site(site)[3] if ": empty " in error]
         self.assertEqual(errors, [
+            "index.html: empty imagesrcset on <link>",
+            "index.html: empty srcset on <source>",
+            "index.html: empty srcset on <img>",
+        ])
+
+    def test_responsive_image_separators_alone_supply_no_candidate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<link rel="preload" as="image" imagesrcset=", ,">'
+                '<link rel="preload" as="font" imagesrcset=",">'
+                '<picture><source srcset=",&#9;,"><img srcset=",,"></picture>'
+                '<img srcset=",, present,comma.png 1x, ,">'
+                '<template><img srcset=","></template>',
+                encoding="utf-8",
+            )
+            (site / "present,comma.png").touch()
+            _, references, _, errors = VERIFY.check_site(site)
+        self.assertEqual(references, 1)
+        self.assertEqual([error for error in errors if ": empty " in error], [
             "index.html: empty imagesrcset on <link>",
             "index.html: empty srcset on <source>",
             "index.html: empty srcset on <img>",
@@ -1630,12 +1717,12 @@ class WebsiteTranslationNamespaceChecks(unittest.TestCase):
 
     def test_text_and_entities_follow_the_active_parent_after_breakout(self):
         for content, expected in (
-            ('<svg><img alt="Diagram">Live &amp; caption</svg>', ["Live", "caption"]),
-            ('<math><p>First paragraph</p>Live &amp; caption</math>', ["First paragraph", "Live", "caption"]),
+            ('<svg><img alt="Diagram">Live &amp; caption</svg>', ["Live & caption"]),
+            ('<math><p>First paragraph</p>Live &amp; caption</math>', ["First paragraph", "Live & caption"]),
         ):
             source = f"<main>{content}</main>"
             messages = {("page:guide", text): text for text in expected}
-            messages.update({("page:guide", "Live"): "Texte", ("page:guide", "caption"): "visible"})
+            messages[("page:guide", "Live & caption")] = "Légende & texte"
             with self.subTest(content=content):
                 document = I18N.Document(source)
                 main = next(node for node in document.nodes if node.tag == "main")
@@ -1647,7 +1734,7 @@ class WebsiteTranslationNamespaceChecks(unittest.TestCase):
                 )
                 self.assertEqual(
                     I18N.render_prose(source, "guide", messages),
-                    source.replace("Live &amp; caption", "Texte &amp; visible"),
+                    source.replace("Live &amp; caption", "Légende &amp; texte"),
                 )
 
     def test_protected_foreign_content_stays_excluded_after_html_breakout(self):

@@ -1,3 +1,5 @@
+import { SolidityMetadataBindingProvider } from "../../src/evm/SolidityMetadataBindingProvider.js";
+import { verifySolidityMetadataInputSchema } from "../../src/domain/evm/solidityMetadataBinding.js";
 import { MavenGradleMetadataProvider } from "../../src/java/MavenGradleMetadataProvider.js";
 import { MavenGradleMetadataService } from "../../src/application/java/MavenGradleMetadataService.js";
 import { inspectMavenGradleMetadataInputSchema } from "../../src/domain/java/mavenGradleMetadata.js";
@@ -187,6 +189,55 @@ beforeEach(() => {
   fault.onClose = undefined;
   fault.readFailure = undefined;
   fault.laterReadFailure = undefined;
+});
+
+it("retains both file identities when metadata descriptor cleanup fails", async () => {
+  const root = await createTestTempDirectory("rea-metadata-close-");
+  const path = join(root, "runtime.bin");
+  const metadataPath = join(root, "metadata.json");
+  const carrier = Buffer.from([0]);
+  const metadata = "{}";
+  await writeFile(path, carrier);
+  await writeFile(metadataPath, metadata);
+  fault.path = metadataPath;
+  const provider = new SolidityMetadataBindingProvider();
+  try {
+    const result = await provider.inspect(
+      verifySolidityMetadataInputSchema.parse({
+        path,
+        encoding: "raw",
+        metadata_path: metadataPath,
+      }),
+    );
+    if (result.ok) throw new Error("Expected metadata cleanup failure");
+    expect(result.error.cleanupIncomplete).toBe(true);
+    expect(projectAnalysisError(result.error).details).toMatchObject({
+      partial_observation: {
+        kind: "file-snapshot-hash",
+        path: metadataPath,
+        sha256: createHash("sha256").update(metadata).digest("hex"),
+      },
+      argument_observations: [
+        {
+          argument: "path",
+          observation: {
+            kind: "file-snapshot-hash",
+            path,
+            sha256: createHash("sha256").update(carrier).digest("hex"),
+          },
+        },
+      ],
+    });
+    await expect(provider.close()).rejects.toBeDefined();
+    fault.blocked.clear();
+    await provider.close();
+    expect(result.error.cleanupIncomplete).toBe(false);
+    expect(fault.handles).toHaveLength(1);
+    expect(fault.handles[0]?.fd).toBe(-1);
+  } finally {
+    fault.blocked.clear();
+    await provider.close();
+  }
 });
 
 const staticProviders = [

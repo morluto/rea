@@ -219,7 +219,7 @@ function initializeDinoDemo(demo) {
   canvas.addEventListener("mousedown", (event) => {
     if (event.button === 0 && hasModifier(event)) event.preventDefault();
   });
-  slider.addEventListener("input", () => {
+  const selectFixedSpeed = () => {
     auto.checked = false;
     speed = Number(slider.value);
     updateSpeedDisplay();
@@ -233,6 +233,12 @@ function initializeDinoDemo(demo) {
           }),
     );
     draw();
+  };
+  slider.addEventListener("input", selectFixedSpeed);
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) return;
+    if (auto.checked) updateSpeedDisplay();
+    else selectFixedSpeed();
   });
   auto.addEventListener("change", () => {
     if (auto.checked) speed = SPEED_RULE.start;

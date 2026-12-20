@@ -63,6 +63,12 @@ async function initializeAegisDemo() {
   };
 
   if (!(await updateTime(Number(clock.value)))) return refreshLabels;
+  const syncRestoredClock = () => {
+    const seconds = Number(clock.value);
+    if (displayedTime.seconds !== seconds) void updateTime(seconds);
+  };
+  window.addEventListener("pageshow", syncRestoredClock);
+  syncRestoredClock();
   controls.forEach((control) => {
     control.disabled = false;
   });

@@ -7,7 +7,9 @@ the header at `0x100`. `vectors.bin`, `header.bin` and `program.bin` are
 members that can be hashed and extracted. Nothing is executed.
 
 A plain image (`.bin`, `.md`, `.gen`, or any other name) is recognized when
-the four bytes at file offset `0x100` are `SEGA`. An interleaved SMD copier
+the four bytes at file offset `0x100` are `SEGA`. If the file ends after one
+to three matching bytes at that offset, `inspect-artifact` reports truncation and
+the 512-byte minimum file size. An interleaved SMD copier
 dump is recognized when bytes 8 and 9 are `0xAA 0xBB`, byte 0 equals the
 16 KiB block count modulo 256, and every `SEGA` byte the examined prefix
 actually holds matches. The odd half of that marker (`E`, `A`) is at file
@@ -50,14 +52,22 @@ when it also contains `SEGA` at `0x100`.
   too, so `0xFF000000`-`0xFF0002FF` sums through image offset `0x2FF`. A
   RAM range is work RAM when it covers at most 64 KiB inside the
   `0xE00000`-`0xFFFFFF` mirror.
-- `external_ram`. The 12 raw bytes are always kept. Structured access,
-  battery and addresses are set when the field starts with `RA` and the type
-  byte is one of `0xA0`, `0xB0`, `0xB8`, `0xE0`, `0xF0`, `0xF8`.
+- `external_ram`. The 12 raw bytes are always kept. When the field starts
+  with `RA`, `present` is true and the stored `type`, `start` and `end` are
+  reported even when the type byte is unknown; an unknown type also adds a
+  limitation. `access` and `battery_backed` are set only when the type byte is
+  one of `0xA0`, `0xB0`, `0xB8`, `0xE0`, `0xF0`, `0xF8`; otherwise they are
+  null. A field that does not start with `RA` reports `present: false` and
+  null structured fields.
 - `region_style`: `letters` for `J`, `U`, `E`, `A` and `B`; `hex` for one hex
   digit, with `region_mask` 0 through 15; `ambiguous` for a single `A`, `B`
   or `E`, which is both a letter and a hex digit, with both readings kept in
   `region_characters` and `region_mask` and a limitation; `empty` when the
-  field is only spaces; otherwise `other`.
+  field is only spaces; otherwise `other`. Spaces anywhere in the field are
+  skipped before it is classified, because some headers pad the start or
+  middle (`" U"`, `"J U"`) as well as the end. `region_characters` lists the
+  remaining characters. `region.text` keeps leading and inner spaces but removes
+  trailing spaces; `region.raw_hex` keeps every byte.
 
 ## Members
 

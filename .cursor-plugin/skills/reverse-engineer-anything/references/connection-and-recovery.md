@@ -162,6 +162,18 @@ setup plan for missing tools. Instead:
 Use the setup repair below only when the user wants a setup-owned registration
 instead of the plugin, and remove or disable the plugin first.
 
+### Update a client plugin
+
+- In Claude Code, open `/plugin`, select **Installed**, choose **rea**, and
+  select **Update now**.
+- In Codex CLI, for REA installed from the REA Git marketplace, run
+  `codex plugin marketplace upgrade rea`, then run `codex plugin add rea@rea`.
+- In Cursor, bring the editor window into focus to let Marketplace refresh
+  REA. Check that REA is enabled in **Settings → Plugins**.
+
+After the client applies the update, start a new agent so it loads the new
+skill and server.
+
 ## Repair registration when needed
 
 For Codex:

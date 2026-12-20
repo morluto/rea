@@ -327,6 +327,15 @@ it.each([0, 4000, 9000])(
   },
 );
 
+it.each([1, 3])(
+  "reports a file that ends after %i bytes of the ELF magic as a malformed container",
+  (length) => {
+    expect(
+      failure(Buffer.from([0x7f, 0x45, 0x4c]).subarray(0, length)),
+    ).toEqual({ reason: "malformed-container", kind: "malformed" });
+  },
+);
+
 it("does not infer universal Mach-O identity from a FAT-shaped non-Mach-O table", () => {
   const bytes = createUniversalFixture([
     { cpu: 0x0100000c, bytes: Buffer.alloc(0x100) },

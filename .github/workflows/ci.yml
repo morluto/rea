@@ -70,6 +70,7 @@ jobs:
       qualification_run_id: ${{ steps.qualification.outputs.run_id }}
       code: ${{ steps.plan.outputs.code }}
       comment_merge: ${{ steps.comments.outputs.merge }}
+      comment_base: ${{ steps.comment_baseline.outputs.base }}
       build_cache: >-
         ${{ steps.plan.outputs.runtime == 'true' ||
            steps.plan.outputs.package == 'true' ||
@@ -179,6 +180,17 @@ jobs:
           CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           CI_BASELINE_EVENT: schedule
         run: node scripts/ci/baseline.mjs
+      - name: Find the last successful push for comment checks
+        id: comment_baseline
+        if: github.event_name == 'push' && inputs.source_sha == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.sha }}
+          CI_REPOSITORY: ${{ github.repository }}
+          CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          CI_BASELINE_EVENT: push
+          CI_PUSH_BEFORE: ${{ github.event.before }}
+        run: node scripts/ci/baseline.mjs
       - name: Prepare parser for TypeScript line deletions
         id: comments
         if: github.event_name == 'pull_request' && env.CI_FULL != 'true'
@@ -234,7 +246,7 @@ jobs:
         run: test "${CHANGES_RESULT}" = "success"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+          fetch-depth: ${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && inputs.source_sha == '')) && 2 || 1 }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
@@ -255,6 +267,24 @@ jobs:
         run: |
           test "$(git rev-parse HEAD^2)" = "${PR_HEAD:?}"
           npm run lint:comments -- --staged HEAD^1
+      - name: Check source comments landed on main
+        if: github.event_name == 'push' && inputs.source_sha == ''
+        env:
+          PUSH_BASE: ${{ github.event.before }}
+          CHECKED_BASE: ${{ needs.changes.outputs.comment_base }}
+        run: |
+          check_comments_since() {
+            if ! git cat-file -e "$1^{commit}" 2>/dev/null; then
+              git fetch --no-tags --depth=1 origin "$1"
+            fi
+            npm run lint:comments -- --staged "$1"
+          }
+          check_comments_since "${PUSH_BASE:?}"
+          if [[ -z "$CHECKED_BASE" ]]; then
+            echo "::warning::No verified earlier push. Only the current push was checked for comments."
+          elif [[ "$CHECKED_BASE" != "$PUSH_BASE" ]]; then
+            check_comments_since "$CHECKED_BASE"
+          fi
       - name: Restore static task cache
         if: needs.changes.outputs.code == 'true'
         id: static-cache

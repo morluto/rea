@@ -62,6 +62,16 @@ await test("contributors search stays usable when translations fail", async (t) 
     false,
   );
   assert.equal(await status.textContent(), "Contributors: 1");
+  for (const handle of ["@Alice", "＠Alice", "＠Ａｌｉｃｅ"]) {
+    await input.fill(handle);
+    assert.equal(await input.inputValue(), handle);
+    assert.deepEqual(
+      await page.locator("[data-contributor]:visible").allTextContents(),
+      ["alice"],
+      handle,
+    );
+    assert.equal(await status.textContent(), "Contributors: 1");
+  }
   await input.fill("nobody");
   assert.equal(
     await page.locator("[data-contributors-empty]").isVisible(),

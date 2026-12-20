@@ -41,14 +41,40 @@ The root occurrence's `format_metadata` (`kind: "tar"`) records:
 
 Each member's `format_metadata` (`kind: "tar-entry"`) records its header and
 data offsets in the tar stream, typeflag, permission bits, uid, gid, user and
-group names, mtime and link target. `compare-artifacts` compares the
-typeflag, mode and link target. Owners and times vary between otherwise
-equal builds, so it does not compare them. For stored tar,
+group names, mtime and decoded link name. `compare-artifacts` compares the
+typeflag, mode and stored link target. Owners and times vary between
+otherwise equal builds, so it does not compare them. For stored tar,
 `source_location` is the member's byte range in the file. For gzip, offsets
 are positions in the decompressed stream, so `source_location` is null.
 
 Coverage is `complete` only when the walk reached the end-of-archive marker
 and only zero bytes follow it.
+
+## Compare symlinks with matching display names
+
+For a symbolic link, check `link_target.hex` on the occurrence when
+`format_metadata.link_name` looks identical across two archives. For
+example, a pax `linkpath` containing `e92e78` in hex displays as `é.x`
+after Latin-1 decoding. Its `link_target.text` is `null` because the bytes
+are invalid UTF-8. A UTF-8 target of `é.x` has the same display name but
+stores `c3a92e78`. For otherwise identical symlinks at the same path,
+`compare-artifacts` reports a `content` change.
+
+## Check for a second archive after the end marker
+
+Concatenating two complete tar files preserves the first end marker.
+For example, take two 2,048-byte archives, each with one three-byte
+file and two zero blocks. The first contains `a.txt` and the second
+contains `b.txt`. Inspecting the concatenation reports 4,096
+`tar_stream_bytes` but lists only `a.txt`. The same result is possible
+when each archive is compressed separately and the gzip streams are
+concatenated.
+
+Check `end_offset` and `trailing_nonzero_bytes` together. Here the
+first marker starts at offset 1,024 and coverage is `unknown`. The
+nonzero count excludes zero bytes within the second archive, so it
+cannot tell you where that archive starts. Inspect the two original
+archives separately to inventory both files.
 
 ## Partial, malformed and truncated archives
 
@@ -64,6 +90,7 @@ produces an inventory. After the first valid header, the reader keeps what
 it has read and reports `unknown` coverage instead of refusing:
 
 - A later header that fails its checksum, has no ustar magic, or holds a malformed pax record sets `end_state: "malformed"` at that header's offset.
+- A per-file pax header, GNU long name or long link that follows another of the same type before the member they describe sets `end_state: "malformed"` at the second one. Readers disagree on which applies: GNU tar 1.35 uses the later one, Python 3.13 `tarfile` merges them with the earlier header winning for a repeated key, and libarchive 3.8 refuses a repeated pax header and reports a repeated long name or long link as damage.
 - A member whose data runs past the end of the stream is not listed. A header cut off by the end of the stream, or a gzip stream that ends early, sets `end_state: "truncated"`.
 - Corrupt deflate data or a gzip CRC mismatch sets `end_state: "malformed"`. Members whose bytes were fully decompressed before that point are kept.
 - A missing or short second zero block sets `end_state: "truncated"`. A full second block containing non-zero bytes sets `end_state: "malformed"`. A complete end marker after a per-file pax header, GNU long name or long link also reports `malformed` when the member it describes is missing. Earlier members remain available with `unknown` coverage.

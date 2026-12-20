@@ -17,13 +17,39 @@ A product archive carries a `Distribution` document plus nested
 `*.pkg/PackageInfo` component packages. A component package carries
 `PackageInfo` at the archive root. Inventory reports title, `pkg-ref`
 identifiers, versions and `installKBytes`, the choices outline,
-`allowed-os-versions`, and whether `installation-check` / `volume-check`
-scripts are present. Script bodies are reported by byte length only and are
-never executed. Each `PackageInfo` contributes identifier, version,
+`allowed-os-versions`, and text lengths for installer checks. Each
+`PackageInfo` contributes identifier, version,
 install-location, auth, `postinstall-action`, bundle entries, and declared
 preinstall/postinstall names. A bundle with a declared `CFBundleShortVersionString`
 reports it as `cf_bundle_short_version` alongside the build version in
 `cf_bundle_version`.
+
+### Reading installer check lengths
+
+In `distribution`, `installation_check_script_bytes` and
+`volume_check_script_bytes` are `null` when the corresponding check element
+is absent. For a present check, REA counts UTF-8 bytes of the child
+`<script>` text or, if there is no such child, the check's text content.
+
+For example, `<volume-check script="checkVolume()"/>` reports `0` because
+the expression is in an attribute. Two spaces between the opening and
+closing tags count as two bytes. Inspect the original `Distribution` to
+identify the expression a check references.
+
+### Allowed OS versions from volume-check
+
+`allowed_os_versions` collects the `os-version` children of a top-level
+`<allowed-os-versions>` element and of an `<allowed-os-versions>` element
+inside `<volume-check>`. Top-level entries come first, followed by the
+volume-check entries, and each entry keeps its declared `min` and `max`
+strings. For example, a Distribution with a top-level `min="12.0"` and a
+volume-check entry `min="14.0" max="15.0"` reports both entries in that
+order. A Distribution that declares the list only inside `<volume-check>`
+still reports its entries.
+
+`pkg-ref` rows, choices entries and both groups of `os-version` entries count
+together against the Distribution metadata-record allowance described under
+[Bounded work](#bounded-work-and-retained-facts).
 
 `Scripts` and `Payload` members containing raw or gzip-compressed odc cpio
 (`070707`) are expanded into nested occurrences (path, mode, uid/gid, size, symlink

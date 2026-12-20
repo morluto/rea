@@ -68,6 +68,22 @@ once is `null` and named in a limitation. Missing fields are `null`.
 from `WHEEL`. When the file name's expanded tag set differs from the `Tag`
 fields, a limitation says so.
 
+To investigate a mismatch, compare complete triples. Each Python tag
+combines with every ABI and platform tag in the file name. For example,
+`demo-1.0-py2.py3-none-linux_x86_64.win_amd64.whl` expands to four triples.
+
+```text
+py2-none-linux_x86_64
+py2-none-win_amd64
+py3-none-linux_x86_64
+py3-none-win_amd64
+```
+
+If `wheel.tags` contains only the first and last triples, every individual
+label appears, but two combinations are missing. The inventory flags the
+disagreement. Check which combinations the publisher intended before
+using the file name to select a wheel.
+
 `entry_points` lists each `name = value` line of `entry_points.txt` with its
 `[group]`. Values are the declared object references as text; nothing is
 resolved or imported.
@@ -93,6 +109,15 @@ Each member's `record` state compares it with its `RECORD` row:
 | `not-listed`            | `RECORD` has no row for the member                                             |
 | `record-signature`      | A `RECORD.jws` or `RECORD.p7s` member, which `RECORD` does not list by design  |
 | `not-verified`          | No digest check due to missing record data, encryption, unknown size or budget |
+
+Check the hash field before interpreting `size-mismatch` counts. REA
+reports `no-hash` or `unsupported-algorithm` before comparing a row's size
+with the ZIP member's size. For example, take three unencrypted three-byte
+files whose `RECORD` rows each declare four bytes. With an empty hash, an
+unsupported algorithm and a SHA-256 hash respectively, only the third file
+gets `size-mismatch`. The inventory can report `coverage.status: "complete"`
+and `coverage.verified_bytes: 0` in this case. Compare the first two rows
+with `contents[].uncompressed_size` directly to find all three discrepancies.
 
 REA looks up the stored ZIP name first and falls back to the logical path
 only if no well-formed row names the stored member. For a member stored as
@@ -142,7 +167,10 @@ with the ZIP sizes for unencrypted members with supported hashes, so
 When `inspect-python-wheel --json` returns `unsupported_target`, check
 `details.failure_kind`. If the file contains only `PK`, the reader recognizes
 a partial ZIP signature and reports `truncated` with `details.field` set to
-`header`, 2 bytes available and 4 required. Retrieve the complete wheel.
+`header`, 2 bytes available and 4 required. A file that holds the whole
+signature but ends inside the fixed ZIP record it opens is also `truncated`
+at `header`. `details.required_bytes` is that record's size, for example 30
+for a local file header. Retrieve the complete wheel.
 A file containing only `PKX` returns `unrecognized` because the third byte
 rules out the supported ZIP signatures. Check which file you selected.
 
