@@ -2132,6 +2132,26 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     page = WEBSITE.new_page(root, route, "Guide", "Example")
                     self.assertTrue(page.is_file())
 
+    def test_new_page_cleanup_preserves_creation_and_write_failure(self):
+        with website_project("public", "templates") as root:
+            page = root / "website/public/blog/cleanup/index.html"
+            with (
+                patch.object(WEBSITE.shutil, "rmtree", side_effect=OSError("staging locked")),
+                patch.object(Path, "write_text", side_effect=OSError("disk full")),
+                self.assertRaisesRegex(OSError, "disk full") as failed,
+            ):
+                WEBSITE.new_page(root, "blog/cleanup", "Demo", "Example")
+            self.assertFalse(page.exists())
+            self.assertIn("staging locked", failed.exception.__notes__[0])
+            with (
+                patch.object(WEBSITE.shutil, "rmtree", side_effect=OSError("staging locked")),
+                self.assertRaisesRegex(OSError, "staging locked") as created,
+            ):
+                WEBSITE.new_page(root, "blog/cleanup", "Demo", "Example")
+            self.assertTrue(page.is_file())
+            self.assertIn(f"Created {page.relative_to(root)}", created.exception.__notes__[0])
+            self.assertIn(".new-page-", created.exception.__notes__[0])
+
     def test_new_page_failed_write_leaves_the_route_available(self):
         with website_project("public", "templates") as root:
             page = root / "website/public/blog/write-failure/index.html"

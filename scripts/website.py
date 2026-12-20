@@ -760,13 +760,26 @@ def new_page(root, route, title, description):
     for name, block in blocks.items():
         source = source.replace(f"    <!-- website:{name}:start -->\n", f"    <!-- website:{name}:start -->\n{block}")
     path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=path.parent, prefix=".new-page-") as directory:
-        staged = Path(directory) / path.name
+    directory = Path(tempfile.mkdtemp(dir=path.parent, prefix=".new-page-"))
+    failure = None
+    try:
+        staged = directory / path.name
         staged.write_text(source, encoding="utf-8")
         try:
             path.hardlink_to(staged)
         except FileExistsError as error:
             raise ValueError(f"Page already exists: {path.relative_to(site)}") from error
+    except BaseException as error:
+        failure = error
+        raise
+    finally:
+        try:
+            shutil.rmtree(directory)
+        except BaseException as cleanup:
+            if failure is None:
+                cleanup.add_note(f"Created {path.relative_to(root)}. Staging cleanup failed at {directory}.")
+                raise
+            failure.add_note(f"Staging cleanup failed at {directory}: {cleanup}")
     print(f"Created {path.relative_to(root)}. Write the page, add its index link, then remove the Draft label and noindex directive when ready.")
     return path
 
