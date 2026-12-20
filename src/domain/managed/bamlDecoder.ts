@@ -358,7 +358,9 @@ export const decodeBaml = (
     number,
     { property: string; element: BamlElement }[]
   >();
-  let bindingDepth = 0;
+  let extensionDepth = 0;
+  const isExtensionRoot = (element: BamlElement): boolean =>
+    element.role !== "element" || element.type === typeName(-KNOWN.binding);
   const deferred: DeferredSection[] = [];
   const currentElement = (): ElementFrame | undefined => elementFrames.at(-1);
   const currentProperty = (): string | null => {
@@ -443,9 +445,9 @@ export const decodeBaml = (
         ? (bindingTargets[parent.element.index] ?? null)
         : element.property,
     );
-    charge(element.type, element.property, element.key);
+    charge(element.type, element.property);
     elements.push(element);
-    if (element.type === typeName(-KNOWN.binding)) bindingDepth += 1;
+    if (isExtensionRoot(element)) extensionDepth += 1;
     const frame: ElementFrame = {
       kind: "element",
       element,
@@ -460,6 +462,7 @@ export const decodeBaml = (
     type === typeName(-KNOWN.staticExtension) ||
     type === typeName(-KNOWN.typeExtension);
   const isExtensionElement = (element: BamlElement): boolean =>
+    element.role !== "element" ||
     element.property === "Binding.RelativeSource" ||
     element.property === "Binding.Converter" ||
     element.type === typeName(-KNOWN.relativeSource) ||
@@ -510,6 +513,7 @@ export const decodeBaml = (
     }
   };
   const extensionText = (element: BamlElement): string => {
+    chargeExtension(element);
     const parts: string[] = [];
     visitExtension(element, (piece) => {
       parts.push(piece);
@@ -524,6 +528,7 @@ export const decodeBaml = (
           BAML_FORMAT,
           `The report needs more than max_text_bytes=${String(limits.max_text_bytes)} bytes of text`,
           { name: "max_text_bytes", maximum: limits.max_text_bytes },
+          { field: "extension" },
         );
     });
   };
@@ -535,7 +540,6 @@ export const decodeBaml = (
       charge(value);
       return value;
     }
-    chargeExtension(value);
     return extensionText(value);
   };
   const closeElement = (): void => {
@@ -551,7 +555,7 @@ export const decodeBaml = (
     const { element } = frame;
     const parentElement = elementFrames.at(-1)?.element;
     if (
-      bindingDepth > 0 &&
+      extensionDepth > 0 &&
       parentElement !== undefined &&
       element.property !== null &&
       isExtensionElement(parentElement)
@@ -582,7 +586,6 @@ export const decodeBaml = (
       const entry = keySection()?.keys.at(-1);
       entry?.statics.push(element.content[0] ?? extensionText(element));
     } else if (element.type === typeName(-KNOWN.binding)) {
-      bindingDepth -= 1;
       const clause = (name: string): string | undefined => {
         const value = element.properties.find(
           ({ property }) => property === `Binding.${name}`,
@@ -617,7 +620,6 @@ export const decodeBaml = (
           ? {}
           : { relative_source: relativeSource }),
       });
-      if (bindingDepth === 0) extensionChildren.clear();
     } else if (
       element.type === typeName(-KNOWN.staticResource) ||
       element.type === typeName(-KNOWN.dynamicResource)
@@ -639,6 +641,10 @@ export const decodeBaml = (
           key,
         });
       }
+    }
+    if (isExtensionRoot(element)) {
+      extensionDepth -= 1;
+      if (extensionDepth === 0) extensionChildren.clear();
     }
   };
 
@@ -886,12 +892,18 @@ export const decodeBaml = (
         const isType = type === RECORD.DefAttributeKeyType;
         if (isType) cursor.u8();
         const valuePosition = cursor.i32();
-        section?.keys.push({
-          key: isType ? `{x:Type ${typeName(valueId)}}` : stringValue(valueId),
-          valuePosition,
-          statics: [],
-          attached: false,
-        });
+        if (section !== undefined) {
+          const key = isType
+            ? `{x:Type ${typeName(valueId)}}`
+            : stringValue(valueId);
+          charge(key);
+          section.keys.push({
+            key,
+            valuePosition,
+            statics: [],
+            attached: false,
+          });
+        }
         break;
       }
       case RECORD.OptimizedStaticResource: {

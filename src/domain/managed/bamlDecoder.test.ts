@@ -224,6 +224,71 @@ it("keys dictionary values and resolves their static resources", () => {
   expect(document.coverage.status).toBe("complete");
 });
 
+it("keeps nested type extensions in dictionary keys with the same ResourceId", () => {
+  const key = knownType("System.Windows.ComponentResourceKey");
+  const type = knownType("System.Windows.Markup.TypeExtension");
+  const value = Buffer.concat([
+    baml.elementStart(knownType("System.Windows.Style")),
+    baml.elementEnd(),
+  ]);
+  const keyElement = (typeName: string, position: number) => {
+    const start = baml.keyType(key, position);
+    start[0] = 40;
+    return Buffer.concat([
+      start,
+      baml.property(0, "Accent"),
+      baml.complexStart(1),
+      baml.elementStart(type),
+      baml.property(2, typeName),
+      baml.elementEnd(),
+      baml.complexEnd(),
+      Buffer.of(41),
+    ]);
+  };
+  const bytes = bamlDocument(
+    baml.attributeInfo(0, key, 0, "ResourceId"),
+    baml.attributeInfo(1, key, 0, "TypeInTargetAssembly"),
+    baml.attributeInfo(2, type, 0, "TypeName"),
+    baml.elementStart(knownType("System.Windows.ResourceDictionary")),
+    baml.deferable(
+      keyElement("local:First", 0),
+      keyElement("local:Second", value.length),
+      value,
+      value,
+    ),
+    baml.elementEnd(),
+  );
+  const keys = [
+    "{ComponentResourceKey ResourceId=Accent, TypeInTargetAssembly={x:Type TypeName=local:First}}",
+    "{ComponentResourceKey ResourceId=Accent, TypeInTargetAssembly={x:Type TypeName=local:Second}}",
+  ];
+  const parsedBytes =
+    Buffer.byteLength("System.Windows.ResourceDictionary") +
+    2 *
+      Buffer.byteLength(
+        [
+          "System.Windows.ComponentResourceKey",
+          "ComponentResourceKey.ResourceId",
+          "Accent",
+          "ComponentResourceKey.TypeInTargetAssembly",
+          "System.Windows.Markup.TypeExtension",
+          "TypeExtension.TypeName",
+        ].join(""),
+      ) +
+    Buffer.byteLength("local:Firstlocal:Second");
+  const expandedBytes = parsedBytes + Buffer.byteLength(keys.join(""));
+  const exact = expandedBytes + 2 * Buffer.byteLength("System.Windows.Style");
+  const document = decode(bytes, { max_text_bytes: exact });
+  expect(document.elements.slice(-2).map((element) => element.key)).toEqual(
+    keys,
+  );
+  expect(failure(bytes, { max_text_bytes: expandedBytes - 1 })).toMatchObject({
+    kind: "limit",
+    field: "extension",
+    limit: { name: "max_text_bytes", maximum: expandedBytes - 1 },
+  });
+});
+
 it("spells markup extensions and their references", () => {
   const document = decode(
     bamlDocument(
@@ -953,19 +1018,26 @@ it("refuses nested Binding extensions whose expanded text exceeds max_text_bytes
     baml.complexEnd(),
     baml.elementEnd(),
   );
-  const expanded = decode(nestedInBinding).bindings[0]?.relative_source ?? "";
-  expect(expanded.length).toBeGreaterThan(1000);
-  expect(
-    failure(nestedInBinding, {
-      max_text_bytes: Buffer.byteLength(expanded, "utf8"),
-    }),
-  ).toMatchObject({
+  const parsedBytes =
+    Buffer.byteLength("System.Windows.Controls.TextBlock") +
+    Buffer.byteLength("System.Windows.Data.Binding") +
+    Buffer.byteLength("TextBlock.Text") +
+    Buffer.byteLength("System.Windows.Data.RelativeSource") +
+    Buffer.byteLength("Binding.RelativeSource") +
+    depth *
+      (Buffer.byteLength("System.Windows.Markup.TypeExtension") +
+        Buffer.byteLength("RelativeSource.AncestorType"));
+  const expanded = `{RelativeSource${" AncestorType={x:Type".repeat(depth)}${"}".repeat(depth + 1)}`;
+  const maximum = parsedBytes + Buffer.byteLength(expanded) - 1;
+  expect(decode(nestedInBinding).bindings[0]?.relative_source).toBe(expanded);
+  expect(failure(nestedInBinding, { max_text_bytes: maximum })).toMatchObject({
     kind: "limit",
-    limit: { name: "max_text_bytes" },
+    field: "extension",
+    limit: { name: "max_text_bytes", maximum },
   });
 });
 
-it("does not expand nested extensions outside a Binding against max_text_bytes", () => {
+it("does not charge unused nested extensions against max_text_bytes", () => {
   const depth = 250;
   const nested = Buffer.concat([
     baml.elementStart(knownType("System.Windows.Controls.ContentControl")),
