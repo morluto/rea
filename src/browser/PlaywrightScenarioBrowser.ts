@@ -994,13 +994,12 @@ const openCoordinatedScenarioBrowser = async (input: {
   let contextClosed = false;
   let launchStarted = false;
   const launchAbortController = new AbortController();
-  const forwardAbort = (): void => {
-    launchAbortController.abort(signal?.reason);
-  };
-  if (signal !== undefined) {
-    if (signal.aborted) launchAbortController.abort(signal.reason);
-    else signal.addEventListener("abort", forwardAbort, { once: true });
-  }
+  const subscription =
+    signal === undefined
+      ? undefined
+      : addAbortListener(signal, () =>
+          launchAbortController.abort(signal.reason),
+        );
 
   try {
     await chmod(profilePath, 0o700);
@@ -1082,7 +1081,7 @@ const openCoordinatedScenarioBrowser = async (input: {
         : cause;
     return await failBrowserOpen(cleanup, primary, retainCleanup);
   } finally {
-    signal?.removeEventListener("abort", forwardAbort);
+    subscription?.[Symbol.dispose]();
   }
 
   const cleanup = new PlaywrightScenarioBrowserCleanupOwner({
