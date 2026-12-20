@@ -6,6 +6,7 @@ import {
   ghidraMipsUnsupportedReason,
 } from "../../../src/ghidra/GhidraMipsProfile.js";
 import { createTestTempFile } from "../../fixtures/temporaryDirectory.js";
+import { expectBinaryTargetError } from "../../fixtures/binaryTargetAdmission.js";
 
 enum Elf64 {
   HeaderBytes = 64,
@@ -19,6 +20,10 @@ enum Elf64 {
   MachineMips = 8,
   SectionGnuAttributes = 0x6ffffff5,
   SectionStrings = 3,
+  SectionMipsAbiFlags = 0x7000002a,
+  SectionProgbits = 1,
+  AbiRecordBytes = 24,
+  PastEndOffset = 0x10000,
 }
 
 enum Flags {
@@ -51,10 +56,22 @@ const elf64 = (options: {
   readonly flags: number;
   readonly type?: number;
   readonly fpAbi?: number;
+  readonly abiFlagsRecord?: boolean;
+  readonly gnuAttributes?: boolean;
+  readonly sectionTableOffset?: number;
 }): Buffer => {
-  const { little, flags, type = Elf64.TypeRel, fpAbi = 3 } = options;
+  const {
+    little,
+    flags,
+    type = Elf64.TypeRel,
+    fpAbi = 3,
+    abiFlagsRecord = false,
+    gnuAttributes = true,
+    sectionTableOffset = Elf64.TableOffset,
+  } = options;
+  const sections = Elf64.Sections + (abiFlagsRecord ? 1 : 0);
   const bytes = Buffer.alloc(
-    Elf64.TableOffset + Elf64.Sections * Elf64.SectionBytes,
+    Elf64.TableOffset + sections * Elf64.SectionBytes + Elf64.AbiRecordBytes,
   );
   bytes.set([0x7f, 0x45, 0x4c, 0x46, 2, little ? 1 : 2, 1]);
   const u16 = (value: number, offset: number) =>
@@ -72,11 +89,11 @@ const elf64 = (options: {
   u16(type, 16);
   u16(Elf64.MachineMips, 18);
   u32(1, 20);
-  u64(Elf64.TableOffset, 40);
+  u64(sectionTableOffset, 40);
   u32(flags >>> 0, 48);
   u16(Elf64.HeaderBytes, 52);
   u16(Elf64.SectionBytes, 58);
-  u16(Elf64.Sections, 60);
+  u16(sections, 60);
   u16(Elf64.SectionStrings - 1, 62);
   attributes(fpAbi, little).copy(bytes, Elf64.AttributesOffset);
   strings.copy(bytes, Elf64.StringsOffset);
@@ -94,7 +111,26 @@ const elf64 = (options: {
     u64(size, at + 32);
     u64(1, at + 48);
   };
-  section(1, 1, Elf64.SectionGnuAttributes, Elf64.AttributesOffset, 16);
+  section(
+    1,
+    1,
+    gnuAttributes ? Elf64.SectionGnuAttributes : Elf64.SectionProgbits,
+    Elf64.AttributesOffset,
+    16,
+  );
+  if (abiFlagsRecord)
+    bytes.set(
+      [0, 0, 64, 2, 2, 0, 0, fpAbi],
+      Elf64.TableOffset + sections * Elf64.SectionBytes,
+    );
+  if (abiFlagsRecord)
+    section(
+      3,
+      0,
+      Elf64.SectionMipsAbiFlags,
+      Elf64.TableOffset + sections * Elf64.SectionBytes,
+      Elf64.AbiRecordBytes,
+    );
   section(2, 17, Elf64.SectionStrings, Elf64.StringsOffset, strings.length);
   return bytes;
 };
@@ -164,5 +200,39 @@ describe("MIPS64 n64 relocatable admission", () => {
     );
     expect(ghidraMipsUnsupportedReason(target)).toContain("soft-float");
     expect(ghidraMipsLanguageOverride(target)).toBeUndefined();
+  });
+
+  it("refuses an ABI flags record", async () => {
+    const target = await resolve(
+      elf64({ little: false, flags: Flags.Octeon2, abiFlagsRecord: true }),
+    );
+    expect(target.mips?.abiFlags).not.toBeNull();
+    expect(ghidraMipsUnsupportedReason(target)).toContain(
+      "inspected absence of the ABI flags record",
+    );
+    expect(ghidraMipsLanguageOverride(target)).toBeUndefined();
+  });
+
+  it("refuses a missing GNU attribute declaration", async () => {
+    const target = await resolve(
+      elf64({ little: false, flags: Flags.Octeon2, gnuAttributes: false }),
+    );
+    expect(target.mips?.gnuAttributes).toBeNull();
+    expect(ghidraMipsUnsupportedReason(target)).toContain("soft-float");
+    expect(ghidraMipsLanguageOverride(target)).toBeUndefined();
+  });
+
+  it("rejects a section table that lies past the end of the file", async () => {
+    const path = await createTestTempFile(
+      "rea-mips64-",
+      "truncated.ko",
+      elf64({
+        little: false,
+        flags: Flags.Octeon2,
+        sectionTableOffset: Elf64.PastEndOffset,
+      }),
+    );
+    const error = expectBinaryTargetError(await parseBinaryTarget(path));
+    expect(error.constraint).toBe("file_format_rejected");
   });
 });

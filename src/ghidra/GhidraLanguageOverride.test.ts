@@ -577,6 +577,7 @@ describe("Ghidra pinned MIPS64 language", () => {
     return {
       provider: new GhidraProvider(parsed.value, silentLogger, {}, host),
       dispose: directory.dispose,
+      languages,
     };
   };
 
@@ -610,6 +611,34 @@ describe("Ghidra pinned MIPS64 language", () => {
               constraint: expect.stringContaining("MIPS:BE:64:octeon"),
             },
           ],
+        },
+      });
+    } finally {
+      await dispose();
+    }
+  });
+
+  it("reports the read limit instead of a missing pin when a definition file was skipped", async () => {
+    const {
+      provider: ghidra,
+      dispose,
+      languages,
+    } = await mipsProvider(MIPS_LDEFS);
+    const large = join(languages, "large.ldefs");
+    const maximum = 4 * 1024 * 1024;
+    await writeFile(large, "<language_definitions/>".padEnd(maximum + 1));
+    try {
+      const refused = await ghidra.resolveAnalysisProfile(octeon2);
+      if (refused.ok) throw new Error("Expected a file size refusal");
+      expect(projectAnalysisError(refused.error)).toMatchObject({
+        code: "resource_constraint",
+        details: {
+          resource: "file-size",
+          diagnostics: {
+            path: large,
+            setting: "GHIDRA_INSTALL_DIR",
+            oversized_definition_count: 1,
+          },
         },
       });
     } finally {

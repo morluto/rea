@@ -15,7 +15,9 @@ import { hopperLoaderArgsForTarget } from "../hopper/HopperAnalysisProfile.js";
 import { IdaProvider } from "../ida/IdaProvider.js";
 import { GhidraProvider } from "./GhidraProvider.js";
 import {
+  ghidraMips64N64Limitations,
   ghidraMipsElfImageBase,
+  ghidraMipsRelocatableLimitations,
   ghidraMipsProfileMismatchReason,
   ghidraMipsProfileParameters,
 } from "./GhidraMipsProfile.js";
@@ -1519,5 +1521,39 @@ describe("soft-float MIPS storage", () => {
       expect(failed.ok).toBe(false);
       expect(counts.starts).toBe(0);
     }
+  });
+});
+
+describe("MIPS relocatable HI16 limitations", () => {
+  const n64 = target({
+    elfClass: 64,
+    byteOrder: "big",
+    type: 1,
+    flags: 0x808d0001,
+    abiFlags: null,
+    gnuAttributes: { fpAbi: 3, msa: null },
+  });
+
+  it("does not present PARTIAL as proof that an n64 HI16 was applied", () => {
+    const text = [
+      ...ghidraMipsRelocatableLimitations(n64),
+      ...ghidraMips64N64Limitations(n64),
+    ].join("\n");
+    expect(text).not.toContain("HI16 entries report PARTIAL because");
+    expect(text).toContain("PARTIAL does not by itself show");
+    expect(text).toContain("cannot find as a failure");
+  });
+
+  it("keeps the paired-LO16 explanation for MIPS32 relocatables", () => {
+    const elf32 = target({
+      type: 1,
+      flags: 0x50001001,
+      abiFlags: null,
+      gnuAttributes: { fpAbi: 3, msa: null },
+    });
+    expect(ghidraMipsRelocatableLimitations(elf32).join("\n")).toContain(
+      "HI16 entries report PARTIAL because",
+    );
+    expect(ghidraMips64N64Limitations(elf32)).toEqual([]);
   });
 });

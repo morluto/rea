@@ -476,7 +476,7 @@ export const ghidraMips64N64Limitations = (
       : [
           "REA pins the generic MIPS64 language. Vendor instruction extensions are not decoded by it and may appear as bad instructions.",
         ]),
-    "MIPS64 ELF relocatables use compound relocation entries. Ghidra can report an individual R_MIPS_HI16 whose paired LO16 it cannot find; inspect_native_load_image lists each relocation with Ghidra's status, and affected addresses may hold unrelocated bytes.",
+    "MIPS64 ELF relocatables use compound relocation entries. Ghidra applies an R_MIPS_HI16 together with its paired LO16 and reports PARTIAL for it, so PARTIAL does not by itself show the relocation was applied. Ghidra can also report an HI16 whose paired LO16 it cannot find as a failure, leaving unrelocated bytes at that address; inspect_native_load_image lists each relocation with Ghidra's status.",
   ];
 };
 
@@ -488,7 +488,11 @@ export const ghidraMipsRelocatableLimitations = (
   target.mips?.type === MIPS_ET_REL
     ? [
         "Relocatable MIPS ELF: Ghidra assigns each allocated section an analysis address and applies the object's relocations there. Returned addresses are analysis coordinates, not the addresses a kernel or linker would choose at load time.",
-        "Undefined symbols (for example kernel exports used by a module) are placed in Ghidra's EXTERNAL block; their definitions are outside this artifact. inspect_native_load_image reports each relocation with Ghidra's status; HI16 entries report PARTIAL because Ghidra applies them together with their paired LO16.",
+        `Undefined symbols (for example kernel exports used by a module) are placed in Ghidra's EXTERNAL block; their definitions are outside this artifact. inspect_native_load_image reports each relocation with Ghidra's status${
+          ghidraMips64N64Variant(target) === undefined
+            ? "; HI16 entries report PARTIAL because Ghidra applies them together with their paired LO16"
+            : ""
+        }.`,
       ]
     : [];
 
