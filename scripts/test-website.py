@@ -905,6 +905,27 @@ class WebsiteSearchChecks(unittest.TestCase):
             _, errors = VERIFY.check_search_metadata(site, pages)
             self.assertFalse(any("hreflang" in error for error in errors))
 
+    def test_english_short_routes_keep_their_prefix_in_search_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory).resolve()
+            for route, lang in (("ai/guides", "en"), ("fr/ai/guides", "fr")):
+                page = site / route / "index.html"
+                page.parent.mkdir(parents=True)
+                page.write_text(
+                    f'<html lang="{lang}"><head><title>AI</title>'
+                    '<link rel="alternate" hreflang="en" href="https://rea.tools/ai/guides/">'
+                    '<link rel="alternate" hreflang="fr" href="https://rea.tools/fr/ai/guides/">'
+                    '<meta property="og:image" content="https://rea.tools/assets/rea-social-card.png">'
+                    '<meta name="twitter:image" content="https://rea.tools/assets/rea-social-card.png">'
+                    '</head><body><h1>AI</h1></body></html>', encoding="utf-8")
+            errors = VERIFY.check_site(site, edition_codes={"fr"})[3]
+            checked = ("needs lang=", "hreflang", "og:image must", "twitter:image must")
+            self.assertEqual([e for e in errors if any(field in e for field in checked)], [])
+            (site / "fr/ai/guides/index.html").write_text(
+                '<html lang="en"><head><title>AI</title></head><body><h1>AI</h1></body></html>', encoding="utf-8")
+            errors = VERIFY.check_site(site, edition_codes={"fr"})[3]
+            self.assertIn("fr/ai/guides/index.html: needs lang=fr and exactly one h1", errors)
+
     def test_hreflang_matching_ignores_language_tag_case_but_preserves_urls(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory).resolve()
