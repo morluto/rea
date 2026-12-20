@@ -137,6 +137,23 @@ filename, the signed 32-bit `co_firstlineno` value, argument counts, flags,
 names, locals (or `localsplusnames` on 3.11+), const
 summaries, and bytecode length plus SHA-256.
 
+A matching `bytecode.sha256` can hide a change in a function's return
+value. For example, compile two versions of `color.py` with CPython
+3.12.15. The only function, `color()`, returns `"red"` in the first
+version and `"blue"` in the second. Save the two compiled files under
+different names.
+
+```sh
+rea inspect-python-pyc red.pyc --detail complete --json
+rea inspect-python-pyc blue.pyc --detail complete --json
+```
+
+Find `color` in `normalized_result.code_objects`. Both rows have
+`bytecode.bytes: 4` and the same `bytecode.sha256`. The instructions
+reference the same constant slot, but `consts[1].value` changes from
+`"red"` to `"blue"`. Compare the constants alongside the bytecode
+before treating two implementations as equivalent.
+
 CPython 3.14 marshals folded slice subscripts such as `a[1:10:2]` as slice
 constants. They are summarized as `slice`, walked for nested code like other
 containers, and compare as CPython slices do: through their start, stop, and

@@ -53,7 +53,8 @@ full chunk range. `coverage.trailing_bytes` counts only bytes outside the FOR1
 form, so it can be zero when a table leaves bytes unexamined.
 
 When a selected `AtU8` or `Atom` table is decoded, `atoms` is the 1-based name table and
-`module` is atom 1. Check the chunk name before interpreting the length bytes.
+`module` is atom 1. An explicit zero atom count decodes to an empty `atoms` array
+and `module: null`. Check the chunk name before interpreting the length bytes.
 
 - Legacy `Atom` uses one-byte lengths and reports `atom_encoding: "latin1"`.
   For example, the payload `00 00 00 01 02 61 ff` gives the module name

@@ -77,8 +77,16 @@ const runFilteredCli = (
     expectedExitCode,
   );
 
-it.each(["report\n", "report\n\n", "\n", "report\n  \n"])(
-  "preserves trailing whitespace in YAML text %j",
+it.each([
+  "report\n",
+  "report\n\n",
+  "\n",
+  "report\n  \n",
+  "  first\nnext",
+  "\n  first\n",
+  "\ufeffreport",
+])(
+  "preserves whitespace and leading byte order marks in YAML text %j",
   async (text) => {
     const result = await runFilteredCli({ text }, "yaml", "text");
     expect(parseAllDocuments(result).map((doc) => doc.toJSON())).toEqual([
@@ -86,6 +94,14 @@ it.each(["report\n", "report\n\n", "\n", "report\n  \n"])(
     ]);
   },
 );
+
+it("preserves a leading byte order mark in the first YAML key", async () => {
+  const value = { "\ufeffname": "file", name: "other" };
+  const result = await runFilteredCli(value, "yaml");
+  const [document] = parseAllDocuments(result);
+  expect(document?.errors).toEqual([]);
+  expect(document?.toJSON()).toEqual(value);
+});
 
 it("preserves the last YAML field in a result and a standalone document", async () => {
   const value = { text: "report\n\n" };

@@ -113,6 +113,21 @@ no configuration, are reported as limitations and kept as declared. Each
 configuration carries `unresolved_reference_count`; dangling references share one
 configuration-level diagnostic while every original reference remains available.
 
+Check `unresolved_reference_count` even when container coverage is
+`complete`. The count includes each occurrence of a missing name.
+For example, suppose `/images/kernel` is the only image and the default
+configuration lists these `loadables`:
+
+```json
+["missing", "kernel", "missing"]
+```
+
+The report preserves all three entries in order and counts two unresolved
+references. One limitation names the configuration. The inventory still
+contains `images/kernel.bin`, just as it would for `["kernel"]` alone.
+To list the distinct missing images, compare the declared names with the
+children of `/images` and deduplicate the unmatched names.
+
 ## Facts, limitations and failures
 
 | Situation                                                                                      | Outcome                              |

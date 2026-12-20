@@ -39,6 +39,7 @@ class InvalidLink(ValueError):
 class GitHubTarget(NamedTuple):
     endpoint: str
     release_asset: str | None = None
+    is_release: bool = False
     source_route: str | None = None
 
 
@@ -131,9 +132,9 @@ def github_target(url):
             if not parts[4]:
                 raise InvalidLink("GitHub release download needs a tag")
         if parts[3:] == ["latest"]:
-            return GitHubTarget(f"{repo}/releases/latest")
+            return GitHubTarget(f"{repo}/releases/latest", is_release=True)
         if len(parts) == 6 and parts[3:5] == ["latest", "download"]:
-            return GitHubTarget(f"{repo}/releases/latest", release_asset=parts[5])
+            return GitHubTarget(f"{repo}/releases/latest", release_asset=parts[5], is_release=True)
         if len(parts) >= 5 and parts[3] == "tag":
             tag = "/".join(parts[4:])
         elif len(parts) >= 6 and parts[3] == "download":
@@ -142,7 +143,7 @@ def github_target(url):
             return None
         return GitHubTarget(
             f"{repo}/releases/tags/{quote(tag, safe='')}",
-            release_asset=parts[-1] if parts[3] == "download" else None,
+            is_release=True, release_asset=parts[-1] if parts[3] == "download" else None,
         )
     return None
 
@@ -208,9 +209,9 @@ def probe_url(value):
                     return dict(result, status="broken", reason=f"{label} points to a submodule")
                 if target.source_route == "tree" and kind == "file":
                     return dict(result, status="broken", reason=f"{label} points to a file")
+            if target.is_release and data.get("draft") is True:
+                return dict(result, status="broken", reason="Link points to an unpublished draft release")
             if target.release_asset is not None:
-                if data.get("draft") is True:
-                    return dict(result, status="broken", reason="Download belongs to an unpublished draft release")
                 assets = data.get("assets") if isinstance(data, dict) else None
                 if not isinstance(assets, list):
                     return dict(result, status="unknown", reason="Missing GitHub release asset inventory")

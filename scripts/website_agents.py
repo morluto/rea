@@ -45,11 +45,6 @@ def json_bytes(value):
     return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
 
-def write_json(path, value):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(json_bytes(value))
-
-
 def escape_entity_prefixes(text):
     return re.sub(r"&(?=(?:[a-zA-Z][a-zA-Z0-9]*|#[0-9]+|#[xX][0-9a-fA-F]+);)", "&amp;", text)
 
@@ -84,6 +79,8 @@ class ReadingMarkdown(MarkdownConverter):
                           lambda m: m[1] + m[2][:-1] + "\\" + m[2][-1], text, flags=re.MULTILINE)
             if "p" not in parent_tags:
                 text = escape_separator_lines(text)
+        if text.endswith("!"):
+            text = text[:-1] + r"\!"
         return text.replace("<", "&lt;")
 
     def convert_soup(self, main):
@@ -293,6 +290,7 @@ def prepare_markdown(site):
     indexes = {}
     count = 0
     outputs = []
+    sidecars = {}
     indexable_paths = []
     for path, source, metadata in indexable_pages(site):
         indexable_paths.append(path)
@@ -302,6 +300,7 @@ def prepare_markdown(site):
         for template in soup.find_all("template"):
             if template.parent is not None:
                 template.decompose()
+        has_payload_id = soup.find(id="section-markdown") is not None
         main = soup.select_one(
             'main:not([hidden], [hidden] *, [aria-hidden="true" i], [aria-hidden="true" i] *)'
         )
@@ -334,6 +333,12 @@ def prepare_markdown(site):
             if node.parent is not None:
                 node.decompose()
         sidecar = available_markdown_sidecar(site, path)
+        if sidecar in sidecars:
+            raise ValueError(
+                f"Generated Markdown collision at {sidecar.relative_to(site)}: "
+                f"{sidecars[sidecar].relative_to(site)} and {path.relative_to(site)}"
+            )
+        sidecars[sidecar] = path
         edition = guide_edition(site, path, soup.html.get("lang") if soup.html else None)
         parts = path.relative_to(edition).parts
         index = index_guide(site, edition, path, main, indexes)
@@ -368,15 +373,21 @@ def prepare_markdown(site):
         head_end = metadata.head_end_offset(source)
         if parts[0] in {"guides", "get-started", "first-investigation", "faq"}:
             body_end = metadata.body_end_offset(source)
-            source = source[:body_end] + section_payload(main, canonical) + source[body_end:]
+            payload = section_payload(main, canonical)
+            if payload and has_payload_id:
+                raise ValueError(f"Duplicate section-markdown ID on {canonical}")
+            source = source[:body_end] + payload + source[body_end:]
         if head_end is not None:
             source = source[:head_end] + links + source[head_end:]
         outputs.append((path, source, sidecar, f"---\n{header}---\n\n{markdown}\n"))
+    from website_i18n import publish_files
+    pending = {}
     for path, source, sidecar, content in outputs:
-        sidecar.write_text(content, encoding="utf-8")
-        path.write_text(source, encoding="utf-8")
+        pending[sidecar] = content.encode("utf-8")
+        pending[path] = source.encode("utf-8")
         count += 1
     for edition, guides in indexes.items():
-        write_json(edition / GUIDE_INDEX_PATH, guides)
+        pending[edition / GUIDE_INDEX_PATH] = json_bytes(guides)
+    publish_files(site, pending, label="Reading file", prefix=".reading-")
     print(f"Prepared Markdown for {count} reading pages.")
     return indexable_paths
