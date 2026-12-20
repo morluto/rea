@@ -827,7 +827,12 @@ it("admits scheduled CI evidence before newer PRs exhaust the deadline", async (
     created_at: new Date(start - id * 1000).toISOString(),
   });
   const fixture = await createFixture([
-    { workflow_runs: [1, 2, 3, 4, 5].map((id) => run(id, "pull_request")) },
+    {
+      workflow_runs: [
+        ...[1, 2, 3, 4, 5].map((id) => run(id, "pull_request")),
+        { ...run(6, "schedule"), event: null },
+      ],
+    },
     { workflow_runs: [] },
     ["schedule", { workflow_runs: [run(7, "schedule"), run(6, "schedule")] }],
   ]);
