@@ -721,6 +721,8 @@ def guide_fragment(page, value):
     fragment, directive = split_browser_fragment(value)
     if page and fragment not in page.ids and fragment not in page.named_anchors:
         fragment = unquote(fragment)
+        if fragment.lower() == "top" and fragment not in page.ids and fragment not in page.named_anchors:
+            fragment = ""
     return fragment, directive
 
 
