@@ -2121,7 +2121,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             edition.mkdir()
             (edition / "index.html").write_text(
                 '<html lang="fr"><head><meta name="guide-search" content="guide-search.json"></head></html>')
-            (edition / "notes.html").write_text('<h2 id="début">Début</h2>')
+            (edition / "notes.html").write_text('<h2 id="début">Début</h2>', encoding="utf-8")
             (edition / "guide-search.json").write_text(json.dumps([
                 {"title": "Notes", "path": "notes.html", "sections": [["Start", "d%C3%A9but"], ["Old", "old"]]},
                 {"title": "Gone", "path": "gone/", "sections": [["Step", "step"]]},
