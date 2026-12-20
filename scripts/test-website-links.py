@@ -457,6 +457,28 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
 
 
 class WebsiteHtmlDiscoveryChecks(unittest.TestCase):
+    def test_repository_targets_in_active_html_styles(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            raw = "https://raw.githubusercontent.com/morluto/rea/main/website/public/"
+            (site / "index.html").write_text(
+                f'<style>@import "{raw}theme.css";</style>'
+                f'<div style="background:url({raw}photo.png)"></div>'
+                f'<svg><style>path {{ fill:url({raw}colors.svg#blue) }}</style></svg>'
+                f'<style type="text/plain">p {{ background:url({raw}plain.png) }}</style>'
+                f'<template><div style="background:url({raw}inert.png)"></div></template>'
+            )
+            files = ("theme.css", "photo.png", "colors.svg")
+            self.assertCountEqual(VERIFY.check_repository_links(root), [
+                f"website/public/index.html: missing repository file: {raw}{name}"
+                for name in ("theme.css", "photo.png", "colors.svg#blue")
+            ])
+            for name in files:
+                (site / name).touch()
+            self.assertEqual(VERIFY.check_repository_links(root), [])
+
     def test_mixed_case_html_reaches_site_repository_and_external_checks(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

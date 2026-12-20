@@ -16,7 +16,7 @@ from zlib import error as DeflateError
 
 import yaml
 
-from website_references import html_named_anchors, render_markdown, valid_html_id
+from website_references import html_named_anchors, html_references, render_markdown, valid_html_id
 from website import PageMetadata, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, html_documents, link_relations, page_url, ranked_contributors, read_contributors, social_image_path, sync_pages
 from website_i18n import is_language_code, languages
 from website_references import (
@@ -165,10 +165,7 @@ def check_repository_links(root):
         source = read_utf8(path, path.relative_to(root).as_posix(), errors)
         if source is None:
             continue
-        parser = HtmlReferences()
-        parser.feed(source)
-        sources[path] = [reference for reference, _ in parser.references]
-        sources[path].extend(reference for reference, _ in parser.presentation_targets)
+        sources[path] = html_references(source, include_css=True)
     for path, references in sources.items():
         label = path.relative_to(root).as_posix()
         for reference, url, requires_directory in checked_references(references, label, errors):
