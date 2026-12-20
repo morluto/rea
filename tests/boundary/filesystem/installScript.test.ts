@@ -207,6 +207,22 @@ describe("curl installer scenarios", () => {
 });
 
 describe("installer reported version", () => {
+  it.each(["0.3. 0", "0.3.\n0"])(
+    "rejects a split version from the installed command: %j",
+    async (version) => {
+      const fixture = await createFixture();
+      await expect(
+        runInstaller(fixture, ["--version", "0.3.0"], {
+          FAKE_REA_VERSION: version,
+        }),
+      ).rejects.toMatchObject({
+        stderr: expect.stringContaining(
+          "installed REA version could not be read",
+        ),
+      });
+    },
+  );
+
   it("rejects an empty version from a successful installed command", async () => {
     const fixture = await createFixture();
     await expect(
@@ -496,6 +512,22 @@ describe("Linux user-prefix installer", () => {
 });
 
 describe("native macOS installer", () => {
+  it.each(["", "relative", "/prefix\n/second"])(
+    "rejects an unusable Darwin npm prefix before installation: %j",
+    async (prefix) => {
+      const fixture = await createFixture();
+      await expect(
+        runInstaller(fixture, ["--version", "0.3.0", "--dry-run"], {
+          FAKE_PLATFORM: "Darwin",
+          FAKE_NPM_PREFIX: prefix,
+        }),
+      ).rejects.toMatchObject({
+        stderr: expect.stringContaining("npm global prefix could not be read"),
+      });
+      expect(await readFile(fixture.npmLog, "utf8")).toBe("prefix --global\n");
+    },
+  );
+
   it("installs on Darwin with an empty prefix argument array", async () => {
     const fixture = await createFixture();
     const result = await runInstaller(fixture, ["--version", "0.3.0"], {
