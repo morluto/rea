@@ -640,9 +640,16 @@ def document_attribute_units(document, path):
     from website import DEFAULT_IMAGE_ALT, head_meta_keys
     source = document.source
     units = []
-    header_start = source.find("<!-- website:header:start -->")
-    header_end = source.find("<!-- website:header:end -->")
+    in_header = False
     for node in document.nodes:
+        if node.tag == "!--":
+            if not node.in_template:
+                marker = source[node.start:node.open_end]
+                if marker == "<!-- website:header:start -->":
+                    in_header = True
+                elif marker == "<!-- website:header:end -->":
+                    in_header = False
+            continue
         if skipped(node):
             continue
         names = set(ATTRIBUTES)
@@ -663,7 +670,6 @@ def document_attribute_units(document, path):
                 continue
             text = node.attrs.get(name)
             if text and translatable(text):
-                in_header = 0 <= header_start < node.start and (header_end < 0 or node.start < header_end)
                 context = "shared" if in_header else "page:" + path
                 if text == DEFAULT_IMAGE_ALT and name == "content":
                     context = "shared"

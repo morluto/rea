@@ -4392,6 +4392,15 @@ class WebsiteTranslationChecks(unittest.TestCase):
         self.assertEqual(website_i18n.render_attributes(source, "guide", messages),
                          source.replace("Amount", "Montant", 1))
 
+    def test_attribute_context_ignores_header_examples_in_script_and_template(self):
+        source = ('<script>const example = "<!-- website:header:start -->";</script>'
+                  '<img alt="Local"><template><!-- website:header:start --></template><img alt="Local">'
+                  '<!-- website:header:start --><img alt="Shared">'
+                  '<!-- website:header:end --><img alt="Local">')
+        messages = {("page:guide", "Local"): "Page", ("shared", "Shared"): "Commun"}
+        self.assertEqual(website_i18n.render_attributes(source, "guide", messages),
+                         source.replace('alt="Local"', 'alt="Page"').replace('alt="Shared"', 'alt="Commun"'))
+
     def test_attribute_context_tracks_shared_header_boundaries(self):
         source = ('<img alt="Before"><!-- website:header:start -->'
                   '<img alt="Inside" title="Label"><!-- website:header:end --><img alt="After">')
