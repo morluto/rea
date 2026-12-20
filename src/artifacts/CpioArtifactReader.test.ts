@@ -15,6 +15,7 @@ import {
   CPIO_MODES,
   type CpioRecordSpec,
 } from "../domain/cpioFormat.fixture.js";
+import { CPIO_TRAILER_NAME } from "../domain/cpioFormat.js";
 import type {
   ArtifactEntry,
   ArtifactReaderTraversal,
@@ -360,6 +361,12 @@ it.each([
     }),
     state: "malformed",
     detail: "Unterminated cpio member name",
+  },
+  {
+    label: "a trailer that declares file bytes",
+    tail: cpioRecord({ name: CPIO_TRAILER_NAME, mode: 0, data: "hidden" }),
+    state: "malformed",
+    detail: "cpio trailer declares file bytes",
   },
 ])(
   "keeps earlier members and stops at $label",

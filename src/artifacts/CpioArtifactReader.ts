@@ -353,6 +353,10 @@ export class CpioArtifactReader extends PositionalArtifactReader<
         name.kind === "name" &&
         name.bytes.equals(Buffer.from(CPIO_TRAILER_NAME, "latin1"))
       ) {
+        if (header.filesize !== 0) {
+          stop("malformed", "cpio trailer declares file bytes", headerOffset);
+          break;
+        }
         if (!resolveHardLinks(true, headerOffset)) break;
         endOffset = next;
         const following = await afterTrailer(next);

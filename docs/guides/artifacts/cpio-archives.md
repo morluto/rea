@@ -83,8 +83,8 @@ builds, so it does not compare them.
 A file whose first header is not `newc` or `crc` is refused as malformed. After
 that, the reader keeps the members it has read and reports `unknown` coverage
 instead of refusing: a later header with another magic or a field that is not
-eight hexadecimal digits, or a name without its terminating NUL, sets
-`end_state: "malformed"`; a header, name or member that runs past the end of
+eight hexadecimal digits, a name without its terminating NUL, or a
+`TRAILER!!!` record that declares file bytes sets `end_state: "malformed"`; a header, name or member that runs past the end of
 the file sets `end_state: "truncated"`. `end_offset` names the record's
 offset.
 
