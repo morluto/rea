@@ -766,7 +766,7 @@ export class ApktoolProvider {
             present:
               "The decoded resource ID table contains unrecognized declarations",
             missing: "Apktool did not emit the resource ID table",
-            truncated: `Apktool resource ID table exceeds ${String(byteBudget)} bytes. Raise max_resource_id_table_bytes (CLI --max-resource-id-table-bytes) on the next decode.`,
+            truncated: `Apktool resource ID table exceeds ${String(byteBudget)} bytes. Raise max_resource_id_table_bytes on the next decode.`,
             malformed: "Apktool emitted a malformed resource ID table",
           };
           limitations.push(limitationsByStatus[resourceIds.status]);
