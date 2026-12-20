@@ -1408,9 +1408,15 @@ Evidence bundle before referencing that imported record. Export a bundle or use
 needs it later. Exported bundles and every Evidence record carry
 `evidence_format`, the Evidence format revision (currently `2`). Import,
 comparison and every other Evidence reader refuse a bundle or record without
-it, or with another revision, as an integrity mismatch whose recovery is to
-recreate the observations with the current release; re-exporting an earlier
-bundle does not update its format or identities. Revision 2 names the subject
+it or with a different revision. For an unmarked or earlier export, recreate
+the observations with the current release. Re-exporting preserves the format
+and identities. For a later revision, keep the original and use a reader
+that supports that revision. For a malformed marker, request an unmodified copy.
+Even at the same revision, an older reader can reject a whole bundle if it
+cannot recognize a target or selection. See
+[sharing bundles with older readers](../getting-started/cli.md#import-export-and-compare-evidence).
+
+Revision 2 names the subject
 by its target identity, `subject.identity` (`kind: "file"`, `sha256`, `format`,
 `architecture` and `selection`: the raw or DOL entry point, the ESP flash
 offsets, or the universal Mach-O slice (`offset`, `size`, and the FAT

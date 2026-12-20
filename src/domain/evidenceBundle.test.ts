@@ -90,6 +90,30 @@ it("borrows only exclusively owned bundle payloads and validates their JSON", ()
 });
 
 describe("evidence bundle failure classification", () => {
+  it.each(["format", "architecture"])(
+    "suggests a compatible reader for an unfamiliar artifact %s",
+    (field) => {
+      const bundle = createEvidenceBundle([]);
+      const artifact = {
+        digest: { sha256: targetDigest },
+        format: "elf",
+        architecture: "arm",
+        [field]: "future-target",
+      };
+      const result = safeParseEvidenceBundle({
+        ...bundle,
+        artifacts: [artifact],
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          kind: "invalid-bundle",
+          message: expect.stringContaining("reader that supports"),
+        },
+      });
+    },
+  );
+
   it.each([
     ["providers", (bundle: EvidenceBundle) => ({ ...bundle, providers: [] })],
     [

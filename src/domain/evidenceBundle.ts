@@ -9,7 +9,10 @@ import {
   type AnalysisInputIssue,
 } from "./analysisErrorCore.js";
 import { err, ok, type Result } from "./result.js";
-import { describeValidationFailure } from "./validationFailure.js";
+import {
+  describeValidationFailure,
+  firstValidationIssue,
+} from "./validationFailure.js";
 import { equalJsonText } from "./jsonSerialization.js";
 import { z } from "zod";
 import {
@@ -41,7 +44,6 @@ import {
   admitEvidenceBundleFormat,
   EVIDENCE_FORMAT_REVISION,
   evidenceFormatSchema,
-  RECREATE_EVIDENCE_GUIDANCE,
   isUnsupportedEvidenceFormat,
   type UnsupportedEvidenceFormat,
 } from "./evidenceFormat.js";
@@ -298,6 +300,18 @@ export type EvidenceBundleFailure = {
   readonly cause: EvidenceBundleValidationFailure;
 };
 
+const bundleSchemaRecovery = (cause: z.ZodError): string => {
+  const [section, index, field] = firstValidationIssue(cause)?.path ?? [];
+  if (
+    typeof index === "number" &&
+    ((section === "records" && field === "subject") ||
+      (section === "artifacts" &&
+        (field === "format" || field === "architecture")))
+  )
+    return "An older reader can reject a whole bundle for one unfamiliar target. Keep the original and check it with a REA reader that supports all its targets and selections. If it still fails, request an unmodified copy.";
+  return "Request an unmodified copy of the original bundle.";
+};
+
 const describeEvidenceBundleFailure = (
   input: unknown,
   cause: EvidenceBundleValidationFailure,
@@ -322,7 +336,7 @@ const describeEvidenceBundleFailure = (
       cause,
       message:
         cause instanceof z.ZodError
-          ? `Evidence bundle does not match the bundle schema ${describeValidationFailure(cause)}. Supply an unmodified bundle produced by this REA release. ${RECREATE_EVIDENCE_GUIDANCE}`
+          ? `Evidence bundle does not match the bundle schema ${describeValidationFailure(cause)}. ${bundleSchemaRecovery(cause)}`
           : `Evidence bundle validation failed: ${describeValidationFailure(cause)}. Recreate or re-export the bundle, then try again.`,
     };
   }
