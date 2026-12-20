@@ -1698,6 +1698,7 @@
 * **website:** trim URL whitespace before resolving local link targets ([#21142](https://github.com/morluto/rea/issues/21142)) ([fecf873](https://github.com/morluto/rea/commit/fecf87335647b6c3c960f8f7dbdcd3e0984dd8b7))
 * **website:** update hreflang markers without rewriting script examples ([#20986](https://github.com/morluto/rea/issues/20986)) ([de162eb](https://github.com/morluto/rea/commit/de162eb2a897c813221cd07d0abdb07f298d7c57))
 * **website:** use HTML class boundaries when preserving language picker links ([#21914](https://github.com/morluto/rea/issues/21914)) ([26fcf69](https://github.com/morluto/rea/commit/26fcf69335aaa31b919fd769095d69ad008855c4))
+* **website:** use parsed shared regions for prose translation ([#22728](https://github.com/morluto/rea/issues/22728)) ([1ee41a3](https://github.com/morluto/rea/commit/1ee41a3d23d4eaf0d6af924a509c8d263ba74dc6))
 * **website:** use portable source paths in link reports ([#15804](https://github.com/morluto/rea/issues/15804)) ([80695c2](https://github.com/morluto/rea/commit/80695c2913edb54f58de76211f0c0ae55149587e))
 * **website:** use the first duplicate reference attribute value ([#21448](https://github.com/morluto/rea/issues/21448)) ([871ac79](https://github.com/morluto/rea/commit/871ac790055e1c6d9157aaf327f536179f10fb92))
 * **website:** validate contributor IDs before combining attribution feeds ([#22616](https://github.com/morluto/rea/issues/22616)) ([fa0eaca](https://github.com/morluto/rea/commit/fa0eaca5f37ef5a81f088a7864424e118cffa062))
