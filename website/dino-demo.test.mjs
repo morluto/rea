@@ -332,6 +332,9 @@ await test("canceled keyboard and pointer input leave the demo idle", async (t) 
 
 await test("canceled control clicks leave the dinosaur demo idle", async (t) => {
   const page = await dinoPage(t, (route) => route.abort());
+  await page.addInitScript(() => {
+    window.requestAnimationFrame = () => 0;
+  });
   await page.goto(origin + "/");
   const start = page.locator("[data-dino-start]");
   const jump = page.locator("[data-dino-jump]");
