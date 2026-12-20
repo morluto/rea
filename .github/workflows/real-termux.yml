@@ -2,6 +2,11 @@ name: Real Termux browser verification
 
 on:
   workflow_dispatch:
+    inputs:
+      verify_jvm:
+        description: Check offline JVM class bytes through CLI and MCP instead of browser capture
+        type: boolean
+        default: false
 
 concurrency:
   group: real-termux-${{ github.ref }}
@@ -22,6 +27,19 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: inputs.verify_jvm
+        with:
+          package-manager-cache: false
+          node-version-file: .nvmrc
+      - uses: ./.github/actions/npm-cache
+        if: inputs.verify_jvm
+      - name: Install dependencies
+        if: inputs.verify_jvm
+        run: npm ci
+      - name: Compile REA for the JVM check
+        if: inputs.verify_jvm
+        run: npm run build:cached
       - name: Download the pinned Termux app and verify its release checksum
         shell: bash
         run: |
@@ -40,7 +58,9 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Build and capture a page inside Termux
+      - name: Run the selected check in the Termux app
+        env:
+          VERIFY_JVM: ${{ inputs.verify_jvm }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 30
