@@ -847,6 +847,14 @@ jq -e '.normalized_result' before-capture.json > before-scenario.json &&
   rea compare-web-captures before-scenario.json after-scenario.json --json
 ```
 
+You can run this comparison after both browser processes have exited.
+The reply can still show `provider.id: "rea-cdp-browser"` and
+`mode: "launch"` in `parameters.before_browser` and
+`parameters.after_browser`. The two modes describe the saved captures.
+Check `operation: "compare_web_captures"` and
+`parameters.comparison_kind: "browser_scenario"` to identify the local
+comparison. It neither connects to a live target nor replays the actions.
+
 Read `normalized_result.overall_status` in the comparison reply.
 Steps align only by exact, unique `step_id`.
 Duplicate IDs, missing counterparts, changed action kinds, and incompatible
