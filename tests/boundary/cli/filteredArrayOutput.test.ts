@@ -1,3 +1,7 @@
+import {
+  renderFailure,
+  cliFailurePresentation,
+} from "../../../src/cli/outputEnvelope.js";
 import { CliOutcome } from "../../../src/cliLogging.js";
 import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
@@ -72,6 +76,41 @@ const runFilteredCli = (
     ],
     expectedExitCode,
   );
+
+it.each(["report\n", "report\n\n", "\n", "report\n  \n"])(
+  "preserves trailing whitespace in YAML text %j",
+  async (text) => {
+    const result = await runFilteredCli({ text }, "yaml", "text");
+    expect(parseAllDocuments(result).map((doc) => doc.toJSON())).toEqual([
+      text,
+    ]);
+  },
+);
+
+it("preserves the last YAML field in a result and a standalone document", async () => {
+  const value = { text: "report\n\n" };
+  const result = await runFilteredCli(value, "yaml");
+  const standalone = renderCliDocument(value, "yaml", false);
+  for (const yaml of [result, standalone])
+    expect(parseAllDocuments(yaml).map((doc) => doc.toJSON())).toEqual([value]);
+});
+
+it("preserves trailing blank lines in a YAML failure message", () => {
+  const failure = { code: "UNKNOWN", message: "report\n\n" };
+  const result = renderFailure(
+    failure,
+    { command: "rows", duration: "1ms" },
+    undefined,
+    cliFailurePresentation(
+      parseCliOutputArguments(["--format", "yaml"]),
+      false,
+    ),
+    false,
+  );
+  expect(parseAllDocuments(result).map((doc) => doc.toJSON())).toEqual([
+    failure,
+  ]);
+});
 
 const namedRowsDocument = freezeRecursively({
   rows: [{ name: "first" }, { name: "second" }, { name: "third" }],
@@ -605,9 +644,7 @@ it.each(["json", "jsonl", "yaml", "toon", "md"] as const)(
     if (format === "json") expect(JSON.parse(outputs[0]!)).toEqual(expected);
     else if (format === "jsonl")
       expect(parseJsonLines(outputs[0]!)).toEqual(expected);
-    else if (format === "md")
-      expect(outputs[0]).toBe(renderCliDocument(expected, format, false));
-    else expect(outputs[0]).toBe(`${formatCliOutput(expected, format)}\n`);
+    else expect(outputs[0]).toBe(renderCliDocument(expected, format, false));
     expect(projectionSource[0]?.rows[0]?.retained).toEqual([0, 10]);
   },
 );
@@ -627,7 +664,7 @@ it.each(["json", "jsonl", "yaml", "toon", "md"] as const)(
     else if (format === "jsonl")
       expect(parseJsonLines(output)).toEqual([1, null, null]);
     else if (format === "md") expect(output).toBe("\\[1,null,null\\]\n");
-    else expect(output).toBe(`${formatCliOutput(selected, format)}\n`);
+    else expect(output).toBe(renderCliDocument(selected, format, false));
     expect(value).toEqual([{ selected: 1 }, {}, { selected: null }]);
   },
 );
@@ -654,9 +691,7 @@ it.each(["json", "jsonl", "yaml", "toon", "md"] as const)(
     if (format === "json") expect(JSON.parse(outputs[0]!)).toEqual(expected);
     else if (format === "jsonl")
       expect(parseJsonLines(outputs[0]!)).toEqual(expected);
-    else if (format === "md")
-      expect(outputs[0]).toBe(renderCliDocument(expected, format, false));
-    else expect(outputs[0]).toBe(`${formatCliOutput(expected, format)}\n`);
+    else expect(outputs[0]).toBe(renderCliDocument(expected, format, false));
     expect(projectionSource).toEqual(before);
   },
 );

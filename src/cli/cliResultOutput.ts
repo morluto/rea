@@ -26,6 +26,7 @@ import {
 import {
   formatDelimitedOutputParts,
   formatCliOutput,
+  terminateCliOutput,
   prepareDelimitedOutput,
   delimitedOutputInputError,
   containsUnpairedSurrogate,
@@ -309,7 +310,9 @@ export const createCliResultOutput = (
       format === "jsonl" ? jsonLinesErrorRecord(document) : document,
       recoveryFormat,
     );
-    return writeOwnedOutput(() => writeOutputText(destination, `${text}\n`));
+    return writeOwnedOutput(() =>
+      writeOutputText(destination, terminateCliOutput(text, recoveryFormat)),
+    );
   };
   const write = async (
     input: unknown,
@@ -553,7 +556,13 @@ export const createCliResultOutput = (
       handled = true;
       await writeOutputText(
         destination,
-        `${formatCliOutput(format === "jsonl" ? jsonLinesErrorRecord(document) : document, format)}\n`,
+        terminateCliOutput(
+          formatCliOutput(
+            format === "jsonl" ? jsonLinesErrorRecord(document) : document,
+            format,
+          ),
+          format,
+        ),
       );
       return true;
     }
@@ -662,7 +671,7 @@ export const createCliResultOutput = (
           ? jsonTextForTokenCount(() =>
               jsonOutputParts(document, "json", isTerminalOutput(destination)),
             )
-          : ok(`${formatCliOutput(document, format)}\n`);
+          : ok(terminateCliOutput(formatCliOutput(document, format), format));
       if (formatted.ok) {
         const count = estimateTokenCount(formatted.value);
         return writeOwnedOutput(() =>
@@ -748,7 +757,10 @@ export const createCliResultOutput = (
       return false;
     return writeOwnedOutput(() =>
       formattedText !== undefined
-        ? writeOutputText(destination, `${formattedText}\n`)
+        ? writeOutputText(
+            destination,
+            terminateCliOutput(formattedText, format),
+          )
         : writeJsonOutput(
             error === undefined
               ? document

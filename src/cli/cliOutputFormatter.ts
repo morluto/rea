@@ -122,6 +122,11 @@ export const formatCliOutput = (
     : formatDocument(value, format);
 };
 
+export const terminateCliOutput = (
+  text: string,
+  format: CliOutputFormat,
+): string => (format === "yaml" ? text : `${text}\n`);
+
 const stringifyJson = (value: unknown, indent?: number): string =>
   JSON.stringify(
     value,

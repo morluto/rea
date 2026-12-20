@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Preserve trailing blank lines in YAML output from the CLI. Thanks @Plastic-time.
+
 - Match equivalent percent-encoded collection names in simulated environments. [#22518](https://github.com/morluto/rea/pull/22518). Thanks @Plastic-time.
 
 - Sort mixed numeric and text values consistently across simulated list pages. [#22481](https://github.com/morluto/rea/pull/22481). Thanks @Plastic-time.

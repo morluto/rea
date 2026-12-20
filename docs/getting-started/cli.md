@@ -2155,6 +2155,8 @@ Token counting and token windows require a complete formatted string. For struct
 TOON output, every selected key and string must contain well-formed UTF-16,
 including values outside the requested token window. Use `--filter-output` to
 select a representable field, or JSON or YAML to retain unpaired surrogates.
+YAML preserves trailing blank lines in selected text. For example, parsing
+the YAML output for `"report\n\n"` returns exactly two trailing line breaks.
 Use `--json` to stream the result without TOON staging or to save it for a
 JSON consumer. Valued output flags (`--format`, `--filter-output`,
 `--token-limit`, `--token-offset`) accept `--flag value` or `--flag=value`; a
