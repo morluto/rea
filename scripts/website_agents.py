@@ -92,6 +92,11 @@ class ReadingMarkdown(MarkdownConverter):
         padding = " " if text.strip(" ") else ""
         return f"{delimiter}{padding}{text}{padding}{delimiter}"
 
+    def convert_br(self, el, text, parent_tags):
+        if "pre" in parent_tags:
+            return "\n"
+        return super().convert_br(el, text, parent_tags)
+
     def convert_pre(self, el, text, parent_tags):
         longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
         fence = "`" * max(3, longest + 1)
