@@ -1337,12 +1337,20 @@ def build_translations(root, destination, finalize=None):
     pages = reading_pages(site)
     editions = inventory[1:]
     figure_paths = figure_files(site) if editions else []
+    checked_parents = set()
     for language in editions:
         code = language["code"]
         routes = [localized_path(path.relative_to(site), code) for path in pages]
         routes.extend(localized_figure_path(path.relative_to(site), code) for path in figure_paths)
         for route in routes:
-            if (site / route).exists():
+            for parent in reversed(route.parents):
+                if parent in checked_parents:
+                    continue
+                checked_parents.add(parent)
+                directory = site / parent
+                if not directory.is_dir() and (directory.exists() or directory.is_symlink()):
+                    raise ValueError(f"Translation directory blocked by website/public/{parent.as_posix()}")
+            if (site / route).exists() or (site / route).is_symlink():
                 raise ValueError(f"Translation would overwrite website/public/{route.as_posix()}")
     units = list(runtime_units(root))
     authored = {path: inspect_page_translation(root, path, template, units=units) for path in pages}

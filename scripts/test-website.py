@@ -4278,6 +4278,38 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 result = (site / "ar/faq/index.html").read_text()
                 self.assertIn(f'<aside class="container translation-notice" {attributes}>', result)
 
+    def test_blocked_translation_paths_report_the_authored_entry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            public = root / "website/public"
+            figures = public / "assets/figures"
+            figures.mkdir(parents=True)
+            (figures / "guide.svg").write_text("<svg><text>Guide</text></svg>")
+            destination = root / "website/_site"
+            destination.mkdir()
+            (destination / "index.html").write_text("Previous")
+            blocked = public / "assets/localized/fr"
+            blocked.parent.mkdir()
+            blocked.write_text("Reserved")
+            with (
+                patch.object(website_i18n, "extract_catalogs", side_effect=self.inspect_empty_catalogs),
+                patch.object(website_i18n, "languages", return_value=[{"code": "en"}, {"code": "fr"}]),
+                patch.object(website_i18n, "checked_catalog", return_value=({}, [])),
+                patch.object(website_i18n.shutil, "copytree") as stage,
+            ):
+                with self.assertRaisesRegex(ValueError, "website/public/assets/localized/fr"):
+                    build_translations(root, destination)
+                stage.assert_not_called()
+                blocked.unlink()
+                output = blocked / "figures/guide.svg"
+                output.parent.mkdir(parents=True)
+                output.symlink_to("reserved.svg")
+                with self.assertRaisesRegex(ValueError, "website/public/assets/localized/fr/figures/guide.svg"):
+                    build_translations(root, destination)
+                stage.assert_not_called()
+                self.assertTrue(output.is_symlink())
+            self.assertEqual((destination / "index.html").read_text(), "Previous")
+
     def test_localized_route_collision_preserves_previous_site(self):
         for route in ("fr/index.html", "assets/localized/fr/figures/guide.svg"):
             with self.subTest(route=route), tempfile.TemporaryDirectory() as directory:
