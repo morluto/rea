@@ -177,6 +177,20 @@ skipped, and `coverage.status` is `partial`.
 match a symbol, and how many do not. `examined_records` counts CIE and FDE records visited, including
 records that could not be decoded.
 
+Use `page.total` when counting ranges. Subtracting `total_cies` from
+`examined_records` can overcount even with `complete` coverage. For
+example, take a table with two CIEs, two ordinary FDEs and a search
+header matching those two ranges.
+
+| Additional FDE                               | `examined_records` | `page.total` | `coverage.status` |
+| -------------------------------------------- | ------------------ | ------------ | ----------------- |
+| None                                         | 4                  | 2            | `complete`        |
+| One discarded FDE with initial location zero | 5                  | 2            | `complete`        |
+
+Both reports can have `eh_frame_hdr_agreement: "agree"`. The extra
+record contributes no range. Check the discarded FDE count in
+`limitations` before treating the difference as a missing page.
+
 A missing `.eh_frame` section and a missing `PT_GNU_EH_FRAME` segment are
 observed absence of those declarations. That absence is not proof the image
 has no functions. Program headers come from the shared ELF section

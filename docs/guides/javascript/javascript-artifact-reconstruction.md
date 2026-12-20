@@ -791,6 +791,14 @@ are absent.
 
 Source-map contents are parsed as local input. The graph stores original source names and optional content digests, not raw `sourcesContent` text.
 
+A `source-module` node can survive a mapping error. For example, in a
+version 3 map with `sources: ["answer.ts"]`, replacing `mappings: "AAAA"`
+with `mappings: "!"` still leaves `answer.ts` in the graph. Check
+`normalized_result.graph.coverage.status` and the `unknown` node for
+`parse-local-source-map`. Coverage becomes `partial` and the limitation
+identifies `mappings`. The retained source name alone cannot establish
+an original position.
+
 When a local `.map` file starts with the anti-XSSI prefix `)]}'`, open the
 complete result with `--detail complete`. In
 `normalized_result.graph.nodes[].observations[]`, find the

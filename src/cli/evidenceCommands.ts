@@ -6,6 +6,7 @@ import { withCommandCancellation } from "./commandCancellation.js";
 import { parseCliJsonInput } from "./cliJsonInput.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import { bundleComparisonInputSchema } from "../domain/bundleComparison.js";
+import { CLI_SINGLE_REPORT_FORMATS } from "./cliOutput.js";
 import { registerCliCommand } from "./commandRegistry.js";
 import type { CliInstance } from "./types.js";
 import { z } from "zod";
@@ -48,6 +49,7 @@ export const registerEvidenceCommands = (
     CLI_COMMANDS.evidenceExport,
     {
       description: "Validate and atomically export canonical Evidence JSON",
+      reportFormats: CLI_SINGLE_REPORT_FORMATS,
       args: z.object({
         source: localPathStringSchema.describe(
           "Existing evidence bundle JSON path",

@@ -24,6 +24,7 @@ from website_references import (
     css_references, rewrite_stylesheet_urls, SVG_URL_PRESENTATION_ATTRIBUTES, svg_presentation_urls,
     declaration_urls, local_reference, reference_attributes, refresh_target, rewrite_declaration_urls,
     SVG_FILE_ELEMENTS, preserve_empty_delimiters, split_reference, srcset_attribute, srcset_candidates, srcset_references,
+    url_path_requires_directory,
 )
 
 
@@ -1109,7 +1110,7 @@ def relative_reference(reference, source_path, output_path, site, available, cod
     if relative.as_posix() in figures and code != "en":
         relative = localized_figure_path(relative, code)
     destination = os.path.relpath(site / relative, output_path.parent).replace(os.sep, "/")
-    if parsed.path.endswith("/") and not destination.endswith("/"):
+    if url_path_requires_directory(parsed.path) and not destination.endswith("/"):
         destination += "/"
     result = urlunsplit(("", "", quote(destination, safe="/"), parsed.query, parsed.fragment))
     return preserve_empty_delimiters(reference, result)

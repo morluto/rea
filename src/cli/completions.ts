@@ -8,7 +8,11 @@ import {
   VALUED_OUTPUT_FLAGS,
   type CliGlobalArguments,
 } from "../cliBuiltinArguments.js";
-import { CLI_OUTPUT_FORMATS, readCliOutputArguments } from "./cliOutput.js";
+import {
+  CLI_OUTPUT_FORMATS,
+  isTableFormat,
+  readCliOutputArguments,
+} from "./cliOutput.js";
 import {
   bashCompletionInput,
   completeWords,
@@ -17,12 +21,13 @@ import {
   type CompletionCommand,
 } from "./completionProtocol.js";
 import { parseRegisteredCliArguments } from "./argvParser.js";
-import { cliCommands } from "./commandRegistry.js";
-import { COMPLETIONS_DESCRIPTION, MCP_GROUP_DESCRIPTION } from "./discovery.js";
 import {
-  MCP_REGISTRATION_FORMATS,
-  MCP_SUBCOMMANDS,
-} from "./mcpBuiltinCommands.js";
+  cliCommand,
+  cliCommands,
+  reportFormatsFor,
+} from "./commandRegistry.js";
+import { COMPLETIONS_DESCRIPTION, MCP_GROUP_DESCRIPTION } from "./discovery.js";
+import { MCP_SUBCOMMANDS } from "./mcpBuiltinCommands.js";
 import type { CliCompletionInput, CliInstance } from "./types.js";
 import { MCP_DOCTOR_ALIAS, MCP_DOCTOR_OPTIONS } from "./mcpDoctorOptions.js";
 
@@ -61,14 +66,21 @@ export const completionHelpNote = (
   return "Zsh: initialize completion with `autoload -Uz compinit; compinit` before evaluating the zsh hook. If your shell already runs compinit, place the hook after it.\n";
 };
 
-const standardGlobals = (before: readonly string[]): z.ZodObject => {
+const standardGlobals = (
+  cli: CliInstance,
+  before: readonly string[],
+): z.ZodObject => {
   const root = before.length === 0;
-  const registration = before[0] === "mcp" && before[1] === "add";
-  const format = z
-    .enum(registration ? MCP_REGISTRATION_FORMATS : CLI_OUTPUT_FORMATS)
-    .optional();
+  const entry = cliCommand(cli, before[0] ?? "");
+  const declared =
+    before[0] === "mcp"
+      ? MCP_SUBCOMMANDS.get(before[1] ?? "")?.globalOptions?.formats
+      : entry && reportFormatsFor(entry.definition);
+  const formats = declared ?? CLI_OUTPUT_FORMATS;
+  const format = z.enum(formats).optional();
+  const tables = formats.some(isTableFormat);
   const valued = [...VALUED_OUTPUT_FLAGS].filter(
-    (flag) => !registration || flag !== "--columns",
+    (flag) => tables || flag !== "--columns",
   );
   return z.object(
     Object.fromEntries([
@@ -196,7 +208,7 @@ export const createCliCompletions = (
         : completeWords(completionCommands(cli), input, input.length - 1, {
             schema: doctor
               ? MCP_DOCTOR_OPTIONS.extend({ timings: z.boolean().optional() })
-              : standardGlobals(before),
+              : standardGlobals(cli, before),
             alias: doctor ? MCP_DOCTOR_ALIAS : { help: "h" },
           });
     const result = formatCompletions(
