@@ -77,6 +77,24 @@ separate member-I/O budget, derived from that admission, allows four times the
 larger of 1,024 and the sum of the member count and declared 64 KiB plaintext
 chunks, bounding repeated tiny-member reads independently of output bytes.
 
+### Budget for members that share bytes
+
+Suppose `a.js` and `b.js` both declare four bytes at offset 50 in a
+54-byte package. The first 50 bytes hold the header and both directory
+rows. The shared range accounts for all four remaining bytes, so the
+inventory can have complete coverage. Reading both members still requires
+an eight-byte expansion allowance.
+
+```sh
+rea inspect-artifact alias.wxapkg --artifact-limits '{"expanded_bytes":7}' --json
+rea inspect-artifact alias.wxapkg --artifact-limits '{"expanded_bytes":8}' --json
+```
+
+The first call returns `resource_constraint` and names
+`artifact_limits.expanded_bytes` in `details.reader_limit.parameter`.
+The second lists both members with identical `source_location` ranges.
+Changing the delivery detail alone leaves the admission limit in place.
+
 ## CLI
 
 ```sh
