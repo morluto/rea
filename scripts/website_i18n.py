@@ -21,6 +21,7 @@ from website_references import (
     css_references, rewrite_stylesheet_urls,
     declaration_urls, local_reference, reference_attributes, refresh_target, rewrite_declaration_urls,
     split_reference, srcset_attribute, srcset_candidates, srcset_references,
+    SVG_URL_PRESENTATION_ATTRIBUTES,
 )
 
 
@@ -1090,6 +1091,17 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
             ))
             if value != style:
                 replacements.append(attribute_edit(node, "style", value))
+        if node.namespace == "svg":
+            for name in sorted(SVG_URL_PRESENTATION_ATTRIBUTES):
+                presentation = node.attrs.get(name)
+                if not presentation:
+                    continue
+                declaration = f"{name}:{presentation}"
+                value = rewrite_declaration_urls(declaration, lambda reference: relative_reference(
+                    reference, source_path, output_path, site, available, code, figures, resolved_site=resolved_site,
+                ))
+                if value != declaration:
+                    replacements.append(attribute_edit(node, name, value.partition(":")[2].strip()))
     return apply_edits(source, replacements)
 
 
