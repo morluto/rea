@@ -986,7 +986,7 @@ def check_publisher(root):
             continue
         try:
             workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, OverflowError, yaml.YAMLError) as error:
+        except (OSError, ValueError, OverflowError, RecursionError, yaml.YAMLError) as error:
             errors.append(f"Cannot check publisher in {path.relative_to(root)}: {error}")
             continue
         jobs = workflow.get("jobs") if isinstance(workflow, dict) else None
