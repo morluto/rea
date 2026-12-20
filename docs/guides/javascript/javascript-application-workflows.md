@@ -409,6 +409,17 @@ source offsets. Function-local directive literals contribute their values while
 preserving escape spelling: `"use\x20strict"` differs from `"use strict"`.
 Quote style, formatting, and local names remain normalized. Equal duplicate
 fingerprints remain ambiguous.
+
+For example, `function first(x) { return x; }` and
+`function second(y) { return y; }` can share a fingerprint. A
+`trace_javascript_semantics` query with `seed.kind: "function"` and their
+`fingerprint_sha256` returns both IDs in `seed_node_ids` with status
+`ambiguous`. To trace one definition, locate the intended function in
+`normalized_result.semantic_graph.nodes` by name and source location.
+Set `query.seed` to `{"kind":"semantic-node","node_id":"<copied node_id>"}`
+and reuse the same analysis Evidence. This selects one starting node while
+preserving any uncertainty in its relationships.
+
 Fingerprints are static candidates, not behavioral-equivalence proofs or a
 version-independent identity. Re-analyze affected sources and obtain new seeds
 after analyzer corrections; previously retained Evidence remains queryable using

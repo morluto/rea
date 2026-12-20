@@ -34,10 +34,11 @@ from website_references import (
     svg_css_targets,
     svg_presentation_targets,
     svg_style_targets,
-    SVG_FRAGMENT_ELEMENTS, svg_reference_attributes,
+    SVG_FILE_ELEMENTS, SVG_FRAGMENT_ELEMENTS, svg_reference_attributes,
 )
 
 INLINE_FRAGMENT_TAGS = frozenset(tag.lower() for tag in SVG_FRAGMENT_ELEMENTS)
+INLINE_FILE_TAGS = frozenset(tag.lower() for tag in SVG_FILE_ELEMENTS)
 LEGACY_ORIGIN = "morluto.github.io"
 HTML_IDREF_TOKENS = re.compile(r"[^ \t\n\r\f]+")
 RAW_REPOSITORY_ROUTES = {
@@ -226,6 +227,15 @@ def check_repository_links(root):
     return errors
 
 
+def link_requires_file(attributes):
+    relations = link_relations(attributes)
+    if "preload" in relations and (attributes.get("as") or "").lower() in {
+        "audio", "font", "image", "script", "style", "track", "video",
+    }:
+        return True
+    return not {"stylesheet", "icon", "apple-touch-icon", "mask-icon", "modulepreload"}.isdisjoint(relations)
+
+
 class HtmlReferences(PageMetadata):
     """Collect document IDs and references without fetching external URLs."""
 
@@ -255,6 +265,7 @@ class HtmlReferences(PageMetadata):
         self.header_targets = []
         self.header_errors = []
         self.image_maps = set()
+        self.duplicate_maps = set()
         self.image_map_targets = []
         self.dialog_ids = set()
         self.command_targets = []
@@ -320,10 +331,9 @@ class HtmlReferences(PageMetadata):
                 asset = (attribute == "src" and tag in {"img", "video", "audio", "track", "source", "script"}
                          or attribute == "src" and tag == "input" and input_type == "image"
                          or attribute in {"poster", "background"}
-                         or namespace == "svg" and tag in {"image", "feimage"} and attribute in {"href", "xlink:href"}
+                         or namespace == "svg" and tag in INLINE_FILE_TAGS and attribute in {"href", "xlink:href"}
                          or attribute == "href" and tag == "link"
-                         and not {"stylesheet", "icon", "apple-touch-icon", "mask-icon", "modulepreload"}.isdisjoint(
-                             link_relations(attributes)))
+                         and link_requires_file(attributes))
                 self.references.append((reference, attribute == selected_fragment_href, not asset))
         candidate_attribute = srcset_attribute(tag, attributes)
         if candidate_attribute is not None and candidate_attribute in attributes:
@@ -345,7 +355,9 @@ class HtmlReferences(PageMetadata):
             if identifier and (tag == "template" or tag in self._elements.HTML_VOID_ELEMENTS):
                 self.textless_ids[identifier] = tag
             if tag == "map":
-                self.image_maps.update(value for value in (identifier, attributes.get("name")) if value)
+                names = {value for value in (identifier, attributes.get("name")) if value}
+                self.duplicate_maps.update(self.image_maps & names)
+                self.image_maps.update(names)
             if tag == "img" and "usemap" in attributes:
                 self.image_map_targets.append(attributes["usemap"] or "")
             if tag in ("td", "th"):
@@ -877,6 +889,8 @@ def check_site(site, *, edition_codes=None, rtl_codes=None):
                 errors.append(f"{label}: {tag}[headers] requires a header cell: {target}")
             elif page.header_ids[target] is not table:
                 errors.append(f"{label}: {tag}[headers] requires a header in the same table: {target}")
+        for name in sorted(page.duplicate_maps):
+            errors.append(f"{label}: duplicate image map: #{name}")
         for target in page.image_map_targets:
             if not target.startswith("#") or len(target) == 1:
                 errors.append(f"{label}: invalid usemap: {target!r}")
@@ -944,8 +958,8 @@ def check_site(site, *, edition_codes=None, rtl_codes=None):
                 errors.append(f"{label}: duplicate SVG ID {identifier!r}")
             identifiers.add(identifier)
         svg_ids[path] = identifiers
-        for reference, checks_svg_fragment in svg_reference_attributes(root_element):
-            check_reference(path, label, reference, checks_svg_fragment)
+        for reference, checks_svg_fragment, asset in svg_reference_attributes(root_element):
+            check_reference(path, label, reference, checks_svg_fragment, document_links=not asset)
         for reference, checks_fragment, imported in svg_css_targets(root_element):
             check_reference(path, label, reference, checks_fragment, document_links=False, stylesheet=imported)
 
@@ -986,7 +1000,7 @@ def check_publisher(root):
             continue
         try:
             workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, OverflowError, yaml.YAMLError) as error:
+        except (OSError, ValueError, OverflowError, RecursionError, yaml.YAMLError) as error:
             errors.append(f"Cannot check publisher in {path.relative_to(root)}: {error}")
             continue
         jobs = workflow.get("jobs") if isinstance(workflow, dict) else None

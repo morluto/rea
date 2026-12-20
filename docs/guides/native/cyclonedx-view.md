@@ -104,5 +104,22 @@ rea inspect-go-binary /absolute/path/to/program --detail complete --json > go-ev
   mv sbom.tmp sbom.cdx.json
 ```
 
+If you requested a summary, use the bundle written by `--evidence_output`
+as the `evidence-file` source. For example, in a fresh directory, save
+both outputs of a Rust inspection and project the bundle.
+
+```bash
+rea inspect-rust-binary sample.wasm --detail summary --evidence_output rust.bundle --json > summary.json &&
+  rea inspect-analysis-view \
+    '{"source":{"kind":"evidence-file","path":"rust.bundle"},"view":{"kind":"cyclonedx"}}' \
+    --json > projection.json
+```
+
+Selecting `summary.json` here returns `invalid_request`. That file wraps
+the summary and bundle receipt. The complete parent record is in
+`rust.bundle`. If you still have the bundle, retry just the projection
+with its path. You can then use the same `jq` check above to extract
+the document.
+
 The same request works for Rust Evidence from `inspect-rust-binary`. MCP uses
 `inspect_analysis_view` with a retained, inline or file source.
