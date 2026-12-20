@@ -96,6 +96,20 @@ can be retained. If MCP reports `resource_constraint` with
 again. This automatic summary requires a retaining session that offers
 `inspect_analysis_view`. It does not reduce the work or memory of decompilation.
 
+### Resume a short pseudocode page
+
+A page can end early to keep a UTF-16 surrogate pair together. For example,
+take a pseudocode observation containing `A😀B` and request
+`{"kind":"native","facet":"pseudocode","offset":0,"limit":2}`.
+The first page returns only `A` and `coverage.next_offset: 1`. Starting
+at 1 returns `😀` and advances to 3. Starting at 3 returns `B` and a null
+continuation.
+
+Adding the requested limit to the first offset would start at 2, inside
+the pair. If `inspect-analysis-view --json` reports `invalid_request` with
+`details.issues[0].path` equal to `["view","offset"]` for this split,
+retry with the preceding page's `coverage.next_offset` on the same Evidence.
+
 ## Exact CLI selectors
 
 `function`, `instructions` and `decompile` accept `--procedure=<name-or-address>`;

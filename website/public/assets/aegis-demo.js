@@ -66,6 +66,7 @@ async function initializeAegisDemo() {
   const syncRestoredClock = () => {
     const seconds = Number(clock.value);
     if (displayedTime.seconds !== seconds) void updateTime(seconds);
+    else revision++;
   };
   window.addEventListener("pageshow", syncRestoredClock);
   syncRestoredClock();

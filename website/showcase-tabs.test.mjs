@@ -63,6 +63,38 @@ const progressAnimations = (page) =>
       element.getAnimations().map((animation) => animation.playState),
     );
 
+await test("canceled comparison clicks preserve the selected step, code and note", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser, "/showcase/aegis/");
+  await page.addScriptTag({
+    path: fileURLToPath(new URL("public/assets/main.js", import.meta.url)),
+  });
+  const comparison = page.locator("[data-step-comparison]");
+  const second = comparison.locator('[data-select-step="2"]');
+  await second.evaluate((button) =>
+    button.addEventListener("click", (event) => event.preventDefault(), {
+      capture: true,
+      once: true,
+    }),
+  );
+  const selected = () =>
+    comparison.evaluate((root) => [
+      root.querySelector('[aria-pressed="true"]').dataset.selectStep,
+      ...Array.from(
+        root.querySelectorAll(".is-active[data-step]"),
+        (node) => node.dataset.step,
+      ),
+      root.querySelector("[data-step-note]:not([hidden])").dataset.stepNote,
+    ]);
+  await second.click();
+  assert.deepEqual(await selected(), ["1", "1", "1", "1"]);
+  await second.press("Enter");
+  assert.deepEqual(await selected(), ["2", "2", "2", "2"]);
+});
+
 await test("the language offer leaves the last link of each open menu reachable in landscape", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
@@ -733,6 +765,33 @@ await test("RTL percent results keep the equation in reading order and restore l
   }
 });
 
+await test("canceled percentage controls leave the pending calculation intact", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser);
+  const demo = page.locator("[data-percent-demo]");
+  const equals = demo.locator('[data-percent-key="equals"]');
+  const multiply = demo.locator('[data-percent-operation="multiply"]');
+  const display = demo.locator("[data-percent-display]");
+  await demo.locator('[data-percent-key="percent"]').press("Enter");
+  for (const button of [multiply, equals]) {
+    await demo.evaluate((root) => {
+      root.addEventListener("click", (event) => event.preventDefault(), {
+        capture: true,
+        once: true,
+      });
+    });
+    await button.press("Enter");
+    assert.equal(await multiply.getAttribute("aria-pressed"), "false");
+    assert.equal(await display.textContent(), "20");
+    assert.ok(await equals.isEnabled());
+  }
+  await equals.press("Enter");
+  assert.equal(await display.textContent(), "220");
+});
+
 await test("finishing a keyboard calculation moves focus from disabled equals to reset", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
@@ -970,4 +1029,57 @@ await test("direct links reveal showcase panels and stop rotation", async (t) =>
   await page.locator("#showcase-panel-aegis").waitFor({ timeout: 3000 });
   assert.equal(await selected.getAttribute("id"), "showcase-tab-aegis");
   assert.equal(await page.locator("#showcase-panel-dino").isVisible(), false);
+});
+
+await test("arrow navigation starts at the linked showcase tab", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser);
+  await page.goto(origin + "/?direct#showcase-tab-aegis");
+  const tab = page.locator("#showcase-tab-aegis");
+  assert.equal(await tab.getAttribute("aria-selected"), "true");
+  assert.ok(await page.locator("#showcase-panel-aegis").isVisible());
+  await tab.press("ArrowRight");
+  assert.ok(await page.locator("#showcase-panel-notion").isVisible());
+});
+
+await test("a restored Aegis clock supersedes a pending slider update even when the displayed time matches", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openAegis(
+    browser,
+    {},
+    false,
+    `
+    export async function generateExampleCode(seconds) {
+      if (seconds === 120) {
+        await new Promise((resolve) => { window.finishUpdate = resolve; });
+      }
+      return "fixture-" + seconds;
+    }
+  `,
+  );
+  const clock = page.getByRole("slider");
+  await clock.fill("120");
+  await clock.evaluate((element) => {
+    element.value = "59";
+    window.dispatchEvent(
+      new PageTransitionEvent("pageshow", { persisted: true }),
+    );
+    window.finishUpdate();
+  });
+  assert.equal(await clock.inputValue(), "59");
+  assert.equal(await page.locator("[data-aegis-seconds]").textContent(), "59");
+  assert.equal(
+    await page.locator("[data-aegis-code]").textContent(),
+    "fixture-59",
+  );
+  assert.equal(
+    await clock.getAttribute("aria-valuetext"),
+    "59 seconds, time block 1",
+  );
 });

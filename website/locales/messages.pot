@@ -15331,23 +15331,23 @@ msgid ""
 "59 seconds."
 msgstr ""
 
-#: website/public/assets/aegis-demo.js:90
+#: website/public/assets/aegis-demo.js:91
 msgctxt "runtime"
 msgid "Checking…"
 msgstr ""
 
-#: website/public/assets/aegis-demo.js:106
+#: website/public/assets/aegis-demo.js:107
 #, python-brace-format
 msgctxt "runtime"
 msgid "{passed} / {total} checks passed (six reference cases, at six and eight digits)."
 msgstr ""
 
-#: website/public/assets/aegis-demo.js:114
+#: website/public/assets/aegis-demo.js:115
 msgctxt "runtime"
 msgid "Could not run the reference checks. Try again."
 msgstr ""
 
-#: website/public/assets/contributors.js:25
+#: website/public/assets/contributors.js:26
 #, python-brace-format
 msgctxt "runtime"
 msgid "Contributors: {count}"
@@ -15484,7 +15484,7 @@ msgctxt "runtime"
 msgid "REA on GitHub ({count})"
 msgstr ""
 
-#: website/public/assets/main.js:116 website/public/assets/main.js:302
+#: website/public/assets/main.js:116 website/public/assets/main.js:304
 msgctxt "runtime"
 msgid "Copied"
 msgstr ""
@@ -15504,12 +15504,12 @@ msgctxt "runtime"
 msgid "Code selected. Use your keyboard to copy it."
 msgstr ""
 
-#: website/public/assets/main.js:290
+#: website/public/assets/main.js:292
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr ""
 
-#: website/public/assets/main.js:317
+#: website/public/assets/main.js:319
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr ""

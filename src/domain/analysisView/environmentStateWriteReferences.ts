@@ -8,6 +8,7 @@ import {
   type JsonObject,
   type StateEntity,
 } from "./environmentStateRules.js";
+import { normalizedFieldName } from "./environmentStateWords.js";
 import type { FieldRule, WriteBody } from "./environmentStateWriteRules.js";
 
 type ReferenceRule = Extract<FieldRule, { rule: "reference" }>;
@@ -18,10 +19,7 @@ export type ReferencedEntity = (
 ) => readonly JsonObject[];
 
 const stemOf = (name: string): string =>
-  name
-    .replace(/(?:Id|ID|_id|_ID|Ids|_ids)$/u, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]/gu, "");
+  normalizedFieldName(name.replace(/(?:Id|ID|_id|_ID|Ids|_ids)$/u, ""));
 
 const projects = (object: JsonObject, fields: JsonObject): boolean =>
   Object.entries(object).every(

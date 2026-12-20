@@ -615,3 +615,33 @@ await test("canceled copy actions preserve the clipboard and the page address", 
   assert.deepEqual(writes, []);
   assert.equal(page.url(), "https://rea.tools/");
 });
+
+await test("printed setup commands wrap instead of clipping the download URL", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 720, height: 960 } });
+  await page.route("**/*", (route) => route.abort());
+  await page.setContent(
+    await readFile(
+      new URL("public/get-started/index.html", import.meta.url),
+      "utf8",
+    ),
+  );
+  await page.addStyleTag({
+    path: fileURLToPath(new URL("public/assets/styles.css", import.meta.url)),
+  });
+  await page.locator("#install-curl").evaluate((code) => {
+    for (let node = code.parentElement; node; node = node.parentElement) {
+      if (node instanceof HTMLDetailsElement) node.open = true;
+    }
+  });
+  const command = page.locator("pre:has(#install-curl)");
+  const overflows = () =>
+    command.evaluate((node) => node.scrollWidth > node.clientWidth);
+  assert.ok(await overflows());
+  await page.emulateMedia({ media: "print" });
+  assert.ok(await command.isVisible());
+  assert.equal(await overflows(), false);
+});

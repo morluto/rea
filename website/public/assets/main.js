@@ -167,7 +167,9 @@ async function initializeWebsite() {
           });
         };
         buttons.forEach((button) => {
-          button.addEventListener("click", () => selectStep(button));
+          button.addEventListener("click", (event) => {
+            if (!event.defaultPrevented) selectStep(button);
+          });
         });
         const initial = Array.from(buttons).find(
           (button) => button.getAttribute("aria-pressed") === "true",

@@ -4,6 +4,7 @@ import { parseJsonWithDuplicatePolicy } from "../domain/jsonDuplicateMember.js";
 import { ownedJsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
 import type { AndroidOperation } from "../domain/android/androidAnalysis.js";
 import {
+  androidMethodAccessFlagSchema,
   androidMethodSelectorSchema,
   dexStaticValueSchema,
 } from "../domain/android/androidAnalysis.js";
@@ -97,6 +98,9 @@ const jadxMethodMetadataSchema = z.object({
   is_constructor: z.boolean(),
   def_pos: z.int(),
 });
+const jadxDefinedMethodMetadataSchema = jadxMethodMetadataSchema.extend({
+  access_flags: z.array(androidMethodAccessFlagSchema),
+});
 
 export const jadxClassSchema = z.object({
   full_name: z.string().min(1),
@@ -105,7 +109,7 @@ export const jadxClassSchema = z.object({
   method_count: count,
   field_count: count,
   inner_class_count: count,
-  methods: z.array(jadxMethodMetadataSchema),
+  methods: z.array(jadxDefinedMethodMetadataSchema),
   fields: z.array(
     z.object({
       name: z.string(),

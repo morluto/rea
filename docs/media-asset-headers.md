@@ -182,8 +182,9 @@ RIFF does not bound its chunk count, so the regions one container lists are
 admitted against `artifact_limits.media_asset.region_count` (default
 100,000). The Ogg page walk, the RIFF chunk walk and the final region list
 (including `audio.bin` and the fixed Bink and Vulkan regions) all count
-against it. Past it, inspection refuses with `details.limit` naming that
-field; raise it on the next call:
+against it. Past it, inspection refuses with `details.reader_limit`; its
+`parameter` names `artifact_limits.media_asset.region_count`. Raise it on the
+next call:
 
 ```json
 { "artifact_limits": { "media_asset": { "region_count": 200000 } } }
