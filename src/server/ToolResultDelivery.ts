@@ -25,6 +25,8 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import type { Result } from "../domain/result.js";
 import {
   AnalysisResourceConstraintError,
+  cancelledBy,
+  isAborted,
   type ResourceConstraintRecovery,
 } from "../domain/analysisErrorCore.js";
 import {
@@ -397,6 +399,12 @@ export class ToolResultDelivery {
     if (recorded !== undefined && !recorded.ok)
       return this.toErrorToolResult(
         recorded.error,
+        contract.returnsTargetContent,
+      );
+    const signal = currentMcpToolRequest()?.cancellation.signal;
+    if (isAborted(signal))
+      return this.toErrorToolResult(
+        cancelledBy(contract.name, signal),
         contract.returnsTargetContent,
       );
     const budgeted =
