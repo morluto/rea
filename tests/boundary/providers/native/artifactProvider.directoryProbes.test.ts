@@ -166,7 +166,7 @@ describe("directory inspection probes", () => {
       "open_binary",
     ]);
   });
-  
+
   it("proposes Debian package inspection for a directory member", async () => {
     const root = await createTestTempDirectory("rea-artifact-deb-member-");
     const bundle = join(root, "bundle");
