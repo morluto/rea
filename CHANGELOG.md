@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Reject simulated bulk writes that would replay a response keyed by the original target ids. Thanks @Plastic-time.
+- Reject simulated bulk writes that would replay a response keyed by the original target ids. [#22587](https://github.com/morluto/rea/pull/22587). Thanks @Plastic-time.
 
 - Preserve trailing blank lines in YAML output from the CLI. [#22556](https://github.com/morluto/rea/pull/22556). Thanks @Plastic-time.
 
