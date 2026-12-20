@@ -4482,7 +4482,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 start = f"<!-- website:{region}:start -->"
                 end = f"<!-- website:{region}:end -->"
                 source = (f'<body><script>const marker = "{start}"</script><p>Local</p>'
-                          f'<template>{end}</template>{start}<p>Common</p>{end}<p>After</p></body>')
+                          f'{start}<template>{end}</template><p>Common</p>{end}<p>After</p></body>')
                 self.assertEqual([(unit[0], unit[1]) for unit in website_i18n.prose_units(source, "guide")],
                                  [("page:guide", "Local"), ("shared", "Common"), ("page:guide", "After")])
 
