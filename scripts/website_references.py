@@ -306,8 +306,11 @@ def svg_css_targets(root):
             for reference in css_references("".join(element.itertext())):
                 yield reference, False
         if style := element.get("style"):
-            for reference in declaration_urls(style):
-                yield reference, False
+            for item in parse_blocks_contents(style, skip_comments=True, skip_whitespace=True):
+                if item.type == "declaration":
+                    checks_id = item.lower_name in SVG_URL_PRESENTATION_ATTRIBUTES and item.lower_name != "cursor"
+                    for token in _css_component_url_tokens(item.value):
+                        yield token.value, checks_id
         yield from svg_presentation_targets(element.attrib)
 
 

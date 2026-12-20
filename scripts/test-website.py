@@ -2069,6 +2069,19 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             (site / "cursor.png").touch()
             self.assertEqual(VERIFY.check_repository_links(root), [])
 
+    def test_svg_style_paint_checks_local_and_external_fragment_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "colors.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><g id="ok"/></svg>')
+            (site / "icon.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg"><path style="fill:url(#missing);'
+                'stroke:url(colors.svg#lost);filter:url(colors.svg#ok);cursor:url(colors.svg#point),auto"/></svg>')
+            errors = VERIFY.check_site(site)[3]
+            self.assertCountEqual([e for e in errors if e.startswith("icon.svg:")], [
+                "icon.svg: missing SVG fragment: #missing",
+                "icon.svg: missing SVG fragment: colors.svg#lost",
+            ])
+
     def test_svg_presentation_urls_check_paint_and_filter_fragments(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
