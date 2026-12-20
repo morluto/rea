@@ -259,6 +259,36 @@ class AgentPublishingChecks(unittest.TestCase):
                                  ["Command", "Result", "ls | sort", "Sorted files", "Read | write", "Both"])
                 self.assertEqual(rendered.select_one("td code").text, "ls | sort")
 
+    def test_unreadable_reference_preserves_the_published_archive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            from unittest.mock import patch
+            from website_agents import SKILL_ARCHIVE_PATH
+
+            root = Path(directory)
+            source = root / ".agents/skills/reverse-engineer-anything"
+            references = source / "references"
+            references.mkdir(parents=True)
+            (source / "SKILL.md").write_text("Manifest")
+            reference = references / "guide.md"
+            reference.write_text("Guide")
+            site = root / "site"
+            archive = site / SKILL_ARCHIVE_PATH
+            archive.parent.mkdir(parents=True)
+            archive.write_bytes(b"previous")
+            read = Path.read_bytes
+
+            def read_source(path):
+                if path == reference:
+                    raise PermissionError("unreadable reference")
+                return read(path)
+
+            with patch("website_agents.subprocess.run") as run, patch.object(Path, "read_bytes", read_source):
+                run.return_value.returncode = 0
+                run.return_value.stdout = json.dumps({"name": source.name, "description": "Example"})
+                with self.assertRaisesRegex(PermissionError, "unreadable reference"):
+                    prepare_discovery(root, site)
+            self.assertEqual(archive.read_bytes(), b"previous")
+
     def test_reference_changes_invalidate_digest_and_yaml_scalars_are_parsed(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
