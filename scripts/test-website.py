@@ -5861,6 +5861,15 @@ class WebsiteTranslationChecks(unittest.TestCase):
                          source.replace("Two minutes", "Deux minutes")
                          .replace("Playback position", "Position de lecture"))
 
+    def test_named_textarea_markup_is_literal_beside_a_real_title(self):
+        source = ('<html><head><title>Read this</title></head><body>'
+                  '<textarea name="query"><title>Read this</title><img alt="Read this"></textarea></body></html>')
+        messages = {("page:guide", "Read this"): "Lire ceci"}
+        with patch.object(Document, "RCDATA_CONTENT_ELEMENTS", (), create=True):
+            rendered = website_i18n.render_prose(source, "guide", messages)
+            self.assertEqual(website_i18n.render_attributes(rendered, "guide", messages),
+                             source.replace("Read this", "Lire ceci", 1))
+
     def test_named_textarea_keeps_submitted_text_while_translating_its_prompt(self):
         source = ('<label>Query<textarea name="query" placeholder="Enter text">'
                   'Read &amp; write</textarea></label><p>Read &amp; write</p>')

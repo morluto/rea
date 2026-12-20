@@ -225,7 +225,9 @@ class Document(HTMLParser):
         return self.offsets[line - 1] + column
 
     def handle_starttag(self, tag, attrs):
-        self._start_tag(tag, attrs, self_closing=False)
+        namespace = self._start_tag(tag, attrs, self_closing=False)
+        if namespace == "html" and tag == "textarea":
+            self.set_cdata_mode(tag)
 
     def _close_implicit(self, node, position):
         self.stack.pop()
