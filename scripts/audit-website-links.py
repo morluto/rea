@@ -188,6 +188,8 @@ def probe_url(value):
             if target is None:
                 return dict(result, status="unknown", reason="GitHub UI route; check in a browser")
             data = github_api(target.endpoint)
+            if target.source_route is None and not isinstance(data, dict):
+                return dict(result, status="unknown", reason="Expected a GitHub API object")
             if target.source_route is not None:
                 label = SOURCE_ROUTE_LABELS[target.source_route]
                 if isinstance(data, list):

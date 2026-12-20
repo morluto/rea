@@ -315,6 +315,16 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
             self.assertEqual(AUDIT.probe_url("https://github.com/morluto/rea")["status"], "ok")
         lookup.assert_called_once_with("repos/morluto/rea")
 
+    def test_github_object_routes_require_object_responses(self):
+        for route in ("", "/issues/7", "/pull/7", "/commit/abcd", "/releases/latest", "/releases/tag/v1"):
+            for payload in (None, [], "unavailable"):
+                with self.subTest(route=route, payload=payload), patch.object(AUDIT, "github_api", return_value=payload):
+                    report = AUDIT.probe_url("https://github.com/example/project" + route)
+                    self.assertEqual(report["status"], "unknown")
+        with patch.object(AUDIT, "github_api", return_value=[]):
+            sha = "a" * 40
+            self.assertEqual(AUDIT.probe_url(f"https://github.com/example/project/tree/{sha}")["status"], "ok")
+
     def test_repository_urls_keep_the_repository_lookup(self):
         sha = "a" * 40
         for value, endpoint, response in (
