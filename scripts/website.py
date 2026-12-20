@@ -643,6 +643,74 @@ def shared_blocks(root, path, source, *, templates=None, inventory=None):
     return blocks
 
 
+def publish_files(directory, pending, *, kind, prefix):
+    """Stage changed files together and restore prior contents on replacement failure."""
+    if not pending:
+        return
+    directory.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(dir=directory, prefix=prefix))
+    backups = staging / "previous"
+    discard_staging = True
+    primary_error = None
+    try:
+        staged = {}
+        for index, (path, content) in enumerate(pending.items()):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if path.is_symlink():
+                raise ValueError(f"Refusing to replace a {kind} link: {path}")
+            previous = None
+            if path.exists():
+                if path.read_bytes() == content:
+                    continue
+                previous = backups / path.relative_to(directory)
+                previous.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(path, previous)
+            output = staging / str(index)
+            output.write_bytes(content)
+            if previous is not None:
+                shutil.copymode(previous, output)
+            staged[path] = output, previous
+
+        attempted = []
+        discard_staging = False
+        try:
+            for path, (output, previous) in staged.items():
+                attempted.append((path, output, previous))
+                output.replace(path)
+        except BaseException as error:
+            failures = []
+            for path, output, previous in reversed(attempted):
+                try:
+                    if output.exists():
+                        continue
+                    if previous is None:
+                        path.unlink(missing_ok=True)
+                    else:
+                        previous.replace(path)
+                except BaseException as failure:
+                    failures.append(f"{path}: {failure}")
+            if failures:
+                detail = ", ".join(failures)
+                raise OSError(
+                    f"{error}. {kind.capitalize()} rollback incomplete: {detail}. Recovery files: {staging} (backups: {backups})"
+                ) from error
+            discard_staging = True
+            raise
+        discard_staging = True
+    except BaseException as error:
+        primary_error = error
+        raise
+    finally:
+        if discard_staging:
+            try:
+                shutil.rmtree(staging)
+            except OSError as cleanup:
+                detail = f"{kind.capitalize()} cleanup failed at {staging}: {cleanup}"
+                if primary_error is None:
+                    raise OSError(f"{kind.capitalize()}s were published. {detail}") from cleanup
+                primary_error.add_note(detail)
+
+
 def sync_pages(root, check=False):
     """Update shared regions, or reject drift without changing any authored file."""
     site = root / "website/public"
@@ -682,8 +750,8 @@ def sync_pages(root, check=False):
         names = ", ".join(str(path.relative_to(site)) for path, _ in changes)
         raise ValueError(f"Shared HTML is stale: {names}. Run python3 scripts/website.py sync and commit the updated pages.")
     if not check:
-        for path, source in changes:
-            path.write_text(source, encoding="utf-8")
+        pending = {path: source.encode("utf-8") for path, source in changes}
+        publish_files(site, pending, kind="page", prefix=".sync-")
     print(f"{'Checked' if check else 'Synced'} shared HTML ({len(changes)} pages changed).")
     return [path for path, _ in changes]
 

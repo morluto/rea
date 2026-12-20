@@ -1743,6 +1743,36 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             other.write_text("jobs: [")
             self.assertIn("examples.yaml", VERIFY.check_publisher(root)[0])
 
+    def test_sync_restores_authored_pages_when_a_later_page_is_locked(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            first, last = site / "a.html", site / "b.html"
+            original = b"Authored text\n    <!-- website:header:start -->\nOld\n    <!-- website:header:end -->"
+            for path in (first, last):
+                path.write_bytes(original)
+            replace, write_text = Path.replace, Path.write_text
+
+            def locked_replace(path, destination):
+                if destination == last:
+                    raise PermissionError("locked page")
+                return replace(path, destination)
+
+            def locked_write(path, *args, **kwargs):
+                if path == last:
+                    raise PermissionError("locked page")
+                return write_text(path, *args, **kwargs)
+
+            with patch.object(WEBSITE, "shared_blocks", return_value={"header": "New\n"}):
+                with patch.object(Path, "replace", locked_replace), patch.object(Path, "write_text", locked_write):
+                    with self.assertRaisesRegex(PermissionError, "locked page"):
+                        WEBSITE.sync_pages(root)
+                self.assertEqual([path.read_bytes() for path in (first, last)], [original, original])
+                self.assertEqual(WEBSITE.sync_pages(root), [first, last])
+                for path in (first, last):
+                    self.assertEqual(path.read_bytes(), original.replace(b"Old", b"New"))
+
     def test_sync_rejects_nested_shared_regions_before_writing(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
