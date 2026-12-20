@@ -69,6 +69,29 @@ which also matches both files written by `extract-artifact`. To verify
 the extracted member, use that node digest. Hashing just the six bytes
 at the compressed member's source location checks the encoded stream.
 
+### Diagnose a configuration location mismatch
+
+If `inspect-artifact --json` reports that a configuration location
+disagrees with the file table, check the manifest record before looking
+at the JSON contents. In versions 2 and 6, a configuration offset and
+size of zero together leave that location unspecified. Otherwise REA
+requires an uncompressed member with the same offset, size and file
+type (3 for dependencies, 4 for runtime configuration).
+
+For example, suppose a version 6 bundle declares a dependencies location
+at offset 1024 with size 2. Its only member is `App.deps.json` at that
+offset, containing the two bytes `{}`.
+
+| File type | Storage      | Inspection result |
+| --------- | ------------ | ----------------- |
+| 3         | Uncompressed | Member listed     |
+| 1         | Uncompressed | `malformed`       |
+| 3         | Raw DEFLATE  | `malformed`       |
+
+The compressed member can still be inventoried when the header leaves
+the dependencies location unspecified. The file name alone cannot
+establish that the header points to a readable configuration.
+
 ## Admission and containment
 
 Metadata is range-read in 64 KiB windows, or a larger window when an admitted

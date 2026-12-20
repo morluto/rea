@@ -850,6 +850,23 @@ may return `delivery.retained: "not-retained"` with no paging call. Use
 `delivery.rerun.complete` to request full output or `delivery.rerun.retained` to
 save the complete Evidence to a new bundle.
 
+If an automatic CLI summary saved as `reply.json` includes an
+`evidence-file` source in `delivery.next.arguments`, you can inspect
+module references without rerunning the analysis. Passing the whole reply
+to `inspect-analysis-view` returns `invalid_request`. Keep the source,
+including its file path and Evidence ID, and replace just the view:
+
+```bash
+jq -e '.delivery.next.arguments
+  | select(.source.kind == "evidence-file")
+  | .view = {kind: "javascript", collection: "modules", projection: "references", limit: 8}' \
+  reply.json > modules.json &&
+  rea inspect-analysis-view modules.json --json
+```
+
+The result's `normalized_result.parent_evidence_id` should match
+`summary.normalized_result.parent_evidence_id` in `reply.json`.
+
 For a small working example, run these commands in an empty directory:
 
 ```bash

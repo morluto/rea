@@ -134,7 +134,9 @@ initializeGuideSearch();
 
 function foldGuideCharacters(text) {
   return text
-    .replaceAll(/[\uFF01-\uFF5E]+/gu, (run) => run.normalize("NFKC"))
+    .replaceAll(/[\uFF01-\uFF5E\uFF61-\uFF9F]+/gu, (run) =>
+      run.normalize("NFKC"),
+    )
     .replaceAll(/[০-৯]/gu, (digit) => String("০১২৩৪৫৬৭৮৯".indexOf(digit)));
 }
 

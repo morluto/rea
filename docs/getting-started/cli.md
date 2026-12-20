@@ -2160,6 +2160,7 @@ including values outside the requested token window. Use `--filter-output` to
 select a representable field, or JSON or YAML to retain unpaired surrogates.
 YAML preserves trailing blank lines in selected text. For example, parsing
 the YAML output for `"report\n\n"` returns exactly two trailing line breaks.
+YAML also preserves spaces in fields made up entirely of blank lines.
 Double-quoted YAML strings use JSON escapes without line wrapping to preserve
 single-space lines and characters that span multiple UTF-16 code units.
 Use `--json` to stream the result without TOON staging or to save it for a
