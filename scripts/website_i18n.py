@@ -723,7 +723,8 @@ def document_runtime(root, page, document, units):
             except ValueError:
                 continue
             if reference.scheme or reference.netloc:
-                if f"{reference.scheme}://{reference.netloc}" == SITE_ORIGIN:
+                if (reference.scheme in ("", "https") and reference.hostname == split_reference(SITE_ORIGIN).hostname
+                        and reference.port in (None, 443) and reference.username is None):
                     paths[site / unquote(reference.path).lstrip("/")] = None
             elif reference.path:
                 paths[page.parent / unquote(reference.path)] = None

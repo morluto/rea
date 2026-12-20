@@ -4906,6 +4906,18 @@ class WebsiteTranslationChecks(unittest.TestCase):
             page.write_text('<script src="assets/toolbar.js"></script>')
             self.assertEqual(read_runtime(root, page), ["Reset"])
 
+    def test_same_origin_script_aliases_require_their_runtime_labels(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            (site / "assets").mkdir(parents=True)
+            (site / "assets/player.js").write_text('t("Pause");')
+            page = site / "index.html"
+            for origin in ("//rea.tools", "https://REA.tools", "https://rea.tools:443", "https://rea.tools:444"):
+                with self.subTest(origin=origin):
+                    page.write_text(f'<script src="{origin}/assets/player.js"></script>')
+                    self.assertEqual(read_runtime(root, page), [] if origin.endswith(":444") else ["Pause"])
+
     def test_absolute_site_scripts_contribute_runtime_translation_requirements(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
