@@ -60,6 +60,22 @@ For the v17 and v23 generations this reader reports:
 - the declared file size, kept beside the observed size so a truncated or padded
   capture is visible.
 
+### Check the declared size before interpreting a run count
+
+Compare `declared_file_bytes` with `file_bytes` in the root occurrence's
+`format_metadata`. Inventory coverage can be `complete` for
+`container-entries` even when those sizes disagree. The reader uses the
+captured bytes to read the count.
+
+For example, a 156-byte v23 capture with `0c 00 00 00` at offset `0x98`
+reports `run_count: 12` in both of these cases.
+
+- With `declared_file_bytes: 128`, the count lies entirely beyond the
+  declared end. Verify the source before attributing those bytes to the
+  Prefetch record.
+- With `declared_file_bytes: 512`, the count lies inside the declared
+  file, but 356 declared bytes are missing from the capture.
+
 ### Distinguish a missing field from a recorded zero
 
 Read `run_time_slots` and `run_count` separately in the root occurrence's
