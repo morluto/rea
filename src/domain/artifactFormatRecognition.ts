@@ -102,6 +102,7 @@ import { hasSqliteHeader } from "./sqliteFormat.js";
 import { recognizeTarPrefix, tarHeaderRefusal } from "./tarFormat.js";
 import {
   endsInsideDdsMagic,
+  endsInsideGlbMagic,
   hasDdsHeader,
   hasGlbHeader,
   hasKtx1Identifier,
@@ -268,7 +269,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasDdsHeader(prefix) || endsInsideDdsMagic(prefix, fileSize)
       ? { state: "recognized", format: "dds" }
       : undefined,
-  when("glb", hasGlbHeader),
+  ({ prefix, fileSize }) =>
+    hasGlbHeader(prefix) || endsInsideGlbMagic(prefix, fileSize)
+      ? { state: "recognized", format: "glb" }
+      : undefined,
   ({ prefix, fileSize }) =>
     hasKtx1Identifier(prefix, fileSize)
       ? { state: "recognized", format: "ktx" }
