@@ -102,6 +102,22 @@ await test("showcase arrow keys move visually left and right in each edition", a
         );
         assert.equal(await start.getAttribute("aria-selected"), "true");
       }
+      await start.evaluate(() => {
+        const cancel = (event) => event.preventDefault();
+        document.addEventListener("keydown", cancel, {
+          capture: true,
+          once: true,
+        });
+        document.addEventListener("click", cancel, {
+          capture: true,
+          once: true,
+        });
+      });
+      await start.press("ArrowRight");
+      assert.equal(await start.getAttribute("aria-selected"), "true");
+      assert.ok(await start.evaluate((el) => el === document.activeElement));
+      await tab(right).click();
+      assert.equal(await start.getAttribute("aria-selected"), "true");
       const startBox = await start.boundingBox();
       for (const [key, neighbor, direction] of [
         ["ArrowRight", right, 1],
