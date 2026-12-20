@@ -952,3 +952,22 @@ await test("Aegis reconciles restoration before the first calculation finishes",
     "fixture-120",
   );
 });
+
+await test("direct links reveal showcase panels and stop rotation", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto(origin + "/?direct#showcase-panel-dino");
+  const selected = page.locator('[role="tab"][aria-selected="true"]');
+  assert.equal(await selected.getAttribute("id"), "showcase-tab-dino");
+  assert.equal(await page.locator("#showcase-panel-dino").isVisible(), true);
+  assert.deepEqual(await progressAnimations(page), []);
+
+  await page.goto(origin + "/?direct#showcase-panel-aegis");
+  await page.locator("#showcase-panel-aegis").waitFor({ timeout: 3000 });
+  assert.equal(await selected.getAttribute("id"), "showcase-tab-aegis");
+  assert.equal(await page.locator("#showcase-panel-dino").isVisible(), false);
+});
