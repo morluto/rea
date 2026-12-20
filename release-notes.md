@@ -3186,6 +3186,7 @@
 * **kernel:** identify the selected configuration before filtering options ([#22207](https://github.com/morluto/rea/issues/22207)) ([22023a1](https://github.com/morluto/rea/commit/22023a1813d5444a29f55fe3e02c29543ffa4bd9))
 * **ktx:** distinguish short identifiers from malformed headers ([#21557](https://github.com/morluto/rea/issues/21557)) ([6b80e1c](https://github.com/morluto/rea/commit/6b80e1ccad755a6458a4f6499681ce1be8394bbc))
 * **kubernetes:** explain when a populated response code reads as null ([#22561](https://github.com/morluto/rea/issues/22561)) ([fa0f6f0](https://github.com/morluto/rea/commit/fa0f6f0ed5c7812b09efc5ddf9409dfc50e92def))
+* **kubernetes:** state when a code-bearing stage clears response status ([#22726](https://github.com/morluto/rea/issues/22726)) ([b9f169a](https://github.com/morluto/rea/commit/b9f169a30ac3663d56b599c1216da24021e1576d))
 * **kuna:** distinguish a configured command from provider availability ([#21843](https://github.com/morluto/rea/issues/21843)) ([845a94c](https://github.com/morluto/rea/commit/845a94cb1e72c6f1df61ec2e5296aafadc94143d))
 * **kuna:** state budgeted CLI default for function dossiers ([#21188](https://github.com/morluto/rea/issues/21188)) ([d21a3eb](https://github.com/morluto/rea/commit/d21a3ebdd10a0985412b158755e2d92fcb3248e6))
 * **labview:** apply the block filter only to section pages ([#22523](https://github.com/morluto/rea/issues/22523)) ([2662d69](https://github.com/morluto/rea/commit/2662d69f7e134d151bffd9418bae415d09d18c47))
