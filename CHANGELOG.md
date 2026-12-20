@@ -10,6 +10,8 @@
 
 - Skip formatting selected MCP Evidence views after cancellation reaches delivery. The retained view and its parent remain available.
 
+- Drain buffered MCP stdio requests when stdin ends during eager startup.
+
 - Keep a website draft route available after a failed write and report whether the page was created if staging cleanup fails. [#22283](https://github.com/morluto/rea/pull/22283). Thanks @ShuaixinHuang.
 
 - Report Python analysis-efficiency tests that unittest would silently skip because of their filenames. [#22348](https://github.com/morluto/rea/pull/22348). Thanks @Plastic-time.
