@@ -17,7 +17,7 @@
 
 - Keep NuGet package members ending in `.rels` in their folder role unless they sit directly in a `_rels/` folder or under `package/`. Thanks @mvanhorn.
 
-- Skip parsing files that lack the text `extends` when checking for local limit error classes. Thanks @Plastic-time.
+- Skip parsing files that lack the text `extends` when checking for local limit error classes. [#22233](https://github.com/morluto/rea/pull/22233). Thanks @Plastic-time.
 
 - Report an NTFS MFT file cut inside its four-byte `FILE` magic as truncated.
 
