@@ -29,7 +29,7 @@ function initializeGuideSearch() {
 
   const locale = () => document.documentElement.lang || undefined;
   const normalize = (text) =>
-    text
+    (/^fa(?:-|$)/i.test(locale()) ? text.replaceAll("\u200c", "") : text)
       .normalize("NFC")
       .replaceAll(/[\u064b-\u0652]/gu, "")
       .replaceAll(/[‘’]/g, "'")
