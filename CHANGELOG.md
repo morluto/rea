@@ -20,6 +20,8 @@
 
 - Check for cancellation while scanning an Evidence record for its first JSON page. A retry can read the same record.
 
+- Stop a cancelled jump to a distant JSON page in oversized Evidence. Subsequent pages still return the exact record text.
+
 - Skip MCP tool input validation when the caller cancels while the runtime is starting. Other requests can keep using the same startup.
 
 - Drain buffered MCP stdio requests when stdin ends during eager startup.
