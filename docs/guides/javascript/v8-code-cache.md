@@ -166,6 +166,13 @@ and identical payload digests.
   **extracted first**: this reader admits a container whose magic is at byte zero, so
   passing the surrounding ELF/PE executable here returns `unsupported_target`. Run
   `extract_artifact` on the application, then pass the extracted `.jsc` path to this tool.
-- `inspect_artifact` inventories the file without decoding V8 structures.
+- For a standalone cache, go directly to `inspect_v8_code_cache`.
+  `inspect_artifact` can return `target_unavailable` for a valid cache
+  because the generic artifact reader does not recognize its format.
+  For example, the same `vm.Script.createCachedData()` output can fail
+  generic inspection as both `module.jsc` and `module.bin` while
+  `rea inspect-v8-code-cache module.jsc --json` reports its header and
+  payload. If only the first 20 bytes survive, the dedicated command
+  reports a truncated header and the 24-byte minimum.
 - This tool is in the same family as `inspect_python_pyc`, `inspect_erlang_beam`, and
   `inspect_kernel_module`: one explicit local file, bounded parsing, no execution.
