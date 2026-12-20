@@ -2861,6 +2861,46 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             errors = VERIFY.check_site(site)[3]
             self.assertEqual(len([e for e in errors if "invalid HTML ID" in e]), 4)
 
+    def test_assets_cannot_resolve_to_a_directory_index(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "docs").mkdir()
+            (site / "docs/index.html").write_text("<h1>Docs</h1>")
+            (site / "index.html").write_text(
+                '<a href="docs/">Docs</a><iframe src="docs/"></iframe>'
+                '<script src="docs/?js"></script><img src="docs" srcset="docs/?large 2x">'
+                '<input type="IMAGE" src="docs/?input"><link rel="shortcut ICON" href="docs/?icon">'
+                '<svg><image href="docs/?svg"/><image xlink:href="docs/?legacy"/>'
+                '<feImage href="docs/?filter"/></svg>'
+                '<video poster="docs/?poster"></video><link rel="stylesheet" href="docs/?css">')
+            errors = VERIFY.check_site(site)[3]
+            self.assertCountEqual([e for e in errors if "missing local target" in e], [
+                f"index.html: missing local target: {target}"
+                for target in ("docs/?js", "docs", "docs/?large", "docs/?poster", "docs/?css",
+                               "docs/?input", "docs/?icon", "docs/?svg", "docs/?legacy", "docs/?filter")
+            ])
+
+    def test_filter_images_validate_the_selected_fragment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<svg><g id="tile"/><filter id="preview">'
+                '<feImage href="#tile" xlink:href="#unused"/>'
+                '<feImage href="#missing"/><feImage xlink:href="filters.svg#tile"/>'
+                '<feImage href="filters.svg#absent"/>'
+                '</filter></svg>')
+            (site / "filters.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg"><g id="tile"/>'
+                '<filter id="preview"><feImage href="#tile"/><feImage href="#missing"/>'
+                '</filter></svg>')
+            errors = VERIFY.check_site(site)[3]
+            self.assertCountEqual([error for error in errors
+                                   if "missing HTML fragment" in error or "missing SVG fragment" in error], [
+                "index.html: missing HTML fragment: #missing",
+                "index.html: missing SVG fragment: filters.svg#absent",
+                "filters.svg: missing SVG fragment: #missing",
+            ])
+
     def test_blank_frame_sources_do_not_resolve_to_the_containing_page(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
