@@ -971,3 +971,42 @@ await test("direct links reveal showcase panels and stop rotation", async (t) =>
   assert.equal(await selected.getAttribute("id"), "showcase-tab-aegis");
   assert.equal(await page.locator("#showcase-panel-dino").isVisible(), false);
 });
+
+await test("a restored Aegis clock supersedes a pending slider update even when the displayed time matches", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openAegis(
+    browser,
+    {},
+    false,
+    `
+    export async function generateExampleCode(seconds) {
+      if (seconds === 120) {
+        await new Promise((resolve) => { window.finishUpdate = resolve; });
+      }
+      return "fixture-" + seconds;
+    }
+  `,
+  );
+  const clock = page.getByRole("slider");
+  await clock.fill("120");
+  await clock.evaluate((element) => {
+    element.value = "59";
+    window.dispatchEvent(
+      new PageTransitionEvent("pageshow", { persisted: true }),
+    );
+    window.finishUpdate();
+  });
+  assert.equal(await clock.inputValue(), "59");
+  assert.equal(await page.locator("[data-aegis-seconds]").textContent(), "59");
+  assert.equal(
+    await page.locator("[data-aegis-code]").textContent(),
+    "fixture-59",
+  );
+  assert.equal(
+    await clock.getAttribute("aria-valuetext"),
+    "59 seconds, time block 1",
+  );
+});
