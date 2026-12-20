@@ -14,6 +14,7 @@ import xml.etree.ElementTree as ET
 from zipfile import BadZipFile, ZipFile
 from zlib import error as DeflateError
 
+import html5lib
 import yaml
 
 from website_references import html_named_anchors, render_markdown, valid_html_id
@@ -424,14 +425,6 @@ class HtmlReferences(PageMetadata):
                     self.form_targets.append(("input[list]", target))
         if "data-copy" in attributes:
             self.copy_targets.append(attributes["data-copy"] or "")
-        if owns := attributes.get("aria-owns"):
-            for target in dict.fromkeys(HTML_IDREF_TOKENS.findall(owns)):
-                if target == identifier:
-                    self.ownership_errors.append(f"aria-owns references its own element: {target}")
-                elif target in self.owner_by_id:
-                    self.ownership_errors.append(f"multiple aria-owns owners for: {target}")
-                else:
-                    self.owner_by_id[target] = identifier
         if active := attributes.get("aria-activedescendant"):
             self.aria_targets.append(("aria-activedescendant", active))
         for attribute in (
@@ -441,6 +434,29 @@ class HtmlReferences(PageMetadata):
             if value := attributes.get(attribute):
                 for target in HTML_IDREF_TOKENS.findall(value):
                     self.aria_targets.append((attribute, target))
+
+    def collect_ownership(self, source):
+        if not any(name == "aria-owns" for name, _ in self.aria_targets):
+            return
+        parents = {}
+        pending = [(html5lib.parse(source, scripting=True), None)]
+        while pending:
+            node, ancestor = pending.pop()
+            identifier = node.get("id")
+            if identifier and ancestor:
+                parents[identifier] = ancestor
+            owner = identifier or ancestor
+            for target in dict.fromkeys(HTML_IDREF_TOKENS.findall(node.get("aria-owns") or "")):
+                if target == identifier:
+                    self.ownership_errors.append(f"aria-owns references its own element: {target}")
+                elif target in self.owner_by_id:
+                    self.ownership_errors.append(f"multiple aria-owns owners for: {target}")
+                else:
+                    self.owner_by_id[target] = owner
+            if node.tag != "{http://www.w3.org/1999/xhtml}template":
+                pending.extend((child, owner) for child in reversed(node))
+        for child, parent in parents.items():
+            self.owner_by_id.setdefault(child, parent)
 
     def ownership_cycles(self):
         visited = set()
@@ -855,6 +871,7 @@ def check_site(site, *, edition_codes=None, rtl_codes=None):
         parser = HtmlReferences()
         parser.feed(source)
         parser.close()
+        parser.collect_ownership(source)
         pages[path] = parser
         if parser.has_named_anchors:
             parser.named_anchors = html_named_anchors(source)
