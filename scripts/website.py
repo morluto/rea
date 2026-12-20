@@ -66,6 +66,19 @@ def social_image_path(route):
     return f"assets/share/{Path(source).stem}.png" if source else "assets/rea-social-card.png"
 
 
+def read_contributors(path):
+    def unique_fields(pairs):
+        fields = {}
+        for key, value in pairs:
+            if key in fields:
+                raise ValueError(f"{path}: duplicate contributor field: {key}")
+            fields[key] = value
+        return fields
+
+    data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
+    return checked_contributors(data)
+
+
 def checked_contributors(data):
     """Validate the public snapshot once, before rendering or replacing it."""
     if not isinstance(data, dict) or data.get("repository") != "morluto/rea":
@@ -102,9 +115,10 @@ def checked_contributors(data):
             if key == "avatar_url":
                 if "\\" in path or any(segment in (".", "..") for segment in path.split("/")):
                     raise ValueError(f"Invalid public avatar path: {login}")
-                user = re.fullmatch(r"/u/([0-9]+)/?", path)
-                if user and user[1] != str(identity):
-                    raise ValueError(f"Contributor avatar does not match ID: {login}")
+                if path == "/u" or path.startswith("/u/"):
+                    user = re.fullmatch(r"/u/([0-9]+)/?", path)
+                    if not user or user[1] != str(identity):
+                        raise ValueError(f"Contributor avatar does not match ID: {login}")
             if key == "html_url" and person["type"] == "User":
                 if path.rstrip("/").casefold() != "/" + login.casefold():
                     raise ValueError(f"Contributor profile does not match login: {login}")
@@ -128,7 +142,7 @@ def sized_avatar(address, size):
 def contributor_block(root):
     """Render equal-sized profile links from the checked GitHub snapshot."""
     path = root / "website/public/contributors/people.json"
-    data = checked_contributors(json.loads(path.read_text(encoding="utf-8")))
+    data = read_contributors(path)
     cards = []
     for person in ranked_contributors(data):
         login = escape(person["login"], quote=True)
@@ -336,6 +350,10 @@ def first_attributes(attrs):
     return unique
 
 
+def is_css_style(attributes):
+    return (attributes.get("type") or "").lower() in ("", "text/css")
+
+
 class HeadTitleParser(HTMLParser):
     """Track active head scope and collect title text for authored pages."""
 
@@ -350,6 +368,7 @@ class HeadTitleParser(HTMLParser):
         self.body_started = False
         self._templates = []
         self._elements = ElementContext()
+        self._html_style_is_css = False
         self._svg_style = None
         self.in_title = False
         self.titles = []
@@ -376,8 +395,12 @@ class HeadTitleParser(HTMLParser):
             return self._start_template_content(tag, attrs, self_closing=False)
         namespace = self._elements.start(tag, attrs, self_closing=False)
         self._finish_popped_svg_style()
-        if namespace == "svg" and tag == "style" and self._svg_style is None:
-            self._svg_style = (len(self._elements.elements), self._elements.elements[-1], [])
+        if tag == "style":
+            css = is_css_style(dict(attrs))
+            if namespace == "html":
+                self._html_style_is_css = css
+            elif namespace == "svg" and css and self._svg_style is None:
+                self._svg_style = (len(self._elements.elements), self._elements.elements[-1], [])
         if tag == "template" and namespace != "html":
             return namespace
         if not self.body_started:
@@ -484,7 +507,8 @@ class HeadTitleParser(HTMLParser):
             self._svg_style[2].append(data)
             return
         if self.cdata_elem == "style":
-            self.handle_stylesheet(data)
+            if self._html_style_is_css:
+                self.handle_stylesheet(data)
             return
         if any(
             tag in ("script", "style") for tag, _, _ in self._elements.elements
@@ -677,15 +701,24 @@ def new_page(root, route, title, description):
     if not route or parts.is_absolute() or ".." in parts.parts or "\\" in route or parts.suffix:
         raise ValueError("Use a relative directory route, such as blog/my-article.")
     site = root / "website/public"
-    alias = parts.parts[0].casefold() if parts.parts else ""
+    folded = PurePosixPath(route.casefold())
+    alias = folded.parts[0] if folded.parts else ""
     if alias == REDIRECT_RULES_PATH:
         raise ValueError(f"{REDIRECT_RULES_PATH} is reserved for generated redirect rules. Choose another route.")
     if alias in REDIRECT_ROUTES:
         target, _ = REDIRECT_ROUTES[alias]
         raise ValueError(f"{parts.parts[0]}/ is a published redirect to {target}/. Choose another route.")
+    from website_agents import GUIDE_INDEX_PATH, generated_asset_paths
+    for name in generated_asset_paths():
+        if folded.is_relative_to(name.casefold()):
+            raise ValueError(f"{name} is a generated file. Choose another route.")
     from website_i18n import languages, localized_path, reading_pages
     inventory = languages(root)
-    if alias in {language["code"].casefold() for language in inventory[1:]}:
+    edition_codes = {language["code"].casefold() for language in inventory[1:]}
+    edition_route = PurePosixPath(*folded.parts[1:]) if alias in edition_codes else folded
+    if edition_route.is_relative_to(GUIDE_INDEX_PATH):
+        raise ValueError(f"{GUIDE_INDEX_PATH} is a generated file. Choose another route.")
+    if alias in edition_codes:
         original = site.joinpath(*parts.parts[1:], "index.html")
         if original in reading_pages(site):
             raise ValueError(f"{route}/ is a generated translation of {original.relative_to(site)}")
@@ -712,7 +745,11 @@ def new_page(root, route, title, description):
     for name, block in blocks.items():
         source = source.replace(f"    <!-- website:{name}:start -->\n", f"    <!-- website:{name}:start -->\n{block}")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(source, encoding="utf-8")
+    try:
+        with path.open("x", encoding="utf-8") as output:
+            output.write(source)
+    except FileExistsError as error:
+        raise ValueError(f"Page already exists: {path.relative_to(site)}") from error
     print(f"Created {path.relative_to(root)}. Write the page, add its index link, then remove the Draft label and noindex directive when ready.")
     return path
 
@@ -830,12 +867,19 @@ def main():
                 server.serve_forever()
     except (OSError, ValueError, KeyError) as error:
         print(str(error), file=sys.stderr)
+        for note in getattr(error, "__notes__", ()):
+            print(note, file=sys.stderr)
         return 1
     except subprocess.CalledProcessError as error:
         if error.stderr:
             print(error.stderr, file=sys.stderr)
         return error.returncode
-    except KeyboardInterrupt:
+    except KeyboardInterrupt as error:
+        if args.command == "translations" and args.action == "extract":
+            print("Translation extraction interrupted.", file=sys.stderr)
+            for note in getattr(error, "__notes__", ()):
+                print(note, file=sys.stderr)
+            return 130
         return 0
     return 0
 

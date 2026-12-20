@@ -10,14 +10,11 @@ from zipfile import ZipFile
 
 from website import (
     PageMetadata, REDIRECT_ROUTES, REDIRECT_RULES_PATH, SOCIAL_FIGURES, SITE_ORIGIN,
-    head_meta_keys, indexable_pages, page_url, social_image_path, write_download_member,
+    head_meta_keys, html_documents, indexable_pages, page_url, write_download_member,
 )
-from website_agents import DISCOVERY_PATHS, prepare_discovery, prepare_markdown
+from website_agents import NOTES_DOWNLOAD_PATH, SITEMAP_PATH, generated_asset_paths, prepare_discovery, prepare_markdown
 from website_references import URL_EDGE_SPACE
 
-
-SITEMAP_PATH = "sitemap.xml"
-NOTES_DOWNLOAD_PATH = "examples/notes-example.zip"
 
 EXAMPLE_FILES = (
     "package.json",
@@ -204,7 +201,7 @@ class SharingHeadParser(PageMetadata):
 
 
 def prepare_search_images(site):
-    for path in site.rglob("*.html"):
+    for path in html_documents(site):
         source = path.read_text(encoding="utf-8")
         head = SharingHeadParser(source)
         end = head.head_end_offset(source)
@@ -290,9 +287,7 @@ def prepare_redirects(site):
 def prepare_assets(site):
     """Finish the shared publish artifact before it replaces the current preview."""
     from rcssmin import cssmin
-    images = {social_image_path(route) for route in SOCIAL_FIGURES}
-    images.update(("favicon.ico", "assets/rea-social-card.png"))
-    for name in (SITEMAP_PATH, NOTES_DOWNLOAD_PATH, *DISCOVERY_PATHS, *sorted(images)):
+    for name in generated_asset_paths():
         target = site / name
         if target.exists() or target.is_symlink():
             raise FileExistsError(f"Generated output would overwrite {name}")

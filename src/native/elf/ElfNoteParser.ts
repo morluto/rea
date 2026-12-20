@@ -10,10 +10,7 @@ import {
   readElfTableDeclarations,
 } from "../../domain/elfDeclaredRanges.js";
 import { assertArtifactReadActive } from "../../resources/index.js";
-import {
-  requireElfMagic,
-  type ElfFixedHeader,
-} from "../../domain/elfFixedHeader.js";
+import type { ElfFixedHeader } from "../../domain/elfFixedHeader.js";
 import {
   ELF_NOTE_HEADER_BYTES,
   elfNoteAlignment as noteAlignment,
@@ -768,14 +765,17 @@ const parseElfNoteSteps = function* (
   visitNote: VisitElfNote,
 ): ElfNoteSteps<ElfNoteTableScan> {
   const headerBytes = yield* readElfStep(fileSize, 0, Math.min(fileSize, 64));
-  requireElfMagic(headerBytes, "elf");
   const declarations = readElfTableDeclarations(headerBytes, fileSize);
   let declaration = declarations.next();
   while (!declaration.done) {
     const { offset, size } = declaration.value;
     declaration = declarations.next(yield* readElfStep(fileSize, offset, size));
   }
-  if (!declaration.value.ok) return fail(declaration.value.error);
+  if (!declaration.value.ok) {
+    const { error } = declaration.value;
+    if (typeof error === "string") return fail(error);
+    throw error;
+  }
   const { header, programs, sections } = declaration.value.value;
   const little = header.byteOrder === "little";
   if (

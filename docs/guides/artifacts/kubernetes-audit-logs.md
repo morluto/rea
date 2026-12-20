@@ -107,8 +107,22 @@ for shared control semantics.
 
 The inventory retains at most 32 audit IDs, four stage records per ID,
 16 malformed-line diagnostics and 32 verb labels. Distinct stages take
-precedence over repeated stages. Aggregate counters include admitted lines
-beyond these samples.
+precedence over repeated stages. The stage histogram includes admitted
+lines beyond the request sample. The missing-terminal and duplicate-stage
+counters cover only sampled IDs.
+
+For example, start with one `ResponseComplete` for each of 32 distinct IDs.
+Append two `RequestReceived` lines for a new ID, then repeat the first ID's
+`ResponseComplete`. All 35 lines contribute to `event_count`. The new ID
+accounts for both lines in `unsampled_event_line_count`, while the last line
+still updates a sampled request. The result reports
+`sample_duplicate_stage_line_count: 1` and
+`sample_missing_terminal_stage_count: 0` even though the new ID has no
+terminal stage in the file.
+
+Check `unsampled_event_line_count` before drawing conclusions from a zero
+missing-terminal count. To follow an unsampled ID, inspect all its stage
+lines together in a separate local export.
 
 Optional sample text, including timestamp strings, shares a 128 KiB budget.
 ID and verb keys longer than

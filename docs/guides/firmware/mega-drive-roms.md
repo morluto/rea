@@ -7,7 +7,9 @@ the header at `0x100`. `vectors.bin`, `header.bin` and `program.bin` are
 members that can be hashed and extracted. Nothing is executed.
 
 A plain image (`.bin`, `.md`, `.gen`, or any other name) is recognized when
-the four bytes at file offset `0x100` are `SEGA`. An interleaved SMD copier
+the four bytes at file offset `0x100` are `SEGA`. If the file ends after one
+to three matching bytes at that offset, `inspect-artifact` reports truncation and
+the 512-byte minimum file size. An interleaved SMD copier
 dump is recognized when bytes 8 and 9 are `0xAA 0xBB`, byte 0 equals the
 16 KiB block count modulo 256, and every `SEGA` byte the examined prefix
 actually holds matches. The odd half of that marker (`E`, `A`) is at file
@@ -57,7 +59,11 @@ when it also contains `SEGA` at `0x100`.
   digit, with `region_mask` 0 through 15; `ambiguous` for a single `A`, `B`
   or `E`, which is both a letter and a hex digit, with both readings kept in
   `region_characters` and `region_mask` and a limitation; `empty` when the
-  field is only spaces; otherwise `other`.
+  field is only spaces; otherwise `other`. Spaces anywhere in the field are
+  skipped before it is classified, because some headers pad the start or
+  middle (`" U"`, `"J U"`) as well as the end. `region_characters` lists the
+  remaining characters. `region.text` keeps leading and inner spaces but removes
+  trailing spaces; `region.raw_hex` keeps every byte.
 
 ## Members
 

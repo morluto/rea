@@ -4,10 +4,18 @@ import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import {
+  observeOutcome,
+  phaseGate,
+  settledCause,
+} from "../../support/lifecycleHarness.js";
 
 const observation = vi.hoisted(() => ({
   synced: [] as string[],
   refuseSync: undefined as string | undefined,
+  gatedSync: undefined as
+    | { path: string; hold: () => Promise<void> }
+    | undefined,
   forbiddenDirectories: new Set<string>(),
 }));
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -23,6 +31,11 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       const handle = await filesystem.open(...args);
       const sync = handle.sync.bind(handle);
       handle.sync = async () => {
+        const gate = observation.gatedSync;
+        if (gate?.path === path) {
+          observation.gatedSync = undefined;
+          await gate.hold();
+        }
         if (path === observation.refuseSync)
           throw new Error("controlled nested directory sync failure");
         await sync();
@@ -148,32 +161,21 @@ const gatedWrite = (
   tree: SafeOutputTree,
   relativePath: string,
   bytes: number,
-): {
-  readonly streaming: Promise<void>;
-  readonly release: () => void;
-  readonly outcome: Promise<unknown>;
-} => {
-  let release = (): void => undefined;
-  let signalStreaming = (): void => undefined;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const streaming = new Promise<void>((resolve) => {
-    signalStreaming = resolve;
-  });
+) => {
+  const gate = phaseGate();
   const source = Readable.from(
     (async function* () {
       yield Buffer.from("partial-");
-      signalStreaming();
-      await gate;
+      await gate.hold(undefined);
       yield Buffer.from("rest");
     })(),
   );
-  const outcome = tree.write(relativePath, source, { bytes }).then(
-    () => undefined,
-    (cause: unknown) => cause,
-  );
-  return { streaming, release, outcome };
+  const pending = tree.write(relativePath, source, { bytes });
+  return {
+    reached: () => gate.reached(pending, "extraction write streaming"),
+    release: () => gate.release(undefined),
+    outcome: settledCause(pending),
+  };
 };
 
 it("refuses to commit a partial file from a failed write and rolls it back", async () => {
@@ -209,9 +211,9 @@ it("refuses to commit while a write is in flight, then commits after it complete
   const root = await createTestTempDirectory("rea-tree-inflight-write-");
   const output = join(root, "output");
   const tree = await SafeOutputTree.create(output);
+  const gated = gatedWrite(tree, "evidence.bin", 12);
   try {
-    const gated = gatedWrite(tree, "evidence.bin", 12);
-    await gated.streaming;
+    await gated.reached();
     await expect(tree.commit()).rejects.toMatchObject({
       reason: "integrity",
       integrityCheck: "output-lifecycle",
@@ -227,6 +229,8 @@ it("refuses to commit while a write is in flight, then commits after it complete
     );
     expect(await tree.rollback()).toEqual({ status: "not-required" });
   } finally {
+    gated.release();
+    await gated.outcome;
     await tree.closeHandles();
   }
 });
@@ -235,25 +239,101 @@ it("waits for an in-flight write to settle before rollback removes the tree", as
   const root = await createTestTempDirectory("rea-tree-rollback-write-");
   const output = join(root, "output");
   const tree = await SafeOutputTree.create(output);
+  const gated = gatedWrite(tree, "evidence.bin", 999);
+  let rollback: Promise<unknown> | undefined;
   try {
-    const gated = gatedWrite(tree, "evidence.bin", 999);
-    await gated.streaming;
-    let rollbackSettled = false;
-    const rollback = tree.rollback().then((cleanup) => {
-      rollbackSettled = true;
-      return cleanup;
+    await gated.reached();
+    const cleanup = observeOutcome(tree.rollback());
+    rollback = cleanup;
+    await expect(tree.commit()).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "output-lifecycle",
+      message: "Extraction tree cleanup has already started",
     });
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(rollbackSettled).toBe(false);
     expect(await readdir(output)).toEqual(["evidence.bin"]);
     gated.release();
-    expect(await gated.outcome).toMatchObject({ reason: "integrity" });
-    expect(await rollback).toEqual({ status: "complete", residualPaths: [] });
+    expect(await gated.outcome).toMatchObject({
+      reason: "integrity",
+      message: "Extracted content size disagrees with inventory: evidence.bin",
+    });
+    expect(await cleanup).toEqual({
+      ok: true,
+      value: { status: "complete", residualPaths: [] },
+    });
     await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
+    gated.release();
+    await Promise.allSettled([gated.outcome, rollback]);
     await tree.closeHandles();
   }
 });
+
+it.skipIf(process.platform === "win32").each([false, true])(
+  "settles a commit that was already admitted before rollback (sync fails: %s)",
+  async (fails) => {
+    const root = await createTestTempDirectory("rea-tree-rollback-commit-");
+    const output = join(root, "output");
+    const tree = await SafeOutputTree.create(output);
+    const gate = phaseGate();
+    const launched: Promise<unknown>[] = [];
+    try {
+      await tree.write("evidence.bin", Readable.from([Buffer.from("one")]), {
+        bytes: 3,
+      });
+      observation.gatedSync = {
+        path: output,
+        hold: () => gate.hold(undefined),
+      };
+      const commit = tree.commit();
+      const original = observeOutcome(commit);
+      const retry = observeOutcome(commit.catch(() => tree.commit()));
+      launched.push(original, retry);
+      await gate.reached(commit, "output directory sync");
+      const cleanup = observeOutcome(tree.rollback());
+      launched.push(cleanup);
+      if (fails) {
+        gate.reject(new Error("controlled output directory sync failure"));
+        expect(await original).toMatchObject({
+          ok: false,
+          cause: {
+            message: "Could not durably sync extraction output",
+            cause: { message: "controlled output directory sync failure" },
+          },
+        });
+        expect(await retry).toMatchObject({
+          ok: false,
+          cause: {
+            integrityCheck: "output-lifecycle",
+            message: "Extraction tree cleanup has already started",
+          },
+        });
+        expect(await cleanup).toEqual({
+          ok: true,
+          value: { status: "complete", residualPaths: [] },
+        });
+        expect(tree.published).toBe(false);
+        await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
+      } else {
+        gate.release(undefined);
+        expect(await original).toEqual({ ok: true, value: undefined });
+        expect(await retry).toEqual({ ok: true, value: undefined });
+        expect(await cleanup).toEqual({
+          ok: true,
+          value: { status: "not-required" },
+        });
+        expect(tree.published).toBe(true);
+        expect(await readFile(join(output, "evidence.bin"), "utf8")).toBe(
+          "one",
+        );
+      }
+    } finally {
+      gate.release(undefined);
+      await Promise.allSettled(launched);
+      observation.gatedSync = undefined;
+      await tree.closeHandles();
+    }
+  },
+);
 
 it("does not poison the tree when a refused write never created a file", async () => {
   const root = await createTestTempDirectory("rea-tree-refused-write-");

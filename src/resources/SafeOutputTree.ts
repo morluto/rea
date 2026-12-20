@@ -111,8 +111,8 @@ export class SafeOutputTree {
   readonly #openHandles = new Set<OwnedFileHandle>();
   readonly #activeWrites = new Set<Promise<SafeOutputFile>>();
   #writeFailure: { readonly cause: unknown } | undefined;
-  #committing = false;
   #commitSettlement: Promise<void> | undefined;
+  #rollbackStarted = false;
   #published = false;
   #createdRoot = true;
   #cleanup: SafeOutputCleanup = {
@@ -439,13 +439,11 @@ export class SafeOutputTree {
           cause: this.#writeFailure.cause,
         },
       );
-    this.#committing = true;
-    const settlement = this.#commit(signal);
+    const settlement = Promise.resolve().then(() => this.#commit(signal));
     this.#commitSettlement = settlement;
     try {
       await settlement;
     } finally {
-      this.#committing = false;
       this.#commitSettlement = undefined;
     }
   }
@@ -532,6 +530,7 @@ export class SafeOutputTree {
   }
 
   async rollback(): Promise<SafeOutputCleanup> {
+    this.#rollbackStarted = true;
     if (this.#commitSettlement !== undefined)
       await this.#commitSettlement.catch(() => undefined);
     if (this.#published) {
@@ -795,13 +794,13 @@ export class SafeOutputTree {
         "Extraction tree is already committed",
         { integrityCheck: "output-lifecycle" },
       );
-    if (this.#cleanup.status !== "not-required")
+    if (this.#rollbackStarted)
       throw new ArtifactReaderFailure(
         "integrity",
         "Extraction tree cleanup has already started",
         { integrityCheck: "output-lifecycle" },
       );
-    if (this.#committing)
+    if (this.#commitSettlement !== undefined)
       throw new ArtifactReaderFailure(
         "integrity",
         "Extraction tree publication has already started",
