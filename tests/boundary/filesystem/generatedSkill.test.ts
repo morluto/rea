@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
 
+import { assertPackagedSkillRecoveryPinned } from "../../../scripts/lib/packaged-skill.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { copyScriptsWithImports } from "../../support/scriptImportClosure.js";
 
@@ -122,6 +123,38 @@ it("keeps the setup update command current and pins recovery on the same line", 
   await expect(f.generate("--check")).rejects.toMatchObject({
     stderr: expect.stringContaining("missing or stale"),
   });
+});
+
+const updateCommand = "`npx rea-agents@latest setup`";
+const pinnedRecovery = "`npx -y rea-agents@6.2.0`";
+
+it("accepts the setup update command with pinned recovery in the package verifier", () => {
+  expect(() =>
+    assertPackagedSkillRecoveryPinned(
+      updateCommand + " then " + pinnedRecovery,
+      "rea-agents@latest",
+      "rea-agents@6.2.0",
+    ),
+  ).not.toThrow();
+});
+
+it.each([
+  ["unpinned recovery", pinnedRecovery + " or `npx -y rea-agents@latest`"],
+  [
+    "latest setup with extra arguments",
+    pinnedRecovery + " or `npx rea-agents@latest setup --help`",
+  ],
+  ["a missing recovery pin", updateCommand],
+])("rejects %s in the package verifier", (_case, contents) => {
+  expect(() =>
+    assertPackagedSkillRecoveryPinned(
+      contents,
+      "rea-agents@latest",
+      "rea-agents@6.2.0",
+    ),
+  ).toThrow(
+    "Packaged plugin skill recovery is not pinned to the shipped runtime",
+  );
 });
 
 it("rejects missing, stale, and extra packaged references and removes deleted source files on rebuild", async () => {
