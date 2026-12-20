@@ -3446,7 +3446,7 @@ it("rejects trailing bytes and concatenated streams in createBoundedXarInflate w
   ] as const) {
     await expect(runStream(chunks), label).rejects.toMatchObject({
       reason: "malformed",
-      message: `Distribution zlib payload has ${String(expectedTrailing)} trailing byte(s) after the zlib stream`,
+      message: `Distribution zlib payload has at least ${String(expectedTrailing)} trailing byte(s) after the zlib stream`,
       parseFailure: { field: "gzip" },
     });
   }
@@ -3557,7 +3557,7 @@ it("refuses zlib XAR members with trailing bytes and reports unknown coverage in
     await expect(buffer(helloStream)).rejects.toMatchObject({
       reason: "malformed",
       message:
-        "hello.txt zlib payload has 4 trailing byte(s) after the zlib stream",
+        "hello.txt zlib payload has at least 4 trailing byte(s) after the zlib stream",
       parseFailure: { field: "gzip" },
     });
   } finally {

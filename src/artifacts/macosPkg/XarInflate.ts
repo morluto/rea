@@ -116,8 +116,9 @@ const inflateLimitError = (
 const inflateTrailingBytesMessage = (
   path: string,
   trailingBytes: number,
+  lowerBound = false,
 ): string =>
-  `${path} zlib payload has ${String(trailingBytes)} trailing byte(s) after the zlib stream`;
+  `${path} zlib payload has ${lowerBound ? "at least " : ""}${String(trailingBytes)} trailing byte(s) after the zlib stream`;
 
 export const inflateXarMemberBytes = (
   archived: Buffer,
@@ -202,7 +203,11 @@ export const createBoundedXarInflate = (
       inflate.destroy(
         malformedArtifact(
           MACOS_PKG_FORMAT,
-          inflateTrailingBytesMessage(path, inputBytes - inflate.bytesWritten),
+          inflateTrailingBytesMessage(
+            path,
+            inputBytes - inflate.bytesWritten,
+            true,
+          ),
           { field: "gzip" },
         ),
       );
@@ -247,10 +252,7 @@ export const createBoundedXarInflate = (
   };
   const originalTransform = transformStream._transform.bind(inflate);
   transformStream._transform = (chunk, encoding, callback) => {
-    inputBytes +=
-      typeof chunk === "string"
-        ? Buffer.byteLength(chunk, encoding)
-        : chunk.length;
+    inputBytes += chunk.length;
     if (streamEnded) {
       checkTrailing();
       callback();
