@@ -40,6 +40,8 @@
 
 - Stop cancelled JavaScript artifact inventory indexing before checking source selectors or rereading source files.
 
+- Report cancellation during JavaScript artifact reader cleanup before classifying the input.
+
 - Skip MCP tool input validation when the caller cancels while the runtime is starting. Other requests can keep using the same startup.
 
 - Drain buffered MCP stdio requests when stdin ends during eager startup.
