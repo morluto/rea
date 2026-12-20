@@ -650,6 +650,38 @@ describe("parseEspNvsPartition", () => {
     expect(zeroHigherPhys.namespaces).toEqual([
       { namespace_id: 1, name: "one_ns", page_index: 0, entry_index: 0 },
     ]);
+
+    const crossPageSameSeqA = initActivePage(5);
+    crossPageSameSeqA.writeUInt32LE(0xffff_fffc, 0);
+    writeNamespaceSlot(crossPageSameSeqA, 1, "p0_s1", 1);
+    const crossPageSameSeqB = initActivePage(5);
+    writeNamespaceSlot(crossPageSameSeqB, 0, "p1_s0", 1);
+    const crossPageSameSeqReport = await parse(
+      Buffer.concat([crossPageSameSeqA, crossPageSameSeqB]),
+    );
+    expect(crossPageSameSeqReport.namespaces).toEqual([
+      { namespace_id: 1, name: "p0_s1", page_index: 0, entry_index: 1 },
+    ]);
+
+    const crossPageTieA = initActivePage(5);
+    crossPageTieA.writeUInt32LE(0xffff_fffc, 0);
+    writeNamespaceSlot(crossPageTieA, 0, "p0_tie", 1);
+    const crossPageTieB = initActivePage(5);
+    writeNamespaceSlot(crossPageTieB, 0, "p1_tie", 1);
+    const crossPageTieReport = await parse(
+      Buffer.concat([crossPageTieA, crossPageTieB]),
+    );
+    expect(crossPageTieReport.namespaces).toEqual([
+      { namespace_id: 1, name: "p0_tie", page_index: 0, entry_index: 0 },
+    ]);
+
+    const unsortedNs = initActivePage(1);
+    writeNamespaceSlot(unsortedNs, 0, "ns_two", 2);
+    writeNamespaceSlot(unsortedNs, 1, "ns_one", 1);
+    const unsortedReport = await parse(unsortedNs);
+    expect(unsortedReport.namespaces.map((ns) => ns.namespace_id)).toEqual([
+      1, 2,
+    ]);
   });
 
   it.each([
