@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 
 import { AuditdLogArtifactReader } from "./AuditdLogArtifactReader.js";
+import { ARTIFACT_CLASSIFICATION_PREFIX_BYTES } from "./ArtifactClassificationProbe.js";
 import {
   AUDITD_RETAINED_EVENT_TYPE_LIMIT,
   AUDITD_RETAINED_OMITTED_TYPE_LIMIT,
@@ -597,6 +598,18 @@ it.each([
     kind: "resource",
     format: "auditd-log",
   });
+});
+
+it("does not treat the end of the classification probe as an auditd line boundary", () => {
+  const suffix = " msg=audit(1748451600.321:7";
+  const type = "X".repeat(
+    ARTIFACT_CLASSIFICATION_PREFIX_BYTES - "type=".length - suffix.length,
+  );
+  const prefix = Buffer.from(`type=${type}${suffix}`);
+  const file = Buffer.concat([prefix, Buffer.from(" malformed remainder\n")]);
+  expect(
+    classifyArtifactBytesAtPath("audit.log", prefix, file.length),
+  ).toMatchObject({ format: "file" });
 });
 
 it("rejects a log that holds only a newline-terminated cut header", async () => {
