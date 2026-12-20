@@ -10,6 +10,7 @@ import pino from "pino";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 
+import { JavaScriptJsonDocuments } from "../../../src/application/javascript/JavaScriptJsonDocuments.js";
 import { JavaScriptAnalysisWorker } from "../../../src/javascript/analysis/JavaScriptAnalysisWorker.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
@@ -303,6 +304,54 @@ it("cancels one large source at its first worker boundary through the SDK and se
     expect(test.roots).toHaveLength(1);
     await removed(test.roots);
     await expectRetainedAndServing(test, evidenceId);
+  } finally {
+    await teardown(controller, observed, call);
+  }
+});
+
+it("stops scanning preload package scopes before acquiring a source worker", async () => {
+  const test = await fixture();
+  const root = await createTestTempDirectory("rea-js-mcp-cancel-preloads-");
+  const packages = 24;
+  await Promise.all(
+    Array.from({ length: packages }, async (_, index) => {
+      const directory = join(root, `package-${String(index)}`);
+      await mkdir(directory);
+      await Promise.all([
+        writeFile(join(directory, "package.json"), '{"type":"commonjs"}'),
+        writeFile(join(directory, "index.js"), "exports.answer = 42;"),
+      ]);
+    }),
+  );
+  const controller = new AbortController();
+  const reason = new Error("cancel during preload package scope scan");
+  const observed = observeToolCall(TOOL, { kind: "none" });
+  let reads = 0;
+  let elapsed = 0;
+  const now = performance.now.bind(performance);
+  vi.spyOn(performance, "now").mockImplementation(() => now() + elapsed);
+  const read = JavaScriptJsonDocuments.prototype.read;
+  vi.spyOn(JavaScriptJsonDocuments.prototype, "read").mockImplementation(
+    function (this: JavaScriptJsonDocuments, file) {
+      if (file.kind === "package-json" && ++reads === 1) {
+        setImmediate(() => controller.abort(reason));
+        elapsed = 16;
+      }
+      return read.call(this, file);
+    },
+  );
+  const call = startCall(test.client, root, controller.signal);
+  try {
+    expect(await call).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    expect(await test.completion()).toBe("error");
+    await observed.settled(SERVER_SIDE, "cancelled preload scan settlement");
+    expect(reads).toBe(1);
+    expect(test.roots).toEqual([]);
+    expect(observed.replies).toEqual([]);
+    await expect(test.client.ping()).resolves.toEqual({});
   } finally {
     await teardown(controller, observed, call);
   }
