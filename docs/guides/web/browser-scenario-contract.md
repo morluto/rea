@@ -213,11 +213,19 @@ Choose captures by the question being asked:
 - `history` or `storage`: navigation history, or cookies and web storage the
   interaction wrote. Request them only when that state is the question; they
   are never captured implicitly.
-- `after_each_step` instead of `at_end`: intermediate state between actions in
-  a multi-step scenario.
+- `after_each_step`: capture the initial state and the result of each
+  action. The final step also includes the artifacts selected by `at_end`.
 - `events` (`console`, `page-errors`, `network`, and so on): how the page
   reached its result, such as the request a search issued or an error it
   logged. Select only the event families you need.
+
+For example, with two successful actions and
+`"capture": {"after_each_step": ["dom"]}`, check
+`normalized_result.steps[].artifacts`. The DOM appears three times,
+including `scenario_start`, and the last step also captures the default
+URL. Adding `"at_end": ["accessibility"]` replaces that default. The last
+step now captures both DOM and accessibility, while `artifacts.url.state`
+is `not_requested`. The step's `after_url` is still recorded separately.
 
 Capture states are reported per artifact. An artifact you did not request is
 `not_requested`, which means REA did not look, not that the page had nothing
