@@ -536,7 +536,7 @@ class HeadTitleParser(HTMLParser):
 
 def indexable_pages(site, excluded=()):
     """Yield indexable HTML and its parsed head in path order."""
-    for path in sorted(site.rglob("*.html")):
+    for path in html_documents(site):
         if path.relative_to(site).as_posix() in excluded:
             continue
         source = path.read_text(encoding="utf-8")
@@ -639,7 +639,7 @@ def sync_pages(root, check=False):
     inventory = languages(root)
     changes = []
     templates = {}
-    for path in sorted(site.rglob("*.html")):
+    for path in html_documents(site):
         relative = path.relative_to(site).as_posix()
         if relative in NOTES_FIXTURES and relative not in FIXTURE_REGIONS:
             continue
