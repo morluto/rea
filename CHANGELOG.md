@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Sort mixed numeric and text values consistently across simulated list pages. Thanks @Plastic-time.
+- Sort mixed numeric and text values consistently across simulated list pages. [#22481](https://github.com/morluto/rea/pull/22481). Thanks @Plastic-time.
 
 - Complete enum values for repeatable CLI options such as `rea doctor --provider`, including the `--provider=value` form. [#22433](https://github.com/morluto/rea/pull/22433). Thanks @Plastic-time.
 
