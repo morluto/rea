@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Report a file blocking a Windows skill directory during setup previews and doctor checks. Thanks @Plastic-time.
+- Report a file blocking a Windows skill directory during setup previews and doctor checks. [#23083](https://github.com/morluto/rea/pull/23083). Thanks @Plastic-time.
 
 - Suggest the existing JVM class, SQLite, EVTX and Python bytecode readers when artifact inspection finds those files in a directory. [#22057](https://github.com/morluto/rea/issues/22057). Thanks @Zarl-prog.
 
