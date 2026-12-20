@@ -1627,6 +1627,7 @@
 * **website:** retry failed guide searches when a page is restored ([#22279](https://github.com/morluto/rea/issues/22279)) ([88dca63](https://github.com/morluto/rea/commit/88dca63f2b523e1217d3baaf0b0b5747e3a5acb0))
 * **website:** return failure when website checks are interrupted ([#22281](https://github.com/morluto/rea/issues/22281)) ([f50407f](https://github.com/morluto/rea/commit/f50407fe59c95b0a65a1492472838ce9cb785262))
 * **website:** roll back partial translation catalog updates on write failure ([#22102](https://github.com/morluto/rea/issues/22102)) ([70385c8](https://github.com/morluto/rea/commit/70385c8137dbc8ac5114dec598c730adee2d81e4))
+* **website:** roll back reading pages when guide index publication fails ([#22668](https://github.com/morluto/rea/issues/22668)) ([e923160](https://github.com/morluto/rea/commit/e9231609750dd6ede51e97c88d82d1cb206f6629))
 * **website:** roll back shared HTML updates when a later page cannot be replaced ([#22256](https://github.com/morluto/rea/issues/22256)) ([95bcd78](https://github.com/morluto/rea/commit/95bcd78d59f6bc79cd02dc2e8e136e2dc0527710))
 * **website:** roll back the skill ZIP and discovery catalogs together ([#22614](https://github.com/morluto/rea/issues/22614)) ([d180744](https://github.com/morluto/rea/commit/d1807445931aa2369db32217a99880067bf335da))
 * **website:** scope HTML fallback caching during Markdown throttling ([#22276](https://github.com/morluto/rea/issues/22276)) ([0534809](https://github.com/morluto/rea/commit/0534809d2c68b6f8683485c9f0775c3a687ce9c8))
