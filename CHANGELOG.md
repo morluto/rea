@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Keep global npm updates working when the user enables workspaces in their npm configuration. Thanks @Plastic-time.
+- Keep global npm updates working when the user enables workspaces in their npm configuration. [#22874](https://github.com/morluto/rea/pull/22874). Thanks @Plastic-time.
 
 - Preserve spaces in YAML fields that contain only blank lines. [#22860](https://github.com/morluto/rea/pull/22860). Thanks @Plastic-time.
 
