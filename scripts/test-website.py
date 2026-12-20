@@ -2163,7 +2163,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     cleanup = KeyboardInterrupt() if after_publish else OSError("staging locked")
                     with (
                         patch.object(sys, "argv", ["website.py", command]),
-                        patch.object(WEBSITE, "ThreadingHTTPServer"),
+                        patch.object(WEBSITE, "ThreadingHTTPServer") as server,
                         patch.object(WEBSITE, "__file__", str(root / "scripts/website.py")),
                         patch.object(website_i18n, "languages", return_value=[]),
                         patch.object(WEBSITE, "shared_blocks", return_value={"footer": "New\n"}),
@@ -2173,6 +2173,9 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     ):
                         self.assertEqual(WEBSITE.main(), 130)
 
+                    if command == "serve":
+                        server.return_value.__exit__.assert_called_once()
+                        server.return_value.__enter__.return_value.serve_forever.assert_not_called()
                     staging, = site.parent.glob(".sync-*")
                     expected = original.replace("Old", "New") if after_publish else original
                     for page in (first, last):
@@ -4550,11 +4553,14 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 self.subTest(command=command),
                 patch.object(sys, "argv", ["website.py", command]),
                 patch.object(WEBSITE, "sync_pages"),
-                patch.object(WEBSITE, "ThreadingHTTPServer"),
+                patch.object(WEBSITE, "ThreadingHTTPServer") as server,
                 patch.object(WEBSITE, operation, side_effect=interrupted),
                 contextlib.redirect_stderr(io.StringIO()) as error,
             ):
                 self.assertEqual(WEBSITE.main(), 130)
+                if command == "serve":
+                    server.return_value.__exit__.assert_called_once()
+                    server.return_value.__enter__.return_value.serve_forever.assert_not_called()
                 self.assertIn("interrupted", error.getvalue())
                 self.assertIn("cleanup pending", error.getvalue())
 
