@@ -1,6 +1,7 @@
 """Check website references, search metadata and the sole production publisher."""
 
 from functools import cache
+from graphlib import CycleError, TopologicalSorter
 from lzma import LZMAError
 from os import SEEK_END
 from pathlib import Path
@@ -338,7 +339,7 @@ class HtmlReferences(PageMetadata):
                     elif tag == "th" and target == identifier:
                         self.header_errors.append(f"th[headers] references itself: {target}")
                     else:
-                        self.header_targets.append((tag, target, table))
+                        self.header_targets.append((tag, identifier, target, table))
                     seen.add(target)
             if identifier and "popover" in attributes:
                 self.popover_ids.add(identifier)
@@ -789,13 +790,20 @@ def check_site(site, *, edition_codes=None):
             elif attribute == "input[list]" and target not in page.datalist_ids:
                 errors.append(f"{label}: form association {attribute} requires a datalist: {target}")
         errors.extend(f"{label}: {error}" for error in page.header_errors)
-        for tag, target, table in page.header_targets:
+        header_graph = TopologicalSorter()
+        for tag, identifier, target, table in page.header_targets:
             if target not in page.ids:
                 errors.append(f"{label}: missing {tag}[headers] target: {target}")
             elif target not in page.header_ids:
                 errors.append(f"{label}: {tag}[headers] requires a header cell: {target}")
             elif page.header_ids[target] is not table:
                 errors.append(f"{label}: {tag}[headers] requires a header in the same table: {target}")
+            elif tag == "th" and identifier:
+                header_graph.add(identifier, target)
+        try:
+            header_graph.prepare()
+        except CycleError as error:
+            errors.append(f"{label}: th[headers] cycle involving {', '.join(sorted(set(error.args[1])))}")
         for target in page.image_map_targets:
             if not target.startswith("#") or len(target) == 1:
                 errors.append(f"{label}: invalid usemap: {target!r}")

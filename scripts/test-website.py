@@ -2466,6 +2466,23 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 "index.html: repeated td[headers] target: a",
             ])
 
+    def test_table_headers_cannot_target_themselves_indirectly(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "index.html"
+            page.write_text(
+                '<table><tr><th id="a" headers="group b">A</th><th id="b" headers="c">B</th>'
+                '<th id="c" headers="a">C</th><th id="group">Group</th></tr></table>'
+            )
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "th[headers] cycle" in e],
+                             ["index.html: th[headers] cycle involving a, b, c"])
+            page.write_text(
+                '<table><tr><th id="a" headers="group b">A</th><th id="b" headers="group">B</th>'
+                '<th id="group">Group</th><td id="c" headers="a">C</td></tr></table>'
+            )
+            self.assertEqual([e for e in VERIFY.check_site(site)[3] if "[headers]" in e], [])
+
     def test_table_headers_must_belong_to_the_same_table(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
