@@ -112,7 +112,8 @@ function initializeSectionEnhancements(t) {
     updateLabel();
     labelUpdates.push(updateLabel);
     button.textContent = "#";
-    button.addEventListener("click", () => {
+    button.addEventListener("click", (event) => {
+      if (event.defaultPrevented) return;
       const url = new URL(sectionFragment(section), window.location.href).href;
       window.history.replaceState(window.history.state, "", url);
       syncCurrent(section.id);
