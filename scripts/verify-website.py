@@ -330,7 +330,7 @@ class HtmlReferences(PageMetadata):
         if tag == "a" and attributes.get("name"):
             self.has_named_anchors = True
         identifier = attributes.get("id")
-        if namespace == "html" and "id" in attributes and not valid_html_id(identifier):
+        if "id" in attributes and not valid_html_id(identifier):
             self.invalid_ids.append(identifier or "")
         if identifier is not None:
             if identifier in self.ids:
