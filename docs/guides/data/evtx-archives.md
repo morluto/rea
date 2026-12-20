@@ -10,6 +10,23 @@ and recommends `inspect_evtx_archive`, regardless of the filename. A file of 4 t
 Recognition names the format; the dedicated reader reports malformed or
 incomplete structure.
 
+## Find every log behind one directory suggestion
+
+If a directory contains two logs, `next_probes` lists `inspect_evtx_archive`
+once. It names the reader to run, not a file count. Directory inspection
+has not read either log's records.
+
+```sh
+rea inspect-artifact ./logs --detail complete --json |
+  jq -r '.normalized_result.substeps[] | select(.operation == "inventory_artifact")
+    | .evidence.normalized_result.occurrences[]
+    | select(.artifact_format == "evtx") | .logical_path'
+```
+
+For example, if this prints `application.data` and `system.data`, run
+`rea inspect-evtx-archive ./logs/application.data --json` and repeat with
+`./logs/system.data`. Each result counts events in that file alone.
+
 ## What this version reads
 
 Records are reported in file order. For each record the inventory keeps the
