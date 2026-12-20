@@ -12,6 +12,7 @@ import {
   modelSourceSchema,
   pickleSchema,
   pytorchSchema,
+  distributedCheckpointSchema,
   type ModelArtifact,
 } from "../model/modelArtifact.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
@@ -48,6 +49,13 @@ const pytorchSummarySchema = pytorchSchema.omit({ storages: true }).extend({
   record_count: z.number().int().nonnegative(),
   records_omitted: z.number().int().nonnegative(),
 });
+const distributedCheckpointSummarySchema = distributedCheckpointSchema
+  .omit({ bytes_entries: true, chunks: true, storages: true })
+  .extend({
+    bytes_entry_count: z.number().int().nonnegative(),
+    chunk_count: z.number().int().nonnegative(),
+    storage_count: z.number().int().nonnegative(),
+  });
 
 export const modelArtifactSummarySchema = modelArtifactObjectSchema
   .omit({
@@ -56,10 +64,12 @@ export const modelArtifactSummarySchema = modelArtifactObjectSchema
     totals: true,
     pickle: true,
     pytorch: true,
+    distributed_checkpoint: true,
   })
   .extend({
     pickle: pickleSummarySchema.optional(),
     pytorch: pytorchSummarySchema.optional(),
+    distributed_checkpoint: distributedCheckpointSummarySchema.optional(),
     totals: modelArtifactObjectSchema.shape.totals.omit({ by_type: true }),
     counts: z.strictObject({
       metadata: z.number().int().nonnegative(),
@@ -85,6 +95,7 @@ const summarizeModel = (
     totals: { by_type, ...totals },
     pickle,
     pytorch,
+    distributed_checkpoint: distributedCheckpoint,
     ...identity
   } = report;
   const headlineKeys = new Set([
@@ -125,6 +136,18 @@ const summarizeModel = (
             }))(boundedList(pytorch.records, SUMMARY_RECORD_LIMIT)),
             record_count: pytorch.records.length,
             storage_count: pytorch.storages.length,
+          },
+        }),
+    ...(distributedCheckpoint === undefined
+      ? {}
+      : {
+          distributed_checkpoint: {
+            root_class: distributedCheckpoint.root_class,
+            version: distributedCheckpoint.version,
+            storage_meta: distributedCheckpoint.storage_meta,
+            bytes_entry_count: distributedCheckpoint.bytes_entries.length,
+            chunk_count: distributedCheckpoint.chunks.length,
+            storage_count: distributedCheckpoint.storages.length,
           },
         }),
     totals,

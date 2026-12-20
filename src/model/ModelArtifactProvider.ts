@@ -453,6 +453,9 @@ export class ModelArtifactProvider implements ModelArtifactPort {
         },
         pickle: facts.pickle,
         ...(facts.pytorch === undefined ? {} : { pytorch: facts.pytorch }),
+        ...(facts.distributed_checkpoint === undefined
+          ? {}
+          : { distributed_checkpoint: facts.distributed_checkpoint }),
         limitations: [
           "Full-file hashing did not complete; the full-file SHA-256 and final file identity are unknown.",
           "No model behavior or tensor payload values were interpreted.",

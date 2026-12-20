@@ -1,0 +1,174 @@
+{
+  "torch_version": "2.12.1",
+  "cases": [
+    {
+      "name": "single-chunk",
+      "byte_length": 1472,
+      "metadata_base64": "gAWVtQUAAAAAAACMJXRvcmNoLmRpc3RyaWJ1dGVkLmNoZWNrcG9pbnQubWV0YWRhdGGUjAhNZXRhZGF0YZSTlCmBlH2UKIwTc3RhdGVfZGljdF9tZXRhZGF0YZR9lCiMDmVuY29kZXIud2VpZ2h0lGgAjBVUZW5zb3JTdG9yYWdlTWV0YWRhdGGUk5QpgZR9lCiMCnByb3BlcnRpZXOUaACMEFRlbnNvclByb3BlcnRpZXOUk5QpgZQojAV0b3JjaJSMB2Zsb2F0MzKUk5SME3RvcmNoLnNlcmlhbGl6YXRpb26UjAtfZ2V0X2xheW91dJSTlIwNdG9yY2guc3RyaWRlZJSFlFKUiWgAjBRfTUVNX0ZPUk1BVF9FTkNPRElOR5STlEsAhZRSlIl0lGKMBHNpemWUjAV0b3JjaJSMBFNpemWUk5RLBEsDhpSFlFKUjAZjaHVua3OUXZRoAIwUQ2h1bmtTdG9yYWdlTWV0YWRhdGGUk5QpgZR9lCiMB29mZnNldHOUaCFLAEsAhpSFlFKUjAVzaXplc5RoIUsESwOGlIWUUpR1YmF1YowMZW5jb2Rlci5iaWFzlGgJKYGUfZQoaAxoDimBlChoEIwIYmZsb2F0MTaUk5RoGIloHIl0lGJoHmghSwSFlIWUUpRoJV2UaCgpgZR9lChoK2ghSwCFlIWUUpRoL2ghSwSFlIWUUpR1YmF1YowFc2NhbGWUaAkpgZR9lChoDGgOKYGUKGgQjAdmbG9hdDE2lJOUaBiJaByJdJRiaB5oISmFlFKUaCVdlGgoKYGUfZQoaCtoISmFlFKUaC9oISmFlFKUdWJhdWKMBWVtcHR5lGgJKYGUfZQoaAxoDimBlChoEIwFaW50NjSUk5RoGIloHIl0lGJoHmghSwBLBIaUhZRSlGglXZRoKCmBlH2UKGgraCFLAEsAhpSFlFKUaC9oIUsASwSGlIWUUpR1YmF1YowEc3RlcJRoAIwUQnl0ZXNTdG9yYWdlTWV0YWRhdGGUk5QpgZR1jAxwbGFubmVyX2RhdGGUfZQoaAdoB4WUaDNoM4WUaEZoRoWUaFZoVoWUaGloaYWUdYwMc3RvcmFnZV9kYXRhlH2UKGgAjA1NZXRhZGF0YUluZGV4lJOUKYGUfZQojANmcW6UaGmMBWluZGV4lE51YowndG9yY2guZGlzdHJpYnV0ZWQuY2hlY2twb2ludC5maWxlc3lzdGVtlIwMX1N0b3JhZ2VJbmZvlJOUKYGUfZQojA1yZWxhdGl2ZV9wYXRolIwMX18wXzAuZGlzdGNwlIwGb2Zmc2V0lEsAjAZsZW5ndGiUTe0EdWJodymBlH2UKGh6aAdoe0sAaINoIUsASwCGlIWUUpR1Ymh+KYGUfZQoaIFogmiDTe0EaIRNKQZ1Ymh3KYGUfZQoaHpoM2h7SwBog2ghSwCFlIWUUpR1Ymh+KYGUfZQoaIFogmiDTRYLaIRNKQZ1Ymh3KYGUfZQoaHpoRmh7SwBog2ghKYWUUpR1Ymh+KYGUfZQoaIFogmiDTT8RaIRNKQZ1Ymh3KYGUfZQoaHpoVmh7SwBog2ghSwBLAIaUhZRSlHViaH4pgZR9lChogWiCaINNaBdohE3pBXVidYwMc3RvcmFnZV9tZXRhlGgAjAtTdG9yYWdlTWV0YZSTlCmBlH2UKIwNY2hlY2twb2ludF9pZJSMB3BhdGhsaWKUjAlQb3NpeFBhdGiUk5SMSC92YXIvZm9sZGVycy9wdy92OWZ6YmpzNTFobDA3cjRxdGs3Yl93Zm0wMDAwZ24vVC9yZWEtZGNwLW9yYWNsZS05MnZycXhtOZSFlFKUjAdzYXZlX2lklIwkNzJkYTY3NjktM2M0Zi00ZWViLWIyMzctNTU4ZjhmMTU2ZjkwlIwHbG9hZF9pZJROjAdtb2R1bGVzlF2UdWKMB3ZlcnNpb26UjAUxLjAuMJR1Yi4=",
+      "expected": {
+        "version": "1.0.0",
+        "storage_meta": {
+          "checkpoint_id": "/var/folders/pw/v9fzbjs51hl07r4qtk7b_wfm0000gn/T/rea-dcp-oracle-92vrqxm9",
+          "save_id": "72da6769-3c4f-4eeb-b237-558f8f156f90",
+          "load_id": null,
+          "modules": []
+        },
+        "tensors": [
+          {
+            "name": "encoder.weight",
+            "dtype": "float32",
+            "shape": ["4", "3"]
+          },
+          {
+            "name": "encoder.bias",
+            "dtype": "bfloat16",
+            "shape": ["4"]
+          },
+          {
+            "name": "scale",
+            "dtype": "float16",
+            "shape": []
+          },
+          {
+            "name": "empty",
+            "dtype": "int64",
+            "shape": ["0", "4"]
+          }
+        ],
+        "bytes_entries": ["step"],
+        "chunks": [
+          {
+            "fqn": "encoder.weight",
+            "offsets": ["0", "0"],
+            "sizes": ["4", "3"]
+          },
+          {
+            "fqn": "encoder.bias",
+            "offsets": ["0"],
+            "sizes": ["4"]
+          },
+          {
+            "fqn": "scale",
+            "offsets": [],
+            "sizes": []
+          },
+          {
+            "fqn": "empty",
+            "offsets": ["0", "0"],
+            "sizes": ["0", "4"]
+          }
+        ],
+        "storages": [
+          {
+            "fqn": "step",
+            "chunk_offset": null,
+            "chunk_index": null,
+            "relative_path": "__0_0.distcp",
+            "offset": 0,
+            "length": 1261,
+            "transform_descriptors": null
+          },
+          {
+            "fqn": "encoder.weight",
+            "chunk_offset": ["0", "0"],
+            "chunk_index": 0,
+            "relative_path": "__0_0.distcp",
+            "offset": 1261,
+            "length": 1577,
+            "transform_descriptors": null
+          },
+          {
+            "fqn": "encoder.bias",
+            "chunk_offset": ["0"],
+            "chunk_index": 0,
+            "relative_path": "__0_0.distcp",
+            "offset": 2838,
+            "length": 1577,
+            "transform_descriptors": null
+          },
+          {
+            "fqn": "scale",
+            "chunk_offset": [],
+            "chunk_index": 0,
+            "relative_path": "__0_0.distcp",
+            "offset": 4415,
+            "length": 1577,
+            "transform_descriptors": null
+          },
+          {
+            "fqn": "empty",
+            "chunk_offset": ["0", "0"],
+            "chunk_index": 0,
+            "relative_path": "__0_0.distcp",
+            "offset": 5992,
+            "length": 1513,
+            "transform_descriptors": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "two-chunk",
+      "byte_length": 1085,
+      "metadata_base64": "gAWVMgQAAAAAAACMJXRvcmNoLmRpc3RyaWJ1dGVkLmNoZWNrcG9pbnQubWV0YWRhdGGUjAhNZXRhZGF0YZSTlCmBlH2UKIwTc3RhdGVfZGljdF9tZXRhZGF0YZR9lCiMBHN0ZXCUaACMFEJ5dGVzU3RvcmFnZU1ldGFkYXRhlJOUKYGUjA5zaGFyZGVkLndlaWdodJRoAIwVVGVuc29yU3RvcmFnZU1ldGFkYXRhlJOUKYGUfZQojApwcm9wZXJ0aWVzlGgAjBBUZW5zb3JQcm9wZXJ0aWVzlJOUKYGUKIwFdG9yY2iUjAdmbG9hdDMylJOUjBN0b3JjaC5zZXJpYWxpemF0aW9ulIwLX2dldF9sYXlvdXSUk5SMDXRvcmNoLnN0cmlkZWSUhZRSlIloAIwUX01FTV9GT1JNQVRfRU5DT0RJTkeUk5RLAIWUUpSJdJRijARzaXpllIwFdG9yY2iUjARTaXpllJOUSwRLA4aUhZRSlIwGY2h1bmtzlF2UKGgAjBRDaHVua1N0b3JhZ2VNZXRhZGF0YZSTlCmBlH2UKIwHb2Zmc2V0c5RoJUsASwCGlIWUUpSMBXNpemVzlGglSwJLA4aUhZRSlHViaCwpgZR9lChoL2glSwJLAIaUhZRSlGgzaCVLAksDhpSFlFKUdWJldWJ1jAxwbGFubmVyX2RhdGGUfZQoaAtoC4WUaAdoB4WUdYwMc3RvcmFnZV9kYXRhlH2UKGgAjA1NZXRhZGF0YUluZGV4lJOUKYGUfZQojANmcW6UaAeMBWluZGV4lE51YowndG9yY2guZGlzdHJpYnV0ZWQuY2hlY2twb2ludC5maWxlc3lzdGVtlIwMX1N0b3JhZ2VJbmZvlJOUKYGUfZQojA1yZWxhdGl2ZV9wYXRolIwMX18wXzAuZGlzdGNwlIwGb2Zmc2V0lEsAjAZsZW5ndGiUTe0EdWJoRimBlH2UKGhJaAtoSksAaFJoJUsASwCGlIWUUpR1YmhNKYGUfZQoaFBoUWhSTe0EaFNNKQZ1YmhGKYGUfZQoaEloC2hKSwFoUmglSwJLAIaUhZRSlHViaE0pgZR9lChoUGhRaFJNFgtoU00pBnVidYwMc3RvcmFnZV9tZXRhlGgAjAtTdG9yYWdlTWV0YZSTlCmBlH2UKIwNY2hlY2twb2ludF9pZJSMB3BhdGhsaWKUjAlQb3NpeFBhdGiUk5SMSC92YXIvZm9sZGVycy9wdy92OWZ6YmpzNTFobDA3cjRxdGs3Yl93Zm0wMDAwZ24vVC9yZWEtZGNwLW9yYWNsZS1mOWVxMzliX5SFlFKUjAdzYXZlX2lklIwkZjM0YWJhYTMtYzcyMy00MjU1LWEyOWUtY2FmOWJhMWYwOWNilIwHbG9hZF9pZJROjAdtb2R1bGVzlF2UdWKMB3ZlcnNpb26UjAUxLjAuMJR1Yi4=",
+      "expected": {
+        "version": "1.0.0",
+        "storage_meta": {
+          "checkpoint_id": "/var/folders/pw/v9fzbjs51hl07r4qtk7b_wfm0000gn/T/rea-dcp-oracle-f9eq39b_",
+          "save_id": "f34abaa3-c723-4255-a29e-caf9ba1f09cb",
+          "load_id": null,
+          "modules": []
+        },
+        "tensors": [
+          {
+            "name": "sharded.weight",
+            "dtype": "float32",
+            "shape": ["4", "3"]
+          }
+        ],
+        "bytes_entries": ["step"],
+        "chunks": [
+          {
+            "fqn": "sharded.weight",
+            "offsets": ["0", "0"],
+            "sizes": ["2", "3"]
+          },
+          {
+            "fqn": "sharded.weight",
+            "offsets": ["2", "0"],
+            "sizes": ["2", "3"]
+          }
+        ],
+        "storages": [
+          {
+            "fqn": "step",
+            "chunk_offset": null,
+            "chunk_index": null,
+            "relative_path": "__0_0.distcp",
+            "offset": 0,
+            "length": 1261,
+            "transform_descriptors": null
+          },
+          {
+            "fqn": "sharded.weight",
+            "chunk_offset": ["0", "0"],
+            "chunk_index": 0,
+            "relative_path": "__0_0.distcp",
+            "offset": 1261,
+            "length": 1577,
+            "transform_descriptors": null
+          },
+          {
+            "fqn": "sharded.weight",
+            "chunk_offset": ["2", "0"],
+            "chunk_index": 1,
+            "relative_path": "__0_0.distcp",
+            "offset": 2838,
+            "length": 1577,
+            "transform_descriptors": null
+          }
+        ]
+      }
+    }
+  ]
+}

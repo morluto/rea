@@ -95,7 +95,7 @@ const elementType = (dtype: string): ElementType | undefined =>
     ? { dtype, itemsize: DTYPE_ITEMSIZES[dtype]! }
     : undefined;
 
-const dtypeType = (name: string): ElementType | undefined => {
+export const dtypeType = (name: string): ElementType | undefined => {
   const dtype = /^torch\.([a-z0-9_]+)$/u.exec(name)?.[1];
   return dtype === undefined ? undefined : elementType(dtype);
 };
@@ -589,7 +589,7 @@ export interface StorageRecord {
   readonly declaredElements: bigint | null;
 }
 
-const safe = (value: bigint, what: string): number => {
+export const safe = (value: bigint, what: string): number => {
   if (value > BigInt(Number.MAX_SAFE_INTEGER))
     throw modelCapacityFailure(
       "exact-offset",
@@ -637,7 +637,7 @@ export const storageRows = (
   return rows;
 };
 
-const boundedProduct = (
+export const boundedProduct = (
   values: readonly bigint[],
   cap: bigint,
 ): bigint | null => {
