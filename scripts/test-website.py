@@ -2444,6 +2444,23 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         self.assertEqual(error.getvalue(), "")
         self.assertIn("Preview: http://127.0.0.1:4173/", output.getvalue())
 
+    def test_sync_leaves_marker_examples_untouched(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/index.html"
+            page.parent.mkdir(parents=True)
+            region = "    <!-- website:footer:start -->\nOld\n    <!-- website:footer:end -->\n"
+            with patch.object(WEBSITE, "shared_blocks", return_value={"footer": "New\n"}):
+                for example in (f"<script>const sample = `{region}`;</script>", f"<template>{region}</template>"):
+                    with self.subTest(example=example):
+                        page.write_text(example)
+                        with self.assertRaisesRegex(ValueError, "needs one footer"):
+                            WEBSITE.sync_pages(root)
+                        self.assertEqual(page.read_text(), example)
+                        page.write_text(example + region)
+                        self.assertEqual(WEBSITE.sync_pages(root), [page])
+                        self.assertEqual(page.read_text(), example + region.replace("Old", "New"))
+
     def test_sync_rejects_nested_shared_regions_before_writing(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
