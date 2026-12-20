@@ -1186,6 +1186,7 @@
 * **website:** catch shared Markdown destinations before creating a draft ([#22618](https://github.com/morluto/rea/issues/22618)) ([f1fa38d](https://github.com/morluto/rea/commit/f1fa38d0f75c9bd393cf3e54fd53937aa64c1db0))
 * **website:** check comma-separated meta refresh targets ([#21549](https://github.com/morluto/rea/issues/21549)) ([7cd0203](https://github.com/morluto/rea/commit/7cd0203151013f28d8e1ce518ad0e13cfa4f89e7))
 * **website:** check conditional Markdown responses for HTML fallbacks ([#21430](https://github.com/morluto/rea/issues/21430)) ([e69121d](https://github.com/morluto/rea/commit/e69121d7a9d4f4b0696f08d8b45f06529a61350a))
+* **website:** check CSS URLs in HTML content of standalone SVGs ([#22763](https://github.com/morluto/rea/issues/22763)) ([037300f](https://github.com/morluto/rea/commit/037300f8a2cb6d48744c97739a83a4109738f8ae))
 * **website:** check external links with international host names ([#21045](https://github.com/morluto/rea/issues/21045)) ([a682844](https://github.com/morluto/rea/commit/a6828444f7dfc9834c2b906e4dde09ec4d5c04bf))
 * **website:** check guide search results against published pages and headings ([#22092](https://github.com/morluto/rea/issues/22092)) ([2b3de32](https://github.com/morluto/rea/commit/2b3de32da19cd2ca0546964538e50611e8805f02))
 * **website:** check inherited SVG paint server fragments in standalone figures ([#21884](https://github.com/morluto/rea/issues/21884)) ([8392ef3](https://github.com/morluto/rea/commit/8392ef36a7d639eb4150f8c8788c15770315853e))
