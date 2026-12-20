@@ -14,6 +14,7 @@ from string import Formatter
 from tempfile import TemporaryDirectory
 from urllib.parse import quote, unquote, urlunsplit
 
+import html5lib
 import polib
 
 from website import ElementContext, HeadTitleParser, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES, SITE_ORIGIN, first_attributes
@@ -1007,6 +1008,19 @@ def is_language_choice(node):
     return False
 
 
+def embedded_stylesheet(node, source):
+    if node.tag != "style" or node.namespace not in ("html", "svg"):
+        return None
+    text = source[node.open_end:node.end_start]
+    if node.namespace == "html" or ("&" not in text and "<" not in text):
+        return text
+    fragment = html5lib.parseFragment(f"<svg><style>{text}</style></svg>")
+    style = fragment[0][0]
+    if any(isinstance(child.tag, str) for child in style):
+        return None
+    return (style.text or "") + "".join(child.tail or "" for child in style)
+
+
 def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, available=(), figures=()):
     """Rewrite start tags against the output route without changing adjacent markup."""
     from website import head_meta_keys, link_relations, page_url
@@ -1077,12 +1091,13 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
                     edits.append((start, end, value))
             if edits:
                 replacements.append(attribute_edit(node, srcset_key, apply_edits(srcset, edits)))
-        if node.tag == "style" and node.namespace == "html":
-            stylesheet = source[node.open_end:node.end_start]
+        if (stylesheet := embedded_stylesheet(node, source)) is not None:
             value = rewrite_stylesheet_urls(stylesheet, lambda reference: relative_reference(
                 reference, source_path, output_path, site, available, code, figures, resolved_site=resolved_site,
             ))
             if value != stylesheet:
+                if node.namespace == "svg":
+                    value = escape(value, quote=False)
                 replacements.append((node.open_end, node.end_start, value))
         if style := node.attrs.get("style"):
             value = rewrite_declaration_urls(style, lambda reference: relative_reference(
@@ -1161,8 +1176,8 @@ def inspect_page_translation(root, path, template, *, runtime_labels=None, units
         references = [node.attrs.get(attribute) or "" for attribute in reference_attributes(node.tag)]
         references.extend(srcset_references(node.tag, node.attrs))
         references.extend(declaration_urls(node.attrs.get("style") or ""))
-        if node.tag == "style" and node.namespace == "html":
-            references.extend(css_references(source[node.open_end:node.end_start]))
+        if (stylesheet := embedded_stylesheet(node, source)) is not None:
+            references.extend(css_references(stylesheet))
         refresh = refresh_target(node.tag, node.attrs)
         if refresh is not None:
             references.append(refresh[2])
