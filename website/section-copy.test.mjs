@@ -219,6 +219,25 @@ await test("a stale code copy cannot replace another button's announcement or se
   assert.equal(await second.textContent(), "Selected");
 
   const section = page.locator(".section-copy");
+  for (const [control, next] of [
+    [first, second],
+    [section, first],
+  ]) {
+    await page.evaluate(() => {
+      const pending = Promise.withResolvers();
+      window.finishFirst = () => pending.reject(new Error("Denied"));
+      navigator.clipboard.writeText = () => pending.promise;
+    });
+    await control.press("Enter");
+    await page.keyboard.press("Tab");
+    await page.evaluate(() => {
+      getSelection().selectAllChildren(document.getElementById("second"));
+      window.finishFirst();
+    });
+    assert.ok(await next.evaluate((node) => document.activeElement === node));
+    assert.equal(await page.locator(".section-selection").count(), 0);
+    assert.equal(await page.evaluate(() => getSelection().toString()), "two");
+  }
   for (const [older, newer] of [
     [section, first],
     [first, section],

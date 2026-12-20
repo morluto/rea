@@ -15452,32 +15452,32 @@ msgctxt "runtime"
 msgid "REA on GitHub ({count})"
 msgstr ""
 
-#: website/public/assets/main.js:84 website/public/assets/main.js:251
+#: website/public/assets/main.js:89 website/public/assets/main.js:256
 msgctxt "runtime"
 msgid "Copied"
 msgstr ""
 
-#: website/public/assets/main.js:86
+#: website/public/assets/main.js:91
 msgctxt "runtime"
 msgid "Code copied to clipboard."
 msgstr ""
 
-#: website/public/assets/main.js:96
+#: website/public/assets/main.js:101
 msgctxt "runtime"
 msgid "Selected"
 msgstr ""
 
-#: website/public/assets/main.js:98
+#: website/public/assets/main.js:103
 msgctxt "runtime"
 msgid "Code selected. Use your keyboard to copy it."
 msgstr ""
 
-#: website/public/assets/main.js:240
+#: website/public/assets/main.js:245
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr ""
 
-#: website/public/assets/main.js:264
+#: website/public/assets/main.js:269
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr ""
