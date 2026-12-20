@@ -149,6 +149,15 @@ function suggestLanguage() {
     if (link === undefined) continue;
     if (link === current) return;
     offerLanguage(link, current.dataset.language);
+    window.addEventListener("pageshow", (event) => {
+      if (!event.persisted) return;
+      try {
+        if (storage.getItem(LANGUAGE_CHOICE) === null) return;
+      } catch {
+        return;
+      }
+      if (dismissSuggestion()) restorePickerFocus();
+    });
     window.addEventListener("storage", (event) => {
       if (
         event.storageArea === storage &&
