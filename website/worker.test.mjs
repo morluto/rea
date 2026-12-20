@@ -264,6 +264,31 @@ await test("methods other than GET and HEAD skip Markdown negotiation", async ()
   }
 });
 
+await test("non-page downloads use one conditional fetch", async () => {
+  for (const method of ["GET", "HEAD"]) {
+    const env = assets();
+    const fetch = env.ASSETS.fetch;
+    const calls = [];
+    env.ASSETS.fetch = async (request) => {
+      calls.push(request);
+      return fetch(request);
+    };
+    const request = new Request("https://rea.tools/assets/demo.zip?v=1", {
+      method,
+      headers: {
+        Accept: "text/markdown",
+        "If-None-Match": '"html"',
+        Range: "bytes=0-99",
+      },
+    });
+    const response = await worker.fetch(request, env);
+    assert.equal(response.status, 304);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].headers.get("Range"), "bytes=0-99");
+    assert.equal(calls[0].headers.get("If-None-Match"), '"html"');
+  }
+});
+
 await test("a Markdown preference keeps validators on responses without a Markdown route", async () => {
   for (const path of ["/guide/page", "/assets/site.webmanifest"]) {
     const response = await fetchAsset(path, {
