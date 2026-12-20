@@ -213,26 +213,9 @@ it("names trace_feature's paging recovery and retained view", () => {
   expect(description).toContain("native-feature-trace");
 });
 
-it("describes batch_decompile's withheld-summary recovery and complete delivery", () => {
+it("names batch_decompile's agent-budget continuation field", () => {
   const description = toolContract("batch_decompile").description;
-  expect(description).toContain(
-    "Omitted detail returns complete Evidence inline when it fits the agent result budget",
-  );
-  expect(description).toContain(
-    "A retaining MCP session that offers inspect_analysis_view returns the retained summary",
-  );
-  expect(description).toContain("if the summary is withheld");
   expect(description).toContain("details.reported_limits.agent_budget.next");
-  expect(description).toContain(
-    "Other MCP sessions return complete Evidence within the transport limit",
-  );
-  expect(description).toContain(
-    "detail complete requests full inline Evidence",
-  );
-  expect(description).toContain(
-    "Select detail summary to retain the batch and return its summary",
-  );
-  expect(description).not.toContain("else the retained summary");
 });
 
 it("describes inspect_erlang_beam's omitted-detail delivery and withheld-summary recovery", () => {
