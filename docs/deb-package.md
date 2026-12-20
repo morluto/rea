@@ -106,6 +106,17 @@ Caller-selected budgets (`max_file_bytes`, `max_ar_members`,
 `max_data_bytes`) fail as `resource_constraint` when exceeded and name the
 option that may move.
 
+For `max_data_bytes`, budget for the entire decompressed tar stream,
+including headers and padding. Neither the compressed ar member size nor
+the sum of extracted file sizes gives this number. For example, a
+101-byte `data.tar.gz` can expand to a 10,240-byte tar containing one
+2,048-byte file. In this example `--max-data-bytes 10239` still fails.
+This command allows the full stream for that package.
+
+```sh
+rea inspect-deb-package ./demo.deb --max-data-bytes 10240 --json
+```
+
 Fixed reader allowances (4096 bytes for one resolved ar member name, 8 PAX
 or GNU extension headers before one tar entry, 65,536 relationship
 alternatives across the control file) also fail as `resource_constraint`, not
