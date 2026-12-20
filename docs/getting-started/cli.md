@@ -217,6 +217,20 @@ into the current shell:
 eval "$(rea completions bash)"
 ```
 
+If Bash loads the hook but `rea mcp d` followed by Tab does not suggest
+`doctor`, check both the registration and the command it calls.
+
+```bash
+complete -p rea
+type -a rea
+```
+
+An alias alone can generate the hook, but the hook invokes the quoted
+command `'rea'` on each completion request. Bash skips alias expansion
+there. Make the `rea` executable available on `PATH` or use a Bash
+function named `rea` that forwards `"$@"` to the same launcher. If an
+alias and an executable coexist, check that they run the same version.
+
 For zsh, initialize completion before loading the hook. If your shell already
 runs `compinit`, place the hook after that existing initialization:
 
