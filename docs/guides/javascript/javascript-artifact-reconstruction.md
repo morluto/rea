@@ -1003,6 +1003,22 @@ candidate. Dynamic channels are never paired, and multiple compatible handlers
 are reported as ambiguous without adding a caller-to-handler edge. A matching
 channel still does not prove registration order, reachability, or runtime use.
 
+In `normalized_result.summary.ipc`, the pairing counts can add up to
+less than `renderer_transmissions`. For example, consider these calls
+with only an `ipcMain.handle("save", handler)` registration:
+
+```js
+ipcRenderer.send("save");
+ipcRenderer.invoke("save");
+ipcRenderer.send(process.env.CHANNEL);
+```
+
+All three count as transmissions. The invocation pairs, the literal send
+is unpaired, and the dynamic send falls outside the literal pairing counts.
+Adding `ipcMain.on(process.env.CHANNEL, listener)` moves the literal send
+from `unpaired_literal_renderer_transmissions` to
+`ambiguous_renderer_transmissions`. The invocation stays paired.
+
 Native-addon call bindings consume the same loader identity and normalized
 arguments as dependency analysis, including optional calls. Local methods or
 parameters named `require` establish no native binding; `require.resolve` records
