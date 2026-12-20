@@ -77,6 +77,17 @@ class ReadingMarkdown(MarkdownConverter):
                 text = escape_dash_lines(text)
         return text.replace("<", "&lt;")
 
+    def convert_soup(self, main):
+        if main.select_one("code[hidden]") is not None:
+            main = copy(main)
+        for code in main.find_all("code"):
+            if code.parent is None or code.find_parent("pre") is not None:
+                continue
+            while getattr(code.next_sibling, "name", None) == "code":
+                sibling = code.next_sibling.extract()
+                code.extend(list(sibling.contents))
+        return super().convert_soup(main)
+
     def convert_p(self, el, text, parent_tags):
         if "_inline" not in parent_tags:
             text = escape_dash_lines(text)

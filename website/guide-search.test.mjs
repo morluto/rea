@@ -241,3 +241,59 @@ await test("guide search displays results for a restored query", async (t) => {
     },
   );
 });
+
+await test("guide labels are normalized once per locale across searches", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const origin = "https://rea.tools";
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/")
+      return route.fulfill({
+        contentType: "text/html",
+        body: '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="guide-search" content="/index.json"><div class="page-heading"><p class="breadcrumb"></p></div><script src="/guide-search.js"></script></html>',
+      });
+    if (url.pathname === "/guide-search.js")
+      return route.fulfill({
+        path: fileURLToPath(
+          new URL("public/assets/guide-search.js", import.meta.url),
+        ),
+      });
+    if (url.pathname === "/index.json")
+      return route.fulfill({
+        json: [
+          { title: "Istanbul", path: "guide/", sections: [["Tools", "tools"]] },
+        ],
+      });
+    return route.abort();
+  });
+  await page.goto(origin);
+  await page.evaluate(() => {
+    const normalize = String.prototype.normalize;
+    window.titleReads = 0;
+    String.prototype.normalize = function (form) {
+      if (String(this) === "Istanbul") window.titleReads++;
+      return normalize.call(this, form);
+    };
+  });
+  const input = page.getByRole("searchbox");
+  const links = page.getByRole("link");
+  await input.fill("ist");
+  await links.first().waitFor({ timeout: 3000 });
+  await input.fill("tools ist");
+  await page
+    .getByRole("link", { name: "Tools · Istanbul" })
+    .waitFor({ timeout: 3000 });
+  assert.equal(await page.evaluate(() => window.titleReads), 1);
+  await page.evaluate(() => {
+    document.documentElement.lang = "tr";
+  });
+  await input.fill("istanbul");
+  await page.getByText("No matching guides").waitFor({ timeout: 3000 });
+  await input.fill("ıstanbul");
+  await links.first().waitFor({ timeout: 3000 });
+  assert.equal(await page.evaluate(() => window.titleReads), 2);
+});

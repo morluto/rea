@@ -604,7 +604,7 @@ def reject_json_constant(value):
     raise ValueError(f"invalid JSON constant {value}")
 
 
-def check_guide_index(path, site, errors):
+def check_guide_index(path, site, errors, check_local_reference, check_fragment):
     label = path.relative_to(site).as_posix()
     source = read_utf8(path, label, errors)
     if source is None:
@@ -626,6 +626,15 @@ def check_guide_index(path, site, errors):
                     for pair in guide["sections"])
         ):
             errors.append(f"{label}: invalid guide at position {position}")
+            continue
+        route = guide["path"]
+        checked = checked_reference(route, label, errors)
+        if checked is None:
+            continue
+        target = check_local_reference(path, label, *checked, document_links=True)
+        if target is not None:
+            for _, fragment in guide["sections"]:
+                check_fragment(target, label, f"{route}#{fragment}", fragment)
 
 
 def check_site(site):
@@ -669,15 +678,19 @@ def check_site(site):
         if not target.is_file():
             errors.append(f"{label}: missing local target: {reference}")
             return
-        if document_links and target in pages:
-            identifiers = browser_fragment_ids(url.fragment)
+        if document_links:
+            check_fragment(target, label, reference, url.fragment)
+        return target
+
+    def check_fragment(target, label, reference, fragment):
+        if target in pages:
+            identifiers = browser_fragment_ids(fragment)
             if (
                 identifiers
                 and identifiers.isdisjoint(pages[target].ids)
                 and identifiers.isdisjoint(pages[target].named_anchors)
             ):
                 errors.append(f"{label}: missing HTML fragment: {reference}")
-        return target
 
     def check_local_references(path, label, raw_references):
         for reference in checked_references(raw_references, label, errors):
@@ -725,7 +738,7 @@ def check_site(site):
                     errors.append(f"{label}: guide-search must point to {expected.relative_to(site).as_posix()}")
                 elif expected not in checked_indexes:
                     checked_indexes.add(expected)
-                    check_guide_index(expected, site, errors)
+                    check_guide_index(expected, site, errors, check_local_reference, check_fragment)
         for identifier in page.invalid_ids:
             errors.append(f"{label}: invalid HTML ID {identifier!r}")
         for identifier in page.duplicate_ids:
