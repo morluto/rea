@@ -320,6 +320,7 @@ def external_links(root):
 
 def audit_links(links):
     """Probe each request URL once per audit, retaining each authored fragment in the report."""
+    github_api.cache_clear()
     requests = {value: value.partition("#")[0] for value in links}
     targets = list(dict.fromkeys(requests.values()))
     with ThreadPoolExecutor(max_workers=4) as pool:

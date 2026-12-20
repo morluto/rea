@@ -154,6 +154,22 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
         self.assertEqual(heads, [{"ref": "refs/heads/topic"}])
         self.assertEqual(tags, [{"ref": "refs/tags/topic/nested"}])
 
+    def test_repeated_audits_refresh_the_latest_release_inventory(self):
+        url = "https://github.com/example/repeated/releases/latest/download/tool.zip"
+        links = {url: {AUDIT.AuthoredReference("guide.md", url)}}
+        uploaded = {"name": "tool.zip", "state": "uploaded"}
+        responses = [
+            subprocess.CompletedProcess([], 0, stdout=json.dumps({"assets": assets}))
+            for assets in ([uploaded], [])
+        ]
+        self.addCleanup(AUDIT.github_api.cache_clear)
+        with patch.object(AUDIT.subprocess, "run", side_effect=responses) as gh:
+            first, = AUDIT.audit_links(links)
+            second, = AUDIT.audit_links(links)
+        self.assertEqual(first["status"], "ok")
+        self.assertEqual(second["status"], "broken")
+        self.assertEqual(gh.call_count, 2)
+
     def test_release_asset_audit_requires_a_complete_negative_result(self):
         url = "https://github.com/example/project/releases/latest/download/pkg.zip"
         for data, status in [
