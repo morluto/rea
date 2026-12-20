@@ -41,6 +41,14 @@ authority are validated independently before selection and connection.
   instead of resending it; either the summary's or the complete record's ID
   works.
 - `analyze_web_bundle` / `rea analyze-web-bundle` parses selected script artifacts without execution and derives chunk edges, route and endpoint candidates, vendor fingerprints, static WebMCP declarations, and optionally source-map/original-source evidence.
+  When looking for request URLs, check both `normalized_result.observations.endpoints`
+  and `normalized_result.inferences`. For example, in an uncalled function
+  with a `client` parameter, `fetch("/native")` puts `/native` in the first
+  list. `client.get("/candidate")` contributes a low-confidence
+  `endpoint_candidate` to the second because the receiver is unverified.
+  A project-specific call such as `client.customRequest("/wrapper")` can
+  leave both lists without that path. Neither list establishes which requests
+  the page sent.
   Sources reported as JavaScript use JavaScript grammar even when the script
   has no URL or its URL ends in a different source extension.
   A `worker_import` chunk edge records a literal argument to an ambient
