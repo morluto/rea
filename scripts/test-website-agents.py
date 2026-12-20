@@ -480,7 +480,9 @@ class AgentPublishingChecks(unittest.TestCase):
             page.parent.mkdir(parents=True)
             page.write_text('<html><head></head><body><main hidden><h1>Inactive</h1></main>'
                             '<div hidden><main><h1>Archived</h1></main></div>'
-                            '<main><h1>Current</h1><section class="article-section" id="live">'
+                            '<main aria-hidden="TRUE"><h1>Obsolete</h1></main>'
+                            '<div aria-hidden="True"><main aria-hidden="false"><h1>Stale</h1></main></div>'
+                            '<main aria-hidden="false"><h1>Current</h1><section class="article-section" id="live">'
                             '<h2>Details</h2><p>Live guide</p></section></main></body></html>')
             prepare_markdown(site)
             markdown = page.with_suffix(".md").read_text()
