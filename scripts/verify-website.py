@@ -428,6 +428,32 @@ class HtmlReferences(PageMetadata):
         self.text.append(data)
 
 
+def checked_png_info(path, label, kind, *, expected_size=None):
+    from PIL import Image
+
+    try:
+        with path.open("rb") as stream, Image.open(stream, formats=["PNG"]) as image:
+            if expected_size is not None and image.size != expected_size:
+                width, height = expected_size
+                raise ValueError(f"{kind} must be a {width} × {height} PNG: {label}")
+            image.verify()
+            stream.seek(-len(PNG_END_CHUNK), SEEK_END)
+            if stream.read(len(PNG_END_CHUNK)) != PNG_END_CHUNK:
+                raise ValueError(f"{kind} PNG has an invalid end chunk: {label}")
+            with Image.open(stream, formats=["PNG"]) as pixels:
+                pixels.load()
+                return pixels.info
+    except (OSError, SyntaxError, Image.DecompressionBombError) as error:
+        raise ValueError(f"{kind} PNG is invalid: {label}: {error}") from error
+
+
+def check_contributor_grid(directory):
+    people = ranked_contributors(read_contributors(directory / "people.json"))
+    info = checked_png_info(directory / "avatars.png", "contributors/avatars.png", "Contributor grid")
+    if info.get("contributor_ids") != ",".join(str(p["id"]) for p in people):
+        raise ValueError("Contributor grid differs from the directory; refresh contributors.")
+
+
 def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None, edition_codes=None):
     """Verify route-specific canonicals, sharing assets and the generated sitemap."""
     errors = []
@@ -596,26 +622,15 @@ def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None, ed
                 "robots.txt: expected crawl access and one absolute rea.tools sitemap directive"
             )
 
-    from PIL import Image
     for preview in sorted(previews):
         image = site / preview
         if not image.is_file():
             errors.append(f"Social preview PNG is missing: {preview}; run scripts/prepare-website.py")
             continue
         try:
-            with image.open("rb") as stream, Image.open(stream, formats=["PNG"]) as card:
-                if card.size != (1200, 630):
-                    errors.append(f"Social preview must be a 1200 × 630 PNG: {preview}")
-                    continue
-                card.verify()
-                stream.seek(-len(PNG_END_CHUNK), SEEK_END)
-                if stream.read(len(PNG_END_CHUNK)) != PNG_END_CHUNK:
-                    errors.append(f"Social preview PNG has an invalid end chunk: {preview}")
-                    continue
-                with Image.open(stream, formats=["PNG"]) as pixels:
-                    pixels.load()
-        except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as error:
-            errors.append(f"Social preview PNG is invalid: {preview}: {error}")
+            checked_png_info(image, preview, "Social preview", expected_size=(1200, 630))
+        except ValueError as error:
+            errors.append(str(error))
     return len(indexable), errors
 
 
@@ -991,12 +1006,7 @@ def main():
     errors.extend(check_repository_links(root))
     try:
         sync_pages(root, check=True)
-        from PIL import Image
-        directory = root / "website/_site/contributors"
-        people = ranked_contributors(read_contributors(directory / "people.json"))
-        with Image.open(directory / "avatars.png") as grid:
-            if grid.info.get("contributor_ids") != ",".join(str(p["id"]) for p in people):
-                errors.append("Contributor grid differs from the directory; refresh contributors.")
+        check_contributor_grid(root / "website/_site/contributors")
     except (OSError, ValueError, KeyError) as error:
         errors.append(str(error))
     if errors:

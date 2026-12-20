@@ -54,6 +54,24 @@ the file. A z64 dump serves stored ranges, and `program.z64` is the file
 itself. A v64 or n64 dump swaps `header.bin`, `ipl3.bin` and `program.z64`
 with the same byte-order swap. The source order stays on the entry.
 
+### Locate a normalized byte in the original dump
+
+Check `decoded` before using a member's `source_location` to look up
+individual bytes. For example, three 4,100-byte dumps of the same image
+can all report `offset: 0` and `length: 4100` for `program.z64`. If the
+extracted image ends with `12 34 56 78`, the location of byte `12`
+depends on the stored order.
+
+| `source_order` | Dump bytes at `0x1000` | Offset of `12` in the dump |
+| -------------- | ---------------------- | -------------------------- |
+| `z64`          | `12 34 56 78`          | `0x1000`                   |
+| `v64`          | `34 12 78 56`          | `0x1001`                   |
+| `n64`          | `78 56 34 12`          | `0x1003`                   |
+
+For a byte at offset `i` in `program.z64`, use `i XOR 1` in a v64 dump
+or `i XOR 3` in an n64 dump. For a range that crosses a swap boundary,
+compare the extracted bytes directly.
+
 ## CIC and the cartridge CRC
 
 IPL3 is named by the IEEE CRC32 of bytes `0x40..0x1000`. A hash in the known

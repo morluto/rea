@@ -35,6 +35,22 @@ partial coverage with `coverage.failing_offset: 76` because the argument
 character count is missing. Treat the arguments as unknown and recover the
 complete file before concluding that the shortcut passed no arguments.
 
+### Distinguish an absent argument field from empty text
+
+With complete coverage, check `normalized_result.string_data.arguments`
+alongside the derived `arguments_present` observation. Two shortcuts can
+both report `false` and an argument length of zero.
+
+- With `HasArguments` clear, `arguments` is `null`.
+- With `HasArguments` set and a stored count of zero, `arguments.value`
+  is `""`. The two-byte count still occupies space in the file, so
+  `location.bytes` is 2 and `byte_length` is 0.
+
+A single space makes the `arguments_present` observation true. The observation alone
+cannot tell you how many arguments a program would parse. For a Unicode
+shortcut, `argument_length` counts UTF-16 code units. A single character
+such as U+1F680 occupies two units and four bytes, plus the two-byte count.
+
 ## Observations
 
 The inline Evidence result contains the artifact path, SHA-256, and byte

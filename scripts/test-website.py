@@ -999,6 +999,40 @@ class WebsiteSearchChecks(unittest.TestCase):
                 _, errors = VERIFY.check_search_metadata(site, {site / "index.html": page})
                 self.assertIn("index.html: nonreciprocal or nonindexable hreflang: https://rea.tools/fr/", errors)
 
+    def test_contributor_grid_requires_decodable_pixels_and_matching_ids(self):
+        from struct import pack
+        from PIL import Image, PngImagePlugin
+
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            grid = folder / "avatars.png"
+            people = {"contributors": [{"id": 7, "commits": 1, "login": "demo"}]}
+            with patch.object(VERIFY, "read_contributors", return_value=people):
+                info = PngImagePlugin.PngInfo()
+                info.add_text("contributor_ids", "7")
+                Image.new("RGBA", (42, 42)).save(grid, pnginfo=info)
+                VERIFY.check_contributor_grid(folder)
+                original = grid.read_bytes()
+                for broken in (original[:original.index(b"IDAT") + 7], original[:-1]):
+                    grid.write_bytes(broken)
+                    with self.assertRaisesRegex(ValueError, "avatars.png"):
+                        VERIFY.check_contributor_grid(folder)
+                with grid.open("wb") as stream:
+                    stream.write(b"\x89PNG\r\n\x1a\n")
+                    PngImagePlugin.putchunk(stream, b"IHDR", pack(">IIBBBBB", 42, 42, 8, 6, 0, 0, 0))
+                    PngImagePlugin.putchunk(stream, b"tEXt", b"contributor_ids\x007")
+                    PngImagePlugin.putchunk(stream, b"IDAT", b"invalid compressed pixels")
+                    PngImagePlugin.putchunk(stream, b"IEND")
+                with Image.open(grid) as image:
+                    self.assertEqual(image.info["contributor_ids"], "7")
+                    image.verify()
+                with self.assertRaisesRegex(ValueError, "avatars.png"):
+                    VERIFY.check_contributor_grid(folder)
+                grid.write_bytes(original)
+                people["contributors"][0]["id"] = 8
+                with self.assertRaisesRegex(ValueError, "differs from the directory"):
+                    VERIFY.check_contributor_grid(folder)
+
     def test_social_preview_requires_an_intact_png(self):
         from PIL import Image
 
@@ -1990,6 +2024,31 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             PREPARE.prepare_sitemap(site)
             self.assertIn("Guide.HtMl", (site / "sitemap.xml").read_text())
             self.assertFalse(any(e.startswith("sitemap.xml:") for e in VERIFY.check_site(site)[3]))
+
+    def test_sync_preserves_authored_line_endings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            page = site / "index.html"
+            before = b"<main>One\r\nTwo\nThree</main>\r\n    <!-- website:footer:start -->"
+            after = b"    <!-- website:footer:end -->\r\n</html>"
+            with (
+                patch.object(website_i18n, "languages", return_value=[]),
+                patch.object(WEBSITE, "shared_blocks", return_value={"footer": "New\nFooter\n"}),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                for newline in (b"\r\n", b"\n", b"\r"):
+                    with self.subTest(newline=newline):
+                        original = before + newline + b"Old" + newline + after
+                        page.write_bytes(original)
+                        with self.assertRaisesRegex(ValueError, "Shared HTML is stale"):
+                            WEBSITE.sync_pages(root, check=True)
+                        self.assertEqual(page.read_bytes(), original)
+                        self.assertEqual(WEBSITE.sync_pages(root), [page])
+                        expected = original.replace(b"Old", b"New" + newline + b"Footer")
+                        self.assertEqual(page.read_bytes(), expected)
+                        self.assertEqual(WEBSITE.sync_pages(root, check=True), [])
 
     def test_sync_rolls_back_earlier_pages_when_a_later_page_is_locked(self):
         with tempfile.TemporaryDirectory() as directory:
