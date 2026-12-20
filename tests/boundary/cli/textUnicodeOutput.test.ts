@@ -96,6 +96,20 @@ it("keeps valid supplementary characters and an authored replacement character",
   });
 });
 
+it.each(["true", "42", "null", "", " key ", "key: value", "one\ntwo"])(
+  "round-trips a filtered string as a TOON document for %j",
+  async (value) => {
+    const { output, capturedText } = await writeCaptured(
+      "toon",
+      { selected: value },
+      "--filter-output",
+      "selected",
+    );
+    expect(output.error).toBeUndefined();
+    expect(decode(capturedText())).toBe(value);
+  },
+);
+
 it("only refuses malformed code units in selected TOON output", async () => {
   const { output, capturedText } = await writeCaptured(
     "toon",
