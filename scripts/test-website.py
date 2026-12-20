@@ -2780,11 +2780,14 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             (site / "index.html").write_text(
                 '<a href="docs/">Docs</a><iframe src="docs/"></iframe>'
                 '<script src="docs/?js"></script><img src="docs" srcset="docs/?large 2x">'
+                '<input type="IMAGE" src="docs/?input"><link rel="shortcut ICON" href="docs/?icon">'
+                '<svg><image href="docs/?svg"/><image xlink:href="docs/?legacy"/></svg>'
                 '<video poster="docs/?poster"></video><link rel="stylesheet" href="docs/?css">')
             errors = VERIFY.check_site(site)[3]
             self.assertCountEqual([e for e in errors if "missing local target" in e], [
                 f"index.html: missing local target: {target}"
-                for target in ("docs/?js", "docs", "docs/?large", "docs/?poster", "docs/?css")
+                for target in ("docs/?js", "docs", "docs/?large", "docs/?poster", "docs/?css",
+                               "docs/?input", "docs/?icon", "docs/?svg", "docs/?legacy")
             ])
 
     def test_blank_frame_sources_do_not_resolve_to_the_containing_page(self):

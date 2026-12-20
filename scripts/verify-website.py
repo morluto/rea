@@ -310,8 +310,12 @@ class HtmlReferences(PageMetadata):
             reference = attributes.get(attribute)
             if reference is not None:
                 asset = (attribute == "src" and tag in {"img", "video", "audio", "track", "source", "script"}
-                        or attribute == "poster" and tag == "video"
-                        or attribute == "href" and tag == "link" and "stylesheet" in link_relations(attributes))
+                         or attribute == "src" and tag == "input" and input_type == "image"
+                         or attribute in {"poster", "background"}
+                         or namespace == "svg" and tag in {"image", "feimage"} and attribute in {"href", "xlink:href"}
+                         or attribute == "href" and tag == "link"
+                         and not {"stylesheet", "icon", "apple-touch-icon", "mask-icon", "modulepreload"}.isdisjoint(
+                             link_relations(attributes)))
                 self.references.append((reference, attribute == selected_fragment_href, not asset))
         candidate_attribute = srcset_attribute(tag, attributes)
         if candidate_attribute is not None and candidate_attribute in attributes:
