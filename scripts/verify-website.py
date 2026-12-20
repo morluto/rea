@@ -350,6 +350,8 @@ class HtmlReferences(PageMetadata):
         if namespace == "svg" and tag in INLINE_FRAGMENT_TAGS:
             selected_fragment_href = "href" if "href" in attributes else "xlink:href"
         for attribute in reference_attributes(tag):
+            if namespace == "html" and attribute == "xlink:href":
+                continue
             reference = attributes.get(attribute)
             if reference is not None:
                 asset = (attribute == "src" and tag in {"img", "video", "audio", "track", "source", "script"}

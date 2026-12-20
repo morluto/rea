@@ -208,7 +208,9 @@ class _ReferenceParser(HeadTitleParser):
         namespace = super().handle_element_start(tag, attrs)
         if not self.template_depth:
             self.references.extend(
-                value for key, value in attrs if key in reference_attributes(tag) and value
+                value for key, value in attrs
+                if key in reference_attributes(tag) and value
+                and not (namespace == "html" and key == "xlink:href")
             )
             attributes = dict(attrs)
             self.references.extend(srcset_references(tag, attributes))

@@ -1107,6 +1107,35 @@ class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
         )
 
 
+class WebsiteNamespaceReferenceChecks(unittest.TestCase):
+    def test_html_xlink_href_is_inert_but_svg_xlink_href_is_checked(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            html_missing = "https://raw.githubusercontent.com/morluto/rea/main/website/public/html-missing.md"
+            svg_missing = "https://raw.githubusercontent.com/morluto/rea/main/website/public/svg-missing.md"
+            (site / "index.html").write_text(
+                f'<a href="https://rea.tools/" xlink:href="{html_missing}">Read</a>'
+                f'<svg><use xlink:href="{svg_missing}"/></svg>')
+            self.assertEqual(VERIFY.check_repository_links(root), [
+                f"website/public/index.html: missing repository file: {svg_missing}",
+            ])
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<!doctype html><html lang="en"><head><title>Guide</title></head>'
+                '<body><h1>Guide</h1>'
+                '<a href="https://rea.tools/" xlink:href="html-missing.html">Read</a>'
+                '<svg><use xlink:href="svg-missing.html#icon"/></svg></body></html>',
+                encoding="utf-8")
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "missing local target" in error], [
+            "index.html: missing local target: svg-missing.html#icon",
+        ])
+
+
 class WebsiteSitemapStructureChecks(unittest.TestCase):
     def test_sitemap_locations_are_text_only_and_have_no_stray_content(self):
         with tempfile.TemporaryDirectory() as directory:
