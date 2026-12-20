@@ -1866,7 +1866,18 @@ rea mcp --http --port 8765
 ```
 
 `--host` and `--port` default to `MCP_HOST` and `MCP_PORT` from the environment,
-then to `127.0.0.1` and an ephemeral port. A bind outside loopback requires
+then to `127.0.0.1` and an ephemeral port. Unset the variables to use
+those defaults. A blank `MCP_HOST` fails validation, and the port must be
+decimal digits without spaces or leading zeros. Use `0` for an ephemeral
+port. Both `MCP_PORT=00` and `--port 00` fail before the listener starts.
+
+Each flag overrides only its own setting. If a launch script sets a
+blank host and a zero-padded port, `--host 127.0.0.1` alone still leaves
+the port error. To check both settings in one run, use
+`rea mcp --http --host 127.0.0.1 --port 0` and read the assigned URL
+from stderr.
+
+A bind outside loopback requires
 `MCP_ALLOWED_HOSTS` or `--allowed-hosts`, a comma-separated list of client host
 names or IP addresses without URLs or ports. On a loopback bind the declared
 names are admitted in addition to the loopback names.
