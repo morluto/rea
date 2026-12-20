@@ -72,6 +72,33 @@ it("inventories a legacy MBN by content and lists its regions", async () => {
   });
 });
 
+it("reports bytes after a legacy MBN image as unknown coverage", async () => {
+  const path = await writeMbn(
+    "trailing.mbn",
+    Buffer.concat([LEGACY, Buffer.alloc(16, 0xee)]),
+  );
+  const reader = new QualcommMbnArtifactReader(path);
+  try {
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    expect(entries.map((entry) => entry.path)).toEqual([
+      "header.bin",
+      "code.bin",
+      "signature.bin",
+      "certificate-chain.bin",
+    ]);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          `16 byte(s) after the Qualcomm MBN image, starting at offset ${String(LEGACY.length)}, were not exposed as entries.`,
+        ],
+      },
+    ]);
+  } finally {
+    await reader.close();
+  }
+});
+
 it("keeps a DOS MZ executable that resembles MBN v3 classified as dos-mz", async () => {
   const dosMz = Buffer.alloc(1536);
   dosMz.set([0x4d, 0x5a], 0);

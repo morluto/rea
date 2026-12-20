@@ -331,9 +331,19 @@ const inspectLegacy = (
       availableBytes: fileSize,
       requiredBytes: HEADER_BYTES[parsed.version],
     };
-  return parsed.kind === "header"
-    ? { ...parsed, kind: "legacy" }
-    : unrecognized("bytes are not a Qualcomm MBN header");
+  if (parsed.kind !== "header")
+    return unrecognized("bytes are not a Qualcomm MBN header");
+  const imageEnd = parsed.header.headerBytes + parsed.header.imageSize;
+  const trailingBytes = fileSize - imageEnd;
+  if (trailingBytes <= 0) return { ...parsed, kind: "legacy" };
+  return {
+    ...parsed,
+    kind: "legacy",
+    limitations: [
+      ...parsed.limitations,
+      `${String(trailingBytes)} byte(s) after the Qualcomm MBN image, starting at offset ${String(imageEnd)}, were not exposed as entries.`,
+    ],
+  };
 };
 
 export const hasQualcommMbnHeader = (
