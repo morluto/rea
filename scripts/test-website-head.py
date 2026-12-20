@@ -169,6 +169,37 @@ class SelfClosingStructureChecks(unittest.TestCase):
         hidden = '<nav hidden/><p class="breadcrumb"><a href="/">Home</a> / Guide</p>'
         self.assertIsNone(PREPARE.breadcrumb_list(hidden, url))
 
+    def test_closed_disclosure_breadcrumbs_do_not_replace_the_visible_trail(self):
+        url = "https://rea.tools/guides/setup/"
+        visible = '<p class="breadcrumb"><a href="/">Home</a> / Setup</p>'
+        hidden = (
+            '<details><summary>More</summary>'
+            '<p class="breadcrumb"><a href="/old/">Old</a> / Draft</p></details>'
+        )
+        self.assertIsNone(PREPARE.breadcrumb_list(hidden, url))
+        data = PREPARE.breadcrumb_list(hidden + visible, url)
+        self.assertEqual(data["itemListElement"], [
+            {"@type": "ListItem", "position": 1, "name": "Home", "item": "https://rea.tools/"},
+            {"@type": "ListItem", "position": 2, "name": "Setup"},
+        ])
+
+    def test_nested_closed_disclosure_breadcrumbs_are_not_visible(self):
+        url = "https://rea.tools/guide/"
+        source = (
+            '<details open><summary>Outer</summary><details><summary>Inner</summary>'
+            '<p class="breadcrumb"><a href="/old/">Old</a> / Draft</p></details></details>'
+        )
+        self.assertIsNone(PREPARE.breadcrumb_list(source, url))
+
+    def test_open_disclosure_breadcrumbs_remain_visible(self):
+        url = "https://rea.tools/guide/"
+        source = (
+            '<details open><summary>More</summary>'
+            '<p class="breadcrumb"><a href="/">Home</a> / Guide</p></details>'
+        )
+        data = PREPARE.breadcrumb_list(source, url)
+        self.assertEqual([item["name"] for item in data["itemListElement"]], ["Home", "Guide"])
+
 
 class OmittedHeadStartChecks(unittest.TestCase):
     def test_omitted_head_start_still_holds_language_markers(self):
