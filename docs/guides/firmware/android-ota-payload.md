@@ -74,6 +74,22 @@ facts, not a cryptographic check. `payload_properties.txt` and
 that already lists `payload.bin` still classifies that member by `CrAU`
 magic; zip inventory does not recurse into its partitions.
 
+A null `payload_signature_count` can also mean the declared signature
+could not be read. For example, take a payload with a complete REPLACE
+operation for `boot.img` followed by a four-byte signature blob. Inspect
+the root metadata with `inspect-artifact --detail complete --json`.
+
+| Stored signature blob              | `payload_signature_blob_size` | `blob_truncated` | `payload_signature_count` |
+| ---------------------------------- | ----------------------------- | ---------------- | ------------------------- |
+| One encoded entry (`0a 02 aa bb`)  | 4                             | `false`          | 1                         |
+| Last byte missing                  | 4                             | `true`           | `null`                    |
+| Malformed protobuf (`0f ff ff ff`) | 4                             | `false`          | `null`                    |
+
+In the last case the limitations name the signature parsing failure.
+All three inventories can report `hash_status: "verified"` for `boot.img`.
+That status applies to the partition bytes. It says nothing about the
+authenticity of the update.
+
 Bytes outside all declared operation data and the payload signature leave
 inventory coverage `unknown`, including gaps before or between those ranges.
 When the declared blob fits in the file, REA reports their byte count and
