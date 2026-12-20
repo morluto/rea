@@ -113,6 +113,24 @@ evidence, and inventory coverage separate:
 | An observed HTTP response fingerprint is absent from the complete peer group                     | Changed; omissions cannot explain that retained response                                |
 | A WebSocket connection or frame inventory is incomplete                                          | Do not align retained payloads by position                                              |
 
+To compare two complete `inspect-web-page --detail complete --json`
+replies offline, wrap each normalized result in an `inspection` field.
+Unlike a browser scenario, a bare page inspection returns `invalid_request`.
+
+```sh
+jq -e '{inspection: .normalized_result}' before.json > before-page.json &&
+  jq -e '{inspection: .normalized_result}' after.json > after-page.json &&
+  rea compare-web-captures before-page.json after-page.json --json
+```
+
+If the same script declares a map on another origin and only one
+inspection allows that origin, check `inspection.completeness.excluded`
+for `section: "source_maps"` and `reason: "disallowed_origin"`. The
+`source_map_url: null` on that side does not establish that the declaration
+was removed. With no other script differences, the comparison can report
+`status: "unknown"` and `total_changes: 0` in
+`normalized_result.dimensions.scripts`.
+
 Storage fingerprints decode supported CDP primitive/JSON values before hashing.
 Debugger descriptions, previews, and remote references do not represent storage
 content. Actual JSON properties with those names remain content. Reference-only
