@@ -220,6 +220,16 @@ class AgentPublishingChecks(unittest.TestCase):
             rendered = BeautifulSoup(MarkdownIt().render(json.loads(payload.string)["demo"]), "html.parser")
             self.assertEqual([tag.text for tag in rendered.find_all("code")], ["run", "run"])
 
+    def test_markdown_destinations_preserve_literal_backslashes_in_queries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "index.html"
+            page.write_text(r'<head><title>Demo</title></head><main><a href="/find?q=x\(y)">Search</a></main>')
+            prepare_markdown(site)
+            rendered = MarkdownIt().render((site / "index.md").read_text())
+            link = BeautifulSoup(rendered, "html.parser").find("a")
+            self.assertEqual(link["href"], "https://rea.tools/find?q=x%5C(y)")
+
     def test_inline_code_spaces_survive_both_markdown_exports(self):
         from website_references import parse_markdown, render_markdown
 
