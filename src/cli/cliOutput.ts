@@ -87,6 +87,31 @@ export interface ParsedCliOutputArguments extends CliOutputControls {
   readonly versionReportFormat: CliOutputFormat | "bare" | undefined;
 }
 
+export const CLI_SINGLE_REPORT_FORMATS = CLI_DOCUMENT_OUTPUT_FORMATS.filter(
+  (format) => format !== "jsonl",
+);
+export const CLI_REPORT_WITH_TABLES_FORMATS = CLI_OUTPUT_FORMATS.filter(
+  (format) => format !== "jsonl",
+);
+
+export const validateReportOutput = (
+  output: ParsedCliOutputArguments,
+  formats: readonly CliOutputFormat[] | undefined,
+): CliOutputArgumentValidation => {
+  if (
+    !output.validation.ok ||
+    formats === undefined ||
+    formats.includes(output.format)
+  )
+    return output.validation;
+  return {
+    ok: false,
+    format: output.format === "jsonl" ? "jsonl" : "json",
+    code: "UNSUPPORTED_OUTPUT_COMBINATION",
+    message: `This report does not support --format ${output.format}. Use --format json for the complete report.`,
+  };
+};
+
 export const parseCliOutputArguments = (
   arguments_: readonly string[],
 ): ParsedCliOutputArguments =>

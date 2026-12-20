@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reject unsupported report formats before `rea config`, `evidence-export`, `setup` or `update` changes files. Thanks @Plastic-time.
+
 - Reject JSON Lines before `rea mcp add` writes client settings. [#22602](https://github.com/morluto/rea/pull/22602). Thanks @Plastic-time.
 
 - Have `rea doctor` name the client or shared skill in setup commands for missing registrations or a missing skill. [#22570](https://github.com/morluto/rea/pull/22570). Thanks @Plastic-time.
