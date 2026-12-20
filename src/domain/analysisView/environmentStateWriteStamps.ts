@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import type { JsonValue } from "../jsonValue.js";
 import { err, ok, type Result } from "../result.js";
 import {
@@ -502,25 +503,27 @@ export const pairedStamps = (
   evidence: ChangeEvidence,
   rules: readonly FieldRule[],
 ): FieldRule[] => {
+  const stamps = rules.filter((rule) => rule.rule === "stamp");
+  if (stamps.length === 0) return [];
   const ruled = new Set(rules.map((rule) => rule.field));
-  return rules.flatMap((rule) =>
-    rule.rule === "stamp"
-      ? Object.keys(evidence.after).flatMap((sibling): FieldRule[] => {
-          const value = evidence.after[sibling] ?? null;
-          const creator = creatorOf(sibling);
-          return !ruled.has(sibling) &&
-            value !== null &&
-            creator !== undefined &&
-            referentOf(sibling) === referentOf(rule.field) &&
-            Object.entries(evidence.before).some(
-              ([other, held]) =>
-                same(held, value) && wordsOf(other).join(" ") === creator,
-            )
-            ? [{ field: sibling, rule: "stamp", value }]
-            : [];
-        })
-      : [],
-  );
+  const targets = stamps.map((rule) => referentOf(rule.field));
+  const requested = new Set(targets);
+  const creators = new Map<string, JsonValue[]>();
+  for (const [name, value] of Object.entries(evidence.before))
+    appendToMapList(creators, wordsOf(name).join(" "), value);
+  const pairs = new Map<string, FieldRule[]>();
+  for (const [field, value] of Object.entries(evidence.after)) {
+    if (ruled.has(field) || value === null) continue;
+    const creator = creatorOf(field);
+    if (creator === undefined) continue;
+    const key = referentOf(field);
+    if (
+      requested.has(key) &&
+      creators.get(creator)?.some((held) => same(held, value))
+    )
+      appendToMapList(pairs, key, { field, rule: "stamp", value });
+  }
+  return targets.flatMap((key) => pairs.get(key) ?? []);
 };
 
 const textOf = (value: JsonValue | undefined): string | undefined =>

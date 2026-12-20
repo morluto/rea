@@ -56,6 +56,7 @@ import { projectApktoolStringTables } from "./ApktoolStringTables.js";
 import {
   AnalysisProtocolError,
   cancelledBy,
+  isAborted,
   OwnerCancellation,
   unsupportedTarget,
 } from "../domain/analysisErrorCore.js";
@@ -125,7 +126,7 @@ const throwIfCancelled = (
   operation: string,
   signal: AbortSignal | undefined,
 ): void => {
-  if (signal?.aborted === true) throw cancelledBy(operation, signal);
+  if (isAborted(signal)) throw cancelledBy(operation, signal);
 };
 
 const apktoolBatchConfigurationError = (
@@ -158,7 +159,7 @@ const runApktool = async (
   root: string,
   platform: NodeJS.Platform,
 ): Promise<Result<{ stdout: string; stderr: string }, AnalysisError>> => {
-  if (signal?.aborted === true) return err(cancelledBy(operation, signal));
+  if (isAborted(signal)) return err(cancelledBy(operation, signal));
   let invocation: ReturnType<typeof apktoolInvocation>;
   try {
     invocation = apktoolInvocation(
@@ -439,8 +440,7 @@ export class ApktoolProvider {
     request: ApktoolRequest,
     signal: AbortSignal,
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
-    if (signal?.aborted === true)
-      return err(cancelledBy(request.operation, signal));
+    if (isAborted(signal)) return err(cancelledBy(request.operation, signal));
     const environment = this.operationEnvironment();
     let selection: ApktoolCommandSelection;
     let identity: ApktoolClientIdentity;
@@ -495,7 +495,7 @@ export class ApktoolProvider {
         ),
       );
     }
-    if (signal.aborted) return err(cancelledBy(request.operation, signal));
+    if (isAborted(signal)) return err(cancelledBy(request.operation, signal));
     const client = {
       command: selection.command,
       command_source: selection.commandSource,

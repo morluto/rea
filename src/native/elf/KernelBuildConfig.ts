@@ -16,7 +16,10 @@ import {
   type KernelBuildConfig,
   type KernelBuildConfigEntry,
 } from "../../domain/native/kernelBuildConfig.js";
-import { kernelCompressionCodecAt } from "./KernelCompressionCodec.js";
+import {
+  hasTruncatedGzipMagic,
+  kernelCompressionCodecAt,
+} from "./KernelCompressionCodec.js";
 import { hasElfMagic, BinaryReader } from "../../domain/binaryContainer.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 import {
@@ -420,7 +423,16 @@ const findConfig = async (
     from = marker + 1;
     const gzipAt = marker + IKCFG_ST.length;
     const magicProbe = await openingMarkers.probe(gzipAt, 16);
-    if (codecAt(magicProbe, 0) !== "gzip") continue;
+    if (codecAt(magicProbe, 0) !== "gzip") {
+      if (
+        gzipAt + magicProbe.length === span.size &&
+        hasTruncatedGzipMagic(magicProbe)
+      ) {
+        truncated = true;
+        break;
+      }
+      continue;
+    }
     if (closing === null || (closing >= 0 && closing < gzipAt))
       closing = await closingMarkers.find(gzipAt);
     if (closing < 0 && truncated) break;
@@ -810,18 +822,40 @@ interface BzImagePayload {
   readonly bytes: number;
 }
 
+const BZIMAGE_SETUP_SIGNATURE = Buffer.from("HdrS", "latin1");
+const BZIMAGE_SETUP_SIGNATURE_OFFSET = 0x202;
+
+const truncatedSetupSignatureBytes = (prefix: Buffer): number | null => {
+  if (
+    prefix.length <= BZIMAGE_SETUP_SIGNATURE_OFFSET ||
+    prefix.length >=
+      BZIMAGE_SETUP_SIGNATURE_OFFSET + BZIMAGE_SETUP_SIGNATURE.length
+  )
+    return null;
+  const available = prefix.length - BZIMAGE_SETUP_SIGNATURE_OFFSET;
+  return BZIMAGE_SETUP_SIGNATURE.subarray(0, available).equals(
+    prefix.subarray(BZIMAGE_SETUP_SIGNATURE_OFFSET),
+  )
+    ? available
+    : null;
+};
+
 const readBzImage = (
   prefix: Buffer,
   fileSize: number,
 ):
   | { kind: "none" }
   | { kind: "unavailable" }
+  | { kind: "truncated-signature"; signatureBytes: number }
   | { kind: "truncated"; payload: BzImagePayload }
   | { kind: "payload"; payload: BzImagePayload } => {
-  if (
-    prefix.length < 0x206 ||
-    prefix.toString("latin1", 0x202, 0x206) !== "HdrS"
-  )
+  if (prefix.length < 0x206) {
+    const signatureBytes = truncatedSetupSignatureBytes(prefix);
+    return signatureBytes === null
+      ? { kind: "none" }
+      : { kind: "truncated-signature", signatureBytes };
+  }
+  if (prefix.toString("latin1", 0x202, 0x206) !== "HdrS")
     return { kind: "none" };
   const reader = new BinaryReader(prefix, true, "bzImage");
   if (prefix.length < 0x250 || reader.u16(0x206) < 0x0208)
@@ -892,6 +926,23 @@ const bzImageReport = async (
       "setup_header_payload_unavailable",
       "incomplete",
       `The x86 setup header does not carry a usable payload_offset and payload_length (boot protocol 2.08 or later). ${NOT_SEARCHED}`,
+    );
+  if (header.kind === "truncated-signature")
+    return closedReport(
+      artifact,
+      "file",
+      input,
+      {
+        container: "bzimage",
+        codec: null,
+        status: "truncated",
+        offset: null,
+        bytes: null,
+        inflated_bytes: null,
+      },
+      "payload_truncated",
+      "incomplete",
+      `The file ends inside the 4-byte HdrS setup header signature at offset 0x202 (${String(header.signatureBytes)} of 4 bytes present). The payload fields and embedded config were not read. ${NOT_SEARCHED}`,
     );
   if (header.kind === "truncated")
     return closedReport(

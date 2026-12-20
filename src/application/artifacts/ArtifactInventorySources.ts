@@ -62,9 +62,7 @@ const embeddedArtifactSource = (
 ): Evidence | undefined => {
   if (frame.record.operation !== "inspect_artifact") return undefined;
   if (frame.embeddedById === undefined) {
-    const embedded = readArtifactInspectionSources(
-      frame.record.normalized_result,
-    );
+    const embedded = readArtifactInspectionSources(frame.record);
     frame.embeddedById = embedded.ok ? indexEvidenceById(embedded.value) : null;
   }
   return frame.embeddedById?.get(id);
