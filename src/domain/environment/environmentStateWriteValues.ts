@@ -218,12 +218,14 @@ export const startedSequence = (
 ): number | undefined =>
   start === undefined ? held : Math.max(held ?? start, start);
 
-export const spelledLike = (exemplar: JsonValue, value: number): JsonValue =>
-  maskedCount(exemplar) !== undefined
-    ? fillMask(exemplar as string, value)
-    : typeof exemplar === "string"
-      ? String(value)
-      : value;
+export const spelledLike = (exemplar: JsonValue, value: number): JsonValue => {
+  if (typeof exemplar !== "string") return value;
+  if (maskedCount(exemplar) !== undefined) return fillMask(exemplar, value);
+  const digits = String(value);
+  return /^0\d+$/u.test(exemplar)
+    ? digits.padStart(exemplar.length, "0")
+    : digits;
+};
 
 const MASKED_DIGITS = /^\d{2,}(?:-\d{2,})+$/u;
 
