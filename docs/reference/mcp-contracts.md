@@ -947,7 +947,8 @@ after target content was read.
 `format: "openapi-json"`), the same declarations from OpenAPI YAML
 (`format: "openapi-yaml"`), or GraphQL SDL (`format: "graphql-sdl"`) without
 an active target or network requests.
-OpenAPI inventories inline path operations and unresolved Path Items. GraphQL
+OpenAPI inventories path operations, resolving same-document Path Item and
+operation response references and leaving external references unresolved. GraphQL
 inventories type/field declarations; optional `operations_path` adds operation
 owners, aliases, SDL field bindings and explicit fragment-spread edges without
 expanding fragments. Unresolved bindings and unavailable models stay explicit.

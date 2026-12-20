@@ -12,6 +12,7 @@ import {
   apiContractDiagnosticSchema,
   apiContractOperationSchema,
   apiContractPathReferenceSchema,
+  apiContractResponseReferenceSchema,
 } from "./apiContract.js";
 import { presentRootDiscriminator } from "../schemaAnnotations.js";
 
@@ -40,6 +41,16 @@ export const apiContractViewRequestSchema = z.discriminatedUnion("collection", [
       .optional(),
     states: z.array(apiContractPathReferenceSchema.shape.state).optional(),
     fields: z.array(apiContractPathReferenceSchema.keyof()).optional(),
+  }),
+  z.strictObject({
+    ...page,
+    collection: z.literal("response-references"),
+    operation_ids: z
+      .array(apiContractResponseReferenceSchema.shape.operation_id)
+      .optional(),
+    statuses: z.array(z.string()).optional(),
+    states: z.array(apiContractResponseReferenceSchema.shape.state).optional(),
+    fields: z.array(apiContractResponseReferenceSchema.keyof()).optional(),
   }),
   z.strictObject({
     ...page,
