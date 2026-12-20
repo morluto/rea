@@ -111,6 +111,22 @@ produce no entries, and neither `hunk-<n>-*.bin` nor a per-unit file is
 extracted. A walk that stops inside a unit, for example at `HUNK_EXT`, keeps
 the units and hunks read so far in metadata.
 
+For example, run `rea inspect-artifact two.o --detail complete --json`
+on an object with two units that each contain one four-byte code hunk.
+In the `inventory_artifact` substep, the root occurrence's
+`format_metadata.hunks` contains both records.
+
+| Unit   | `unit` | `index` | `stored_bytes` |
+| ------ | ------ | ------- | -------------- |
+| First  | 0      | 0       | 4              |
+| Second | 1      | 0       | 4              |
+
+Keep the pair `(unit, index)` when indexing these records. Using
+`index` alone would overwrite the first hunk. Both can be present with
+complete coverage and only the root occurrence. A load file with the
+same two payloads starting at hunk 0 instead has `unit: null` on both
+rows and separate `hunk-0-code.bin` and `hunk-1-code.bin` entries.
+
 ## Open a code hunk as m68k
 
 Relocations are reported and not applied. Hunks stay separate. Extract one

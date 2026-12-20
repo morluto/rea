@@ -1364,6 +1364,15 @@ URL targets before selecting a later package-local file; an unsupported bare
 package or recursive alias keeps its unresolved outcome rather than selecting
 a later fallback.
 
+Keep the original specifier when investigating a relative CommonJS
+`require()`. A trailing `/` or `/.` requests a directory. For example, if
+`dep.js` and `dep/index.js` are both present and `dep` has no package
+manifest, `require("./dep")` resolves to `dep.js`, while `require("./dep/")`
+and `require("./dep/.")` resolve to `dep/index.js`. With only `dep.js`
+present, the directory requests report `resolution_status: "not-found"`.
+Compare `properties.specifier` with `properties.resolved_path` on the
+`imports` edges before normalizing paths.
+
 For a proven `createRequire(new URL(relativeFile, import.meta.url))` call,
 relative `require()` edges use the selected filename's directory and retain the
 source-relative `resolution_base_path` on the graph edge. This follows Node's

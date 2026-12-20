@@ -46,6 +46,19 @@ and `estimate_cow_size`. Operation types include REPLACE, ZERO,
 REPLACE_BZ/XZ/ZSTD, SOURCE_COPY, BSDIFF family, PUFFDIFF, ZUCCHINI and
 LZ4DIFF.
 
+Check each occurrence's `format_metadata.name` before matching partitions
+across payloads. REA assigns paths in manifest order and skips suffixes
+already in use. Two inventories can both have complete coverage and list
+`boot-2.img` for different partition names.
+
+| Names in manifest order          | Path for the partition named `boot-2` | Name behind `boot-2.img` |
+| -------------------------------- | ------------------------------------- | ------------------------ |
+| `boot`, `boot-2`, `boot`, `boot` | `boot-2.img`                          | `boot-2`                 |
+| `boot`, `boot`, `boot`, `boot-2` | `boot-2-1.img`                        | `boot`                   |
+
+In the second payload, the third `boot` already occupies `boot-2.img`.
+Keep the inventory with the extracted files to preserve that distinction.
+
 Repeated encodings of the singular old/new `PartitionInfo` messages merge
 their fields under Protobuf rules. A later size-only or empty message does
 not erase an earlier declared hash; a repeated scalar field keeps its last
@@ -104,8 +117,9 @@ to the payload blob.
 The reader admits at most 16 MiB of manifest, 4096 partitions, 65,536
 operations per partition, 262,144 operations in total, 1,048,576 source
 and destination extents in total, 1 MiB per signature blob, 64
-signatures, 256 dynamic groups and 4096 apex entries. Those ceilings are
-resource policy. Shared artifact identity hashing has separate
+signatures, 256 dynamic groups, 4096 dynamic-group partition-name entries
+in total and 4096 apex entries. Those ceilings are resource policy. Shared
+artifact identity hashing has separate
 cost. Partition reconstruction is bounded at 32 MiB per image and runs when
 a member is opened, not during inventory of the manifest. REPLACE_ZSTD
 decode is bounded to destination extent bytes, never above that 32 MiB

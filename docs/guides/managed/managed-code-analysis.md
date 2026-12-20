@@ -442,6 +442,21 @@ inspection keeps its existing resource policy. Selection restricts types,
 fields, methods, member references, exported types, call edges, field accesses
 and user strings. Output size is still not guaranteed to be small.
 
+Check `selection.unmatched_type_names` even when `coverage.state` is
+`complete`. For example, suppose an assembly defines the top-level enum
+`Demo.Mode` with two constants and no other type named `Mode`.
+
+```sh
+rea inspect-managed-members feature.dll --type Mode --json
+rea inspect-managed-members feature.dll --type Demo.Mode --json
+```
+
+The first call succeeds with `selection.unmatched_type_names: ["Mode"]`
+and empty `types` and `fields` arrays. The second returns one type and
+three fields, including the enum's underlying `value__` field. Both
+calls report complete coverage. Before treating an empty result as a
+type with no fields, check that the selector matched a declaration.
+
 Coverage describes the selected members. Comparisons leave members outside the
 opposite observation's selection unknown, and application graphs report their
 selected scope as partial. Neither makes an absence claim about the whole
