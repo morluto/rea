@@ -73,6 +73,20 @@ not select or replace the session target. The JavaScript application workflow
 accepts its own selected path directly: the ASAR, or the unpacked
 `resources/app` folder.
 
+For an unpacked Electron candidate, `resources/app/package.json` can
+supply a path convention even when its contents are invalid JSON. Match
+`basis_file_ids` to `files[].file_id`. A manifest with
+`read_status: "not-selected"` can carry an
+`electron-app-directory-convention` fact even with
+`coverage.status: "complete-within-scan"`.
+
+To check the manifest, follow the `analyze_javascript_application` probe
+in `next_probes`. Its `path` points to the containing folder. In the
+result's `normalized_result.graph.nodes`, find the `package` node for
+`package.json` and inspect `observations[].properties`. Malformed JSON
+produces `parse_status: "invalid"` and `main_status: "unavailable"`.
+Do not interpret the accompanying `main: null` as an omitted entry point.
+
 ## CLI
 
 The one-shot CLI returns complete Evidence inline when it fits the

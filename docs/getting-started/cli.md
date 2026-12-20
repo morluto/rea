@@ -2182,11 +2182,24 @@ Configuration writes and Evidence exports also reject CSV and TSV. Their
 reports contain setting names or summary counts, with no rows of named fields.
 
 For TOON and Markdown, token limits and offsets must be nonnegative safe
-integers. `--token-offset 0` starts at the beginning and returns the whole
-document if you omit the limit. `--token-limit 0` selects no tokens and
+integers. `--token-offset 0` starts at the beginning and leaves the end
+unbounded if you omit the limit. `--token-limit 0` selects no tokens and
 still prints a truncation marker for a nonempty document. JSON, JSONL, YAML,
 CSV and TSV reject token windows with `UNSUPPORTED_OUTPUT_COMBINATION`, even
 for a zero offset. Use `--filter-output` or command pagination instead.
+
+When a successful TOON command selects a single string, requesting a
+token window can change how that string is quoted even if all the text
+fits. Compare these two commands in a POSIX shell.
+
+```sh
+GHIDRA_INSTALL_DIR=42 rea config --get GHIDRA_INSTALL_DIR --format toon --filter-output value
+GHIDRA_INSTALL_DIR=42 rea config --get GHIDRA_INSTALL_DIR --format toon --filter-output value --token-offset 0
+```
+
+The first prints `"42"`, a TOON string. The second prints the raw text
+`42`, which a TOON decoder reads as a number. Omit both token window
+flags when passing the selected string to a TOON decoder.
 
 `--json` is indented on a terminal and compact when piped or
 redirected, which keeps large results smaller for agents and scripts; pipe

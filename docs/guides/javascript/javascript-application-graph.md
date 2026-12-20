@@ -137,6 +137,26 @@ static inferences. Dynamic or ambiguous IPC is retained without a pairing edge.
 Runtime entities retain passive-CDP authority, while a successful static/runtime
 correspondence is a separately identified cross-layer inference.
 
+A module with no outgoing imports can still have several importers.
+To find which files statically import `src/config.js` in a single source
+tree, save the complete graph and filter by the resolved target path.
+Different relative specifiers can resolve to the same file.
+
+```sh
+rea analyze-javascript-application ./app --detail complete --json > application.json
+jq '[.normalized_result.graph.edges[]
+     | select(.relation == "imports" and .properties.kind == "static-import"
+              and .properties.resolution_status == "resolved"
+              and .properties.resolved_path == "src/config.js")
+     | .evidence.location.value.source | strings] | unique' application.json
+```
+
+If both `src/main.js` and `src/api.js` import `./config.js`, the result
+lists both paths even when `config.js` only exports a constant. An empty
+list means no matching resolved static imports with source locations
+were retained. Check package entry points, other loaders and graph
+coverage before treating the target as unused.
+
 Source module links retain their resolution mode. Static ES imports in `.ts` and
 `.tsx` are `compiler-dependent` when compiler options have not been retained.
 REA compares Node import and require resolution: a shared outcome remains
