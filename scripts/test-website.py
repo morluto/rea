@@ -1731,6 +1731,18 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     self.assertIn(".github/workflows", errors[0])
                     self.assertIn(str(failure), errors[0])
 
+    def test_bad_workflow_timestamp_keeps_other_publisher_diagnostics(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            workflows = root / ".github/workflows"
+            workflows.mkdir(parents=True)
+            (workflows / "dated.yml").write_text("name: 2026-02-30")
+            for name in ("extra.yaml", "website-pages.yml"):
+                (workflows / name).write_text("jobs: {ship: {steps: [{uses: actions/deploy-pages@v4}]}}")
+            errors = VERIFY.check_publisher(root)
+            self.assertTrue(any("dated.yml" in error for error in errors))
+            self.assertTrue(any("extra.yaml" in error and "website-pages.yml" in error for error in errors))
+
     def test_bad_workflow_does_not_hide_duplicate_publishers(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
