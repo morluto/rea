@@ -854,6 +854,19 @@ when it fits. Other MCP sessions deliver complete Evidence within the transport
 limit. Use `detail: "complete"` to request full inline delivery. On the CLI,
 `--detail summary` requires `--evidence_output` to save the complete Evidence.
 
+When building a `trace-javascript-semantics` request from a complete
+`analyze-javascript-application --detail complete --json` reply, put the
+whole reply in `application` alongside `query`. Passing only the reply's
+`normalized_result` or its `semantic_graph` can cause
+`evidence_integrity_mismatch` at `evidence_id` even if the source files
+have not changed.
+
+To verify the trace of a directory, compare its
+`normalized_result.source_evidence_id` with the analysis record's
+`evidence_id`. The trace has its own `evidence_id` but preserves the
+verified directory's `subject.identity.sha256`. That digest identifies
+the artifact, so it cannot distinguish two analyses of the same bytes.
+
 The summary's `normalized_result.parent_evidence_id` identifies the complete
 record. In the same MCP session, use that ID in a
 `{"kind":"retained-evidence","evidence_id":…}` application reference. Follow
