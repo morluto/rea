@@ -34,10 +34,11 @@ from website_references import (
     svg_css_targets,
     svg_presentation_targets,
     svg_style_targets,
-    SVG_FRAGMENT_ELEMENTS, svg_reference_attributes,
+    SVG_FILE_ELEMENTS, SVG_FRAGMENT_ELEMENTS, svg_reference_attributes,
 )
 
 INLINE_FRAGMENT_TAGS = frozenset(tag.lower() for tag in SVG_FRAGMENT_ELEMENTS)
+INLINE_FILE_TAGS = frozenset(tag.lower() for tag in SVG_FILE_ELEMENTS)
 LEGACY_ORIGIN = "morluto.github.io"
 HTML_IDREF_TOKENS = re.compile(r"[^ \t\n\r\f]+")
 RAW_REPOSITORY_ROUTES = {
@@ -321,7 +322,7 @@ class HtmlReferences(PageMetadata):
                 asset = (attribute == "src" and tag in {"img", "video", "audio", "track", "source", "script"}
                          or attribute == "src" and tag == "input" and input_type == "image"
                          or attribute in {"poster", "background"}
-                         or namespace == "svg" and tag in {"image", "feimage"} and attribute in {"href", "xlink:href"}
+                         or namespace == "svg" and tag in INLINE_FILE_TAGS and attribute in {"href", "xlink:href"}
                          or attribute == "href" and tag == "link"
                          and not {"stylesheet", "icon", "apple-touch-icon", "mask-icon", "modulepreload"}.isdisjoint(
                              link_relations(attributes)))

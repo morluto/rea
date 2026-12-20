@@ -239,8 +239,8 @@ def render_markdown(tokens):
 SVG_FRAGMENT_ELEMENTS = ("use", "linearGradient", "radialGradient", "pattern", "textPath", "mpath", "feImage")
 SVG_FRAGMENT_TAGS = frozenset(f"{{http://www.w3.org/2000/svg}}{tag}" for tag in SVG_FRAGMENT_ELEMENTS)
 
-
-SVG_FILE_TAGS = frozenset(f"{{http://www.w3.org/2000/svg}}{tag}" for tag in ("image", "feImage", "script"))
+SVG_FILE_ELEMENTS = ("image", "feImage", "script")
+SVG_FILE_TAGS = frozenset(f"{{http://www.w3.org/2000/svg}}{tag}" for tag in SVG_FILE_ELEMENTS)
 
 
 def svg_reference_attributes(root):
@@ -249,9 +249,9 @@ def svg_reference_attributes(root):
         selected_href = None
         if element.tag in SVG_FRAGMENT_TAGS:
             selected_href = "href" if "href" in element.attrib else xlink_href
+        asset = element.tag in SVG_FILE_TAGS
         for name, value in element.attrib.items():
             if name in ("href", xlink_href, "src") and value:
-                asset = element.tag in SVG_FILE_TAGS
                 yield value, name == selected_href, asset
 
 
