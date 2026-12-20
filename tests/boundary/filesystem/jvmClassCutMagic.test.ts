@@ -19,7 +19,6 @@ it.each([1, 2, 3])(
       parseFailure: {
         kind: "truncated",
         format: "jvm-class",
-        detail: `JVM class header requires ${String(HEADER_BYTES)} bytes; the file is ${String(availableBytes)} bytes.`,
         offset: 0,
         field: "header",
         extent: { availableBytes, requiredBytes: HEADER_BYTES },
