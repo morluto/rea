@@ -425,6 +425,16 @@ of its own. Preload associations retain the parsed constructor's mechanism rathe
 than labeling every view as a BrowserWindow. These are static associations, not
 proof that a renderer or preload executed.
 
+A positive `summary.preload_entrypoints` does not mean REA found the file.
+For example, run `rea analyze-javascript-application app --detail complete --json`
+on a package whose only BrowserWindow declares `preload: "./p.js"`.
+If the package contains only `p.ts` for that preload, the count is still
+`1`. Find the `loads` edge with `properties.declared_path: "./p.js"` in
+`normalized_result.graph.edges`. Its `properties.resolution_status` is
+`"not-found"` and `properties.resolved_path` is `null`. Adding the sibling
+`p.js` changes those fields to `"resolved"` and `"p.js"` without changing
+the count.
+
 The projector reuses the content-addressed artifact inventory and safe artifact
 readers. It retains canonical artifact-relative paths, exact byte counts,
 SHA-256 digests, inventory IDs, ASAR container identity, and `.asar.unpacked`
