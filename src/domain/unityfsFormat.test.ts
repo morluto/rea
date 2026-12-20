@@ -26,14 +26,19 @@ it("observes complete header facts and delegates from the facts reader", () => {
   });
 });
 
-it("reports a UnityFS signature cut before its terminator as truncated", () => {
-  expect(header(Buffer.from("UnityFS", "latin1"))).toEqual({
-    state: "truncated",
-    availableBytes: 7,
-    requiredBytes: 8,
-    lowerBound: false,
-  });
-});
+it.each([1, 2, 3, 4, 5, 6, 7])(
+  "reports a UnityFS signature cut after %i bytes as truncated",
+  (availableBytes) => {
+    expect(
+      header(Buffer.from("UnityFS\0", "latin1").subarray(0, availableBytes)),
+    ).toEqual({
+      state: "truncated",
+      availableBytes,
+      requiredBytes: 8,
+      lowerBound: false,
+    });
+  },
+);
 
 it("ignores bytes without the UnityFS signature", () => {
   expect(header(Buffer.alloc(0))).toBeUndefined();

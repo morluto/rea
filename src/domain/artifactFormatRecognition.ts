@@ -67,9 +67,8 @@ import { hasBfltMagic } from "./bfltExecutable.js";
 import { hasMqlProgramMagic } from "./mqlProgram.js";
 import { hasNroMagic, hasNsoMagic } from "./switchExecutable.js";
 import {
+  endsInsideUnityFsSignature,
   hasUnityFsHeader,
-  hasUnityFsHeaderPrefix,
-  UNITYFS_SIGNATURE,
 } from "./unityfsFormat.js";
 import { hasMftFileRecordHeader } from "./windows/ntfsMft.js";
 import {
@@ -233,8 +232,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? { state: "recognized", format: "godot-pck" }
       : undefined,
   ({ prefix, fileSize }) =>
-    hasUnityFsHeader(prefix) ||
-    (fileSize < UNITYFS_SIGNATURE.length && hasUnityFsHeaderPrefix(prefix))
+    hasUnityFsHeader(prefix) || endsInsideUnityFsSignature(prefix, fileSize)
       ? { state: "recognized", format: "unityfs" }
       : undefined,
   ({ prefix, fileSize }) =>
