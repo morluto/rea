@@ -1009,6 +1009,8 @@ def check_publisher(root):
 
 def check_example_archive(site):
     """Verify the downloadable ZIP contains the current six source files."""
+    from stat import FILE_ATTRIBUTE_DIRECTORY
+
     def is_regular_file(path):
         try:
             return S_ISREG(path.stat().st_mode)
@@ -1040,7 +1042,8 @@ def check_example_archive(site):
             for name, original in expected.items():
                 try:
                     member = archive.getinfo(name)
-                    if member.create_system == 3 and not S_ISREG(member.external_attr >> 16):
+                    if (member.external_attr & FILE_ATTRIBUTE_DIRECTORY
+                            or (member.create_system == 3 and not S_ISREG(member.external_attr >> 16))):
                         errors.append(f"Notes example ZIP needs a regular file: {name}")
                     archived = archive.read(name)
                 except (DeflateError, LZMAError, EOFError, OSError, UnicodeDecodeError) as error:
