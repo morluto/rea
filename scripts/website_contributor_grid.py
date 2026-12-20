@@ -2,18 +2,16 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from urllib.request import urlopen
 
 from PIL import Image, ImageDraw, ImageOps
 from PIL.PngImagePlugin import PngInfo
 
+from website import sized_avatar
+
 
 def avatar(person):
-    url = urlsplit(person["avatar_url"])
-    query = dict(parse_qsl(url.query))
-    query["s"] = "64"
-    address = urlunsplit(url._replace(query=urlencode(query)))
+    address = sized_avatar(person["avatar_url"], 64)
     with urlopen(address, timeout=30) as response, Image.open(BytesIO(response.read())) as image:
         return ImageOps.fit(image.convert("RGBA"), (40, 40), method=Image.Resampling.LANCZOS)
 
