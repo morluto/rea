@@ -329,6 +329,27 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
         self.assertEqual(reports[0]["authored_references"][0]["url"], "//example.org/guide#first")
         self.assertNotIn("authored_references", reports[-1])
 
+    def test_link_report_stays_out_of_the_served_preview(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            preview = root / "website/_site"
+            preview.mkdir(parents=True)
+            page = preview / "index.html"
+            page.write_text("previous")
+            for path in (page, preview / "report.json"):
+                with (
+                    patch.object(AUDIT, "__file__", str(root / "scripts/audit-website-links.py")),
+                    patch.object(sys, "argv", ["audit", "--report", str(path)]),
+                    patch.object(AUDIT, "external_links", return_value=AUDIT.ExternalLinkDiscovery({}, [])) as discover,
+                    contextlib.redirect_stderr(io.StringIO()),
+                    self.assertRaises(SystemExit) as caught,
+                ):
+                    AUDIT.main()
+                self.assertEqual(caught.exception.code, 2)
+                discover.assert_not_called()
+            self.assertEqual(page.read_text(), "previous")
+            self.assertFalse((preview / "report.json").exists())
+
     def test_link_report_preserves_authored_markdown_and_symlink_targets(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
