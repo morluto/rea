@@ -3390,6 +3390,20 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertIn("index.html: empty src on <frame>", errors)
             self.assertIn("index.html: missing local target: missing.html", errors)
 
+    def test_inline_svg_blank_asset_href_cannot_fall_back_to_xlink(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "icon.png").touch()
+            (site / "index.html").write_text(
+                '<svg><image href="" xlink:href="icon.png"/><feImage xlink:href="  "/>'
+                '<image href="icon.png" xlink:href=""/><a href="">Reload</a></svg>'
+                '<template><svg><image href=""/></svg></template>')
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if ": empty " in e], [
+                "index.html: empty href on <image>",
+                "index.html: empty xlink:href on <feimage>",
+            ])
+
     def test_blank_asset_sources_are_not_current_page_links(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

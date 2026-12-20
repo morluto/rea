@@ -315,6 +315,10 @@ class HtmlReferences(PageMetadata):
         if tag == "h1":
             self.h1_count += 1
         input_type = (attributes.get("type") or "").lower()
+        if namespace == "svg" and tag in INLINE_FILE_TAGS:
+            selected = "href" if "href" in attributes else "xlink:href"
+            if selected in attributes and not (attributes[selected] or "").strip(" \t\n\r\f"):
+                self.empty_asset_attributes.append((tag, selected))
         uses_src = tag in {"img", "script", "video", "audio", "source", "track", "embed", "iframe", "frame"} or (
             tag == "input" and input_type == "image"
         )
