@@ -15,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 from textwrap import indent
-from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit, urlunsplit
+from urllib.parse import quote, unquote, unquote_plus, urlsplit, urlunsplit
 from zipfile import ZIP_DEFLATED, ZipInfo
 
 
@@ -150,9 +150,9 @@ def ranked_contributors(data):
 def sized_avatar(address, size):
     """Ask GitHub for an avatar at display size instead of its full upload."""
     url = urlsplit(address)
-    query = dict(parse_qsl(url.query))
-    query["s"] = str(size)
-    return urlunsplit(url._replace(query=urlencode(query)))
+    fields = [field for field in url.query.split("&") if field and unquote_plus(field.partition("=")[0]) != "s"]
+    fields.append(f"s={size}")
+    return urlunsplit(url._replace(query="&".join(fields)))
 
 
 def contributor_block(root):

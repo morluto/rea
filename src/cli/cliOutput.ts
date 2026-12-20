@@ -38,6 +38,8 @@ export const CLI_OUTPUT_FORMATS = [
   "tsv",
 ] as const;
 export type CliOutputFormat = (typeof CLI_OUTPUT_FORMATS)[number];
+export const isTableFormat = (format: string) =>
+  format === "csv" || format === "tsv";
 const CLI_OUTPUT_FORMAT_SET: ReadonlySet<string> = new Set(CLI_OUTPUT_FORMATS);
 
 const isCliOutputFormat = (value: string): value is CliOutputFormat =>
@@ -63,6 +65,7 @@ export type CliOutputArgumentValidation =
         | "INVALID_OUTPUT_VALUE"
         | "MISSING_OUTPUT_VALUE";
       readonly message: string;
+      readonly remediation?: { readonly action: string };
     };
 
 interface CliOutputControls {
@@ -86,6 +89,33 @@ export interface ParsedCliOutputArguments extends CliOutputControls {
   readonly validation: CliOutputArgumentValidation;
   readonly versionReportFormat: CliOutputFormat | "bare" | undefined;
 }
+
+export const CLI_SINGLE_REPORT_FORMATS = CLI_DOCUMENT_OUTPUT_FORMATS.filter(
+  (format) => format !== "jsonl",
+);
+export const CLI_REPORT_WITH_TABLES_FORMATS = CLI_OUTPUT_FORMATS.filter(
+  (format) => format !== "jsonl",
+);
+
+export const validateReportOutput = (
+  output: ParsedCliOutputArguments,
+  formats: readonly CliOutputFormat[] | undefined,
+): CliOutputArgumentValidation => {
+  if (
+    !output.validation.ok ||
+    formats === undefined ||
+    formats.includes(output.format)
+  )
+    return output.validation;
+  const action = "Use --format json for the complete report.";
+  return {
+    ok: false,
+    format: output.format === "jsonl" ? "jsonl" : "json",
+    code: "UNSUPPORTED_OUTPUT_COMBINATION",
+    message: `This report does not support --format ${output.format}. ${action}`,
+    remediation: { action },
+  };
+};
 
 export const parseCliOutputArguments = (
   arguments_: readonly string[],
@@ -265,7 +295,7 @@ const validateCliOutputControls = (
           "The --filter-output expression has an invalid array index. Use a finite integer in [index].",
       }[filterSelections.error.kind],
     );
-  const delimited = format === "csv" || format === "tsv";
+  const delimited = isTableFormat(format);
   if (missingValue !== undefined && (delimited || missingValue === "--columns"))
     return reject(
       "MISSING_OUTPUT_VALUE",
@@ -334,6 +364,7 @@ export interface CliPreExecutionError {
     | "AMP_PROJECT_SCOPE_UNSUPPORTED"
     | "CONFIGURATION_INVALID";
   readonly message: string;
+  readonly remediation?: { readonly action: string };
 }
 
 export const renderCliOutputArgumentError = (
@@ -342,6 +373,7 @@ export const renderCliOutputArgumentError = (
   const value = {
     ok: false,
     error: { code: error.code, message: error.message },
+    remediation: error.remediation,
   };
   if (error.format === "yaml")
     return `ok: false\nerror:\n  code: ${error.code}\n  message: ${JSON.stringify(error.message)}\n`;

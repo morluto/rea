@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import childProcess, { ChildProcess } from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
@@ -77,6 +78,9 @@ it.each([
         "updates",
         `${encodeURIComponent(PRODUCT_IDENTITY.packageName)}.json`,
       );
+      const registryKey = createHash("sha256")
+        .update(selected.npm_config_registry)
+        .digest("hex");
       if (source === "future timestamp") {
         await mkdir(join(root, "selected", "incur", "updates"), {
           recursive: true,
@@ -84,6 +88,7 @@ it.each([
         await writeFile(
           cache,
           JSON.stringify({
+            registryKey,
             checkedAt: Date.now() + 86_400_000,
             latest: "999.0.0",
           }),
@@ -108,6 +113,7 @@ it.each([
         });
         expect(spawn.mock.calls[0]?.[2]?.env).toEqual(expected);
         expect(JSON.parse(await readFile(cache, "utf8"))).toEqual({
+          registryKey,
           checkedAt: now,
           ...(source === "future timestamp" ? { latest: "999.0.0" } : {}),
         });

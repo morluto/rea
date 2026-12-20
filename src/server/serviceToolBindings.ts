@@ -41,7 +41,7 @@ import type { BinarySessionPort } from "../application/binary/BinarySessionPort.
 import type { WorkflowSession } from "../application/SessionWorkflowEvidence.js";
 import type { WebModuleTraceService } from "../application/WebModuleTraceService.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
-import type { WebSourceLocationService } from "../application/WebSourceLocationService.js";
+import { bindWebSourceLocationTools } from "./webSourceLocationToolBindings.js";
 import { toolContract } from "../contracts/toolContracts.js";
 import { redactExplicitFailure } from "../domain/explicitSensitiveFailure.js";
 import { parseAnalysisInput } from "../application/AnalysisInput.js";
@@ -378,12 +378,7 @@ const SERVICE_TOOL_BINDINGS = {
       run: (input, options) => service.trace(input, options),
     },
   })) satisfies Bind<WebModuleTraceService>,
-  webSourceLocation: ((service) => ({
-    trace_web_source_location: {
-      admission: "application",
-      summary: (input, options) => service.trace(input, options),
-    },
-  })) satisfies Bind<WebSourceLocationService>,
+  webSourceLocation: bindWebSourceLocationTools,
   webNetworkCapture: ((service, retention) => {
     const contract = toolContract("inspect_web_network_capture");
     const delivery = retainedSummaryDelivery(contract.name, retention);

@@ -131,7 +131,7 @@ class ReadingMarkdown(MarkdownConverter):
         return super().process_text(el, parent_tags)
 
     def convert_code(self, el, text, parent_tags):
-        if "_noformat" in parent_tags or text == text.strip(" \t"):
+        if "_noformat" in parent_tags or text == text.strip():
             return super().convert_code(el, text, parent_tags)
         longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
         delimiter = "`" * (longest + 1)

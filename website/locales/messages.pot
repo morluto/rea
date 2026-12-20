@@ -15484,32 +15484,32 @@ msgctxt "runtime"
 msgid "REA on GitHub ({count})"
 msgstr ""
 
-#: website/public/assets/main.js:115 website/public/assets/main.js:297
+#: website/public/assets/main.js:116 website/public/assets/main.js:302
 msgctxt "runtime"
 msgid "Copied"
 msgstr ""
 
-#: website/public/assets/main.js:117
+#: website/public/assets/main.js:118
 msgctxt "runtime"
 msgid "Code copied to clipboard."
 msgstr ""
 
-#: website/public/assets/main.js:127
+#: website/public/assets/main.js:128
 msgctxt "runtime"
 msgid "Selected"
 msgstr ""
 
-#: website/public/assets/main.js:130
+#: website/public/assets/main.js:131
 msgctxt "runtime"
 msgid "Code selected. Use your keyboard to copy it."
 msgstr ""
 
-#: website/public/assets/main.js:286
+#: website/public/assets/main.js:290
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr ""
 
-#: website/public/assets/main.js:312
+#: website/public/assets/main.js:317
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr ""
@@ -15520,17 +15520,17 @@ msgctxt "runtime"
 msgid "Copy link to section: {heading}"
 msgstr ""
 
-#: website/public/assets/page.js:124
+#: website/public/assets/page.js:125
 msgctxt "runtime"
 msgid "Link copied"
 msgstr ""
 
-#: website/public/assets/page.js:128 website/public/assets/page.js:132
+#: website/public/assets/page.js:129 website/public/assets/page.js:133
 msgctxt "runtime"
 msgid "Link added to address bar"
 msgstr ""
 
-#: website/public/assets/page.js:151 website/public/assets/page.js:156
+#: website/public/assets/page.js:152 website/public/assets/page.js:157
 msgctxt "runtime"
 msgid "On this page"
 msgstr ""

@@ -68,6 +68,7 @@ rea decode-android-resources /targets/Example.apk --locale de
 rea decode-android-resources /targets/Example.apk --locales de --locales pt-BR
 rea decode-android-resources /targets/Example.apk --locales de --locales pt-BR --string-tables-only
 rea decode-android-resources /targets/Example.apk --no-strings
+rea decode-android-resources /targets/Example.apk --include-resource-ids --no-strings --detail complete
 rea decode-android-resources /targets/Example.apk --decode-timeout-ms 900000
 rea decode-android-resources /targets/Example.apk --string-offset 2000 --string-limit 100 --string-tables-only
 rea decode-android-resources /targets/Example.apk --max-string-table-bytes 16777216 --max-total-string-table-bytes 67108864
@@ -116,6 +117,25 @@ retry an oversized table; a larger string limit or timeout does not raise it.
 These controls take nonnegative safe-integer offsets and positive safe-integer
 budgets, apply on the next decode, and require no REA restart. Process memory
 and response transport capacity still apply.
+
+Set `include_resource_ids: true` (CLI `--include-resource-ids`) to read
+Apktool's decoded `res/values/public.xml`. The `resource_ids.entries` array
+reports the declared type, name, and hexadecimal ID in source order. It
+describes Apktool's decoded declarations without inferring Android resource
+selection or visibility. The APK digest identifies the decoded input.
+
+An empty, present table has complete coverage and zero declarations. The
+result distinguishes a missing file, malformed XML, and a file that exceeds
+the source byte budget (512 KiB by default). For a truncated table, raise
+`max_resource_id_table_bytes` (CLI `--max-resource-id-table-bytes`) and
+check that the retry returns the same APK digest. Unrecognized declarations
+leave the table partial and increment `unparsed_count`. Pass `detail: "complete"`
+to return the rows inline where the transport allows it. A compact summary
+keeps the table status, coverage, and counts. The rows stay in the retained
+Evidence. Page them with `{"kind":"android-resources","facet":"resource_ids"}`
+and follow `coverage.next_offset` against the same parent Evidence. Page
+coverage describes the returned rows. The table's own coverage describes
+the decoded source.
 
 ### Delivery and views
 

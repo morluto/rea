@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import childProcess, { ChildProcess } from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -20,6 +21,9 @@ import { PRODUCT_IDENTITY } from "../../src/identity.js";
 import { snapshotEnvironment } from "../../src/process/snapshotEnvironment.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
+const registryKey = createHash("sha256")
+  .update("https://registry.npmjs.org/")
+  .digest("hex");
 const DAY_MS = 24 * 60 * 60 * 1_000;
 const SCRIPT = resolve("scripts/rea.mjs");
 const argv = process.argv;
@@ -91,7 +95,7 @@ const decide = async ({
 const fresh = () => Date.now() - 60_000;
 
 it("announces a newer cached release without refreshing a fresh cache", async () => {
-  const cache = { checkedAt: fresh(), latest: "7.1.0" };
+  const cache = { registryKey, checkedAt: fresh(), latest: "7.1.0" };
   const decision = await decide({ current: "7.0.0", cache });
   expect(decision).toEqual({
     update: {
@@ -104,6 +108,45 @@ it("announces a newer cached release without refreshing a fresh cache", async ()
   });
 });
 
+it("refreshes a fresh notice from another registry without advertising its version", async () => {
+  const current = "7.0.0";
+  const mirror = "https://registry.example.org/team";
+  const decision = await decide({
+    current,
+    cache: { registryKey, checkedAt: fresh(), latest: "7.1.0" },
+    variables: { npm_config_registry: mirror },
+  });
+  expect(decision.update).toBeUndefined();
+  expect(decision.refreshes).toBe(1);
+  expect(decision.cache).not.toContain("registry.example.org");
+
+  const cache = {
+    ...(JSON.parse(decision.cache!) as Record<string, unknown>),
+    latest: "7.0.1",
+  };
+  spawn.mockClear();
+  const same = await decide({
+    current,
+    cache,
+    variables: { npm_config_registry: mirror + "/" },
+  });
+  expect(same.update?.latest).toBe("7.0.1");
+  expect(same.refreshes).toBe(0);
+  for (const registry of [
+    "https://registry.example.org/other",
+    "https://registry.npmjs.org/",
+  ]) {
+    spawn.mockClear();
+    const next = await decide({
+      current,
+      cache,
+      variables: { npm_config_registry: registry },
+    });
+    expect(next.update).toBeUndefined();
+    expect(next.refreshes).toBe(1);
+  }
+});
+
 it.each([
   ["the running version", "7.1.0", "7.1.0"],
   ["an older release", "7.0.9", "7.1.0"],
@@ -113,7 +156,7 @@ it.each([
 ])("stays silent when the cache holds %s", async (_label, latest, current) => {
   const decision = await decide({
     current,
-    cache: { checkedAt: fresh(), latest },
+    cache: { registryKey, checkedAt: fresh(), latest },
   });
   expect(decision.update).toBeUndefined();
   expect(decision.refreshes).toBe(0);
@@ -125,7 +168,11 @@ it.each([
   ["CI is true", { CI: "true" }],
   ["CI is 1", { CI: "1" }],
 ])("neither announces nor refreshes when %s", async (_label, variables) => {
-  const stale = { checkedAt: Date.now() - 2 * DAY_MS, latest: "999.0.0" };
+  const stale = {
+    registryKey,
+    checkedAt: Date.now() - 2 * DAY_MS,
+    latest: "999.0.0",
+  };
   const decision = await decide({
     current: "7.0.0",
     cache: stale,
@@ -151,14 +198,14 @@ it.each([
 ])("still announces when %s", async (_label, variables) => {
   const decision = await decide({
     current: "7.0.0",
-    cache: { checkedAt: fresh(), latest: "7.1.0" },
+    cache: { registryKey, checkedAt: fresh(), latest: "7.1.0" },
     variables,
   });
   expect(decision.update?.latest).toBe("7.1.0");
 });
 
 it("honors npm's lowercase notifier setting from a Windows environment snapshot", async () => {
-  const cache = { checkedAt: fresh(), latest: "7.1.0" };
+  const cache = { registryKey, checkedAt: fresh(), latest: "7.1.0" };
   expect(
     (
       await decide({
@@ -179,7 +226,7 @@ it("announces a stale cached release while refreshing it once in a detached chil
   const before = Date.now();
   const decision = await decide({
     current: "7.0.0",
-    cache: { checkedAt: before - DAY_MS, latest: "7.1.0" },
+    cache: { registryKey, checkedAt: before - DAY_MS, latest: "7.1.0" },
   });
   expect(decision.update?.latest).toBe("7.1.0");
   expect(decision.refreshes).toBe(1);
@@ -202,13 +249,13 @@ it("refreshes a cache exactly one day old but not one a millisecond younger", as
     vi.setSystemTime(now);
     const exact = await decide({
       current: "7.0.0",
-      cache: { checkedAt: now - DAY_MS, latest: "7.0.0" },
+      cache: { registryKey, checkedAt: now - DAY_MS, latest: "7.0.0" },
     });
     expect(exact.refreshes).toBe(1);
     spawn.mockClear();
     const younger = await decide({
       current: "7.0.0",
-      cache: { checkedAt: now - DAY_MS + 1, latest: "7.0.0" },
+      cache: { registryKey, checkedAt: now - DAY_MS + 1, latest: "7.0.0" },
     });
     expect(younger.refreshes).toBe(0);
   } finally {
@@ -222,21 +269,28 @@ it("starts the first registry check when no cache exists", async () => {
   expect(decision.update).toBeUndefined();
   expect(decision.refreshes).toBe(1);
   const written = JSON.parse(decision.cache!) as Record<string, unknown>;
-  expect(Object.keys(written)).toEqual(["checkedAt"]);
+  expect(Object.keys(written)).toEqual(["checkedAt", "registryKey"]);
   expect(written.checkedAt).toBeGreaterThanOrEqual(before);
 });
 
 it.each([
   ["unparseable JSON", "{ not json"],
-  ["a cache without checkedAt", { latest: "999.0.0" }],
-  ["a textual checkedAt", { checkedAt: "yesterday", latest: "999.0.0" }],
-  ["a numeric latest", { checkedAt: Date.now(), latest: 999 }],
+  [
+    "a cache with no registry identity",
+    { checkedAt: fresh(), latest: "999.0.0" },
+  ],
+  ["a cache without checkedAt", { registryKey, latest: "999.0.0" }],
+  [
+    "a textual checkedAt",
+    { registryKey, checkedAt: "yesterday", latest: "999.0.0" },
+  ],
+  ["a numeric latest", { registryKey, checkedAt: Date.now(), latest: 999 }],
 ])("replaces %s instead of announcing from it", async (_label, cache) => {
   const before = Date.now();
   const decision = await decide({ current: "7.0.0", cache });
   expect(decision.update).toBeUndefined();
   expect(decision.refreshes).toBe(1);
   const written = JSON.parse(decision.cache!) as Record<string, unknown>;
-  expect(Object.keys(written)).toEqual(["checkedAt"]);
+  expect(Object.keys(written)).toEqual(["checkedAt", "registryKey"]);
   expect(written.checkedAt).toBeGreaterThanOrEqual(before);
 });
