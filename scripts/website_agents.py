@@ -300,6 +300,13 @@ def prepare_markdown(site):
         )
         if main is None:
             continue
+        labelled_links = main.select("a[href][aria-labelledby]")
+        if labelled_links:
+            labels = {node["id"]: node.get_text(" ", strip=True) for node in soup.select("[id]")}
+            for link in labelled_links:
+                names = (labels.get(key) for key in dict.fromkeys(link["aria-labelledby"].split()))
+                if label := " ".join(filter(None, names)):
+                    link["aria-label"] = label
         for node in main.find_all(excluded):
             if node.parent is not None:
                 node.decompose()
