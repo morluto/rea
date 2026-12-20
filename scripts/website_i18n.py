@@ -837,6 +837,8 @@ def unique_catalog_entries(catalog, path):
         key = entry.msgctxt, entry.msgid
         if key in seen:
             raise ValueError(f"{path}: Duplicate message: {key!r}")
+        if not entry.obsolete and (entry.msgid_plural or entry.msgstr_plural):
+            raise ValueError(f"{path}: use the declared named-count messages, not undeclared plural forms")
         seen.add(key)
         yield key, entry
 
@@ -1001,8 +1003,6 @@ def checked_catalog(root, language, template, strict=False, *, catalog=None):
         active_keys.add(key)
         if key not in source:
             raise ValueError(f"{path}: obsolete source still active: {entry.msgid[:80]}")
-        if entry.msgid_plural or entry.msgstr_plural:
-            raise ValueError(f"{path}: use the declared named-count messages, not undeclared plural forms")
         if not entry.msgstr.strip() or "fuzzy" in entry.flags:
             missing.append(key)
             continue
