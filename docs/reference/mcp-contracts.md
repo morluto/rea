@@ -3049,6 +3049,11 @@ selectors can name `pseudocode_normalized` or `assembly_normalized` only when
 the selected comparison was created with these views; otherwise the request is
 `invalid_request`.
 
+In the recorded Ghidra 12.1.4 control, four of twelve relocation-only
+comparisons reported `unchanged`. The other eight reported `unknown` because
+the call evidence could not establish whether the masked callees matched.
+[Recorded comparison results](https://github.com/morluto/rea/pull/6970)
+
 The `calls` and `references` dimensions share endpoint identity and name
 ambiguity rules. Calls retain procedure entry coordinates and direction;
 references retain each edge's raw source and target coordinates, direction and
