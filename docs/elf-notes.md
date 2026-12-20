@@ -38,6 +38,20 @@ were examined; an unavailable section name does not erase those note facts.
 For GNU notes, `gnu.build_id_hex`, `gnu.abi_tag`, or `gnu.gold_version` are
 filled when the descriptor matches that type. Other owners keep `gnu` null.
 
+For a GNU build ID, check `gnu.build_id_hex` even when `descriptor.hex`
+is `null`. The 64-byte preview threshold applies to the generic descriptor
+field. For example, run `rea inspect-elf-notes ./program --json` on a
+file containing one GNU build ID note.
+
+| `descsz` | `descriptor.hex` | `gnu.build_id_hex` |
+| -------- | ---------------- | ------------------ |
+| 64       | 128 hex digits   | 128 hex digits     |
+| 65       | `null`           | 130 hex digits     |
+
+Both cases can report complete coverage. To check the longer ID against
+the original bytes, read exactly 65 bytes from `descriptor.location.offset`
+and exclude any alignment padding.
+
 For Linux `CORE` notes, `core.prpsinfo`, `core.file`, `core.siginfo`, or
 `core.auxv` are decoded for process arguments and status (`NT_PRPSINFO`), mapped
 file memory regions and paths (`NT_FILE`), fault signal and code (`NT_SIGINFO`), and
