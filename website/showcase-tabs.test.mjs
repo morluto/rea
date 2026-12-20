@@ -444,7 +444,7 @@ await test("late translations preserve the current percent calculation", async (
 });
 
 const aegisBody = (messages = {}) =>
-  `<!doctype html><html lang="en"><head><meta charset="utf-8"><script type="application/json" id="website-messages">${JSON.stringify(messages)}</script><script type="module" src="/assets/aegis-demo.js"></script></head><body><figure data-aegis-demo><input type="range" min="0" max="120" value="59" disabled><output data-aegis-seconds></output><output data-aegis-block></output><code data-aegis-division></code><span data-aegis-window></span><output data-aegis-code></output><p data-aegis-status></p></figure><button data-aegis-check disabled></button><p data-aegis-check-result></p></body></html>`;
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><script type="application/json" id="website-messages">${JSON.stringify(messages)}</script><script type="module" src="/assets/aegis-demo.js"></script></head><body><figure data-aegis-demo><input type="range" min="0" max="120" value="59" disabled><output data-aegis-seconds>59</output><output data-aegis-block>1</output><code data-aegis-division>floor(59 / 30)</code><span data-aegis-window>30–59 seconds</span><output data-aegis-code>287082</output><p data-aegis-status></p></figure><button data-aegis-check disabled></button><p data-aegis-check-result></p></body></html>`;
 
 async function openAegis(browser, messages = {}, translations = true) {
   const page = await browser.newPage();
@@ -536,6 +536,55 @@ await test("aegis demo keeps working without translations and applies them when 
   } finally {
     releaseLabels();
   }
+});
+
+await test("aegis demo restores the 59-second example when a later calculation fails", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openAegis(browser, {}, false);
+  t.after(() => page.close());
+  const clock = page.locator("input[type=range]");
+  await page.waitForFunction(
+    () => !document.querySelector("input[type=range]").disabled,
+    null,
+    { timeout: 3000 },
+  );
+  await clock.fill("60");
+  await page.waitForFunction(
+    () => document.querySelector("[data-aegis-code]").textContent === "359152",
+    null,
+    { timeout: 5000 },
+  );
+  await page.evaluate(() => {
+    crypto.subtle.sign = () => Promise.reject(new Error("signing unavailable"));
+  });
+  await clock.fill("30");
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector("[data-aegis-status]")
+        .textContent.startsWith(
+          "Interactive calculation is unavailable in this browser.",
+        ),
+    null,
+    { timeout: 3000 },
+  );
+  const restored = await page.evaluate(() => ({
+    seconds: document.querySelector("[data-aegis-seconds]").textContent,
+    block: document.querySelector("[data-aegis-block]").textContent,
+    division: document.querySelector("[data-aegis-division]").textContent,
+    code: document.querySelector("[data-aegis-code]").textContent,
+    window: document.querySelector("[data-aegis-window]").textContent,
+  }));
+  assert.deepEqual(restored, {
+    seconds: "59",
+    block: "1",
+    division: "floor(59 / 30)",
+    code: "287082",
+    window: "30–59 seconds",
+  });
 });
 
 await test("finishing a keyboard calculation moves focus from disabled equals to reset", async (t) => {
