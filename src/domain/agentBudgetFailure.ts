@@ -66,6 +66,58 @@ interface FailureHeadFields {
   readonly remediation: { readonly action: string };
 }
 
+interface TruncationCandidate<Head extends FailureHeadFields> {
+  readonly head: Head;
+  readonly truncated: readonly string[];
+  readonly bytes: number;
+}
+
+const evaluateHeadLayout = <Head extends FailureHeadFields>(
+  core: Head,
+  messageBudget: number,
+  remediationBudget: number,
+  build: (
+    head: Head,
+    kept: ReadonlySet<string>,
+    truncated: readonly string[],
+  ) => AnalysisErrorProjection,
+): TruncationCandidate<Head> | undefined => {
+  const nextMessage = shortened(core.message, messageBudget);
+  const nextRemediation = shortened(core.remediation.action, remediationBudget);
+  const truncated = [
+    ...(nextMessage.truncated ? ["message"] : []),
+    ...(nextRemediation.truncated ? ["remediation.action"] : []),
+  ];
+  if (truncated.length === 0) return undefined;
+  const head = {
+    ...core,
+    message: nextMessage.text,
+    remediation: { action: nextRemediation.text },
+  };
+  return {
+    head,
+    truncated,
+    bytes: jsonValueByteLength(build(head, new Set(), truncated) as JsonValue),
+  };
+};
+
+const selectBestFallback = <Head extends FailureHeadFields>(
+  candidates: readonly (TruncationCandidate<Head> | undefined)[],
+  limitBytes: number,
+): TruncationCandidate<Head> | undefined => {
+  const valid = candidates.filter(
+    (candidate): candidate is TruncationCandidate<Head> =>
+      candidate !== undefined,
+  );
+  const fitting = valid.find((candidate) => candidate.bytes <= limitBytes);
+  if (fitting !== undefined) return fitting;
+  return valid.reduce<TruncationCandidate<Head> | undefined>(
+    (best, candidate) =>
+      best === undefined || candidate.bytes < best.bytes ? candidate : best,
+    undefined,
+  );
+};
+
 const truncateFailureHead = <Head extends FailureHeadFields>(
   core: Head,
   limitBytes: number,
@@ -93,37 +145,47 @@ const truncateFailureHead = <Head extends FailureHeadFields>(
   const singleMessageAvailable = limitBytes - frameBytes(["message"]);
   const singleRemediationAvailable =
     limitBytes - frameBytes(["remediation.action"]);
-  let messageBudget: number;
-  let remediationBudget: number;
+  const singleMessage = () =>
+    evaluateHeadLayout(
+      core,
+      singleMessageAvailable - remediationBytes,
+      remediationBytes,
+      build,
+    );
+  const singleRemediation = () =>
+    evaluateHeadLayout(
+      core,
+      messageBytes,
+      singleRemediationAvailable - messageBytes,
+      build,
+    );
+  let chosen: TruncationCandidate<Head> | undefined;
   if (remediationBytes <= Math.floor(singleMessageAvailable / 2)) {
-    messageBudget = singleMessageAvailable - remediationBytes;
-    remediationBudget = remediationBytes;
+    chosen = singleMessage();
   } else if (messageBytes <= Math.floor(singleRemediationAvailable / 2)) {
-    messageBudget = messageBytes;
-    remediationBudget = singleRemediationAvailable - messageBytes;
+    chosen = singleRemediation();
   } else {
     const available =
       limitBytes - frameBytes(["message", "remediation.action"]);
-    messageBudget = Math.floor(available / 2);
-    remediationBudget = available - messageBudget;
+    const messageBudget = Math.floor(available / 2);
+    const twoField = evaluateHeadLayout(
+      core,
+      messageBudget,
+      available - messageBudget,
+      build,
+    );
+    chosen =
+      twoField !== undefined && twoField.bytes <= limitBytes
+        ? twoField
+        : selectBestFallback(
+            remediationBytes <= messageBytes
+              ? [singleMessage(), singleRemediation(), twoField]
+              : [singleRemediation(), singleMessage(), twoField],
+            limitBytes,
+          );
   }
-  const nextMessage = shortened(core.message, messageBudget);
-  const nextRemediation = shortened(core.remediation.action, remediationBudget);
-  const nextTruncated = [
-    ...(nextMessage.truncated ? ["message"] : []),
-    ...(nextRemediation.truncated ? ["remediation.action"] : []),
-  ];
-  if (nextTruncated.length === 0) return { head: core, truncated: [] };
-  const nextHead = {
-    ...core,
-    message: nextMessage.text,
-    remediation: { action: nextRemediation.text },
-  };
-  const candidateBytes = jsonValueByteLength(
-    build(nextHead, new Set(), nextTruncated) as JsonValue,
-  );
-  return candidateBytes < bareBytes
-    ? { head: nextHead, truncated: nextTruncated }
+  return chosen !== undefined && chosen.bytes < bareBytes
+    ? { head: chosen.head, truncated: chosen.truncated }
     : { head: core, truncated: [] };
 };
 
