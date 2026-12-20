@@ -29,6 +29,7 @@ that are neither `debian-binary`, `control.tar*`, nor `data.tar*` stay in
 with the same role is also listed in `extra_member_names`, is not decoded, and
 keeps coverage partial.
 
+REA reads only the first paragraph of the `control` file. The resulting
 `control` holds Package, Version (epoch, upstream, revision), Architecture,
 Maintainer, Installed-Size, Section, Priority, Homepage, the Description
 synopsis, Source, Multi-Arch, and Essential. Relationship fields
@@ -36,6 +37,13 @@ Depends, Pre-Depends, Recommends, Suggests, Conflicts, Breaks, Replaces,
 Provides, and Enhances are parsed into groups of alternatives with version
 operators and architecture qualifiers. Missing optional fields stay `null`,
 not empty lists or empty strings.
+
+If an expected dependency is missing, check for a blank line before
+`Depends`. For example, placing `Depends: libc6` directly after
+`Architecture: all` in the first paragraph lists `libc6` under
+`control.relationships.depends`. Insert an empty line between those fields
+and the same key becomes `null`. Both inspections can report `complete`
+coverage with no issues.
 
 `conffiles` and `md5sums` report presence and counts of lines that contain a
 non-whitespace character; blank and whitespace-only lines are not counted.

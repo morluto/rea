@@ -1661,6 +1661,9 @@ pre code {
   background: var(--page);
   border-bottom: 1px solid var(--line);
 }
+.home-page-nav:where([open]) {
+  z-index: 21;
+}
 .home-page-nav > summary {
   display: flex;
   align-items: center;
@@ -3089,6 +3092,11 @@ html[dir="rtl"] .aegis-calculation {
 html[dir="rtl"] .percent-display {
   direction: ltr;
   unicode-bidi: isolate;
+}
+html[dir="rtl"] .expert-rule span {
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-align: right;
 }
 @media (min-width: 851px) {
   html[dir="rtl"]

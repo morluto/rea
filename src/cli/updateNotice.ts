@@ -26,6 +26,7 @@ import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 
+import { sha256Hex } from "../kernel/sha256Hex.js";
 import { invokingPackageRunner } from "../application/ClientRegistrationIdentity.js";
 
 export const UPDATE_CHECK_FLAG = "--incur-update-check";
@@ -49,7 +50,20 @@ export interface AvailableUpdate {
   readonly latest: string;
 }
 
+const DEFAULT_REGISTRY = "https://registry.npmjs.org/";
+
+const updateRegistry = (environment: UpdateEnvironment) => {
+  const registry =
+    variable(environment, "npm_config_registry") || DEFAULT_REGISTRY;
+  const base = registry.endsWith("/") ? registry : `${registry}/`;
+  return {
+    base,
+    registryKey: sha256Hex(base),
+  };
+};
+
 interface UpdateCache {
+  readonly registryKey: string;
   readonly checkedAt: number;
   readonly latest?: string;
 }
@@ -193,12 +207,16 @@ const cacheFile = (
   );
 };
 
-const readCache = (file: string): UpdateCache | undefined => {
+const readCache = (
+  file: string,
+  registryKey: string,
+): UpdateCache | undefined => {
   try {
     const value = JSON.parse(readFileSync(file, "utf8")) as Record<
       string,
       unknown
     >;
+    if (value.registryKey !== registryKey) return undefined;
     if (typeof value.checkedAt !== "number") return undefined;
     if (value.latest !== undefined && typeof value.latest !== "string")
       return undefined;
@@ -215,8 +233,7 @@ const writeCache = (file: string, cache: UpdateCache): void => {
 
 const scheduleRefresh = (
   file: string,
-  checkedAt: number,
-  latest: string | undefined,
+  cache: UpdateCache,
   environment: UpdateEnvironment,
 ): void => {
   const script = process.argv[1];
@@ -231,7 +248,7 @@ const scheduleRefresh = (
     ? [UPDATE_CHECK_FLAG]
     : [...process.execArgv, script, UPDATE_CHECK_FLAG];
   try {
-    writeCache(file, { checkedAt, ...(latest ? { latest } : {}) });
+    writeCache(file, cache);
     const child = spawn(process.execPath, args, {
       detached: true,
       stdio: "ignore",
@@ -254,14 +271,23 @@ export const availableUpdate = (
   if (target === undefined) return undefined;
   const file = cacheFile(environment, target.name);
   if (file === undefined) return undefined;
-  const cached = readCache(file);
+  const { registryKey } = updateRegistry(environment);
+  const cached = readCache(file, registryKey);
   const checkedAt = Date.now();
   if (
     cached === undefined ||
     checkedAt < cached.checkedAt ||
     checkedAt - cached.checkedAt >= REFRESH_INTERVAL_MS
   )
-    scheduleRefresh(file, checkedAt, cached?.latest, environment);
+    scheduleRefresh(
+      file,
+      {
+        checkedAt,
+        registryKey,
+        ...(cached?.latest ? { latest: cached.latest } : {}),
+      },
+      environment,
+    );
   if (!cached?.latest || !isNewerVersion(cached.latest, target.current))
     return undefined;
   return { name: target.name, current: target.current, latest: cached.latest };
@@ -302,14 +328,9 @@ export const refreshUpdateCache = async (
     if (target === undefined) return;
     const file = cacheFile(environment, target.name);
     if (file === undefined) return;
-    const registry =
-      variable(environment, "npm_config_registry") ||
-      "https://registry.npmjs.org";
+    const { base, registryKey } = updateRegistry(environment);
     const response = await fetch(
-      new URL(
-        encodeURIComponent(target.name),
-        registry.endsWith("/") ? registry : `${registry}/`,
-      ),
+      new URL(encodeURIComponent(target.name), base),
       {
         headers: {
           accept:
@@ -326,6 +347,7 @@ export const refreshUpdateCache = async (
     if (typeof latest !== "string" || parseVersion(latest) === undefined)
       return;
     writeCache(file, {
+      registryKey,
       checkedAt: Date.now(),
       latest,
     });

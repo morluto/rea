@@ -63,7 +63,7 @@ const progressAnimations = (page) =>
       element.getAnimations().map((animation) => animation.playState),
     );
 
-await test("the language offer leaves the last picker link reachable in landscape", async (t) => {
+await test("the language offer leaves the last link of each open menu reachable in landscape", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
   });
@@ -72,25 +72,34 @@ await test("the language offer leaves the last picker link reachable in landscap
   await page.setViewportSize({ width: 568, height: 320 });
   const offer = page.locator(".language-suggestion");
   await offer.waitFor({ timeout: 3000 });
-  const summary = page.locator(".language-picker summary");
-  await summary.click();
-  const menu = page.locator(".language-picker nav");
-  await menu.evaluate((nav) => {
-    nav.scrollTop = nav.scrollHeight;
-  });
-  assert.ok(
-    await menu
-      .locator("a")
-      .last()
-      .evaluate((link) => {
-        const { x, y, width, height } = link.getBoundingClientRect();
-        return link.contains(
-          document.elementFromPoint(x + width / 2, y + height / 2),
-        );
-      }),
-  );
-  await summary.press("Escape");
-  assert.ok(await offer.isVisible());
+  for (const selector of [".language-picker", ".home-page-nav"]) {
+    const details = page.locator(selector);
+    if (selector === ".home-page-nav") {
+      await page.setViewportSize({ width: 568, height: 280 });
+      await page
+        .locator("#calculator")
+        .evaluate((section) => section.scrollIntoView());
+    }
+    const summary = details.locator("summary");
+    await summary.click();
+    const menu = details.locator("nav");
+    await menu.evaluate((nav) => {
+      nav.scrollTop = nav.scrollHeight;
+    });
+    assert.ok(
+      await menu
+        .locator("a")
+        .last()
+        .evaluate((link) => {
+          const { x, y, width, height } = link.getBoundingClientRect();
+          return link.contains(
+            document.elementFromPoint(x + width / 2, y + height / 2),
+          );
+        }),
+    );
+    await summary.press("Escape");
+    assert.ok(await offer.isVisible());
+  }
 });
 
 await test("showcase arrow keys move visually left and right in each edition", async (t) => {
@@ -942,4 +951,23 @@ await test("Aegis reconciles restoration before the first calculation finishes",
     await page.locator("[data-aegis-code]").textContent(),
     "fixture-120",
   );
+});
+
+await test("direct links reveal showcase panels and stop rotation", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto(origin + "/?direct#showcase-panel-dino");
+  const selected = page.locator('[role="tab"][aria-selected="true"]');
+  assert.equal(await selected.getAttribute("id"), "showcase-tab-dino");
+  assert.equal(await page.locator("#showcase-panel-dino").isVisible(), true);
+  assert.deepEqual(await progressAnimations(page), []);
+
+  await page.goto(origin + "/?direct#showcase-panel-aegis");
+  await page.locator("#showcase-panel-aegis").waitFor({ timeout: 3000 });
+  assert.equal(await selected.getAttribute("id"), "showcase-tab-aegis");
+  assert.equal(await page.locator("#showcase-panel-dino").isVisible(), false);
 });

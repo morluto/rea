@@ -264,6 +264,112 @@ it("keeps damaged exception tables and nested attributes inside their Code bound
   }
 });
 
+it("validates Code exception_table bounds and catch_type entries", () => {
+  const utf8 = (value: string) => {
+    const bytes = Buffer.from(value, "utf8");
+    const entry = Buffer.alloc(3 + bytes.length);
+    entry[0] = 1;
+    entry.writeUInt16BE(bytes.length, 1);
+    bytes.copy(entry, 3);
+    return entry;
+  };
+  const classWithExceptions = (
+    entries: readonly (readonly [number, number, number, number])[],
+  ) => {
+    const codeBytes = [0x00, 0xb1];
+    const constants = [
+      Buffer.from([7, 0, 2]),
+      utf8("Hello"),
+      Buffer.from([7, 0, 4]),
+      utf8("java/lang/Object"),
+      utf8("run"),
+      utf8("()V"),
+      utf8("Code"),
+      Buffer.from([7, 0, 9]),
+      utf8("java/lang/Exception"),
+      Buffer.from([5, 0, 0, 0, 0, 0, 0, 0, 1]),
+      utf8("[Ljava/lang/Exception;"),
+      Buffer.from([7, 0, 12]),
+    ];
+    const header = Buffer.alloc(10);
+    header.writeUInt32BE(0xcafebabe, 0);
+    header.writeUInt16BE(65, 6);
+    header.writeUInt16BE(14, 8);
+    const codeAttrBody = Buffer.alloc(
+      12 + codeBytes.length + entries.length * 8,
+    );
+    codeAttrBody.writeUInt16BE(1, 0);
+    codeAttrBody.writeUInt16BE(1, 2);
+    codeAttrBody.writeUInt32BE(codeBytes.length, 4);
+    Buffer.from(codeBytes).copy(codeAttrBody, 8);
+    let pos = 8 + codeBytes.length;
+    codeAttrBody.writeUInt16BE(entries.length, pos);
+    pos += 2;
+    for (const [startPc, endPc, handlerPc, catchType] of entries) {
+      codeAttrBody.writeUInt16BE(startPc, pos);
+      codeAttrBody.writeUInt16BE(endPc, pos + 2);
+      codeAttrBody.writeUInt16BE(handlerPc, pos + 4);
+      codeAttrBody.writeUInt16BE(catchType, pos + 6);
+      pos += 8;
+    }
+    codeAttrBody.writeUInt16BE(0, pos);
+    const methodHeader = Buffer.alloc(14);
+    [0x0001, 5, 6, 1, 7].forEach((value, index) =>
+      methodHeader.writeUInt16BE(value, index * 2),
+    );
+    methodHeader.writeUInt32BE(codeAttrBody.length, 10);
+    const classPrefix = Buffer.alloc(12);
+    [0x21, 1, 3, 0, 0, 1].forEach((value, index) =>
+      classPrefix.writeUInt16BE(value, index * 2),
+    );
+    return Buffer.concat([
+      header,
+      ...constants,
+      classPrefix,
+      methodHeader,
+      codeAttrBody,
+      Buffer.alloc(2),
+    ]);
+  };
+  for (const entries of [
+    [[0, 1, 0, 0]],
+    [[0, 1, 0, 8]],
+    [[0, 2, 1, 8]],
+    [[0, 2, 1, 13]],
+    [
+      [0, 1, 1, 8],
+      [0, 2, 0, 0],
+    ],
+  ] as const) {
+    const { items } = readCode(classWithExceptions(entries));
+    expect(items[0]?.bytecode).toMatchObject({
+      status: "present",
+      exception_count: entries.length,
+    });
+  }
+  for (const entries of [
+    [[0, 1, 0, 14]],
+    [[0, 1, 0, 65_535]],
+    [[0, 1, 0, 5]],
+    [[0, 1, 0, 11]],
+    [[1, 1, 0, 0]],
+    [[2, 1, 0, 0]],
+    [[0, 3, 0, 0]],
+    [[0, 1, 2, 0]],
+    [[0, 1, 3, 0]],
+    [
+      [0, 2, 1, 8],
+      [0, 1, 0, 5],
+    ],
+  ] as const) {
+    const { items } = readCode(classWithExceptions(entries));
+    expect(items[0]?.bytecode).toEqual({
+      status: "unavailable",
+      reason: "malformed-code",
+    });
+  }
+});
+
 it("enforces the JVM code_length range even if the enclosing bytes fit", () => {
   for (const length of [0, 65_536]) {
     const { items } = readCode(javaClassFileWithSizedCode(length));

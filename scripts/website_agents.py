@@ -100,7 +100,7 @@ class ReadingMarkdown(MarkdownConverter):
         return super().convert_soup(main)
 
     def convert_img(self, el, text, parent_tags):
-        if not parent_tags.isdisjoint(("th", "td")):
+        if not parent_tags.isdisjoint(("th", "td")) or ("a" in parent_tags and el.get("alt")):
             parent_tags = parent_tags - {"_inline"}
         return super().convert_img(el, text, parent_tags)
 
@@ -131,7 +131,7 @@ class ReadingMarkdown(MarkdownConverter):
         return super().process_text(el, parent_tags)
 
     def convert_code(self, el, text, parent_tags):
-        if "_noformat" in parent_tags or text == text.strip(" \t"):
+        if "_noformat" in parent_tags or text == text.strip():
             return super().convert_code(el, text, parent_tags)
         longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
         delimiter = "`" * (longest + 1)
