@@ -689,12 +689,18 @@ def document_runtime(root, page, document, units):
     site = root / "website/public"
     paths = {}
     for node in document.nodes:
-        if node.tag == "script" and not node.in_template and node.attrs.get("src"):
+        if node.tag == "script" and not node.in_template and node.namespace in ("html", "svg"):
+            if node.namespace == "svg":
+                src = node.attrs.get("href", node.attrs.get("xlink:href"))
+            else:
+                src = node.attrs.get("src")
+            if not src:
+                continue
             script_type = (node.attrs.get("type") or "").strip(" \t\n\r\f").lower()
-            if node.namespace == "html" and script_type not in RUNTIME_SCRIPT_TYPES:
+            if script_type not in RUNTIME_SCRIPT_TYPES:
                 continue
             try:
-                reference = split_reference(node.attrs["src"])
+                reference = split_reference(src)
             except ValueError:
                 continue
             if reference.scheme or reference.netloc:

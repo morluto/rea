@@ -4215,6 +4215,28 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertEqual(read_runtime(root, page), ["Pause"])
             self.assertEqual(required_messages(root, page, []), {("runtime", "Pause")})
 
+    def test_inline_svg_scripts_use_href_for_runtime_translations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            assets = root / "website/public/assets"
+            assets.mkdir(parents=True)
+            for name in ("Play", "Pause", "Unused", "Reset"):
+                (assets / f"{name}.js").write_text(f't("{name}");')
+            page = assets.parent / "index.html"
+            page.write_text(
+                '<svg><script href="assets/Play.js?v=2" xlink:href="assets/Unused.js"></script>'
+                '<script xlink:href="assets/Pause.js"></script><script src="assets/Unused.js"></script>'
+                '<script type="application/json" href="assets/Unused.js"></script>'
+                '<script href="" xlink:href="assets/Unused.js"></script>'
+                '<foreignObject><script src="assets/Reset.js"></script></foreignObject></svg>'
+                '<math><script src="assets/Unused.js"></script></math>'
+                '<template><svg><script href="assets/Unused.js"></script></svg></template>'
+            )
+            self.assertCountEqual(read_runtime(root, page), ["Play", "Pause", "Reset"])
+            self.assertEqual(required_messages(root, page, []), {
+                ("runtime", "Play"), ("runtime", "Pause"), ("runtime", "Reset"),
+            })
+
     def test_script_data_blocks_do_not_require_runtime_translations(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
