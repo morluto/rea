@@ -35,6 +35,8 @@
 
 - Include named npm install steps in CI job timing reports. Thanks @Plastic-time.
 
+- Avoid copying earlier checked environment records when grouping another read under the same query. Thanks @Plastic-time.
+
 - Keep duplicate scan reports when paths are passed after jscpd's `--` separator. Thanks @Plastic-time.
 
 - Keep the last lint diagnostics when requesting Oxlint help, version, rules, configuration, or file lists through the lint report script or `npm run lint:typed`. [#21731](https://github.com/morluto/rea/pull/21731). Thanks @Plastic-time.
