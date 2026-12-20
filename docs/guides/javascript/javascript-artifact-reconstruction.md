@@ -166,6 +166,15 @@ original inventory identity; unselected files report `text_status:
 "outside-analysis-scope"`. Application coverage is partial while any file
 remains outside scope.
 
+To inventory Electron bridge APIs across a large application, try
+`--semantic-analysis structure-only` without a path filter first. Suppose
+`preload.cjs` and `extra.cjs` each call `contextBridge.exposeInMainWorld`
+with a different literal key. Adding `--source-path preload.cjs` leaves
+only the first `context-bridge-api` node in `normalized_result.graph.nodes`.
+If `source_selection.unselected_files` is positive, widen the selection
+before treating the list as complete. Switching to full semantic analysis
+with the same path filter still skips the second file.
+
 An import from a selected source can still resolve to an unselected file.
 For example, suppose `main.js` imports `./dep.js` and `dep.js` imports
 `./leaf.js`. With only `--source-path main.js`, an `imports` edge can report
