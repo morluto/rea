@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Reject unsupported report formats before `rea config`, `evidence-export`, `setup` or `update` changes files. Thanks @Plastic-time.
+- Reject unsupported report formats before `rea config`, `evidence-export`, `setup` or `update` changes files. [#22735](https://github.com/morluto/rea/pull/22735). Thanks @Plastic-time.
 
 - Reject JSON Lines before `rea mcp add` writes client settings. [#22602](https://github.com/morluto/rea/pull/22602). Thanks @Plastic-time.
 
