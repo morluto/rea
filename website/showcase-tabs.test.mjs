@@ -1031,6 +1031,20 @@ await test("direct links reveal showcase panels and stop rotation", async (t) =>
   assert.equal(await page.locator("#showcase-panel-dino").isVisible(), false);
 });
 
+await test("arrow navigation starts at the linked showcase tab", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openShowcase(browser);
+  await page.goto(origin + "/?direct#showcase-tab-aegis");
+  const tab = page.locator("#showcase-tab-aegis");
+  assert.equal(await tab.getAttribute("aria-selected"), "true");
+  assert.ok(await page.locator("#showcase-panel-aegis").isVisible());
+  await tab.press("ArrowRight");
+  assert.ok(await page.locator("#showcase-panel-notion").isVisible());
+});
+
 await test("a restored Aegis clock supersedes a pending slider update even when the displayed time matches", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
