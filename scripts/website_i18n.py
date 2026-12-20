@@ -1454,5 +1454,8 @@ def build_translations(root, destination, finalize=None):
             raise
         try:
             shutil.rmtree(previous)
+        except KeyboardInterrupt as error:
+            error.add_note(f"Preview published. Backup cleanup interrupted at {previous}.")
+            raise
         except OSError as error:
             raise OSError(f"Preview published. Cannot remove backup at {previous}: {error}") from error
