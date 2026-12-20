@@ -38,8 +38,17 @@ full chunk range. `coverage.trailing_bytes` counts only bytes outside the FOR1
 form, so it can be zero when a table leaves bytes unexamined.
 
 When a selected `AtU8` or `Atom` table is decoded, `atoms` is the 1-based name table and
-`module` is atom 1. Both the pre-OTP 28 table and the OTP 28+ compact table
-(negated count, compact-encoded name lengths) are read. `exports`, `imports`, and `lambdas` resolve atom indices to
+`module` is atom 1. Check the chunk name before interpreting the length bytes.
+
+- Legacy `Atom` uses one-byte lengths and reports `atom_encoding: "latin1"`.
+  For example, the payload `00 00 00 01 02 61 ff` gives the module name
+  `aÿ`. The same payload in `AtU8` fails because `ff` is invalid UTF-8.
+- `AtU8` reports `atom_encoding: "utf8"` and accepts both the pre-OTP 28
+  table and the OTP 28+ compact table (negated count, compact-encoded name
+  lengths). The compact payload `ff ff ff ff 20 61 62` gives the module
+  name `ab` in `AtU8`. In `Atom` it yields a truncated table error.
+
+`exports`, `imports`, and `lambdas` resolve atom indices to
 those names when the table is present; unresolved indices keep `function` or
 `module` null.
 
@@ -153,6 +162,21 @@ The selected file is limited to 64 MiB by default (512 MiB maximum). At most
 import, and lambda rows together (`max_table_rows`, up to 1,048,576). A refusal
 at any of these budgets reports `details.limit` with the field, its effective
 value, range and default; raise it on the next call.
+
+For example, suppose a module exports only `main/0`, imports one function
+and has no lambdas. A view filtered to the single export still fails at
+`--max-table-rows 1` because the parser also reads the import. Check
+`details.limit.parameter` and `details.limit.required_value`. In this
+example, keep the filter and allow both rows on the next call.
+
+```sh
+rea inspect-erlang-beam ./app.beam --max-table-rows 2 --detail summary \
+  --view '{"kind":"beam","collection":"exports","names":["main"]}' \
+  --evidence_output ./main.evidence.json --json
+```
+
+Choose a new bundle path. The view returns one row, and the saved parent
+retains the import for a separate query.
 
 Malformed `FOR1`/`BEAM` headers, truncated
 chunks, and `AtU8` names that are not valid UTF-8 fail without partial success.

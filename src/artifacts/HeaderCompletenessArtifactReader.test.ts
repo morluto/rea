@@ -32,6 +32,7 @@ it("rejects a LabVIEW file ending at its magic as a truncated header", async () 
     parseFailure: {
       kind: "truncated",
       format: "labview-rsrc",
+      detail: "LabVIEW RSRC header needs 32 bytes; the file holds 6",
       field: "header",
       offset: 0,
       extent: { availableBytes: 6, requiredBytes: 32 },

@@ -42,6 +42,28 @@ one Evidence record or an exported bundle with the selected `evidence_id`.
 Views read retained or exported Evidence. A parent without `route_inventory`
 has unmeasured routes.
 
+## Select a route and its descendants
+
+The `path_prefix` in the example above also matches `/reports-old`.
+To restrict the results to `/reports` and paths below it, query the
+saved bundle twice. Use `{"paths":["/reports"]}` for the route itself
+and `{"path_prefix":"/reports/"}` for its descendants.
+
+For example, replace `PARENT_ID` with the parent Evidence ID from the
+summary to list just the descendants.
+
+```sh
+rea inspect-analysis-view '{
+  "source": {"kind":"evidence-file","path":"routes.json","evidence_id":"PARENT_ID"},
+  "view": {"kind":"javascript-routes","collection":"routes",
+           "where":{"path_prefix":"/reports/"},"fields":["path"]}
+}' --json
+```
+
+If the returned paths include `/reports/:id`, use that exact pattern
+in `where.paths` to retrieve it again. A filter for `/reports/42` can
+return no rows even when the parameterized route is present.
+
 ## Delivery when detail is omitted
 
 Both tools return complete Evidence inline when it fits the

@@ -54,6 +54,23 @@ produces no overlay member. Look for the reason in the inventory
 limitations. A valid FAT file without an overlay or filesystem name
 remains available by ID, such as `fat/00000.bin` for file ID 0.
 
+## Locate an ARM9 entry in the extracted binary
+
+Complete container coverage can coexist with an entry address outside
+`arm9.bin`. Run `rea inspect-artifact game.nds --detail complete --json`
+and check the root's `arm9` fields before mapping the entry.
+
+For a directly loaded ARM9 image with an aligned ARM entry, subtract
+`ram_address` from `entry_address`. The result is an offset in `arm9.bin`.
+Check that the entire instruction fits before adding `rom_offset` to
+locate it in the cartridge.
+
+For example, take a 256-byte member loaded at `0x02000000` from ROM
+offset `0x4000`. An entry of `0x02000080` maps to member offset `0x80`
+and ROM offset `0x4080`. An entry of `0x02000800` would be `0x800`
+bytes into that member, beyond its end. In the second case, inspect
+the loader's memory mapping before assigning a file offset.
+
 ## Comparison
 
 `compare-artifacts` / `compare_artifacts` reports a metadata change for a

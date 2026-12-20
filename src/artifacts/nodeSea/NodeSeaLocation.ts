@@ -200,6 +200,25 @@ const FUSE_PREFIX_BYTES = Buffer.from("NODE_SEA_FUSE_", "ascii");
 const isLowerHexByte = (byte: number): boolean =>
   (byte >= 0x30 && byte <= 0x39) || (byte >= 0x61 && byte <= 0x66);
 
+const trailingFusePrefixOffset = (window: Buffer): number | undefined => {
+  const hit = window.lastIndexOf(FUSE_PREFIX_BYTES);
+  if (hit < 0) return undefined;
+  const tail = window.subarray(hit);
+  if (tail.length >= FUSE_LENGTH) return undefined;
+  const hashEnd = FUSE_PREFIX_BYTES.length + 32;
+  for (let index = FUSE_PREFIX_BYTES.length; index < tail.length; index += 1) {
+    const byte = tail[index]!;
+    if (index < hashEnd) {
+      if (!isLowerHexByte(byte)) return undefined;
+    } else if (index === hashEnd) {
+      if (byte !== 0x3a) return undefined;
+    } else {
+      return undefined;
+    }
+  }
+  return hit;
+};
+
 const isNodeSeaFuseAt = (buffer: Buffer, offset: number): boolean => {
   if (offset + FUSE_LENGTH > buffer.length) return false;
   const hashStart = offset + FUSE_PREFIX_BYTES.length;
@@ -250,16 +269,29 @@ export const scanNodeSeaFuse = async (
       if (hit < 0 || hit > windowLength - FUSE_LENGTH) break;
       if (isNodeSeaFuseAt(window, hit)) {
         matches.add(window.toString("ascii", hit, hit + FUSE_LENGTH));
-        if (matches.size > 1) return observeNodeSeaFuseMatches([...matches]);
+        if (matches.size > 1) break;
         searchFrom = hit + FUSE_LENGTH;
       } else {
         searchFrom = hit + 1;
       }
     }
+    position += length;
+    if (position === fileSize) {
+      const hit = trailingFusePrefixOffset(window);
+      if (hit !== undefined)
+        throw truncatedFailure(
+          `Node SEA fuse sentinel at file offset ${String(position - windowLength + hit)} is truncated.`,
+        );
+      break;
+    }
+    if (matches.size > 1) {
+      position = fileSize - overlap;
+      carryLength = 0;
+      continue;
+    }
     carryLength = Math.min(overlap, windowLength);
     if (carryLength > 0)
       scratch.copyWithin(0, windowLength - carryLength, windowLength);
-    position += length;
   }
   return observeNodeSeaFuseMatches([...matches]);
 };

@@ -242,6 +242,7 @@ export interface ArtifactReader {
     | "labview-rsrc"
     | "hermes-bytecode"
     | "windows-shortcut"
+    | "plist"
     | "dds"
     | "glb"
     | "ktx"

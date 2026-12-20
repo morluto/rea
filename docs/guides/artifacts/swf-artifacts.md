@@ -66,12 +66,46 @@ check each tag's six-byte header inside the tag body. The first two bytes
 must give a nonzero little-endian ID unique among these tags, and the
 remaining four reserved bytes must be zero.
 
+Reusing an ID in `SymbolClass` has a different effect. Suppose one
+`DefineBinaryData` tag declares ID 7 and stores the text `data`. A
+`SymbolClass` tag before it associates ID 7 with `First`, and another
+after it associates ID 7 with `Other`. Look for one occurrence at
+`binary-data/7.bin` with `format_metadata.symbol_names` equal to
+`["First", "Other"]`.
+
+Both tags count toward `artifact_limits.swf.symbol_bytes`. Each payload
+uses two bytes for the count, two for the ID and six for the name and
+its terminating NUL. This example requires 20 bytes even though the
+names contain only ten letters.
+
 The inventory retains the SHA-256 of the original file and a separate
 `normalized_sha256` of its FWS representation. Equivalent FWS and CWS files
 share the normalized digest. Normalized offsets include the eight-byte
 header. Only FWS payloads also have a physical `source_location` in the
 original file. Extraction writes the payload bytes as held in the tag,
 independent of the outer container's compression.
+
+## Follow a character ID into an embedded movie
+
+Character IDs are local to each movie. Suppose the outer movie lists
+`binary-data/7.swf`. Its inventory can be complete without listing the
+embedded movie's own payloads. Set `outer_id` to the occurrence ID for
+that path and extract it into a fresh directory.
+
+```sh
+rea extract-artifact ./movie.swf --occurrence-id "$outer_id" --output-root "$PWD/selected-swf" --json
+rea inspect-artifact ./selected-swf/binary-data/7.swf --detail complete --json
+```
+
+The second inventory can list `binary-data/7.bin`. Both movies use ID 7
+without a duplicate in either movie. Set `inner_id` to the occurrence ID
+from the second inventory and use the extracted movie as the input.
+
+```sh
+rea extract-artifact ./selected-swf/binary-data/7.swf --occurrence-id "$inner_id" --output-root "$PWD/inner" --json
+```
+
+The payload is now at `./inner/binary-data/7.bin`.
 
 ## Limits
 

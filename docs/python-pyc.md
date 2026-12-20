@@ -88,6 +88,20 @@ offline queries. MCP views read retained Evidence, and offline views read the
 bundle; neither requires the original pyc to remain present. Parse budgets and
 complete-source retention still apply to summary delivery.
 
+### Page through functions with the same name
+
+Use `next_offset` to continue a filtered view. A row's `source_index`
+points into the complete code object list and can skip over objects
+excluded by the filter.
+
+For example, compile a module in CPython 3.12 with two functions, `first`
+and `second`, each defining a nested function named `parse`. Select
+`names: ["parse"]`, `fields: ["qualname", "firstlineno"]` and `limit: 1`.
+In a module containing only those four functions, the first page can show
+`first.<locals>.parse` at `source_index: 2` with `next_offset: 1`. Request
+`offset: 1` with the same filter to see `second.<locals>.parse` at
+`source_index: 4`. Using offset 2 would skip both matches.
+
 ## Observations
 
 The inline Evidence result contains the artifact path, SHA-256, and byte length.
@@ -212,8 +226,21 @@ name-table entry (`co_names`, varnames, freevars, cellvars, and
 Copied constant tables and each reported nested code relationship count
 against that same object budget. Integer digits and expanded
 set or dictionary keys, including a shared tuple repeated at each level, count
-against the string budget. Magics outside the pinned identity table, trailing
-marshal bytes, and a non-code top-level object are typed failures.
+against the string budget. Magics outside the pinned identity table and
+a non-code top-level object are typed failures.
+
+### Distinguish missing marshal bytes from extra bytes
+
+For a complete report, `coverage.marshal_bytes` excludes the 16-byte header.
+For example, a 122-byte CPython 3.12 file can report 106 marshal bytes.
+Appending even one zero byte makes inspection fail with
+`details.failure_kind: "malformed"` because bytes follow the top-level
+object. A second serialized object also counts as trailing data.
+
+A file ending inside a 32-bit marshal field can give the same failure
+kind. Check the error message to distinguish an incomplete field from
+trailing bytes. In either case, `details.partial_observation` identifies
+the selected file by size and SHA-256.
 
 For a short file, check `details.failure_kind`. An incorrect CR or LF byte
 in the magic yields `malformed` as soon as that byte is present. Otherwise:
