@@ -349,3 +349,26 @@ await test("the dinosaur demo restores the selected fixed speed on history navig
   await page.locator("[data-dino-reset]").click();
   assert.equal(await speed.textContent(), "18.0");
 });
+
+await test("restoring a cached page preserves a paused fixed-speed game", async (t) => {
+  const page = await dinoPage(t, (route) => route.abort());
+  await page.goto(origin + "/");
+  const start = page.locator("[data-dino-start]");
+  const status = page.locator("[data-dino-status]");
+  const slider = page.locator("[data-dino-slider]");
+  await slider.press("End");
+  await start.click();
+  assert.equal(await start.textContent(), "Pause");
+  await start.click();
+  assert.equal(await status.textContent(), "Paused. Press Play to continue.");
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new PageTransitionEvent("pageshow", { persisted: true }),
+    );
+  });
+  assert.equal(await status.textContent(), "Paused. Press Play to continue.");
+  assert.equal(await start.textContent(), "Play");
+  assert.equal(await page.locator("[data-dino-speed]").textContent(), "18.0");
+  assert.equal(await slider.inputValue(), "18");
+  assert.equal(await page.locator("[data-dino-auto]").isChecked(), false);
+});
