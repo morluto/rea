@@ -405,6 +405,8 @@ it.each([
       ].join("\n"),
     );
   expect(gate("")).toBe(true);
+  expect(gate("type Row = (typeof rows)[number];")).toBe(true);
+  expect(gate("type Row = (typeof rows)[number]; rows.pop();")).toBe(false);
   expect(gate("rows.pop();")).toBe(false);
   expect(gate("unknown.each(rows);")).toBe(false);
 });

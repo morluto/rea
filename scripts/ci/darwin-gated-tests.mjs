@@ -109,6 +109,7 @@ const hasReadOnlyArrayReferences = (binding, checked) => {
   if (binding.path.parentPath.parentPath.isExportNamedDeclaration())
     return false;
   return binding.referencePaths.every((reference) => {
+    if (reference.parentPath.isTSTypeQuery()) return true;
     while (
       isExpressionWrapper(reference.parentPath) ||
       (reference.parentPath.isConditionalExpression() &&
