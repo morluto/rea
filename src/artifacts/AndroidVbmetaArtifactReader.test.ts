@@ -278,9 +278,11 @@ it.each([
         `${String(auxiliarySize - SAMPLE_PUBLIC_KEY.length - SAMPLE_PUBLIC_KEY_METADATA.length)} byte(s) in 1 range(s), the first at file offset ${String(256 + SAMPLE_PUBLIC_KEY.length + SAMPLE_PUBLIC_KEY_METADATA.length)}, inside the vbmeta auxiliary block`,
       );
     else
-      expect(snapshot.limitations).toEqual(
-        expect.arrayContaining(Object.values(ANDROID_VBMETA_LIMITATIONS)),
-      );
+      expect(snapshot.limitations).toEqual([
+        "Android vbmeta inventory exposes the authentication block, public key, public key metadata, and decoded descriptors as stored children. AVB footers on partition images other than boot images are out of scope.",
+        ANDROID_VBMETA_LIMITATIONS.untrusted,
+        ANDROID_VBMETA_LIMITATIONS.unverified,
+      ]);
   },
 );
 
@@ -348,9 +350,11 @@ it.each([
         "80 byte(s) in 2 range(s), the first at file offset 288, inside the vbmeta authentication block",
       );
     else
-      expect(snapshot.limitations).toEqual(
-        expect.arrayContaining(Object.values(ANDROID_VBMETA_LIMITATIONS)),
-      );
+      expect(snapshot.limitations).toEqual([
+        "Android vbmeta inventory exposes the authentication block, public key, public key metadata, and decoded descriptors as stored children. AVB footers on partition images other than boot images are out of scope.",
+        ANDROID_VBMETA_LIMITATIONS.untrusted,
+        ANDROID_VBMETA_LIMITATIONS.unverified,
+      ]);
   },
 );
 
@@ -366,17 +370,18 @@ it("reports unknown coverage for overlapping authentication ranges", async () =>
       signatureSize: 32,
     },
   });
-  bytes.fill(0xab, 256, 256 + 64);
+  bytes.fill(0xab, 256, 256 + 48);
+  bytes.fill(0, 256 + 48, 256 + 64);
   const snapshot = await scanCanonicalArtifactInventory(
     await writeCarrier("authentication-overlap.img", bytes),
   );
   expect(snapshot.coverage.status).toBe("unknown");
-  expect(snapshot.limitations.join(" ")).toContain(
+  expect(snapshot.limitations).toEqual([
+    "Android vbmeta inventory exposes the authentication block, public key, public key metadata, and decoded descriptors as stored children. AVB footers on partition images other than boot images are out of scope.",
     "1 declared vbmeta authentication range(s), the first at file offset 272, overlap bytes already claimed by another declared authentication range.",
-  );
-  expect(snapshot.limitations.join(" ")).toContain(
-    "16 byte(s) in 1 range(s), the first at file offset 304, inside the vbmeta authentication block",
-  );
+    ANDROID_VBMETA_LIMITATIONS.untrusted,
+    ANDROID_VBMETA_LIMITATIONS.unverified,
+  ]);
 });
 
 it("reports complete coverage for a zero-padded authentication block with a zero-size signature", async () => {
@@ -388,9 +393,11 @@ it("reports complete coverage for a zero-padded authentication block with a zero
     await writeCarrier("authentication-zero-sig.img", bytes),
   );
   expect(snapshot.coverage.status).toBe("complete");
-  expect(snapshot.limitations).toEqual(
-    expect.arrayContaining(Object.values(ANDROID_VBMETA_LIMITATIONS)),
-  );
+  expect(snapshot.limitations).toEqual([
+    "Android vbmeta inventory exposes the authentication block, public key, public key metadata, and decoded descriptors as stored children. AVB footers on partition images other than boot images are out of scope.",
+    ANDROID_VBMETA_LIMITATIONS.untrusted,
+    ANDROID_VBMETA_LIMITATIONS.unverified,
+  ]);
 });
 
 it.each([0, 1])(

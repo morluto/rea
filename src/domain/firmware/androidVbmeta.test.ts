@@ -983,4 +983,22 @@ it("keeps zero-padded authentication blocks and zero-size ranges accounted", () 
     ANDROID_VBMETA_LIMITATIONS.unverified,
     ANDROID_VBMETA_LIMITATIONS.untrusted,
   ]);
+
+  const reversedAdjacent = parsed(
+    Buffer.concat([
+      androidVbmetaHeader({
+        authenticationDataBlockSize: 64,
+        hashOffset: 32,
+        hashSize: 32,
+        signatureOffset: 0,
+        signatureSize: 32,
+      }),
+      Buffer.alloc(64, 0xaa),
+    ]),
+  );
+  expect(reversedAdjacent.authenticationAccounted).toBe(true);
+  expect(reversedAdjacent.limitations).toEqual([
+    ANDROID_VBMETA_LIMITATIONS.unverified,
+    ANDROID_VBMETA_LIMITATIONS.untrusted,
+  ]);
 });
