@@ -119,9 +119,15 @@ Call `analyze_javascript_application` with `detail: "summary"` and omit
 When the reader is loaded and the response has room, the second MCP text
 block contains a JSON `example`. Pass that object's `name` and `arguments`
 to the MCP client to read root package metadata. Keep `arguments.source`
-and change `arguments.view` to ask a different question. An empty page
-can mean `source_paths` excluded `package.json`. Check the source selection
-before interpreting an empty result.
+and change `arguments.view` to ask a different question.
+
+The example filters for `where.kinds: ["package"]`. If it returns an empty
+page, keep `where.paths: ["package.json"]`, remove `where.kinds` and set
+`property_keys: ["text_status", "operation"]`. An `artifact` row with
+`text_status: "outside-analysis-scope"` means REA inventoried the manifest
+but skipped its contents. An `unknown` row can identify the operation
+`select-javascript-sources`. Add `package.json` to `source_paths`, rerun
+the analysis and query the new parent for package metadata.
 
 If the client shows only structured content, use
 `normalized_result.parent_evidence_id` for the complete analysis. The
