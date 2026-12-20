@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Match text in recorded update values even when it contains quotes or backslashes. Ignore matches in property names. Thanks @Plastic-time.
+- Match text in recorded update values even when it contains quotes or backslashes. Ignore matches in property names. [#22807](https://github.com/morluto/rea/pull/22807). Thanks @Plastic-time.
 
 - Preserve vertical tabs at the edges of Markdown table headers and cells. [#22678](https://github.com/morluto/rea/pull/22678). Thanks @Plastic-time.
 
