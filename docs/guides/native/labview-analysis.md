@@ -70,8 +70,10 @@ return complete Evidence within the transport limit.
 MCP transport limit. With `detail: "summary"`, the reply carries the container,
 version and heap facts with block and section counts. The complete inventory
 stays in retained Evidence. Page it with `inspect_analysis_view` kind
-`labview-artifact`, collection `blocks` or `sections` (optionally filtered to one
-four-character `block`), or read it whole with kind `evidence-json`. The CLI
+`labview-artifact`, collection `blocks` or `sections`, or read it whole with kind
+`evidence-json`. The `sections` collection accepts an optional exact
+four-character `block` filter; that filter on a `blocks` page is refused as
+invalid input. The CLI
 takes `--detail` and `--evidence_output` the same way.
 
 ## Coding and decoding
