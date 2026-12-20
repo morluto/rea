@@ -409,6 +409,72 @@ it("inventories side branches and paginated credits, then checks and renders syn
   ).rejects.toMatchObject({ stderr: expect.stringContaining("EEXIST") });
 });
 
+it("checks direct contributor credit for mixed-case commit references", async () => {
+  if (!seed) throw new Error("Release notes seed was not initialized");
+  const { directory, base } = seed;
+  const target = await git(directory, ["rev-parse", "HEAD^1"]);
+  const root = await createTestTempDirectory("rea-direct-credit-");
+  const manifest = join(root, "inventory.json");
+  const notes = join(root, "notes.md");
+  const subject = "fix: direct improvement";
+  await writeFile(
+    manifest,
+    JSON.stringify({
+      schemaVersion: 1,
+      repository: "fixture/rea",
+      version: "6.4.0",
+      base,
+      target,
+      pullRequests: [],
+      commits: [
+        {
+          sha: target,
+          subject,
+          body: subject + "\n",
+          parents: [base],
+          authors: [author("dana")],
+          pullRequests: [],
+        },
+      ],
+    }),
+  );
+  const { stdout: record } = await exec(
+    process.execPath,
+    [cli, "record", "--manifest", manifest, "--summary"],
+    { cwd: directory },
+  );
+  const check = async (bullet: string) => {
+    await writeFile(
+      notes,
+      `## [6.4.0]\n\n### Highlights\n\n- ${bullet}\n\n### Changes\n\n### Fixes\n\n${record}`,
+    );
+    return exec(
+      process.execPath,
+      [cli, "check", "--manifest", manifest, "--notes", notes],
+      { cwd: directory },
+    );
+  };
+  const url = "https://github.com/fixture/rea/commit/";
+  const link = url + target.toUpperCase();
+  for (const reference of [
+    `[fix](${link})`,
+    url + target.slice(0, 12).toUpperCase(),
+    url.replace("github.com", "GitHub.com") + target,
+  ]) {
+    await expect(check(reference)).rejects.toMatchObject({
+      stderr: expect.stringContaining(
+        `Missing Thanks @dana for commit ${target}`,
+      ),
+    });
+  }
+  await check(`[fix](${link}). Thanks @dana.`);
+  await check(link.replace("fixture/rea", "other/rea"));
+  await check(url + "ABCDEF9g");
+  await expect(check(url + "ABCDEF9")).rejects.toMatchObject({
+    stderr: expect.stringContaining("Unknown or ambiguous release commit"),
+  });
+});
+
 it("rejects lost grouped credits, fabricated references, bots, and stale PR bodies", async () => {
   const f = await fixture();
   const directLink =
