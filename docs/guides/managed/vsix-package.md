@@ -101,6 +101,13 @@ whitespace. For an exact `%key%` title, `default_title` records the matching
 default string from `extension/package.nls.json` when available within the
 manifest budget. A title such as `" %key% "` stays literal.
 
+For `menus`, the count in `contributes.keys` measures the number of
+menu locations declared. For example, two commands listed under
+`"editor/title"` alone give a count of 1. Adding `"commandPalette": []`
+raises it to 2 without adding any menu items. To count placements, read
+the arrays under `contributes.menus` in `extension/package.json`.
+`commands_total` counts command declarations independently.
+
 If `default_title` is missing, check `limitations`. REA applies
 `max_manifest_bytes` separately to reading the default catalog and to the
 combined JSON string sizes of the titles it returns. Each use of a translation
