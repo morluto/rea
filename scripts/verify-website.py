@@ -449,7 +449,9 @@ def checked_png_info(path, label, kind, *, expected_size=None):
 
 def check_contributor_grid(directory):
     people = ranked_contributors(read_contributors(directory / "people.json"))
-    info = checked_png_info(directory / "avatars.png", "contributors/avatars.png", "Contributor grid")
+    from website_contributor_grid import grid_size
+    info = checked_png_info(directory / "avatars.png", "contributors/avatars.png", "Contributor grid",
+                            expected_size=grid_size(len(people)))
     if info.get("contributor_ids") != ",".join(str(p["id"]) for p in people):
         raise ValueError("Contributor grid differs from the directory; refresh contributors.")
 
