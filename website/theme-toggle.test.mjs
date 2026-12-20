@@ -498,3 +498,25 @@ await test("printing Aegis keeps the calculation and captions without the intera
   await page.emulateMedia({ media: "screen" });
   assert.equal(await controls.filter({ visible: true }).count(), 6);
 });
+
+await test("canceling a theme switch leaves the page and saved choice intact", async (t) => {
+  const page = await openThemePage(t, (route) => route.abort());
+  await page.goto(origin);
+  const toggle = page.locator("[data-theme-toggle]");
+  await toggle.click();
+  await page.evaluate(() => {
+    document.addEventListener("click", (event) => event.preventDefault(), {
+      capture: true,
+      once: true,
+    });
+  });
+  await toggle.press("Enter");
+  assert.equal(await toggle.getAttribute("aria-label"), "Switch to dark mode");
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
+  assert.equal(
+    await page.evaluate(() => localStorage.getItem("rea-theme")),
+    "light",
+  );
+  await toggle.click();
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
+});
