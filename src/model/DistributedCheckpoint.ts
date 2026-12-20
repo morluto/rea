@@ -47,11 +47,15 @@ const NAMED_LIMIT = 8;
 const text = (node: PickleNode | undefined): string | undefined =>
   node?.kind === "str" ? node.value : undefined;
 
-const stringList = (node: PickleNode | undefined): string[] | undefined => {
+const stringList = (
+  node: PickleNode | undefined,
+  budget: ModelReportBudget,
+): string[] | undefined => {
   if (node?.kind !== "list" && node?.kind !== "tuple") return undefined;
   const items: string[] = [];
   for (const item of node.items) {
     if (item.kind !== "str") return undefined;
+    budget.charge(24 + 2 * item.value.length);
     items.push(item.value);
   }
   return items;
@@ -126,6 +130,63 @@ const readDtypeName = (node: PickleNode | undefined): string | undefined => {
     : (calleeName(dtypeNode) ?? undefined);
 };
 
+const splitWindowsRoot = (path: string): { drive: string; rooted: boolean } => {
+  if (/^[A-Za-z]:/u.test(path)) {
+    const rest = path.slice(2);
+    return {
+      drive: path.slice(0, 2),
+      rooted: rest.startsWith("\\") || rest.startsWith("/"),
+    };
+  }
+  const unc = /^(\\\\[^\\]+\\[^\\]+)/u.exec(path);
+  if (unc !== null) return { drive: unc[1]!, rooted: true };
+  return {
+    drive: "",
+    rooted: path.startsWith("\\") || path.startsWith("/"),
+  };
+};
+
+const joinWindowsParts = (parts: readonly string[]): string => {
+  let result = parts[0]!;
+  for (let index = 1; index < parts.length; index++) {
+    const raw = parts[index]!;
+    if (raw.length === 0) continue;
+    const next = raw.replaceAll("/", "\\");
+    const nextRoot = splitWindowsRoot(next);
+    if (nextRoot.drive.length > 0) {
+      result = next;
+    } else if (nextRoot.rooted) {
+      result = splitWindowsRoot(result).drive + next;
+    } else if (
+      result.length === 0 ||
+      result.endsWith("\\") ||
+      result.endsWith("/") ||
+      /^[A-Za-z]:$/u.test(result)
+    ) {
+      result += next;
+    } else {
+      result += `\\${next}`;
+    }
+  }
+  return result;
+};
+
+const joinPosixParts = (parts: readonly string[]): string => {
+  let result = parts[0]!;
+  for (let index = 1; index < parts.length; index++) {
+    const next = parts[index]!;
+    if (next.length === 0) continue;
+    if (next.startsWith("/")) {
+      result = next;
+    } else if (result.endsWith("/")) {
+      result += next;
+    } else {
+      result += `/${next}`;
+    }
+  }
+  return result;
+};
+
 const readCheckpointId = (node: PickleNode | undefined): string | null => {
   if (node === undefined || node.kind === "none") return null;
   if (node.kind === "str") return node.value;
@@ -142,20 +203,7 @@ const readCheckpointId = (node: PickleNode | undefined): string | null => {
   }
   if (parts.length === 0) return ".";
   if (parts.length === 1) return parts[0]!;
-  const sep = isWindows ? "\\" : "/";
-  let result = parts[0]!;
-  for (let index = 1; index < parts.length; index++) {
-    const next = parts[index]!;
-    if (next.length === 0) continue;
-    if (next.startsWith(sep)) {
-      result = next;
-    } else if (result.endsWith(sep)) {
-      result += next;
-    } else {
-      result += sep + next;
-    }
-  }
-  return result;
+  return isWindows ? joinWindowsParts(parts) : joinPosixParts(parts);
 };
 
 const readStorageMeta = (
@@ -175,7 +223,6 @@ const readStorageMeta = (
   const checkpoint_id = readCheckpointId(state.get("checkpoint_id"));
   const save_id = text(state.get("save_id")) ?? null;
   const load_id = text(state.get("load_id")) ?? null;
-  const modules = stringList(state.get("modules")) ?? [];
   budget.charge(
     128 +
       2 *
@@ -183,7 +230,7 @@ const readStorageMeta = (
           (save_id?.length ?? 0) +
           (load_id?.length ?? 0)),
   );
-  for (const module of modules) budget.charge(16 + 2 * module.length);
+  const modules = stringList(state.get("modules"), budget) ?? [];
   return { checkpoint_id, save_id, load_id, modules };
 };
 
@@ -430,17 +477,17 @@ export const readDistributedCheckpoint = (
         unreadableStorageRows.push(fqn);
         continue;
       }
-      const rawTransforms = infoState?.get("transform_descriptors");
-      const transformDescriptors =
-        rawTransforms === undefined || rawTransforms.kind === "none"
-          ? null
-          : (stringList(rawTransforms) ?? null);
       if (!declaredFqns.has(fqn)) undeclaredStorageFqns.push(fqn);
       budget.charge(
         160 +
           2 * (fqn.length + relativePath.length) +
           24 * (chunkOffset?.length ?? 0),
       );
+      const rawTransforms = infoState?.get("transform_descriptors");
+      const transformDescriptors =
+        rawTransforms === undefined || rawTransforms.kind === "none"
+          ? null
+          : (stringList(rawTransforms, budget) ?? null);
       storages.push({
         index: storages.length,
         fqn,

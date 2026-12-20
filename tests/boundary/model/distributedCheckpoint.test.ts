@@ -295,7 +295,14 @@ describe("PyTorch distributed checkpoint (.metadata) oracle", () => {
       expect(result.summary.distributed_checkpoint).toEqual({
         root_class: "torch.distributed.checkpoint.metadata.Metadata",
         version: fixture.expected.version,
-        storage_meta: fixture.expected.storage_meta,
+        storage_meta:
+          fixture.expected.storage_meta === null
+            ? null
+            : {
+                ...fixture.expected.storage_meta,
+                module_count: fixture.expected.storage_meta.modules.length,
+                modules_omitted: 0,
+              },
         bytes_entry_count: fixture.expected.bytes_entries.length,
         chunk_count: fixture.expected.chunks.length,
         storage_count: fixture.expected.storages.length,
@@ -445,6 +452,236 @@ describe("PyTorch distributed checkpoint structure and controls", () => {
           !c.allow_listed,
       ),
     ).toBe(true);
+  });
+
+  it.each([
+    {
+      label: "drive-relative two-part",
+      parts: ["C:", "run-1"],
+      expected: "C:run-1",
+    },
+    {
+      label: "drive-relative multi-part",
+      parts: ["C:", "run-1", "sub"],
+      expected: "C:run-1\\sub",
+    },
+    {
+      label: "root-relative on existing drive",
+      parts: ["C:\\ckpt", "\\abs"],
+      expected: "C:\\abs",
+    },
+    {
+      label: "drive override",
+      parts: ["C:\\ckpt", "D:other"],
+      expected: "D:other",
+    },
+  ])(
+    "preserves Windows checkpoint_id semantics ($label)",
+    async ({ parts, expected }) => {
+      const pathCall =
+        parts.length === 2
+          ? pickle(
+              op.global("pathlib", "PureWindowsPath"),
+              op.shortUnicode(parts[0]!),
+              op.shortUnicode(parts[1]!),
+              op.tuple2,
+              op.reduce,
+            )
+          : pickle(
+              op.global("pathlib", "PureWindowsPath"),
+              op.mark,
+              ...parts.map((part) => op.shortUnicode(part)),
+              op.tuple,
+              op.reduce,
+            );
+      const bytes = buildDcpPickle(
+        "torch.distributed.checkpoint.metadata",
+        "Metadata",
+        [
+          [op.shortUnicode("state_dict_metadata"), op.emptyDict],
+          [
+            op.shortUnicode("storage_meta"),
+            newObj(
+              "torch.distributed.checkpoint.metadata",
+              "StorageMeta",
+              dictNode([[op.shortUnicode("checkpoint_id"), pathCall]]),
+            ),
+          ],
+        ],
+      );
+      const report = await inspectBytes(bytes);
+      expect(report.distributed_checkpoint?.storage_meta?.checkpoint_id).toBe(
+        expected,
+      );
+    },
+  );
+
+  it("charges shared transform_descriptors expansions against the report budget", async () => {
+    const descriptor = op.unicode("d".repeat(2000));
+    const sharedInfo = pickle(
+      newObj(
+        "torch.distributed.checkpoint.filesystem",
+        "_StorageInfo",
+        dictNode([
+          [op.shortUnicode("relative_path"), op.shortUnicode("__0_0.distcp")],
+          [op.shortUnicode("offset"), op.int(0)],
+          [op.shortUnicode("length"), op.int(64)],
+          [
+            op.shortUnicode("transform_descriptors"),
+            pickle(
+              op.emptyList,
+              op.mark,
+              descriptor,
+              op.binput(1),
+              ...Array.from({ length: 99 }, () => op.binget(1)),
+              op.appends,
+            ),
+          ],
+        ]),
+      ),
+      op.binput(2),
+    );
+    const storageEntries: (readonly [Buffer, Buffer])[] = Array.from(
+      { length: 120 },
+      (_, idx) => [
+        metadataIndex(`t.${String(idx)}`, null, null),
+        idx === 0 ? sharedInfo : op.binget(2),
+      ],
+    );
+    const bytes = buildDcpPickle(
+      "torch.distributed.checkpoint.metadata",
+      "Metadata",
+      [
+        [op.shortUnicode("state_dict_metadata"), op.emptyDict],
+        [op.shortUnicode("storage_data"), dictNode(storageEntries)],
+      ],
+    );
+    const dir = await createTestTempDirectory("rea-dcp-descriptors-budget-");
+    const path = join(dir, "sample.metadata");
+    await writeFile(path, bytes);
+    const provider = new ModelArtifactProvider();
+    try {
+      const result = await provider.inspect({ path, hash: "header" });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error._tag).toBe("AnalysisResourceConstraintError");
+      expect(result.error.message).toContain("32 MiB");
+    } finally {
+      await provider.close();
+    }
+  });
+
+  it("bounds storage_meta.modules in compact summary and tensor pages while keeping complete Evidence intact", async () => {
+    const modules = Array.from(
+      { length: 25 },
+      (_, i) => `pkg.mod_${String(i)}`,
+    );
+    const bytes = buildDcpPickle(
+      "torch.distributed.checkpoint.metadata",
+      "Metadata",
+      [
+        [
+          op.shortUnicode("state_dict_metadata"),
+          dictNode([
+            [
+              op.shortUnicode("w"),
+              tensorMeta("float32", [4], [{ offsets: [0], sizes: [4] }]),
+            ],
+          ]),
+        ],
+        [
+          op.shortUnicode("storage_meta"),
+          newObj(
+            "torch.distributed.checkpoint.metadata",
+            "StorageMeta",
+            dictNode([
+              [op.shortUnicode("checkpoint_id"), op.shortUnicode("/tmp/ckpt")],
+              [
+                op.shortUnicode("modules"),
+                pickle(
+                  op.emptyList,
+                  op.mark,
+                  ...modules.map((m) => op.shortUnicode(m)),
+                  op.appends,
+                ),
+              ],
+            ]),
+          ),
+        ],
+      ],
+    );
+    const report = await inspectBytes(bytes);
+    expect(report.distributed_checkpoint?.storage_meta?.modules).toEqual(
+      modules,
+    );
+
+    const evidence = createModelArtifactEvidence(
+      report,
+      MODEL_ARTIFACT_PROVIDER_IDENTITY,
+      { path: report.artifact.path, hash: "header" },
+    );
+    const summary = await inspectAnalysisView(
+      {
+        source: {
+          kind: "retained-evidence",
+          evidence_id: evidence.evidence_id,
+        },
+        view: { kind: "summary" },
+      },
+      (id) => (id === evidence.evidence_id ? evidence : undefined),
+    );
+    if (!summary.ok) throw summary.error;
+    const summaryResult = summary.value.normalized_result as {
+      summary: {
+        distributed_checkpoint: {
+          storage_meta: {
+            modules: string[];
+            module_count: number;
+            modules_omitted: number;
+          };
+        };
+      };
+    };
+    expect(
+      summaryResult.summary.distributed_checkpoint.storage_meta,
+    ).toMatchObject({
+      modules: modules.slice(0, 16),
+      module_count: 25,
+      modules_omitted: 9,
+    });
+
+    const page = await inspectAnalysisView(
+      {
+        source: {
+          kind: "retained-evidence",
+          evidence_id: evidence.evidence_id,
+        },
+        view: {
+          kind: "model-artifact",
+          collection: "tensors",
+          offset: 0,
+          limit: 1,
+        },
+      },
+      (id) => (id === evidence.evidence_id ? evidence : undefined),
+    );
+    if (!page.ok) throw page.error;
+    const pageResult = page.value.normalized_result as {
+      model: {
+        distributed_checkpoint: {
+          storage_meta: {
+            modules: string[];
+            module_count: number;
+            modules_omitted: number;
+          };
+        };
+      };
+    };
+    expect(pageResult.model.distributed_checkpoint.storage_meta).toMatchObject({
+      modules: modules.slice(0, 16),
+      module_count: 25,
+      modules_omitted: 9,
+    });
   });
 
   it("rejects non-DCP state_dict_metadata values from another module", async () => {

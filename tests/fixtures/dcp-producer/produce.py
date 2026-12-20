@@ -200,6 +200,16 @@ def build_oracle() -> dict:
     }
 
 
+def comparable_expected(expected: dict) -> dict:
+    normalized = json.loads(json.dumps(expected))
+    storage_meta = normalized.get("storage_meta")
+    if isinstance(storage_meta, dict):
+        for field in ("checkpoint_id", "save_id"):
+            if storage_meta.get(field) is not None:
+                storage_meta[field] = "<dynamic>"
+    return normalized
+
+
 def main() -> int:
     oracle = build_oracle()
     if "--check" in sys.argv[1:]:
@@ -208,8 +218,16 @@ def main() -> int:
             print("oracle case count differs", file=sys.stderr)
             return 1
         for prev, curr in zip(existing["cases"], oracle["cases"]):
-            for key in ("tensors", "bytes_entries", "chunks"):
-                if prev["expected"][key] != curr["expected"][key]:
+            if prev["name"] != curr["name"]:
+                print(
+                    f"oracle case name mismatch: {prev['name']} != {curr['name']}",
+                    file=sys.stderr,
+                )
+                return 1
+            prev_norm = comparable_expected(prev["expected"])
+            curr_norm = comparable_expected(curr["expected"])
+            for key in sorted(set(prev_norm) | set(curr_norm)):
+                if prev_norm.get(key) != curr_norm.get(key):
                     print(f"mismatch in {prev['name']}.{key}", file=sys.stderr)
                     return 1
         print("oracle structural check passed")

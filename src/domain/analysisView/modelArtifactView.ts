@@ -12,6 +12,7 @@ import {
   modelSourceSchema,
   pickleSchema,
   pytorchSchema,
+  dcpStorageMetaSchema,
   distributedCheckpointSchema,
   type ModelArtifact,
 } from "../model/modelArtifact.js";
@@ -49,9 +50,22 @@ const pytorchSummarySchema = pytorchSchema.omit({ storages: true }).extend({
   record_count: z.number().int().nonnegative(),
   records_omitted: z.number().int().nonnegative(),
 });
-const distributedCheckpointSummarySchema = distributedCheckpointSchema
-  .omit({ bytes_entries: true, chunks: true, storages: true })
+const dcpStorageMetaSummarySchema = dcpStorageMetaSchema
+  .omit({ modules: true })
   .extend({
+    modules: z.array(z.string()),
+    module_count: z.number().int().nonnegative(),
+    modules_omitted: z.number().int().nonnegative(),
+  });
+const distributedCheckpointSummarySchema = distributedCheckpointSchema
+  .omit({
+    bytes_entries: true,
+    chunks: true,
+    storages: true,
+    storage_meta: true,
+  })
+  .extend({
+    storage_meta: dcpStorageMetaSummarySchema.nullable(),
     bytes_entry_count: z.number().int().nonnegative(),
     chunk_count: z.number().int().nonnegative(),
     storage_count: z.number().int().nonnegative(),
@@ -144,7 +158,24 @@ const summarizeModel = (
           distributed_checkpoint: {
             root_class: distributedCheckpoint.root_class,
             version: distributedCheckpoint.version,
-            storage_meta: distributedCheckpoint.storage_meta,
+            storage_meta:
+              distributedCheckpoint.storage_meta === null
+                ? null
+                : (({ items, omitted }) => ({
+                    checkpoint_id:
+                      distributedCheckpoint.storage_meta!.checkpoint_id,
+                    save_id: distributedCheckpoint.storage_meta!.save_id,
+                    load_id: distributedCheckpoint.storage_meta!.load_id,
+                    modules: [...items],
+                    module_count:
+                      distributedCheckpoint.storage_meta!.modules.length,
+                    modules_omitted: omitted,
+                  }))(
+                    boundedList(
+                      distributedCheckpoint.storage_meta.modules,
+                      SUMMARY_RECORD_LIMIT,
+                    ),
+                  ),
             bytes_entry_count: distributedCheckpoint.bytes_entries.length,
             chunk_count: distributedCheckpoint.chunks.length,
             storage_count: distributedCheckpoint.storages.length,

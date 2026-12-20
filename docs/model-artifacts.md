@@ -464,7 +464,8 @@ set to `4`.
   complete Evidence adds `distributed_checkpoint` with `root_class`, `version`,
   `storage_meta` (recording writer-side `checkpoint_id` as text without opening
   it, `save_id`, `load_id`, and `modules`), `bytes_entries`, `chunks`, and
-  `storages`. Compact summaries retain `root_class`, `version`, `storage_meta`,
+  `storages`. Compact summaries retain `root_class`, `version`, `storage_meta`
+  (with a bounded `modules` preview plus `module_count` and `modules_omitted`),
   and entry/chunk/storage counts. Sibling `.distcp` shard files are never
   opened, so `coverage.storage_sizes` and `coverage.tensor_ranges` remain
   `partial`. Rank mismatches, chunks extending outside their tensor's global
