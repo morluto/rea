@@ -438,6 +438,38 @@ await test("new-tab fragment links leave disclosures closed in the current tab",
   await page.locator("#entry").waitFor({ timeout: 3000 });
 });
 
+await test("home navigation focuses the hero heading before the nested setup instructions", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html>
+    <details data-home-nav>
+      <summary><span data-home-nav-current>Sections</span></summary>
+      <a href="#setup">Set up REA</a>
+    </details>
+    <section id="setup">
+      <h1>Reverse engineer anything.</h1>
+      <a href="#install">Install</a>
+      <div id="install" style="margin-top:120vh"><h2>Set up REA</h2></div>
+    </section>
+    <script defer src="main.js"></script><script type="module" src="home.js"></script>`,
+  );
+  await page.locator("summary").press("Enter");
+  await page.locator('a[href="#setup"]').press("Enter");
+  const heading = page.locator("#setup :focus");
+  await heading.waitFor({ timeout: 3000 });
+  assert.ok(
+    await heading.evaluate(
+      (node) => node.getBoundingClientRect().top < innerHeight,
+    ),
+  );
+  await page.keyboard.press("Tab");
+  assert.equal(await page.locator(":focus").textContent(), "Install");
+});
+
 await test("home navigation preserves the tab order of focusable destinations", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
@@ -992,5 +1024,29 @@ await test("back-to-top preserves scroll for other windows and focuses the brand
     await page
       .locator(".brand")
       .evaluate((link) => link === document.activeElement),
+  );
+});
+
+await test("home navigation ignores fragments resolved to another document", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html><head><base href="/other/"></head>
+      <body><details data-home-nav>
+      <summary><span data-home-nav-current>Menu</span></summary>
+      <a href="#entry">Other entry</a></details>
+      <section id="entry"><h2>Local entry</h2></section>
+      <script defer src="/main.js"></script><script type="module" src="/home.js"></script>`,
+  );
+  assert.equal(
+    await page.locator("[data-home-nav-current]").textContent(),
+    "Menu",
+  );
+  assert.equal(
+    await page.locator("[data-home-nav] a").getAttribute("aria-current"),
+    null,
   );
 });

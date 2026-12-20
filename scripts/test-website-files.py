@@ -938,6 +938,22 @@ class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
             "valid.svg: missing local target: missing.png",
         ])
 
+    def test_inline_foreign_ids_follow_document_token_rules(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<svg><g id="two words"/><path id/><path id="icon&#160;"/></svg>'
+                '<math><mi id="bad&#9;tab">x</mi></math>'
+                '<template><svg><g id="not active"/></svg></template>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "invalid HTML ID" in error], [
+            "index.html: invalid HTML ID 'two words'",
+            "index.html: invalid HTML ID ''",
+            "index.html: invalid HTML ID 'bad\\ttab'",
+        ])
+
     def test_standalone_svg_ids_must_be_nonempty_tokens(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

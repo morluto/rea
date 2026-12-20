@@ -543,6 +543,14 @@ does not prove that an access is slotless. New access nodes record
 `property_slot_resolution` independently of whether capacity permitted retaining
 the resolved slot node or its relations.
 
+For an unresolved read, set the property seed's `name` to the last
+element of `properties.property_path`. For example, use
+`{"kind":"property","name":"ACCELERATION"}` for `this.config.ACCELERATION`.
+The name `config.ACCELERATION` selects a literal key such as
+`this["config.ACCELERATION"]` instead. If several reads end in the same
+key, check the full path and source range of each seed node before
+attributing a read to a particular receiver.
+
 ## Version comparison
 
 REA pairs entities only when a tier produces one unique candidate on each side.
@@ -849,6 +857,23 @@ one exists. With `--no-retain`, a zero cache allowance, or a failed save, the CL
 may return `delivery.retained: "not-retained"` with no paging call. Use
 `delivery.rerun.complete` to request full output or `delivery.rerun.retained` to
 save the complete Evidence to a new bundle.
+
+If an automatic CLI summary saved as `reply.json` includes an
+`evidence-file` source in `delivery.next.arguments`, you can inspect
+module references without rerunning the analysis. Passing the whole reply
+to `inspect-analysis-view` returns `invalid_request`. Keep the source,
+including its file path and Evidence ID, and replace just the view:
+
+```bash
+jq -e '.delivery.next.arguments
+  | select(.source.kind == "evidence-file")
+  | .view = {kind: "javascript", collection: "modules", projection: "references", limit: 8}' \
+  reply.json > modules.json &&
+  rea inspect-analysis-view modules.json --json
+```
+
+The result's `normalized_result.parent_evidence_id` should match
+`summary.normalized_result.parent_evidence_id` in `reply.json`.
 
 For a small working example, run these commands in an empty directory:
 

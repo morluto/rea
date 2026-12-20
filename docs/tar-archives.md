@@ -36,7 +36,7 @@ The root occurrence's `format_metadata` (`kind: "tar"`) records:
 
 - `compression`: `none` or `gzip`.
 - `dialects`: the header magics seen (`ustar`, `gnu`).
-- `pax_headers` and `member_count`.
+- `pax_headers` counts pax headers separately. `member_count` counts listed members and excludes traversal omissions.
 - `tar_stream_bytes`: tar bytes examined, which is the decompressed size for gzip.
 - `end_state` and `end_offset`: where the walk stopped. `end-marker` means two consecutive 512-byte zero blocks. `eof` means the stream ended at a header boundary without reaching a zero block. When the walk encounters a zero block at a header boundary, `end_offset` identifies the first block of that marker attempt. `malformed` and `truncated` are described below.
 - `trailing_nonzero_bytes`: non-zero bytes after the first zero block, or trailing non-zero bytes after the gzip stream.
@@ -50,7 +50,15 @@ otherwise equal builds, so it does not compare them. For stored tar,
 are positions in the decompressed stream, so `source_location` is null.
 
 Coverage is `complete` only when the walk reached the end-of-archive marker
-and only zero bytes follow it.
+and only zero bytes follow it. Check the traversal limitations even
+when `end_state` is `end-marker`.
+
+For example, take a ustar archive with a three-byte file `a` and a link
+`b` to `a`. A symbolic link (typeflag `2`) gives `member_count: 2` and a
+`symlink` occurrence for `b`. With a hard link (typeflag `1`) carrying no
+data, `member_count` drops to 1 and a limitation names the omitted `b`.
+Both archives reach the marker at offset 1536. Only the hard link makes
+the inspection partial.
 
 ## Compare symlinks with matching display names
 

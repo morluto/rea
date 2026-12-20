@@ -82,6 +82,7 @@ function initializeHomeNavigation() {
   const currentLabel = menu.querySelector("[data-home-nav-current]");
   if (currentLabel === null) return;
   const entries = Array.from(menu.querySelectorAll('a[href^="#"]'))
+    .filter((link) => window.isSameDocumentFragment?.(link))
     .map((link) => {
       const fragment = link.getAttribute("href").slice(1).split(":~:", 1)[0];
       let target = document.getElementById(fragment);
@@ -157,7 +158,7 @@ function initializeHomeNavigation() {
     link.addEventListener("click", (event) => {
       if (!window.isPlainFragmentClick?.(event)) return;
       if (!sidebarLayout) menu.open = false;
-      const heading = target.querySelector("h2") ?? target;
+      const heading = target.querySelector("h1, h2") ?? target;
       if (heading.tabIndex < 0 && !heading.hasAttribute("tabindex"))
         heading.setAttribute("tabindex", "-1");
       window.requestAnimationFrame(() =>

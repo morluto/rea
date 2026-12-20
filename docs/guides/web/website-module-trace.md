@@ -21,6 +21,21 @@ REA_BROWSER_EXECUTABLE=/absolute/path/to/chrome \
   --json
 ```
 
+Unavailable scripts still occupy positions in the manifest. To list
+traceable files with their original indices, number the entries before
+filtering them:
+
+```bash
+jq -r '.scripts | to_entries[] | select(.value.content.state == "exported")
+  | [.key, .value.content.relative_path] | @tsv' /analysis/export/manifest.json
+```
+
+For example, if the first of two scripts is unavailable, the only exported
+file has index 1. Index 0 returns `capability_unavailable` with
+`details.reason: "selected_source_unavailable"`. Index 2 returns
+`invalid_request` with `reason: "out_of_range"` and `maximum: 1` in
+`details.issues`.
+
 The CLI resolves a relative manifest path against the current working
 directory. To use an import map, supply both `--import-map-path` with an
 absolute local path and `--import-map-base-url` with the HTTP(S) base used

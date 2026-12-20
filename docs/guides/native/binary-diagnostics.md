@@ -448,10 +448,16 @@ the file:
 ```
 
 `collection` is `blocks` or `runs`; `limit` defaults to 256. Continue with
-`coverage.next_offset`. Blocks are contiguous from the window start, so the
-block at file offset `x` has index `(x - window.offset) / block_size`; run
-boundaries are always block boundaries. On the CLI, add `--evidence_output
-PATH` to keep the complete record and page it with an `evidence-file` source.
+`coverage.next_offset`. On the CLI, add `--evidence_output PATH` to keep
+the complete record and page it with an `evidence-file` source.
+
+To find the block containing a byte at file offset `x` inside the selected
+window, use `floor((x - window.offset) / block_size)` as the zero-based
+`blocks` view offset. For example, a 513-byte window starting at byte 3
+with 256-byte blocks covers bytes 3 through 515. Byte 260 falls
+in block 1. A page with `offset: 1` and `limit: 1` returns a row starting at file
+offset 259 and `coverage.next_offset: 2`. Use that offset to fetch the final
+one-byte block at byte 515. Runs align with block boundaries.
 
 Reads use one block-sized buffer and a 256-entry histogram. Complete Evidence
 can become very large because it includes one row per selected block, and
