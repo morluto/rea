@@ -3664,6 +3664,21 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                              ["guide-search.json: duplicate guide section: demo.html#s%74ep"])
             self.assertIn("guide-search.json: missing HTML fragment: demo.html#old", errors)
 
+    def test_guide_search_distinguishes_authored_top_from_page_start(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text('<head><meta name="guide-search" content="guide-search.json"></head>')
+            (site / "demo.html").write_text('<h2 id="top">Actual section</h2>')
+            routes = ("demo.html", "demo.html#top", "demo.html#TOP", "demo.html#%54op")
+            (site / "guide-search.json").write_text(json.dumps([
+                {"title": route, "path": route, "sections": []} for route in routes
+            ]))
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "duplicate guide path" in e], [
+                "guide-search.json: duplicate guide path: demo.html#TOP",
+                "guide-search.json: duplicate guide path: demo.html#%54op",
+            ])
+
     def test_guide_results_report_duplicate_routes_and_keep_checking_sections(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
