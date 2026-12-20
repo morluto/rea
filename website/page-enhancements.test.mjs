@@ -27,7 +27,9 @@ const element = (tag, onAttribute) => ({
   closest(selector) {
     return selector === ".article-section[id]" ? this.section : null;
   },
-  addEventListener() {},
+  addEventListener(name, handler) {
+    this[name] = handler;
+  },
 });
 
 await test(
@@ -66,8 +68,8 @@ await test(
       requestAnimationFrame: (callback) => callback(),
       scrollY: 0,
       innerHeight: 800,
-      location: { hash: "" },
-      history: { replaceState() {} },
+      location: { hash: "", href: "https://rea.tools/guide/" },
+      history: { replaceState: t.mock.fn() },
     };
     const saved = { document: globalThis.document, window: globalThis.window };
     globalThis.document = document;
@@ -94,6 +96,20 @@ await test(
     );
     assert.equal(message, "Page label translation failed");
     assert.ok(cause instanceof SyntaxError);
+
+    const denied = () => {
+      throw new DOMException("Access denied", "NotAllowedError");
+    };
+    const toast = body.children.find((child) => child.className === "toast");
+    t.mock.getter(globalThis, "navigator", () => ({
+      clipboard: { writeText: denied },
+    }));
+    headings[0].children[0].click();
+    assert.equal(toast.textContent, "Link added to address bar");
+    assert.equal(
+      window.history.replaceState.mock.calls[0].arguments[2],
+      "https://rea.tools/guide/#alpha",
+    );
   },
 );
 
