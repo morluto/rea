@@ -843,6 +843,7 @@
 * **mcp:** retire pending responses when stdout closes silently ([#19837](https://github.com/morluto/rea/issues/19837)) ([c5ba298](https://github.com/morluto/rea/commit/c5ba2983ebd3ab270d439c222494b764a9d4671d))
 * **mcp:** share SDK shutdown across direct and runtime close calls ([#19824](https://github.com/morluto/rea/issues/19824)) ([615efe6](https://github.com/morluto/rea/commit/615efe671501e2884c6a2a34e029fcac88644eed))
 * **mcp:** show process startup recovery in doctor ([#20661](https://github.com/morluto/rea/issues/20661)) ([d89b073](https://github.com/morluto/rea/commit/d89b0736cff3da95e4f25cf3095f505c47e753f5))
+* **mcp:** skip input validation for cancelled deferred calls ([#22524](https://github.com/morluto/rea/issues/22524)) ([02bbcde](https://github.com/morluto/rea/commit/02bbcdeb51d1cea7790b7336e8afd7d5611c3a1d))
 * **mcp:** skip selected view encoding after cancellation ([#22420](https://github.com/morluto/rea/issues/22420)) ([4d73446](https://github.com/morluto/rea/commit/4d73446c7057e5478c86042762372b837fb92c5f))
 * **mcp:** skip successful Evidence delivery after cancellation ([#22384](https://github.com/morluto/rea/issues/22384)) ([1b0cbd8](https://github.com/morluto/rea/commit/1b0cbd802c46b34772dccac44c52acfbc19842aa))
 * **mcp:** stop encoding cancelled retained Evidence reads ([#22504](https://github.com/morluto/rea/issues/22504)) ([2809166](https://github.com/morluto/rea/commit/2809166c4c1ad5eac82c69aefaaf27a790cc18b6))
