@@ -176,6 +176,7 @@ it("resolves a procedure_references name the same way in both directions", async
               conformsToInputContract: true,
               userMessage:
                 "Ghidra procedure name is ambiguous: _strcmp; select an exact entry address from [EXTERNAL:0x1, 0x1000005ac]",
+              remediationAction: "Select an exact entry address.",
             },
             [{ path: ["procedure"], reason: "invalid_value" }],
           ),
