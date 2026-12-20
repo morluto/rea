@@ -79,6 +79,8 @@ class ReadingMarkdown(MarkdownConverter):
                           lambda m: m[1] + m[2][:-1] + "\\" + m[2][-1], text, flags=re.MULTILINE)
             if "p" not in parent_tags:
                 text = escape_separator_lines(text)
+        if text.endswith("!"):
+            text = text[:-1] + r"\!"
         return text.replace("<", "&lt;")
 
     def convert_soup(self, main):
