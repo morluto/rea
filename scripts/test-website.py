@@ -3003,6 +3003,27 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             page.write_text('<html lang="zh-CN"><head><meta name="guide-search" content="../../guide-search.json"></head></html>')
             self.assertTrue(any("guide-search" in e for e in VERIFY.check_site(site)[3]))
 
+    def test_guide_results_keep_text_directives_separate_from_element_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text('<head><meta name="guide-search" content="guide-search.json"></head>')
+            (site / "demo.html").write_text(
+                '<h2 id="intro">Intro</h2><h2 id="intro:~:text=hello">Literal</h2>'
+            )
+            routes = [
+                "demo.html#intro:~:text=hello",
+                "demo.html#intro%3A~%3Atext=hello",
+                "./demo.html#%69ntro:~:text=hello",
+            ]
+            (site / "guide-search.json").write_text(json.dumps([
+                {"title": route, "path": route, "sections": []} for route in routes
+            ]))
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual(
+                [error for error in errors if "guide-search.json:" in error],
+                [f"guide-search.json: duplicate guide path: {routes[2]}"],
+            )
+
     def test_guide_results_report_duplicate_routes_and_keep_checking_sections(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -3011,9 +3032,14 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             (site / "guide-search.json").write_text(json.dumps([
                 {"title": "Demo", "path": "demo.html", "sections": []},
                 {"title": "Other", "path": "demo.html", "sections": [["Old", "old"]]},
+                {"title": "Alias", "path": "./d%65mo.html", "sections": []},
+                {"title": "Step", "path": "demo.html#step", "sections": []},
+                {"title": "Encoded", "path": "./demo.html#%73tep", "sections": []},
             ]))
             errors = VERIFY.check_site(site)[3]
             self.assertIn("guide-search.json: duplicate guide path: demo.html", errors)
+            self.assertIn("guide-search.json: duplicate guide path: ./d%65mo.html", errors)
+            self.assertIn("guide-search.json: duplicate guide path: ./demo.html#%73tep", errors)
             self.assertIn("guide-search.json: missing HTML fragment: demo.html#old", errors)
 
     def test_inline_svg_style_urls_are_checked_outside_templates(self):
