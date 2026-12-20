@@ -27,6 +27,9 @@ set to `ines`, `failure_kind` set to `truncated` and `field` set to `header`.
 The reported offset of 0 marks the start of the header. Obtain a complete
 dump before interpreting mapper flags or extracting PRG and CHR regions.
 
+Selecting a `.nes` path reports a truncated header if the file ends after
+`N`, `NE`, or `NES`. The selected name can come from a symlink.
+
 With `detail` omitted, a successful CLI inspection can return a summary
 when the complete Evidence exceeds the
 [agent result budget](reference/limits-and-recovery.md#agent-result-budget).

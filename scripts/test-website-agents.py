@@ -352,6 +352,7 @@ class AgentPublishingChecks(unittest.TestCase):
                             '<h2>Patterns</h2><p>Match <code> foo </code> or <code> a`b </code>.</p>'
                             '<p>Run <code>echo "a  b"</code> and compare <samp>  a   b  </samp>.</p>'
                             '<p>Split on <code>&#9;</code> or match <samp>&#9;name&#9;</samp>.</p>'
+                            '<p>Compare <samp>&nbsp;trace&nbsp;</samp>.</p>'
                             '<p>Use <code> </code> as a delimiter.</p><pre><code>  x</code></pre>'
                             '</section></main></body></html>')
             prepare_markdown(site)
@@ -359,7 +360,7 @@ class AgentPublishingChecks(unittest.TestCase):
             for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
                 rendered = BeautifulSoup(render_markdown(parse_markdown(content)), "html5lib")
                 self.assertEqual([node.text for node in rendered.select("p code")], [
-                    " foo ", " a`b ", 'echo "a  b"', "  a   b  ", "\t", "\tname\t", " ",
+                    " foo ", " a`b ", 'echo "a  b"', "  a   b  ", "\t", "\tname\t", "\u00a0trace\u00a0", " ",
                 ])
                 self.assertEqual(rendered.select_one("pre code").text, "  x\n")
 

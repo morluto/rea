@@ -54,6 +54,7 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
             ["Où va « Exporter les notes » ?", "french"],
             ["「Export notes」（匯出筆記）最終做了什麼？", "chinese"],
             ["Ｇｈｉｄｒａのセットアップ", "ja-ghidra"],
+            ["ഡെസ്\u200cക്\u200cടോപ്പ് ആപ്പിനായി ഒരു പരിസ്ഥിതി നിർമ്മിക്കുക", "desktop"],
             ["پیکربندی", "setup"],
             ["كتاب", "book"],
             ["Bilgisayarınızı hazırlayın", "computer"],
@@ -102,6 +103,10 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
   assert.deepEqual(await lookup("2. কোডিং"), ["#choose-agent"]);
   assert.deepEqual(await lookup("২. CSV"), ["#ask"]);
   assert.deepEqual(await lookup("৩. CSV"), []);
+  document.documentElement.lang = "ml";
+  assert.deepEqual(await lookup("ഡെസ്ക്ടോപ്പ്"), ["#desktop"]);
+  assert.deepEqual(await lookup("ഡെസ്\u200cക്\u200cടോപ്പ്"), ["#desktop"]);
+  assert.deepEqual(await lookup("\u200c"), []);
   document.documentElement.lang = "ja";
   assert.deepEqual(await lookup("Ｇｈｉｄｒａ セットアップ"), ["#ja-ghidra"]);
   assert.deepEqual(await lookup("Ghidra セットアップ"), ["#ja-ghidra"]);

@@ -94,6 +94,21 @@ For a locator with `kind: "role"`, set `name` to the element's exact full
 accessible name. Use the name shown in accessibility evidence, which can include
 text beyond the visible label. A partial name does not match.
 
+For example, a button displaying `Search` can have
+`aria-label="Search the archive"`. Both names pass scenario validation.
+With the shorter name, the click can time out and the capture command
+can still exit 0 with a record of the failed step. To require a completed
+click with `step_id: "search"`, check the saved `--detail complete --json`
+reply with `jq`:
+
+```bash
+jq -e '.normalized_result.steps[] | select(.step_id == "search")
+  | .status == "completed"' capture.json
+```
+
+If the step reports `failed`, inspect its `error` and check the accessible
+name before increasing the timeout.
+
 ## Minimal launch example
 
 Save this as `browser-scenario.json`, replacing the executable path with an
