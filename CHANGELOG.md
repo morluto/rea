@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Complete enum values for repeatable CLI options such as `rea doctor --provider`, including the `--provider=value` form.
+- Complete enum values for repeatable CLI options such as `rea doctor --provider`, including the `--provider=value` form. [#22433](https://github.com/morluto/rea/pull/22433). Thanks @Plastic-time.
 
 - Keep a website draft route available after a failed write and report whether the page was created if staging cleanup fails. [#22283](https://github.com/morluto/rea/pull/22283). Thanks @ShuaixinHuang.
 
