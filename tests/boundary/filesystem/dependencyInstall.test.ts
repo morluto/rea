@@ -181,33 +181,44 @@ describe("dependency install freshness", () => {
     expect(result.stderr).toContain("npm ci");
   });
 
-  it("accepts the locked package name behind an npm alias", async () => {
-    const root = await fixture();
-    const manifest = {
-      dependencies: { alpha: "npm:actual@1.0.0" },
-      devDependencies: { beta: "2.0.0" },
-    };
-    await writeFile(join(root, "package.json"), JSON.stringify(manifest));
-    await writeFile(
-      join(root, "package-lock.json"),
-      JSON.stringify({
-        packages: {
-          "": manifest,
-          "node_modules/alpha": { name: "actual", version: "1.0.0" },
-          "node_modules/beta": { version: "2.0.0" },
-        },
-      }),
-    );
-    await writeFile(
-      join(root, "node_modules", "alpha", "package.json"),
-      JSON.stringify({ name: "actual", version: "1.0.0" }),
-    );
-    const result = spawnSync(process.execPath, [script], {
-      cwd: root,
-      encoding: "utf8",
-    });
-    expect(result.status, result.stderr).toBe(0);
-  });
+  it.each([
+    { label: "matching", name: "actual", status: 0 },
+    { label: "wrong", name: "other", status: 1 },
+    { label: "missing", name: undefined, status: 1 },
+  ] as const)(
+    "checks the $label installed package name behind an npm alias",
+    async ({ name, status }) => {
+      const root = await fixture();
+      const manifest = {
+        dependencies: { alpha: "npm:actual@1.0.0" },
+        devDependencies: { beta: "2.0.0" },
+      };
+      await writeFile(join(root, "package.json"), JSON.stringify(manifest));
+      await writeFile(
+        join(root, "package-lock.json"),
+        JSON.stringify({
+          packages: {
+            "": manifest,
+            "node_modules/alpha": { name: "actual", version: "1.0.0" },
+            "node_modules/beta": { version: "2.0.0" },
+          },
+        }),
+      );
+      await writeFile(
+        join(root, "node_modules", "alpha", "package.json"),
+        JSON.stringify({ name, version: "1.0.0" }),
+      );
+      const result = spawnSync(process.execPath, [script], {
+        cwd: root,
+        encoding: "utf8",
+      });
+      expect(result.status, result.stderr).toBe(status);
+      if (status === 1)
+        expect(result.stderr).toContain(
+          `alpha: installed package.json name ${JSON.stringify(name) ?? "(missing)"}, expected actual`,
+        );
+    },
+  );
 
   it("rejects a restored package version when both lockfiles agree", async () => {
     const root = await fixture();
