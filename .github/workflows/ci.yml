@@ -234,7 +234,7 @@ jobs:
         run: test "${CHANGES_RESULT}" = "success"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+          fetch-depth: ${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && inputs.source_sha == '')) && 2 || 1 }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
@@ -255,6 +255,15 @@ jobs:
         run: |
           test "$(git rev-parse HEAD^2)" = "${PR_HEAD:?}"
           npm run lint:comments -- --staged HEAD^1
+      - name: Check source comments landed on main
+        if: github.event_name == 'push' && inputs.source_sha == ''
+        env:
+          PUSH_BASE: ${{ github.event.before }}
+        run: |
+          if ! git cat-file -e "${PUSH_BASE:?}^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$PUSH_BASE"
+          fi
+          npm run lint:comments -- --staged "$PUSH_BASE"
       - name: Restore static task cache
         if: needs.changes.outputs.code == 'true'
         id: static-cache
