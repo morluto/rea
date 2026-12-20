@@ -2445,6 +2445,29 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 page.unlink()
                 self.assertFalse((site / "demo/index.html").exists())
 
+    def test_new_page_rejects_a_shared_download_with_mixed_case_html(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            templates = root / "website/templates"
+            templates.mkdir(parents=True)
+            (templates / "page.html").write_text("<main>$title</main>")
+            with (
+                patch.object(website_i18n, "languages", return_value=[{"code": "en"}, {"code": "fr"}]),
+                patch.object(WEBSITE, "shared_blocks", return_value={}),
+            ):
+                for route, prefix in (("one", ""), ("two", "fr")):
+                    existing = site / prefix / route / "index.HtMl"
+                    existing.parent.mkdir(parents=True)
+                    existing.write_text("<main>Existing</main>")
+                    if existing.with_suffix(".html").exists():
+                        self.skipTest("Requires case-sensitive filenames")
+                    with self.assertRaisesRegex(ValueError, "index.md"):
+                        WEBSITE.new_page(root, route, "Demo", "Guide")
+                    self.assertFalse((site / route / "index.html").exists())
+                    self.assertEqual(existing.read_text(), "<main>Existing</main>")
+                self.assertTrue(WEBSITE.new_page(root, "other", "Other", "Guide").is_file())
+
     def test_new_page_rejects_an_existing_markdown_download_before_writing(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
