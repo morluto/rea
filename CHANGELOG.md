@@ -81,6 +81,8 @@
 
 - Mark Android boot and vendor-boot image coverage unknown when trailing bytes are not decoded as an AVB footer. Thanks @Plastic-time.
 
+- Report declared access flags in Android class and method inspection. [#22609](https://github.com/morluto/rea/pull/22609). Thanks @sx4im.
+
 - Report APK native library ABI directories in Android application graph results.
 
 - Preserve SystemRoot in isolated client verification environments so Node.js can start on Windows. [#22879](https://github.com/morluto/rea/pull/22879). Thanks @Plastic-time.
