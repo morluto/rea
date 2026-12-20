@@ -573,6 +573,22 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertEqual(guide["sections"], [["Get started", "intro"]])
             self.assertIn("<span hidden>Draft<i hidden>Nested</i></span>", page.read_text())
 
+    def test_contributor_download_keeps_profiles_without_interactive_search_state(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "contributors/index.html"
+            page.parent.mkdir()
+            page.write_text('<head></head><main><h1>Contributors</h1>'
+                            '<div data-contributors-search hidden><label>Find a contributor</label></div>'
+                            '<ul><li><a href="https://github.com/morluto">@morluto</a></li></ul>'
+                            '<p data-contributors-empty hidden>No matching contributors.</p></main>')
+            prepare_markdown(site)
+            markdown = page.with_suffix(".md").read_text()
+            self.assertIn("[@morluto](https://github.com/morluto)", markdown)
+            for label in ("Find a contributor", "No matching contributors."):
+                self.assertNotIn(label, markdown)
+                self.assertIn(label, page.read_text())
+
     def test_hidden_main_decorations_stay_out_of_search_and_downloads(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
