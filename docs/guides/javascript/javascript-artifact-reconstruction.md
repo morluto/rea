@@ -598,6 +598,17 @@ whose parameter shadows `Database`, the same expression yields a separate
 `properties.interpretation: "candidate"`. Check the binding and evidence
 before counting databases. Neither observation proves that a file was opened.
 
+A network endpoint can appear even when request construction would
+fail. For example, `fetch("https://example.test/a", { body: "x" })`
+uses the default GET method, which disallows a body. In the complete
+application result, `normalized_result.graph.nodes` retains an `endpoint`
+observation with `mechanism: "call:fetch"`. The corresponding
+`normalized_result.semantic_graph.nodes` include a `call-site` but no
+`request` for that call. Adding `method: "POST"` produces a `request`
+node for the same endpoint. Its `properties.method` is `"fetch"`, the
+API name. Check the call options for the HTTP method. Neither graph
+establishes that traffic was sent.
+
 Electron's `net.fetch` and `net.request` contribute network endpoint
 observations when Electron API identity proves the `net` export at the call
 site; the same method on another receiver remains a candidate. `net.fetch`
