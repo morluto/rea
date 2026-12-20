@@ -85,6 +85,25 @@ fields are `null`. Their inline extent sample contains at most 16 entries, with
 source offsets, exact signed values, total and omitted counts, and
 `remainingExtents` for the recorded continuation state.
 
+### Check the sequence number on a V2 event
+
+Suppose the acquired MFT contains a verified record at slot 0 with
+sequence number 2. Run `rea inspect-ntfs-journal MFT UsnJrnl-J --json`
+and compare the following V2 references in `rows[].event`.
+
+| `fileReference` (decimal text) | Slot | Sequence | `mft.file.kind` |
+| ------------------------------ | ---- | -------- | --------------- |
+| `"281474976710656"`            | 0    | 1        | `unresolved`    |
+| `"562949953421312"`            | 0    | 2        | `matched`       |
+
+The second event links to `mft.file.record.index: 0` even with the
+default MFT detail limit of zero. Increasing that limit exposes record
+details but cannot resolve the first event's sequence mismatch. Keep
+the full reference when joining rows to avoid assigning an earlier
+event to a later occupant of the slot.
+
+### Page the journal and MFT independently
+
 Follow `nextFileOffset` with MCP `start_file_offset` or CLI `--start-file-offset`.
 Decoding starts at that byte offset without examining preceding bytes.
 Coverage rows count toward `--max-rows`, so a page can contain no events

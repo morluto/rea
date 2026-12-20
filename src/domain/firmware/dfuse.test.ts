@@ -2,10 +2,13 @@ import { createHash } from "node:crypto";
 
 import { expect, it } from "vitest";
 
+import { recognizeBoundedArtifactFormat } from "../artifactFormatRecognition.js";
+
 import {
   DFUSE_MAX_FILE_BYTES,
   createDfuSeDecoder,
   isDfuSeFile,
+  isTruncatedDfuSe,
   type DfuSeImage,
 } from "./dfuse.js";
 import { dfuseFile, type DfuSeFixture } from "./dfuse.fixture.js";
@@ -305,6 +308,40 @@ it.each([
   expect(decode(dfuseFile(fixture))).toEqual({
     ok: false,
     error: { kind: "malformed", message },
+  });
+});
+
+it("recognizes a file cut inside the DfuSe prefix as truncated", () => {
+  for (const text of ["D", "Df", "Dfu", "DfuS"]) {
+    const bytes = Buffer.from(text, "latin1");
+    expect(isTruncatedDfuSe(bytes, bytes.length)).toBe(true);
+    expect(decode(bytes)).toMatchObject({
+      ok: false,
+      error: { kind: "truncated" },
+    });
+  }
+  for (const text of ["Df", "Dfu", "DfuS"]) {
+    const bytes = Buffer.from(text, "latin1");
+    expect(
+      recognizeBoundedArtifactFormat({
+        prefix: bytes,
+        fileSize: bytes.length,
+        xmlPlistSignature: false,
+      }),
+    ).toBe("dfuse");
+  }
+  const wrong = Buffer.from("Dfx", "latin1");
+  expect(isTruncatedDfuSe(wrong, wrong.length)).toBe(false);
+  expect(
+    recognizeBoundedArtifactFormat({
+      prefix: wrong,
+      fileSize: wrong.length,
+      xmlPlistSignature: false,
+    }),
+  ).toBeUndefined();
+  expect(decode(wrong)).toMatchObject({
+    ok: false,
+    error: { kind: "malformed" },
   });
 });
 

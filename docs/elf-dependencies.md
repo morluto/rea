@@ -37,6 +37,22 @@ tag is present. `dynamic.rpath` and `dynamic.runpath` keep the raw `DT_RPATH` /
 `$ORIGIN`, `$LIB`, or `$PLATFORM` tokens as written, including `${...}` forms.
 Those tokens are not expanded against the host filesystem.
 
+Count `DT_NEEDED` records when choosing `--max-needed`. For example,
+suppose an ELF image declares `liba.so`, `liba.so` and `libb.so` in
+that order. The first two records share one string-table offset.
+
+```sh
+rea inspect-elf-dependencies demo.elf --max-needed 2 --json
+rea inspect-elf-dependencies demo.elf --max-needed 3 --json
+```
+
+The first call returns `resource_constraint` with
+`details.limit.parameter: "max_needed"`. The second returns three
+`needed` rows. The two `liba.so` rows have the same `name_offset`
+and distinct indices 0 and 1. Keep both when reconstructing the
+declaration order. A count of unique library names would understate
+the required budget.
+
 `dynamic.flags` and `dynamic.flags_1` decode `DT_FLAGS` and `DT_FLAGS_1` into
 named bits (`BIND_NOW` / `NOW`, `ORIGIN`, `PIE`, `NODEFLIB`, and the other
 documented `DF_*` / `DF_1_*` names). Unrecognized bits stay numeric.

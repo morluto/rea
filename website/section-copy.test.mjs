@@ -572,3 +572,46 @@ await test("copy buttons are omitted from printed pages", async (t) => {
   await page.emulateMedia({ media: "screen" });
   assert.equal(await page.locator(".copy-button").first().isVisible(), true);
 });
+
+await test("canceled copy actions preserve the clipboard and the page address", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route("https://rea.tools/", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html>
+        <section class="article-section" id="guide"><h2>Guide</h2></section>
+        <script type="application/json" id="section-markdown">{"guide":"# Guide"}</script>
+        <button data-copy="code">Copy</button><code id="code">example</code>
+        <script src="main.js"></script><script src="page.js"></script>`,
+    }),
+  );
+  for (const file of ["main.js", "page.js", "i18n.js"]) {
+    await page.route("https://rea.tools/" + file, (route) =>
+      route.fulfill({
+        path: fileURLToPath(new URL("public/assets/" + file, import.meta.url)),
+      }),
+    );
+  }
+  await page.goto("https://rea.tools/");
+  const writes = await page.evaluate(() => {
+    const copied = [];
+    navigator.clipboard.writeText = async (text) => {
+      copied.push(text);
+    };
+    for (const selector of ["[data-copy]", ".section-copy", ".anchor-btn"]) {
+      const button = document.querySelector(selector);
+      button.addEventListener("click", (event) => event.preventDefault(), {
+        capture: true,
+        once: true,
+      });
+      button.click();
+    }
+    return copied;
+  });
+  assert.deepEqual(writes, []);
+  assert.equal(page.url(), "https://rea.tools/");
+});

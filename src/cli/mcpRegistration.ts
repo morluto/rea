@@ -32,7 +32,7 @@ import {
   readCliOutputArguments,
   renderCliDocument,
   renderCliOutputArgumentError,
-  type CliOutputArgumentValidation,
+  validateReportOutput,
 } from "./cliOutput.js";
 import { homeDirectoryFromEnvironment } from "../config/homeDirectory.js";
 import {
@@ -51,7 +51,10 @@ import { redactExplicitText } from "../domain/explicitSensitiveValues.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { createCliResultOutput } from "./cliResultOutput.js";
-import { isMcpRegistrationCommand } from "./mcpBuiltinCommands.js";
+import {
+  isMcpRegistrationCommand,
+  MCP_ADD_GLOBAL_OPTIONS,
+} from "./mcpBuiltinCommands.js";
 import { formatCommandHelp } from "./help.js";
 import { withCommandCancellation } from "./commandCancellation.js";
 import type { CliInstance } from "./types.js";
@@ -138,16 +141,12 @@ const createRegistrationPresentation = (
     else process.exitCode = 1;
   };
   const output = readCliOutputArguments(global);
-  const validation: CliOutputArgumentValidation =
-    output.validation.ok && (output.format === "csv" || output.format === "tsv")
-      ? {
-          ok: false,
-          format: "json",
-          code: "UNSUPPORTED_OUTPUT_COMBINATION",
-          message:
-            "MCP registration returns a complete document. Use --format json, yaml, md, toon, or jsonl; CSV/TSV requires a selected row collection.",
-        }
-      : output.validation;
+  const discovery = classifyMcpAddDiscovery(global.flags);
+  const formats =
+    discovery === "bypass" || discovery === "version"
+      ? CLI_DOCUMENT_OUTPUT_FORMATS
+      : MCP_ADD_GLOBAL_OPTIONS.formats;
+  const validation = validateReportOutput(output, formats);
   if (!validation.ok) {
     write(renderCliOutputArgumentError(validation));
     fail();
@@ -211,7 +210,7 @@ const serveRegistrationDiscovery = async (
         options: mcpRegistrationOptionsSchema,
         alias: { command: "c" },
         hint: "No package acquisition or server execution. --no-global never writes global settings.",
-        globalOptions: { formats: CLI_DOCUMENT_OUTPUT_FORMATS },
+        globalOptions: MCP_ADD_GLOBAL_OPTIONS,
       })}\n`,
     );
     return true;

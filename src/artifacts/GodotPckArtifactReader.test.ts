@@ -349,6 +349,47 @@ describe("GodotPckArtifactReader format 1", () => {
     },
   );
 
+  it.each([
+    [0x00, 0x00, 0, 0, 0],
+    [0xaa, 0x00, 11, 1, 149],
+    [0x00, 0xbb, 12, 1, 164],
+    [0xaa, 0xbb, 23, 2, 149],
+  ] as const)(
+    "checks 1..15 byte alignment gap (%i) and tail (%i) contents",
+    async (gapFill, tailFill, expectedBytes, expectedRanges, firstOffset) => {
+      const header = Buffer.alloc(96);
+      header.write("GDPC", 0, "ascii");
+      header.writeUInt32LE(2, 4);
+      header.writeUInt32LE(4, 8);
+      const name = Buffer.from("res://ab\0", "utf8");
+      const dir = Buffer.alloc(4 + 4 + name.length + 8 + 8 + 16 + 4);
+      dir.writeUInt32LE(1, 0);
+      dir.writeUInt32LE(name.length, 4);
+      name.copy(dir, 8);
+      let cursor = 8 + name.length;
+      dir.writeBigUInt64LE(160n, cursor);
+      cursor += 8;
+      dir.writeBigUInt64LE(4n, cursor);
+      const gap = Buffer.alloc(160 - (header.length + dir.length), gapFill);
+      const memberData = Buffer.from("DATA", "ascii");
+      const tail = Buffer.alloc(12, tailFill);
+      await withReader(
+        Buffer.concat([header, dir, gap, memberData, tail]),
+        async (reader) => {
+          const { coverage } = await collectEntriesWithCoverage(reader);
+          if (expectedRanges === 0) {
+            expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
+          } else {
+            expect(coverage[0]?.status).toBe("unknown");
+            expect(coverage[0]?.limitations[0]).toContain(
+              `does not account for ${String(expectedBytes)} byte(s) in ${String(expectedRanges)} range(s) inside the pack, first at offset ${String(firstOffset)}`,
+            );
+          }
+        },
+      );
+    },
+  );
+
   it("keeps complete coverage when members account for every in-pack byte", async () => {
     await withReader(
       buildGodotPck(2, [

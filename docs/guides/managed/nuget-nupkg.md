@@ -59,6 +59,25 @@ element is absent or holds other text. Missing fields are `null`. In
 the `.nuspec` and OPC relationships, XML end-of-line handling maps CRLF and
 lone CR to LF. When no `.nuspec` can be selected, `identity` is `null`.
 
+A missing package ID can occur after successful manifest selection.
+For example, inspect a package whose only member is `Demo.nuspec`
+with `rea inspect-nuget-nupkg mixed.nupkg --detail complete --json`.
+
+```xml
+<package><metadata>
+  <Id>Demo</Id>
+  <version>1.2.3</version>
+  <Authors>Me</Authors>
+  <Description>Test</Description>
+</metadata></package>
+```
+
+The result has `coverage.status: "complete"`, `nuspec.path: "Demo.nuspec"`
+and `identity.id: null`. Both `identity.authors` and `identity.description`
+contain their text. Changing just the opening and closing `Id` tags to
+`id` gives `identity.id: "Demo"`. Check the selected XML before falling
+back to a package ID inferred from a filename.
+
 `license` reports the `.nuspec` license element. `type` is `expression` or
 `file` after a case-insensitive match, and `null` for missing or unrecognized
 types. `value` is the element text. `repository` reports `type`, `url`, `commit`,
@@ -103,9 +122,11 @@ an `encrypted` flag, and a `path`-derived `role` (`lib`, `ref`, `runtimes`,
 `content`, `contentFiles`, `tools`, `nuspec`, `opc`, or `unknown`). `opc` marks
 OPC packaging parts: `[Content_Types].xml`, `.rels` relationship parts, and
 members under `_rels/` or `package/`, where `nuget pack` writes the core
-properties `.psmdcp`. `nuspec` marks a `.nuspec` at the package root; NuGet
-reads only a root `.nuspec` as the manifest, so one below a folder keeps that
-folder's role. Directory markers are omitted. Encrypted members are
+properties `.psmdcp`. The `nuspec` role marks a `.nuspec` at the package
+root. A nested `.nuspec` keeps its folder's role even when REA selects
+it as the manifest through an OPC relationship. To find the ZIP row
+that supplied the identity, match `contents[].path` to `nuspec.path`.
+Directory markers are omitted. Encrypted members are
 listed and not extracted.
 Unflagged non-ASCII names use the ZIP CP437 fallback unless a valid Unicode Path
 extra field supplies the name. For fallback names, limitations identify the
@@ -130,13 +151,13 @@ other child elements and considers eligible relationships beside them.
 
 Check `nuspec.path` and `nuspec.source` to identify which member supplied
 the package identity. For example, consider a ZIP containing `Root.nuspec`
-and `content/Other.nuspec`.
+and `content/Other.nuspec` with IDs `Root` and `Demo.Package`, respectively.
 
 - With no eligible target, REA selects `Root.nuspec` with source
-  `root-nuspec`.
+  `root-nuspec` and reports `identity.id: "Root"`.
 - Targets `/CONTENT/OTHER.nuspec` and `/content/./Other.nuspec` both select
-  `content/Other.nuspec` with source `opc-relationship`. Its role in
-  `contents` remains `content`.
+  `content/Other.nuspec` with source `opc-relationship`. The ID changes
+  to `Demo.Package` while `Root.nuspec` still has the `nuspec` role.
 - Change the second target to `/Root.nuspec` and the relationships select
   two different members. Both `nuspec` and `identity` become `null` even
   though only one manifest is at the root.
