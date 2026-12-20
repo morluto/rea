@@ -150,6 +150,9 @@ rea function ./firmware.hex 0x8015000 \
 Look for the first call in the assembly. Its address tells you where the
 call occurs. Follow the destination to inspect the function it calls.
 
+To reuse a saved load image, reopen with its `snapshot_path` in MCP or add
+`--snapshot ./table.json` to `rea inspect-native-load-image`. Repeat the same
+file, provider, architecture variant and vector table address.
 Use a separate snapshot for each selection. Two vector tables can point to
 the same Reset handler while naming different interrupt handlers. REA checks
 the selected table on reopen even when the Reset address and file digest agree.

@@ -743,6 +743,8 @@ On Linux the verifier also opens a sparse Intel HEX file twice. Two vector
 tables share Reset and point to different IRQ 0 handlers. The checks compare
 the guidance with the stored vector words and handler bytes, follow a call
 across a gap, and verify that a snapshot belongs to the selected table.
+The CLI checks the first table on a fresh import and replays the second
+from the MCP snapshot with the same Evidence ID and unchanged file bytes.
 
 It does not execute target code, model peripherals, or qualify Windows.
 

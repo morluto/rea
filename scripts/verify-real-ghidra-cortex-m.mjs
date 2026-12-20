@@ -511,6 +511,7 @@ async function verifyCliImage(image, path, flags) {
   assert.equal(cli.analysis_profile.digest, image.analysis_profile.digest);
   assert.deepEqual(cli.normalized_result, image.normalized_result);
   assert.deepEqual(cli.subject.identity, image.subject.identity);
+  return cli;
 }
 
 async function verifyIntelHexProgram() {
@@ -691,8 +692,9 @@ async function verifyIntelHexProgram() {
     alternative.subject.identity.selection,
     image.subject.identity.selection,
   );
-  await call("close_binary");
-  await verifyCliImage(image, path, [
+  const secondSnapshot = join(workspace, "second-table.snapshot.json");
+  await call("close_binary", { snapshot_path: secondSnapshot });
+  const flags = [
     "--target-format",
     selection.format,
     "--architecture",
@@ -700,8 +702,17 @@ async function verifyIntelHexProgram() {
     "--architecture-variant",
     selection.architecture_variant,
     "--vector-table-address",
-    first,
+  ];
+  await verifyCliImage(image, path, [...flags, first]);
+  const savedSecond = await readFile(secondSnapshot);
+  const cliReplay = await verifyCliImage(alternative, path, [
+    ...flags,
+    second,
+    "--snapshot",
+    secondSnapshot,
   ]);
+  assert.equal(cliReplay.evidence_id, alternative.evidence_id);
+  assert.deepEqual(await readFile(secondSnapshot), savedSecond);
   assert.deepEqual(await readFile(path), bytes);
   return {
     sha256: digest,
@@ -711,6 +722,7 @@ async function verifyIntelHexProgram() {
     reset,
     helper,
     crossed_snapshot_refused: true,
+    second_table_cli_replay: cliReplay.evidence_id,
   };
 }
 
