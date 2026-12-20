@@ -1830,6 +1830,87 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertIn("Guide.HtMl", (site / "sitemap.xml").read_text())
             self.assertFalse(any(e.startswith("sitemap.xml:") for e in VERIFY.check_site(site)[3]))
 
+    def test_sync_rolls_back_earlier_pages_when_a_later_page_is_locked(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            first, last = site / "a.html", site / "z.html"
+            original = "    <!-- website:footer:start -->\nOld\n    <!-- website:footer:end -->"
+            for page in (first, last):
+                page.write_text(original)
+            replace = Path.replace
+
+            def fail_last(path, destination):
+                if destination == last:
+                    raise PermissionError("page locked")
+                return replace(path, destination)
+
+            with (
+                patch.object(website_i18n, "languages", return_value=[]),
+                patch.object(WEBSITE, "shared_blocks", return_value={"footer": "New\n"}),
+                patch.object(Path, "replace", fail_last),
+                self.assertRaisesRegex(PermissionError, "page locked"),
+            ):
+                WEBSITE.sync_pages(root)
+            self.assertEqual(first.read_text(), original)
+            self.assertEqual(last.read_text(), original)
+            self.assertEqual(list(site.parent.iterdir()), [site])
+
+    def test_interrupted_sync_reports_retained_staging(self):
+        for command in ("sync", "serve"):
+            for after_publish in (False, True):
+                with self.subTest(command=command, after_publish=after_publish), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    site = root / "website/public"
+                    site.mkdir(parents=True)
+                    first, last = site / "a.html", site / "z.html"
+                    original = "    <!-- website:footer:start -->\nOld\n    <!-- website:footer:end -->"
+                    for page in (first, last):
+                        page.write_text(original, encoding="utf-8")
+                    replace = Path.replace
+
+                    def replace_page(path, destination):
+                        if not after_publish and destination == last:
+                            raise KeyboardInterrupt
+                        return replace(path, destination)
+
+                    cleanup = KeyboardInterrupt() if after_publish else OSError("staging locked")
+                    with (
+                        patch.object(sys, "argv", ["website.py", command]),
+                        patch.object(WEBSITE, "__file__", str(root / "scripts/website.py")),
+                        patch.object(website_i18n, "languages", return_value=[]),
+                        patch.object(WEBSITE, "shared_blocks", return_value={"footer": "New\n"}),
+                        patch.object(Path, "replace", replace_page),
+                        patch.object(website_i18n.shutil, "rmtree", side_effect=cleanup),
+                        contextlib.redirect_stderr(io.StringIO()) as error,
+                    ):
+                        self.assertEqual(WEBSITE.main(), 130)
+
+                    staging, = site.parent.glob(".sync-*")
+                    expected = original.replace("Old", "New") if after_publish else original
+                    for page in (first, last):
+                        self.assertEqual(page.read_text(encoding="utf-8"), expected)
+                    self.assertEqual(list(site.glob(".sync-*")), [])
+                    self.assertIn(str(staging), error.getvalue())
+                    self.assertIn("Pages were published." if after_publish else "staging locked", error.getvalue())
+
+    def test_preview_stops_quietly_after_startup(self):
+        with (
+            patch.object(sys, "argv", ["website.py", "serve"]),
+            patch.object(WEBSITE, "sync_pages"),
+            patch.object(WEBSITE, "run_script"),
+            patch.object(WEBSITE, "ThreadingHTTPServer") as serve,
+            contextlib.redirect_stdout(io.StringIO()) as output,
+            contextlib.redirect_stderr(io.StringIO()) as error,
+        ):
+            server = serve.return_value.__enter__.return_value
+            server.server_port = 4173
+            server.serve_forever.side_effect = KeyboardInterrupt
+            self.assertEqual(WEBSITE.main(), 0)
+        self.assertEqual(error.getvalue(), "")
+        self.assertIn("Preview: http://127.0.0.1:4173/", output.getvalue())
+
     def test_sync_rejects_nested_shared_regions_before_writing(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
