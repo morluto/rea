@@ -4863,7 +4863,8 @@ class WebsiteTranslationChecks(unittest.TestCase):
             figures = root / "website/public/assets/figures"
             figures.mkdir(parents=True)
             source = ('<svg xmlns="http://www.w3.org/2000/svg"><text>Read '
-                      '<tspan fill="url(../palette.svg#blue)">more</tspan></text></svg>')
+                      '<tspan fill="url(../palette.svg#blue)" '
+                      'style="stroke:url(../palette.svg#red);filter:url(#local)">more</tspan></text></svg>')
             (figures / "flow.svg").write_text(source)
             messages = {("figure:flow.svg", "Read {ph0}more{ph1}"): "Lire {ph0}plus{ph1}"}
             site = root / "website/_site"
@@ -4876,6 +4877,8 @@ class WebsiteTranslationChecks(unittest.TestCase):
             label = ET.parse(site / "assets/localized/fr/figures/flow.svg").getroot()[0]
             self.assertEqual("".join(label.itertext()), "Lire plus")
             self.assertEqual(label[0].get("fill"), 'url("../../../palette.svg#blue")')
+            self.assertIn('../../../palette.svg#red', label[0].get("style"))
+            self.assertIn('url(#local)', label[0].get("style"))
 
     def test_localized_figure_rebases_external_paint_and_keeps_local_filters(self):
         with tempfile.TemporaryDirectory() as directory:

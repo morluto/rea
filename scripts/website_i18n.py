@@ -1443,7 +1443,7 @@ def figure_resource_edits(document, path, site, code, figures):
             continue
         has_href = node.tag in ("a", "image", "feimage", "use", "lineargradient", "radialgradient", "pattern",
                                 "textpath", "mpath")
-        style = node.attrs.get("style") if node.tag != "tspan" and "style" in node.attribute_spans else None
+        style = node.attrs.get("style") if "style" in node.attribute_spans else None
         paints = SVG_URL_PRESENTATION_ATTRIBUTES.intersection(node.attribute_spans) if node.namespace == "svg" else set()
         if not has_href and not style and not paints:
             continue
