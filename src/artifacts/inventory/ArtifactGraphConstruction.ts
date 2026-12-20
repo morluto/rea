@@ -11,6 +11,7 @@ import {
 } from "../../resources/index.js";
 import { compareUnicodeCodePoints } from "../../domain/unicodeCodePointOrder.js";
 import { isJavaScriptSourcePath } from "../../domain/javascript/javascriptArtifactFiles.js";
+import { JVM_CLASS_IDENTITY_LIMIT_REASON } from "../../domain/java/jvmClassFile.js";
 import { digestCanonicalValue } from "../../domain/canonicalDigest.js";
 import type { DirectoryRootDigest } from "../../domain/directoryTreeDigest.js";
 import { hasBinaryPlistSignature } from "../../domain/apple/appleArchiveFormat.js";
@@ -18,7 +19,6 @@ import {
   artifactEdgeId,
   artifactIdForNode,
   occurrenceIdForLocation,
-  logicalPathNfc,
 } from "../../domain/artifactIdentity.js";
 import type {
   ArtifactEntry,
@@ -56,6 +56,7 @@ export const createOccurrence = (
   parent: string | null,
   options: {
     readonly duplicateOrdinal?: number;
+    readonly pathBeforeNormalization?: string;
     readonly sourceFormat?: ArtifactReader["format"];
   } = {},
 ): ArtifactOccurrence => {
@@ -79,7 +80,7 @@ export const createOccurrence = (
     parent_occurrence_id: parent,
     logical_path: path,
     ...(entry.sourcePath !== undefined ||
-    entry.path !== logicalPathNfc(entry.path)
+    (options.pathBeforeNormalization ?? entry.path) !== path
       ? { source_path: entry.sourcePath ?? entry.path }
       : {}),
     entry_kind: entry.kind,
@@ -538,12 +539,13 @@ export const classifyArtifactContent = (
   readonly contentFormat: ArtifactNode["format"];
   readonly contentArchitecture: ArtifactNode["architecture"];
   readonly malformedPe?: true | undefined;
+  readonly identityLimitation?: string;
 } => {
   const { prefix, asarHeader } = evidence;
   const {
     format: contentFormat,
     architecture: contentArchitecture,
-    malformedPe,
+    ...observations
   } = classifyArtifactHeader(evidence, fileSize);
   const byPath = classifyArtifactPath(path);
   let role: ReturnType<typeof classifyArtifactPath>;
@@ -566,12 +568,7 @@ export const classifyArtifactContent = (
       );
     role = { kind: "container", format: "asar" };
   } else role = artifactRoleForFormat(path, contentFormat, byPath);
-  return {
-    ...role,
-    contentFormat,
-    contentArchitecture,
-    ...(malformedPe === true ? { malformedPe: true } : {}),
-  };
+  return { ...role, contentFormat, contentArchitecture, ...observations };
 };
 
 const artifactRoleForFormat = (
@@ -610,6 +607,7 @@ export const classifyArtifactHeader = (
   fileSize: number,
 ): Pick<ArtifactNode, "format" | "architecture"> & {
   readonly malformedPe?: true | undefined;
+  readonly identityLimitation?: string;
 } => {
   const {
     prefix,
@@ -638,6 +636,14 @@ export const classifyArtifactHeader = (
   });
   if (recognized !== undefined) return only(recognized);
   const fatFormat = classifyFatArtifact(evidence);
+  if (
+    evidence.jvmClassScanLimited &&
+    (fatFormat === null || fatFormat === "unknown")
+  )
+    return {
+      ...only("unknown"),
+      identityLimitation: `${JVM_CLASS_IDENTITY_LIMIT_REASON}. Extract this entry by occurrence ID to inspect its bytes separately.`,
+    };
   if (fatFormat !== null) return only(fatFormat);
   const native = readNativeHeaderFormat(prefix, fileSize);
   if (!native.ok) return only("unknown");

@@ -78,7 +78,10 @@ import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.
 import { Budget } from "../domain/budget.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
-import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import {
+  decodeStrictUtf8,
+  decodeUtf8PreservingBomOrNull,
+} from "../domain/strictUtf8.js";
 import { decodeZipCp437 } from "../domain/zip/zipEntryText.js";
 import { invariantViolation } from "../domain/internalInvariant.js";
 import {
@@ -345,7 +348,7 @@ export class ZipArtifactReader implements ArtifactReader {
             declaredEntries,
           );
         records.push(zipLocalRecord(entry));
-        const metadata = projectZipEntry(entry, index++);
+        const metadata = projectZipEntry(entry, index++, this.format);
         const stored = metadata && this.#entries.get(metadata.adapterKey);
         const candidate =
           this.format === "jar" && isJarManifestName(entry.rawFilename)
@@ -412,7 +415,7 @@ export class ZipArtifactReader implements ArtifactReader {
         );
         this.#assertOpen(signal);
         await this.#source.verify();
-        this.#jarManifest = observed;
+        this.#jarManifest = { ...observed, stored_name_overrides: "recorded" };
       }
       options?.onCoverage?.(coverage);
     } finally {
@@ -561,6 +564,7 @@ export const zipListingCoverage = (
 const projectZipEntry = (
   entry: Entry,
   index: number,
+  format: ZipPackageFormat,
 ): ArtifactEntry | undefined => {
   const kind = entry.symlink
     ? "symlink"
@@ -568,12 +572,22 @@ const projectZipEntry = (
       ? "directory"
       : "file";
   const sourcePath = zipEntryPath(entry);
+  const storedName =
+    format === "jar" &&
+    (entry.extraFieldUnicodePath?.valid === true || !entry.filenameUTF8)
+      ? decodeUtf8PreservingBomOrNull(entry.rawFilename)
+      : sourcePath;
   const path = withoutCurrentDirectoryPrefix(sourcePath);
   if (kind === "directory" && (path === "" || path === "." || path === "/"))
     return undefined;
   return {
     path,
     ...(path === sourcePath ? {} : { sourcePath }),
+    ...(storedName === sourcePath
+      ? {}
+      : {
+          formatMetadata: { kind: "jar-entry", stored_name: storedName },
+        }),
     kind,
     declaredSize: kind === "directory" ? null : entry.uncompressedSize,
     compressedSize: kind === "directory" ? null : entry.compressedSize,

@@ -71,12 +71,32 @@ export const registerInventoryCommands = (
     contractNamed(ARTIFACT_TOOL_CONTRACTS, "inspect_jvm_members"),
     {
       description:
-        "Read field or method declarations from a standalone JVM class",
+        "Read declarations, interfaces, class constants or member references from a JVM class",
       sessionTarget: { description: "JVM class file" },
       fields: {
-        table: { description: "Declaration table to read" },
-        offset: { description: "First zero-based declaration index" },
-        limit: { description: "Maximum declarations to return" },
+        table: {
+          description:
+            "Read fields, methods, interfaces, class_constants or references",
+        },
+        owner: {
+          description:
+            "Exact symbolic owner for references, such as java/lang/StringBuilder",
+        },
+        name: {
+          description:
+            "Exact member or class name, including array descriptors for class constants",
+        },
+        include_bytecode: {
+          description:
+            "Include the original Code bytes and SHA-256 for selected methods",
+        },
+        descriptor: {
+          description: "Exact field or method descriptor, such as (I)V",
+        },
+        offset: {
+          description: "Zero-based offset within matching JVM rows",
+        },
+        limit: { description: "Maximum matching rows to return" },
       },
     },
     run,
@@ -89,7 +109,7 @@ export const registerInventoryCommands = (
       description:
         "Extract all or selected regular artifact contents safely; DMG extraction is unavailable",
       sessionTarget: artifactTarget,
-      jsonText: ["artifact_limits"],
+      jsonText: ["artifact_limits", "jar_class"],
       fields: {
         ...artifactFields,
         occurrence_ids: {

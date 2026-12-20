@@ -702,9 +702,9 @@ const retainOverBudgetFailure = async (
 const overBudgetSummary = async (
   complete: Evidence,
 ): Promise<Evidence | undefined> => {
-  const { summarizeOverBudgetEvidence } =
-    await import("../application/analysisView/AnalysisViewService.js");
-  const summary = summarizeOverBudgetEvidence(complete);
+  const { summarizeDeliveredEvidence } =
+    await import("../application/analysisView/DeliveredAnalysisView.js");
+  const summary = await summarizeDeliveredEvidence(complete);
   if (!summary.ok) return undefined;
   return complete.caller_input_path !== undefined ||
     complete.caller_input_paths !== undefined
@@ -736,20 +736,18 @@ const prepareDeliveredEvidence = async (
   input: CliEvidencePublication,
   budgeted?: Evidence,
 ): Promise<Result<PreparedCliEvidence, CliEvidencePublicationFailure>> => {
-  const summarized = input.detail === "summary" || budgeted !== undefined;
-  const delivered =
+  const explicitView =
     input.detail === "summary"
-      ? (
-          await import("../application/analysisView/AnalysisViewService.js")
-        ).inspectAnalysisViewValidated(
-          {
-            source: { kind: "inline", evidence: complete },
-            view: input.view ?? { kind: "summary" },
-          },
-          undefined,
+      ? await import("../application/analysisView/DeliveredAnalysisView.js")
+      : undefined;
+  const delivered =
+    explicitView === undefined
+      ? ok(budgeted ?? complete)
+      : await explicitView.inspectDeliveredView(
+          complete,
+          input.view ?? { kind: "summary" },
           cliPublicationInvocation().agentBudgetSeed,
-        )
-      : ok(budgeted ?? complete);
+        );
   if (!delivered.ok)
     return err({
       error: delivered.error.retainPartialObservation(complete),
@@ -757,7 +755,7 @@ const prepareDeliveredEvidence = async (
       viewRefused: true,
     });
   const selected =
-    input.detail === "summary" &&
+    explicitView !== undefined &&
     (complete.caller_input_path !== undefined ||
       complete.caller_input_paths !== undefined)
       ? withEvidenceCallerInputPath(
@@ -793,7 +791,7 @@ const prepareDeliveredEvidence = async (
     complete,
     delivered: selected,
     bundle,
-    summarized,
+    summarized: explicitView !== undefined || budgeted !== undefined,
     budgeted: budgeted !== undefined,
   });
 };
