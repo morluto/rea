@@ -2599,6 +2599,7 @@
 * **evtx:** save each event page in a separate Evidence bundle ([#20681](https://github.com/morluto/rea/issues/20681)) ([1816610](https://github.com/morluto/rea/commit/1816610f40983b9b25a1ad579de2c9c872df83d7))
 * explain host compatibility and prerequisites by OS and architecture ([#19548](https://github.com/morluto/rea/issues/19548)) ([35baeec](https://github.com/morluto/rea/commit/35baeec040dc7a0a175884efdc30076a369853b9))
 * explain REA Evidence and reconstruction ledgers ([#5197](https://github.com/morluto/rea/issues/5197)) ([91c76ae](https://github.com/morluto/rea/commit/91c76ae4cc87e59a28320edf879e29c7691f20ef))
+* **firmware-mmio:** state that split-immediate architectures accept a misaligned base_address ([#22006](https://github.com/morluto/rea/issues/22006)) ([e92427a](https://github.com/morluto/rea/commit/e92427a5de981048091dc7295f4ae13726ec84a1))
 * **firmware:** check the PS-X entry point against captured text ([#21360](https://github.com/morluto/rea/issues/21360)) ([db10376](https://github.com/morluto/rea/commit/db10376ee6cf847f65ca275555c2a9a6e60988c2))
 * **firmware:** clarify AVR vector address units ([#20861](https://github.com/morluto/rea/issues/20861)) ([1db2bf4](https://github.com/morluto/rea/commit/1db2bf44cdd39b5d0ad1864c60e3f8a4735058ab))
 * **firmware:** clarify N64 recognition before swap alignment checks ([#21419](https://github.com/morluto/rea/issues/21419)) ([4e5de92](https://github.com/morluto/rea/commit/4e5de923e91e531791bc4fcf6ebbb01e49b3ee39))
