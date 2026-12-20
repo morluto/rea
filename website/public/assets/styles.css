@@ -1941,6 +1941,7 @@ main:has(.home-art) {
 }
 .home-intro h1 {
   margin-inline: auto;
+  overflow-wrap: anywhere;
   font-size: clamp(2.4rem, 5.6vw, 4.5rem);
   line-height: 1.04;
   letter-spacing: -0.035em;
