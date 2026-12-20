@@ -473,7 +473,9 @@ export const hasAuditdLogRecord = (prefix: Uint8Array): boolean => {
   const firstLine = decodeHeaderBytes(
     newline < 0 ? prefix : prefix.subarray(0, newline),
   );
-  return RECORD_HEADER.test(firstLine);
+  return (
+    RECORD_HEADER.test(firstLine) || TRUNCATED_RECORD_HEADER.test(firstLine)
+  );
 };
 
 export const createAuditdLogDecoder = (
