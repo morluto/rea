@@ -219,6 +219,35 @@ await test("a stale code copy cannot replace another button's announcement or se
   assert.equal(await second.textContent(), "Selected");
 
   const section = page.locator(".section-copy");
+  for (const [control, shortcut, focused] of [
+    [first, "Tab", second],
+    [section, "Tab", first],
+    [first, "ControlOrMeta+a", first],
+    [section, "ControlOrMeta+a", section],
+  ]) {
+    await page.evaluate(() => {
+      getSelection().removeAllRanges();
+      const pending = Promise.withResolvers();
+      window.finishFirst = () => pending.reject(new Error("Denied"));
+      navigator.clipboard.writeText = () => pending.promise;
+    });
+    await control.press("Enter");
+    await page.keyboard.press(shortcut);
+    const selected = await page.evaluate(() => getSelection().toString());
+    if (shortcut !== "Tab") assert.match(selected, /one[\s\S]*two/);
+    assert.ok(
+      await focused.evaluate((node) => document.activeElement === node),
+    );
+    await page.evaluate(() => window.finishFirst());
+    assert.ok(
+      await focused.evaluate((node) => document.activeElement === node),
+    );
+    assert.equal(await page.locator(".section-selection").count(), 0);
+    assert.equal(
+      await page.evaluate(() => getSelection().toString()),
+      selected,
+    );
+  }
   for (const [older, newer] of [
     [section, first],
     [first, section],
