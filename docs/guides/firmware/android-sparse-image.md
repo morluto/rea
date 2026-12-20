@@ -53,9 +53,11 @@ the first 16 CRC32 chunks. A limitation says when a further distinct pattern or
 CRC32 chunk was counted but not listed.
 
 A header or chunk header larger than the 28-byte and 12-byte version 1.0
-structures keeps the known fields. `undecoded_file_header_bytes`,
-`undecoded_file_header_hex` and `undecoded_chunk_header_bytes` record what was
-not decoded. Bytes after the declared chunks are counted in `trailing_bytes`.
+structures keeps the known fields. `undecoded_file_header_bytes` and
+`undecoded_chunk_header_bytes` count the extension bytes that were not decoded.
+`undecoded_file_header_hex` previews the first 64 extension bytes, and a
+limitation reports the omitted byte count when that extension is longer. Bytes
+after the declared chunks are counted in `trailing_bytes`.
 
 ## Expansion
 
