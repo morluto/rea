@@ -194,14 +194,21 @@ containing pixels whose RGBA channel delta exceeds `channel_threshold`.
 Coordinates are integer PNG pixels from the top-left, not CSS pixels; rectangles
 use `{x, y, width, height}` with exclusive right/bottom edges.
 
+If you saved two `rea capture-web-screenshot --json` replies as `before.json`
+and `after.json`, extract each PNG artifact first. Passing the complete
+Evidence records to `compare-web-screenshots` returns `invalid_request`.
+For example, with `jq`:
+
 ```bash
-rea compare-web-screenshots before-artifact.json after-artifact.json \
-  --regions '[{"x":40,"y":80,"width":240,"height":160}]' \
-  --channel-threshold 2 --json
+jq -e '.normalized_result.artifact' before.json > before-artifact.json &&
+  jq -e '.normalized_result.artifact' after.json > after-artifact.json &&
+  rea compare-web-screenshots before-artifact.json after-artifact.json \
+    --regions '[{"x":40,"y":80,"width":240,"height":160}]' \
+    --channel-threshold 2 --json
 ```
 
-Artifact files contain the capture's `artifact` object. `--regions` accepts an
-inline JSON array or file path; MCP accepts the same array as `regions`.
+`--regions` accepts an inline JSON array or file path. MCP accepts the same
+array as `regions`.
 
 - Whole-image metrics remain available. When requested, `region_diffs` echoes
   each region in order with its status, pixel counts, ratio, channel deltas and
