@@ -158,7 +158,7 @@ function initializeHomeNavigation() {
     link.addEventListener("click", (event) => {
       if (!window.isPlainFragmentClick?.(event)) return;
       if (!sidebarLayout) menu.open = false;
-      const heading = target.querySelector("h2") ?? target;
+      const heading = target.querySelector("h1, h2") ?? target;
       if (heading.tabIndex < 0 && !heading.hasAttribute("tabindex"))
         heading.setAttribute("tabindex", "-1");
       window.requestAnimationFrame(() =>
