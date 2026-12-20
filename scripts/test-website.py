@@ -7005,6 +7005,16 @@ class WebsiteTranslationChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid translated markup"):
             website_i18n.render_prose(source, "demo", messages)
 
+    def test_authored_placeholder_names_cannot_capture_inline_markup(self):
+        source = "<p>Copy <code>value</code> into {ph0} and &#123;ph1}.</p>"
+        units = prose_units(source, "guide")
+        context, text, slots, *_ = units[0]
+        self.assertEqual(text, "Copy {ph2} into {ph0} and {ph1}.")
+        self.assertEqual(slots, {"ph2": "<code>value</code>"})
+        messages = {(context, text): "Copier {ph2} dans {ph0} et {ph1}."}
+        self.assertEqual(website_i18n.render_prose(source, "guide", messages, units=units),
+                         "<p>Copier <code>value</code> dans {ph0} et {ph1}.</p>")
+
     def test_inline_code_is_not_interpreted_as_another_translation_slot(self):
         from website_i18n import render_prose
 

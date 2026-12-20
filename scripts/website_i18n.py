@@ -548,12 +548,11 @@ def inline(node):
 
 def unit_text(document, node):
     """Represent inline markup and code as named placeholders in a complete sentence."""
-    slots, parts = {}, []
+    markup, parts = {}, []
 
     def slot(value):
-        key = f"ph{len(slots)}"
-        slots[key] = value
-        return "{" + key + "}"
+        markup[len(parts)] = value
+        return ""
 
     def visit(child):
         if not isinstance(child, Node):
@@ -568,6 +567,17 @@ def unit_text(document, node):
                 parts.append(slot(document.source[child.end_start:child.end]))
     for child in node.children:
         visit(child)
+    slots = {}
+    if markup:
+        reserved = set(PLACEHOLDER.findall("".join(parts)))
+        index = 0
+        for position, value in markup.items():
+            while f"ph{index}" in reserved:
+                index += 1
+            key = f"ph{index}"
+            slots[key] = value
+            parts[position] = "{" + key + "}"
+            index += 1
     return re.sub(r"\s+", " ", "".join(parts)).strip(), slots
 
 
