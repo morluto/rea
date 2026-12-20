@@ -17,6 +17,9 @@ const element = (tag, onAttribute) => ({
     this.attributes[name] = String(value);
     onAttribute?.(name, value);
   },
+  removeAttribute(name) {
+    delete this.attributes[name];
+  },
   hasAttribute(name) {
     return Object.hasOwn(this.attributes, name);
   },
@@ -127,10 +130,12 @@ await test(
       Promise.withResolvers();
     const { promise: gate, resolve: release } = Promise.withResolvers();
     globalThis.gate = gate;
-    const heads = ["A", "B"].map((text) => {
+    const positions = [-200, 100, 700];
+    const heads = ["A", "B", "C"].map((text, index) => {
       const heading = Object.assign(element("h2"), { textContent: text });
       heading.section = {
         id: text,
+        getBoundingClientRect: () => ({ top: positions[index] }),
         querySelector: () => heading,
         querySelectorAll: () => [heading],
       };
@@ -139,25 +144,43 @@ await test(
     const sections = heads.map((heading) => heading.section);
     const body = element("body");
     const saved = { document: globalThis.document, window: globalThis.window };
+    const observers = new Map();
+    const article = { after: (nav) => (article.nav = nav) };
+    const main = { ...element("main"), querySelector: () => null };
     globalThis.document = {
       body,
-      documentElement: { scrollHeight: 500, clientHeight: 500 },
+      documentElement: { scrollHeight: 2000, clientHeight: 500 },
       createElement: (tag) =>
         element(tag, (name, value) => {
           if (name === "aria-label" && value === "translated")
             recordLabelUpdate();
         }),
-      getElementById: () => null,
-      querySelector: () => null,
+      getElementById: (id) => (id === "main" ? main : null),
+      querySelector: (selector) => (selector === ".article" ? article : null),
+      addEventListener() {},
       querySelectorAll: (selector) =>
         selector === ".article-section[id]" ? sections : [],
     };
-    globalThis.window = { addEventListener() {} };
+    const previous = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      constructor(callback) {
+        this.observe = (node) => observers.set(node, callback);
+      }
+    };
+    globalThis.window = {
+      addEventListener() {},
+      innerHeight: 800,
+      scrollY: 200,
+      ResizeObserver: globalThis.ResizeObserver,
+      requestAnimationFrame: (callback) => callback(),
+    };
     t.after(async () => {
       release();
       try {
         await import(translationModule.href);
       } finally {
+        if (previous === undefined) delete globalThis.ResizeObserver;
+        else globalThis.ResizeObserver = previous;
         Object.assign(globalThis, saved);
         delete globalThis.gate;
         rmSync(directory, { recursive: true, force: true });
@@ -169,9 +192,17 @@ await test(
       heads.map((h) => h.children[0]?.attributes["aria-label"]);
     const label = (text) => `Copy link to section: ${text}`;
     assert.equal(body.children[0].className, "scroll-progress");
-    assert.deepEqual(labels(), [label("A"), label("B")]);
+    assert.deepEqual(labels(), [label("A"), label("B"), label("C")]);
+    const current = () =>
+      article.nav.children[1].children.findIndex(
+        (item) => item.children[0].attributes["aria-current"] === "true",
+      );
+    assert.equal(current(), 1);
+    positions[1] = 400;
+    observers.get(article)?.();
+    assert.equal(current(), 0);
     release();
     await labelsUpdated;
-    assert.deepEqual(labels(), ["translated", "translated"]);
+    assert.deepEqual(labels(), ["translated", "translated", "translated"]);
   },
 );
