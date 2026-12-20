@@ -483,9 +483,16 @@ dtype `torch.save` serializes, and the other arguments those functions take:
 quantization schemes. For every other name, a limitation states
 that loading the file with an unrestricted unpickler would import or call it.
 A separate limitation lists the extension codes the stream uses. An unpickler
-looks each code up in its own process's copyreg extension registry and imports
-and calls the callable registered there, or refuses the file when the code is
-unregistered, so the file does not say which callable it is. Unpicklers refuse
+resolves each code through its process's copyreg registry or cache and refuses
+an unknown code. The stream alone cannot identify the registered object.
+
+An extension lookup does not itself call the object. For example, a protocol 2
+stream ending in `EXT1 42`, `STOP` gives one reference to code 42 in
+`pickle.callables`. Insert `EMPTY_TUPLE`, `REDUCE` before `STOP` and the
+count becomes two. Check `pickle.references` to distinguish the lookup
+from the single call requested by `REDUCE`.
+
+Unpicklers refuse
 an extension code of 0, and read an `EXT4` code of 2^31 or more as negative and
 refuse it too; REA reports both as malformed.
 This is an observation of what the stream states, not a malware verdict: an
