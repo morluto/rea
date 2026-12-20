@@ -702,7 +702,8 @@ class AgentPublishingChecks(unittest.TestCase):
                             '<a href="more/" aria-label="Read&#10;&#10;notes"><svg></svg></a>'
                             '<a href="labels/" aria-labelledby="action file" aria-label="Fallback"><svg></svg></a>'
                             '<a href="start/" aria-label="Other">Start</a></section></main>'
-                            '<span id="file">[guide]</span><span id="action">Read</span></body></html>')
+                            '<span id="file">[Web<em>Assembly</em>]</span>'
+                            '<span id="action"><img alt="Download" src="icon.png"></span></body></html>')
             prepare_markdown(site)
             payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
             for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
@@ -710,7 +711,7 @@ class AgentPublishingChecks(unittest.TestCase):
                 self.assertEqual([(a.text, a["href"]) for a in rendered.select("a")][:4], [
                     ("Read [notes]", "https://rea.tools/guides/demo/notes.pdf"),
                     ("Read notes", "https://rea.tools/guides/demo/more/"),
-                    ("Read [guide]", "https://rea.tools/guides/demo/labels/"),
+                    ("Download [WebAssembly]", "https://rea.tools/guides/demo/labels/"),
                     ("Start", "https://rea.tools/guides/demo/start/"),
                 ])
 
