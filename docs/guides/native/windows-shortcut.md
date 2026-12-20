@@ -166,8 +166,12 @@ The selected file is limited to 1 MiB by default (16 MiB maximum). At most 256
 IDList items (4096 maximum) and 64 ExtraData blocks (1024 maximum) are
 examined by default. Retained string payload bytes across StringData,
 LinkInfo, and ExtraData are limited to 64 KiB by default (1 MiB maximum).
-Malformed `HeaderSize` or `LinkCLSID`, and exhausted budgets, fail without
-partial success. A file shorter than the 76-byte header whose first 20 bytes
+These limits are the per-call inputs `max_file_bytes`, `max_id_list_items`,
+`max_extra_data_blocks`, and `max_string_bytes`, with CLI flags
+`--max-file-bytes`, `--max-id-list-items`, `--max-extra-data-blocks`, and
+`--max-string-bytes`. An exhausted budget reports `details.limit` naming the
+exhausted control; raise that input on the next call. Malformed `HeaderSize`
+or `LinkCLSID`, and exhausted budgets, fail without partial success. A file shorter than the 76-byte header whose first 20 bytes
 still carry a valid `HeaderSize` and `LinkCLSID`, or that ends inside those 20
 bytes while matching them, is reported as `truncated` with
 `details.available_bytes` and `details.required_bytes`; a shorter file with a
