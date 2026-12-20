@@ -102,6 +102,26 @@ details but cannot resolve the first event's sequence mismatch. Keep
 the full reference when joining rows to avoid assigning an earlier
 event to a later occupant of the slot.
 
+### Locate a fixup mismatch beyond the first 32 headers
+
+The root `format_metadata` in `inspect-artifact MFT --detail complete --json`
+counts fixup mismatches across the stream. For example, take 33 records
+of 1024 bytes each with a bad first sector trailer only in the last record.
+The inventory reports `fixup_mismatch_count: 1`, yet all 32 retained
+headers have `fixups.mismatchSector: null`. The next header index is 32.
+
+If you also have the matching journal, use that index in the paired
+workflow. For a 16-byte journal, start at its end to skip the journal rows.
+
+```sh
+rea inspect-ntfs-journal ./MFT ./UsnJrnl-J --start-file-offset 16 --mft-record-start 32 --mft-record-limit 1 --json
+```
+
+Here `mftMetadata.record_headers[0]` has `index: 32`, `fileOffset: 32768`
+and `fixups.mismatchSector: 0`. Zero identifies the first sector.
+`extentValid: true` describes the record bounds and can coexist with
+the failed fixup and incomplete attribute coverage.
+
 ### Page the journal and MFT independently
 
 Follow `nextFileOffset` with MCP `start_file_offset` or CLI `--start-file-offset`.
