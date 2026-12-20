@@ -603,6 +603,12 @@ def document_prose_units(document, path):
             return
         if node.namespace == "html" and node.tag == "textarea" and node.attrs.get("name"):
             return
+        if node.namespace == "html" and node.tag == "option" and "value" not in node.attrs:
+            owner = node.parent
+            while owner and owner.tag not in {"select", "datalist"}:
+                owner = owner.parent
+            if owner and owner.tag == "select" and owner.attrs.get("name"):
+                return
         if node.tag in PROSE and inline(node) and node.children:
             text, slots = unit_text(document, node)
             if translatable(PLACEHOLDER.sub("", text).strip()):
