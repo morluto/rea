@@ -3823,6 +3823,39 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertTrue(set(cycles) & {"a", "b"})
             self.assertTrue(set(cycles) & {"c", "d"})
 
+    def test_aria_ownership_cycles_include_dom_parents_and_anonymous_owners(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<div id="list"><div><span aria-owns="list"></span></div></div>'
+                '<div id="outer"><span id="inner" aria-owns="peer"></span></div>'
+                '<div id="peer" aria-owns="outer"></div>'
+                '<div id="control" aria-owns="child"><span id="child"></span></div>'
+                '<div id="safe"><template><span aria-owns="safe"></span></template></div>'
+                '<p id="paragraph">Text<div aria-owns="paragraph"></div>'
+            )
+            errors = VERIFY.check_site(site)[3]
+            cycles = [e.split()[-1] for e in errors if "aria-owns cycle" in e]
+            self.assertEqual(len(cycles), 2)
+            self.assertIn("list", cycles)
+            self.assertTrue(set(cycles) & {"peer", "outer", "inner"})
+
+    def test_aria_ownership_in_noscript_fallback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<noscript><div id="self" aria-owns="self"></div>'
+                '<div id="list"><span aria-owns="list"></span></div>'
+                '<template><div id="ignored" aria-owns="ignored"></div></template></noscript>'
+                '<div id="live" aria-owns="live"></div>'
+            )
+            errors = VERIFY.check_site(site)[3]
+            self.assertCountEqual([e for e in errors if "aria-owns" in e], [
+                "index.html: aria-owns references its own element: self",
+                "index.html: aria-owns references its own element: live",
+                "index.html: aria-owns cycle involving list",
+            ])
+
     def test_indirect_aria_ownership_cycles_are_reported_once(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
