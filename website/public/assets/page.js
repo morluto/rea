@@ -232,6 +232,8 @@ function initializeSectionEnhancements(t) {
   window.addEventListener("resize", scheduleUpdate, { passive: true });
   window.addEventListener("hashchange", scheduleUpdate);
   document.addEventListener("toggle", scheduleUpdate, true);
+  if ("ResizeObserver" in window)
+    new ResizeObserver(scheduleUpdate).observe(article);
   updateCurrent();
   return relabel;
 }
