@@ -47,7 +47,10 @@ compatible cannot be distinguished. Invalid pointers and truncated claimed secti
 are malformed. A named Mach-O section is also malformed when it declares zero-fill
 or falls outside its containing segment's file or virtual address range. A confirmed
 section graph requires a complete Mach-O load command table. An absent
-trailer without a named section does not establish a Bun graph. Unknown enum values
+trailer without a named section does not establish a Bun graph. A file whose
+last 10 through 15 bytes match the start of the 16-byte trailer sentinel is
+reported as a truncated trailer, not as absent; a shorter matching suffix or
+one that diverges from the sentinel leaves it absent. Unknown enum values
 remain raw, with a null name. Bytes inside the declared graph data that no module
 region, the module table, or `compile_exec_argv` references are reported with
 unknown coverage and a limitation naming their count and first offset, while the
