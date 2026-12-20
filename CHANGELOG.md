@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Avoid choosing a simulated slug source by request field order when several fields yield the same slug. Thanks @Plastic-time.
+- Avoid choosing a simulated slug source by request field order when several fields yield the same slug. [#22785](https://github.com/morluto/rea/pull/22785). Thanks @Plastic-time.
 
 - Preserve vertical tabs at the edges of Markdown table headers and cells. [#22678](https://github.com/morluto/rea/pull/22678). Thanks @Plastic-time.
 
