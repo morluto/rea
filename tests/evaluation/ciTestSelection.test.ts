@@ -797,6 +797,39 @@ it("selects static URL template consumers alongside quoted fixture URLs", () => 
   expect(selectedFiles(result)).toEqual([direct, indirect]);
 });
 
+it("adds possible fixture URL readers without using them as proof of coverage", () => {
+  const fixture = "tests/fixtures/golden/archive/sample.xml";
+  const exact = "tests/boundary/mcp/exact.test.ts";
+  const dynamic = "tests/boundary/filesystem/golden.test.ts";
+  const indirect = "tests/boundary/mcp/indirect.test.ts";
+  const sources = {
+    [fixture]: "",
+    [dynamic]: "new URL(`../../fixtures/golden/${path}`, import.meta.url);",
+    [indirect]: 'import "../../fixtures/golden/archive/read.js";',
+    "tests/fixtures/golden/archive/read.ts":
+      "new URL(`./${name}`, import.meta.url,);",
+    "tests/boundary/mcp/sibling.test.ts":
+      "new URL(`../../fixtures/gold/${name}`, import.meta.url);",
+    "tests/boundary/mcp/example.test.ts":
+      'const sample = "new URL(`../../fixtures/golden/${name}`, import.meta.url)";',
+    "tests/boundary/mcp/other.test.ts":
+      "new URL(`../../fixtures/golden/${name}`, other);",
+  };
+  expectFullPlan(
+    plan([fixture], sources),
+    `Input is not traced to tests: ${fixture}`,
+  );
+  expect(
+    selectedFiles(
+      plan([fixture], {
+        ...sources,
+        [exact]:
+          'new URL("../../fixtures/golden/archive/sample.xml", import.meta.url);',
+      }),
+    ),
+  ).toEqual([dynamic, exact, indirect]);
+});
+
 it("keeps the full plan when fixture consumers exist only in examples", () => {
   const fixture = "tests/fixtures/card.json";
   const test = "tests/boundary/mcp/example.test.ts";
