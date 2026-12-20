@@ -254,8 +254,22 @@ use `details.reported_limits.evidence_reference` as the source for the next
 `inspect-analysis-view` call. It points to the saved bundle. If the bundle could
 not be written, use `details.partial_observation` as the Evidence in an inline
 source instead. `view` with complete delivery is rejected before artifact
-acquisition. Summary also refuses before acquisition when session retention or
-the CLI Evidence output is unavailable.
+acquisition. Summary also refuses before acquisition when MCP session
+retention is unavailable. Omitting the CLI `--evidence_output` option prevents
+acquisition. Supplying an occupied path can instead fail at publication,
+leaving the existing file untouched. Do not use that file as the parent.
+
+For example, if a 1024-byte initial matches page failed with
+`resource_constraint`, save the JSON error as `error.json`. When either
+source above is present, retry the view with a larger allowance.
+
+```sh
+jq -e '{source: (.details.reported_limits.evidence_reference //
+                 {kind:"inline", evidence:.details.partial_observation}),
+        view: {kind:"source-location", collection:"matches", max_bytes:65536}}' \
+  error.json > retry.json &&
+  rea inspect-analysis-view retry.json --json
+```
 
 These views read retained facts even after the original map is removed. CLI can read
 the saved parent with `inspect-analysis-view` and an `evidence-file` source pointing
