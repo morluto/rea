@@ -107,6 +107,14 @@ are fulfilled with REA's synthetic document/stub or blocked; no website asset is
 downloaded. This does not establish an OS sandbox or browser-wide network
 containment. The engine version and native report are retained in Evidence.
 
+A resolved import does not establish that the original importer passed
+the import map's `integrity` check. The browser runs different bytes for
+the resolver stub, so REA omits integrity entries for the importer URL
+from the map installed for the trace. Entries for other dependencies
+remain in that map. `normalized_result.import_map.sha256` identifies the
+original map file. Changing only the importer's integrity value can
+therefore change this digest while leaving the resolved URLs unchanged.
+
 Sources without literal imports do not acquire a browser. The manifest, source
 and import map have 32 MiB, 16 MiB and 4 MiB input limits. Native resolution has
 one 20-second deadline; cleanup may extend that deadline. One renderer is
