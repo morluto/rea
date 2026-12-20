@@ -3,6 +3,7 @@ function headingLabel(heading) {
     if (
       parent.nodeType === 1 &&
       (parent.hidden ||
+        parent.inert ||
         parent.getAttribute?.("aria-hidden") === "true" ||
         (parent.tagName === "DETAILS" &&
           !parent.open &&
@@ -15,7 +16,7 @@ function headingLabel(heading) {
   if (!heading.childNodes) return heading.textContent.trim();
   const collect = (node) => {
     if (node.nodeType === 3) return node.textContent;
-    if (node.nodeType !== 1 || node.hidden) return "";
+    if (node.nodeType !== 1 || node.hidden || node.inert) return "";
     if (node.getAttribute("aria-hidden") === "true") return "";
     if (["script", "style", "noscript"].includes(node.localName)) return "";
     if (node.tagName === "BR") return " ";

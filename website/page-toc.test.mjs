@@ -441,7 +441,7 @@ await test("contents use each section's own visible heading", async (t) => {
       )
       .join("") +
     '<section class="article-section" id="wrapper"><section class="article-section" id="nested"><h2>Nested heading</h2></section></section>' +
-    '<section class="article-section" id="variants"><h2 hidden>Small-screen label</h2><h2>Visible heading</h2></section>';
+    '<section class="article-section" id="variants"><h2 hidden>Small-screen label</h2><div inert><h2>Inactive heading</h2></div><h2>Visible <span inert>inactive </span>heading</h2></section>';
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/" && url.origin === origin)
@@ -465,6 +465,12 @@ await test("contents use each section's own visible heading", async (t) => {
     "Nested heading",
     "Visible heading",
   ]);
+  const button = page.getByRole("button", {
+    name: "Copy link to section: Visible heading",
+  });
+  await button.focus({ timeout: 2000 });
+  assert.ok(await button.evaluate((node) => node === document.activeElement));
+  assert.equal(await page.locator("#variants [inert] .anchor-btn").count(), 0);
   assert.equal(await page.locator("#nested .anchor-btn").count(), 1);
   assert.equal(await page.locator('.toc a[href="#wrapper"]').count(), 0);
   assert.equal(await page.locator('.toc a[href="#nested"]').count(), 1);
@@ -477,11 +483,13 @@ await test("contents use each section's own visible heading", async (t) => {
     null,
   );
   assert.equal(
-    await page.locator("#variants h2:not([hidden]) .anchor-btn").count(),
+    await page.locator("#variants > h2:not([hidden]) .anchor-btn").count(),
     1,
   );
   assert.equal(
-    await page.locator("#variants h2:not([hidden])").getAttribute("aria-label"),
+    await page
+      .locator("#variants > h2:not([hidden])")
+      .getAttribute("aria-label"),
     "Visible heading",
   );
 });
