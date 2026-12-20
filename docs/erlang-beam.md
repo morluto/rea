@@ -68,8 +68,22 @@ those names when the table is present; unresolved indices keep `function` or
 `module` null.
 
 `code` reports the Code chunk instruction-set, opcode maximum, label count,
-function count, and the instruction stream's file range. Missing optional
-tables are null, not empty-everywhere.
+function count, and the instruction stream's file range.
+
+### Distinguish a missing table from a zero row count
+
+Check the payload length of the last chunk of each name. An eight-byte
+chunk header with no payload leaves no room for a four-byte row count.
+The reader handles that case differently for the lambda table.
+
+| Selected chunk | Absent          | Zero payload bytes     | Payload `00 00 00 00` |
+| -------------- | --------------- | ---------------------- | --------------------- |
+| `ExpT`         | `exports: null` | Truncated export table | `exports: []`         |
+| `ImpT`         | `imports: null` | Truncated import table | `imports: []`         |
+| `FunT`         | `lambdas: null` | `lambdas: null`        | `lambdas: []`         |
+
+If `inspect-erlang-beam` reports a truncated import or export table,
+recover the complete chunk before treating the table as empty.
 
 A zero-byte `AtU8` falls back to an available legacy `Atom` table, following
 [OTP 20.3's atom selection](https://github.com/erlang/otp/blob/a113f6117fd696ea6f84ed754055b4ec97a7ccb2/erts/emulator/beam/beam_load.c).
@@ -79,7 +93,7 @@ chunk without an alternate table still fails its required count header.
 Absent and zero-byte optional `FunT` chunks produce `lambdas: null`, while a
 four-byte zero row count produces `lambdas: []`. This follows
 [OTP 29's positive-size lambda parsing rule](https://github.com/erlang/otp/blob/550d7b7898706c7822362c42e7b93120c1d1f29a/erts/emulator/beam/beam_file.c).
-Empty payloads retain their ranges and SHA-256 in the chunk inventory. These
+On success, empty payloads retain their ranges and SHA-256 in the chunk inventory. These
 rules apply to the last occurrence of each chunk name; an empty final occurrence
 does not revive an earlier payload of that name. Nonempty truncated tables remain
 format failures.

@@ -31,8 +31,9 @@ Root `format_metadata` (`kind: "gba-rom"`) holds:
   at `0x08000000`.
 - `nintendo_logo`: `match` or `mismatch`.
 - `title_raw_hex` and `title` (12 bytes at `0xA0`), `game_code` (4 bytes at
-  `0xAC`) and `maker_code` (2 bytes at `0xB0`). Non-printable bytes show as
-  `?`.
+  `0xAC`) and `maker_code` (2 bytes at `0xB0`). `title` stops before the first
+  NUL byte; its other non-printable bytes show as `?`. Non-printable bytes in
+  `game_code` and `maker_code` show as `?`.
 - `fixed_value` (`0x96` in a valid header), `unit_code`, `device_type` and
   `software_version`.
 - `complement_check`: the declared byte at `0xBD` and the value computed over
