@@ -90,7 +90,11 @@ capture nor the partition the image came from.
 The reader checks the final 64 bytes for an `AVBf` footer when those bytes
 begin at or after the end of the last declared image component, even if they
 start before the page-rounded image end. A matching footer records its version,
-original image size, and vbmeta offset and size. The footer and the embedded
+original image size, and vbmeta offset and size. Major version 1 is supported,
+including a higher minor version such as 1.3. A footer with a higher major
+version, such as 2.0, is malformed: a limitation names the unsupported version
+(`AVB footer version 2.0 is not supported`), while `avb_footer_present` stays
+false and the other footer facts stay null. The footer and the embedded
 vbmeta remain unverified metadata; this reader does not decode that vbmeta.
 A standalone `vbmeta.img` is a separate `AVB0` image. See
 [Android Verified Boot vbmeta images](guides/firmware/android-vbmeta.md).
