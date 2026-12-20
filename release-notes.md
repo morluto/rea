@@ -1499,6 +1499,7 @@
 * **website:** localize video poster paths and verify their assets ([#21025](https://github.com/morluto/rea/issues/21025)) ([d3695fe](https://github.com/morluto/rea/commit/d3695feeb1cf914160ee167c2c63d25492029fcd))
 * **website:** locate malformed translation calls in nested scripts ([#21628](https://github.com/morluto/rea/issues/21628)) ([db388ad](https://github.com/morluto/rea/commit/db388ad7fe4581897cb622b550086126334859ff))
 * **website:** locate the language picker by class token and reject ambiguous templates ([#21007](https://github.com/morluto/rea/issues/21007)) ([345116e](https://github.com/morluto/rea/commit/345116e09a5a29d28f9de185169e5d00b3565743))
+* **website:** match Arabic guide headings typed without hamza on the alef ([#22977](https://github.com/morluto/rea/issues/22977)) ([3fba300](https://github.com/morluto/rea/commit/3fba3007a4b0751cca3a307c149c21e30048fad0))
 * **website:** match Arabic guide headings without requiring vowel marks ([#22195](https://github.com/morluto/rea/issues/22195)) ([b3f0c17](https://github.com/morluto/rea/commit/b3f0c17016a9dafc1aba7b5e736100b31174cc13))
 * **website:** match Bengali and ASCII step numbers in guide search ([#22800](https://github.com/morluto/rea/issues/22800)) ([700098d](https://github.com/morluto/rea/commit/700098d5f6216e5920bf51e545a619bb3a1b2f74))
 * **website:** match browser link destinations in Markdown with repeated attributes ([#22789](https://github.com/morluto/rea/issues/22789)) ([3eb7408](https://github.com/morluto/rea/commit/3eb7408f9eef8b86fa7afc78484ba2784d15e00c))
