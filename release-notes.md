@@ -2776,6 +2776,7 @@
 * **model:** show how to account for GGUF tensor gaps ([#21754](https://github.com/morluto/rea/issues/21754)) ([2cfc098](https://github.com/morluto/rea/commit/2cfc0986343bba9017d06cb6050f6900796b091a))
 * **models:** query tensor pages directly from an Evidence bundle ([#21420](https://github.com/morluto/rea/issues/21420)) ([635d008](https://github.com/morluto/rea/commit/635d008b96893c332c309fb791750f8a4a1af79f))
 * **mql-program:** distinguish a truncated resource section from trailing bytes ([#21399](https://github.com/morluto/rea/issues/21399)) ([5203315](https://github.com/morluto/rea/commit/52033157b11e2c2e550121dc17597adab1d6d96c))
+* **n64:** check for a complete first instruction after IPL3 ([#22165](https://github.com/morluto/rea/issues/22165)) ([ea30c72](https://github.com/morluto/rea/commit/ea30c72485a282872669d2a708c73ef455ab809e))
 * **n64:** read the boot address from inspection before extraction ([#21883](https://github.com/morluto/rea/issues/21883)) ([a4fbed5](https://github.com/morluto/rea/commit/a4fbed5a74f5ed5547d7b3ea69607c671bdf70e0))
 * **native:** avoid skipping the first 64 strings when the preview is withheld ([#21255](https://github.com/morluto/rea/issues/21255)) ([e8842f0](https://github.com/morluto/rea/commit/e8842f01c1f1b72a93b39828e987e233a920eb96))
 * **native:** describe budgeted delivery for procedure primitives ([#21328](https://github.com/morluto/rea/issues/21328)) ([a5ad4bc](https://github.com/morluto/rea/commit/a5ad4bc91b5adad9df73b8163afc72e6d89a1e6d))
