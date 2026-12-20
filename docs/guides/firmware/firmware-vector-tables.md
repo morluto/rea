@@ -124,6 +124,20 @@ as the base counts the header twice and shifts that slot to `0x8000404`.
 Both choices yield `vtor_aligned: true` and read the same Reset word, so
 alignment and a plausible reset handler alone cannot confirm the mapping.
 
+### Include external IRQs in the slot count
+
+The ARM M-profile example above stops at SysTick. The first 16 slots
+include InitialSP and the core exception slots. To examine external IRQ
+`n`, include at least `17 + n` entries and check that the corresponding
+four bytes are present. For IRQ 0, repeat the command with
+`--max-entries 17`. Look for `slot_index: 16` and `irq_number: 0` in
+`arm_entries`. With the 512-byte prefix, this word starts at file offset 576.
+
+The bound also affects `shared_handler_groups`. If slots 2, 3 and 16
+all contain `0x08000291`, the group for `0x8000290` lists only slots
+2 and 3 at the original limit. Raising it to 17 includes slot 16 and
+changes `slot_count` from 2 to 3.
+
 ## Provenance and limitations
 
 - Architectural slot names (`Reset`, `HardFault`, `SysTick`,

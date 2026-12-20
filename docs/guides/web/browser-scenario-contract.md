@@ -77,6 +77,13 @@ duplicate or reserved step IDs, duplicate secret identities and
 environment-variable names, undeclared secret references, request-step
 violations, and unknown fields.
 
+Use a unique `step_id` for each action. REA reserves `scenario_start` for
+the initial state at `normalized_result.steps[0]`. If the second action
+uses that ID, both validation and capture report the input path
+`["actions", 1, "step_id"]`. Rename it to an unused ID such as
+`scenario_start_2`. The two actions then occupy step indices 1 and 2 in
+the capture, while validation reports `"actions": 2`.
+
 Validation performs no browser discovery, launch, attachment, or navigation and
 constructs no provider. It does not read secret environment variables, so a
 scenario whose declared variables are unset still validates; the missing-value

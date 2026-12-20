@@ -329,6 +329,27 @@ class WebsiteLinkAuditChecks(unittest.TestCase):
         self.assertEqual(reports[0]["authored_references"][0]["url"], "//example.org/guide#first")
         self.assertNotIn("authored_references", reports[-1])
 
+    def test_link_report_stays_out_of_the_served_preview(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            preview = root / "website/_site"
+            preview.mkdir(parents=True)
+            page = preview / "index.html"
+            page.write_text("previous")
+            for path in (page, preview / "report.json"):
+                with (
+                    patch.object(AUDIT, "__file__", str(root / "scripts/audit-website-links.py")),
+                    patch.object(sys, "argv", ["audit", "--report", str(path)]),
+                    patch.object(AUDIT, "external_links", return_value=AUDIT.ExternalLinkDiscovery({}, [])) as discover,
+                    contextlib.redirect_stderr(io.StringIO()),
+                    self.assertRaises(SystemExit) as caught,
+                ):
+                    AUDIT.main()
+                self.assertEqual(caught.exception.code, 2)
+                discover.assert_not_called()
+            self.assertEqual(page.read_text(), "previous")
+            self.assertFalse((preview / "report.json").exists())
+
     def test_link_report_preserves_authored_markdown_and_symlink_targets(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -5352,6 +5373,25 @@ class WebsiteTranslationChecks(unittest.TestCase):
             notes = "\n".join(getattr(caught.exception, "__notes__", ()))
             self.assertIn("Preview published", notes)
             self.assertIn(str(backup), notes)
+
+    def test_preview_cleanup_keeps_the_build_error_and_recovery_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/_site"
+            site.mkdir(parents=True)
+            (site / "version").write_text("previous")
+            (root / "website/public").mkdir()
+            with (
+                patch.object(website_i18n, "extract_catalogs", return_value=[]),
+                patch.object(website_i18n, "languages", return_value=[{"code": "en"}]),
+                patch.object(shutil, "rmtree", side_effect=PermissionError("cleanup denied")),
+                self.assertRaisesRegex(ValueError, "invalid page") as caught,
+            ):
+                build_translations(root, site, finalize=unittest.mock.Mock(side_effect=ValueError("invalid page")))
+            retained, = site.parent.glob(".i18n-*")
+            self.assertIn(str(retained), caught.exception.__notes__[0])
+            self.assertIn("cleanup denied", caught.exception.__notes__[0])
+            self.assertEqual((site / "version").read_text(), "previous")
 
     def test_failed_publish_rename_restores_previous_preview(self):
         with tempfile.TemporaryDirectory() as directory:
