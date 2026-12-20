@@ -442,6 +442,21 @@ describe(
 );
 
 describe("Linux user-prefix installer", () => {
+  it.each(["", "relative-home"])(
+    "rejects HOME=%j before planning an unintended installation",
+    async (HOME) => {
+      const fixture = await createFixture();
+      await expect(
+        runInstaller(fixture, ["--version", "0.3.0", "--dry-run"], { HOME }),
+      ).rejects.toMatchObject({
+        stderr: expect.stringContaining("Set HOME to the absolute path"),
+      });
+      await expect(readFile(fixture.npmLog, "utf8")).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    },
+  );
+
   it("prints a runnable setup command when the home path contains spaces", async () => {
     const fixture = await createFixture();
     const result = await runInstaller(
