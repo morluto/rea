@@ -650,7 +650,7 @@ touched verifier uses these helpers.
 
 ### Snapshot rollback fixture controls
 
-Run `node scripts/verify-rollback-fixture.mjs` on macOS or Linux with the
+Run `npm run --silent verify:rollback-fixture` on macOS or Linux with the
 pinned Node.js version. It writes a JSON manifest to stdout after fixture
 cleanup. Redirect stdout to a location outside the fixture when keeping the
 manifest.
