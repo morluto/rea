@@ -45,6 +45,8 @@ await test("Turkish guide search preserves casing and reconciles restored input"
           path: "/tr/guides/setup/",
           sections: [
             ["IDA kurulumu", "ida"],
+            ["پیکربندی", "setup"],
+            ["كتاب", "book"],
             ["Bilgisayarınızı hazırlayın", "computer"],
           ],
         },
@@ -63,6 +65,14 @@ await test("Turkish guide search preserves casing and reconciles restored input"
   assert.deepEqual(await lookup("ida kurulumu"), ["#ida"]);
   assert.deepEqual(await lookup("BİLGİSAYARINIZI"), ["#computer"]);
   assert.deepEqual(await lookup("BILGISAYARINIZI"), []);
+
+  assert.deepEqual(await lookup("پيكربندي"), []);
+  document.documentElement.lang = "fa-IR";
+  assert.deepEqual(await lookup("پيكربندي"), ["#setup"]);
+  assert.deepEqual(await lookup("کتاب"), ["#book"]);
+  document.documentElement.lang = "ar";
+  assert.deepEqual(await lookup("کتاب"), []);
+  document.documentElement.lang = "tr";
 
   input.value = "ida";
   await view.events.pageshow();
