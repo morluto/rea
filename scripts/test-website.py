@@ -4322,7 +4322,9 @@ class WebsiteTranslationChecks(unittest.TestCase):
             root = Path(directory)
             page = root / "website/public/guide/index.html"
             page.parent.mkdir(parents=True)
-            source = ('<style>@import "../assets/base.css";'
+            source = ('<style type="text/plain">a { background: url(../assets/figures/plain.svg) }</style>'
+                      '<svg><style type="text/less">p { background: url(../assets/less.svg) }</style></svg>'
+                      '<style type="TEXT/CSS">@import "../assets/base.css";'
                       '@media screen { p { background: url(../assets/figures/map.svg#key) } }'
                       'a { filter: url(#local); cursor: url(https://example.org/c), auto }</style>'
                       '<template><style>b { background: url(../assets/figures/inert.svg) }</style></template>')
@@ -4335,11 +4337,14 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 "#local", "https://example.org/c",
             ])
             self.assertIn("url(../assets/figures/inert.svg)", result)
+            self.assertIn("url(../assets/figures/plain.svg)", result)
+            self.assertIn("url(../assets/less.svg)", result)
             template = [polib.POEntry(msgctxt="figure:" + name, msgid="Key")
-                        for name in ("map.svg", "inert.svg")]
+                        for name in ("map.svg", "inert.svg", "plain.svg")]
             keys = required_messages(root, page, template, runtime_labels=[])
             self.assertIn(("figure:map.svg", "Key"), keys)
             self.assertNotIn(("figure:inert.svg", "Key"), keys)
+            self.assertNotIn(("figure:plain.svg", "Key"), keys)
 
     def test_linked_figures_require_translations_even_without_an_image_tag(self):
         with tempfile.TemporaryDirectory() as directory:

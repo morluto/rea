@@ -17,7 +17,7 @@ from urllib.parse import quote, unquote, urlunsplit
 import html5lib
 import polib
 
-from website import ElementContext, HeadTitleParser, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES, SITE_ORIGIN, first_attributes
+from website import ElementContext, HeadTitleParser, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES, SITE_ORIGIN, first_attributes, is_css_style
 from website_references import (
     css_references, rewrite_stylesheet_urls,
     declaration_urls, local_reference, reference_attributes, refresh_target, rewrite_declaration_urls,
@@ -1085,7 +1085,7 @@ def is_language_choice(node):
 
 
 def embedded_stylesheet(node, source):
-    if node.tag != "style" or node.namespace not in ("html", "svg"):
+    if node.tag != "style" or node.namespace not in ("html", "svg") or not is_css_style(node.attrs):
         return None
     text = source[node.open_end:node.end_start]
     if node.namespace == "html" or ("&" not in text and "<" not in text):

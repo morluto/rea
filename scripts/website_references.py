@@ -9,7 +9,7 @@ from tinycss2 import parse_blocks_contents, parse_component_value_list, parse_st
 from tinycss2.serializer import serialize_string_value
 import yaml
 
-from website import HeadTitleParser, link_relations
+from website import HeadTitleParser, is_css_style, link_relations
 
 
 def valid_html_id(identifier):
@@ -302,7 +302,7 @@ def svg_css_targets(root):
     for element in root.iter():
         if not element.tag.startswith(namespace):
             continue
-        if element.tag == namespace + "style":
+        if element.tag == namespace + "style" and is_css_style(element.attrib):
             for reference in css_references("".join(element.itertext())):
                 yield reference, False
         if style := element.get("style"):

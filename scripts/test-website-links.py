@@ -126,6 +126,7 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
             (public / "map.svg").write_text(
                 '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
                 '<image xlink:href="//cdn.example/map.png"/><a href="https://example.org/help"/>'
+                '<style type="text/plain">a { fill: url(https://example.org/plain.svg) }</style>'
                 '<style>.map { fill: url(https://example.org/colors.svg#blue) }</style>'
                 '<rect fill="url(#local)"/><text>https://example.org/ignored</text></svg>')
             discovered = AUDIT.external_links(root)
@@ -687,7 +688,8 @@ class WebsiteInlineStyleReferenceChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
             (site / "index.html").write_text(
-                '<style>@import url("./missing.css");'
+                '<style type="text/less">.hero { background: url(./ignored.png) }</style>'
+                '<style type="">@import url("./missing.css");'
                 '.hero { background: url(./missing.png); }</style>'
                 '<p style="background: url(./attribute.png)"></p>'
                 '<template><style>.inert { background: url(./inert.png); }</style></template>',

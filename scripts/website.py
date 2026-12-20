@@ -350,6 +350,10 @@ def first_attributes(attrs):
     return unique
 
 
+def is_css_style(attributes):
+    return (attributes.get("type") or "").lower() in ("", "text/css")
+
+
 class HeadTitleParser(HTMLParser):
     """Track active head scope and collect title text for authored pages."""
 
@@ -364,6 +368,7 @@ class HeadTitleParser(HTMLParser):
         self.body_started = False
         self._templates = []
         self._elements = ElementContext()
+        self._html_style_is_css = False
         self._svg_style = None
         self.in_title = False
         self.titles = []
@@ -390,8 +395,12 @@ class HeadTitleParser(HTMLParser):
             return self._start_template_content(tag, attrs, self_closing=False)
         namespace = self._elements.start(tag, attrs, self_closing=False)
         self._finish_popped_svg_style()
-        if namespace == "svg" and tag == "style" and self._svg_style is None:
-            self._svg_style = (len(self._elements.elements), self._elements.elements[-1], [])
+        if tag == "style":
+            css = is_css_style(dict(attrs))
+            if namespace == "html":
+                self._html_style_is_css = css
+            elif namespace == "svg" and css and self._svg_style is None:
+                self._svg_style = (len(self._elements.elements), self._elements.elements[-1], [])
         if tag == "template" and namespace != "html":
             return namespace
         if not self.body_started:
@@ -498,7 +507,8 @@ class HeadTitleParser(HTMLParser):
             self._svg_style[2].append(data)
             return
         if self.cdata_elem == "style":
-            self.handle_stylesheet(data)
+            if self._html_style_is_css:
+                self.handle_stylesheet(data)
             return
         if any(
             tag in ("script", "style") for tag, _, _ in self._elements.elements
