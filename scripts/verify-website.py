@@ -632,6 +632,9 @@ def check_guide_index(path, site, errors, check_local_reference, check_fragment)
         return
     try:
         guides = json.loads(source, parse_constant=reject_json_constant, object_pairs_hook=guide_object)
+    except RecursionError:
+        errors.append(f"{label}: JSON nesting exceeds the decoder limit")
+        return
     except ValueError as error:
         errors.append(f"{label}: invalid JSON: {error}")
         return
