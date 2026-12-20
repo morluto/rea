@@ -9,11 +9,7 @@ import {
   parseCliGlobalArguments,
   type CliGlobalArguments,
 } from "../cliBuiltinArguments.js";
-import {
-  CLI_DOCUMENT_OUTPUT_FORMATS,
-  CLI_OUTPUT_FORMATS,
-  readCliOutputArguments,
-} from "./cliOutput.js";
+import { CLI_OUTPUT_FORMATS, readCliOutputArguments } from "./cliOutput.js";
 import {
   bashCompletionInput,
   completeWords,
@@ -23,7 +19,10 @@ import {
 } from "./completionProtocol.js";
 import { cliCommands } from "./commandRegistry.js";
 import { COMPLETIONS_DESCRIPTION, MCP_GROUP_DESCRIPTION } from "./discovery.js";
-import { MCP_SUBCOMMANDS } from "./mcpBuiltinCommands.js";
+import {
+  MCP_REGISTRATION_FORMATS,
+  MCP_SUBCOMMANDS,
+} from "./mcpBuiltinCommands.js";
 import type { CliCompletionInput, CliInstance } from "./types.js";
 import { MCP_DOCTOR_ALIAS, MCP_DOCTOR_OPTIONS } from "./mcpDoctorOptions.js";
 
@@ -66,7 +65,7 @@ const standardGlobals = (before: readonly string[]): z.ZodObject => {
   const root = before.length === 0;
   const registration = before[0] === "mcp" && before[1] === "add";
   const format = z
-    .enum(registration ? CLI_DOCUMENT_OUTPUT_FORMATS : CLI_OUTPUT_FORMATS)
+    .enum(registration ? MCP_REGISTRATION_FORMATS : CLI_OUTPUT_FORMATS)
     .optional();
   const valued = [...VALUED_OUTPUT_FLAGS].filter(
     (flag) => !registration || flag !== "--columns",

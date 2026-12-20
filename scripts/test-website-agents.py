@@ -74,6 +74,36 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertFalse((site / "a.md").exists())
             self.assertEqual((site / "z.md").read_text(), "Authored")
 
+    def test_markdown_collision_rollback_on_index_failure(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            source = "<html><head></head><body><main><h1>Demo</h1></main></body></html>"
+            page.write_text(source)
+            index = site / "guide-search.json"
+            replace = Path.replace
+            write = Path.write_bytes
+
+            def fail_index(path, target):
+                if target == index:
+                    raise OSError("index failure")
+                return replace(path, target)
+
+            def fail_write(path, data):
+                if path == index:
+                    raise OSError("index failure")
+                return write(path, data)
+
+            with patch.object(Path, "replace", fail_index), patch.object(Path, "write_bytes", fail_write):
+                with self.assertRaisesRegex(OSError, "index failure"):
+                    prepare_markdown(site)
+            self.assertEqual(page.read_text(), source)
+            self.assertFalse(page.with_suffix(".md").exists())
+            self.assertFalse(index.exists())
+
     def test_markdown_collision_preserves_authored_download(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -110,6 +140,26 @@ class AgentPublishingChecks(unittest.TestCase):
                           '</main></body></html>')
                 page.write_text(source)
                 with self.assertRaisesRegex(ValueError, "Invalid copyable section ID"):
+                    prepare_markdown(site)
+                self.assertEqual(page.read_text(), source)
+                self.assertFalse(page.with_suffix(".md").exists())
+                self.assertFalse((site / "guide-search.json").exists())
+
+    def test_section_payload_preserves_authored_id(self):
+        cases = (
+            ('<script id="section-markdown"></script>', ""),
+            ("", '<button id="section-markdown">Example</button>'),
+        )
+        for head, content in cases:
+            with self.subTest(head=head, content=content), tempfile.TemporaryDirectory() as directory:
+                site = Path(directory)
+                page = site / "guides/demo/index.html"
+                page.parent.mkdir(parents=True)
+                source = (f'<html><head>{head}</head><body><main>'
+                          f'<section class="article-section" id="part"><h2>Demo</h2>{content}</section>'
+                          '</main></body></html>')
+                page.write_text(source)
+                with self.assertRaisesRegex(ValueError, "section-markdown"):
                     prepare_markdown(site)
                 self.assertEqual(page.read_text(), source)
                 self.assertFalse(page.with_suffix(".md").exists())
@@ -303,6 +353,32 @@ class AgentPublishingChecks(unittest.TestCase):
                 self.assertEqual([cell.text for cell in rendered.select("th, td")],
                                  ["Command", "Result", "ls | sort", "Sorted files", "Read | write", "Both"])
                 self.assertEqual(rendered.select_one("td code").text, "ls | sort")
+
+    def test_discovery_rollback_keeps_the_archive_and_catalogs_together(self):
+        from unittest.mock import patch
+        from website_agents import ARD_PATH, DISCOVERY_PATHS, PUBLIC_SKILL_NAME
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for name in DISCOVERY_PATHS:
+                path = site / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"previous")
+            replace = Path.replace
+
+            def locked(path, target):
+                if target == site / ARD_PATH:
+                    raise PermissionError("catalog locked")
+                return replace(path, target)
+
+            with patch("website_agents.subprocess.run") as run, patch.object(Path, "replace", locked):
+                run.return_value.returncode = 0
+                run.return_value.stdout = json.dumps({"name": PUBLIC_SKILL_NAME, "description": "Example"})
+                with self.assertRaisesRegex(PermissionError, "catalog locked"):
+                    prepare_discovery(ROOT, site)
+            for name in DISCOVERY_PATHS:
+                self.assertEqual((site / name).read_bytes(), b"previous")
+            self.assertEqual(list(site.glob(".discovery-*")), [])
 
     def test_failed_archive_write_keeps_previous_download(self):
         from unittest.mock import patch
@@ -704,6 +780,22 @@ class AgentPublishingChecks(unittest.TestCase):
                     self.assertEqual(list(markdown_references(content)), [url])
                     rendered = BeautifulSoup(parser.render(content), "html.parser")
                     self.assertEqual([(image["src"], image["alt"]) for image in rendered.find_all("img")], [(url, label)])
+
+    def test_icon_links_use_the_explicit_name_of_a_referenced_control(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<head></head><main><section class="article-section" id="demo"><h2>Demo</h2>'
+                            '<a href="notes.pdf" aria-labelledby="action file"><svg></svg></a>'
+                            '</section></main><button id="action" aria-label="Download"><svg></svg></button>'
+                            '<img id="file" aria-label="Notes" alt="Icon">')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                link = BeautifulSoup(MarkdownIt().render(content), "html.parser").find("a")
+                self.assertEqual(link.text, "Download Notes")
+                self.assertEqual(link["href"], "https://rea.tools/guides/demo/notes.pdf")
 
     def test_icon_links_retain_their_accessible_label_and_destination(self):
         with tempfile.TemporaryDirectory() as directory:

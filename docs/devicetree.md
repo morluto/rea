@@ -68,6 +68,20 @@ resolve that node when the canonical declaration is malformed. Binding-specific
 reference arrays and overlays are not resolved; an empty reference list does not
 prove absence of hardware links.
 
+Check `references[].target` before following a link. A complete tree walk
+can leave a reference unresolved. For example, suppose `/consumer` has
+`interrupt-parent = <7>` and only `/provider` declares a phandle.
+
+| Declaration on `/provider`                | Reference target | `coverage.status` |
+| ----------------------------------------- | ---------------- | ----------------- |
+| `phandle = <7>`                           | `/provider`      | `complete`        |
+| `phandle = <9>`                           | `null`           | `complete`        |
+| `phandle = <7>` and `linux,phandle = <9>` | `null`           | `partial`         |
+
+All three reports keep `phandle: 7` on the reference. In the last case,
+`limitations` identifies the conflicting declarations. In the second,
+the tree simply has no declaration for 7.
+
 With `detail` omitted, the CLI returns complete Evidence inline when it fits the
 [agent result budget](reference/limits-and-recovery.md#agent-result-budget).
 MCP uses the same budget when the session retains Evidence and offers
