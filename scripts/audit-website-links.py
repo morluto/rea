@@ -336,12 +336,17 @@ def main():
     parser.add_argument("--report", type=Path, help="Write the complete JSON report outside public assets")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
-    discovered = external_links(root)
-    results = audit_links(discovered.links)
     if args.report:
+        if args.report.is_symlink():
+            parser.error("Choose a report file rather than a symbolic link.")
         destination = args.report.resolve()
         if destination.is_relative_to(root / "website/public"):
             parser.error("Keep audit reports outside website/public.")
+        if destination.suffix.lower() == ".md" and destination in authored_markdown(root):
+            parser.error("Choose a report path outside authored website Markdown.")
+    discovered = external_links(root)
+    results = audit_links(discovered.links)
+    if args.report:
         with TemporaryDirectory(dir=destination.parent) as directory:
             staged = Path(directory) / destination.name
             staged.write_text(json.dumps(results + discovered.skipped_sources, indent=2) + "\n", encoding="utf-8")
