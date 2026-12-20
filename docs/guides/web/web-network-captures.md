@@ -1003,9 +1003,10 @@ disagree on a parameter's role drop it, inert values gather and search fields
 unite. `query.record_ordinals` are the lines the merged roles
 reproduce, envelope and fields included, and `query.totals` the envelope
 members that count every match before paging on each of them, top-level or one
-level down in a paging object (`/pageInfo/totalRows`); a `number`-of-items
-member counts the page. The roles are inferences from the
-recorded lines; a line they do not reproduce keeps its recorded members.
+level down in a paging object (`/pageInfo/totalRows`). A field such as
+`numberOfElements` counts the page. An explicit total such as
+`totalNumberOfItems` can count all matches when the recorded values agree.
+A line the inferred roles do not reproduce keeps its recorded members.
 
 `writes` lists one plan per tool whose request may change state, in tool
 order. Its `effect` is `create` for a `POST` to a type's
