@@ -103,6 +103,20 @@ The report retains readable values and following fields. Command-line arguments
 are exempt from that format limit and count toward the retained string budget.
 [MS-SHLLINK StringData](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-shllink/17b69472-0f34-4bcf-b290-eccdb8de224b)
 
+For Unicode StringData, count UTF-16 code units when checking the
+260-unit limit. For example, U+1F30E takes two code units. Inspecting
+a shortcut with that character at the end of its name gives these
+results when the remaining fields are valid:
+
+| Name before U+1F30E | `count_characters` | `byte_length` | `location.bytes` | Coverage   |
+| ------------------- | ------------------ | ------------- | ---------------- | ---------- |
+| 258 ASCII letters   | 260                | 520           | 522              | `complete` |
+| 259 ASCII letters   | 261                | 522           | 524              | `partial`  |
+
+The second name has only 260 Unicode code points. The count on disk
+still exceeds the limit. Use `location.bytes` to advance past the
+field, since it includes the two-byte count that `byte_length` excludes.
+
 `extra_data.blocks` lists each parsed block's signature, size and offset.
 The four-byte terminal record has its own `extra_data.terminal_offset`.
 A size value below 4 ends the list. For example, after a 76-byte header

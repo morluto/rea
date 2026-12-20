@@ -16,6 +16,18 @@ Detection uses the following signatures for complete headers.
 | `bink2`                 | `KB2` with revision `a`–`z` when present                   | Bink 2 leading header and frame-offset table |
 | `vulkan-pipeline-cache` | `headerSize` 32 and `VK_PIPELINE_CACHE_HEADER_VERSION_ONE` | Vulkan pipeline cache VersionOne header      |
 
+A short Ogg capture can select the Opus reader before the codec is known.
+For example, on a file containing only `OggS`, `inspect-artifact --json`
+reports `details.format: "ogg-opus"` and `failure_kind: "truncated"` with
+4 of 27 page header bytes available. Recover the first packet before
+identifying the stream as Opus.
+
+The available packet bytes matter too. Consider a version-zero page with
+one segment of length 8. If the file ends after the first two packet bytes
+`Op`, REA reports a truncated page (30 of 36 bytes). Change those bytes
+to `Oq` and the same-length capture gives `file_format_rejected` because
+the partial identifier no longer matches `OpusHead`.
+
 Without a matching filename, the shortest recognized prefix ends at the RIFF
 format tag (22 bytes) or the Bink 2 magic (3 bytes). Vulkan recognition reads
 the size and version
@@ -97,6 +109,27 @@ header before identifying the codec.
   `extent_check` is `consistent` and inventory coverage is complete.
   `opaque.bin` appears only when bytes follow the header, starting at
   `opaque_offset` 32.
+
+## Distinguish an empty Bink 2 track list from an unread table
+
+Check `audio_track_count` alongside `audio_tracks`. The count comes from
+the fixed header, so it can remain available even when the reader cannot
+locate the track table.
+
+For example, these revision `j` files each declare two frames and have
+a file length that agrees with the header. All three report
+`extent_check: "consistent"`.
+
+| Video flags | `audio_track_count` | `audio_tracks` | `frame_offset_table_offset` |
+| ----------- | ------------------- | -------------- | --------------------------- |
+| `0x10`      | 0                   | `[]`           | 48                          |
+| `0x10`      | 1                   | One track      | 60                          |
+| `0x4`       | 1                   | `null`         | `null`                      |
+
+The first two files expose a 12-byte `frame-offsets.bin`. In the last
+case the inventory contains only the root and coverage is `unknown`.
+Read the limitation before trying to locate frames. Reusing offset 60
+would assume a header layout the reader could not establish.
 
 ## RIFF chunk extraction
 

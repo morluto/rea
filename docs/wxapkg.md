@@ -44,6 +44,26 @@ union is measured. Unused index bytes after the last row, gaps between members
 and bytes after the last member belong to no entry. Coverage is then unknown,
 and a limitation gives their total length, range count and first offset.
 
+## Locate the first member when index lengths match
+
+Read the member's `source_location.offset` before seeking into the file.
+Adding `index_length` to 18 can skip the first four data bytes when the
+producer includes the member count in the index length.
+
+For example, a one-byte file named `a.js` needs a 16-byte table row.
+These three packages report `directory_status: "available"` and
+`data_length: 1`.
+
+| What the producer counts  | `index_length` | Member offset | Coverage   |
+| ------------------------- | -------------- | ------------- | ---------- |
+| Row only                  | 16             | 34            | `complete` |
+| Member count and row      | 20             | 34            | `complete` |
+| Row and four unused bytes | 20             | 38            | `unknown`  |
+
+The last two headers give the same lengths. Only the last package has
+a gap. Its limitation identifies four unclaimed bytes starting at offset
+34, immediately after the row.
+
 ## Extract members that share a logical path
 
 A producer can prefix a member name with `/`. For example, `/pages/home.js`

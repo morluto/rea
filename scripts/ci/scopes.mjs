@@ -75,6 +75,8 @@ const CHROME_VERIFICATION_ACTIONS = [
 ];
 
 const WEB_SCRIPT_EXPORT_INPUTS = [
+  "src/cli/browserScenarioCommands.ts",
+  "src/cli/webScriptCommands.ts",
   "src/application/PublishWebScripts.ts",
   "src/application/WebScriptExportService.ts",
 ];
@@ -113,6 +115,7 @@ const PATH_SCOPES = {
     "src/ports/captures/**",
     "src/contracts/captures/**",
     "src/composition/captures.ts",
+    "src/server/captures/**",
     "src/cli/captureCommands.ts",
     ...CAPTURE_SHARED_INPUTS,
     "scripts/verify-packet-capture.mjs",
@@ -381,6 +384,10 @@ const PATH_SCOPES = {
     "scripts/verify/inspector/**",
     "scripts/verify-package.mjs",
     "scripts/verify-package-*",
+    "scripts/lib/verify-package-commands.mjs",
+    "scripts/lib/verifier-cleanup.mjs",
+    "scripts/lib/verifier-fixture.mjs",
+    "scripts/lib/verifier-run.mjs",
     "scripts/verify-packed-bridge.*",
     "scripts/verify-windows-*.mjs",
     "scripts/package-portable-windows.mjs",
@@ -409,6 +416,10 @@ const PATH_SCOPES = {
     "src/hopper/HopperProvider.ts",
     "src/domain/native/!(*.test).ts",
     "src/application/Setup*.ts",
+    "src/application/SupportedClients.ts",
+    "src/application/SupportedClientLocations.ts",
+    "src/application/ClientConfigRoots.ts",
+    "src/application/MsixPackageStorage.ts",
     "src/application/Uninstall*.ts",
     "src/application/ClientConfiguration*.ts",
     "src/application/ClientRegistration*.ts",
@@ -574,7 +585,6 @@ const PATH_SCOPES = {
     "src/server/browserToolBindings.ts",
     "src/server/createServer.ts",
     "src/cli/webModuleCommands.ts",
-    "src/cli/browserScenarioCommands.ts",
     "src/application/BrowserEvidence.ts",
     "src/contracts/browserToolContracts.ts",
     "src/cli/browserAdvancedCommands.ts",
@@ -582,7 +592,6 @@ const PATH_SCOPES = {
     "src/cli.ts",
     "src/contracts/cliCommandNames.ts",
     "src/contracts/toolEffects.ts",
-    "src/cli/webScriptCommands.ts",
   ],
   binary_layout: [
     ".github/workflows/real-binary-layout.yml",
@@ -793,6 +802,7 @@ const PATH_SCOPES = {
     "src/application/ValidateSelectedWebScript.ts",
     ...WEB_SCRIPT_EXPORT_INPUTS,
     "src/composition/webSourceLocations.ts",
+    "src/server/webSourceLocationToolBindings.ts",
     "src/server/createServer.ts",
     "src/contracts/webScriptToolContracts.ts",
     "src/process/**",

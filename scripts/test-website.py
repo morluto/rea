@@ -818,6 +818,17 @@ class WebsiteSearchChecks(unittest.TestCase):
         self.assertEqual([item["name"] for item in items], ["Home", "Guides", "Quick start"])
         self.assertEqual(items[1]["item"], "https://rea.tools/guides/")
 
+    def test_breadcrumb_keeps_icon_links_with_an_accessible_name(self):
+        source = ('<p class="breadcrumb"><a href="/" aria-label="  Accueil  ">'
+                  '<svg aria-hidden="true"><title>Icon</title></svg></a>'
+                  ' / <a href="../" aria-label="Other">Guides</a> / Installation</p>')
+        data = PREPARE.breadcrumb_list(source, "https://rea.tools/guides/setup/")
+        self.assertEqual(data["itemListElement"], [
+            {"@type": "ListItem", "position": 1, "name": "Accueil", "item": "https://rea.tools/"},
+            {"@type": "ListItem", "position": 2, "name": "Guides", "item": "https://rea.tools/guides/"},
+            {"@type": "ListItem", "position": 3, "name": "Installation"},
+        ])
+
     def test_image_only_breadcrumb_links_retain_their_alternative_names(self):
         source = ('<p class="breadcrumb"><a href="/"><img alt="Home" src="home.png"></a>'
                   ' / <a href="../"><img hidden alt="Old"><img alt="Guides"></a>'
@@ -2271,6 +2282,28 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 self.assertEqual(failure.exception.code, 2)
                 extract.assert_not_called()
 
+    def test_publisher_cannot_lose_a_job_to_yaml_null_coercion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workflows = Path(directory) / ".github/workflows"
+            workflows.mkdir(parents=True)
+            path = workflows / "website-pages.yml"
+            path.write_text("jobs:\n  null:\n    steps: [{uses: actions/deploy-pages@v4}]\n"
+                            "  NULL:\n    steps: [{uses: actions/deploy-pages@v4}]\n")
+            self.assertEqual(VERIFY.check_publisher(Path(directory)), [
+                ".github/workflows/website-pages.yml: found 2 deployment steps for Pages"
+            ])
+
+    def test_publisher_keeps_yes_and_on_jobs_distinct(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workflows = Path(directory) / ".github/workflows"
+            workflows.mkdir(parents=True)
+            path = workflows / "website-pages.yml"
+            path.write_text("jobs:\n  yes:\n    steps: [{uses: actions/deploy-pages@v4}]\n"
+                            "  on:\n    steps: [{uses: actions/deploy-pages@v4}]\n")
+            self.assertEqual(VERIFY.check_publisher(Path(directory)), [
+                ".github/workflows/website-pages.yml: found 2 deployment steps for Pages"
+            ])
+
     def test_multiple_deploy_steps_in_one_workflow_are_reported(self):
         with tempfile.TemporaryDirectory() as directory:
             workflows = Path(directory) / ".github/workflows"
@@ -2525,6 +2558,44 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         self.assertEqual(error.getvalue(), "")
         self.assertIn("Preview: http://127.0.0.1:4173/", output.getvalue())
 
+    def test_sync_multiline_metadata(self):
+        with website_project("templates") as root:
+            page = root / "website/public/index.html"
+            page.parent.mkdir(parents=True)
+            regions = {
+                name: f"    <!-- website:{name}:start -->\nOld\n    <!-- website:{name}:end -->\n"
+                for name in ("sharing", "theme", "header", "footer")
+            }
+            source = (
+                '<html><head><title>First\nSecond</title>\n<meta name="description" content="Third\nFourth">\n'
+                f'{regions["sharing"]}{regions["theme"]}</head><body>\n'
+                f'{regions["header"]}{regions["footer"]}</body></html>\n'
+            )
+            page.write_bytes(source.replace("\n", "\r\n").encode())
+            self.assertEqual(WEBSITE.sync_pages(root), [page])
+            result = page.read_bytes()
+            self.assertNotIn(b"\r\r\n", result)
+            self.assertIn(b'property="og:title" content="First\r\n    Second"', result)
+            self.assertIn(b'property="og:description" content="Third\r\n    Fourth"', result)
+            self.assertEqual(WEBSITE.sync_pages(root, check=True), [])
+
+    def test_sync_leaves_marker_examples_untouched(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/index.html"
+            page.parent.mkdir(parents=True)
+            region = "    <!-- website:footer:start -->\nOld\n    <!-- website:footer:end -->\n"
+            with patch.object(WEBSITE, "shared_blocks", return_value={"footer": "New\n"}):
+                for example in (f"<script>const sample = `{region}`;</script>", f"<template>{region}</template>"):
+                    with self.subTest(example=example):
+                        page.write_text(example)
+                        with self.assertRaisesRegex(ValueError, "needs one footer"):
+                            WEBSITE.sync_pages(root)
+                        self.assertEqual(page.read_text(), example)
+                        page.write_text(example + region)
+                        self.assertEqual(WEBSITE.sync_pages(root), [page])
+                        self.assertEqual(page.read_text(), example + region.replace("Old", "New"))
+
     def test_sync_rejects_nested_shared_regions_before_writing(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2697,6 +2768,24 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 self.assertFalse(page.with_name("reserved.html").exists())
                 page.unlink()
                 self.assertFalse((site / "demo/index.html").exists())
+
+    def test_new_page_preserves_future_translated_download_for_mixed_case_html(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            original = site / "guides/index.HtMl"
+            original.parent.mkdir(parents=True)
+            original.write_text("<html><head><title>Guide</title></head><body><main>Guide</main></body></html>")
+            templates = root / "website/templates"
+            templates.mkdir()
+            (templates / "page.html").write_text("<main>$title</main>")
+            with (
+                patch.object(website_i18n, "languages", return_value=[{"code": "en"}, {"code": "fr"}]),
+                patch.object(WEBSITE, "shared_blocks", return_value={}),
+                self.assertRaisesRegex(ValueError, "translation"),
+            ):
+                WEBSITE.new_page(root, "fr/guides", "Guide", "Example")
+            self.assertFalse((site / "fr").exists())
 
     def test_new_page_rejects_a_shared_download_with_mixed_case_html(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -3586,6 +3675,21 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                              ["guide-search.json: duplicate guide section: demo.html#s%74ep"])
             self.assertIn("guide-search.json: missing HTML fragment: demo.html#old", errors)
 
+    def test_guide_search_distinguishes_authored_top_from_page_start(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text('<head><meta name="guide-search" content="guide-search.json"></head>')
+            (site / "demo.html").write_text('<h2 id="top">Actual section</h2>')
+            routes = ("demo.html", "demo.html#top", "demo.html#TOP", "demo.html#%54op")
+            (site / "guide-search.json").write_text(json.dumps([
+                {"title": route, "path": route, "sections": []} for route in routes
+            ]))
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "duplicate guide path" in e], [
+                "guide-search.json: duplicate guide path: demo.html#TOP",
+                "guide-search.json: duplicate guide path: demo.html#%54op",
+            ])
+
     def test_guide_results_report_duplicate_routes_and_keep_checking_sections(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -3744,6 +3848,39 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertEqual(len(cycles), 2)
             self.assertTrue(set(cycles) & {"a", "b"})
             self.assertTrue(set(cycles) & {"c", "d"})
+
+    def test_aria_ownership_cycles_include_dom_parents_and_anonymous_owners(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<div id="list"><div><span aria-owns="list"></span></div></div>'
+                '<div id="outer"><span id="inner" aria-owns="peer"></span></div>'
+                '<div id="peer" aria-owns="outer"></div>'
+                '<div id="control" aria-owns="child"><span id="child"></span></div>'
+                '<div id="safe"><template><span aria-owns="safe"></span></template></div>'
+                '<p id="paragraph">Text<div aria-owns="paragraph"></div>'
+            )
+            errors = VERIFY.check_site(site)[3]
+            cycles = [e.split()[-1] for e in errors if "aria-owns cycle" in e]
+            self.assertEqual(len(cycles), 2)
+            self.assertIn("list", cycles)
+            self.assertTrue(set(cycles) & {"peer", "outer", "inner"})
+
+    def test_aria_ownership_in_noscript_fallback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<noscript><div id="self" aria-owns="self"></div>'
+                '<div id="list"><span aria-owns="list"></span></div>'
+                '<template><div id="ignored" aria-owns="ignored"></div></template></noscript>'
+                '<div id="live" aria-owns="live"></div>'
+            )
+            errors = VERIFY.check_site(site)[3]
+            self.assertCountEqual([e for e in errors if "aria-owns" in e], [
+                "index.html: aria-owns references its own element: self",
+                "index.html: aria-owns references its own element: live",
+                "index.html: aria-owns cycle involving list",
+            ])
 
     def test_indirect_aria_ownership_cycles_are_reported_once(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -4477,6 +4614,22 @@ class WebsiteTranslationChecks(unittest.TestCase):
         for edits in ([(-1, 1, "")], [(2, 1, "")], [(0, 2, ""), (1, 3, "")]):
             with self.subTest(edits=edits), self.assertRaises(ValueError):
                 apply_edits("abc", edits)
+
+    def test_rebased_urls_keep_directory_semantics_after_dot_segments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            (site / "guide").mkdir(parents=True)
+            source = ('<a href="guide/.?q#top">Guide</a><a href="guide/sub/%2E.">Up</a>'
+                      '<a href="guide">No slash</a><a href="guide.html">File</a>')
+            page = site / "index.html"
+            for available, prefix in (({"guide/index.html"}, ""), (set(), "../")):
+                with self.subTest(available=available):
+                    result = website_i18n.rewrite_edition_tags(root, page, source, {"code": "fr"}, available=available)
+                    self.assertEqual(result, (
+                        f'<a href="{prefix}guide/?q#top">Guide</a><a href="{prefix}guide/">Up</a>'
+                        f'<a href="{prefix}guide">No slash</a><a href="../guide.html">File</a>'
+                    ))
 
     def test_rebased_urls_keep_empty_delimiters(self):
         from website_references import html_references
@@ -5950,6 +6103,21 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertNotIn(("figure:inert.svg", "Key"), keys)
             self.assertNotIn(("figure:plain.svg", "Key"), keys)
 
+    def test_readiness_follows_translated_svg_use_dependencies_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/index.html"
+            figures = page.parent / "assets/figures"
+            figures.mkdir(parents=True)
+            page.write_text('<img src="assets/figures/chart.svg">')
+            (figures / "chart.svg").write_text('<svg><use href="labels.svg#text"/><image href="shared.svg"/></svg>')
+            (figures / "labels.svg").write_text('<svg><use href="chart.svg#axis"/><text id="text">Start</text></svg>')
+            template = [polib.POEntry(msgctxt="figure:" + name, msgid="Start")
+                        for name in ("labels.svg", "shared.svg")]
+            self.assertEqual(required_messages(root, page, template, runtime_labels=[]), {
+                ("figure:labels.svg", "Start"),
+            })
+
     def test_linked_figures_require_translations_even_without_an_image_tag(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -5988,6 +6156,26 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 self.assertLess(published.index('type="application/ld+json"'), close)
                 self.assertLess(published.index('type="text/markdown"'), close)
                 self.assertTrue(path.with_suffix(".md").is_file())
+
+    def test_edition_rejects_an_authored_runtime_payload_id(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/index.html"
+            page.parent.mkdir(parents=True)
+            source = ('<html lang="en"><head>{}</head><body><main></main>'
+                      '<details class="language-picker"></details></body></html>')
+            marker = '<script id="website-messages" type="application/json"></script>'
+            language = {"code": "de", "dir": "ltr"}
+            with patch.object(website_i18n, "language_markup", return_value=("", "")):
+                page.write_text(source.format(marker))
+                with self.assertRaisesRegex(ValueError, "website-messages"):
+                    website_i18n.render_page(root, page, language, {}, set(), set(), {"de"}, runtime_labels=[])
+                page.write_text(source.format('<template id="website-messages"></template>'))
+                with self.assertRaisesRegex(ValueError, "website-messages"):
+                    website_i18n.render_page(root, page, language, {}, set(), set(), {"de"}, runtime_labels=[])
+                page.write_text(source.format(f"<template>{marker}</template>"))
+                result = website_i18n.render_page(root, page, language, {}, set(), set(), {"de"}, runtime_labels=[])
+                self.assertIn(f"<template>{marker}</template>", result)
 
     def test_edition_head_insertions_leave_script_text_intact(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -6652,6 +6840,20 @@ class WebsiteTranslationChecks(unittest.TestCase):
         result = website_i18n.render_attributes(rendered, "guide", messages)
         self.assertIn('<textarea name="query" placeholder="Saisir">Read &amp; write</textarea>', result)
         self.assertIn("<p>Lire et écrire</p>", result)
+
+    def test_named_input_keeps_implicit_datalist_values_during_translation(self):
+        messages = {("page:guide", "Review"): "Réviser", ("page:guide", "Edit"): "Modifier"}
+        for opening, closing in (("", ""), ("<select>", "</select>")):
+            with self.subTest(fallback=bool(opening)):
+                source = (f'<datalist id="modes">{opening}<option>Review</option>'
+                          f'<option value="edit">Edit</option>{closing}</datalist>'
+                          '<input list="modes" name="mode"><p>Review</p>')
+                self.assertEqual(
+                    website_i18n.render_prose(source, "guide", messages),
+                    f'<datalist id="modes">{opening}<option>Review</option>'
+                    f'<option value="edit">Modifier</option>{closing}</datalist>'
+                    '<input list="modes" name="mode"><p>Réviser</p>',
+                )
 
     def test_named_select_preserves_implicit_option_values_during_translation(self):
         source = ('<select name="mode"><option label="Preview">Read &amp; write'
