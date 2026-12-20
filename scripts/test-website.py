@@ -3160,6 +3160,19 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 "index.html: missing HTML fragment: #top",
             ])
 
+    def test_standalone_svg_symbol_links_cannot_use_directory_indexes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "docs").mkdir()
+            (site / "docs/index.html").write_text('<h1 id="chart">Docs</h1>')
+            (site / "index.html").write_text('<img src="chart.svg">')
+            (site / "chart.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
+                '<a href="docs/#chart">Docs</a><use href="docs/#chart"/>'
+                '<linearGradient xlink:href="docs/#chart"/></svg>')
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual(errors.count("chart.svg: missing local target: docs/#chart"), 2)
+
     def test_svg_file_targets_exclude_directory_indexes(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
