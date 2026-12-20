@@ -72,6 +72,19 @@ Nothing in this reader decompresses a payload. A kernel that starts with the
 ELF magic is classified as `elf` by the existing content check. A `dtb` child
 stays a file; extract it and run `inspect-devicetree` on the extracted file.
 
+### Locate a ramdisk when the kernel is empty
+
+In a version 3 or 4 `ANDROID!` image, a zero-length kernel occupies no
+pages. The ramdisk can start at offset 4096, immediately after the header
+page. Even a one-byte kernel moves the ramdisk to offset 8192.
+
+Run `rea inspect-artifact boot.img --detail complete --json` and find the
+`ramdisk` occurrence in the inventory. Use its `source_location.offset`
+and `source_location.length` to locate the stored bytes. A four-byte
+ramdisk at offset 4096 can be the only child in a complete inventory.
+The absence of a `kernel` child alone establishes neither a truncated
+capture nor the partition the image came from.
+
 ## AVB footer
 
 The reader checks the final 64 bytes for an `AVBf` footer when those bytes
@@ -91,8 +104,17 @@ The reader admits at most 4,096 vendor ramdisk table entries and an entry size
 of at most 4,096 bytes. It verifies that the table dimensions agree and the
 declared bytes fit in the image before applying those limits and reading the
 table. A vendor `header_size` above 1 MiB also exceeds a capacity limit. Unsupported
-header revisions, truncated declared structures and malformed layouts all
-return `unsupported_target`. Truncated and malformed refusals carry
+header revisions, truncated declared components and overlapping ramdisk
+entries return `unsupported_target`.
+
+A version 4 vendor ramdisk table can fit in the image even when an entry
+extends beyond the ramdisk section. For example, if the only entry declares
+1 MiB in an eight-byte section, REA retains the header, `dtb` and `bootconfig`
+when present. Check the limitations for a table parsing failure. Coverage is
+`unknown` and the inventory omits the ramdisk. If two entries overlap, REA
+refuses the image even when one entry also exceeds the section.
+
+Truncated and malformed refusals carry
 `details.failure_kind` (`truncated` or `malformed`), `details.format`
 (`android-boot-image`) and, when the parser names them, `details.offset` and
 `details.field`. Truncated refusals also report `details.available_bytes` and

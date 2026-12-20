@@ -482,8 +482,8 @@ it("directs unsupported parent views to the evidence-json view", async () => {
     await readFile("docs/error-contract.schema.json", "utf8"),
   );
   for (const source of [
-    { kind: "inline", evidence: parent },
     { kind: "retained-evidence", evidence_id: parent.evidence_id },
+    { kind: "inline", evidence: parent },
     { kind: "evidence-file", path: file },
   ]) {
     const response = await client.callTool({
@@ -505,12 +505,22 @@ it("directs unsupported parent views to the evidence-json view", async () => {
       },
     });
     expect(error).not.toHaveProperty("recovery");
+    expect(error.remediation.action).toContain(
+      'For a retained-evidence source, set top-level "retain_page": false',
+    );
     const page = await client.callTool({
       name: "inspect_analysis_view",
-      arguments: { source, view: { kind: "evidence-json" } },
+      arguments: {
+        source,
+        view: { kind: "evidence-json" },
+        ...(source.kind === "retained-evidence" ? { retain_page: false } : {}),
+      },
     });
     expect(page.isError, JSON.stringify(page.content)).not.toBe(true);
-    const { normalized_result: view } = parseEvidence(page.structuredContent);
+    const evidence = parseEvidence(page.structuredContent);
+    if (source.kind === "retained-evidence")
+      expect(session.evidenceById(evidence.evidence_id)).toBeUndefined();
+    const view = evidence.normalized_result;
     expect(view).toMatchObject({
       kind: "evidence-json",
       coverage: { exhausted: true },

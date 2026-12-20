@@ -15299,23 +15299,23 @@ msgid ""
 "59 seconds."
 msgstr ""
 
-#: website/public/assets/aegis-demo.js:84
+#: website/public/assets/aegis-demo.js:90
 msgctxt "runtime"
 msgid "Checking…"
 msgstr ""
 
-#: website/public/assets/aegis-demo.js:100
+#: website/public/assets/aegis-demo.js:106
 #, python-brace-format
 msgctxt "runtime"
 msgid "{passed} / {total} checks passed (six reference cases, at six and eight digits)."
 msgstr ""
 
-#: website/public/assets/aegis-demo.js:108
+#: website/public/assets/aegis-demo.js:114
 msgctxt "runtime"
 msgid "Could not run the reference checks. Try again."
 msgstr ""
 
-#: website/public/assets/contributors.js:21
+#: website/public/assets/contributors.js:25
 #, python-brace-format
 msgctxt "runtime"
 msgid "Contributors: {count}"
@@ -15367,8 +15367,8 @@ msgctxt "runtime"
 msgid "Running. Space or Jump clears a cactus."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:198 website/public/assets/dino-demo.js:248
-#: website/public/assets/dino-demo.js:253
+#: website/public/assets/dino-demo.js:198 website/public/assets/dino-demo.js:254
+#: website/public/assets/dino-demo.js:259
 msgctxt "runtime"
 msgid "Paused. Press Play to continue."
 msgstr ""
@@ -15385,25 +15385,25 @@ msgctxt "runtime"
 msgid "Fixed speed: {speed}. Press Play to try it."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:242
+#: website/public/assets/dino-demo.js:248
 msgctxt "runtime"
 msgid "Recovered rule: start at 6, then increase toward 13."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:243
+#: website/public/assets/dino-demo.js:249
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:289
+#: website/public/assets/dino-demo.js:295
 msgctxt "runtime"
 msgid ""
 "Replayed the recovered rule. All four values match the controlled original-game check "
 "when rounded to three decimals."
 msgstr ""
 
-#: website/public/assets/dino-demo.js:292
+#: website/public/assets/dino-demo.js:298
 msgctxt "runtime"
 msgid ""
 "The replay differs from the recorded original-game values. Compare the speed rule and "
@@ -15415,18 +15415,18 @@ msgctxt "runtime"
 msgid "Search guides"
 msgstr ""
 
-#: website/public/assets/guide-search.js:81
+#: website/public/assets/guide-search.js:92
 #, python-brace-format
 msgctxt "runtime"
 msgid "Results ({count})"
 msgstr ""
 
-#: website/public/assets/guide-search.js:86
+#: website/public/assets/guide-search.js:97
 msgctxt "runtime"
 msgid "No matching guides"
 msgstr ""
 
-#: website/public/assets/guide-search.js:92
+#: website/public/assets/guide-search.js:104
 msgctxt "runtime"
 msgid "Guide search unavailable"
 msgstr ""
@@ -15452,53 +15452,53 @@ msgctxt "runtime"
 msgid "REA on GitHub ({count})"
 msgstr ""
 
-#: website/public/assets/main.js:79 website/public/assets/main.js:246
+#: website/public/assets/main.js:104 website/public/assets/main.js:271
 msgctxt "runtime"
 msgid "Copied"
 msgstr ""
 
-#: website/public/assets/main.js:81
+#: website/public/assets/main.js:106
 msgctxt "runtime"
 msgid "Code copied to clipboard."
 msgstr ""
 
-#: website/public/assets/main.js:91
+#: website/public/assets/main.js:116
 msgctxt "runtime"
 msgid "Selected"
 msgstr ""
 
-#: website/public/assets/main.js:93
+#: website/public/assets/main.js:118
 msgctxt "runtime"
 msgid "Code selected. Use your keyboard to copy it."
 msgstr ""
 
-#: website/public/assets/main.js:235
+#: website/public/assets/main.js:260
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr ""
 
-#: website/public/assets/main.js:259
+#: website/public/assets/main.js:284
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr ""
 
-#: website/public/assets/page.js:108
+#: website/public/assets/page.js:110
 #, python-brace-format
 msgctxt "runtime"
 msgid "Copy link to section: {heading}"
 msgstr ""
 
-#: website/public/assets/page.js:122
+#: website/public/assets/page.js:124
 msgctxt "runtime"
 msgid "Link copied"
 msgstr ""
 
-#: website/public/assets/page.js:126 website/public/assets/page.js:130
+#: website/public/assets/page.js:128 website/public/assets/page.js:132
 msgctxt "runtime"
 msgid "Link added to address bar"
 msgstr ""
 
-#: website/public/assets/page.js:149 website/public/assets/page.js:154
+#: website/public/assets/page.js:151 website/public/assets/page.js:156
 msgctxt "runtime"
 msgid "On this page"
 msgstr ""

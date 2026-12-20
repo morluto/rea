@@ -100,16 +100,18 @@ function initializeHomeNavigation() {
       window.scrollY + window.innerHeight >=
       document.documentElement.scrollHeight - 2
     ) {
-      const selected = entries.find(
-        (entry) => entry.link.hash === window.location.hash,
-      );
+      const selected =
+        entries.find((entry) => entry.link.hash === window.location.hash) ??
+        entries.find((entry) => entry.target.matches(":target"));
       const selectedTop = selected?.target.getBoundingClientRect().top;
       current =
         selectedTop !== undefined &&
         selectedTop >= 0 &&
         selectedTop < window.innerHeight
           ? selected
-          : entries[entries.length - 1];
+          : window.scrollY > 0
+            ? entries[entries.length - 1]
+            : entries[0];
     }
     entries.forEach((entry) => {
       if (entry === current)
@@ -152,6 +154,7 @@ function initializeHomeNavigation() {
     );
   };
   const isPlainClick = (event) =>
+    !event.currentTarget.hasAttribute("download") &&
     !event.defaultPrevented &&
     sameTabTarget(event.currentTarget) &&
     event.button === 0 &&
@@ -177,7 +180,8 @@ function initializeHomeNavigation() {
     return true;
   };
   menu.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && dismiss()) summary?.focus();
+    if (!event.defaultPrevented && event.key === "Escape" && dismiss())
+      summary?.focus();
   });
   const dismissOutside = (event) => {
     if (!menu.contains(event.target)) dismiss();
@@ -209,7 +213,7 @@ function initializeShowcaseTabs() {
   const duration = 7000;
   let current = 0;
   let animation = null;
-  let stoppedForInteraction = false;
+  let stoppedForInteraction = root.matches(":focus-within");
 
   const select = (index, focus) => {
     current = (index + tabs.length) % tabs.length;
@@ -251,11 +255,13 @@ function initializeShowcaseTabs() {
   };
 
   tabs.forEach((tab, index) => {
-    tab.addEventListener("click", () => {
+    tab.addEventListener("click", (event) => {
+      if (event.defaultPrevented) return;
       stopForInteraction();
       select(index, false);
     });
     tab.addEventListener("keydown", (event) => {
+      if (event.defaultPrevented) return;
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
         return;
       const rightStep = getComputedStyle(tablist).direction === "rtl" ? -1 : 1;

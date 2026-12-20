@@ -56,12 +56,43 @@ export const batchDecompileItemSchema = z.discriminatedUnion("status", [
   }),
 ]);
 
-export const batchDecompileResultSchema = z.object({
-  items: z.array(batchDecompileItemSchema),
-  total: z.int().min(0),
-  succeeded: z.int().min(0),
-  failed: z.int().min(0),
-});
+export const batchDecompileResultSchema = z
+  .object({
+    items: z.array(batchDecompileItemSchema),
+    total: z
+      .int()
+      .min(0)
+      .describe(
+        "Requested addresses, including any without a retained item result.",
+      ),
+    succeeded: z.int().min(0),
+    failed: z
+      .int()
+      .min(0)
+      .describe("Attempted items without pseudocode, including unavailable."),
+    remaining: z
+      .int()
+      .min(0)
+      .nullable()
+      .default(null)
+      .describe(
+        "Requested addresses without a retained item result because the batch stopped, including any interrupted attempt; zero for a complete batch, or null when older Evidence did not record the remainder.",
+      ),
+  })
+  .superRefine(({ items, total, succeeded, failed, remaining }, context) => {
+    if (succeeded + failed !== items.length)
+      context.addIssue({
+        code: "custom",
+        path: ["succeeded"],
+        message: "Succeeded and failed must count every item.",
+      });
+    if (items.length + (remaining ?? 0) !== total)
+      context.addIssue({
+        code: "custom",
+        path: ["remaining"],
+        message: "Items and remaining must count every requested address.",
+      });
+  });
 
 export type BatchProcedureIdentity = z.output<
   typeof batchProcedureIdentitySchema

@@ -91,6 +91,23 @@ distinguishes the versions. `inspect-artifact --json` returns
 `details.required_bytes` (64 for KTX, 80 for KTX2) before retrieving a
 complete copy.
 
+A file of 1 to 3 bytes that matches the start of the four-byte `DDS `
+signature is recognized as `dds`. `inspect-artifact --json` returns
+`unsupported_target` with `details.failure_kind` set to `truncated`,
+`details.offset` set to 4, and `details.available_bytes` and
+`details.required_bytes` set to the file length and 128. The same prefix
+in a longer file is not recognized as DDS.
+
+A file of 1 to 3 bytes that matches the start of the four-byte `glTF`
+signature is recognized as `glb`. `inspect-artifact --json` returns
+`unsupported_target` with `details.failure_kind` set to `truncated`,
+`details.offset` set to 0, and `details.available_bytes` and
+`details.required_bytes` set to the file length and 12. The same prefix
+in a longer file is not recognized as GLB. A file with the complete
+four-byte signature and either no version field or version 2 is also
+recognized; a header of 4 to 11 bytes is reported as truncated with the
+same offset and required length.
+
 A structurally invalid header returns `unsupported_target` with
 `details.failure_kind` set to `malformed` and the format and offset in
 `details`. Examples are a DDS_PIXELFORMAT

@@ -47,6 +47,15 @@ script, so it is not counted here.
 symlink or hardlink target. `md5sums_cross_check` compares listed md5sums
 paths to file entries in that inventory; it does not hash file contents.
 
+When `md5sums_cross_check` is `null`, check `control.md5sums` before
+interpreting the result. A missing file has `present: false` and
+`count: null`. A file with invalid UTF-8 has `present: true` and
+`count: null`, with `partial` coverage and a `malformed` issue for `md5sums`.
+
+An empty, readable `md5sums` has `count: 0` and still produces a cross-check.
+For example, with two regular files in the data inventory, `listed` is 0
+and `missing_from_md5sums` is 2 even when coverage is `complete`.
+
 gzip, Zstandard, xz, and uncompressed control/data members are decoded
 in-process. xz uses `@napi-rs/lzma` under the same `max_control_bytes` and
 `max_data_bytes` budgets as gzip and zstd. bzip2 and lzma members are
@@ -83,7 +92,8 @@ EOF, or a tar header whose checksum fails reports `unsupported_target` with
 a `failure_kind` of `malformed` or `truncated`. Members and control facts
 already parsed stay on the refusal as partial diagnostics. A per-file pax
 header, GNU long name or long link with no following member also reports
-`malformed` and retains the preceding entries.
+`malformed` and retains the preceding entries, and so does a second one of the
+same type before the member they describe.
 
 For an early `truncated` failure, check `details.reason` to see whether the
 reader reached the first member. A file containing only `!<arch>` lacks
@@ -106,8 +116,19 @@ Caller-selected budgets (`max_file_bytes`, `max_ar_members`,
 `max_data_bytes`) fail as `resource_constraint` when exceeded and name the
 option that may move.
 
+For `max_data_bytes`, budget for the entire decompressed tar stream,
+including headers and padding. Neither the compressed ar member size nor
+the sum of extracted file sizes gives this number. For example, a
+101-byte `data.tar.gz` can expand to a 10,240-byte tar containing one
+2,048-byte file. In this example `--max-data-bytes 10239` still fails.
+This command allows the full stream for that package.
+
+```sh
+rea inspect-deb-package ./demo.deb --max-data-bytes 10240 --json
+```
+
 Fixed reader allowances (4096 bytes for one resolved ar member name, 8 PAX
-or GNU extension headers before one tar entry, 65,536 relationship
+or GNU extension headers, global PAX headers included, before one tar entry, 65,536 relationship
 alternatives across the control file) also fail as `resource_constraint`, not
 as invalid input, with the partial report attached. No request option raises
 them.

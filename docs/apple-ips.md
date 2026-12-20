@@ -98,6 +98,33 @@ canonical hexadecimal form), `EXC_GUARD` subtypes,
 pointer-authentication suffixes, and dyld missing-library strings. A report
 that matches none of those rules is `unclassified`.
 
+## Read an image offset and a symbol offset on the same frame
+
+Use `image_offset` when checking a frame's `runtime_address` against the
+base of its recorded image. For example, if the image base is `0x1000`
+and the frame records `imageOffset: 96` and `symbolLocation: 8`, the
+runtime address is `0x1060`. The eight bytes measure displacement from
+the recorded symbol's start. Adding them to the image base would give
+the wrong address.
+
+A second frame can retain a symbol name and `symbol_location` while
+`image_offset` and `runtime_address` are both null. This can happen even
+with `coverage.status: "complete"` when the report omits `imageOffset`.
+Check the offset on each frame before using its address.
+
+## Locate the faulting thread
+
+Match `faulting_thread` to the zero-based `threads[].index`. The recorded
+thread ID in `threads[].id.decimal` can point you to a different row if
+you use it for this lookup.
+
+For example, suppose two threads have IDs 1 and 42 in that order. With
+`faultingThread: 1` in the crash body, the first frame of thread 42 is
+the `faulting_instruction`. Thread 1 starts with a `current_instruction`.
+Changing the lookup to 42 leaves both first-frame roles `unknown` because
+there is no row at index 42. Check `coverage.type_mismatches` for
+`body.faultingThread` before attributing a fault to a thread.
+
 ## Joining frames to the crashed Mach-O or dSYM
 
 Pass `join_path` (`--join-path` in the CLI) to select one local Mach-O

@@ -23,7 +23,8 @@ const unavailableCode =
 const declarationTables = ["fields", "methods"] as const;
 const declarations = z.enum(declarationTables);
 const descriptorTables = [...declarationTables, "references"] as const;
-const table = z.enum([...descriptorTables, "interfaces"]);
+const classNameTables = z.enum(["interfaces", "class_constants"]);
+const table = z.enum([...descriptorTables, ...classNameTables.options]);
 const u16 = z.int().min(0).max(65_535);
 
 export const jvmMemberInputSchema = requirePresence(
@@ -97,7 +98,7 @@ const memberIdentity = {
   descriptor: z.string().nullable(),
 } as const;
 
-const interfaceSchema = z.strictObject({
+const classNameEntrySchema = z.strictObject({
   ...namedEntry,
   class_index: u16.positive(),
 });
@@ -141,8 +142,8 @@ const resultFacts = {
 export const jvmMemberResultSchema = z.discriminatedUnion("table", [
   z.strictObject({
     ...resultFacts,
-    table: z.literal("interfaces"),
-    items: z.array(interfaceSchema),
+    table: classNameTables,
+    items: z.array(classNameEntrySchema),
   }),
   z.strictObject({
     ...resultFacts,
@@ -157,13 +158,13 @@ export const jvmMemberResultSchema = z.discriminatedUnion("table", [
 ]);
 
 type Reference = z.infer<typeof referenceSchema>;
-type DirectInterface = z.infer<typeof interfaceSchema>;
+type ClassNameEntry = z.infer<typeof classNameEntrySchema>;
 type Member = z.infer<typeof memberSchema>;
 type Selection = z.infer<typeof jvmMemberInputSchema>;
 
 class MemberPage<
   Table extends Selection["table"],
-  Row extends Member | Reference | DirectInterface,
+  Row extends Member | Reference | ClassNameEntry,
 > {
   private readonly matchesOwner: ReturnType<typeof matchUtf8Constant>;
   private readonly matchesName: ReturnType<typeof matchUtf8Constant>;
@@ -294,11 +295,11 @@ class MemberPage<
   }
 }
 
-export class JvmInterfacePage extends MemberPage<
-  "interfaces",
-  DirectInterface
+export class JvmClassNamePage extends MemberPage<
+  z.infer<typeof classNameTables>,
+  ClassNameEntry
 > {
-  add(facts: Omit<DirectInterface, "name">, read: ReadUtf8Constant): void {
+  add(facts: Omit<ClassNameEntry, "name">, read: ReadUtf8Constant): void {
     if (this.select(facts.name_index, undefined, read))
       this.admit({ ...facts, name: read(facts.name_index) });
   }

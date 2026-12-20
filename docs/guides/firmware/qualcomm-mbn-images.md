@@ -59,6 +59,19 @@ clamped. Its range is reported as a limitation, for example
 `signature range 240+256 exceeds the 400-byte file`, and inventory coverage
 is `unknown`.
 
+### Account for bytes after a legacy image
+
+If every region fits but inventory coverage is `unknown`, compare the file
+length with `header.header_bytes + header.image_size`. This sum gives the
+first offset past the declared legacy image.
+
+For example, a version 3 header of 40 bytes followed by 16 bytes of code,
+32 bytes of signature and 16 bytes of certificate chain ends at offset 104.
+Appending 16 zero bytes makes the file 120 bytes long. Extraction
+still succeeds and writes the same four files totaling 104 bytes. Keep
+the original file to examine the remaining 16 bytes. REA leaves them
+outside the extracted regions even when they look like padding.
+
 ## ELF images
 
 A modem or TrustZone ELF image that carries a Qualcomm hash segment is

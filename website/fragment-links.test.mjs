@@ -245,6 +245,47 @@ await test("home navigation resolves fragment targets in browser order", async (
   }
 });
 
+await test("home navigation follows encoded fragments at the bottom of the page", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html>
+    <details data-home-nav>
+      <summary><span data-home-nav-current>Sections</span></summary>
+      <a href="#try-rea">Try REA</a><a href="#analyze">Go deeper</a>
+    </details>
+    <div style="height:150vh"></div>
+    <section id="try-rea">Try REA</section>
+    <section id="analyze">Go deeper</section>
+    <script type="module" src="home.js"></script>`,
+  );
+  const expectCurrent = async (href, label) => {
+    await page
+      .locator(`a[href="${href}"][aria-current="location"]`)
+      .waitFor({ state: "attached", timeout: 2000 });
+    assert.equal(
+      await page.locator("[data-home-nav-current]").textContent(),
+      label,
+    );
+  };
+  const bottom = await page.evaluate(() => {
+    const end = document.documentElement.scrollHeight - innerHeight;
+    window.scrollTo(0, end);
+    return end;
+  });
+  await expectCurrent("#analyze", "Go deeper");
+  assert.equal(await page.evaluate(() => scrollY), bottom);
+  await page.evaluate(() => {
+    location.hash = "#try%2Drea";
+  });
+  assert.equal(await page.locator(":target").getAttribute("id"), "try-rea");
+  await expectCurrent("#try-rea", "Try REA");
+  assert.equal(await page.evaluate(() => scrollY), bottom);
+});
+
 await test("tabbing out closes the home navigation overlay but keeps the sidebar open", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
@@ -652,7 +693,7 @@ await test("home navigation tracks sections shifted by disclosures without scrol
   await expectSection("Second");
 });
 
-await test("opening a suggested language by keyboard in a new tab keeps focus on the picker", async (t) => {
+await test("removing a focused language suggestion preserves the reading position", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
   });
@@ -674,27 +715,157 @@ await test("opening a suggested language by keyboard in a new tab keeps focus on
     .route("https://rea.tools/en/", (route) =>
       route.fulfill({ body: "English" }),
     );
-  const offer = page.locator(".language-suggestion a");
-  await offer.focus({ timeout: 3000 });
-  const before = await page.evaluate(() => {
-    window.scrollTo(0, window.innerHeight);
-    return window.scrollY;
+  const offer = page.locator(".language-suggestion");
+  const checkRemoval = async (control, remove) => {
+    await offer.locator(control).focus({ timeout: 3000 });
+    const before = await page.evaluate(() => {
+      window.scrollTo(0, window.innerHeight);
+      return window.scrollY;
+    });
+    assert.ok(before > 0);
+    assert.ok(
+      await page
+        .locator("summary")
+        .evaluate((el) => el.getBoundingClientRect().bottom < 0),
+    );
+    await remove();
+    await offer.waitFor({ state: "detached", timeout: 3000 });
+    assert.equal(await page.evaluate(() => window.scrollY), before);
+    assert.equal(
+      await page.evaluate(() => document.activeElement.tagName),
+      "SUMMARY",
+    );
+  };
+  await checkRemoval("a", async () => {
+    const [tab] = await Promise.all([
+      page.waitForEvent("popup", { timeout: 3000 }),
+      page.keyboard.press("Enter"),
+    ]);
+    assert.equal(tab.url(), "https://rea.tools/en/");
   });
-  assert.ok(before > 0);
-  assert.ok(
-    await page
-      .locator("summary")
-      .evaluate((el) => el.getBoundingClientRect().bottom < 0),
+  const reset = async () => {
+    await page.evaluate(() => localStorage.removeItem("rea-language"));
+    await page.reload();
+  };
+  await reset();
+  await checkRemoval("button", () => page.keyboard.press("Enter"));
+  await reset();
+  await checkRemoval("a", async () => {
+    const other = page
+      .context()
+      .pages()
+      .find((tab) => tab !== page);
+    await other.evaluate(() => localStorage.setItem("rea-language", "en"));
+  });
+});
+
+await test("downloading a fragment link leaves the reading page in place", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html>
+    <details data-home-nav>
+      <summary><span data-home-nav-current>Contents</span></summary>
+      <a href="#entry" download="guide.html">Save</a>
+    </details>
+    <a href="#entry">Read</a>
+    <div style="height: 200vh"></div>
+    <details><summary>More</summary><p id="entry">Entry</p></details>
+    <script src="main.js"></script><script type="module" src="home.js"></script>`,
   );
-  const [tab] = await Promise.all([
-    page.waitForEvent("popup", { timeout: 3000 }),
-    page.keyboard.press("Enter"),
+  await page.locator("[data-home-nav] summary").click();
+  const [download] = await Promise.all([
+    page.waitForEvent("download", { timeout: 3000 }),
+    page.locator("a[download]").click(),
   ]);
-  assert.equal(tab.url(), "https://rea.tools/en/");
-  assert.equal(await page.evaluate(() => window.scrollY), before);
-  assert.equal(await offer.count(), 0);
+  await download.cancel();
+  assert.equal(download.suggestedFilename(), "guide.html");
+  assert.equal(await page.locator("details[open]").count(), 1);
   assert.equal(
-    await page.evaluate(() => document.activeElement.tagName),
-    "SUMMARY",
+    await page.locator("[data-home-nav]").evaluate((menu) => menu.open),
+    true,
   );
+  assert.equal(await page.evaluate(() => window.scrollY), 0);
+  await page.getByText("Read").press("Enter");
+  await page.locator("#entry").waitFor({ timeout: 3000 });
+});
+
+await test("a short home page starts navigation at its first section", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html>
+      <details data-home-nav>
+        <summary><span data-home-nav-current>Setup</span></summary>
+        <nav><a href="#setup" aria-current="location">Setup</a><a href="#deeper">Go deeper</a></nav>
+      </details>
+      <section id="setup"><h2>Setup</h2><p>Install REA.</p></section>
+      <section id="deeper"><h2>Go deeper</h2><p>Read the guide.</p></section>
+      <script type="module" src="home.js"></script>`,
+  );
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollHeight <= innerHeight,
+    ),
+    "the page fits in the viewport",
+  );
+  assert.equal(
+    await page.locator("[data-home-nav] a[aria-current]").getAttribute("href"),
+    "#setup",
+  );
+  assert.equal(
+    await page.locator("[data-home-nav-current]").textContent(),
+    "Setup",
+  );
+  await page.locator("[data-home-nav] summary").click();
+  await page.locator('[data-home-nav] a[href="#deeper"]').click();
+  await page
+    .locator('[data-home-nav] a[href="#deeper"][aria-current="location"]')
+    .waitFor({ state: "attached" });
+});
+
+await test("navigation menus leave a canceled Escape to the active control", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openFragmentPage(
+    browser,
+    `<!doctype html>
+    <details class="language-picker">
+      <summary>Language</summary><a href="/en/" data-language="en">English</a>
+    </details>
+    <details data-home-nav>
+      <summary><span data-home-nav-current>Contents</span></summary>
+      <a href="#entry">Entry</a>
+    </details>
+    <section id="entry">Entry</section>
+    <script type="module" src="i18n.js"></script>
+    <script type="module" src="home.js"></script>`,
+  );
+  for (const selector of [".language-picker", "[data-home-nav]"]) {
+    await t.test(selector, async () => {
+      const menu = page.locator(selector);
+      const summary = menu.locator("summary");
+      const link = menu.locator("a");
+      await summary.press("Enter");
+      await link.evaluate((node) => {
+        node.addEventListener("keydown", (event) => event.preventDefault(), {
+          once: true,
+        });
+      });
+      await link.press("Escape");
+      assert.ok(await menu.evaluate((el) => el.open));
+      assert.ok(await link.evaluate((el) => el === document.activeElement));
+      await page.keyboard.press("Escape");
+      assert.equal(await menu.evaluate((el) => el.open), false);
+      assert.ok(await summary.evaluate((el) => el === document.activeElement));
+    });
+  }
 });

@@ -71,7 +71,8 @@ the config is `malformed` with coverage
 `unknown`, and `marker`, `gzip`, and `end_marker` locate the blob. A
 malformed blob is never reported as an absent config. If the parser reaches an
 inflate or compressed-input bound and finds no closing marker, the search
-retains incomplete framing. A valid config later in the searched bytes still wins. `marker`, `gzip`, and `end_marker` give
+retains incomplete framing. The search skips rejected candidates and stops
+at the first valid config. `marker`, `gzip`, and `end_marker` give
 the three ranges. `sha256` hashes the inflated text. `option_count` counts
 every `CONFIG_*` line. `matched_count` counts the options that match the
 optional exact `name` filter, and `entries` is the `offset`/`limit` page of
@@ -90,6 +91,37 @@ Kconfig can write hexadecimal values without a `0x` prefix. REA preserves
 the spelling and leaves the numeric base unresolved when the value alone
 cannot establish it. Banner text and configuration values are target-derived
 and untrusted.
+
+## Identify the configuration before filtering
+
+The `--name` filter applies to the selected config. For example, an image
+contains two valid blobs, the first with only `CONFIG_BETA=m` and the
+second with only `CONFIG_ALPHA=y`. Running with `--name CONFIG_ALPHA`
+reports `config.matched_count: 0` and `coverage.status: "complete"`.
+Reversing the blobs yields one match. In both cases
+`config.option_count` is 1.
+
+Check `config.marker` and `config.sha256` to identify the selected blob.
+Changing `--offset` pages through its matches. To inspect a configuration
+from another component, select that component as a separate input.
+
+## Check every match for one option
+
+`coverage.status: "complete"` describes the scan. A single page can still
+omit matches, even with an exact name filter. For example, a config with
+`CONFIG_ALPHA=y`, `# CONFIG_ALPHA is not set` and `CONFIG_BETA=m` has three
+option lines and two matches for `CONFIG_ALPHA`.
+
+```sh
+rea inspect-kernel-build-config ./configs.ko --name CONFIG_ALPHA --limit 1 --offset 0 --json
+rea inspect-kernel-build-config ./configs.ko --name CONFIG_ALPHA --limit 1 --offset 1 --json
+```
+
+The first page reports `y` and the second reports `not_set`. Preserve both
+observations when reporting the conflict. At offset 2, `entries` is empty
+but `matched_count` remains 2. Use `--limit` to reduce the page size.
+Setting `--max-entries 1` instead fails the scan because that budget applies
+to all option lines before filtering.
 
 ## bzImage payloads
 

@@ -91,6 +91,18 @@ such as `org.opencontainers.image.ref.name`.
 `StopSignal`; `rootfs.diff_ids`; `history` (`created_by`, `empty_layer`); and
 layers (media type, compressed size, digest, whether the blob is present).
 
+The following command omits environment values from the CLI report.
+
+```sh
+rea inspect-oci-image-layout ./busybox.oci --no-include-env-values --detail complete --json
+```
+
+This option applies only to `images[].env`. For example, an image with
+`BUILD_CHANNEL=staging` returns the name `BUILD_CHANNEL` and a null value.
+If the image also records `ENV BUILD_CHANNEL=staging` in
+`history[].created_by` or `staging` in a label, those strings remain visible.
+Review the full report before sharing it.
+
 Check `blobs[].referenced` before treating a file as unused. A value of
 `true` means REA found a reference. When the reference graph is incomplete,
 unreached files have `referenced: null` even if `present: true`. Only a

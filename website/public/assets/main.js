@@ -29,32 +29,57 @@ async function initializeGitHubStars(t) {
     }
   }
 
+  let timeout;
   try {
+    const controller = new AbortController();
+    timeout = setTimeout(() => controller.abort(), 5000);
     const response = await fetch("https://api.github.com/repos/morluto/rea", {
       headers: { Accept: "application/vnd.github+json" },
       credentials: "omit",
-      signal: AbortSignal.timeout(5000),
+      signal: controller.signal,
     });
     if (!response.ok) return;
-    const repository = await response.json();
-    const stars = repository.stargazers_count;
+    const { stargazers_count: stars } = await response.json();
     if (!valid(stars)) return;
     show(stars);
-    try {
-      localStorage.setItem(key, JSON.stringify({ stars, time: Date.now() }));
-    } catch {
-      // Private browsing can refuse storage; the count still shows.
-    }
+    localStorage.setItem(key, JSON.stringify({ stars, time: Date.now() }));
   } catch {
-    // Keep the repository link usable when GitHub is unavailable.
+    return;
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
 async function initializeWebsite() {
   const { t } = await import("./i18n.js").catch(englishLabels);
 
+  function selectionState() {
+    const selection = window.getSelection();
+    return [
+      selection?.rangeCount,
+      selection?.anchorNode,
+      selection?.anchorOffset,
+      selection?.focusNode,
+      selection?.focusOffset,
+    ];
+  }
+
+  let copyRevision = 0;
+  function beginCopy() {
+    const current = ++copyRevision;
+    const focus = document.activeElement;
+    const selection = selectionState();
+    const isCurrent = () => current === copyRevision;
+    return {
+      isCurrent,
+      canSelect: () =>
+        isCurrent() &&
+        document.activeElement === focus &&
+        selectionState().every((value, index) => value === selection[index]),
+    };
+  }
+
   function initializeCopyButtons() {
-    let revision = 0;
     document.querySelectorAll("[data-copy]").forEach((button) => {
       const label = button.textContent;
       // Each click restarts the label's lifetime; an earlier timer must not
@@ -66,7 +91,7 @@ async function initializeWebsite() {
         );
         if (target === null) return;
 
-        const current = ++revision;
+        const { isCurrent, canSelect } = beginCopy();
         const status = document.getElementById("copy-status");
         const content = target.textContent.trim();
         const text =
@@ -75,12 +100,12 @@ async function initializeWebsite() {
             : content.replace(/\s+/g, " ");
         try {
           await navigator.clipboard.writeText(text);
-          if (current !== revision) return;
+          if (!isCurrent()) return;
           button.textContent = t("Copied");
           if (status !== null)
             status.textContent = t("Code copied to clipboard.");
         } catch {
-          if (current !== revision) return;
+          if (!canSelect()) return;
           const range = document.createRange();
           range.selectNodeContents(target);
           const selection = window.getSelection();
@@ -104,7 +129,7 @@ async function initializeWebsite() {
   }
 
   initializeCopyButtons();
-  initializeSectionCopy(t);
+  initializeSectionCopy(t, beginCopy);
 
   function initializeStepComparisons() {
     document
@@ -142,6 +167,7 @@ async function initializeWebsite() {
   initializeStepComparisons();
 
   const isPlainClick = (event) =>
+    !event.currentTarget.hasAttribute("download") &&
     !event.defaultPrevented &&
     (
       event.currentTarget.getAttribute("target") ??
@@ -221,11 +247,10 @@ async function initializeWebsite() {
   return initializeGitHubStars(t);
 }
 
-function initializeSectionCopy(t) {
+function initializeSectionCopy(t, beginCopy) {
   const data = document.getElementById("section-markdown");
   if (!data) return;
   const sections = JSON.parse(data.textContent);
-  let revision = 0;
   for (const [id, markdown] of Object.entries(sections)) {
     const heading = document.getElementById(id)?.querySelector(":scope > h2");
     if (!heading) continue;
@@ -239,17 +264,17 @@ function initializeSectionCopy(t) {
 
     let reset;
     button.addEventListener("click", async () => {
-      const current = ++revision;
+      const { isCurrent, canSelect } = beginCopy();
       try {
         await navigator.clipboard.writeText(markdown);
-        if (current !== revision) return;
+        if (!isCurrent()) return;
         button.textContent = t("Copied");
         window.clearTimeout(reset);
         reset = window.setTimeout(() => {
           button.textContent = label;
         }, 2000);
       } catch {
-        if (current !== revision) return;
+        if (!canSelect()) return;
         window.clearTimeout(reset);
         button.textContent = label;
         const field = document.createElement("textarea");

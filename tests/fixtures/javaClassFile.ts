@@ -31,6 +31,16 @@ export const javaClassFile = (
   return Buffer.concat([headerAndPool, ...constants, classBody]);
 };
 
+export const javaClassFileWithSize = (size: number): Buffer => {
+  const header = javaClassFile(0, true);
+  const bytes = Buffer.alloc(size);
+  header.copy(bytes);
+  bytes.writeUInt16BE(1, header.length - 2);
+  bytes.writeUInt16BE(5, header.length);
+  bytes.writeUInt32BE(size - header.length - 6, header.length + 2);
+  return bytes;
+};
+
 const declarationFixture = (
   constants: readonly Buffer[],
   structure: readonly number[],
@@ -56,6 +66,12 @@ export const javaClassFileWithInterfaces = (): Buffer =>
       Buffer.from([7, 0, 7]),
       utf8("java/lang/AutoCloseable"),
       Buffer.from([7, 0, 9]),
+      utf8("[Lsample/Reader;"),
+      Buffer.from([5, 0, 0, 0, 0, 0, 0, 0, 1]),
+      Buffer.from([7, 0, 11]),
+      Buffer.from([7, 0, 11]),
+      utf8("sample/Literal"),
+      Buffer.from([8, 0, 16]),
     ],
     [0x0421, 1, 3, 2, 10, 6, 0, 0, 0],
   );

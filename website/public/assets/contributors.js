@@ -8,7 +8,11 @@ const people = Array.from(document.querySelectorAll("[data-contributor]"));
 
 if (search && input && status && empty) {
   function filterContributors() {
-    const query = input.value.trim().replace(/^@/, "").toLowerCase();
+    const query = input.value
+      .normalize("NFKC")
+      .trim()
+      .replace(/^@/, "")
+      .toLowerCase();
     let count = 0;
     for (const person of people) {
       const matches = person

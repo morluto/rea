@@ -66,6 +66,25 @@ def social_image_path(route):
     return f"assets/share/{Path(source).stem}.png" if source else "assets/rea-social-card.png"
 
 
+def reject_json_constant(value):
+    raise ValueError(f"invalid JSON constant {value}")
+
+
+def read_contributors(path):
+    def unique_fields(pairs):
+        fields = {}
+        for key, value in pairs:
+            if key in fields:
+                raise ValueError(f"{path}: duplicate contributor field: {key}")
+            fields[key] = value
+        return fields
+
+    data = json.loads(
+        path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields, parse_constant=reject_json_constant,
+    )
+    return checked_contributors(data)
+
+
 def checked_contributors(data):
     """Validate the public snapshot once, before rendering or replacing it."""
     if not isinstance(data, dict) or data.get("repository") != "morluto/rea":
@@ -87,6 +106,8 @@ def checked_contributors(data):
             raise ValueError("Contributor IDs must be unique positive integers")
         if not isinstance(login, str) or not login.strip() or login.casefold() in logins:
             raise ValueError("Contributor usernames must be nonempty and unique")
+        if login in (".", "..") or "/" in login or "\\" in login:
+            raise ValueError("Contributor usernames must be single profile path segments")
         if type(person.get("commits")) is not int or person["commits"] < 1:
             raise ValueError(f"Invalid commit count: {login}")
         if person.get("type") not in ("User", "Bot"):
@@ -102,9 +123,10 @@ def checked_contributors(data):
             if key == "avatar_url":
                 if "\\" in path or any(segment in (".", "..") for segment in path.split("/")):
                     raise ValueError(f"Invalid public avatar path: {login}")
-                user = re.fullmatch(r"/u/([0-9]+)/?", path)
-                if user and user[1] != str(identity):
-                    raise ValueError(f"Contributor avatar does not match ID: {login}")
+                if path == "/u" or path.startswith("/u/"):
+                    user = re.fullmatch(r"/u/([0-9]+)/?", path)
+                    if not user or user[1] != str(identity):
+                        raise ValueError(f"Contributor avatar does not match ID: {login}")
             if key == "html_url" and person["type"] == "User":
                 if path.rstrip("/").casefold() != "/" + login.casefold():
                     raise ValueError(f"Contributor profile does not match login: {login}")
@@ -128,7 +150,7 @@ def sized_avatar(address, size):
 def contributor_block(root):
     """Render equal-sized profile links from the checked GitHub snapshot."""
     path = root / "website/public/contributors/people.json"
-    data = checked_contributors(json.loads(path.read_text(encoding="utf-8")))
+    data = read_contributors(path)
     cards = []
     for person in ranked_contributors(data):
         login = escape(person["login"], quote=True)
@@ -212,29 +234,58 @@ def collect_contributors():
     return data
 
 
+def remove_publication_staging(directory, primary_error, label, completed):
+    try:
+        shutil.rmtree(directory)
+    except (OSError, KeyboardInterrupt) as cleanup:
+        detail = f"{label} staging cleanup stopped at {directory}: {cleanup!r}"
+        if primary_error is None:
+            cleanup.add_note(f"{completed} {detail}")
+            raise
+        primary_error.add_note(detail)
+
+
 def refresh_contributors(root):
     """Replace the snapshot only after both sources have been collected and checked."""
     data = collect_contributors()
-    path = root / "website/public/contributors/people.json"
-    with tempfile.TemporaryDirectory(dir=path.parent, prefix=f".{path.name}-") as directory:
-        staged = Path(directory) / path.name
-        staged.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    site = root / "website"
+    path = site / "public/contributors/people.json"
+    directory = Path(tempfile.mkdtemp(dir=site, prefix=f".{path.name}-"))
+    discard_staging = True
+    primary_error = None
+    try:
+        staged = directory / path.name
+        staged.write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
         from website_contributor_grid import write_avatar_grid
-        grid = Path(directory) / "avatars.png"
+        grid = directory / "avatars.png"
         write_avatar_grid(data["contributors"], grid)
         destination = path.with_name(grid.name)
-        previous = Path(directory) / "previous.png"
+        previous = directory / "previous.png"
         if destination.exists():
             shutil.copyfile(destination, previous)
-        grid.replace(destination)
         try:
+            grid.replace(destination)
             staged.replace(path)
-        except OSError:
-            if previous.exists():
-                previous.replace(destination)
+        except BaseException as error:
+            if grid.exists() or not staged.exists():
+                raise
+            discard_staging = False
+            try:
+                if previous.exists():
+                    previous.replace(destination)
+                else:
+                    destination.unlink()
+            except (OSError, KeyboardInterrupt) as restore:
+                error.add_note(f"Contributor grid restore failed. Recovery files at {directory}: {restore!r}")
             else:
-                destination.unlink()
+                discard_staging = True
             raise
+    except BaseException as error:
+        primary_error = error
+        raise
+    finally:
+        if discard_staging:
+            remove_publication_staging(directory, primary_error, "Contributor", "Contributor files were published.")
     print(f"Refreshed {len(data['contributors'])} contributors.")
 
 
@@ -336,6 +387,10 @@ def first_attributes(attrs):
     return unique
 
 
+def is_css_style(attributes):
+    return (attributes.get("type") or "").lower() in ("", "text/css")
+
+
 class HeadTitleParser(HTMLParser):
     """Track active head scope and collect title text for authored pages."""
 
@@ -350,6 +405,7 @@ class HeadTitleParser(HTMLParser):
         self.body_started = False
         self._templates = []
         self._elements = ElementContext()
+        self._html_style_is_css = False
         self._svg_style = None
         self.in_title = False
         self.titles = []
@@ -376,8 +432,12 @@ class HeadTitleParser(HTMLParser):
             return self._start_template_content(tag, attrs, self_closing=False)
         namespace = self._elements.start(tag, attrs, self_closing=False)
         self._finish_popped_svg_style()
-        if namespace == "svg" and tag == "style" and self._svg_style is None:
-            self._svg_style = (len(self._elements.elements), self._elements.elements[-1], [])
+        if tag == "style":
+            css = is_css_style(dict(attrs))
+            if namespace == "html":
+                self._html_style_is_css = css
+            elif namespace == "svg" and css and self._svg_style is None:
+                self._svg_style = (len(self._elements.elements), self._elements.elements[-1], [])
         if tag == "template" and namespace != "html":
             return namespace
         if not self.body_started:
@@ -484,7 +544,8 @@ class HeadTitleParser(HTMLParser):
             self._svg_style[2].append(data)
             return
         if self.cdata_elem == "style":
-            self.handle_stylesheet(data)
+            if self._html_style_is_css:
+                self.handle_stylesheet(data)
             return
         if any(
             tag in ("script", "style") for tag, _, _ in self._elements.elements
@@ -523,7 +584,7 @@ class HeadTitleParser(HTMLParser):
 
 def indexable_pages(site, excluded=()):
     """Yield indexable HTML and its parsed head in path order."""
-    for path in sorted(site.rglob("*.html")):
+    for path in html_documents(site):
         if path.relative_to(site).as_posix() in excluded:
             continue
         source = path.read_text(encoding="utf-8")
@@ -559,6 +620,12 @@ class PageMetadata(HeadTitleParser):
             self.noindex |= bool(
                 set(content.lower().replace(",", " ").split()) & {"noindex", "none"}
             )
+
+
+def guide_edition(site, path, language):
+    parts = path.parent.relative_to(site).parts
+    language = (language or "").lower()
+    return site / parts[0] if parts and language not in ("", "en") and parts[0].lower() == language else site
 
 
 def page_route(site, path):
@@ -626,7 +693,7 @@ def sync_pages(root, check=False):
     inventory = languages(root)
     changes = []
     templates = {}
-    for path in sorted(site.rglob("*.html")):
+    for path in html_documents(site):
         relative = path.relative_to(site).as_posix()
         if relative in NOTES_FIXTURES and relative not in FIXTURE_REGIONS:
             continue
@@ -658,8 +725,9 @@ def sync_pages(root, check=False):
         names = ", ".join(str(path.relative_to(site)) for path, _ in changes)
         raise ValueError(f"Shared HTML is stale: {names}. Run python3 scripts/website.py sync and commit the updated pages.")
     if not check:
-        for path, source in changes:
-            path.write_text(source, encoding="utf-8")
+        from website_i18n import publish_files
+        publish_files(site.parent, {path: source.encode("utf-8") for path, source in changes},
+                      label="Page", prefix=".sync-")
     print(f"{'Checked' if check else 'Synced'} shared HTML ({len(changes)} pages changed).")
     return [path for path, _ in changes]
 
@@ -677,15 +745,24 @@ def new_page(root, route, title, description):
     if not route or parts.is_absolute() or ".." in parts.parts or "\\" in route or parts.suffix:
         raise ValueError("Use a relative directory route, such as blog/my-article.")
     site = root / "website/public"
-    alias = parts.parts[0].casefold() if parts.parts else ""
+    folded = PurePosixPath(route.casefold())
+    alias = folded.parts[0] if folded.parts else ""
     if alias == REDIRECT_RULES_PATH:
         raise ValueError(f"{REDIRECT_RULES_PATH} is reserved for generated redirect rules. Choose another route.")
     if alias in REDIRECT_ROUTES:
         target, _ = REDIRECT_ROUTES[alias]
         raise ValueError(f"{parts.parts[0]}/ is a published redirect to {target}/. Choose another route.")
+    from website_agents import GUIDE_INDEX_PATH, generated_asset_paths
+    for name in generated_asset_paths():
+        if folded.is_relative_to(name.casefold()):
+            raise ValueError(f"{name} is a generated file. Choose another route.")
     from website_i18n import languages, localized_path, reading_pages
     inventory = languages(root)
-    if alias in {language["code"].casefold() for language in inventory[1:]}:
+    edition_codes = {language["code"].casefold() for language in inventory[1:]}
+    edition_route = PurePosixPath(*folded.parts[1:]) if alias in edition_codes else folded
+    if edition_route.is_relative_to(GUIDE_INDEX_PATH):
+        raise ValueError(f"{GUIDE_INDEX_PATH} is a generated file. Choose another route.")
+    if alias in edition_codes:
         original = site.joinpath(*parts.parts[1:], "index.html")
         if original in reading_pages(site):
             raise ValueError(f"{route}/ is a generated translation of {original.relative_to(site)}")
@@ -712,8 +789,22 @@ def new_page(root, route, title, description):
     for name, block in blocks.items():
         source = source.replace(f"    <!-- website:{name}:start -->\n", f"    <!-- website:{name}:start -->\n{block}")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(source, encoding="utf-8")
-    print(f"Created {path.relative_to(root)}. Write the page, add its index link, then remove the Draft label and noindex directive when ready.")
+    directory = Path(tempfile.mkdtemp(dir=site.parent, prefix=".new-page-"))
+    created = f"Created {path.relative_to(root)}."
+    primary_error = None
+    try:
+        staged = directory / path.name
+        staged.write_text(source, encoding="utf-8")
+        try:
+            path.hardlink_to(staged)
+        except FileExistsError as error:
+            raise ValueError(f"Page already exists: {path.relative_to(site)}") from error
+    except BaseException as error:
+        primary_error = error
+        raise
+    finally:
+        remove_publication_staging(directory, primary_error, "Draft", created)
+    print(f"{created} Write the page, add its index link, then remove the Draft label and noindex directive when ready.")
     return path
 
 
@@ -762,6 +853,7 @@ def main():
     serve.add_argument("--base-path", choices=("/", "/rea/"), default="/")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
+    preview_syncing = False
     try:
         if args.command == "translations":
             if args.action == "extract" and (args.language is not None or args.strict):
@@ -773,25 +865,24 @@ def main():
                 extract_catalogs(root)
                 return 0
             reports = []
-            validation_error = None
+            validation_errors = []
 
             def inspect_catalog(language, template, catalog):
-                nonlocal validation_error
                 code = language["code"]
-                if validation_error is not None or (args.language and code != args.language):
+                if args.language and code != args.language:
                     return
                 try:
                     messages, missing = checked_catalog(root, language, template, strict=args.strict, catalog=catalog)
                 except ValueError as error:
-                    validation_error = str(error)
+                    validation_errors.append(str(error))
                     return
                 reports.append(f"{code}: {len(messages)}/{len(template)} translated; {len(missing)} missing or fuzzy")
 
             extract_catalogs(root, check=True, inspect_catalog=inspect_catalog)
             for report in reports:
                 print(report)
-            if validation_error is not None:
-                raise ValueError(validation_error)
+            if validation_errors:
+                raise ValueError("\n".join(validation_errors))
             if args.language and not reports:
                 raise ValueError(f"Unknown translation language: {args.language}")
         elif args.command == "new-page":
@@ -820,23 +911,42 @@ def main():
         elif args.command == "links":
             run_script(root, "audit-website-links.py", ["--report", args.report] if args.report else [])
         else:
+            preview_syncing = True
             sync_pages(root)
+            preview_syncing = False
             run_script(root, "prepare-website.py")
             prefix = args.base_path
 
             handler = preview_handler(root / "website/_site", prefix)
             with ThreadingHTTPServer(("127.0.0.1", args.port), handler) as server:
                 print(f"Preview: http://127.0.0.1:{server.server_port}{prefix}", flush=True)
-                server.serve_forever()
+                try:
+                    server.serve_forever()
+                except KeyboardInterrupt:
+                    return 0
     except (OSError, ValueError, KeyError) as error:
         print(str(error), file=sys.stderr)
+        for note in getattr(error, "__notes__", ()):
+            print(note, file=sys.stderr)
         return 1
     except subprocess.CalledProcessError as error:
         if error.stderr:
             print(error.stderr, file=sys.stderr)
         return error.returncode
-    except KeyboardInterrupt:
-        return 0
+    except KeyboardInterrupt as error:
+        action = f"Website {args.command}"
+        if args.command == "translations" and args.action == "extract":
+            action = "Translation extraction"
+        elif preview_syncing or args.command == "sync":
+            action = "HTML sync"
+        elif args.command == "contributors":
+            action = "Contributor refresh"
+        elif args.command == "new-page":
+            action = "Draft creation"
+        print(f"{action} interrupted.", file=sys.stderr)
+        for note in getattr(error, "__notes__", ()):
+            print(note, file=sys.stderr)
+        return 130
     return 0
 
 
