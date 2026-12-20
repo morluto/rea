@@ -25,6 +25,21 @@ preinstall/postinstall names. A bundle with a declared `CFBundleShortVersionStri
 reports it as `cf_bundle_short_version` alongside the build version in
 `cf_bundle_version`.
 
+### Allowed OS versions from volume-check
+
+`allowed_os_versions` collects the `os-version` children of a top-level
+`<allowed-os-versions>` element and of an `<allowed-os-versions>` element
+inside `<volume-check>`. Top-level entries come first, followed by the
+volume-check entries, and each entry keeps its declared `min` and `max`
+strings. For example, a Distribution with a top-level `min="12.0"` and a
+volume-check entry `min="14.0" max="15.0"` reports both entries in that
+order. A Distribution that declares the list only inside `<volume-check>`
+still reports its entries.
+
+`pkg-ref` rows, choices entries and both groups of `os-version` entries count
+together against the Distribution metadata-record allowance described under
+[Bounded work](#bounded-work-and-retained-facts).
+
 `Scripts` and `Payload` members containing raw or gzip-compressed odc cpio
 (`070707`) are expanded into nested occurrences (path, mode, uid/gid, size, symlink
 target). `preinstall` and `postinstall` presence is explicit. Script bytes are
