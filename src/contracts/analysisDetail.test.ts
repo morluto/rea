@@ -226,7 +226,9 @@ it("describes batch_decompile's withheld-summary recovery and complete delivery"
   expect(description).toContain(
     "Other MCP sessions return complete Evidence within the transport limit",
   );
-  expect(description).toContain("detail complete requests full inline Evidence");
+  expect(description).toContain(
+    "detail complete requests full inline Evidence",
+  );
   expect(description).toContain(
     "Select detail summary to retain the batch and return its summary",
   );
