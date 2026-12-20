@@ -59,10 +59,10 @@ In MCP, open a target with `open_binary`, then call
   pair with `trace_native_values` or `analyze_function` when constant
   propagation is needed. Symbolic or unparsed operand tokens report
   `target_basis: "unresolved_operand"` without counting as register-dynamic.
-- Space-qualified native coordinates from multi-space providers are kept on
-  `instruction_address` in canonical `<space>:0x<lowercase-hex>` form rather
-  than verbatim. Percent escapes in the space name are uppercased, and an
-  offset's `0X` prefix or leading zeros are removed: `overlay%3aspace:0X0010`
-  becomes `overlay%3Aspace:0x10`. `rom:0x1000` is unchanged.
+- `instruction_address` retains the provider's address space. Addresses with
+  lowercase `0x` prefixes and hex digits, and uppercase percent escapes in
+  the space name, keep their spelling, including leading zeros in
+  `rom:0x0010`. Other accepted spellings are normalized. For example,
+  `overlay%3aspace:0X0010` becomes `overlay%3Aspace:0x10`.
 - Body coverage reflects the selected provider's `read_function_instructions`
   extent and inherits any provider terminal-call caveats in `limitations`.
