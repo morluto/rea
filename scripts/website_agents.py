@@ -73,6 +73,11 @@ class ReadingMarkdown(MarkdownConverter):
             text = re.sub(r"(?<!\S)(#+)\s*$", r"\\\1", text)
         return super().convert_hN(n, el, text, parent_tags)
 
+    def convert_a(self, el, text, parent_tags):
+        if not text.strip() and el.get("href") and (label := (el.get("aria-label") or "").strip()):
+            text = self.escape(re.sub(r"[ \t\r\n\f]+", " ", label), parent_tags)
+        return super().convert_a(el, text, parent_tags)
+
     def convert_th(self, el, text, parent_tags):
         return super().convert_th(el, text.replace("|", r"\|"), parent_tags)
 
