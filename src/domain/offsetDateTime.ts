@@ -140,11 +140,15 @@ export const offsetDateTimeInstantFromEpochMilliseconds = (
     throw new TypeError("Expected finite epoch milliseconds.");
   if (Math.abs(epochMilliseconds) > Number.MAX_SAFE_INTEGER)
     return { epochSecond: epochMilliseconds / 1000, fraction: "" };
-  const epochSecond = Math.floor(epochMilliseconds / 1000);
-  const millisecondsWithinSecond = epochMilliseconds - epochSecond * 1000;
+  const { seconds, fraction } = secondsFromMilliseconds(
+    Math.abs(epochMilliseconds),
+  );
+  if (epochMilliseconds >= 0) return { epochSecond: seconds, fraction };
+  if (fraction === "") return { epochSecond: -seconds, fraction };
+  const complement = 10n ** BigInt(fraction.length) - BigInt(fraction);
   return {
-    epochSecond,
-    fraction: secondsFromMilliseconds(millisecondsWithinSecond).fraction,
+    epochSecond: -seconds - 1,
+    fraction: String(complement).padStart(fraction.length, "0"),
   };
 };
 

@@ -29,6 +29,7 @@ that are neither `debian-binary`, `control.tar*`, nor `data.tar*` stay in
 with the same role is also listed in `extra_member_names`, is not decoded, and
 keeps coverage partial.
 
+REA reads only the first paragraph of the `control` file. The resulting
 `control` holds Package, Version (epoch, upstream, revision), Architecture,
 Maintainer, Installed-Size, Section, Priority, Homepage, the Description
 synopsis, Source, Multi-Arch, and Essential. Relationship fields
@@ -36,6 +37,13 @@ Depends, Pre-Depends, Recommends, Suggests, Conflicts, Breaks, Replaces,
 Provides, and Enhances are parsed into groups of alternatives with version
 operators and architecture qualifiers. Missing optional fields stay `null`,
 not empty lists or empty strings.
+
+If an expected dependency is missing, check for a blank line before
+`Depends`. For example, placing `Depends: libc6` directly after
+`Architecture: all` in the first paragraph lists `libc6` under
+`control.relationships.depends`. Insert an empty line between those fields
+and the same key becomes `null`. Both inspections can report `complete`
+coverage with no issues.
 
 `conffiles` and `md5sums` report presence and counts of lines that contain a
 non-whitespace character; blank and whitespace-only lines are not counted.
@@ -46,7 +54,21 @@ script, so it is not counted here.
 
 `data_entries` inventories data.tar paths with type, mode, size, owner, and
 symlink or hardlink target. `md5sums_cross_check` compares listed md5sums
-paths to file entries in that inventory; it does not hash file contents.
+paths to regular files and hard links in that inventory. It skips symbolic
+links and does not hash file contents.
+
+For example, suppose `md5sums` lists `usr/bin/tool` and `usr/bin/alias`.
+The data archive contains the regular file `tool` and an alias pointing
+to it. Both paths appear in `data_entries` and coverage can be `complete`
+in either case.
+
+| Alias type | `listed` | `present` | `missing_from_inventory` |
+| ---------- | -------- | --------- | ------------------------ |
+| `hardlink` | 2        | 2         | 0                        |
+| `symlink`  | 2        | 1         | 1                        |
+
+If the cross-check reports a missing path that you can see in the
+inventory, check the entry's `type` before looking for missing data.
 
 When `md5sums_cross_check` is `null`, check `control.md5sums` before
 interpreting the result. A missing file has `present: false` and

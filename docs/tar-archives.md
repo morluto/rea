@@ -36,7 +36,7 @@ The root occurrence's `format_metadata` (`kind: "tar"`) records:
 
 - `compression`: `none` or `gzip`.
 - `dialects`: the header magics seen (`ustar`, `gnu`).
-- `pax_headers` and `member_count`.
+- `pax_headers` counts pax headers separately. `member_count` counts listed members and excludes traversal omissions.
 - `tar_stream_bytes`: tar bytes examined, which is the decompressed size for gzip.
 - `end_state` and `end_offset`: where the walk stopped. `end-marker` means two consecutive 512-byte zero blocks. `eof` means the stream ended at a header boundary without reaching a zero block. When the walk encounters a zero block at a header boundary, `end_offset` identifies the first block of that marker attempt. `malformed` and `truncated` are described below.
 - `trailing_nonzero_bytes`: non-zero bytes after the first zero block, or trailing non-zero bytes after the gzip stream.
@@ -50,7 +50,15 @@ otherwise equal builds, so it does not compare them. For stored tar,
 are positions in the decompressed stream, so `source_location` is null.
 
 Coverage is `complete` only when the walk reached the end-of-archive marker
-and only zero bytes follow it.
+and only zero bytes follow it. Check the traversal limitations even
+when `end_state` is `end-marker`.
+
+For example, take a ustar archive with a three-byte file `a` and a link
+`b` to `a`. A symbolic link (typeflag `2`) gives `member_count: 2` and a
+`symlink` occurrence for `b`. With a hard link (typeflag `1`) carrying no
+data, `member_count` drops to 1 and a limitation names the omitted `b`.
+Both archives reach the marker at offset 1536. Only the hard link makes
+the inspection partial.
 
 ## Compare symlinks with matching display names
 
@@ -97,6 +105,25 @@ it has read and reports `unknown` coverage instead of refusing:
 - Corrupt deflate data or a gzip CRC mismatch sets `end_state: "malformed"`. Members whose bytes were fully decompressed before that point are kept.
 - A missing or short second zero block sets `end_state: "truncated"`. A full second block containing non-zero bytes sets `end_state: "malformed"`. A complete end marker after a per-file pax header, GNU long name or long link also reports `malformed` when the member it describes is missing. Earlier members remain available with `unknown` coverage.
 - Non-zero bytes after the first zero block are counted and named in a limitation, including any in an invalid second block.
+
+### Distinguish missing member padding from a missing end marker
+
+A member can remain readable when the archive ends after its last data
+byte but before its block padding is complete. For example, take an
+uncompressed tar with a 512-byte header, a one-byte file, 511 padding
+bytes and two zero blocks. Inspecting these prefixes keeps the file in
+all four inventories.
+
+| Captured bytes | Last complete part | `end_state`  | `end_offset` | Coverage   |
+| -------------- | ------------------ | ------------ | ------------ | ---------- |
+| 513            | File contents      | `truncated`  | 513          | `unknown`  |
+| 1024           | Member padding     | `eof`        | 1024         | `unknown`  |
+| 1536           | First zero block   | `truncated`  | 1024         | `unknown`  |
+| 2048           | Both zero blocks   | `end-marker` | 1024         | `complete` |
+
+Check `end_state` alongside `end_offset` before concluding the walk
+finished. The last three captures report the same offset even though
+only the last includes the full marker.
 
 ## Members that are not read
 

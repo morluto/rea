@@ -301,6 +301,23 @@ seed and its complete reachable subgraph within the admitted graph. Callers
 do not choose node, relation, depth, function, module, seed-match, or page
 budgets. Extraction limits and unknowns can still leave coverage partial.
 
+A backward trace can be `ambiguous` even when the particular dependency
+you need is resolved. For example, start from the `mode` binding in:
+
+```js
+const config = { mode: "strict" };
+const { mode } = config;
+config.mode = "loose";
+```
+
+With a `semantic-node` seed for that binding and
+`direction: "backward-provenance"`, the default trace also reaches the
+later write through the shared property slot. To check just the binding's
+source slot, add `"allowed_relations": ["destructures"]` to `query`.
+The filtered trace reports `found` with one resolved relation. It excludes
+the `defines` edges and the literal, so keep the original trace when you
+need to inspect values too.
+
 The extractor covers lexical definitions and reads, literal seeds, static
 property slots, object reads/writes/spreads/destructuring, closure captures,
 uniquely resolved local calls, argument/return flow, and explicit Promise
@@ -310,6 +327,15 @@ registrations/removals and dispatch, Node timers and cancellation handles, async
 `node:child_process` creation and ownership, configuration sources and direct
 defaults, request construction and response consumers, parse/coercion/
 validation boundaries, and built-in resource acquisition/release.
+
+For a `spawn` imported from `node:child_process`, check the order of
+option spreads before relying on a literal `stdio` value. With an unknown
+parameter `options`, `spawn("tool", [], { stdio: "inherit", ...options })`
+can override that value. In `normalized_result.semantic_graph`, the
+`child-process` node has `properties.stdio_mode: "dynamic"` and its
+`connects-stdio` relation is a candidate. Moving `...options` before
+`stdio: "inherit"` gives mode `inherit` and a resolved relation.
+
 Calls without a listener are omitted only for a proven native Node.js
 EventEmitter receiver with an unchanged listener contract. Replaced methods,
 escaped constructors and changes through shared module exports retain a
@@ -341,6 +367,22 @@ Nested array patterns can preserve dependencies for later bindings when
 element selection is known and iterator closing cannot invoke a return hook.
 Holes, accessors, and unknown iteration keep the affected dependencies
 uncertain.
+
+For example, `const config = ["original"]; const [selected] = config;`
+produces a resolved `destructures` relation from slot `/0` to `selected`.
+Insert this write before the destructuring declaration:
+
+```js
+Object.getPrototypeOf([][Symbol.iterator]()).next = () => ({
+  value: "other",
+  done: false,
+});
+```
+
+The write changes the shared array iterator even though it never names
+`config`. In `normalized_result.semantic_graph.relations`, the same
+dependency now has `resolution: "candidate"`. The literal in slot `/0`
+alone cannot establish the value bound to `selected`.
 
 Binary, logical, unary, template, conditional, and sequence expressions retain
 `influences` edges from supported immediate inputs to the result, then to a
@@ -500,6 +542,14 @@ accesses keep their source locations and unknowns; a missing retained relation
 does not prove that an access is slotless. New access nodes record
 `property_slot_resolution` independently of whether capacity permitted retaining
 the resolved slot node or its relations.
+
+For an unresolved read, set the property seed's `name` to the last
+element of `properties.property_path`. For example, use
+`{"kind":"property","name":"ACCELERATION"}` for `this.config.ACCELERATION`.
+The name `config.ACCELERATION` selects a literal key such as
+`this["config.ACCELERATION"]` instead. If several reads end in the same
+key, check the full path and source range of each seed node before
+attributing a read to a particular receiver.
 
 ## Version comparison
 
@@ -807,6 +857,23 @@ one exists. With `--no-retain`, a zero cache allowance, or a failed save, the CL
 may return `delivery.retained: "not-retained"` with no paging call. Use
 `delivery.rerun.complete` to request full output or `delivery.rerun.retained` to
 save the complete Evidence to a new bundle.
+
+If an automatic CLI summary saved as `reply.json` includes an
+`evidence-file` source in `delivery.next.arguments`, you can inspect
+module references without rerunning the analysis. Passing the whole reply
+to `inspect-analysis-view` returns `invalid_request`. Keep the source,
+including its file path and Evidence ID, and replace just the view:
+
+```bash
+jq -e '.delivery.next.arguments
+  | select(.source.kind == "evidence-file")
+  | .view = {kind: "javascript", collection: "modules", projection: "references", limit: 8}' \
+  reply.json > modules.json &&
+  rea inspect-analysis-view modules.json --json
+```
+
+The result's `normalized_result.parent_evidence_id` should match
+`summary.normalized_result.parent_evidence_id` in `reply.json`.
 
 For a small working example, run these commands in an empty directory:
 

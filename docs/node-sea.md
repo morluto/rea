@@ -72,6 +72,25 @@ or falls outside its containing segment's file or virtual address range.
 The load command containing the section must be aligned and within the declared
 command table. A framing failure later in that table prevents blob recovery.
 
+**Check the carrier when no main script appears.**
+
+An ELF inventory can still contain evidence of a damaged SEA blob.
+Run `rea inspect-artifact ./program --detail complete --json` and check
+the inventory's `manifest.root_format` together with `coverage` and
+`limitations`. For example, compare three ELF carriers with a
+`NODE_SEA_BLOB` note:
+
+| Note contents                                    | Root format | Coverage scope and status       |
+| ------------------------------------------------ | ----------- | ------------------------------- |
+| Complete blob with main script `sea.js`          | `node-sea`  | `container-entries`, `complete` |
+| Only the first three bytes (`20 da 43`)          | `elf`       | `root`, `unknown`               |
+| The complete blob followed by an extra `01` byte | `elf`       | `root`, `unknown`               |
+
+The last two inventories keep the ELF root without any script entries.
+Their limitations distinguish a truncated blob from trailing bytes.
+Check that diagnostic before concluding the carrier has no embedded
+application.
+
 Root `format_metadata` preserves raw flags, decoded flags, code path, blob
 location, exec arguments and fuse observations. It includes `main_code_format`
 when the blob declares `commonjs` or `module`. Main and asset children retain

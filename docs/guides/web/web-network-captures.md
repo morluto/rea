@@ -159,8 +159,16 @@ adds a record limitation that the server address is unknown. Other producers'
 empty addresses remain validation failures.
 The observed Playwright 1.64.1 and 1.65.1 profiles can retain `-1` for mandatory
 timings on failed requests. REA keeps those values and the failure, replacing
-`-1` with zero only in the disposable validation copy when `_failureText` is
-nonempty.
+`-1` with zero only in the disposable validation copy when
+`response._failureText` is nonempty.
+
+A request can fail after the headers arrive. For example, a Playwright
+1.65.1 entry can report `response.status: 200` alongside
+`response._failureText: "net::ERR_CONTENT_LENGTH_MISMATCH"` and
+`timings.receive: -1`. Check the record's `limitations` before treating the
+transfer as complete or counting the receive time as zero. With an empty
+failure string, the same timing fails validation at
+`/log/entries/0/timings/receive` for the first entry.
 
 Native mitmproxy decoding requires a caller-supplied **mitmdump 12.3.1 on
 Linux**. Set its absolute executable path:
@@ -1112,6 +1120,12 @@ entity the plan rebuilds, whether or not it sent the reference member, is
 `unexplained-change`. So is a create that left out an echoed member yet shows a
 value different from the learned default, or that stored a field no rule writes
 otherwise than the plan keeps it.
+
+If several request fields produce the same slug after conversion, their
+order cannot establish which one supplied it. When no higher-priority rule
+explains the value, a create keeps all candidate inputs fixed. An update
+that needs the ambiguous rule stays unexplained.
+
 A `composed` string is literal text and parts read from the fields other rules
 write: a field's value, its slug, or a clock's calendar digits
 (`YYYYMMDDhhmmss`, `YYYYMMDD`, `YYYY-MM-DD` or `YYYY/MM/DD`, in the clock's
@@ -1203,7 +1217,13 @@ the writes that changed its entity or collection since it was last read, less
 those whose entity a read since showed absent, which no longer count for the
 collection; a mismatch contradicts them, or, when an unmodelled write came after them, is
 checked only on the members they sent; a mismatch no write explains marks the related writes since as
-`side-effect`. A plan is `served` when a read confirmed it and none
+`side-effect`. A numeric response member that happens to equal the target ID
+of a single-item update or delete could also be a count. To use it as an
+ID, the simulator needs matching values for at least two distinct targets
+and no conflicting reply among the single-item writes it applied.
+Without that evidence, an otherwise eligible plan stays `unconfirmed`.
+
+A plan is `served` when a read confirmed it and none
 contradicted it; otherwise its `reason` is the first of its build reason
 (`no-call`, `body-unusable`, `no-observation`, `unexplained-change`),
 `contradicted` (with `contradicted_by`), `side-effect`, `unconfirmed` and `incomplete-entities` (an update or delete that answers with the entity, when no initial entity holds every field its recorded answer shows but those only later reads showed, counting for an update the fields its rules write, so it could answer only for entities the environment created). An otherwise served plan whose learned rules generate clock values is withheld with `unknown-clock` when no global clock start is established; its learned rules and confirming reads remain retained.

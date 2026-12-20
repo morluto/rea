@@ -68,6 +68,7 @@ rea decode-android-resources /targets/Example.apk --locale de
 rea decode-android-resources /targets/Example.apk --locales de --locales pt-BR
 rea decode-android-resources /targets/Example.apk --locales de --locales pt-BR --string-tables-only
 rea decode-android-resources /targets/Example.apk --no-strings
+rea decode-android-resources /targets/Example.apk --include-resource-ids --no-strings --detail complete
 rea decode-android-resources /targets/Example.apk --decode-timeout-ms 900000
 rea decode-android-resources /targets/Example.apk --string-offset 2000 --string-limit 100 --string-tables-only
 rea decode-android-resources /targets/Example.apk --max-string-table-bytes 16777216 --max-total-string-table-bytes 67108864
@@ -116,6 +117,25 @@ retry an oversized table; a larger string limit or timeout does not raise it.
 These controls take nonnegative safe-integer offsets and positive safe-integer
 budgets, apply on the next decode, and require no REA restart. Process memory
 and response transport capacity still apply.
+
+Set `include_resource_ids: true` (CLI `--include-resource-ids`) to read
+Apktool's decoded `res/values/public.xml`. The `resource_ids.entries` array
+reports the declared type, name, and hexadecimal ID in source order. It
+describes Apktool's decoded declarations without inferring Android resource
+selection or visibility. The APK digest identifies the decoded input.
+
+An empty, present table has complete coverage and zero declarations. The
+result distinguishes a missing file, malformed XML, and a file that exceeds
+the source byte budget (512 KiB by default). For a truncated table, raise
+`max_resource_id_table_bytes` (CLI `--max-resource-id-table-bytes`) and
+check that the retry returns the same APK digest. Unrecognized declarations
+leave the table partial and increment `unparsed_count`. Pass `detail: "complete"`
+to return the rows inline where the transport allows it. A compact summary
+keeps the table status, coverage, and counts. The rows stay in the retained
+Evidence. Page them with `{"kind":"android-resources","facet":"resource_ids"}`
+and follow `coverage.next_offset` against the same parent Evidence. Page
+coverage describes the returned rows. The table's own coverage describes
+the decoded source.
 
 ### Delivery and views
 
@@ -243,8 +263,10 @@ On the CLI, `--detail summary` and `--view` require `--evidence_output`.
 - Manifest reads are bounded to 512 KiB before decoding UTF-8. Strings XML
   reads default to 8 MiB per table; larger documents are skipped with partial
   coverage and an explicit read-budget recovery, rather than reported as missing.
-- `decoded_file_count` is capped at 100,000 files; the cap is reported in
-  the limitations when hit.
+- Decoded workspace enumeration stops after 100,000 entries, including
+  directories and special entries. Only regular files increment
+  `decoded_file_count`, so it can stay below 100,000 when the cap is hit; the
+  limitation says the count and `locales` may be partial.
 - An ordinary nonzero decode exit surfaces as `unsupported_target` naming
   the caller-selected APK, with Apktool's diagnostic and captured output.
   Launcher startup, ownership preparation, signal termination and incomplete

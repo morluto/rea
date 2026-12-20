@@ -52,7 +52,10 @@ cliTest(
       json: {
         $rea: "jsonl/v1",
         type: "error",
-        result: { error: { code: "UNSUPPORTED_OUTPUT_COMBINATION" } },
+        result: {
+          error: { code: "UNSUPPORTED_OUTPUT_COMBINATION" },
+          remediation: { action: expect.stringContaining("--format json") },
+        },
       },
     };
     const first = await run("--format=jsonl");

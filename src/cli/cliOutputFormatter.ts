@@ -139,6 +139,31 @@ let yaml: Yaml | undefined;
 const loadYaml = (): Yaml =>
   (yaml ??= createRequire(import.meta.url)("yaml") as Yaml);
 
+const formatYaml = (value: unknown): string => {
+  const { Document, isMap, isScalar, Scalar } = loadYaml();
+  const document = new Document(value, (_key: unknown, item: unknown) => {
+    if (
+      typeof item !== "string" ||
+      !item.endsWith("\n") ||
+      !item.includes(" ") ||
+      /[^ \t\n]/u.test(item)
+    )
+      return item;
+    const scalar = new Scalar(item);
+    scalar.type = Scalar.QUOTE_DOUBLE;
+    return scalar;
+  });
+  const root = document.contents;
+  const first = isMap(root) ? root.items[0]?.key : root;
+  if (
+    isScalar(first) &&
+    typeof first.value === "string" &&
+    (first.value.startsWith("\ufeff") || first.value.includes("\n"))
+  )
+    first.type = Scalar.QUOTE_DOUBLE;
+  return document.toString({ doubleQuotedAsJSON: true });
+};
+
 const formatDocument = (
   value: unknown,
   format: "toon" | "json" | "yaml" | "jsonl",
@@ -148,7 +173,7 @@ const formatDocument = (
     case "json":
       return stringifyJson(value, 2);
     case "yaml":
-      return loadYaml().stringify(value);
+      return formatYaml(value);
     case "jsonl":
       return Array.isArray(value)
         ? value.map((item) => stringifyJson(item)).join("\n")
@@ -355,7 +380,7 @@ const markdownHeadingKey = (key: string): string =>
 const markdownHeading = (path: readonly string[]): string =>
   `## ${escapeMarkdownText(path.join("."))}\n\n`;
 
-const markdownEdgeWhitespace = /[\t\f \p{Z}\ufeff]/u;
+const markdownEdgeWhitespace = /\s/u;
 
 const encodeMarkdownTableCell = (value: string): string =>
   encodeMarkdownEdges(escapeTableCell(value));
