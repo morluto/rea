@@ -109,6 +109,25 @@ Root `format_metadata` (`hex-records`) records:
 record establishes an address width. Start addresses are declared facts, not
 proven entry points.
 
+### Distinguish an Intel EOF offset from a start address
+
+In this Intel HEX file, both records have offset `1234`. Only the data
+record uses it to place a byte.
+
+```text
+:01123400A514
+:00123401B9
+```
+
+REA lists `0x00001234-0x00001234.bin` and reports `termination: "present"`
+with `start_address: null`. Replacing the second line with `:00000001FF`
+gives the same result.
+
+Insert `:0400000512345678E3` before the EOF record and `start_address`
+becomes 305419896 (`0x12345678`). The single region stays at `0x1234`.
+Check the region bounds before looking for code at a declared start
+address.
+
 ### Counting records across a 32-bit wrap
 
 Use the root `data_record_count` to count source data records. A single
@@ -126,6 +145,25 @@ Both regions report `record_count: 1` and point to line 2. Summing their
 counts would double-count the only data record. The root reports
 `data_record_count: 1`, `data_bytes: 4` and `region_count: 2`.
 Concatenating the extracted files in address order would put `43 44` first.
+
+### Check an S5 count when records repeat
+
+Count every preceding data record when diagnosing an S5 mismatch.
+For example, both S1 records below write `41` at address `0x10`.
+
+```text
+S104001041AA
+S104001041AA
+S5030002FA
+S9030000FC
+```
+
+The inventory reports `data_record_count: 2` and
+`declared_data_record_count: 2`, but `data_bytes: 1` and
+`duplicate_bytes: 1`. The single region contains just one byte.
+Replacing line 3 with `S5030001FB` gives a valid checksum but declares
+only one record. Inspection then fails at line 3 even though the
+address range and data values are unchanged.
 
 ## Facts, limitations and failures
 

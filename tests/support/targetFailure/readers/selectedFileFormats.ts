@@ -9,6 +9,7 @@ import {
 } from "../../../../src/native/pe/PeCertificates.fixture.js";
 import { appleIpsBytes } from "../../../fixtures/binaryDiagnostics/appleIps.js";
 import { peImportImage } from "../../../fixtures/binaryDiagnostics/peImports.js";
+import { safetensorsFixture } from "../../../fixtures/model/model.js";
 import { peOverlayImage } from "../../../../src/native/pe/PeOverlay.fixture.js";
 import { devicetreeFixture } from "../../../../src/domain/firmware/devicetree.fixture.js";
 import { pythonPycFixture } from "../../../../src/python/PythonPyc.fixture.js";
@@ -176,6 +177,14 @@ const fdtTotalsizePastEof = (): Buffer => {
   const bytes = devicetreeFixture();
   return bytes.subarray(0, bytes.length - 16);
 };
+
+const safetensorsWeight = (): Buffer =>
+  safetensorsFixture(
+    JSON.stringify({
+      weight: { dtype: "F32", shape: [2], data_offsets: [0, 8] },
+    }).padEnd(64, " "),
+    Buffer.alloc(8),
+  ).bytes;
 
 export default targetFailureReaders([
   {
@@ -576,22 +585,26 @@ export default targetFailureReaders([
       {
         name: "safetensors-header-cut-short",
         kind: "truncated",
-        bytes: () => {
-          const header = Buffer.from(
-            JSON.stringify({
-              weight: { dtype: "F32", shape: [1], data_offsets: [0, 4] },
-            }).padEnd(64, " "),
-          );
-          const length = Buffer.alloc(8);
-          length.writeBigUInt64LE(BigInt(header.length));
-          return Buffer.concat([length, header]).subarray(0, 20);
-        },
+        bytes: () => safetensorsWeight().subarray(0, 20),
         facts: {
           format: "model",
           offset: 0,
           field: "header",
           available_bytes: 20,
           required_bytes: 72,
+        },
+        identity: false,
+      },
+      {
+        name: "safetensors-tensor-data-cut-short",
+        kind: "truncated",
+        bytes: () => safetensorsWeight().subarray(0, 74),
+        facts: {
+          format: "model",
+          offset: 72,
+          field: "tensors.weight.data_offsets",
+          available_bytes: 2,
+          required_bytes: 8,
         },
         identity: false,
       },

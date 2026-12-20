@@ -301,6 +301,23 @@ seed and its complete reachable subgraph within the admitted graph. Callers
 do not choose node, relation, depth, function, module, seed-match, or page
 budgets. Extraction limits and unknowns can still leave coverage partial.
 
+A backward trace can be `ambiguous` even when the particular dependency
+you need is resolved. For example, start from the `mode` binding in:
+
+```js
+const config = { mode: "strict" };
+const { mode } = config;
+config.mode = "loose";
+```
+
+With a `semantic-node` seed for that binding and
+`direction: "backward-provenance"`, the default trace also reaches the
+later write through the shared property slot. To check just the binding's
+source slot, add `"allowed_relations": ["destructures"]` to `query`.
+The filtered trace reports `found` with one resolved relation. It excludes
+the `defines` edges and the literal, so keep the original trace when you
+need to inspect values too.
+
 The extractor covers lexical definitions and reads, literal seeds, static
 property slots, object reads/writes/spreads/destructuring, closure captures,
 uniquely resolved local calls, argument/return flow, and explicit Promise
@@ -310,6 +327,15 @@ registrations/removals and dispatch, Node timers and cancellation handles, async
 `node:child_process` creation and ownership, configuration sources and direct
 defaults, request construction and response consumers, parse/coercion/
 validation boundaries, and built-in resource acquisition/release.
+
+For a `spawn` imported from `node:child_process`, check the order of
+option spreads before relying on a literal `stdio` value. With an unknown
+parameter `options`, `spawn("tool", [], { stdio: "inherit", ...options })`
+can override that value. In `normalized_result.semantic_graph`, the
+`child-process` node has `properties.stdio_mode: "dynamic"` and its
+`connects-stdio` relation is a candidate. Moving `...options` before
+`stdio: "inherit"` gives mode `inherit` and a resolved relation.
+
 Calls without a listener are omitted only for a proven native Node.js
 EventEmitter receiver with an unchanged listener contract. Replaced methods,
 escaped constructors and changes through shared module exports retain a
@@ -341,6 +367,22 @@ Nested array patterns can preserve dependencies for later bindings when
 element selection is known and iterator closing cannot invoke a return hook.
 Holes, accessors, and unknown iteration keep the affected dependencies
 uncertain.
+
+For example, `const config = ["original"]; const [selected] = config;`
+produces a resolved `destructures` relation from slot `/0` to `selected`.
+Insert this write before the destructuring declaration:
+
+```js
+Object.getPrototypeOf([][Symbol.iterator]()).next = () => ({
+  value: "other",
+  done: false,
+});
+```
+
+The write changes the shared array iterator even though it never names
+`config`. In `normalized_result.semantic_graph.relations`, the same
+dependency now has `resolution: "candidate"`. The literal in slot `/0`
+alone cannot establish the value bound to `selected`.
 
 Binary, logical, unary, template, conditional, and sequence expressions retain
 `influences` edges from supported immediate inputs to the result, then to a
@@ -409,6 +451,17 @@ source offsets. Function-local directive literals contribute their values while
 preserving escape spelling: `"use\x20strict"` differs from `"use strict"`.
 Quote style, formatting, and local names remain normalized. Equal duplicate
 fingerprints remain ambiguous.
+
+For example, `function first(x) { return x; }` and
+`function second(y) { return y; }` can share a fingerprint. A
+`trace_javascript_semantics` query with `seed.kind: "function"` and their
+`fingerprint_sha256` returns both IDs in `seed_node_ids` with status
+`ambiguous`. To trace one definition, locate the intended function in
+`normalized_result.semantic_graph.nodes` by name and source location.
+Set `query.seed` to `{"kind":"semantic-node","node_id":"<copied node_id>"}`
+and reuse the same analysis Evidence. This selects one starting node while
+preserving any uncertainty in its relationships.
+
 Fingerprints are static candidates, not behavioral-equivalence proofs or a
 version-independent identity. Re-analyze affected sources and obtain new seeds
 after analyzer corrections; previously retained Evidence remains queryable using
@@ -525,6 +578,16 @@ incomplete inventory. Definite content, property, or complete topology differenc
 remain `changed` while retaining any separate relationship uncertainty.
 An unknown item with no observed content, property, or relationship difference
 does not emit a `changed_from` edge; its pairing and uncertainty remain in the item.
+
+For an `endpoint` item, read `match.status` separately from `status`.
+Suppose both versions of `main.js` start with
+`fetch(API_BASE, {method: "GET"})` and only a later declaration changes.
+With `API_BASE` unresolved, the comparison can pair the call sites
+(`match.status: "matched"`, `match.basis: "semantic-key"`) while reporting
+`status: "unknown"` even with empty `dimensions`. The destination could
+differ at runtime. Replacing the identifier with the literal `"API_BASE"`
+instead leaves two unmatched endpoints with unknown status. Equal text
+alone cannot establish that one target replaced the other.
 
 Within a valid `file_occurrence`, `container_sha256` records provenance and does
 not by itself count as a semantic property change. The graph retains the original

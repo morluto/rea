@@ -25,6 +25,25 @@ line 1 exactly. The root reports one event and three records, with a
 counts two distinct `PATH` records, and its `duplicate_record_count` of
 one accounts for the difference.
 
+### Check the duplicate count within a large event
+
+Even a log containing just one event can have more duplicate records
+than `duplicate_record_count` reports. REA retains the first 1,024
+distinct record digests per event. Later records can still match those
+digests, but new digests no longer enter the set.
+
+For example, start with 1,025 `PATH` lines for one event that differ only
+in `item=0` through `item=1024`. Append one exact copy. Both logs below
+have `record_count: 1026`.
+
+| Line copied | `duplicate_record_count` | Event's `PATH` count in `record_types` |
+| ----------- | ------------------------ | -------------------------------------- |
+| `item=1023` | 1                        | 1,025                                  |
+| `item=1024` | 0                        | 1,026                                  |
+
+Check the inventory's `limitations` for the lower-bound warning before
+using the event's type counts as counts of distinct records.
+
 ## Check what survived a cut record
 
 Suppose the capture contains these two lines and ends immediately after

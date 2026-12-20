@@ -16,8 +16,9 @@ Detection uses the following signatures for complete headers.
 | `bink2`                 | `KB2` with revision `a`–`z` when present                   | Bink 2 leading header and frame-offset table |
 | `vulkan-pipeline-cache` | `headerSize` 32 and `VK_PIPELINE_CACHE_HEADER_VERSION_ONE` | Vulkan pipeline cache VersionOne header      |
 
-The shortest recognized prefix ends at the RIFF format tag (22 bytes) or
-the Bink 2 magic (3 bytes). Vulkan recognition reads the size and version
+Without a matching filename, the shortest recognized prefix ends at the RIFF
+format tag (22 bytes) or the Bink 2 magic (3 bytes). Vulkan recognition reads
+the size and version
 words (8 bytes). A file of exactly 7 bytes that matches the first 7 bytes of
 the VersionOne signature is recognized as a truncated Vulkan pipeline cache
 with 7 available bytes and 32 required bytes. Longer files need both
@@ -26,8 +27,12 @@ Inspection reports a file cut off after its signature as truncated with its
 available and required byte counts. A Bink 2 file containing only `KB2`, for
 example, needs 44 bytes for its fixed header.
 
-The filename can affect the diagnosis of a short RIFF header. For example,
-suppose a WAVE file ends at 16 bytes just after the first `fmt ` chunk ID,
+The filename can affect the diagnosis of a short RIFF header. With an `.xma`
+or `.xma2` name, a bare four-byte `RIFF` prefix is already selected as
+`riff-xma2`, and `inspect-artifact --json` reports `truncated` at offset 0
+with 4 of the 12 header bytes available. Without that filename the same four
+bytes are not selected as `riff-xma2`. For example, suppose a WAVE file ends at 16 bytes
+just after the first `fmt ` chunk ID,
 with the declared form extending past the file. When selected as `.xma` or
 `.xma2`, `inspect-artifact --json` reports `truncated` at offset 12 with
 4 of the 8 chunk header bytes available. The same bytes selected as `.wav`
@@ -93,6 +98,27 @@ header before identifying the codec.
   `opaque.bin` appears only when bytes follow the header, starting at
   `opaque_offset` 32.
 
+## Distinguish an empty Bink 2 track list from an unread table
+
+Check `audio_track_count` alongside `audio_tracks`. The count comes from
+the fixed header, so it can remain available even when the reader cannot
+locate the track table.
+
+For example, these revision `j` files each declare two frames and have
+a file length that agrees with the header. All three report
+`extent_check: "consistent"`.
+
+| Video flags | `audio_track_count` | `audio_tracks` | `frame_offset_table_offset` |
+| ----------- | ------------------- | -------------- | --------------------------- |
+| `0x10`      | 0                   | `[]`           | 48                          |
+| `0x10`      | 1                   | One track      | 60                          |
+| `0x4`       | 1                   | `null`         | `null`                      |
+
+The first two files expose a 12-byte `frame-offsets.bin`. In the last
+case the inventory contains only the root and coverage is `unknown`.
+Read the limitation before trying to locate frames. Reusing offset 60
+would assume a header layout the reader could not establish.
+
 ## RIFF chunk extraction
 
 For an extractable chunk, its zero-based index in `chunks[]` gives the
@@ -119,6 +145,10 @@ disagreement is reported as a fact, not a refusal:
   reports unknown coverage. A file that ends after OpusHead, before the
   OpusTags packet RFC 7845 requires, is `truncated` with unknown coverage. A first page whose declared payload runs past
   EOF refuses with a truncated-input failure, not malformed.
+- An OpusTags packet that ends before its vendor length, vendor string,
+  comment count, a comment length or a comment is `truncated` with unknown
+  coverage. The pages already read stay listed, and later bytes are not
+  listed as `audio.bin`.
 - An odd-sized final RIFF chunk with a complete payload and a missing pad
   byte remains extractable, with a limitation. A partial trailing chunk
   header inside the form makes coverage unknown. Bytes after the RIFF end
@@ -149,7 +179,7 @@ field; raise it on the next call:
 
 The OpusTags vendor is delivered inline as the root `vendor` fact only up to
 4096 bytes. That is a delivery bound, not an admission: a longer vendor is
-omitted from the root with a limitation and stays complete in the extractable
+omitted from the root with a limitation, and its bytes stay in the extractable
 comment pages. Bink frame counts are not capped: the frame-offset table is a
 declared byte range and is never loaded during inventory.
 

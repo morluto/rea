@@ -90,6 +90,20 @@ Use a new output directory. In this example the second command reports
 available and 28 required for the initial header check. Obtain a complete
 overlay before interpreting its nodes.
 
+## Finding an overlay after an empty row
+
+Use the reported `logical_path` when choosing an extracted overlay. For
+example, if row 0 is empty and row 1 contains an overlay, the only child
+is `dtbo-1.dtbo`. The container can report `complete` coverage with
+`dt_entry_count: 2` and `emitted_entry_count: 1`. Check `limitations`
+for the omitted row.
+
+Both rows still count toward admission. With 48-byte rows,
+`entry_count: 1` fails even though only one child would be emitted.
+Likewise, `entry_table_bytes: 64` fails even though the reader decodes
+32 bytes per row. The respective `details.reader_limit.required_value`
+values are 2 rows and 96 bytes.
+
 ## Bounds, overlap checks, and admission limits
 
 - `dt_table_header` version other than `0` or `1` returns an unsupported-input

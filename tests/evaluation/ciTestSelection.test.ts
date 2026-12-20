@@ -829,6 +829,64 @@ it("traces module URL queries and fragments without trimming CommonJS filenames"
   ]);
 });
 
+it("decodes module URL paths exactly once while keeping require paths literal", () => {
+  const fixture = "tests/fixtures/value.mjs";
+  const direct = "tests/boundary/cli/direct.test.ts";
+  const encoded = "tests/boundary/cli/encoded.test.ts";
+  const url = "tests/boundary/cli/url.test.ts";
+  const sources = {
+    [fixture]: "export default 1;",
+    [direct]: 'import "../../fixtures/value.mjs";',
+    [encoded]: 'import("../../fixtures/%76alue.mjs?fresh");',
+    [url]: 'new URL("../../fixtures/%76alue.mjs#part", import.meta.url);',
+    "tests/boundary/cli/twice.test.ts":
+      'import "../../fixtures/%2576alue.mjs";',
+    "tests/boundary/cli/malformed.test.ts": 'import "../../fixtures/%zz.mjs";',
+    "tests/boundary/cli/common.test.ts": 'import "../../fixtures/read.cjs";',
+    "tests/fixtures/read.cjs": 'require("./%76alue.mjs");',
+  };
+  expect(selectedFiles(plan([fixture], sources))).toEqual([
+    direct,
+    encoded,
+    url,
+  ]);
+});
+
+it("adds possible fixture URL readers without using them as proof of coverage", () => {
+  const fixture = "tests/fixtures/golden/archive/sample.xml";
+  const exact = "tests/boundary/mcp/exact.test.ts";
+  const dynamic = "tests/boundary/filesystem/golden.test.ts";
+  const indirect = "tests/boundary/mcp/indirect.test.ts";
+  const sources = {
+    [fixture]: "",
+    "tests/boundary/mcp/encoded.test.ts":
+      "new URL(`../../fixtures/%67olden/${path}`, import.meta.url);",
+    [dynamic]: "new URL(`../../fixtures/golden/${path}`, import.meta.url);",
+    [indirect]: 'import "../../fixtures/golden/archive/read.js";',
+    "tests/fixtures/golden/archive/read.ts":
+      "new URL(`./${name}`, import.meta.url,);",
+    "tests/boundary/mcp/sibling.test.ts":
+      "new URL(`../../fixtures/gold/${name}`, import.meta.url);",
+    "tests/boundary/mcp/example.test.ts":
+      'const sample = "new URL(`../../fixtures/golden/${name}`, import.meta.url)";',
+    "tests/boundary/mcp/other.test.ts":
+      "new URL(`../../fixtures/golden/${name}`, other);",
+  };
+  expectFullPlan(
+    plan([fixture], sources),
+    `Input is not traced to tests: ${fixture}`,
+  );
+  expect(
+    selectedFiles(
+      plan([fixture], {
+        ...sources,
+        [exact]:
+          'new URL("../../fixtures/golden/archive/sample.xml", import.meta.url);',
+      }),
+    ),
+  ).toEqual([dynamic, "tests/boundary/mcp/encoded.test.ts", exact, indirect]);
+});
+
 it("keeps the full plan when fixture consumers exist only in examples", () => {
   const fixture = "tests/fixtures/card.json";
   const test = "tests/boundary/mcp/example.test.ts";
@@ -1172,3 +1230,23 @@ it.each([
     );
   },
 );
+
+it("traces Vitest unmock calls alongside direct module importers", () => {
+  const changed = "src/domain/Value.ts";
+  const direct = "src/domain/Value.test.ts";
+  const delayed = "tests/boundary/cli/delayed.test.ts";
+  const hoisted = "tests/boundary/cli/hoisted.test.ts";
+  const sources = {
+    [changed]: "",
+    [direct]: 'import "./Value.js";',
+    [delayed]: 'vi.doUnmock("../../../src/domain/Value.js");',
+    [hoisted]: 'vi.unmock("../../../src/domain/Value.js");',
+    "tests/boundary/cli/other.test.ts":
+      'other.unmock("../../../src/domain/Value.js");',
+  };
+  expect(selectedFiles(plan([changed], sources))).toEqual([
+    direct,
+    delayed,
+    hoisted,
+  ]);
+});

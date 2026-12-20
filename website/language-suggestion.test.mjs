@@ -122,6 +122,18 @@ function setupLanguageTest(t, preferences) {
   return { notices, focusPicker, remember, links, resource };
 }
 
+await test("missing messages fall back to labels that name inherited properties", async (t) => {
+  setupLanguageTest(t, ["en"]);
+  document.getElementById = (id) =>
+    id === "website-messages"
+      ? { textContent: '{"constructor":"Constructeur"}' }
+      : null;
+  const { t: translate } = await import("./public/assets/i18n.js?own-labels");
+  assert.equal(translate("toString"), "toString");
+  assert.equal(translate("__proto__"), "__proto__");
+  assert.equal(translate("constructor"), "Constructeur");
+});
+
 for (const [name, preferences, expected] of cases) {
   await test(name, async (t) => {
     const { notices } = setupLanguageTest(t, preferences);

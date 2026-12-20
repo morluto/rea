@@ -58,10 +58,24 @@ below another directory is ordinary content.
 
 `metadata` reports `Metadata-Version`, `Name`, `Version`, `Summary`,
 `Requires-Python`, `License`, `License-Expression`, and every `Requires-Dist`
-and `Provides-Extra` value from `METADATA`, as spelled. Field names match
+and `Provides-Extra` value from `METADATA`. Field names match
 without regard to case. Reading stops at the first blank line, where the
 description body begins. A field the format allows once that appears more than
 once is `null` and named in a limitation. Missing fields are `null`.
+
+Check the line before an indented continuation when a field looks short.
+For example, these lines give `summary: "first\nsecond"` and `version: "1"`.
+
+```text
+Summary: first
+ second
+Version: 1
+```
+
+Insert a line containing `missing colon` just before the indented line.
+The summary now ends at `first`. REA reports two omitted lines in
+`limitations` and resumes at `Version`. Insert a blank line instead and
+`version` becomes `null` because the description body has already begun.
 
 `wheel` reports `Wheel-Version`, `Generator`, `Root-Is-Purelib` (`true` or
 `false` without regard to case, otherwise `null`), `Build`, and every `Tag`

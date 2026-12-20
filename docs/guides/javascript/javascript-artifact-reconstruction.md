@@ -120,6 +120,17 @@ selected dependency files. First-party priority applies only to unscoped analysi
 Recovered syntax or incomplete semantic examination keeps Electron coverage
 partial even when useful windows or IPC facts were retained.
 
+When both `browser_windows` and `ipc.operations` are zero, check
+`normalized_result.summary.electron_semantics`. Three single-file examples
+give the same two counts:
+
+- With only `require("node:path")`, the field is absent.
+- With only `require("electron")`, it is `empty`. REA found an Electron
+  reference but recovered no boundary facts.
+- If that file also exposes a literal API through Electron's
+  `contextBridge.exposeInMainWorld`, it can report `recovered` with
+  `context_bridge_apis: 1`. The two zero counts alone would miss that API.
+
 For a question about known entry sources, supply exact artifact-relative file
 paths in `source_paths`, or repeat `--source-path` on either CLI route:
 
@@ -165,6 +176,15 @@ count at zero and adds no unselected-source caveat. Every relevant file keeps it
 original inventory identity; unselected files report `text_status:
 "outside-analysis-scope"`. Application coverage is partial while any file
 remains outside scope.
+
+To inventory Electron bridge APIs across a large application, try
+`--semantic-analysis structure-only` without a path filter first. Suppose
+`preload.cjs` and `extra.cjs` each call `contextBridge.exposeInMainWorld`
+with a different literal key. Adding `--source-path preload.cjs` leaves
+only the first `context-bridge-api` node in `normalized_result.graph.nodes`.
+If `source_selection.unselected_files` is positive, widen the selection
+before treating the list as complete. Switching to full semantic analysis
+with the same path filter still skips the second file.
 
 An import from a selected source can still resolve to an unselected file.
 For example, suppose `main.js` imports `./dep.js` and `dep.js` imports
@@ -455,6 +475,15 @@ utility-process runtime paths retain the runtime filename selected by the caller
 Application `.js` and `.ts` sources use the nearest readable, same-container
 `package.json` type; explicit module/CommonJS suffixes keep their own meaning.
 The parser applies this context to grammar as well as dependency identity.
+
+Check the importing file's suffix when an inventoried dependency appears
+unresolved. In a package with `"type": "commonjs"`, a call to
+`require("./dep.cjs")` in `lower.js` can resolve to its sibling `dep.cjs`.
+REA also analyzes `entry.JS`, but the uppercase suffix leaves the loader
+uncertain. The same call there produces `imports` edges with
+`loader_authority: "candidate"` and `resolved_path: null` even when
+`dep.cjs` is present.
+
 CommonJS JavaScript retains wrapper-only `return` and `new.target` syntax and
 sloppy-mode diagnostics; a detected script in an untyped `.js` package follows
 the same rule. Module sources retain their module-only errors, including an
@@ -551,6 +580,14 @@ Selected bounded text is then parsed as inert data to recover:
   visible check enforces a complete policy;
 - utility-process entrypoints and native `.node` binding requests without
   parsing or executing the add-on.
+
+Two `storage` nodes can name the same SQLite database. For example,
+`new Database("shared")` with `import Database from "better-sqlite3"` yields
+an `observed` constructor call with `exact` confidence. Inside a function
+whose parameter shadows `Database`, the same expression yields a separate
+`inferred` observation with `low` confidence and
+`properties.interpretation: "candidate"`. Check the binding and evidence
+before counting databases. Neither observation proves that a file was opened.
 
 Electron's `net.fetch` and `net.request` contribute network endpoint
 observations when Electron API identity proves the `net` export at the call
@@ -763,6 +800,16 @@ truncated before its line terminator. If a newline follows the prefix
 and the remaining text is just `{`, REA reports invalid JSON instead.
 Retrieve the complete map before drawing conclusions about original
 sources. Both cases leave the map unavailable in the application graph.
+
+An Electron `handles` edge records a registration call in source. For
+example, with `protocol` and `session` imported from Electron, both
+`protocol.handle("omitted")` and
+`session.defaultSession.protocol.handle("missing", null)` contribute to
+`normalized_result.summary.protocol_registrations` even though neither
+supplies a callable handler. The legacy call
+`protocol.registerStringProtocol("legacy", null)` contributes no edge.
+Check the `url-scheme` observation's `evidence.limitations` before treating
+a scheme as reachable or successfully registered.
 
 Only explicitly present BrowserWindow values are observations. REA does not
 substitute version-dependent Electron defaults for omitted `webPreferences`.
@@ -1355,6 +1402,15 @@ URL targets before selecting a later package-local file; an unsupported bare
 package or recursive alias keeps its unresolved outcome rather than selecting
 a later fallback.
 
+Keep the original specifier when investigating a relative CommonJS
+`require()`. A trailing `/` or `/.` requests a directory. For example, if
+`dep.js` and `dep/index.js` are both present and `dep` has no package
+manifest, `require("./dep")` resolves to `dep.js`, while `require("./dep/")`
+and `require("./dep/.")` resolve to `dep/index.js`. With only `dep.js`
+present, the directory requests report `resolution_status: "not-found"`.
+Compare `properties.specifier` with `properties.resolved_path` on the
+`imports` edges before normalizing paths.
+
 For a proven `createRequire(new URL(relativeFile, import.meta.url))` call,
 relative `require()` edges use the selected filename's directory and retain the
 source-relative `resolution_base_path` on the graph edge. This follows Node's
@@ -1372,6 +1428,14 @@ call-site Evidence. Resolve-only edges do not propagate application ownership or
 create executable-import gaps when their targets are missing. A modified
 `.resolve` member remains an uncertain `load`, because its replacement may execute
 code. These static facts do not establish that a call runs at runtime.
+
+For `require("./package.json")`, the edge's `resolution_status: "resolved"`
+means the file was located. Compare its `properties.target_json_status` with
+`properties.parse_status` on the `package` observation for the same path.
+A file containing `[]` is valid JSON, so the edge reports `included`, but
+package metadata requires an object and the observation reports `invalid`.
+Malformed JSON such as a lone `{` yields `invalid` in both places even when
+the path resolves.
 
 ESM relative module paths, legacy package subpaths without exports, and selected
 package exports targets use URL suffix handling and one percent-decoding pass.

@@ -61,6 +61,23 @@ The per-call budgets are:
 An exhausted budget fails without partial success and names the parameter to
 raise.
 
+For example, suppose `Demo.Mode` has two members and two argument
+sites. A third argument site uses `External.Shade` from another
+assembly, and one method loads a GUID literal. The inventory needs
+six entries even though it lists only one local enum. The external
+site counts even when its `member` is null.
+
+```sh
+rea inventory-managed-features feature.dll --max-entries 5 --detail summary --evidence_output low.json --json
+rea inventory-managed-features feature.dll --max-entries 6 --detail summary --evidence_output high.json --json
+```
+
+The first call returns `resource_constraint` with
+`details.limit.parameter: "max_entries"`. The second succeeds and
+shows two groups in `enum_argument_groups` with `sites` of 2 and 1.
+Use the sum of those site counts when accounting for these three
+arguments. Requesting a summary groups the rows after the budget check.
+
 ## Delivery when detail is omitted
 
 `inventory_managed_features` uses the

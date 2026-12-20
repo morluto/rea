@@ -12,6 +12,9 @@ import yaml
 from website import HeadTitleParser, is_css_style, link_relations
 
 
+HTML_IDREF_TOKENS = re.compile(r"[^ \t\n\r\f]+")
+
+
 def valid_html_id(identifier):
     return bool(identifier) and not re.search(r"[ \t\n\r\f]", identifier)
 
@@ -95,7 +98,7 @@ def parse_markdown(source):
     if front_matter:
         try:
             metadata = yaml.compose(front_matter[1], Loader=yaml.SafeLoader)
-        except yaml.YAMLError:
+        except (yaml.YAMLError, RecursionError):
             pass
         else:
             if isinstance(metadata, yaml.MappingNode):
@@ -236,8 +239,14 @@ def render_markdown(tokens):
     return _MARKDOWN.renderer.render(tokens, _MARKDOWN.options, {})
 
 
-SVG_FRAGMENT_ELEMENTS = ("use", "linearGradient", "radialGradient", "pattern", "textPath", "mpath", "feImage")
+SVG_FRAGMENT_ELEMENTS = (
+    "use", "linearGradient", "radialGradient", "pattern", "textPath", "mpath", "feImage",
+    "animate", "animateMotion", "animateTransform", "set", "filter",
+)
 SVG_FRAGMENT_TAGS = frozenset(f"{{http://www.w3.org/2000/svg}}{tag}" for tag in SVG_FRAGMENT_ELEMENTS)
+
+SVG_FILE_ELEMENTS = ("image", "feImage", "script")
+SVG_FILE_TAGS = frozenset(f"{{http://www.w3.org/2000/svg}}{tag}" for tag in SVG_FILE_ELEMENTS)
 
 
 def svg_reference_attributes(root):
@@ -246,14 +255,15 @@ def svg_reference_attributes(root):
         selected_href = None
         if element.tag in SVG_FRAGMENT_TAGS:
             selected_href = "href" if "href" in element.attrib else xlink_href
+        asset = element.tag in SVG_FILE_TAGS
         for name, value in element.attrib.items():
             if name in ("href", xlink_href, "src") and value:
-                yield value, name == selected_href
+                yield value, name == selected_href, asset
 
 
 def svg_references(root):
     """Yield URL-bearing href and src attributes from a parsed SVG document."""
-    for value, _ in svg_reference_attributes(root):
+    for value, _, _ in svg_reference_attributes(root):
         yield value
 
 
@@ -323,16 +333,17 @@ def svg_presentation_urls(attributes):
 
 def svg_css_targets(root):
     namespace = "{http://www.w3.org/2000/svg}"
+    html_style = "{http://www.w3.org/1999/xhtml}style"
     for element in root.iter():
-        if not element.tag.startswith(namespace):
-            continue
-        if element.tag == namespace + "style" and is_css_style(element.attrib):
+        in_svg = element.tag.startswith(namespace)
+        if element.tag in (namespace + "style", html_style) and is_css_style(element.attrib):
             yield from css_targets("".join(element.itertext()))
         if style := element.get("style"):
             for reference, fragment in svg_style_targets(style):
                 yield reference, fragment, False
-        for reference, fragment in svg_presentation_targets(element.attrib):
-            yield reference, fragment, False
+        if in_svg:
+            for reference, fragment in svg_presentation_targets(element.attrib):
+                yield reference, fragment, False
 
 
 def svg_css_references(root):

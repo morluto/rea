@@ -164,11 +164,19 @@ regions and `max_regions: 1`, the result reports `total: 3`, `omitted: 2`
 and the largest region in `items`. Raise `max_regions` (CLI `--max-regions`)
 to see more regions without changing how pixels are grouped.
 
-`include_diff_image: true` adds `diff_image`, a content-addressed PNG of the
-same size with changed pixels in red and unchanged pixels as light grey from
+For a `different` result, `include_diff_image: true` adds `diff_image`, a
+content-addressed PNG of the same size with changed pixels in red and unchanged
+pixels as light grey from
 the later frame's luminance. Reconstruction verification replays the metrics
 and regions but not the diff image bytes, which can differ between zlib
 versions.
+
+If `--include-diff-image` produces no PNG, compare `maximum_channel_delta`
+with `channel_threshold`. For example, changing only the red channel of a
+20 × 20 square from 100 to 102 gives a maximum delta of 2. With
+`--channel-threshold 2`, the result is `identical` and omits both
+`diff_image` and `changed_regions`. Lowering the threshold to 1 counts
+all 400 pixels and returns the requested image.
 
 ```json
 {
@@ -293,6 +301,20 @@ rea list-browser-targets http://127.0.0.1:9222 \
 rea capture-web-screenshot http://127.0.0.1:9222 TARGET_ID \
   --allowed-file-paths /Users/me/site/index.html --json
 ```
+
+The first command can also list unrelated HTTP(S) pages, including their
+titles and URLs. `--allowed-file-paths` only controls admission of file
+pages. To narrow the HTTP(S) results as well, supply both filters:
+
+```bash
+rea list-browser-targets http://127.0.0.1:9222 \
+  --allowed-file-paths /Users/me/site/index.html \
+  --allowed-origins http://127.0.0.1:3000 --json
+```
+
+With those two pages open, another file contributes to
+`excluded.unsupported_url` and a page on port 3001 contributes to
+`excluded.disallowed_origin`.
 
 A capture of a file page records `document_file` with the path, SHA-256 and
 size of the companion file in REA's local filesystem, read after the capture.

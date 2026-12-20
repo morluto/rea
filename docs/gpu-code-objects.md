@@ -45,6 +45,22 @@ target remains unexamined, so an empty filtered result does not establish that
 no enclosed code declares that target. Discovering every inner declaration
 requires decoding those payloads.
 
+For example, suppose a CUDA fatbin has one record tagged `sm_90` and
+its PTX declares `.target sm_80` with one entry named `add_one`. Compare
+the same file with each inventory filter.
+
+```sh
+rea inspect-gpu-code-objects demo.fatbin --analysis kernels --targets '["sm_80"]' --detail complete --json
+rea inspect-gpu-code-objects demo.fatbin --analysis kernels --targets '["sm_90"]' --detail complete --json
+```
+
+Both results retain `normalized_result.objects[0].target: "sm_90"`.
+The first returns `kernels: []` with `inspection: "not-selected"` and
+`payload_target: null`. The second finds `add_one` and reports
+`payload_target: "sm_80"`, `target_consistency: "conflict"` and
+`inspection: "partial"`. If a kernel is unexpectedly missing, check
+the object rows for skipped records and retry without `--targets`.
+
 ## Containers and compression
 
 HIP bundle IDs retain the declared processor and v2-v3 `+feature` suffixes for

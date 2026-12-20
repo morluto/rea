@@ -35,7 +35,7 @@ and `payload` records:
 
 | Field               | Meaning                                                                                 |
 | ------------------- | --------------------------------------------------------------------------------------- |
-| `type`              | Four-character payload type, such as `krnl`, `ibot` or `sepi`                           |
+| `type`              | Stored type, normally four characters such as `krnl` or `ibot`                          |
 | `description`       | Description string, or null when absent or not decodable as its string type             |
 | `offset`, `length`  | Stored payload bytes inside the file                                                    |
 | `compression`       | `none`, `unknown`, an LZFSE block magic (`bvx2`, `bvx1`, `bvxn`, `bvx-`), or `complzss` |
@@ -44,6 +44,24 @@ and `payload` records:
 | `encrypted`         | True when the payload carries a keybag, decoded or not                                  |
 | `keybag_count`      | Number of keybag entries; 0 with no keybag, null when the keybag isn't decoded          |
 | `keybag_types`      | Entry types that fit in 32 bits; null when the keybag isn't decoded                     |
+
+### Check the type before locating a missing payload
+
+An IM4P can have `payload: null` even when the container holds an OCTET
+STRING. Check the text fields before it. For example, keep the same seven
+payload bytes and change only the strings after `IM4P`.
+
+| Type         | Description  | Inventory result                                                |
+| ------------ | ------------ | --------------------------------------------------------------- |
+| `krnl`       | Empty string | The member is listed with `description: ""`.                    |
+| `krnl`       | Omitted      | The member is listed with `description: null` and a limitation. |
+| `k`          | `demo`       | The member is listed with `type: "k"` and a length limitation.  |
+| Empty string | `demo`       | The root reports `payload: null`. No payload member is listed.  |
+
+For the last case, check `limitations` for the absent type before
+concluding that the original file contains no payload bytes.
+
+### Optional payload fields
 
 Fields are read by position. After the type, description and payload, an
 optional keybag OCTET STRING comes first, then an optional compression

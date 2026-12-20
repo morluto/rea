@@ -18,6 +18,21 @@ capture it names, so a large capture returned as a summary needs no second
 request. The CLI reads `capture_path`, a saved complete Evidence record or
 normalized result as UTF-8 JSON.
 
+If `capture-browser-scenario --json` returns a summary and
+`evidence_bundle.path`, neither the reply nor the entire bundle is a valid
+`capture_path`. To export without replaying the scenario, save the reply as
+`reply.json` and extract the complete record by its parent Evidence ID:
+
+```sh
+bundle=$(jq -er '.evidence_bundle.path' reply.json) &&
+  jq -e --slurpfile reply reply.json '
+    .records[] | select(.evidence_id == $reply[0].summary.normalized_result.parent_evidence_id)
+  ' "$bundle" > capture.json &&
+  rea export-web-scripts capture.json exported-scripts --json
+```
+
+For a new capture, use `--detail complete --json` to redirect the record directly.
+
 The capture must be a regular file. A symlink to a regular file is accepted;
 directories, named pipes and device files are rejected before reading capture
 bytes or creating output.
@@ -35,8 +50,15 @@ rea export-web-scripts /analysis/capture.json /analysis/exported-scripts --json 
 If no scripts were exported, `normalized_result.analysis_input` is null
 and the output directory contains only `manifest.json`. The export can still
 succeed. In that case `jq -e` exits nonzero and the command chain skips
-analysis. Read the recorded reasons for unavailable sources before deciding
-whether to capture again.
+analysis. If `scripts` contains unavailable sources, read their recorded
+reasons. If the array is empty for a scenario, check the `request` events
+in the capture's `normalized_result.events.items`.
+
+For example, `fetch("/app.js")` can retain the entire JavaScript response
+while exporting no script. Its request has `resource_type: "fetch"`.
+Loading the same URL through `<script src="/app.js"></script>` produces
+a `script` request eligible for export. Use `transaction_id` to connect
+the request to its retained body when the URL appears more than once.
 
 MCP uses `export_web_scripts` with `capture` or an absolute `capture_path`, and
 an absolute `output_directory`. Supply exactly one capture selector. Pass a

@@ -3,6 +3,7 @@ import { PRODUCT_IDENTITY } from "../identity.js";
 
 import type { CliGlobalArguments } from "../cliBuiltinArguments.js";
 import {
+  CLI_DOCUMENT_OUTPUT_FORMATS,
   readCliOutputArguments,
   structuredOutputRequested,
 } from "./cliOutput.js";
@@ -12,6 +13,10 @@ import { unknownCommandReply } from "./unknownCommandReply.js";
 import type { CliInstance } from "./types.js";
 
 type ServeOptions = NonNullable<Parameters<CliInstance["serve"]>[1]>;
+
+export const MCP_REGISTRATION_FORMATS = CLI_DOCUMENT_OUTPUT_FORMATS.filter(
+  (format) => format !== "jsonl",
+);
 
 export const MCP_SUBCOMMANDS = new Map([
   [

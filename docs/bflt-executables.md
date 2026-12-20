@@ -66,11 +66,41 @@ Run `rea extract-artifact ./app.bflt --json` and locate
 long. The word at byte offset 256 is `00 00 00 24`, or 36 in big-endian
 order. This offset is relative to the extracted table.
 
+### Account for gaps between segments
+
+All three entries can be present even when their bytes cannot reproduce
+the file. Run `rea inspect-artifact ./app.bflt --detail complete --json`
+and check the inventory substep's `coverage` and `limitations`.
+
+Consider an uncompressed revision 4 file with `data_start: 80`,
+`data_end: 88` and one relocation. Both layouts below yield 80 bytes of
+text, 8 bytes of data and a 4-byte relocation table.
+
+| `reloc_start` | File bytes | Container entry coverage |
+| ------------- | ---------- | ------------------------ |
+| 88            | 92         | `complete`               |
+| 92            | 96         | `unknown`                |
+
+In the second file the limitation reports four unmapped bytes at
+`0x58`. Preserve bytes 88 through 91 from the original file before
+appending `relocations.bin` to the text and data. Concatenating the three
+entries alone moves the table four bytes earlier than the header says.
+
 ## Compressed bodies
 
+Read `compression` to identify the stream REA tried to decode.
+`flag_names` lists all stored bits. For example, flags `0x0D` at offset
+36 report `ram`, `gzip` and `gzdata` together.
+
+- In revision 4, `gzip` takes precedence. REA starts at byte 64. If that
+  stream is unreadable, the reader exposes `compressed-body.gz` without
+  retrying at `data_start`. Check `inflated_bytes` and the limitations
+  before treating `compression: "gzip"` as a successful decode.
+- In revision 2, the same bits give `compression: "none"`. A stored body
+  can yield both `text.bin` and `data.bin` with complete inventory coverage.
+
 With `gzip`, everything after the header is one gzip stream. With `gzdata`,
-text is stored and the stream starts at `data_start`. Revision 2 loaders
-ignore these flags, so a revision 2 body is always read as stored. The reader
+text is stored and the stream starts at `data_start`. The reader
 inflates the stream in memory under `artifact_limits.expanded_bytes` (by
 default 500 times the file size, at least 256 MiB), capped at a fixed 128 MiB
 in-memory inflation ceiling. When the stream exceeds the active limit or cannot
