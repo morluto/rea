@@ -848,7 +848,7 @@ def check_site(site, *, edition_codes=None, rtl_codes=None):
             return
         if stylesheet and target.suffix.lower() == ".css":
             stylesheet_links.setdefault(path, set()).add(target)
-        if checks_svg_fragment and url.fragment and (url.path or not url.query):
+        if checks_svg_fragment and url.fragment:
             check_svg_fragment(target, label, reference, unquote(url.fragment), document_links=document_links)
 
     for path in html_documents(site):

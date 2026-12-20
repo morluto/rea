@@ -3979,13 +3979,15 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 '<a name="legacy"></a><a href="#legacy">Jump</a><a href="#top">Top</a>'
                 '<svg><use href="#top"/><use xlink:href="#legacy"/>'
                 '<linearGradient id="paint" href="#%74op"/>'
-                '<g id="icon-1"/><use href="#icon%2D1"/></svg>'
+                '<g id="icon-1"/><use href="#icon%2D1"/>'
+                '<use href="?v=1#missing"/><use href="?v=1#icon-1"/></svg>'
             )
             errors = VERIFY.check_site(site)[3]
             self.assertEqual([e for e in errors if "missing HTML fragment" in e], [
                 "index.html: missing HTML fragment: #top",
                 "index.html: missing HTML fragment: #legacy",
                 "index.html: missing HTML fragment: #%74op",
+                "index.html: missing HTML fragment: ?v=1#missing",
             ])
 
     def test_top_navigation_does_not_require_an_explicit_id(self):
