@@ -94,6 +94,15 @@ An unset fuse with a present blob is reported as a limitation. These are static
 sentinel observations, not proof of runtime activation: sentinel-like text in
 script or asset bytes also participates in the scan.
 
+A file that ends inside a trailing fuse sentinel is not given one of those
+observations. When the file's final bytes are a proper prefix of the 48-byte
+record (`NODE_SEA_FUSE_`, 32 lowercase hexadecimal hash digits, `:`, and one
+state digit) and include the complete `NODE_SEA_FUSE_` prefix, inspection
+fails with `failure_kind: "truncated"` and a message naming the sentinel's
+starting file offset. This also applies when an earlier complete fuse recorded
+a conflicting state. A complete sentinel with an invalid state spelling, or one
+followed by more file data, keeps its existing classification.
+
 Artifact comparison uses each member's runtime role and exact source key as
 semantic metadata. Unicode-normalized graph paths do not erase differences in
 runtime asset keys. For members paired at the same logical path, a directory
