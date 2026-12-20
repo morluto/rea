@@ -46,7 +46,7 @@ object with summary delivery.
 
 ```sh
 rea inspect-playwright-trace trace.zip --detail summary \
-  --evidence_output network.bundle.json \
+  --evidence_output /absolute/network.bundle.json \
   --view '{"kind":"playwright-trace","collection":"events","kinds":["network"],"fields":["method","url","status"],"limit":10}' --json
 ```
 
@@ -59,7 +59,7 @@ This reads the network events even if the original ZIP has moved:
 
 ```sh
 rea inspect-analysis-view '{
-  "source": {"kind": "evidence-file", "path": "/absolute/new-evidence.bundle.json"},
+  "source": {"kind": "evidence-file", "path": "/absolute/network.bundle.json"},
   "view": {"kind": "playwright-trace", "collection": "events", "kinds": ["network"],
            "fields": ["method", "url", "status"], "limit": 10}
 }' --json
