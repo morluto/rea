@@ -85,7 +85,13 @@ capability limitations.
   A template without substitutions, such as ``import(`./dep.js`)``,
   does supply a literal specifier for native resolution. Inferred bundler
   IDs are excluded from native import claims.
-- In a selected `.ts` file, `import type { X } from "./a.js"` produces no
+- Check `normalized_result.source.path` before interpreting an empty
+  `imports` array. For example, `export_web_scripts` saves a response from
+  `https://example.test/main.ts` under `isolated/` with a `.js` extension.
+  If its entire body is `import type { A } from "./a.js";`, the trace
+  succeeds with `parser.state: "unparseable"` and `imports: []`. The
+  dependencies are unknown. The reported URL does not select the grammar.
+- In a selected local `.ts` file, `import type { X } from "./a.js"` produces no
   import record. Moving `type` inside the braces, as in
   `import { type X } from "./a.js"`, retains `./a.js` for native resolution.
   The same distinction applies to `export type` and inline type re-exports.
