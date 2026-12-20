@@ -188,6 +188,26 @@ await test("an HTML fallback for the sidecar is not Markdown", async () => {
   }
 });
 
+await test("bodyless success statuses cannot replace a readable guide", async () => {
+  for (const status of [204, 205]) {
+    for (const accept of ["text/html", "text/markdown"]) {
+      const env = assets();
+      const fetch = env.ASSETS.fetch;
+      env.ASSETS.fetch = (request) =>
+        request.url.endsWith(".md")
+          ? new Response(null, { status })
+          : fetch(request);
+      const response = await worker.fetch(
+        new Request("https://rea.tools/guide/", { headers: { Accept: accept } }),
+        env,
+      );
+      assert.equal(response.status, 200);
+      assert.equal(await response.text(), "<h1>Guide</h1>");
+      assert.doesNotMatch(response.headers.get("Link"), /markdown/);
+    }
+  }
+});
+
 await test("HTML validators still work when the Markdown sidecar is missing", async () => {
   for (const accept of ["text/html", "text/markdown"]) {
     const response = await fetchAsset(
