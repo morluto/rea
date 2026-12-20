@@ -109,6 +109,8 @@
 
 - Skip MCP tool input validation when the caller cancels while the runtime is starting. Other requests can keep using the same startup.
 
+- Share one shutdown attempt when cancellation triggers another close call, and allow a retry if cleanup fails. [#22964](https://github.com/morluto/rea/pull/22964). Thanks @MalikAhed.
+
 - Drain buffered MCP stdio requests when stdin ends during eager startup.
 
 - Keep a website draft route available after a failed write and report whether the page was created if staging cleanup fails. [#22283](https://github.com/morluto/rea/pull/22283). Thanks @ShuaixinHuang.
