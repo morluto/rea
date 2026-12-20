@@ -123,6 +123,13 @@ its own descriptor. It does not duplicate script bytes.
   both `main.js` and `main.js?` at the same origin and path, both get
   distinct isolated files even when their SHA-256 digests match. Use each
   manifest entry's `content.relative_path` to find its bytes.
+- Keep percent escapes when matching imports to exported files. For example,
+  `chunk+one.js` can keep its `url-path` layout, while `chunk%2Bone.js` at
+  the same origin gets an `isolated` path. Decoding the second URL before
+  looking up the file can select the wrong script. To follow an import
+  of `"./chunk%2Bone.js"`, [trace the importing script](website-module-trace.md)
+  and use the `script_index` in its `captured_candidates` entry with
+  `match: "exact-reported-url"`.
 - Case-distinct URL spellings keep their relative paths when the destination
   filesystem can store both. If a later spelling collides at publication, that
   record is isolated while an earlier canonical spelling can remain. Read each
