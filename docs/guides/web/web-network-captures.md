@@ -1408,6 +1408,15 @@ by null; there is no single events pointer shared by all traces.
 | Incomplete fact records             | Ordinals with omitted/redacted interpretable frame metadata, including an unknown STREAM FIN; usable fields such as known ranges in that record survive. An empty list does not establish complete logging or capture.                                                        |
 | HTTP bodies and causality           | `body_bytes: "not-reported"`; lengths and headers are metadata, with no reconstructed body, hash, timing causality or live process attribution.                                                                                                                               |
 
+When comparing `qlog.traces[].loss_declarations` within one trace,
+check `packet_number_space` alongside `packet_number.value`. For example,
+the same number `"7"` can occur in an Initial, a Handshake and a 0-RTT
+loss declaration. Their spaces are `initial`, `handshake` and
+`application`, respectively. Grouping by number alone would collapse
+three distinct packets. Grouping by `packet_type` would split the
+`application` space because both `0RTT` and `1RTT` use it. Keep
+`record_ordinal` to locate each original declaration.
+
 If a STREAM frame appears in an event but its stream is missing from
 `qlog.traces[].streams`, check the event ordinal in `incomplete_fact_records`.
 For example, a frame with length 10 and no offset contributes no range or
