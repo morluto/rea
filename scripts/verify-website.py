@@ -660,6 +660,7 @@ def check_guide_index(path, site, pages, errors, check_local_reference, check_fr
         errors.append(f"{label}: expected a list of guides")
         return
     routes = set()
+    targets = set()
     for position, guide in enumerate(guides, 1):
         if not (
             isinstance(guide, dict)
@@ -671,7 +672,8 @@ def check_guide_index(path, site, pages, errors, check_local_reference, check_fr
             errors.append(f"{label}: invalid guide at position {position}")
             continue
         route = guide["path"]
-        if route in routes:
+        repeated = route in routes
+        if repeated:
             errors.append(f"{label}: duplicate guide path: {route}")
         routes.add(route)
         checked = checked_reference(route, label, errors)
@@ -690,6 +692,9 @@ def check_guide_index(path, site, pages, errors, check_local_reference, check_fr
                     or (language and edition != path.parent)):
                 errors.append(f"{label}: expected an edition-relative HTML guide: {route}")
                 continue
+            if target in targets and not repeated:
+                errors.append(f"{label}: duplicate guide path: {route}")
+            targets.add(target)
             section_links = (f"{route}#{fragment}" for _, fragment in guide["sections"])
             for reference, section_url, _ in checked_references(section_links, label, errors):
                 check_fragment(target, label, reference, section_url.fragment)

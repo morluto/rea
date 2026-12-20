@@ -2957,9 +2957,11 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             (site / "guide-search.json").write_text(json.dumps([
                 {"title": "Demo", "path": "demo.html", "sections": []},
                 {"title": "Other", "path": "demo.html", "sections": [["Old", "old"]]},
+                {"title": "Alias", "path": "./d%65mo.html", "sections": []},
             ]))
             errors = VERIFY.check_site(site)[3]
             self.assertIn("guide-search.json: duplicate guide path: demo.html", errors)
+            self.assertIn("guide-search.json: duplicate guide path: ./d%65mo.html", errors)
             self.assertIn("guide-search.json: missing HTML fragment: demo.html#old", errors)
 
     def test_inline_svg_style_urls_are_checked_outside_templates(self):
