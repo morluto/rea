@@ -171,15 +171,14 @@ export default {
     }
     const original = await env.ASSETS.fetch(probe);
     const url = new URL(request.url);
+    const page = url.pathname.endsWith("/") || url.pathname.endsWith(".html");
+    if (page && multipartRanges(original) && !probeChanged)
+      return varyOnAccept(new Response(original.body, original));
     const originalType = mediaType(original);
     const isHtml =
       originalType === "text/html" ||
       (originalType === undefined && original.status === 304);
-    if (
-      ![200, 206, 304].includes(original.status) ||
-      !isHtml ||
-      (!url.pathname.endsWith("/") && !url.pathname.endsWith(".html"))
-    )
+    if (!page || ![200, 206, 304].includes(original.status) || !isHtml)
       return htmlFallback(original, request, probeChanged, env);
     const markdown = new URL(url);
     markdown.pathname = url.pathname.endsWith("/")
