@@ -6067,6 +6067,26 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 self.assertLess(published.index('type="text/markdown"'), close)
                 self.assertTrue(path.with_suffix(".md").is_file())
 
+    def test_edition_rejects_an_authored_runtime_payload_id(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/index.html"
+            page.parent.mkdir(parents=True)
+            source = ('<html lang="en"><head>{}</head><body><main></main>'
+                      '<details class="language-picker"></details></body></html>')
+            marker = '<script id="website-messages" type="application/json"></script>'
+            language = {"code": "de", "dir": "ltr"}
+            with patch.object(website_i18n, "language_markup", return_value=("", "")):
+                page.write_text(source.format(marker))
+                with self.assertRaisesRegex(ValueError, "website-messages"):
+                    website_i18n.render_page(root, page, language, {}, set(), set(), {"de"}, runtime_labels=[])
+                page.write_text(source.format('<template id="website-messages"></template>'))
+                with self.assertRaisesRegex(ValueError, "website-messages"):
+                    website_i18n.render_page(root, page, language, {}, set(), set(), {"de"}, runtime_labels=[])
+                page.write_text(source.format(f"<template>{marker}</template>"))
+                result = website_i18n.render_page(root, page, language, {}, set(), set(), {"de"}, runtime_labels=[])
+                self.assertIn(f"<template>{marker}</template>", result)
+
     def test_edition_head_insertions_leave_script_text_intact(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

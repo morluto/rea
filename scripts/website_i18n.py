@@ -1130,7 +1130,7 @@ def is_language_picker(node):
     return node.tag == "details" and "language-picker" in re.split(r"[ \t\r\n\f]+", node.attrs.get("class") or "")
 
 
-def replace_language_markup(source, root, relative, code, available, suggestions=None, *, head_content="", inventory=None):
+def replace_language_markup(source, root, relative, code, available, suggestions=None, *, head_content="", inventory=None, reserved_id=None):
     """Derive selectors and alternates from the same page-level completeness decision."""
     selector, alternates = language_markup(root, relative, code, available, suggestions, inventory=inventory)
     document = LanguageDocument(source)
@@ -1142,6 +1142,11 @@ def replace_language_markup(source, root, relative, code, available, suggestions
         raise ValueError(f"{relative}: expected one language picker, found {len(pickers)}")
     picker = pickers[0]
     edits = [(picker.start, picker.end, selector)]
+    if reserved_id and any(
+        node.attrs.get("id") == reserved_id and not (node.parent and node.parent.in_template)
+        for node in document.nodes
+    ):
+        raise ValueError(f"{relative}: duplicate {reserved_id} ID")
     if head_content:
         head = next(node for node in document.nodes if node.tag == "head")
         edits.append((head.end_start, head.end_start, head_content))
@@ -1304,8 +1309,12 @@ def render_page(root, source_path, language, messages, available, figures, page_
             f"""<link rel="preload" as="style" fetchpriority="low" href="{href}" onload="this.onload=null;this.rel='stylesheet'" />"""
             f'<noscript><link rel="stylesheet" href="{href}" /></noscript>\n  '
         )
-    content = f'{font_stylesheet}<script id="website-messages" type="application/json">{payload}</script>\n  '
-    return replace_language_markup(source, root, relative, code, page_languages, suggestions, head_content=content, inventory=inventory)
+    payload_id = "website-messages"
+    content = f'{font_stylesheet}<script id="{payload_id}" type="application/json">{payload}</script>\n  '
+    return replace_language_markup(
+        source, root, relative, code, page_languages, suggestions,
+        head_content=content, inventory=inventory, reserved_id=payload_id,
+    )
 
 
 @dataclass(frozen=True)
