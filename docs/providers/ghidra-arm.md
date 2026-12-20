@@ -68,7 +68,11 @@ supplies the calling-convention model.
 
 `npm run verify:ghidra:arm` builds a Cortex-M3 ELF, checks the original
 Thumb entry against the Ghidra listing, checks the instruction state
-and compares the CLI and MCP procedure lists.
+and compares the CLI and MCP procedure lists. It checks that opening the ARMv7-A ELF
+with the Cortex-M3 snapshot fails. The CLI then reads the saved procedure
+list with its original Evidence ID. MCP returns the same entry instruction
+in a new Evidence record that links to the original and identifies the
+snapshot as its source.
 
 It also builds a source-owned freestanding fixture with
 Clang (`arm-linux-gnueabihf`, ARMv7-A, hard float, linked with `lld`)

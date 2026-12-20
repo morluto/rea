@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
@@ -31,6 +31,7 @@ import {
   buildArmFixture,
 } from "../tests/conformance/ghidra/arm-fixture.mjs";
 import {
+  requireMcpOutput,
   requireMcpToolError,
   requireMcpOperationResult,
 } from "./lib/mcp-verifier-results.mjs";
@@ -157,7 +158,6 @@ try {
     const cortexBytes = await readFile(cortex.path);
     const cortexEntry = new BinaryReader(cortexBytes, true, "elf").u32(24);
     assert.equal(cortexEntry & 1, 1);
-    let cortexProcedures;
     const snapshotPath = join(workspace, "arm.snapshot.json");
     const transport = new VerifierStdioTransport({
       command: process.execPath,
@@ -172,13 +172,33 @@ try {
     transport.stderr?.on("data", (chunk) => {
       stderr = (stderr + chunk.toString()).slice(-65536);
     });
-    const call = async (name, args = {}) => {
-      const reply = await client.callTool(
+    const cliEvidence = async (...args) => {
+      const { stdout } = await execute(
+        process.execPath,
+        [
+          entrypoint,
+          ...(await completeEvidenceCliArguments([
+            ...args,
+            "--provider",
+            "ghidra",
+            "--json",
+          ])),
+        ],
+        { env, timeout: 240000, maxBuffer: 16 * 1024 * 1024 },
+      );
+      return parseEvidence(JSON.parse(stdout));
+    };
+    const request = (name, args = {}) =>
+      client.callTool(
         { name, arguments: args },
         { timeout: 180000, signal: commandInterruption.signal },
       );
-      return requireMcpOperationResult(reply, name);
-    };
+    const call = async (name, args = {}) =>
+      requireMcpOperationResult(await request(name, args), name);
+    const observe = async (name, args) =>
+      parseEvidence(requireMcpOutput(await request(name, args), name));
+    let cortexProcedures;
+    let cortexReplay;
     let connection;
     try {
       connection = await commandInterruption.untilInterrupted(
@@ -295,7 +315,8 @@ try {
       await call("close_binary");
 
       await call("open_binary", { path: cortex.path, provider_id: "ghidra" });
-      cortexProcedures = await call("list_procedures");
+      const inventory = await observe("list_procedures");
+      cortexProcedures = inventory.normalized_result;
       const codeAddress = cortexEntry - 1;
       assert.ok(
         cortexProcedures.some(
@@ -305,9 +326,14 @@ try {
               BigInt(codeAddress),
         ),
       );
-      const first = await call("inspect_native_instruction", {
-        address: "0x" + codeAddress.toString(16),
-      });
+      const address = "0x" + codeAddress.toString(16);
+      const operation = "inspect_native_instruction";
+      const observed = await observe(operation, { address });
+      assert.equal(
+        observed.subject.identity.sha256,
+        createHash("sha256").update(cortexBytes).digest("hex"),
+      );
+      const first = observed.normalized_result;
       assert.equal(first.status, "decoded");
       assert.equal(first.architecture, "ARM:LE:32:Cortex");
       assert.ok(
@@ -315,7 +341,66 @@ try {
           ({ register, value }) => register === "TMode" && value === "1",
         ),
       );
+      const cortexSnapshot = join(workspace, "cortex.snapshot.json");
+      await call("close_binary", { snapshot_path: cortexSnapshot });
+      const original = await readFile(cortexSnapshot);
+      const { evidence_bundle } = parseAnalysisSnapshot(
+        JSON.parse(original.toString("utf8")),
+      );
+      assert.deepEqual(
+        evidence_bundle.records.find(
+          (record) => record.evidence_id === observed.evidence_id,
+        ),
+        observed,
+      );
+      const before = await stat(cortexSnapshot, { bigint: true });
+      const crossed = requireMcpToolError(
+        await request("open_binary", {
+          provider_id: "ghidra",
+          path: fixture.path,
+          snapshot_path: cortexSnapshot,
+        }),
+      );
+      assert.equal(crossed.code, "evidence_integrity_mismatch");
+      assert.equal((await call("binary_session")).open, false);
+      const listing = await cliEvidence(
+        "list-procedures",
+        cortex.path,
+        "--snapshot",
+        cortexSnapshot,
+      );
+      assert.equal(listing.evidence_id, inventory.evidence_id);
+      assert.deepEqual(listing.normalized_result, cortexProcedures);
+      assert.deepEqual(await readFile(cortexSnapshot), original);
+      assert.equal(
+        (await stat(cortexSnapshot, { bigint: true })).ino,
+        before.ino,
+        "CLI replay replaced the Cortex-M snapshot",
+      );
+      await call("open_binary", {
+        provider_id: "ghidra",
+        path: cortex.path,
+        snapshot_path: cortexSnapshot,
+      });
+      const restored = await observe(operation, { address });
+      assert.notEqual(restored.evidence_id, observed.evidence_id);
+      const replayNote = restored.limitations.at(-1);
+      assert.match(replayNote, /snapshot.*did not re-run the provider/iu);
+      assert.deepEqual(restored, {
+        ...observed,
+        evidence_id: restored.evidence_id,
+        evidence_links: [...observed.evidence_links, observed.evidence_id],
+        limitations: [...observed.limitations, replayNote],
+      });
       await call("close_binary");
+      assert.deepEqual(await readFile(cortexSnapshot), original);
+      cortexReplay = {
+        address,
+        observed_instruction_id: observed.evidence_id,
+        replayed_instruction_id: restored.evidence_id,
+        procedures_id: listing.evidence_id,
+        wrong_elf_refusal: crossed.code,
+      };
     } catch (cause) {
       throw new Error(`ARM verification failed; MCP stderr: ${stderr}`, {
         cause,
@@ -514,22 +599,11 @@ try {
       }
     }
 
-    const cli = await execute(
-      process.execPath,
-      [
-        entrypoint,
-        ...(await completeEvidenceCliArguments([
-          "function",
-          fixture.path,
-          "rea_arm_entry",
-          "--provider",
-          "ghidra",
-          "--json",
-        ])),
-      ],
-      { env, timeout: 240000, maxBuffer: 16 * 1024 * 1024 },
+    const evidence = await cliEvidence(
+      "function",
+      fixture.path,
+      "rea_arm_entry",
     );
-    const evidence = parseEvidence(JSON.parse(cli.stdout));
     assert.equal(evidence.subject?.identity.architecture, "arm");
     assert.equal(evidence.subject?.identity.sha256, fixture.sha256);
     const cliDossier = functionDossierSchema.parse(evidence.normalized_result);
@@ -553,21 +627,7 @@ try {
         variant.hasInterpreter,
       );
       if (variant === cortex) {
-        const result = await execute(
-          process.execPath,
-          [
-            entrypoint,
-            ...(await completeEvidenceCliArguments([
-              "list-procedures",
-              variant.path,
-              "--provider",
-              "ghidra",
-              "--json",
-            ])),
-          ],
-          { env, timeout: 240000, maxBuffer: 16 * 1024 * 1024 },
-        );
-        const listing = parseEvidence(JSON.parse(result.stdout));
+        const listing = await cliEvidence("list-procedures", variant.path);
         assert.deepEqual(listing.normalized_result, cortexProcedures);
         const parameters = listing.analysis_profile.parameters;
         assert.equal(
@@ -582,25 +642,18 @@ try {
         assert.equal(parameters.processor_labels, "not-applied");
         assert.deepEqual(await readFile(variant.path), cortexBytes);
         assert.equal(listing.subject.identity.sha256, resolved.value.sha256);
-        compatibility.push({ ...variant, sha256: resolved.value.sha256 });
+        compatibility.push({
+          ...variant,
+          sha256: resolved.value.sha256,
+          replay: cortexReplay,
+        });
         continue;
       }
-      const analyzed = await execute(
-        process.execPath,
-        [
-          entrypoint,
-          ...(await completeEvidenceCliArguments([
-            "function",
-            variant.path,
-            "rea_arm_compatibility",
-            "--provider",
-            "ghidra",
-            "--json",
-          ])),
-        ],
-        { env, timeout: 240000, maxBuffer: 16 * 1024 * 1024 },
+      const evidence = await cliEvidence(
+        "function",
+        variant.path,
+        "rea_arm_compatibility",
       );
-      const evidence = parseEvidence(JSON.parse(analyzed.stdout));
       assert.equal(evidence.subject?.identity.sha256, resolved.value.sha256);
       assert.equal(
         evidence.analysis_profile?.parameters.arm_support_lane,
@@ -634,7 +687,8 @@ try {
         "typed refusals for EABI3, BE8, v8-A, Realtime profile, and absent attributes",
         "header-selected analysis of the hard-float PIE, soft-float ARMv5TE, and EABI4 fixtures",
         stripReceipt,
-        "snapshot round-trip and CLI parity",
+        "ARMv7-A snapshot round-trip and CLI parity",
+        "Cortex-M3 saved instruction replay and wrong ELF refusal",
       ],
       refusals,
       compatibility,
