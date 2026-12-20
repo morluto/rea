@@ -12,7 +12,7 @@ const body =
   '<ul><li data-contributor="alice">alice</li><li data-contributor="bob">bob</li></ul>' +
   "<p data-contributors-empty hidden>No matching contributors.</p></body></html>";
 
-async function contributorsPage(t, translations, locale) {
+async function contributorsPage(t, translations, locale, path = "/") {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
   });
@@ -21,7 +21,7 @@ async function contributorsPage(t, translations, locale) {
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
-    if (url.pathname === "/")
+    if (url.pathname === path)
       return route.fulfill({ contentType: "text/html", body });
     if (url.pathname === "/assets/contributors.js") {
       return route.fulfill({
@@ -147,6 +147,40 @@ await test("contributors match the query restored on history navigation", async 
   assert.equal(await input.inputValue(), "ali");
   assert.equal(await page.locator("[data-contributor]:visible").count(), 1);
   assert.equal(await page.getByRole("status").textContent(), "Contributors: 1");
+});
+
+await test("a shared contributor link prefills and filters the directory", async (t) => {
+  for (const path of ["/", "/tr/contributors/", "/rea/contributors/"]) {
+    const page = await contributorsPage(
+      t,
+      (route) => route.abort(),
+      undefined,
+      path,
+    );
+    await page.goto(`${origin}${path}?contributor=%40ALICE`);
+    const input = page.locator("#contributor-search");
+    await input.waitFor({ timeout: 5000 });
+    assert.equal(await input.inputValue(), "@ALICE", path);
+    assert.deepEqual(
+      await page.locator("[data-contributor]:visible").allTextContents(),
+      ["alice"],
+      path,
+    );
+    assert.equal(
+      await page.getByRole("status").textContent(),
+      "Contributors: 1",
+    );
+    const shared = page.url();
+    await input.fill("bob");
+    assert.deepEqual(
+      await page.locator("[data-contributor]:visible").allTextContents(),
+      ["bob"],
+      path,
+    );
+    assert.equal(page.url(), shared, path);
+    await input.fill("");
+    assert.equal(await page.locator("[data-contributor]:visible").count(), 2);
+  }
 });
 
 await test("contributors can be filtered when the document language is unknown", async (t) => {

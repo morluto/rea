@@ -29,6 +29,8 @@ if (search && input && status && empty) {
     empty.hidden = count !== 0;
   }
 
+  const shared = new URLSearchParams(window.location.search).get("contributor");
+  if (shared !== null) input.value = shared;
   input.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && event.isComposing) event.preventDefault();
   });
