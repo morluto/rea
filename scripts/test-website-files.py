@@ -179,6 +179,26 @@ class WebsiteTemplateStructureChecks(unittest.TestCase):
             for target in ("panel", "secret", "drawing", "first-invalid")
         ])
 
+    def test_input_list_requires_an_input_type_that_accepts_suggestions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<datalist id="choices"><option value="1"></datalist>'
+                '<input type="HIDDEN" list="choices"><input type="password" list="choices">'
+                '<input type="checkbox" list="choices"><input type="radio" list="choices">'
+                '<input type="file" list="choices"><input type="submit" list="choices">'
+                '<input type="image" list="choices"><input type="reset" list="choices">'
+                '<input type="button" list="choices"><input type="range" list="choices">'
+                '<input type="color" list="choices"><input type="unknown" list="choices">'
+                '<input list="choices"><template><input type="radio" list="choices"></template>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "input[list]" in error], [
+            f"index.html: input[list] does not apply to type={kind}: choices"
+            for kind in ("hidden", "password", "checkbox", "radio", "file", "submit", "image", "reset", "button")
+        ])
+
     def test_output_for_requires_live_element_ids(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

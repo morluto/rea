@@ -246,6 +246,7 @@ class HtmlReferences(PageMetadata):
         self.owner_by_id = {}
         self.ownership_errors = []
         self.form_targets = []
+        self.unsupported_lists = []
         self.header_ids = {}
         self.header_targets = []
         self.header_errors = []
@@ -362,7 +363,11 @@ class HtmlReferences(PageMetadata):
                 for target in HTML_IDREF_TOKENS.findall(attributes["for"]):
                     self.form_targets.append(("output[for]", target))
             if tag == "input" and "list" in attributes:
-                self.form_targets.append(("input[list]", attributes["list"] or ""))
+                target = attributes["list"] or ""
+                if input_type in ("hidden", "password", "checkbox", "radio", "file", "submit", "image", "reset", "button"):
+                    self.unsupported_lists.append((input_type, target))
+                else:
+                    self.form_targets.append(("input[list]", target))
         if "data-copy" in attributes:
             self.copy_targets.append(attributes["data-copy"] or "")
         if owns := attributes.get("aria-owns"):
@@ -770,6 +775,8 @@ def check_site(site, *, edition_codes=None):
         for attribute, target in page.aria_targets:
             if target not in page.ids:
                 errors.append(f"{label}: missing {attribute} target: {target}")
+        for kind, target in page.unsupported_lists:
+            errors.append(f"{label}: input[list] does not apply to type={kind}: {target}")
         for attribute, target in page.form_targets:
             if not target.strip(" \t\n\r\f"):
                 errors.append(f"{label}: empty form association {attribute}")
