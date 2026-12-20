@@ -323,9 +323,11 @@ it("hands exact startup bytes to the installed SDK framing owner", async () => {
   input.write(ping.subarray(0, 11));
   await new Promise<void>((resolve) => setImmediate(resolve));
   const bufferedStdin = owner.handoff();
-  expect(Buffer.concat(bufferedStdin)).toEqual(
-    Buffer.concat([request, ping.subarray(0, 11)]),
-  );
+  expect(
+    Buffer.concat(bufferedStdin).equals(
+      Buffer.concat([request, ping.subarray(0, 11)]),
+    ),
+  ).toBe(true);
   const messages: unknown[] = [];
   const transport = new DrainingStdioTransport(input, output, {
     bufferedStdin,
