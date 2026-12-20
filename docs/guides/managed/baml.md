@@ -90,6 +90,21 @@ limitation. An ID used before its
 declaration stays visible as `#type7` or similar, and coverage is then
 `partial`. Unbalanced scopes also make coverage `partial`.
 
+A missing `class_name` can reflect record order. For example, run
+`rea inspect-baml view.baml --detail complete --json` on a document
+with no explicit `x:Class` whose root uses type ID 7. Compare the
+`TypeInfo` declaration for `Demo.Window` with the root `ElementStart`.
+
+| Declaration order      | `elements[0].type` | `class_name`  | `coverage.status` |
+| ---------------------- | ------------------ | ------------- | ----------------- |
+| Before the root starts | `Demo.Window`      | `Demo.Window` | `complete`        |
+| After the root starts  | `#type7`           | `null`        | `partial`         |
+
+Both reports can list `Demo.Window` under `types` with `id: 7`.
+The later declaration leaves the earlier reference unresolved. Check
+`limitations` for that ID before concluding that the document contains
+no class information.
+
 If a window lacks its closing record, check whether the decoder reached
 `DocumentEnd`. With `DocumentEnd` present, the report keeps the window in
 `elements`, marks `coverage.status` as `partial` and counts open scopes in
