@@ -835,12 +835,19 @@ def main():
                 server.serve_forever()
     except (OSError, ValueError, KeyError) as error:
         print(str(error), file=sys.stderr)
+        for note in getattr(error, "__notes__", ()):
+            print(note, file=sys.stderr)
         return 1
     except subprocess.CalledProcessError as error:
         if error.stderr:
             print(error.stderr, file=sys.stderr)
         return error.returncode
-    except KeyboardInterrupt:
+    except KeyboardInterrupt as error:
+        if args.command == "translations" and args.action == "extract":
+            print("Translation extraction interrupted.", file=sys.stderr)
+            for note in getattr(error, "__notes__", ()):
+                print(note, file=sys.stderr)
+            return 130
         return 0
     return 0
 

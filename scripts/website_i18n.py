@@ -785,7 +785,8 @@ def publish_catalogs(directory, pending):
     directory.mkdir(parents=True, exist_ok=True)
     staging = Path(mkdtemp(dir=directory, prefix=".extract-"))
     backups = staging / "previous"
-    failures = []
+    discard_staging = True
+    primary_error = None
     try:
         staged = {}
         for index, (path, content) in enumerate(pending.items()):
@@ -805,29 +806,44 @@ def publish_catalogs(directory, pending):
                 shutil.copymode(previous, output)
             staged[path] = output, previous
 
-        published = []
+        attempted = []
+        discard_staging = False
         try:
             for path, (output, previous) in staged.items():
+                attempted.append((path, output, previous))
                 output.replace(path)
-                published.append((path, previous))
-        except OSError as error:
-            for path, previous in reversed(published):
+        except BaseException as error:
+            failures = []
+            for path, output, previous in reversed(attempted):
                 try:
+                    if output.exists():
+                        continue
                     if previous is None:
                         path.unlink(missing_ok=True)
                     else:
                         previous.replace(path)
-                except OSError as failure:
+                except BaseException as failure:
                     failures.append(f"{path}: {failure}")
             if failures:
                 detail = ", ".join(failures)
                 raise OSError(
                     f"{error}. Catalog rollback incomplete: {detail}. Recovery files: {staging} (backups: {backups})"
                 ) from error
+            discard_staging = True
             raise
+        discard_staging = True
+    except BaseException as error:
+        primary_error = error
+        raise
     finally:
-        if not failures:
-            shutil.rmtree(staging)
+        if discard_staging:
+            try:
+                shutil.rmtree(staging)
+            except OSError as cleanup:
+                detail = f"Catalog cleanup failed at {staging}: {cleanup}"
+                if primary_error is None:
+                    raise OSError(f"Catalogs were published. {detail}") from cleanup
+                primary_error.add_note(detail)
 
 
 def extract_catalogs(root, check=False, *, inspect_catalog=None, inventory=None):
