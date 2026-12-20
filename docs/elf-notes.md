@@ -38,6 +38,20 @@ were examined; an unavailable section name does not erase those note facts.
 For GNU notes, `gnu.build_id_hex`, `gnu.abi_tag`, or `gnu.gold_version` are
 filled when the descriptor matches that type. Other owners keep `gnu` null.
 
+For a GNU build ID, check `gnu.build_id_hex` even when `descriptor.hex`
+is `null`. The 64-byte preview threshold applies to the generic descriptor
+field. For example, run `rea inspect-elf-notes ./program --json` on a
+file containing one GNU build ID note.
+
+| `descsz` | `descriptor.hex` | `gnu.build_id_hex` |
+| -------- | ---------------- | ------------------ |
+| 64       | 128 hex digits   | 128 hex digits     |
+| 65       | `null`           | 130 hex digits     |
+
+Both cases can report complete coverage. To check the longer ID against
+the original bytes, read exactly 65 bytes from `descriptor.location.offset`
+and exclude any alignment padding.
+
 For Linux `CORE` notes, `core.prpsinfo`, `core.file`, `core.siginfo`, or
 `core.auxv` are decoded for process arguments and status (`NT_PRPSINFO`), mapped
 file memory regions and paths (`NT_FILE`), fault signal and code (`NT_SIGINFO`), and
@@ -105,6 +119,14 @@ In both entries, `location` covers the full 36-byte note at offset 312.
 The entries differ in `table_kind` (`program` and `section`). The debug
 file report lists both sources in `build_id.sources` but only one
 identifier in `build_id.ids`.
+
+When two FDO entries have matching `descriptor.sha256` values but only one
+has decoded metadata, compare `descriptor.location` and `fdo.issue`.
+For example, a package note with a 33,000-character ASCII `name` shared by
+`PT_NOTE` and `SHT_NOTE` is decoded once. The second entry exceeds the
+64 KiB projected JSON allowance. Two copies of the same note at different
+file offsets instead exhaust the 64 KiB descriptor decode allowance on the
+second copy. Both cases can have `complete` table coverage.
 
 A missing table list is observed absence of those declarations. It is not proof
 the image never carried notes in another container or overlay.

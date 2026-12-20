@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-await test("Turkish guide search preserves casing and reconciles restored input", async (t) => {
+await test("Guide search preserves locale casing, folds width, and reconciles restored input", async (t) => {
   const makeElement = () => ({
     children: [],
     events: {},
@@ -35,7 +35,9 @@ await test("Turkish guide search preserves casing and reconciles restored input"
     createElement: makeElement,
   };
   t.after(() => delete globalThis.document);
+  let attempts = 0;
   t.mock.method(globalThis, "fetch", async (url) => {
+    if (++attempts <= 2) return { ok: false, statusText: "Offline" };
     assert.equal(url.pathname, "/tr/guide-search.json");
     return {
       ok: true,
@@ -45,6 +47,9 @@ await test("Turkish guide search preserves casing and reconciles restored input"
           path: "/tr/guides/setup/",
           sections: [
             ["IDA kurulumu", "ida"],
+            ["Ｇｈｉｄｒａのセットアップ", "ja-ghidra"],
+            ["پیکربندی", "setup"],
+            ["كتاب", "book"],
             ["Bilgisayarınızı hazırlayın", "computer"],
           ],
         },
@@ -59,10 +64,37 @@ await test("Turkish guide search preserves casing and reconciles restored input"
     return list.children.map((item) => item.children[0].href.hash);
   };
 
+  assert.deepEqual(await lookup("IDA kurulumu"), []);
+  assert.equal(search.children[1].textContent, "Guide search unavailable");
+  input.value = "";
+  await view.events.pageshow();
+  assert.equal(search.children[1].textContent, "");
+  assert.equal(attempts, 1);
+
+  assert.deepEqual(await lookup("IDA kurulumu"), []);
+  assert.equal(search.children[1].textContent, "Guide search unavailable");
+  view.events.pageshow();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(attempts, 3);
+  assert.equal(list.childElementCount, 1);
+  assert.equal(list.children[0].children[0].href.hash, "#ida");
   assert.deepEqual(await lookup("IDA kurulumu"), ["#ida"]);
   assert.deepEqual(await lookup("ida kurulumu"), ["#ida"]);
+  assert.deepEqual(await lookup("ｉｄａ kurulumu"), ["#ida"]);
+  document.documentElement.lang = "ja";
+  assert.deepEqual(await lookup("Ｇｈｉｄｒａ セットアップ"), ["#ja-ghidra"]);
+  assert.deepEqual(await lookup("Ghidra セットアップ"), ["#ja-ghidra"]);
+  document.documentElement.lang = "tr";
   assert.deepEqual(await lookup("BİLGİSAYARINIZI"), ["#computer"]);
   assert.deepEqual(await lookup("BILGISAYARINIZI"), []);
+
+  assert.deepEqual(await lookup("پيكربندي"), []);
+  document.documentElement.lang = "fa-IR";
+  assert.deepEqual(await lookup("پيكربندي"), ["#setup"]);
+  assert.deepEqual(await lookup("کتاب"), ["#book"]);
+  document.documentElement.lang = "ar";
+  assert.deepEqual(await lookup("کتاب"), []);
+  document.documentElement.lang = "tr";
 
   input.value = "ida";
   await view.events.pageshow();

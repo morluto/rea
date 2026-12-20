@@ -794,17 +794,20 @@ npx rea-agents setup --client codex --skill=false --dry-run --json
 
 Review the exact changes before approving the same scope. The skills.sh
 route can select newer repository instructions, so follow actual server schemas
-and the release boundary above. Static JavaScript CLI inspection can proceed
-while MCP is unavailable:
+and the release boundary above. You or your agent can inspect a JavaScript
+application while MCP is unavailable. The command works without a native
+analysis engine.
 
 ```bash
 npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --json
 ```
 
-It returns the complete Evidence record directly and requires no native engine.
-Provider failures in doctor do not prevent unrelated target-free tools. To check
-readiness for one task instead of auditing every integration, see
-[Check readiness for your task](#check-readiness-for-your-task).
+If the result fits, the command prints the complete Evidence. For a larger
+result, follow the returned instructions to read the saved copy or rerun
+with `--detail complete` if no copy was saved. The [CLI guide](cli.md#run-a-command)
+shows how to save the complete record and read just the part you need.
+To check the tools needed for a particular task, use
+[scoped readiness checks](#check-readiness-for-your-task).
 
 ## Supported agents
 

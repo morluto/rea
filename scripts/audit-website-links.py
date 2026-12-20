@@ -209,6 +209,8 @@ def probe_url(value):
                 if target.source_route == "tree" and kind == "file":
                     return dict(result, status="broken", reason=f"{label} points to a file")
             if target.release_asset is not None:
+                if data.get("draft") is True:
+                    return dict(result, status="broken", reason="Download belongs to an unpublished draft release")
                 assets = data.get("assets") if isinstance(data, dict) else None
                 if not isinstance(assets, list):
                     return dict(result, status="unknown", reason="Missing GitHub release asset inventory")
@@ -320,6 +322,7 @@ def external_links(root):
 
 def audit_links(links):
     """Probe each request URL once per audit, retaining each authored fragment in the report."""
+    github_api.cache_clear()
     requests = {value: value.partition("#")[0] for value in links}
     targets = list(dict.fromkeys(requests.values()))
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -336,12 +339,19 @@ def main():
     parser.add_argument("--report", type=Path, help="Write the complete JSON report outside public assets")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
-    discovered = external_links(root)
-    results = audit_links(discovered.links)
     if args.report:
+        if args.report.is_symlink():
+            parser.error("Choose a report file rather than a symbolic link.")
         destination = args.report.resolve()
         if destination.is_relative_to(root / "website/public"):
             parser.error("Keep audit reports outside website/public.")
+        if destination.is_relative_to(root / "website/_site"):
+            parser.error("Keep audit reports outside website/_site.")
+        if any(path.resolve() == destination for path in authored_markdown(root)):
+            parser.error("Choose a report path outside authored website Markdown.")
+    discovered = external_links(root)
+    results = audit_links(discovered.links)
+    if args.report:
         with TemporaryDirectory(dir=destination.parent) as directory:
             staged = Path(directory) / destination.name
             staged.write_text(json.dumps(results + discovered.skipped_sources, indent=2) + "\n", encoding="utf-8")

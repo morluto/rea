@@ -77,6 +77,13 @@ duplicate or reserved step IDs, duplicate secret identities and
 environment-variable names, undeclared secret references, request-step
 violations, and unknown fields.
 
+Use a unique `step_id` for each action. REA reserves `scenario_start` for
+the initial state at `normalized_result.steps[0]`. If the second action
+uses that ID, both validation and capture report the input path
+`["actions", 1, "step_id"]`. Rename it to an unused ID such as
+`scenario_start_2`. The two actions then occupy step indices 1 and 2 in
+the capture, while validation reports `"actions": 2`.
+
 Validation performs no browser discovery, launch, attachment, or navigation and
 constructs no provider. It does not read secret environment variables, so a
 scenario whose declared variables are unset still validates; the missing-value
@@ -278,9 +285,19 @@ token. Other literal values are ordinary evidence; secrecy is not inferred from
 names.
 A secret may be declared solely to
 redact matching observed content; every secret reference in an action, URL,
-storage value still needs a declaration. Ordinary query values
-and fragments remain intact. Durable results replace resolved secret values
-with their secret references.
+storage value still needs a declaration. Durable results replace resolved
+secret values with their secret references.
+
+When the server compares raw query strings, check how the step appends
+structured `query` entries. Adding an entry named `tag` with value `x y`
+to `/items?flag&q=a%20b` produces different request targets:
+
+- A `start_url` or `goto` destination with structured entries uses form
+  encoding for the entire query: `/items?flag=&q=a+b&tag=x+y`.
+- A `request` step keeps the query in `path` and appends the encoded entry:
+  `/items?flag&q=a%20b&tag=x%20y`.
+
+A URL fragment stays in the navigation URL and is never sent to the server.
 
 The exact `start_url`, navigation destinations, and storage-seed origins define
 the inputs to a scenario; ordinary page requests are handled by the browser.

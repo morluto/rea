@@ -108,6 +108,23 @@ For example, start with `json = { package = "serde_json", version = "1" }`.
 - Renaming the key from `json` to `data` changes `dependency_key` even if
   both declarations name `serde_json`.
 
+### Comparing Git URLs and local paths
+
+Check `source` before comparing `source_detail`. For example, consider
+these two dependencies in the same package.
+
+```toml
+[dependencies]
+tool = { git = "https://alice@example.test/tool", tag = "v1" }
+local = { path = "//build@cache/helper", version = "1" }
+```
+
+The Git row reports `https://example.test/tool tag=v1`. Changing only
+`alice` to `bob` changes the manifest digest and `dependency_id` but leaves
+`source_detail` unchanged. Check the original manifest if the account
+matters. The path row preserves `//build@cache/helper` verbatim, including
+the text before `@`. Review local paths before sharing the inventory.
+
 ## Inspect a manifest over MCP
 
 Call `inspect_cargo_manifest` with the absolute local path to the manifest.

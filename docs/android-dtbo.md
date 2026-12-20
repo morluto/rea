@@ -15,7 +15,7 @@ The container begins with a big-endian 32-byte `dt_table_header`:
 | `magic`             | Must be `0xd7b7ab1e`                                                                                       |
 | `total_size`        | Declared container byte extent (`>= header_size`, `<= file size`)                                          |
 | `header_size`       | Must be at least 32 bytes (bounded by `total_size` and `dt_entries_offset`; only 32 header bytes are read) |
-| `dt_entry_size`     | Must be at least 32 bytes when entries exist                                                               |
+| `dt_entry_size`     | `0` with no entries, or at least 32 bytes; a nonzero value below 32 is malformed                           |
 | `dt_entry_count`    | Entry table row count                                                                                      |
 | `dt_entries_offset` | Table start (`>= header_size`, fits within `total_size`)                                                   |
 | `page_size`         | Flash page alignment declared by the builder                                                               |
@@ -35,7 +35,13 @@ Each `dt_table_entry` row yields an entry named `dtbo-<index>.dtbo` unless
 
 ## Child magic verification and limitations
 
-For every non-empty entry, the reader probes the first 4 bytes at `dt_offset`:
+For each non-empty entry, the reader probes up to 4 bytes at `dt_offset`,
+stopping at the end of that entry. For example, two adjacent uncompressed
+entries containing `d0 0d fe` and `ed` form the FDT magic in a hex dump of
+the partition. Both entries report `fdt_magic_valid: false` because neither
+contains the full magic. A table with only those payloads can have
+`complete` container coverage and still offer only `extract_artifact` as
+the next probe.
 
 - Uncompressed entries (`version = 0` or `compression = "none"`) set
   `fdt_magic_valid = true` when the payload begins with `0xd00dfeed`, and record
@@ -98,7 +104,10 @@ overlay before interpreting its nodes.
   refusal before entry admission limits are applied.
 - `header_size` and `dt_entry_size` are bounded by intrinsic format invariants
   and declared `total_size` / file size; the reader reads only 32 bytes from
-  `dt_table_header` and 32 decoded bytes per row.
+  `dt_table_header` and 32 decoded bytes per row. A `dt_entry_size` of `0` is
+  accepted only when `dt_entry_count` is `0`; any nonzero value below 32 bytes
+  is malformed even without entries, and entries present with a zero size are
+  refused.
 - Every non-empty entry payload is verified not to overlap `dt_table_header`, the
   `dt_table_entry` table, or `total_size`, and not to partially overlap another
   non-empty payload (an exactly shared payload is allowed, as above).

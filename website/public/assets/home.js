@@ -180,7 +180,8 @@ function initializeHomeNavigation() {
     return true;
   };
   menu.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && dismiss()) summary?.focus();
+    if (!event.defaultPrevented && event.key === "Escape" && dismiss())
+      summary?.focus();
   });
   const dismissOutside = (event) => {
     if (!menu.contains(event.target)) dismiss();
@@ -192,6 +193,12 @@ function initializeHomeNavigation() {
   window.addEventListener("hashchange", schedulePosition);
   window.addEventListener("load", schedulePosition);
   document.addEventListener("toggle", schedulePosition, true);
+  if ("ResizeObserver" in window) {
+    const observer = new ResizeObserver(schedulePosition);
+    entries.forEach(({ target }) =>
+      observer.observe(target, { box: "border-box" }),
+    );
+  }
   updateLayout();
 }
 
@@ -212,7 +219,7 @@ function initializeShowcaseTabs() {
   const duration = 7000;
   let current = 0;
   let animation = null;
-  let stoppedForInteraction = false;
+  let stoppedForInteraction = root.matches(":focus-within");
 
   const select = (index, focus) => {
     current = (index + tabs.length) % tabs.length;

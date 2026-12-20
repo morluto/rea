@@ -234,6 +234,17 @@ def collect_contributors():
     return data
 
 
+def remove_publication_staging(directory, primary_error, label, completed):
+    try:
+        shutil.rmtree(directory)
+    except (OSError, KeyboardInterrupt) as cleanup:
+        detail = f"{label} staging cleanup stopped at {directory}: {cleanup!r}"
+        if primary_error is None:
+            cleanup.add_note(f"{completed} {detail}")
+            raise
+        primary_error.add_note(detail)
+
+
 def refresh_contributors(root):
     """Replace the snapshot only after both sources have been collected and checked."""
     data = collect_contributors()
@@ -274,14 +285,7 @@ def refresh_contributors(root):
         raise
     finally:
         if discard_staging:
-            try:
-                shutil.rmtree(directory)
-            except (OSError, KeyboardInterrupt) as cleanup:
-                detail = f"Contributor staging cleanup stopped at {directory}: {cleanup!r}"
-                if primary_error is None:
-                    cleanup.add_note(f"Contributor files were published. {detail}")
-                    raise
-                primary_error.add_note(detail)
+            remove_publication_staging(directory, primary_error, "Contributor", "Contributor files were published.")
     print(f"Refreshed {len(data['contributors'])} contributors.")
 
 
@@ -693,22 +697,25 @@ def sync_pages(root, check=False):
         relative = path.relative_to(site).as_posix()
         if relative in NOTES_FIXTURES and relative not in FIXTURE_REGIONS:
             continue
-        original = path.read_text(encoding="utf-8")
+        with path.open(encoding="utf-8", newline="") as stream:
+            original = stream.read()
         source = original
-        blocks = shared_blocks(root, path, source, templates=templates, inventory=inventory)
+        normalized = source.replace("\r\n", "\n").replace("\r", "\n")
+        blocks = shared_blocks(root, path, normalized, templates=templates, inventory=inventory)
         if relative in FIXTURE_REGIONS:
             blocks = {name: blocks[name] for name in FIXTURE_REGIONS[relative]}
         regions = []
         for name, block in blocks.items():
-            start = f"    <!-- website:{name}:start -->\n"
+            start = re.compile(rf"    <!-- website:{name}:start -->(\r\n|\r|\n)")
             end = f"    <!-- website:{name}:end -->"
-            if source.count(start) != 1 or source.count(end) != 1:
+            markers = list(start.finditer(source))
+            if len(markers) != 1 or source.count(end) != 1:
                 raise ValueError(f"{path.relative_to(site)}: needs one {name} region; use new-page for a new reading page")
-            before, _, remaining = source.partition(start)
-            _, found, after = remaining.partition(end)
-            if not found:
+            marker = markers[0]
+            right = source.find(end, marker.end())
+            if right < 0:
                 raise ValueError(f"{path.relative_to(site)}: {name} region is out of order")
-            regions.append((len(before) + len(start), len(original) - len(after) - len(end), block))
+            regions.append((marker.end(), right, block.replace("\n", marker[1])))
         boundary = len(original)
         for left, right, block in sorted(regions, reverse=True):
             if right > boundary:
@@ -756,6 +763,15 @@ def new_page(root, route, title, description):
     inventory = languages(root)
     edition_codes = {language["code"].casefold() for language in inventory[1:]}
     edition_route = PurePosixPath(*folded.parts[1:]) if alias in edition_codes else folded
+    markdown_parents = {
+        parent for route_path in (folded, edition_route)
+        for parent in route_path.parents if parent.suffix == ".md"
+    }
+    if markdown_parents:
+        for page in reading_pages(site):
+            download = page.relative_to(site).with_suffix(".md")
+            if PurePosixPath(download.as_posix().casefold()) in markdown_parents:
+                raise ValueError(f"{download.as_posix()} is a generated Markdown file. Choose another route.")
     if edition_route.is_relative_to(GUIDE_INDEX_PATH):
         raise ValueError(f"{GUIDE_INDEX_PATH} is a generated file. Choose another route.")
     if alias in edition_codes:
@@ -785,12 +801,22 @@ def new_page(root, route, title, description):
     for name, block in blocks.items():
         source = source.replace(f"    <!-- website:{name}:start -->\n", f"    <!-- website:{name}:start -->\n{block}")
     path.parent.mkdir(parents=True, exist_ok=True)
+    directory = Path(tempfile.mkdtemp(dir=site.parent, prefix=".new-page-"))
+    created = f"Created {path.relative_to(root)}."
+    primary_error = None
     try:
-        with path.open("x", encoding="utf-8") as output:
-            output.write(source)
-    except FileExistsError as error:
-        raise ValueError(f"Page already exists: {path.relative_to(site)}") from error
-    print(f"Created {path.relative_to(root)}. Write the page, add its index link, then remove the Draft label and noindex directive when ready.")
+        staged = directory / path.name
+        staged.write_text(source, encoding="utf-8")
+        try:
+            path.hardlink_to(staged)
+        except FileExistsError as error:
+            raise ValueError(f"Page already exists: {path.relative_to(site)}") from error
+    except BaseException as error:
+        primary_error = error
+        raise
+    finally:
+        remove_publication_staging(directory, primary_error, "Draft", created)
+    print(f"{created} Write the page, add its index link, then remove the Draft label and noindex directive when ready.")
     return path
 
 
@@ -906,7 +932,10 @@ def main():
             handler = preview_handler(root / "website/_site", prefix)
             with ThreadingHTTPServer(("127.0.0.1", args.port), handler) as server:
                 print(f"Preview: http://127.0.0.1:{server.server_port}{prefix}", flush=True)
-                server.serve_forever()
+                try:
+                    server.serve_forever()
+                except KeyboardInterrupt:
+                    return 0
     except (OSError, ValueError, KeyError) as error:
         print(str(error), file=sys.stderr)
         for note in getattr(error, "__notes__", ()):
@@ -917,19 +946,19 @@ def main():
             print(error.stderr, file=sys.stderr)
         return error.returncode
     except KeyboardInterrupt as error:
-        action = None
+        action = f"Website {args.command}"
         if args.command == "translations" and args.action == "extract":
             action = "Translation extraction"
         elif preview_syncing or args.command == "sync":
             action = "HTML sync"
         elif args.command == "contributors":
             action = "Contributor refresh"
-        if action is not None:
-            print(f"{action} interrupted.", file=sys.stderr)
-            for note in getattr(error, "__notes__", ()):
-                print(note, file=sys.stderr)
-            return 130
-        return 0
+        elif args.command == "new-page":
+            action = "Draft creation"
+        print(f"{action} interrupted.", file=sys.stderr)
+        for note in getattr(error, "__notes__", ()):
+            print(note, file=sys.stderr)
+        return 130
     return 0
 
 

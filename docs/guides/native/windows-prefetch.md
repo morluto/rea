@@ -48,6 +48,18 @@ header. Both forms of complete header return `unsupported` because REA
 does not decode compressed Prefetch files. Use an uncompressed capture
 to inspect the Prefetch fields.
 
+### Check the common header before the version
+
+For an uncompressed capture, REA checks that the 84-byte common header
+fits before deciding whether it supports the recorded version. For example,
+a v26 file with the `SCCA` signature and 83 captured bytes reports
+`details.failure_kind: "truncated"` for `common_header`, with 84 bytes
+required. At 84 bytes the same v26 header reports `unsupported` for
+`version`. Recovering the missing byte resolves the header length only.
+
+A v23 capture at that same 84-byte boundary can already report the
+executable name and hash while `run_count` and `run_time_slots` remain null.
+
 ## What the header reports
 
 For the v17 and v23 generations this reader reports:
@@ -59,6 +71,22 @@ For the v17 and v23 generations this reader reports:
   the last-run FILETIME slot (0x78 for v17, 0x80 for v23);
 - the declared file size, kept beside the observed size so a truncated or padded
   capture is visible.
+
+### Check the declared size before interpreting a run count
+
+Compare `declared_file_bytes` with `file_bytes` in the root occurrence's
+`format_metadata`. Inventory coverage can be `complete` for
+`container-entries` even when those sizes disagree. The reader uses the
+captured bytes to read the count.
+
+For example, a 156-byte v23 capture with `0c 00 00 00` at offset `0x98`
+reports `run_count: 12` in both of these cases.
+
+- With `declared_file_bytes: 128`, the count lies entirely beyond the
+  declared end. Verify the source before attributing those bytes to the
+  Prefetch record.
+- With `declared_file_bytes: 512`, the count lies inside the declared
+  file, but 356 declared bytes are missing from the capture.
 
 ### Distinguish a missing field from a recorded zero
 

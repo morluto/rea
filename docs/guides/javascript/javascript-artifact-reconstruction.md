@@ -163,8 +163,18 @@ The result and summary retain `source_selection.requested_paths` and
 `source_selection.unselected_files`. Selecting every relevant file leaves this
 count at zero and adds no unselected-source caveat. Every relevant file keeps its
 original inventory identity; unselected files report `text_status:
-"outside-analysis-scope"`. Their relationships remain unknown, and application
-coverage is partial while any file remains outside scope. Selection does not
+"outside-analysis-scope"`. Application coverage is partial while any file
+remains outside scope.
+
+An import from a selected source can still resolve to an unselected file.
+For example, suppose `main.js` imports `./dep.js` and `dep.js` imports
+`./leaf.js`. With only `--source-path main.js`, an `imports` edge can report
+`resolved_path: "dep.js"` and `resolution_status: "resolved"` from the
+inventory. The imports declared inside `dep.js` remain unknown. Add
+`--source-path dep.js` to the same command to follow the next link to
+`leaf.js`.
+
+Selection does not
 claim whole-application completeness or change integrity policy. Summary detail
 only reduces delivery; source selection reduces text acquisition and analysis.
 Explicit native provider or snapshot routing rejects `--source-path` and
@@ -1389,7 +1399,16 @@ Opaque identities never stand in for inventory paths and cannot collide with
 literal base, target or capture text.
 
 HTML script references resolve to exact inventoried files after applying the
-document base and query/fragment rules. As in a browser, the script URL and base
+base in effect at each script and the query/fragment rules. A later
+`<base href>` does not change an earlier reference. For example, suppose
+`index.html` at the artifact root contains `<script src="app.js"></script>`
+both before and after `<base href="./assets/">`. If both files exist, the
+earlier script resolves to `app.js` and the later one to `assets/app.js`.
+Compare `properties.base_href` and `properties.resolved_path` on the
+`loads` edges in `normalized_result.graph.edges` to distinguish references
+with the same `script_path`.
+
+As in a browser, the script URL and base
 href are read without surrounding whitespace or embedded tabs and newlines, and
 their percent-encoded path bytes are decoded; encoded dot and separator bytes
 are still rejected. CommonJS module lookups retain extension and directory

@@ -2267,10 +2267,11 @@ target.
 
 ### Name and import selectors
 
-`find_xrefs_to_name`, `xrefs`, `procedure_callers` and incoming
-`procedure_references` resolve one name the same way on every provider. An
-exact observed name wins. Otherwise a provider-reported import matches by its
-imported name or library-qualified name, so `VirtualAlloc` and
+REA shares name selection across `find_xrefs_to_name`, `xrefs`,
+`procedure_callers`, and both directions of `procedure_references` where
+the provider offers the operation. An exact observed name wins. Otherwise a
+provider-reported import matches by its imported name or library-qualified
+name, so `VirtualAlloc` and
 `kernel32.dll::VirtualAlloc` both select Ghidra's `KERNEL32.DLL::VirtualAlloc`
 (the library compares without case). `find_xrefs_to_name` then tries the
 provider's procedure lookup and reports the provider's spelling as
@@ -2278,14 +2279,16 @@ provider's procedure lookup and reports the provider's spelling as
 library-qualified name stays unresolved there and lists the bare-name rows as
 `candidates`; REA does not select one.
 
-`procedure_callers` and incoming `procedure_references` also answer a symbol or
-address outside every procedure, such as an imported name, an import
-address-table slot or a data label. The result lists the provider's recorded
-references to that address, each with its containing procedure, and identifies
-the target without a body. Providers may disagree about which reference sites
-belong to a function: on one MSVC x64 DLL, Ghidra and Hopper reported the same
-18 references to `VirtualAlloc`, and Hopper placed one more of them inside a
-procedure.
+`procedure_callers` and incoming `procedure_references` can also report
+references to a symbol or address outside every procedure, such as an imported
+name, an import address-table slot, or a data label. The result identifies the
+target without a body and lists the provider's recorded references, with
+containing procedures when available. For outgoing `procedure_references`,
+Ghidra and Hopper require the selected address to resolve to a procedure.
+
+Providers may disagree about which reference sites belong to a function: on
+one MSVC x64 DLL, Ghidra and Hopper reported the same 18 references to
+`VirtualAlloc`, and Hopper placed one more of them inside a procedure.
 
 Name lookup reports distinct candidate addresses as an input ambiguity;
 inventory order cannot select one silently. Duplicate rows at one address remain

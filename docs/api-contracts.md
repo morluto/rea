@@ -22,9 +22,24 @@ including those reached through same-document Path Item references. These facts
 describe declarations. AsyncAPI, callbacks/webhooks, schema graphs, contract
 diffs and traffic correlation are outside this version.
 
-YAML is composed into the same JSON-compatible shape before inventory, so
-anchors, aliases, recognised tags and comments change nothing in the reported
-facts. A local tag the parser cannot resolve (for example `!custom`) is refused
+YAML is composed into a JSON-compatible shape before inventory. Anchors,
+aliases and recognised tags are interpreted during composition. Comments
+leave the declarations unchanged but contribute to the artifact digest.
+
+For example, inspect a YAML document declaring `GET /notes` with
+`operationId: listNotes`, then add a comment above the document and
+inspect the same path again.
+
+```sh
+rea inspect-api-contract spec.yaml --contract-format openapi-yaml --detail complete --json
+```
+
+The `contract_id` and `operation_id` change. Filtering the new inventory
+by the earlier `operation_ids` value returns no rows. Use the earlier
+`operation_key` in the `operation_keys` filter to locate the same method
+and path, then compare `declared_id` and the other reported fields.
+
+A local tag the parser cannot resolve (for example `!custom`) is refused
 with an `AnalysisInputError` instead of being inventoried: the tag may define
 the value's meaning, so composing the document without it would report facts
 the author did not write. Remove the tag or use a recognised one to inventory
@@ -219,6 +234,38 @@ reason. Rejected schema construction keeps declarations but cannot supply truste
 bindings. Missing or duplicate fragment names remain explicit. Fragments are
 visited once in their declared type scope and linked by spread edges; cycles
 are never recursively expanded.
+
+### Find references to an aliased GraphQL field
+
+`field_keys` filters the `fields` collection. Passing it to `references`
+returns `invalid_request`. To find uses of `User.name`, first run the
+command above with this view and a fresh bundle path.
+
+```json
+{
+  "kind": "graphql-contract",
+  "collection": "fields",
+  "field_keys": ["User.name"]
+}
+```
+
+Copy the matching `field_id` from `summary.normalized_result.items` and
+the `parent_evidence_id` from `summary.normalized_result`. Substitute them
+for `FIELD_ID` and `PARENT_ID` below, using the same bundle.
+
+```sh
+rea inspect-analysis-view '{
+  "source": {"kind":"evidence-file","path":"./graphql.evidence.json","evidence_id":"PARENT_ID"},
+  "view": {"kind":"graphql-contract","collection":"references","schema_field_ids":["FIELD_ID"]}
+}' --json
+```
+
+For a query selecting `viewer { label: name }` where `viewer` returns
+`User`, the resolved row has `field_name: "name"` and `response_key: "label"`.
+The alias changes the response key while the reference still points to
+the same SDL declaration.
+
+### GraphQL coverage and limits
 
 The versioned `graphql-sdl-field-bindings-v1` profile records the GraphQL library
 version. It performs syntax parsing and schema construction for field resolution;

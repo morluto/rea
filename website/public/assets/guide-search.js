@@ -29,7 +29,7 @@ function initializeGuideSearch() {
 
   const locale = () => document.documentElement.lang || undefined;
   const normalize = (text) =>
-    text
+    (/^fa(?:-|$)/i.test(locale()) ? persianSearchText(text) : text)
       .normalize("NFC")
       .replaceAll(/[\u064b-\u0652]/gu, "")
       .replaceAll(/[‘’]/g, "'")
@@ -102,6 +102,7 @@ function initializeGuideSearch() {
       if (current === revision) {
         clearResults();
         setStatus(() => t("Guide search unavailable"));
+        query = undefined;
       }
     }
   }
@@ -130,19 +131,26 @@ function initializeGuideSearch() {
 
 initializeGuideSearch();
 
+function foldFullwidthAscii(text) {
+  return text.replaceAll(/[\uFF01-\uFF5E]+/gu, (run) => run.normalize("NFKC"));
+}
+
 function guideMatcher(query, normalize, labels) {
-  const terms = query.split(/\s+/).map((term) => ({
-    localized: normalize(term),
-    ascii: /^[A-Za-z]+$/.test(term) ? term.toLowerCase() : undefined,
-  }));
+  const terms = foldFullwidthAscii(query)
+    .split(/\s+/)
+    .map((term) => ({
+      localized: normalize(term),
+      ascii: /^[A-Za-z]+$/.test(term) ? term.toLowerCase() : undefined,
+    }));
   if (terms.every((term) => !term.localized)) return () => false;
   return (text) => {
     let label = labels.get(text);
     if (!label) {
+      const folded = foldFullwidthAscii(text);
       label = {
-        localized: normalize(text),
+        localized: normalize(folded),
         toolAcronyms:
-          text.match(/(?<![\p{L}\p{N}])[A-Z]{2,}(?![\p{L}\p{N}])/gu) ?? [],
+          folded.match(/(?<![\p{L}\p{N}])[A-Z]{2,}(?![\p{L}\p{N}])/gu) ?? [],
       };
       labels.set(text, label);
     }
@@ -160,4 +168,9 @@ function guideMatcher(query, normalize, labels) {
 
 function englishLabel(message, { count } = {}) {
   return message.replace("{count}", () => count);
+}
+
+function persianSearchText(text) {
+  const joined = text.replaceAll("\u200c", "");
+  return joined.replaceAll("ي", "ی").replaceAll("ك", "ک");
 }

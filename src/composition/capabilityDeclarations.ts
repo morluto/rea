@@ -61,6 +61,7 @@ import {
   UNIFFI_LIBRARY_PROVIDER,
   RELEASE_EXPOSURE_PROVIDER,
   ESP_NVS_PROVIDER,
+  SOLIDITY_METADATA_BINDING_PROVIDER,
   FIRMWARE_MMIO_PROVIDER,
   FIRMWARE_VECTOR_TABLE_PROVIDER,
   WEB_SCRIPT_EXPORT_PROVIDER,
@@ -304,6 +305,13 @@ export const CAPABILITY_DECLARATIONS = {
     providers: [
       providerBinding(EVMOLE_PROVIDER_IDENTITY, {
         group: "EVM_TOOL_CONTRACTS",
+      }),
+    ],
+  },
+  solidityMetadata: {
+    providers: [
+      providerBinding(SOLIDITY_METADATA_BINDING_PROVIDER, {
+        group: "SOLIDITY_METADATA_TOOL_CONTRACTS",
       }),
     ],
   },

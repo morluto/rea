@@ -22,6 +22,7 @@ from website_i18n import is_language_code, languages
 from website_references import (
     css_references,
     declaration_urls,
+    html_references,
     markdown_references,
     parse_markdown,
     reference_attributes,
@@ -86,8 +87,13 @@ def markdown_ids(source):
     return parser.ids.union(named_anchors, next_suffix)
 
 
+def split_browser_fragment(fragment):
+    literal, _, directive = fragment.partition(":~:")
+    return literal, directive or None
+
+
 def browser_fragment_ids(fragment):
-    literal = fragment.partition(":~:")[0]
+    literal, _ = split_browser_fragment(fragment)
     decoded = unquote(literal)
     return {literal, decoded} if literal and decoded.lower() != "top" else set()
 
@@ -166,10 +172,7 @@ def check_repository_links(root):
         source = read_utf8(path, path.relative_to(root).as_posix(), errors)
         if source is None:
             continue
-        parser = HtmlReferences()
-        parser.feed(source)
-        sources[path] = [reference for reference, _ in parser.references]
-        sources[path].extend(reference for reference, _ in parser.presentation_targets)
+        sources[path] = html_references(source, include_css=True)
     for path, references in sources.items():
         label = path.relative_to(root).as_posix()
         for reference, url, requires_directory in checked_references(references, label, errors):
@@ -430,12 +433,42 @@ class HtmlReferences(PageMetadata):
         self.text.append(data)
 
 
-def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None, edition_codes=None):
+def checked_png_info(path, label, kind, *, expected_size=None):
+    from PIL import Image
+
+    try:
+        with path.open("rb") as stream, Image.open(stream, formats=["PNG"]) as image:
+            if expected_size is not None and image.size != expected_size:
+                width, height = expected_size
+                raise ValueError(f"{kind} must be a {width} × {height} PNG: {label}")
+            image.verify()
+            stream.seek(-len(PNG_END_CHUNK), SEEK_END)
+            if stream.read(len(PNG_END_CHUNK)) != PNG_END_CHUNK:
+                raise ValueError(f"{kind} PNG has an invalid end chunk: {label}")
+            with Image.open(stream, formats=["PNG"]) as pixels:
+                pixels.load()
+                return pixels.info
+    except (OSError, SyntaxError, Image.DecompressionBombError) as error:
+        raise ValueError(f"{kind} PNG is invalid: {label}: {error}") from error
+
+
+def check_contributor_grid(directory):
+    people = ranked_contributors(read_contributors(directory / "people.json"))
+    from website_contributor_grid import grid_size
+    info = checked_png_info(directory / "avatars.png", "contributors/avatars.png", "Contributor grid",
+                            expected_size=grid_size(len(people)))
+    if info.get("contributor_ids") != ",".join(str(p["id"]) for p in people):
+        raise ValueError("Contributor grid differs from the directory; refresh contributors.")
+
+
+def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None, edition_codes=None, rtl_codes=None):
     """Verify route-specific canonicals, sharing assets and the generated sitemap."""
     errors = []
     if resolve_target is None:
         resolve_target = checked_path_resolver(errors)
     indexable = set()
+    if rtl_codes is None:
+        rtl_codes = {"ar", "fa"}
     unreadable_urls = {page_url(site, path) for path in unreadable}
     titles = set()
     previews = {"assets/rea-social-card.png"}
@@ -455,7 +488,7 @@ def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None, ed
             errors.append(f"{label}: needs lang={expected_language} and exactly one h1")
         if page.h1_count != 1:
             errors.append(f"{label}: needs exactly one h1")
-        if expected_language in ("ar", "fa") and not page.translation_fallback and (page.direction or "").lower() != "rtl":
+        if expected_language in rtl_codes and not page.translation_fallback and (page.direction or "").lower() != "rtl":
             errors.append(f"{label}: needs dir=rtl")
         if label in NOTES_FIXTURES and not page.noindex:
             errors.append(
@@ -518,7 +551,7 @@ def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None, ed
             if page.alternates.get(page_language) != url:
                 errors.append(f"{label}: hreflang must include its own canonical")
             english_url = page_url(site, site / relative)
-            if page_language != "en" and "en" in page.alternates and page.alternates["en"] != english_url:
+            if page_language != "en" and page.alternates.get("en") != english_url:
                 errors.append(f"{label}: hreflang=en must point to {english_url}")
             if "x-default" in page.alternates and page.alternates["x-default"] != page.alternates.get("en"):
                 errors.append(f"{label}: hreflang x-default must match the English edition")
@@ -598,26 +631,15 @@ def check_search_metadata(site, pages, unreadable=(), *, resolve_target=None, ed
                 "robots.txt: expected crawl access and one absolute rea.tools sitemap directive"
             )
 
-    from PIL import Image
     for preview in sorted(previews):
         image = site / preview
         if not image.is_file():
             errors.append(f"Social preview PNG is missing: {preview}; run scripts/prepare-website.py")
             continue
         try:
-            with image.open("rb") as stream, Image.open(stream, formats=["PNG"]) as card:
-                if card.size != (1200, 630):
-                    errors.append(f"Social preview must be a 1200 × 630 PNG: {preview}")
-                    continue
-                card.verify()
-                stream.seek(-len(PNG_END_CHUNK), SEEK_END)
-                if stream.read(len(PNG_END_CHUNK)) != PNG_END_CHUNK:
-                    errors.append(f"Social preview PNG has an invalid end chunk: {preview}")
-                    continue
-                with Image.open(stream, formats=["PNG"]) as pixels:
-                    pixels.load()
-        except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as error:
-            errors.append(f"Social preview PNG is invalid: {preview}: {error}")
+            checked_png_info(image, preview, "Social preview", expected_size=(1200, 630))
+        except ValueError as error:
+            errors.append(str(error))
     return len(indexable), errors
 
 
@@ -647,6 +669,7 @@ def check_guide_index(path, site, pages, errors, check_local_reference, check_fr
         errors.append(f"{label}: expected a list of guides")
         return
     routes = set()
+    targets = set()
     for position, guide in enumerate(guides, 1):
         if not (
             isinstance(guide, dict)
@@ -658,7 +681,8 @@ def check_guide_index(path, site, pages, errors, check_local_reference, check_fr
             errors.append(f"{label}: invalid guide at position {position}")
             continue
         route = guide["path"]
-        if route in routes:
+        repeated = route in routes
+        if repeated:
             errors.append(f"{label}: duplicate guide path: {route}")
         routes.add(route)
         checked = checked_reference(route, label, errors)
@@ -677,11 +701,19 @@ def check_guide_index(path, site, pages, errors, check_local_reference, check_fr
                     or (language and edition != path.parent)):
                 errors.append(f"{label}: expected an edition-relative HTML guide: {route}")
                 continue
-            for _, fragment in guide["sections"]:
-                check_fragment(target, label, f"{route}#{fragment}", fragment)
+            fragment, directive = split_browser_fragment(url.fragment)
+            if page and fragment not in page.ids and fragment not in page.named_anchors:
+                fragment = unquote(fragment)
+            destination = (target, url.query, fragment, directive)
+            if destination in targets and not repeated:
+                errors.append(f"{label}: duplicate guide path: {route}")
+            targets.add(destination)
+            section_links = (f"{route}#{fragment}" for _, fragment in guide["sections"])
+            for reference, section_url, _ in checked_references(section_links, label, errors):
+                check_fragment(target, label, reference, section_url.fragment)
 
 
-def check_site(site, *, edition_codes=None):
+def check_site(site, *, edition_codes=None, rtl_codes=None):
     """Check assets, HTML fragment destinations and SVG syntax."""
     site = site.resolve()
     errors = []
@@ -887,7 +919,7 @@ def check_site(site, *, edition_codes=None):
         if target in svg_ids and fragment not in svg_ids[target]:
             errors.append(f"{label}: missing SVG fragment: {reference}")
     indexable, metadata_errors = check_search_metadata(
-        site, pages, unreadable, resolve_target=resolve_target, edition_codes=edition_codes,
+        site, pages, unreadable, resolve_target=resolve_target, edition_codes=edition_codes, rtl_codes=rtl_codes,
     )
     errors.extend(metadata_errors)
     return len(pages), references, indexable, errors
@@ -961,6 +993,9 @@ def check_example_archive(site):
             errors = []
             for name, original in expected.items():
                 try:
+                    member = archive.getinfo(name)
+                    if member.create_system == 3 and not S_ISREG(member.external_attr >> 16):
+                        errors.append(f"Notes example ZIP needs a regular file: {name}")
                     archived = archive.read(name)
                 except (DeflateError, LZMAError, EOFError, OSError, UnicodeDecodeError) as error:
                     archived = None
@@ -986,19 +1021,18 @@ def check_example_archive(site):
 def main():
     """Run the same checks locally, on website PRs and before publishing."""
     root = Path(__file__).resolve().parent.parent
-    edition_codes = {language["code"] for language in languages(root)[1:]}
-    pages, references, indexable, errors = check_site(root / "website/_site", edition_codes=edition_codes)
+    editions = languages(root)[1:]
+    pages, references, indexable, errors = check_site(
+        root / "website/_site",
+        edition_codes={language["code"] for language in editions},
+        rtl_codes={language["code"] for language in editions if language["dir"] == "rtl"},
+    )
     errors.extend(check_example_archive(root / "website/_site"))
     errors.extend(check_publisher(root))
     errors.extend(check_repository_links(root))
     try:
         sync_pages(root, check=True)
-        from PIL import Image
-        directory = root / "website/_site/contributors"
-        people = ranked_contributors(read_contributors(directory / "people.json"))
-        with Image.open(directory / "avatars.png") as grid:
-            if grid.info.get("contributor_ids") != ",".join(str(p["id"]) for p in people):
-                errors.append("Contributor grid differs from the directory; refresh contributors.")
+        check_contributor_grid(root / "website/_site/contributors")
     except (OSError, ValueError, KeyError) as error:
         errors.append(str(error))
     if errors:

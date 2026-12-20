@@ -90,7 +90,11 @@ capture nor the partition the image came from.
 The reader checks the final 64 bytes for an `AVBf` footer when those bytes
 begin at or after the end of the last declared image component, even if they
 start before the page-rounded image end. A matching footer records its version,
-original image size, and vbmeta offset and size. The footer and the embedded
+original image size, and vbmeta offset and size. Major version 1 is supported,
+including a higher minor version such as 1.3. A footer with a higher major
+version, such as 2.0, is malformed: a limitation names the unsupported version
+(`AVB footer version 2.0 is not supported`), while `avb_footer_present` stays
+false and the other footer facts stay null. The footer and the embedded
 vbmeta remain unverified metadata; this reader does not decode that vbmeta.
 A standalone `vbmeta.img` is a separate `AVB0` image. See
 [Android Verified Boot vbmeta images](guides/firmware/android-vbmeta.md).
@@ -104,8 +108,17 @@ The reader admits at most 4,096 vendor ramdisk table entries and an entry size
 of at most 4,096 bytes. It verifies that the table dimensions agree and the
 declared bytes fit in the image before applying those limits and reading the
 table. A vendor `header_size` above 1 MiB also exceeds a capacity limit. Unsupported
-header revisions, truncated declared structures and malformed layouts all
-return `unsupported_target`. Truncated and malformed refusals carry
+header revisions, truncated declared components and overlapping ramdisk
+entries return `unsupported_target`.
+
+A version 4 vendor ramdisk table can fit in the image even when an entry
+extends beyond the ramdisk section. For example, if the only entry declares
+1 MiB in an eight-byte section, REA retains the header, `dtb` and `bootconfig`
+when present. Check the limitations for a table parsing failure. Coverage is
+`unknown` and the inventory omits the ramdisk. If two entries overlap, REA
+refuses the image even when one entry also exceeds the section.
+
+Truncated and malformed refusals carry
 `details.failure_kind` (`truncated` or `malformed`), `details.format`
 (`android-boot-image`) and, when the parser names them, `details.offset` and
 `details.field`. Truncated refusals also report `details.available_bytes` and

@@ -53,8 +53,13 @@ JADX, Kuna, Binwalk, or Unblob. Use existing prerequisites; do not install unrel
 software to repair MCP registration. For an unsupported client, use manual stdio
 registration with an existing installation’s absolute runtime and entry script, or continue through the CLI.
 
-When a person asks you to update REA, run `rea update` for a global npm or Bun
-installation. Otherwise, including a setup made with `npx rea-agents setup`, run
+When a person asks you to update REA, first identify the installation owner.
+For a Claude Code, Codex, or Cursor Marketplace plugin, use the
+[client update steps](references/connection-and-recovery.md#update-a-client-plugin)
+and then restart the agent. Reserve setup for setup-owned registrations.
+
+For a global npm or Bun installation, run `rea update`. For a setup made with
+`npx rea-agents setup`, run
 `npx rea-agents@latest setup` from a trusted directory outside the target
 project. Show its setup plan, apply it only after their approval, then ask them
 to restart this agent so it loads the new version.
@@ -262,6 +267,9 @@ explicit path or endpoint and do not need it.
     rather than a trust verdict ([APK signature guide](https://github.com/morluto/rea/blob/main/docs/apk-signature.md)).
   - EVM bytecode: `inspect_evm_interface`; selectors, arguments and mutability
     are inferred candidates ([EVM bytecode guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/evm-bytecode.md)).
+  - Whether a local Solidity metadata JSON belongs to bytecode:
+    `verify_solidity_metadata`; a match does not verify source or deployment
+    ([metadata guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/solidity-metadata.md)).
   - Go build metadata or static `(ptr, len)` strings: `inspect_go_binary`
     ([Go binary guide](https://github.com/morluto/rea/blob/main/docs/guides/native/go-binaries.md)).
   - Rust cargo-auditable dependencies: `inspect_rust_binary`; for selected
