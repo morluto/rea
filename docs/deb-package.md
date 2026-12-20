@@ -29,6 +29,15 @@ that are neither `debian-binary`, `control.tar*`, nor `data.tar*` stay in
 with the same role is also listed in `extra_member_names`, is not decoded, and
 keeps coverage partial.
 
+If `coverage.status` is `partial` while `issues` and
+`ar.extra_member_names` are both empty, check `limitations` for bytes
+after the end marker inside `control.tar` or `data.tar`. For example,
+append a 512-byte block of zeros to a complete `data.tar` before
+packaging it. Changing two bytes in that block to nonzero values leaves
+the entry list and `coverage.examined_data_bytes` unchanged but makes
+coverage partial. The limitation names the affected tar and counts the
+two nonzero bytes, even though the entire block was examined.
+
 REA reads only the first paragraph of the `control` file. The resulting
 `control` holds Package, Version (epoch, upstream, revision), Architecture,
 Maintainer, Installed-Size, Section, Priority, Homepage, the Description
