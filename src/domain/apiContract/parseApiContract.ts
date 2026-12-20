@@ -277,13 +277,21 @@ class ContractInventory {
       );
       if (!diagnosed.ok) return diagnosed;
     }
-    if (recorded.value !== undefined && Object.hasOwn(object, "requestBody"))
-      return yield* collectRequestBodyReference(
-        object.requestBody,
-        recorded.value,
-        this,
-        slot.referenced,
-      );
+    if (Object.hasOwn(object, "requestBody")) {
+      if (recorded.value !== undefined)
+        return yield* collectRequestBodyReference(
+          object.requestBody,
+          recorded.value,
+          this,
+          slot.referenced,
+        );
+      if (asRecord(object.requestBody) === undefined)
+        return this.diagnostic(
+          "invalid-operation-request-body",
+          `${slot.pointer}/requestBody`,
+          "Operation requestBody must be a Request Body or Reference Object; its reference could not be inventoried.",
+        );
+    }
     return ok(undefined);
   }
 }
@@ -477,8 +485,7 @@ function* resolveRequestBody(
       const contentTypes: string[] = [];
       let examined = 0;
       for (const mediaType in content) {
-        if (!Object.hasOwn(content, mediaType) || mediaType.startsWith("x-"))
-          continue;
+        if (!Object.hasOwn(content, mediaType)) continue;
         if (examined++ % 128 === 0) yield;
         if (asRecord(content[mediaType]) === undefined)
           return ok({ state: "unresolved", reason: "invalid-target" });

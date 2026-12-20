@@ -343,6 +343,26 @@ it("diagnoses both malformed shared methods even when inline rows take precedenc
   ]);
 });
 
+it("diagnoses a malformed shared requestBody even when the inline row wins", () => {
+  const value = report({
+    ...document({
+      "/alias": { $ref: "#/components/pathItems/Shared", get: {} },
+    }),
+    components: {
+      pathItems: { Shared: { get: { requestBody: null } } },
+    },
+  });
+  expect(value.operations.map(({ source_pointer }) => source_pointer)).toEqual([
+    "/paths/~1alias/get",
+  ]);
+  expect(value.diagnostics).toMatchObject([
+    {
+      code: "invalid-operation-request-body",
+      source_pointer: "/components/pathItems/Shared/get/requestBody",
+    },
+  ]);
+});
+
 it("charges storage once for one malformed declaration reached by many paths", () => {
   const key = "s".repeat(4000);
   const reference = `#/components/pathItems/${key}`;
@@ -737,7 +757,9 @@ it("keeps unresolved and malformed requestBody references explicit", () => {
           description: "Escaped",
           content: { "application/json": {} },
         },
-        Plain: { content: { "text/plain": {} } },
+        Plain: {
+          content: { "text/plain": {}, "x-example/binary": {} },
+        },
         Loop: { $ref: "#/components/requestBodies/Loop" },
         NoContent: { description: "No content map" },
       },
@@ -767,7 +789,7 @@ it("keeps unresolved and malformed requestBody references explicit", () => {
   expect(value.request_body_references?.[1]).not.toHaveProperty("description");
   expect(value.request_body_references?.[1]).toMatchObject({
     required: false,
-    content_types: ["text/plain"],
+    content_types: ["text/plain", "x-example/binary"],
   });
   const external = value.request_body_references?.find(
     (row) => row.path === "/external",

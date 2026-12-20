@@ -92,6 +92,70 @@ it("inventories the same declarations from the published YAML and JSON contracts
   );
 });
 
+it("inventories the same requestBody reference from JSON and YAML", async () => {
+  const document = {
+    openapi: "3.0.4",
+    info: { title: "Owned API", version: "1" },
+    paths: {
+      "/items": {
+        post: {
+          operationId: "createItem",
+          requestBody: { $ref: "#/components/requestBodies/Payload" },
+        },
+      },
+    },
+    components: {
+      requestBodies: {
+        Payload: {
+          description: "Item payload",
+          required: true,
+          content: { "application/json": {}, "x-example/binary": {} },
+        },
+      },
+    },
+  };
+  const yaml = [
+    "openapi: 3.0.4",
+    "info: {title: Owned API, version: '1'}",
+    "paths:",
+    "  /items:",
+    "    post:",
+    "      operationId: createItem",
+    "      requestBody: {$ref: '#/components/requestBodies/Payload'}",
+    "components:",
+    "  requestBodies:",
+    "    Payload:",
+    "      description: Item payload",
+    "      required: true",
+    "      content: {application/json: {}, x-example/binary: {}}",
+  ].join("\n");
+  const fromJson = contractOf(
+    await importText("contract.json", JSON.stringify(document), "openapi-json"),
+  );
+  const fromYaml = contractOf(
+    await importText("contract.yaml", yaml, "openapi-yaml"),
+  );
+  const references = (contract: typeof fromYaml) =>
+    contract.request_body_references?.map(
+      ({ operation_id: _id, ...rest }) => rest,
+    );
+  expect(references(fromYaml)).toEqual([
+    {
+      path: "/items",
+      method: "POST",
+      source_pointer: "/paths/~1items/post/requestBody/$ref",
+      reference: "#/components/requestBodies/Payload",
+      credential_redacted: false,
+      state: "resolved",
+      target_pointer: "/components/requestBodies/Payload",
+      description: "Item payload",
+      required: true,
+      content_types: ["application/json", "x-example/binary"],
+    },
+  ]);
+  expect(references(fromYaml)).toEqual(references(fromJson));
+});
+
 it("records YAML anchors, aliases, tags and comments without changing the facts", async () => {
   const text = [
     "# Anchors and comments are presentation, not declarations.",
