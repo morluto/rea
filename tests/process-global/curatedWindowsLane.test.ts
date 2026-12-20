@@ -221,7 +221,7 @@ describe("curated Windows test lane", () => {
   });
 });
 
-it("runs the three-account proof and always removes its users in the capability lane", async () => {
+it("runs both private runtime cases before the always-run Windows cleanup", async () => {
   const workflow = workflowSchema.parse(
     parse(await readFile(WORKFLOW, "utf8")),
   );
@@ -229,18 +229,23 @@ it("runs the three-account proof and always removes its users in the capability 
   const fixture = steps.findIndex(
     (step) => step.with?.name === "windows-process-boundary-fixture",
   );
-  const proof = steps.findIndex((step) =>
-    step.run?.includes(
-      "node ./scripts/verify/windows/run-hosted-private-runtime.mjs",
-    ),
+  const invocation =
+    "node ./scripts/verify/windows/run-hosted-private-runtime.mjs";
+  const proof = steps.findIndex((step) => step.run === invocation);
+  const interrupted = steps.findIndex(
+    (step) => step.run === invocation + " --interrupt-after-system-admission",
   );
-  const cleanup = steps.findIndex((step) =>
-    step.run?.includes("Remove-LocalUser"),
+  const cleanup = steps.findIndex(
+    (step) =>
+      step.run ===
+      "./scripts/verify/windows/cleanup-hosted-private-runtime.ps1",
   );
   expect(fixture).toBeGreaterThanOrEqual(0);
   expect(proof).toBeGreaterThan(fixture);
+  expect(interrupted).toBeGreaterThan(proof);
   expect(steps[proof]?.if).toBe("matrix.suite == 'capabilities'");
-  expect(cleanup).toBeGreaterThan(proof);
+  expect(steps[interrupted]?.if).toBe("matrix.suite == 'capabilities'");
+  expect(cleanup).toBeGreaterThan(interrupted);
   expect(steps[cleanup]?.if).toBe("always() && matrix.suite == 'capabilities'");
 });
 

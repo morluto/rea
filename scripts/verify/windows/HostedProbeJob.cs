@@ -89,7 +89,7 @@ public sealed class HostedProbeJob : IDisposable
         }
     }
 
-    private uint ActiveProcesses()
+    public uint ActiveProcesses()
     {
         Accounting value;
         Check(QueryInformationJobObject(job, 1, out value, Marshal.SizeOf(typeof(Accounting)), IntPtr.Zero));

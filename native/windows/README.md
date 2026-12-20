@@ -366,3 +366,8 @@ grant observers access to the private runtime itself.
 3. The owner reports success only after both identities are accounted for and
    closing the runtime twice leaves no runtime tree or damage to the junction target.
    EOF before both observations fails the check and releases the fixture.
+
+The hosted capability lane also interrupts the PowerShell launcher after SYSTEM
+joins its Job Object. The owner confirms that the published runtime remains
+readable with observer shutdown unconfirmed. Runner cleanup verifies the temporary
+accounts and scheduled tasks from both hosted cases are gone.

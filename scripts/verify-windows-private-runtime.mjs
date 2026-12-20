@@ -11,6 +11,7 @@ import {
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { verifierFailureReasons } from "./lib/verifier-cleanup.mjs";
 import { bindVerifierCommandInterruption } from "./lib/verifier-command-interruption.mjs";
 import {
   VerifierFixture,
@@ -161,6 +162,14 @@ try {
   });
   await withVerifierFixture(fixture, qualify);
   interruption.throwIfInterrupted();
+} catch (cause) {
+  if (hosted)
+    process.stderr.write(
+      "Hosted owner failures: " +
+        JSON.stringify(verifierFailureReasons(cause)) +
+        "\n",
+    );
+  throw cause;
 } finally {
   interruption.finish();
 }

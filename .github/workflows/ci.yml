@@ -1245,20 +1245,15 @@ jobs:
         timeout-minutes: 5
         shell: pwsh
         run: node ./scripts/verify/windows/run-hosted-private-runtime.mjs
-      - name: Remove private runtime qualification accounts and task
+      - name: Interrupt the private runtime verifier after SYSTEM admission
+        if: matrix.suite == 'capabilities'
+        timeout-minutes: 5
+        shell: pwsh
+        run: node ./scripts/verify/windows/run-hosted-private-runtime.mjs --interrupt-after-system-admission
+      - name: Confirm private runtime qualification account and task cleanup
         if: always() && matrix.suite == 'capabilities'
         shell: pwsh
-        run: |
-          $failures = @()
-          if ($env:REA_PROBE_TASK) {
-            $task = Get-ScheduledTask -TaskName $env:REA_PROBE_TASK -ErrorAction Continue -ErrorVariable +failures
-            if ($task.State -in 'Running','Queued') { $task | Stop-ScheduledTask -ErrorAction Continue -ErrorVariable +failures }
-            Unregister-ScheduledTask -TaskName $env:REA_PROBE_TASK -Confirm:$false -ErrorAction Continue -ErrorVariable +failures
-          }
-          foreach ($name in $env:REA_PROBE_PEER_NAME, $env:REA_PROBE_OWNER_NAME) {
-            if ($name) { Remove-LocalUser -Name $name -ErrorAction Continue -ErrorVariable +failures }
-          }
-          if ($failures) { throw 'Private runtime qualification cleanup failed.' }
+        run: ./scripts/verify/windows/cleanup-hosted-private-runtime.ps1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: matrix.suite == 'capabilities'
         with:
