@@ -104,7 +104,7 @@ describe("development test runner comparison base", () => {
   it("forwards the comparison base and dry run through check:changed", async () => {
     const root = await fixture();
     const base = (await git(root, "rev-parse", "HEAD")).stdout.trim();
-    await git(root, "tag", "comparison");
+    await git(root, "branch", "comparison");
     await writeFile(join(root, "src/value.ts"), "export const value = 2;\n");
     await git(root, "add", "src/value.ts");
     await commit(root, "change dependency");
