@@ -96,7 +96,8 @@ established; an access's basis follows from its `region_kind` and whether
   and maximum 16 MiB), `max_window_instructions` (default 16, maximum 64),
   `max_representation_bytes` (default 16 MiB, maximum 64 MiB),
   `max_svd_xml_nodes` (default 200000) and `max_svd_expanded_chars` (default
-  1 MiB, split-immediate architectures only) report typed `details.limit`
+  1 MiB; literal-pool architectures count only peripheral array instance
+  names) report typed `details.limit`
   (`control_kind: "parameter"`) on refusal. The defaults cover a whole MCU
   application image in one call; larger inputs page with `scan_offset`.
   Misaligned or out-of-range `scan_offset` values and out-of-range

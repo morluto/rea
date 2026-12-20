@@ -159,6 +159,31 @@ describe("inspect_firmware_mmio literal-pool CLI and MCP parity", () => {
         register_offset: "0x8",
       },
     ]);
+
+    const namesRes = await client.callTool({
+      name: "inspect_firmware_mmio",
+      arguments: {
+        path: fwPath,
+        architecture: "arm-thumb",
+        base_address: "0x08000000",
+        svd_xml: arraySvd.replace("GPIO[%s]", `${"G".repeat(60)}[%s]`),
+        max_svd_expanded_chars: 128,
+      },
+    });
+    expect(namesRes.isError).toBe(true);
+    expect(
+      JSON.parse((namesRes.content[0] as { type: "text"; text: string }).text),
+    ).toMatchObject({
+      error: {
+        details: {
+          limit: {
+            control_kind: "parameter",
+            parameter: "max_svd_expanded_chars",
+            effective_value: 128,
+          },
+        },
+      },
+    });
   });
 
   it("retains complete Evidence behind summary delivery and pages accesses via inspect_analysis_view", async () => {

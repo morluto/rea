@@ -11,6 +11,7 @@ import {
   xmlFirstChildTrimmedText,
 } from "../xmlDocument.js";
 import {
+  createSvdExpansionCharge,
   formatSvdDimName,
   readSvdDeviceElement,
   svdDimIndexToken,
@@ -1597,15 +1598,23 @@ function* buildDisjointSegmentsSteps(
   return segments;
 }
 
+interface SvdPeripheralArrayAdmission {
+  readonly maxSvdNodes: number;
+  readonly remainingInstances: number;
+  readonly chargeExpandedChars: (
+    chars: number,
+  ) => ParseFailureError<"limit"> | null;
+}
+
 const svdPeripheralArrayInstances = (
   periphEl: Element,
   name: string,
   baseAddress: number,
-  maxInstances: number,
+  admission: SvdPeripheralArrayAdmission,
 ):
   | readonly { readonly name: string; readonly baseAddress: number }[]
   | "invalid"
-  | "limit" => {
+  | ParseFailureError<"limit"> => {
   const dimText = xmlFirstChildTrimmedText(periphEl, "dim");
   if (dimText === null) return [{ name, baseAddress }];
   const dim = parseUnsigned32(dimText);
@@ -1615,7 +1624,13 @@ const svdPeripheralArrayInstances = (
   if (dim > 1 && (dimIncrement === null || dimIncrement === 0)) {
     return "invalid";
   }
-  if (dim > maxInstances) return "limit";
+  if (dim > admission.remainingInstances) {
+    return decodeLimit(
+      "cmsis-svd",
+      `svd_xml peripheral arrays expand to more than max_svd_xml_nodes (${String(admission.maxSvdNodes)}) peripherals.`,
+      { name: "max_svd_xml_nodes", maximum: admission.maxSvdNodes },
+    );
+  }
   const tokenAt = svdDimIndexToken(
     dim,
     xmlFirstChildTrimmedText(periphEl, "dimIndex"),
@@ -1624,10 +1639,10 @@ const svdPeripheralArrayInstances = (
   for (let idx = 0; idx < dim; idx += 1) {
     const instanceBase = baseAddress + idx * (dimIncrement ?? 0);
     if (instanceBase > 0xffff_ffff) break;
-    instances.push({
-      name: formatSvdDimName(name, tokenAt(idx)),
-      baseAddress: instanceBase,
-    });
+    const instanceName = formatSvdDimName(name, tokenAt(idx));
+    const limitErr = admission.chargeExpandedChars(instanceName.length);
+    if (limitErr !== null) return limitErr;
+    instances.push({ name: instanceName, baseAddress: instanceBase });
   }
   return instances;
 };
@@ -1635,6 +1650,7 @@ const svdPeripheralArrayInstances = (
 function* collectRawSvdPeripheralsSteps(
   peripheralsEl: Element,
   maxSvdNodes: number,
+  chargeExpandedChars: SvdPeripheralArrayAdmission["chargeExpandedChars"],
   cursor: SvdCooperativeCursor,
 ): Generator<
   "step",
@@ -1670,22 +1686,13 @@ function* collectRawSvdPeripheralsSteps(
     if (name === null || baseText === null) continue;
     const baseAddress = parseUnsigned32(baseText);
     if (baseAddress === null) continue;
-    const instances = svdPeripheralArrayInstances(
-      periphEl,
-      name,
-      baseAddress,
-      maxSvdNodes - rawEntries.length,
-    );
+    const instances = svdPeripheralArrayInstances(periphEl, name, baseAddress, {
+      maxSvdNodes,
+      remainingInstances: maxSvdNodes - rawEntries.length,
+      chargeExpandedChars,
+    });
     if (instances === "invalid") continue;
-    if (instances === "limit") {
-      return err(
-        decodeLimit(
-          "cmsis-svd",
-          `svd_xml peripheral arrays expand to more than max_svd_xml_nodes (${String(maxSvdNodes)}) peripherals.`,
-          { name: "max_svd_xml_nodes", maximum: maxSvdNodes },
-        ),
-      );
-    }
+    if ("kind" in instances) return err(instances);
     const rawDerived = periphEl.getAttribute("derivedFrom") as string | null;
     const derivedAttr = (rawDerived ?? "").trim();
     const derivedFrom = derivedAttr.length > 0 ? derivedAttr : null;
@@ -1856,6 +1863,13 @@ function* measurePeripheralWorkSteps(
     }
   }
 
+  for (const [name, entry] of byName) {
+    const resolved = state.memo.get(entry.name);
+    if (name !== entry.name && resolved !== undefined) {
+      state.memo.set(name, resolved);
+    }
+  }
+
   const caches = {
     treeCache: new WeakMap<PersistentRegNode, Map<number, bigint>>(),
     itemCache: new WeakMap<SvdRegItemTemplate, Map<number, bigint>>(),
@@ -1902,6 +1916,8 @@ function* measurePeripheralWorkSteps(
 export function* parseSvdPeripheralSpansSteps(
   svdXml: string,
   maxSvdNodes: number = SVD_PARAMETER_BUDGETS.max_svd_xml_nodes.default_value,
+  maxExpandedChars: number = SVD_PARAMETER_BUDGETS.max_svd_expanded_chars
+    .default_value,
 ): Generator<
   "step",
   Result<SvdPeripheralProfile, SvdPeripheralParseError>,
@@ -1920,6 +1936,11 @@ export function* parseSvdPeripheralSpansSteps(
   const rawResult = yield* collectRawSvdPeripheralsSteps(
     peripheralsEl,
     maxSvdNodes,
+    createSvdExpansionCharge(
+      maxExpandedChars,
+      () =>
+        `CMSIS-SVD peripheral array names exceeded max_svd_expanded_chars (${String(maxExpandedChars)}).`,
+    ),
     cursor,
   );
   if (!rawResult.ok) return rawResult;
@@ -1983,8 +2004,14 @@ export function* parseSvdPeripheralSpansSteps(
 export const parseSvdPeripheralSpans = (
   svdXml: string,
   maxSvdNodes: number = SVD_PARAMETER_BUDGETS.max_svd_xml_nodes.default_value,
+  maxExpandedChars: number = SVD_PARAMETER_BUDGETS.max_svd_expanded_chars
+    .default_value,
 ): Result<SvdPeripheralProfile, SvdPeripheralParseError> => {
-  const steps = parseSvdPeripheralSpansSteps(svdXml, maxSvdNodes);
+  const steps = parseSvdPeripheralSpansSteps(
+    svdXml,
+    maxSvdNodes,
+    maxExpandedChars,
+  );
   let next = steps.next();
   while (!next.done) next = steps.next();
   return next.value;

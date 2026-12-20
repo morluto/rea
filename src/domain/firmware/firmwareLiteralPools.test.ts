@@ -1058,7 +1058,7 @@ describe("firmwareLiteralPools domain scanner", () => {
     }
   });
 
-  it("expands CMSIS-SVD peripheral arrays, resolves derivedFrom by the array name, and bounds instances by max_svd_xml_nodes", () => {
+  it("expands CMSIS-SVD peripheral arrays, resolves derivedFrom and qualified register references by the array name, and bounds instances and names", () => {
     const parsed = parseSvdPeripheralSpans(`<device><peripherals>
       <peripheral>
         <dim>2</dim><dimIncrement>0x400</dimIncrement>
@@ -1079,6 +1079,39 @@ describe("firmwareLiteralPools domain scanner", () => {
     expect(classifyThumbConstant(0x4002_0010, parsed.value)).toMatchObject({
       svdPeripheral: "I2S",
       svdRegisterOffset: "0x10",
+    });
+
+    const qualified = parseSvdPeripheralSpans(`<device><peripherals>
+      <peripheral>
+        <dim>2</dim><dimIncrement>0x1000</dimIncrement>
+        <name>P[%s]</name><baseAddress>0x40000000</baseAddress>
+        <registers><register><name>R</name><addressOffset>0x10</addressOffset><size>32</size></register></registers>
+      </peripheral>
+      <peripheral>
+        <name>Q</name><baseAddress>0x40010000</baseAddress>
+        <registers><register derivedFrom="P[%s].R"><name>RQ</name><addressOffset>0x20</addressOffset></register></registers>
+      </peripheral>
+    </peripherals></device>`);
+    expect(qualified.ok).toBe(true);
+    if (!qualified.ok) return;
+    expect(classifyThumbConstant(0x4001_0020, qualified.value)).toMatchObject({
+      svdPeripheral: "Q",
+      svdRegisterOffset: "0x20",
+    });
+
+    const longNames = parseSvdPeripheralSpans(
+      `<device><peripherals><peripheral><dim>4</dim><dimIncrement>0x100</dimIncrement><name>${"N".repeat(40)}[%s]</name><baseAddress>0x40000000</baseAddress></peripheral></peripherals></device>`,
+      200_000,
+      100,
+    );
+    expect(longNames).toMatchObject({
+      ok: false,
+      error: {
+        failure: {
+          kind: "limit",
+          limit: { name: "max_svd_expanded_chars", maximum: 100 },
+        },
+      },
     });
 
     const oversized = parseSvdPeripheralSpans(
