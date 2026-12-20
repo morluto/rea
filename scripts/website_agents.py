@@ -300,7 +300,7 @@ def prepare_markdown(site):
         indexable_paths.append(path)
         if path.relative_to(site).as_posix() in NOTES_FIXTURES:
             continue
-        soup = BeautifulSoup(source, "html.parser")
+        soup = BeautifulSoup(source, "html.parser", on_duplicate_attribute="ignore")
         has_payload_id = any(
             node.find_parent("template") is None for node in soup.find_all(id="section-markdown")
         )
