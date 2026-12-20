@@ -575,6 +575,16 @@ and the result includes its basis, candidates, changed dimensions, Evidence
 links, limitations, and a `changed_from` graph containing all compared nodes,
 their observations, and relationships.
 
+Check source selection before interpreting an exact digest match.
+Suppose `main.js` imports `lib.js`. Analyze the same directory once
+without a filter and once with `--source-path main.js`. In either
+comparison direction, the `javascript-asset` item for `lib.js` can have
+`match.basis: "exact-content-digest"` with `status: "unknown"` and
+`coverage` in `dimensions`. Its `limitations` explain that source analysis
+was incomplete. The digest establishes that the bytes match, but the
+narrower analysis did not examine the library's relationships. Include
+`lib.js` on both sides to compare those relationships.
+
 A matched pair whose only differing dimension is `location` counts as
 `unchanged` when both input graphs have complete coverage and its neighboring
 relationship identities are resolved. This includes an
