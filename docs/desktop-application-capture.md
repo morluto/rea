@@ -102,6 +102,15 @@ that exits at launch reports it.
 | any other text except `stop`                | Record a checkpoint named by that text                      |
 | `stop`, or the end of stdin                 | Record a final checkpoint, close the application and finish |
 
+REA trims leading and trailing whitespace from each line before it
+interprets it. A line whose trimmed text is `stop` ends the session;
+surrounding whitespace does not make it a checkpoint name.
+`checkpoint  saved file` records the name `saved file`, and the text after
+`checkpoint` and its whitespace keeps its internal spaces. A line that is
+empty after trimming takes an unnamed checkpoint. `checkpoint-2` and
+`checkpoints` do not match the `checkpoint <name>` form; each is recorded
+as the whole checkpoint name.
+
 An unnamed checkpoint is named `checkpoint-<ms>` after its time in the
 session. A name that repeats an earlier checkpoint, or is one of the capture's
 own names (`baseline`, `stop`, `time-limit`, `exit`), is refused with a

@@ -20,8 +20,9 @@ By default, both the header CRC32 and payload CRC32 must match for
 inventory to succeed. `payload.bin` contains the complete stored payload.
 Multi-file images also expose `image-0.bin`, `image-1.bin`, and so on. These
 component names are generated from table order. Components follow the zero-terminated big-endian size table, with four-byte
-padding after every nonfinal component. Script images (`boot.scr`) carry the
-same table, so their script text is `image-0.bin`. Component physical source
+padding after every nonfinal component. Script images use the same table.
+When the table declares a first component, its stored script bytes appear
+in `image-0.bin`. Component physical source
 ranges and content hashes retain precise provenance. Extraction writes the complete
 payload and every component, so multi-file output can approach twice the input
 size. Compressed payloads remain compressed.
@@ -35,6 +36,22 @@ The fixed 32-byte name field is retained as `name_bytes_hex`. `name` contains
 the UTF-8 bytes before the first NUL, or null when those bytes cannot be decoded
 exactly. For example, a producer can truncate a multibyte character at the
 32-byte boundary; replacement characters do not establish a source name.
+
+## Check whether a script component exists
+
+Before selecting `image-0.bin`, check the root's `format_metadata.type_name`
+and `sub_image_count`. A file named `boot.scr` can have `complete` coverage
+and a verified CRC without exposing a script component.
+
+| Header type  | Stored payload                           | `sub_image_count` | Children                     |
+| ------------ | ---------------------------------------- | ----------------- | ---------------------------- |
+| `script` (6) | Four zero bytes                          | 0                 | `payload.bin`                |
+| `script` (6) | Size 5, zero terminator, five data bytes | 1                 | `payload.bin`, `image-0.bin` |
+| `kernel` (2) | Same 13 bytes as above                   | 0                 | `payload.bin`                |
+
+In the first case the first size word ends the table immediately. In the
+last case the reader uses the header type and leaves the payload intact,
+even though its bytes could be read as a component table.
 
 ## Extract one component by its file range
 

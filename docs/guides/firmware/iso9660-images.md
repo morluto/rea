@@ -195,8 +195,12 @@ Rock Ridge symlinks, permissions, and directory relocation (`CL`, `PL`, and
 boot images, path tables, and extended attribute records are not decoded.
 Hybrid MBR or GPT data in the system area is not interpreted.
 
-The primary directory hierarchy is limited to eight levels, including the
+ECMA-119 limits the primary directory hierarchy to eight levels, including the
 root. [ECMA-119, §7.8.2.2](https://ecma-international.org/wp-content/uploads/ECMA-119_6th_edition_december_2025.pdf#page=22)
+REA does not enforce that recording limit: root is depth 0 and the reader
+admits deeper directories until `artifact_limits.iso9660.directory_depth`
+(default 64) is exceeded, so a nine-level primary tree inspects with complete
+coverage.
 
 When bsdtar relocates a Rock Ridge directory, it places the directory under
 `rr_moved` and leaves an empty file record at its original path. REA's
