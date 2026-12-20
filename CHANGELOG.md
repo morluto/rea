@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Avoid adding leading zeros when a list count or query total loses a digit. Thanks @Plastic-time.
+- Avoid adding leading zeros when a list count or query total loses a digit. [#22902](https://github.com/morluto/rea/pull/22902). Thanks @Plastic-time.
 
 - Preserve spaces in YAML fields that contain only blank lines. [#22860](https://github.com/morluto/rea/pull/22860). Thanks @Plastic-time.
 
