@@ -249,6 +249,69 @@ describe("canonical product catalog drift", () => {
     ]);
   });
 
+  it("checks rendered skill references and images in document order", async () => {
+    const bundle = await createTestTempDirectory("rea-skill-links-");
+    await writeFile(join(bundle, "local guide.md"), "Guide");
+    await writeFile(
+      join(bundle, "SKILL.md"),
+      [
+        '[local](local%20guide.md?view=1#intro "Guide")',
+        '[missing](missing.md "Guide")',
+        "[outside][external]",
+        '![image](picture.png "Diagram")',
+        "[public](https://example.test/guide)",
+        "[section](#intro)",
+        "",
+        "[external]: ../repo.md",
+      ].join("\n"),
+    );
+    expect(await skillReferenceIssues(bundle)).toEqual([
+      "SKILL.md: missing skill reference: missing.md",
+      "SKILL.md: reference escapes installed skill bundle: ../repo.md",
+      "SKILL.md: missing skill reference: picture.png",
+    ]);
+  });
+
+  it("skips same-document and external skill references", async () => {
+    const bundle = await createTestTempDirectory("rea-skill-external-");
+    await writeFile(
+      join(bundle, "SKILL.md"),
+      [
+        "[self]() [query](?view=1) [section](#intro)",
+        "<tel:+123456> <ftp://example.org/file>",
+        '[pic](//example.org/a.png "pic")',
+        "[drive](C:/%00)",
+      ].join("\n"),
+    );
+    expect(await skillReferenceIssues(bundle)).toEqual([
+      "SKILL.md: invalid skill reference: C:/%00",
+    ]);
+  });
+
+  it("ignores skill references in code examples", async () => {
+    const bundle = await createTestTempDirectory("rea-skill-code-");
+    await writeFile(
+      join(bundle, "SKILL.md"),
+      ["`[inline](missing.md)`", "~~~md", "[example](absent.md)", "~~~"].join(
+        "\n",
+      ),
+    );
+    expect(await skillReferenceIssues(bundle)).toEqual([]);
+  });
+
+  it("reports invalid skill references without dropping later issues", async () => {
+    const bundle = await createTestTempDirectory("rea-skill-invalid-");
+    await writeFile(
+      join(bundle, "SKILL.md"),
+      "[bad](%FF) [null](%00) [missing](later.md)",
+    );
+    expect(await skillReferenceIssues(bundle)).toEqual([
+      "SKILL.md: invalid skill reference: %FF",
+      "SKILL.md: invalid skill reference: %00",
+      "SKILL.md: missing skill reference: later.md",
+    ]);
+  });
+
   it("requires setup-client facts in the installation guide and the skill's repair list", async () => {
     const catalog = await createProductCatalog(root);
     const drifted = {
