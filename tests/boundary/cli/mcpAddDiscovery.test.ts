@@ -1,9 +1,13 @@
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { Writable } from "node:stream";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { expect } from "vitest";
+import { expect, it, vi } from "vitest";
 import { z } from "zod";
 
+import { createCli } from "../../../src/cli.js";
+import { parseCliOutputArguments } from "../../../src/cli/cliOutput.js";
+import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { registrationEnvironment } from "../../support/cli/registrationEnvironment.js";
@@ -332,3 +336,58 @@ cliTest(
     }
   },
 );
+
+it("includes the supplied stdout writer in mcp add timing", async () => {
+  const argv = [
+    "mcp",
+    "add",
+    "--agent",
+    "cursor",
+    "--bad-flag",
+    "--json",
+    "--timings",
+  ];
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const destination = new Writable({
+    write(_chunk, _encoding, callback) {
+      started.resolve();
+      void release.promise.then(() => callback());
+    },
+  });
+  const output = createCliResultOutput(
+    parseCliOutputArguments(argv),
+    destination,
+  );
+  if (output === undefined) throw new Error("Expected valid output options");
+  const cli = createCli({}, output);
+  let now = 100;
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+  const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  const fallback = vi.fn();
+  const exit = vi.fn();
+  const registration = cli.serve(argv, { stdout: fallback, exit });
+  try {
+    expect(
+      await Promise.race([
+        started.promise.then(() => true),
+        registration.then(() => false),
+      ]),
+    ).toBe(true);
+    expect(stderr).not.toHaveBeenCalled();
+    now = 300;
+    release.resolve();
+    await registration;
+    expect(fallback).not.toHaveBeenCalled();
+    expect(exit).toHaveBeenCalledExactlyOnceWith(1);
+    expect(stderr).toHaveBeenCalledExactlyOnceWith(
+      `${JSON.stringify({ rea_timings: { version: 1, command_ms: 200 } })}\n`,
+    );
+  } finally {
+    release.resolve();
+    await registration.catch(() => {});
+    stderr.mockRestore();
+    clock.mockRestore();
+    destination.destroy();
+  }
+});

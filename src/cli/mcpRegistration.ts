@@ -51,7 +51,10 @@ import { redactExplicitText } from "../domain/explicitSensitiveValues.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { startCommandTiming } from "./commandTiming.js";
-import { createCliResultOutput } from "./cliResultOutput.js";
+import {
+  createCliResultOutput,
+  type CliResultOutput,
+} from "./cliResultOutput.js";
 import {
   isMcpRegistrationCommand,
   MCP_ADD_GLOBAL_OPTIONS,
@@ -99,6 +102,7 @@ export const serveMcpRegistration = (
   global: CliGlobalArguments,
   environment: Readonly<NodeJS.ProcessEnv>,
   options: ServeOptions,
+  providedOutput?: CliResultOutput,
 ): Promise<void> | undefined => {
   if (!isMcpRegistrationCommand(global)) return undefined;
   const offset = global.command[0] === PRODUCT_IDENTITY.cliBinary ? 1 : 0;
@@ -108,6 +112,7 @@ export const serveMcpRegistration = (
       global,
       options,
       timing.duration,
+      providedOutput,
     );
     if (
       presentation === undefined ||
@@ -141,6 +146,7 @@ const createRegistrationPresentation = (
   global: CliGlobalArguments,
   options: ServeOptions,
   duration: () => string,
+  providedOutput: CliResultOutput | undefined,
 ): RegistrationPresentation | undefined => {
   const write =
     options.stdout ?? ((text: string) => process.stdout.write(text));
@@ -163,18 +169,26 @@ const createRegistrationPresentation = (
     fail();
     return undefined;
   }
-  const destination = cliResultDestination(options.stdout);
-  const result = createCliResultOutput(output, destination);
+  const result =
+    providedOutput ??
+    createCliResultOutput(output, cliResultDestination(options.stdout));
+  result?.begin(output);
   const document = async (value: unknown, failure = false) => {
     const handled = await result?.write(value, {
       command: "mcp add",
       duration: duration(),
       failure,
     });
-    if (!handled)
+    if (!handled) {
       write(
-        renderCliDocument(value, output.format, process.stdout.isTTY === true),
+        renderCliDocument(
+          value,
+          output.format,
+          result?.isTerminal ?? process.stdout.isTTY === true,
+        ),
       );
+      await providedOutput?.finish();
+    }
     if (result?.error !== undefined) fail();
   };
   return {
