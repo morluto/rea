@@ -230,6 +230,22 @@ Root `format_metadata` (`dfuse`) records:
 | `device_version`, `product_id`, `vendor_id`          | `bcdDevice`, `idProduct` and `idVendor` from the suffix                                     |
 | `suffix_crc`, `computed_crc`                         | The stored `dwCRC`, and the same CRC computed over every byte before it                     |
 
+Before using `data_bytes` to estimate how much memory an image covers,
+group the element ranges by `alternate_setting` and count each address
+once within its group. Distinct target names can share a setting.
+For example, suppose targets A and B each contain the same two bytes.
+A starts at `0x10` in setting 0.
+
+| B's setting | B's start | `data_bytes` | `overlapping_element_count` | Distinct addressed bytes |
+| ----------- | --------- | ------------ | --------------------------- | ------------------------ |
+| 0           | `0x10`    | 4            | 1                           | 2                        |
+| 1           | `0x10`    | 4            | 0                           | 4                        |
+| 0           | `0x12`    | 4            | 0                           | 4                        |
+
+All three inventories retain both files with `complete` coverage. Only
+the first reports an overlap, even though the two elements agree on
+every byte in that range.
+
 Recognition already requires `bVersion` 1 and `bcdDFU` `0x011A`, so they are
 not repeated. The DFU suffix CRC is CRC-32 without the final inversion, as
 dfu-util stores and checks it.

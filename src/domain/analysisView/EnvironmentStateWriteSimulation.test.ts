@@ -1005,6 +1005,42 @@ describe("what a read shows of a write", () => {
   });
 });
 
+describe("document write responses", () => {
+  const patch = { theme: "dark" };
+  const updated = { ...patch, lang: "en" };
+  const plan = (reply: JsonValue) =>
+    gated(
+      [
+        ["GET", "/api/settings", { theme: "light", lang: "en" }],
+        ["PATCH", "/api/settings", reply, 200, patch],
+        ["GET", "/api/settings", updated],
+      ],
+      "patch_settings",
+    );
+
+  it("requires the recorded patch when the reply echoes only that patch", () => {
+    expect(plan(patch)).toMatchObject({
+      served: true,
+      response: { shape: "recorded" },
+      body: {
+        accepted: [],
+        fixed: [{ member: "theme", sent: "dark" }],
+        required: ["theme"],
+      },
+    });
+  });
+
+  it.each([updated, { ok: true }])(
+    "allows new values with a full document or acknowledgement: %j",
+    (reply) => {
+      expect(plan(reply)).toMatchObject({
+        served: true,
+        body: { accepted: ["theme"], fixed: [], required: [] },
+      });
+    },
+  );
+});
+
 describe("document write confirmation after an overwrite", () => {
   const path = "/api/settings";
   const read = (state: JsonValue): TimedCaptureRow => ["GET", path, state];
