@@ -483,6 +483,9 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
         for url in (
             "https://github.com/example/project/blob//README.md",
             "https://github.com/example/project/tree//docs",
+            "https://github.com/example/project/tree/",
+            "https://github.com/example/project/tree/refs/heads/",
+            "https://github.com/example/project/tree/refs/tags/",
             "https://github.com/example/project/raw/refs/heads//guide.md",
             "https://raw.githubusercontent.com/example/project/refs/tags//guide.md",
         ):
