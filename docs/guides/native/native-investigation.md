@@ -945,8 +945,11 @@ allowances, and the unchanged request fails the same way.
 
 On macOS, `rea inspect-plist <path> --json` can return `target_unavailable`
 when the file is readable but cannot be decoded. For example, a file
-containing only `bplist00` has a complete binary header and no object data.
-Check the decoding message before changing the selected path. A missing or
+containing only `bplist00` or `bplist01` has a complete binary header and no
+object data. The eighth byte accepts revisions `00` and `01`; a `bplist01`
+header is normalized in copied bytes before its object table is decoded.
+Other eighth-byte values are not a binary plist signature. Check the decoding
+message before changing the selected path. A missing or
 unreadable default plist of another target reports `capability_unavailable`.
 Permission failures remain `access_denied`; output and cleanup failures retain
 their own error categories.
