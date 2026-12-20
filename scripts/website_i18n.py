@@ -580,6 +580,11 @@ def document_prose_units(document, path):
     source = document.source
     units = []
     shared_bounds = document.shared_regions.values()
+    submitted_lists = {
+        node.attrs["list"] for node in document.nodes
+        if node.namespace == "html" and node.tag == "input" and not node.in_template
+        and node.attrs.get("name") and node.attrs.get("list")
+    }
 
     def context(start):
         if any(begin < start < end for begin, end in shared_bounds):
@@ -617,6 +622,8 @@ def document_prose_units(document, path):
             owner = node.parent
             while owner and owner.tag not in {"select", "datalist"}:
                 owner = owner.parent
+            if owner and owner.tag == "datalist" and owner.attrs.get("id") in submitted_lists:
+                return
             if owner and owner.tag == "select" and owner.attrs.get("name"):
                 return
         if node.tag in PROSE and inline(node) and node.children:
