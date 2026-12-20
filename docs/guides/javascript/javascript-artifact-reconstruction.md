@@ -781,6 +781,16 @@ and the remaining text is just `{`, REA reports invalid JSON instead.
 Retrieve the complete map before drawing conclusions about original
 sources. Both cases leave the map unavailable in the application graph.
 
+An Electron `handles` edge records a registration call in source. For
+example, with `protocol` and `session` imported from Electron, both
+`protocol.handle("omitted")` and
+`session.defaultSession.protocol.handle("missing", null)` contribute to
+`normalized_result.summary.protocol_registrations` even though neither
+supplies a callable handler. The legacy call
+`protocol.registerStringProtocol("legacy", null)` contributes no edge.
+Check the `url-scheme` observation's `evidence.limitations` before treating
+a scheme as reachable or successfully registered.
+
 Only explicitly present BrowserWindow values are observations. REA does not
 substitute version-dependent Electron defaults for omitted `webPreferences`.
 Unresolved option objects, bridge keys, API objects, and IPC channel expressions
