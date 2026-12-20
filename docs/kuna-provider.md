@@ -100,7 +100,7 @@ workflows. Early single-function results have their own source limitation.
 
 A single-function decompile, inventory, string, graph or xref run that exceeds its deadline fails as `provider_timeout`, naming the setting that owns the deadline. Change the reported budget for newly accepted operations with `update_analysis_settings` using `kuna.function_timeout_ms` or `kuna.project_timeout_ms`. A project export that exceeds `REA_KUNA_PROJECT_TIMEOUT_MS` is an export failure instead: requests that need the export report `capability_unavailable` with the export's own retry guidance.
 
-PE/COFF (x86-64) is admitted beside ELF and thin Mach-O executables for x86-64, AArch64 and ARM; universal Mach-O is still rejected with a typed reason. A PE opens at its own header image base and `.pdata` bounds are kuna's, not REA's. Kuna still runs only on Linux and macOS: a native Windows host is refused before any target is opened. See [Windows with WSL2](#windows-with-wsl2) for running REA and Kuna inside WSL2.
+ELF and thin Mach-O executables are admitted for x86-64, AArch64 and ARM. PE/COFF is admitted only for x86-64; a PE image for another architecture, including 32-bit x86, reports `architecture_unsupported` before a child starts. Universal Mach-O is still rejected with a typed reason. A PE opens at its own header image base and `.pdata` bounds are kuna's, not REA's. Kuna still runs only on Linux and macOS: a native Windows host is refused before any target is opened. See [Windows with WSL2](#windows-with-wsl2) for running REA and Kuna inside WSL2.
 
 ## What Kuna answers
 
