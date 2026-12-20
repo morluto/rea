@@ -1295,6 +1295,23 @@ class AgentPublishingChecks(unittest.TestCase):
                 self.assertEqual([node.get_text(strip=True) for node in rendered.select("blockquote")], ["Actual quote"])
                 self.assertIn("<file> &copy;", [c.content for c in children if c.type == "code_inline"])
 
+    def test_reading_list_descriptions_stay_separate_in_markdown_and_section_copy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "first-investigation/index.html"
+            page.parent.mkdir()
+            page.write_text('<html><head></head><body><main><section class="article-section" id="next">'
+                            '<h2>Next</h2><ul class="reading-list"><li><a href="../faq/">Troubleshoot</a>'
+                            '<span>Check the connection.</span></li></ul><p>RE<span>A</span></p>'
+                            '</section></main></body></html>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for source in (page.with_suffix(".md").read_text(), json.loads(payload.string)["next"]):
+                rendered = BeautifulSoup(MarkdownIt().render(source), "html.parser")
+                self.assertRegex(rendered.li.get_text(), r"Troubleshoot\s+Check the connection\.")
+                self.assertEqual(rendered.li.a["href"], "https://rea.tools/faq/")
+                self.assertIn("REA", rendered.get_text())
+
     def test_markdown_preserves_content_and_resources_without_publishing_excluded_pages(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
