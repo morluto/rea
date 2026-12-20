@@ -143,3 +143,141 @@ it
     }
   },
 );
+
+const gatedWrite = (
+  tree: SafeOutputTree,
+  relativePath: string,
+  bytes: number,
+): {
+  readonly streaming: Promise<void>;
+  readonly release: () => void;
+  readonly outcome: Promise<unknown>;
+} => {
+  let release = (): void => undefined;
+  let signalStreaming = (): void => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const streaming = new Promise<void>((resolve) => {
+    signalStreaming = resolve;
+  });
+  const source = Readable.from(
+    (async function* () {
+      yield Buffer.from("partial-");
+      signalStreaming();
+      await gate;
+      yield Buffer.from("rest");
+    })(),
+  );
+  const outcome = tree.write(relativePath, source, { bytes }).then(
+    () => undefined,
+    (cause: unknown) => cause,
+  );
+  return { streaming, release, outcome };
+};
+
+it("refuses to commit a partial file from a failed write and rolls it back", async () => {
+  const root = await createTestTempDirectory("rea-tree-failed-write-");
+  const output = join(root, "output");
+  const tree = await SafeOutputTree.create(output);
+  try {
+    await expect(
+      tree.write("x.bin", Readable.from([Buffer.from("abc")]), {
+        bytes: 999,
+      }),
+    ).rejects.toMatchObject({ reason: "integrity" });
+    await expect(tree.commit()).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "output-lifecycle",
+      message: "Extraction tree contains a file whose write did not complete",
+      cause: {
+        message: "Extracted content size disagrees with inventory: x.bin",
+      },
+    });
+    expect(tree.published).toBe(false);
+    expect(await tree.rollback()).toEqual({
+      status: "complete",
+      residualPaths: [],
+    });
+    await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await tree.closeHandles();
+  }
+});
+
+it("refuses to commit while a write is in flight, then commits after it completes", async () => {
+  const root = await createTestTempDirectory("rea-tree-inflight-write-");
+  const output = join(root, "output");
+  const tree = await SafeOutputTree.create(output);
+  try {
+    const gated = gatedWrite(tree, "evidence.bin", 12);
+    await gated.streaming;
+    await expect(tree.commit()).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "output-lifecycle",
+      message: "Extraction tree has writes still in flight",
+    });
+    expect(tree.published).toBe(false);
+    gated.release();
+    expect(await gated.outcome).toBeUndefined();
+    await tree.commit();
+    expect(tree.published).toBe(true);
+    expect(await readFile(join(output, "evidence.bin"), "utf8")).toBe(
+      "partial-rest",
+    );
+    expect(await tree.rollback()).toEqual({ status: "not-required" });
+  } finally {
+    await tree.closeHandles();
+  }
+});
+
+it("waits for an in-flight write to settle before rollback removes the tree", async () => {
+  const root = await createTestTempDirectory("rea-tree-rollback-write-");
+  const output = join(root, "output");
+  const tree = await SafeOutputTree.create(output);
+  try {
+    const gated = gatedWrite(tree, "evidence.bin", 999);
+    await gated.streaming;
+    let rollbackSettled = false;
+    const rollback = tree.rollback().then((cleanup) => {
+      rollbackSettled = true;
+      return cleanup;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(rollbackSettled).toBe(false);
+    expect(await readdir(output)).toEqual(["evidence.bin"]);
+    gated.release();
+    expect(await gated.outcome).toMatchObject({ reason: "integrity" });
+    expect(await rollback).toEqual({ status: "complete", residualPaths: [] });
+    await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await tree.closeHandles();
+  }
+});
+
+it("does not poison the tree when a refused write never created a file", async () => {
+  const root = await createTestTempDirectory("rea-tree-refused-write-");
+  const output = join(root, "output");
+  const tree = await SafeOutputTree.create(output);
+  try {
+    await tree.write("payload.txt", Readable.from([Buffer.from("one")]), {
+      bytes: 3,
+    });
+    await expect(
+      tree.write("payload.txt", Readable.from([Buffer.from("two")]), {
+        bytes: 3,
+      }),
+    ).rejects.toMatchObject({
+      message: "Could not exclusively create extraction path: payload.txt",
+    });
+    await tree.write("fallback.txt", Readable.from([Buffer.from("two")]), {
+      bytes: 3,
+    });
+    await tree.commit();
+    expect(tree.published).toBe(true);
+    expect(await readFile(join(output, "payload.txt"), "utf8")).toBe("one");
+    expect(await readFile(join(output, "fallback.txt"), "utf8")).toBe("two");
+  } finally {
+    await tree.closeHandles();
+  }
+});

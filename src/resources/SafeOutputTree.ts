@@ -109,6 +109,10 @@ export class SafeOutputTree {
   readonly #pendingFiles = new Map<string, OwnedFileHandle>();
   readonly #pendingFileIdentity = new Map<string, FileIdentity>();
   readonly #openHandles = new Set<OwnedFileHandle>();
+  readonly #activeWrites = new Set<Promise<SafeOutputFile>>();
+  #writeFailure: { readonly cause: unknown } | undefined;
+  #committing = false;
+  #commitSettlement: Promise<void> | undefined;
   #published = false;
   #createdRoot = true;
   #cleanup: SafeOutputCleanup = {
@@ -261,12 +265,26 @@ export class SafeOutputTree {
     return structuredClone(this.#cleanup);
   }
 
-  async write(
+  write(
     relativePath: string,
     source: Readable,
     expected: { readonly sha256?: string | null; readonly bytes: number },
     signal?: AbortSignal,
   ): Promise<SafeOutputFile> {
+    const pending = this.#write(relativePath, source, expected, signal);
+    this.#activeWrites.add(pending);
+    return pending.finally(() => {
+      this.#activeWrites.delete(pending);
+    });
+  }
+
+  async #write(
+    relativePath: string,
+    source: Readable,
+    expected: { readonly sha256?: string | null; readonly bytes: number },
+    signal?: AbortSignal,
+  ): Promise<SafeOutputFile> {
+    let materialized = false;
     try {
       this.#assertWritable();
       if (!Number.isSafeInteger(expected.bytes) || expected.bytes < 0)
@@ -298,6 +316,7 @@ export class SafeOutputTree {
           { cause },
         );
       });
+      materialized = true;
       const ownedHandle = this.#trackHandle(handle);
       this.#pendingFiles.set(destination, ownedHandle);
       let fileIdentity = await readFileIdentity(
@@ -391,6 +410,8 @@ export class SafeOutputTree {
         );
       return { relativePath: path, sha256, bytesWritten: bytes };
     } catch (cause: unknown) {
+      if (materialized && this.#writeFailure === undefined)
+        this.#writeFailure = { cause };
       try {
         source.destroy();
       } catch {
@@ -403,6 +424,33 @@ export class SafeOutputTree {
   async commit(signal?: AbortSignal): Promise<void> {
     this.#assertWritable();
     abortIfNeeded(signal);
+    if (this.#activeWrites.size > 0)
+      throw new ArtifactReaderFailure(
+        "integrity",
+        "Extraction tree has writes still in flight",
+        { integrityCheck: "output-lifecycle" },
+      );
+    if (this.#writeFailure !== undefined)
+      throw new ArtifactReaderFailure(
+        "integrity",
+        "Extraction tree contains a file whose write did not complete",
+        {
+          integrityCheck: "output-lifecycle",
+          cause: this.#writeFailure.cause,
+        },
+      );
+    this.#committing = true;
+    const settlement = this.#commit(signal);
+    this.#commitSettlement = settlement;
+    try {
+      await settlement;
+    } finally {
+      this.#committing = false;
+      this.#commitSettlement = undefined;
+    }
+  }
+
+  async #commit(signal?: AbortSignal): Promise<void> {
     await this.#assertOwnedDirectories();
     await this.#assertExactEntries();
     abortIfNeeded(signal);
@@ -484,6 +532,8 @@ export class SafeOutputTree {
   }
 
   async rollback(): Promise<SafeOutputCleanup> {
+    if (this.#commitSettlement !== undefined)
+      await this.#commitSettlement.catch(() => undefined);
     if (this.#published) {
       await this.closeHandles();
       return structuredClone(this.#cleanup);
@@ -494,6 +544,7 @@ export class SafeOutputTree {
       status: "incomplete",
       residualPaths: [basename(this.#outputRoot)],
     };
+    await Promise.allSettled(this.#activeWrites);
     let removalFailure: unknown;
     let admitFailure: unknown;
     try {
@@ -748,6 +799,12 @@ export class SafeOutputTree {
       throw new ArtifactReaderFailure(
         "integrity",
         "Extraction tree cleanup has already started",
+        { integrityCheck: "output-lifecycle" },
+      );
+    if (this.#committing)
+      throw new ArtifactReaderFailure(
+        "integrity",
+        "Extraction tree publication has already started",
         { integrityCheck: "output-lifecycle" },
       );
   }
