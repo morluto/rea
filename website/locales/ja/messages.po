@@ -67,7 +67,7 @@ msgstr "N0zoM1z0 · 2026年10月10日"
 #: website/public/guides/browser/index.html:569
 #: website/public/guides/ghidra-ida-ai-agent/index.html:482
 #: website/public/guides/index.html:392
-#: website/public/guides/javascript/index.html:573
+#: website/public/guides/javascript/index.html:601
 #: website/public/guides/native/index.html:574
 #: website/public/guides/new-to-ai-agents/index.html:495
 #: website/public/guides/reverse-engineering-with-ai/index.html:478
@@ -4102,6 +4102,7 @@ msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}コーディングエージェ�
 
 #: website/public/guides/javascript/index.html:317
 #: website/public/guides/javascript/index.html:474
+#: website/public/guides/javascript/index.html:507
 msgctxt "page:guides/javascript/index.html"
 msgid "Copy"
 msgstr "コピー"
@@ -4202,18 +4203,7 @@ msgctxt "page:guides/javascript/index.html"
 msgid "Static application analysis"
 msgstr "アプリケーションの静的解析"
 
-#. {ph0}: <code>normalized_result.summary.ipc</code>
-#. {ph1}: <code>normalized_result.graph</code>
-#: website/public/guides/javascript/index.html:486
-#, python-brace-format
-msgctxt "page:guides/javascript/index.html"
-msgid ""
-"Replace the path with the folder you unzipped. You should find one IPC "
-"channel and one matching handler in {ph0}. Source locations are in {ph1}."
-msgstr ""
-"パスを、展開したフォルダーに置き換えてください。{ph0}に、IPCチャネルが1つと、一致するハンドラーが1つ見つかるはずです。ソースの位置は{ph1}にあります。"
-
-#: website/public/guides/javascript/index.html:492
+#: website/public/guides/javascript/index.html:495
 msgctxt "page:guides/javascript/index.html"
 msgid ""
 "For your own app, use the same command with its directory or ASAR path. An "
@@ -4222,13 +4212,13 @@ msgid ""
 msgstr ""
 "自分のアプリでは、そのディレクトリーまたはASARのパスを指定して同じコマンドを使います。エージェントは、REAの機能追跡ツールを使って、リテラル文字列、API名、IPCチャネルをたどれます。"
 
-#: website/public/guides/javascript/index.html:499
+#: website/public/guides/javascript/index.html:502
 msgctxt "page:guides/javascript/index.html"
 msgid "Inspect the CSV writer"
 msgstr "CSVの書き込み処理を調べる"
 
 #. {ph0}: <code>notes:export</code>
-#: website/public/guides/javascript/index.html:501
+#: website/public/guides/javascript/index.html:529
 #, python-brace-format
 msgctxt "page:guides/javascript/index.html"
 msgid ""
@@ -4236,7 +4226,7 @@ msgid ""
 "happens if writing the file fails?"
 msgstr "{ph0}をハンドラーまでたどってください。CSVの書き込み処理にはどの入力が渡され、ファイルの書き込みに失敗したらどうなりますか？"
 
-#: website/public/guides/javascript/index.html:507
+#: website/public/guides/javascript/index.html:535
 msgctxt "page:guides/javascript/index.html"
 msgid ""
 "Use the source locations to inspect those details. Computed channel names "
@@ -4249,7 +4239,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/guides/javascript/index.html:513
+#: website/public/guides/javascript/index.html:541
 #, python-brace-format
 msgctxt "page:guides/javascript/index.html"
 msgid ""
@@ -4263,7 +4253,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/guides/javascript/index.html:519
+#: website/public/guides/javascript/index.html:547
 #, python-brace-format
 msgctxt "page:guides/javascript/index.html"
 msgid ""
@@ -4276,7 +4266,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/guides/javascript/index.html:525
+#: website/public/guides/javascript/index.html:553
 #, python-brace-format
 msgctxt "page:guides/javascript/index.html"
 msgid ""
@@ -4320,7 +4310,7 @@ msgctxt "page:guides/javascript/index.html"
 msgid "Copy static application analysis"
 msgstr "アプリケーションの静的解析コマンドをコピー"
 
-#: website/public/guides/javascript/index.html:573
+#: website/public/guides/javascript/index.html:601
 msgctxt "page:guides/javascript/index.html"
 msgid "Back to top"
 msgstr "ページ上部へ"
@@ -14033,7 +14023,7 @@ msgstr ""
 #: website/public/guides/browser/index.html:543
 #: website/public/guides/ghidra-ida-ai-agent/index.html:456
 #: website/public/guides/index.html:366
-#: website/public/guides/javascript/index.html:547
+#: website/public/guides/javascript/index.html:575
 #: website/public/guides/native/index.html:548
 #: website/public/guides/new-to-ai-agents/index.html:469
 #: website/public/guides/reverse-engineering-with-ai/index.html:452
@@ -14063,7 +14053,7 @@ msgstr ""
 #: website/public/guides/browser/index.html:546
 #: website/public/guides/ghidra-ida-ai-agent/index.html:459
 #: website/public/guides/index.html:369
-#: website/public/guides/javascript/index.html:550
+#: website/public/guides/javascript/index.html:578
 #: website/public/guides/native/index.html:551
 #: website/public/guides/new-to-ai-agents/index.html:472
 #: website/public/guides/reverse-engineering-with-ai/index.html:455
@@ -14092,7 +14082,7 @@ msgstr "プロダクト"
 #: website/public/guides/browser/index.html:548
 #: website/public/guides/ghidra-ida-ai-agent/index.html:461
 #: website/public/guides/index.html:371
-#: website/public/guides/javascript/index.html:552
+#: website/public/guides/javascript/index.html:580
 #: website/public/guides/native/index.html:553
 #: website/public/guides/new-to-ai-agents/index.html:474
 #: website/public/guides/reverse-engineering-with-ai/index.html:457
@@ -14122,7 +14112,7 @@ msgstr "{ph0}はじめる{ph1}"
 #: website/public/guides/browser/index.html:549
 #: website/public/guides/ghidra-ida-ai-agent/index.html:462
 #: website/public/guides/index.html:372
-#: website/public/guides/javascript/index.html:553
+#: website/public/guides/javascript/index.html:581
 #: website/public/guides/native/index.html:554
 #: website/public/guides/new-to-ai-agents/index.html:475
 #: website/public/guides/reverse-engineering-with-ai/index.html:458
@@ -14152,7 +14142,7 @@ msgstr "{ph0}ガイド{ph1}"
 #: website/public/guides/browser/index.html:550
 #: website/public/guides/ghidra-ida-ai-agent/index.html:463
 #: website/public/guides/index.html:373
-#: website/public/guides/javascript/index.html:554
+#: website/public/guides/javascript/index.html:582
 #: website/public/guides/native/index.html:555
 #: website/public/guides/new-to-ai-agents/index.html:476
 #: website/public/guides/reverse-engineering-with-ai/index.html:459
@@ -14182,7 +14172,7 @@ msgstr "{ph0}事例{ph1}"
 #: website/public/guides/browser/index.html:552
 #: website/public/guides/ghidra-ida-ai-agent/index.html:465
 #: website/public/guides/index.html:375
-#: website/public/guides/javascript/index.html:556
+#: website/public/guides/javascript/index.html:584
 #: website/public/guides/native/index.html:557
 #: website/public/guides/new-to-ai-agents/index.html:478
 #: website/public/guides/reverse-engineering-with-ai/index.html:461
@@ -14210,7 +14200,7 @@ msgstr "{ph0}ドキュメント{ph1}"
 #: website/public/guides/browser/index.html:556
 #: website/public/guides/ghidra-ida-ai-agent/index.html:469
 #: website/public/guides/index.html:379
-#: website/public/guides/javascript/index.html:560
+#: website/public/guides/javascript/index.html:588
 #: website/public/guides/native/index.html:561
 #: website/public/guides/new-to-ai-agents/index.html:482
 #: website/public/guides/reverse-engineering-with-ai/index.html:465
@@ -14239,7 +14229,7 @@ msgstr "コミュニティ"
 #: website/public/guides/browser/index.html:560
 #: website/public/guides/ghidra-ida-ai-agent/index.html:473
 #: website/public/guides/index.html:383
-#: website/public/guides/javascript/index.html:564
+#: website/public/guides/javascript/index.html:592
 #: website/public/guides/native/index.html:565
 #: website/public/guides/new-to-ai-agents/index.html:486
 #: website/public/guides/reverse-engineering-with-ai/index.html:469
@@ -14269,7 +14259,7 @@ msgstr "{ph0}X{ph1}"
 #: website/public/guides/browser/index.html:561
 #: website/public/guides/ghidra-ida-ai-agent/index.html:474
 #: website/public/guides/index.html:384
-#: website/public/guides/javascript/index.html:565
+#: website/public/guides/javascript/index.html:593
 #: website/public/guides/native/index.html:566
 #: website/public/guides/new-to-ai-agents/index.html:487
 #: website/public/guides/reverse-engineering-with-ai/index.html:470
@@ -14299,7 +14289,7 @@ msgstr "{ph0}貢献者{ph1}"
 #: website/public/guides/browser/index.html:565
 #: website/public/guides/ghidra-ida-ai-agent/index.html:478
 #: website/public/guides/index.html:388
-#: website/public/guides/javascript/index.html:569
+#: website/public/guides/javascript/index.html:597
 #: website/public/guides/native/index.html:570
 #: website/public/guides/new-to-ai-agents/index.html:491
 #: website/public/guides/reverse-engineering-with-ai/index.html:474
@@ -16893,6 +16883,59 @@ msgstr ""
 msgctxt "page:get-started/index.html"
 msgid "Node.js + npm {ph0}and system tools{ph1}"
 msgstr "Node.js + npm {ph0}とシステムツール{ph1}"
+
+#: website/public/guides/javascript/index.html:507
+msgctxt "page:guides/javascript/index.html"
+msgid "Copy the export channel trace"
+msgstr "エクスポート用のチャネルをたどるコマンドをコピー"
+
+#. {ph0}: <code>notes:export</code>
+#: website/public/guides/javascript/index.html:503
+#, python-brace-format
+msgctxt "page:guides/javascript/index.html"
+msgid "From the same directory, trace {ph0}."
+msgstr "同じディレクトリから {ph0} をたどります。"
+
+#. {ph0}: <code>notes-trace.json</code>
+#. {ph1}: <code>normalized_result.graph.nodes</code>
+#. {ph2}: <code>preload.js:4</code>
+#. {ph3}: <code>main.js:8</code>
+#: website/public/guides/javascript/index.html:522
+#, python-brace-format
+msgctxt "page:guides/javascript/index.html"
+msgid ""
+"In {ph0}, look in {ph1} for the channel and handler. Their observations give"
+" source ranges in {ph2} and {ph3}."
+msgstr ""
+"{ph0} を開き、{ph1} でチャネルとハンドラーを探します。それぞれの観察記録に、{ph2} と {ph3} "
+"のどの範囲が該当するかが示されています。"
+
+#. {ph0}: <code>notes-evidence.json</code>
+#. {ph1}: <code>normalized_result.summary.ipc</code>
+#. {ph2}: <code>normalized_result.graph</code>
+#: website/public/guides/javascript/index.html:488
+#, python-brace-format
+msgctxt "page:guides/javascript/index.html"
+msgid ""
+"Run this outside the unzipped folder and replace the path with that folder's"
+" path. Open {ph0} to see one IPC channel and one matching handler in {ph1}. "
+"Source locations are in {ph2}."
+msgstr ""
+"このコマンドは展開したフォルダーの外で実行します。コマンド内のパスは、そのフォルダーのパスに置き換えてください。{ph0} を開くと、{ph1} に "
+"IPC チャネルが 1 つと、それに対応するハンドラーが 1 つあります。ソースコードの位置は {ph2} で確認できます。"
+
+#: website/public/guides/javascript/index.html:506
+msgctxt "page:guides/javascript/index.html"
+msgid "Trace the export channel"
+msgstr "エクスポート用のチャネルをたどる"
+
+#, python-brace-format
+#~ msgctxt "page:guides/javascript/index.html"
+#~ msgid ""
+#~ "Replace the path with the folder you unzipped. You should find one IPC "
+#~ "channel and one matching handler in {ph0}. Source locations are in {ph1}."
+#~ msgstr ""
+#~ "パスを、展開したフォルダーに置き換えてください。{ph0}に、IPCチャネルが1つと、一致するハンドラーが1つ見つかるはずです。ソースの位置は{ph1}にあります。"
 
 #, python-brace-format
 #~ msgctxt "page:first-investigation/index.html"

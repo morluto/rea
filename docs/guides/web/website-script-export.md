@@ -51,12 +51,16 @@ A failed rollback reports residual paths.
 ## Sources and mappings
 
 Every source is returned inline with its URL and its script/frame identity or
-request transaction and event sequence references. The result also contains
-the input capture file's byte digest, original coverage, source Evidence link when
-provided, and the persisted manifest's digest and byte count. A capture supplied
-as Evidence has a null `capture_path` and `capture_sha256`; `source_evidence_id`
-names the complete record that was read. A saved Evidence
-envelope must have a valid semantic identifier and matching operation.
+request transaction and event sequence references. The result also records the
+original coverage and the persisted manifest's digest and byte count.
+
+- With `capture_path`, the manifest records the file path and the SHA-256 of
+  the file bytes in `capture_path` and `capture_sha256`. A saved Evidence
+  envelope must have a valid semantic identifier and matching operation.
+  Its identifier appears in `source_evidence_id`. For a saved normalized
+  result alone, `source_evidence_id` is null.
+- With the MCP `capture` argument, `capture_path` and `capture_sha256` are
+  null. `source_evidence_id` identifies the complete record that was read.
 
 Exported `relative_path` values are relative to `analysis_input.input_path`.
 The persisted `manifest.json` contains the same inline manifest fields, excluding
@@ -80,6 +84,11 @@ its own descriptor. It does not duplicate script bytes.
   collisions, inline sources, and unrepresentable paths use unique isolated
   names with a stated reason. Missing competing sources also prevent selection
   of an apparently canonical version.
+- An empty query or fragment still counts as a variant. A lone `main.js?`
+  or `main.js#` gets `content.layout: "isolated"`. If a capture contains
+  both `main.js` and `main.js?` at the same origin and path, both get
+  distinct isolated files even when their SHA-256 digests match. Use each
+  manifest entry's `content.relative_path` to find its bytes.
 - Case-distinct URL spellings keep their relative paths when the destination
   filesystem can store both. If a later spelling collides at publication, that
   record is isolated while an earlier canonical spelling can remain. Read each

@@ -170,7 +170,8 @@ const isFlagOption = (field: z.ZodType): boolean =>
   isCountOption(field) || declaredOptionType(field) instanceof z.ZodBoolean;
 
 const enumValues = (field: z.ZodType): readonly string[] | undefined => {
-  const type = declaredOptionType(field);
+  const option = declaredOptionType(field);
+  const type = option instanceof z.ZodArray ? option.element : option;
   return type instanceof z.ZodEnum
     ? type.options.map((value) => String(value))
     : undefined;

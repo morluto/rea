@@ -27,6 +27,21 @@ The inline Evidence result contains the artifact path, SHA-256, and byte length.
 Repeated names retain separate chunk occurrences. Decoded tables and the Code
 header use the last occurrence of each name, matching OTP's loader; the chunk
 inventory still exposes earlier payloads and their source ranges.
+
+To verify `payload.sha256`, hash exactly the range in `payload.location`.
+The chunk's own `location` also includes the eight-byte IFF header and
+any padding to a four-byte boundary. Request both ranges for the same
+occurrence.
+
+```sh
+rea inspect-erlang-beam demo.beam --detail summary --evidence_output chunks.json \
+  --view '{"kind":"beam","collection":"chunks","names":["AtU8"],"fields":["location","payload"]}' --json
+```
+
+For example, an `AtU8` chunk at offset 12 with a 50-byte payload spans
+60 bytes. Hash bytes 20 through 69 inclusive. Bytes 70 and 71 are
+padding, and the next chunk starts at 72.
+
 The BEAM form size bounds the parsed chunks. Bytes after the form remain part
 of the artifact's byte length and SHA-256. They are unexamined by the chunk
 reader, so the report sets `coverage.status` to `partial` and gives their exact
@@ -38,8 +53,17 @@ full chunk range. `coverage.trailing_bytes` counts only bytes outside the FOR1
 form, so it can be zero when a table leaves bytes unexamined.
 
 When a selected `AtU8` or `Atom` table is decoded, `atoms` is the 1-based name table and
-`module` is atom 1. Both the pre-OTP 28 table and the OTP 28+ compact table
-(negated count, compact-encoded name lengths) are read. `exports`, `imports`, and `lambdas` resolve atom indices to
+`module` is atom 1. Check the chunk name before interpreting the length bytes.
+
+- Legacy `Atom` uses one-byte lengths and reports `atom_encoding: "latin1"`.
+  For example, the payload `00 00 00 01 02 61 ff` gives the module name
+  `aÿ`. The same payload in `AtU8` fails because `ff` is invalid UTF-8.
+- `AtU8` reports `atom_encoding: "utf8"` and accepts both the pre-OTP 28
+  table and the OTP 28+ compact table (negated count, compact-encoded name
+  lengths). The compact payload `ff ff ff ff 20 61 62` gives the module
+  name `ab` in `AtU8`. In `Atom` it yields a truncated table error.
+
+`exports`, `imports`, and `lambdas` resolve atom indices to
 those names when the table is present; unresolved indices keep `function` or
 `module` null.
 

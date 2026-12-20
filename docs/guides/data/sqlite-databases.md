@@ -184,6 +184,24 @@ the WAL identity is also necessary to interpret pending committed data. The
 SQLite engine version is reported with the observed result. Neither digest is
 a claim that the database is healthy, complete or trusted.
 
+### When identical database files return different rows
+
+Suppose a checkpoint saved an empty `settings` table and a later commit
+inserted one row into the WAL. Two copies of the main file can have the
+same `subject.identity.sha256` while only `paired.sqlite` has its matching
+`paired.sqlite-wal` sibling.
+
+```sh
+rea inspect-sqlite-database main.sqlite --table settings --detail complete --json
+rea inspect-sqlite-database paired.sqlite --table settings --detail complete --json
+```
+
+In the first result, `normalized_result.wal` is `null` and
+`normalized_result.rows.returned_rows` is 0. The second reports a WAL
+digest and returns one row. Both samples have `truncated: false`. Before
+concluding that a row disappeared, check the WAL identity and whether
+the acquisition included the matching sibling under the database's name.
+
 ## Source files and failures
 
 REA copies the selected database and existing sibling WAL to an owned private

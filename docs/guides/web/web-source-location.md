@@ -43,8 +43,16 @@ does not prove deployment authenticity or execution. Use
 
 ## Meaning of the evidence
 
-Lookup follows the greatest generated position less than or equal to the
-selected point, across lines, and returns **every** segment at that position.
+REA checks the requested position against the retained script before looking
+up a mapping. The end of a line is selectable. For example, a line containing
+`//😀` followed by CRLF ends at column 4. The emoji takes two UTF-16 code
+units and the line break adds no columns. Column 5 returns `invalid_request`
+even if the map has an earlier segment. For a missing line or column, read
+`details.issues[].path` and `maximum` to correct the selection.
+
+For a valid point, lookup follows the greatest generated position less than
+or equal to the selected point, across lines, and returns **every** segment
+at that position.
 It includes generated-only mappings. This follows
 [ECMA-426 GetOriginalPositions](https://tc39.es/ecma426/#sec-getoriginalpositions),
 with one-based lines in REA's public contract. A point result does not establish
@@ -60,6 +68,13 @@ source index and flattened index. Duplicate URLs remain distinct, including
 entries with different embedded contents. Missing source names retain a null
 resolved URL. Original coordinates outside embedded text retain the reported
 coordinates and a null offset.
+
+An `ignored: true` match still includes its mapping and any embedded source.
+Check the section-local `source_index` against that map's `ignoreList`.
+For example, with `sources: ["same.ts", "same.ts"]` and `ignoreList: [1]`,
+only the second entry is marked ignored. If the map also declares
+`x_google_ignoreList: [0]`, REA uses that list only when `ignoreList` is
+absent. An explicit `ignoreList: []` leaves both entries unmarked.
 
 Embedded content hashes identify the UTF-8 encoding of the decoded
 `sourcesContent` string, including its line endings. They do not identify an

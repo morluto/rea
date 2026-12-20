@@ -3,7 +3,7 @@ import type { Client } from "@modelcontextprotocol/client";
 import { randomBytes } from "node:crypto";
 import { readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { createCli } from "../../../src/cli.js";
 
 import {
@@ -15,12 +15,16 @@ import {
   EVIDENCE_OUTPUT_PLACEHOLDER,
 } from "../../../src/domain/agentResultBudget.js";
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
+import * as jsonSerialization from "../../../src/domain/jsonSerialization.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { publishCliAnalysisEvidence } from "../../../src/cli/analysisEvidenceDelivery.js";
 import { withCliEvidencePublication } from "../../../src/cli/cliEvidencePublication.js";
 import { createByteEntropyService } from "../../../src/composition/binaryDiagnostics/byteEntropy.js";
 import { inspectAnalysisView } from "../../../src/application/analysisView/AnalysisViewService.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import {
+  createDeferred,
+  createTestBinarySession,
+} from "../../fixtures/binarySession.js";
 import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 import { clientProjections } from "../../fixtures/mcpClientProjection.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -150,6 +154,44 @@ const pageEvidenceJson = async (
   }
   return pages.join("");
 };
+
+it("stops encoding a retained resource when its MCP read is cancelled", async () => {
+  const client = await connect();
+  const delivered = await client.callTool({
+    name: "inspect_byte_entropy",
+    arguments: await entropyTarget(1024 * 1024),
+  });
+  const { uri } = deliveryOf(delivered).link;
+  const opts = { cacheMode: "bypass" } as const;
+  const complete = await client.readResource({ uri }, opts);
+  const controller = new AbortController();
+  const serializationFinished = createDeferred<boolean>();
+  const jsonParts = jsonSerialization.jsonParts;
+  const serialize = vi.spyOn(jsonSerialization, "jsonParts");
+  serialize.mockImplementationOnce(function* (value, pretty) {
+    setImmediate(() => controller.abort());
+    let exhausted = false;
+    try {
+      yield* jsonParts(value, pretty);
+      exhausted = true;
+    } finally {
+      serializationFinished.resolve(exhausted);
+    }
+  });
+  try {
+    const outcome = await client
+      .readResource({ uri }, { ...opts, signal: controller.signal })
+      .then(
+        () => "fulfilled",
+        () => "rejected",
+      );
+    expect(outcome).toBe("rejected");
+    expect(await serializationFinished.promise).toBe(false);
+  } finally {
+    serialize.mockRestore();
+  }
+  expect(await client.readResource({ uri }, opts)).toEqual(complete);
+});
 
 it("delivers a retained summary with a cursor when complete Evidence exceeds the agent budget", async () => {
   const client = await connect();

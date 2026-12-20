@@ -42,6 +42,21 @@ response outcome (`response_code`, `response_status`, `response_reason`). Each
 entry in `stages` identifies the stage, response code and one-based source
 `line`.
 
+The first interpreted stage in file order supplies the sampled request's
+`verb` and `username`. Later stages can contribute to `verb_counts`
+without filling those fields. For example, save these lines as
+`stages.jsonl` and run `rea inspect-artifact stages.jsonl --detail complete --json`.
+
+```jsonl
+{"auditID":"r","stage":"RequestReceived"}
+{"auditID":"r","stage":"ResponseComplete","verb":"get","user":{"username":"demo"},"responseStatus":{"code":200}}
+```
+
+The histogram counts `get` once. The single sampled request has
+`verb: null` and `username: null`, even though its `response_code` is
+200 from line 2. Check the original lines for that `auditID` before
+concluding that the log lacks a verb or user.
+
 The request's `response_code` is the first non-null code in file order.
 `response_code_line` identifies its source even if the four-stage sample
 later drops that line. For example, a repeated `ResponseStarted` on line 4

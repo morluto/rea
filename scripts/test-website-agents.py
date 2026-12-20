@@ -271,13 +271,16 @@ class AgentPublishingChecks(unittest.TestCase):
             page.parent.mkdir(parents=True)
             page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
                             '<h2>Patterns</h2><p>Match <code> foo </code> or <code> a`b </code>.</p>'
+                            '<p>Run <code>echo "a  b"</code> and compare <samp>  a   b  </samp>.</p>'
                             '<p>Use <code> </code> as a delimiter.</p><pre><code>  x</code></pre>'
                             '</section></main></body></html>')
             prepare_markdown(site)
             payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
             for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
                 rendered = BeautifulSoup(render_markdown(parse_markdown(content)), "html.parser")
-                self.assertEqual([node.text for node in rendered.select("p code")], [" foo ", " a`b ", " "])
+                self.assertEqual([node.text for node in rendered.select("p code")], [
+                    " foo ", " a`b ", 'echo "a  b"', "  a   b  ", " ",
+                ])
                 self.assertEqual(rendered.select_one("pre code").text, "  x\n")
 
     def test_markdown_tables_keep_pipes_inside_evidence_cells(self):
@@ -480,7 +483,9 @@ class AgentPublishingChecks(unittest.TestCase):
             page.parent.mkdir(parents=True)
             page.write_text('<html><head></head><body><main hidden><h1>Inactive</h1></main>'
                             '<div hidden><main><h1>Archived</h1></main></div>'
-                            '<main><h1>Current</h1><section class="article-section" id="live">'
+                            '<main aria-hidden="TRUE"><h1>Obsolete</h1></main>'
+                            '<div aria-hidden="True"><main aria-hidden="false"><h1>Stale</h1></main></div>'
+                            '<main aria-hidden="false"><h1>Current</h1><section class="article-section" id="live">'
                             '<h2>Details</h2><p>Live guide</p></section></main></body></html>')
             prepare_markdown(site)
             markdown = page.with_suffix(".md").read_text()
@@ -695,15 +700,42 @@ class AgentPublishingChecks(unittest.TestCase):
             page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
                             '<h2>Guide</h2><a href="notes.pdf" aria-label="Read [notes]"><svg></svg></a>'
                             '<a href="more/" aria-label="Read&#10;&#10;notes"><svg></svg></a>'
-                            '<a href="start/" aria-label="Other">Start</a></section></main></body></html>')
+                            '<a href="labels/" aria-labelledby="action file" aria-label="Fallback"><svg></svg></a>'
+                            '<a href="start/" aria-label="Other">Start</a></section></main>'
+                            '<span id="file">[Web<em>Assembly</em>]</span>'
+                            '<span id="action"><img alt="Download" src="icon.png"></span></body></html>')
             prepare_markdown(site)
             payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
             for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
                 rendered = BeautifulSoup(MarkdownIt().render(content), "html.parser")
-                self.assertEqual([(a.text, a["href"]) for a in rendered.select("a")][:3], [
+                self.assertEqual([(a.text, a["href"]) for a in rendered.select("a")][:4], [
                     ("Read [notes]", "https://rea.tools/guides/demo/notes.pdf"),
                     ("Read notes", "https://rea.tools/guides/demo/more/"),
+                    ("Download [WebAssembly]", "https://rea.tools/guides/demo/labels/"),
                     ("Start", "https://rea.tools/guides/demo/start/"),
+                ])
+
+    def test_icon_titles_survive_removal_of_graphics_from_both_exports(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "guides/demo/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
+                            '<h2>Guide</h2><a href="a"><svg><title>Get [PDF]</title></svg></a>'
+                            '<a href="b" title="Download"><svg aria-hidden="true"><title>Arrow</title></svg></a>'
+                            '<a href="c" aria-label="Help"><svg><title>Question</title></svg></a>'
+                            '<a href="d" title="Other">Visible</a>'
+                            '<a href="e"><span hidden><svg><title>Hidden</title></svg></span>'
+                            '<span aria-hidden="true"><svg><title>Decorative</title></svg></span>'
+                            '<span><svg><title>Wrapped PDF</title></svg></span></a>'
+                            '</section></main></body></html>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
+                rendered = BeautifulSoup(MarkdownIt().render(content), "html.parser")
+                self.assertEqual([(a.text, a["href"]) for a in rendered.select("a")], [
+                    (label, "https://rea.tools/guides/demo/" + suffix)
+                    for suffix, label in zip("abcde", ["Get [PDF]", "Download", "Help", "Visible", "Wrapped PDF"], strict=True)
                 ])
 
     def test_link_labels_with_unmatched_brackets_keep_destinations(self):

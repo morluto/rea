@@ -18,15 +18,21 @@ def avatar(person):
         return ImageOps.fit(image.convert("RGBA"), (40, 40), method=Image.Resampling.LANCZOS)
 
 
+COLUMNS, STEP = 30, 42
+
+
+def grid_size(count):
+    rows = (count + COLUMNS - 1) // COLUMNS
+    return min(count, COLUMNS) * STEP, rows * STEP
+
+
 def write_avatar_grid(people, path):
-    columns, step = 30, 42
-    rows = (len(people) + columns - 1) // columns
-    grid = Image.new("RGBA", (min(len(people), columns) * step, rows * step))
+    grid = Image.new("RGBA", grid_size(len(people)))
     mask = Image.new("L", (40, 40))
     ImageDraw.Draw(mask).ellipse((0, 0, 39, 39), fill=255)
     with ThreadPoolExecutor(max_workers=8) as pool:
         for index, image in enumerate(pool.map(avatar, people)):
-            grid.paste(image, (index % columns * step, index // columns * step), mask)
+            grid.paste(image, (index % COLUMNS * STEP, index // COLUMNS * STEP), mask)
     metadata = PngInfo()
     metadata.add_text("contributor_ids", ",".join(str(person["id"]) for person in people))
     grid.save(path, format="PNG", pnginfo=metadata, optimize=True)
