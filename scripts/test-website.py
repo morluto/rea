@@ -6061,6 +6061,21 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertNotIn(("figure:inert.svg", "Key"), keys)
             self.assertNotIn(("figure:plain.svg", "Key"), keys)
 
+    def test_readiness_follows_translated_svg_use_dependencies_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/index.html"
+            figures = page.parent / "assets/figures"
+            figures.mkdir(parents=True)
+            page.write_text('<img src="assets/figures/chart.svg">')
+            (figures / "chart.svg").write_text('<svg><use href="labels.svg#text"/><image href="shared.svg"/></svg>')
+            (figures / "labels.svg").write_text('<svg><use href="chart.svg#axis"/><text id="text">Start</text></svg>')
+            template = [polib.POEntry(msgctxt="figure:" + name, msgid="Start")
+                        for name in ("labels.svg", "shared.svg")]
+            self.assertEqual(required_messages(root, page, template, runtime_labels=[]), {
+                ("figure:labels.svg", "Start"),
+            })
+
     def test_linked_figures_require_translations_even_without_an_image_tag(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
