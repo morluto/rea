@@ -21,7 +21,7 @@ import polib
 
 from website import ElementContext, HeadTitleParser, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES, SITE_ORIGIN, first_attributes, is_css_style, remove_publication_staging
 from website_references import (
-    css_references, rewrite_stylesheet_urls, SVG_URL_PRESENTATION_ATTRIBUTES,
+    css_references, rewrite_stylesheet_urls, SVG_URL_PRESENTATION_ATTRIBUTES, svg_presentation_urls,
     declaration_urls, local_reference, reference_attributes, refresh_target, rewrite_declaration_urls,
     preserve_empty_delimiters, split_reference, srcset_attribute, srcset_candidates, srcset_references,
 )
@@ -1163,6 +1163,18 @@ def embedded_stylesheet(node, source):
     return (style.text or "") + "".join(child.tail or "" for child in style)
 
 
+def presentation_edits(node, rewrite):
+    if node.namespace != "svg":
+        return
+    for name in sorted(SVG_URL_PRESENTATION_ATTRIBUTES.intersection(node.attribute_spans or ())):
+        if not node.attrs[name]:
+            continue
+        declaration = f"{name}:{node.attrs[name]}"
+        updated = rewrite_declaration_urls(declaration, rewrite)
+        if updated != declaration:
+            yield attribute_edit(node, name, updated.partition(":")[2])
+
+
 def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, available=(), figures=(), resolve_target=None):
     """Rewrite start tags against the output route without changing adjacent markup."""
     from website import head_meta_keys, link_relations, page_url
@@ -1239,6 +1251,7 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
                 if node.namespace == "svg":
                     value = escape(value, quote=False)
                 replacements.append((node.open_end, node.end_start, value))
+        replacements.extend(presentation_edits(node, rewrite_reference))
         if style := node.attrs.get("style"):
             value = rewrite_declaration_urls(style, rewrite_reference)
             if value != style:
@@ -1313,6 +1326,8 @@ def inspect_page_translation(root, path, template, *, runtime_labels=None, units
             continue
         references = [node.attrs.get(attribute) or "" for attribute in reference_attributes(node.tag)]
         references.extend(srcset_references(node.tag, node.attrs))
+        if node.namespace == "svg":
+            references.extend(svg_presentation_urls(node.attrs))
         references.extend(declaration_urls(node.attrs.get("style") or ""))
         if (stylesheet := embedded_stylesheet(node, source)) is not None:
             references.extend(css_references(stylesheet))
@@ -1478,13 +1493,10 @@ def figure_resource_edits(document, path, site, code, figures, *, resolve_target
             ))
             if updated != style:
                 yield attribute_edit(node, "style", updated)
-        for name in sorted(paints):
-            declaration = f"{name}:{node.attrs[name]}"
-            updated = rewrite_declaration_urls(declaration, lambda value: relative_reference(
+        if paints:
+            yield from presentation_edits(node, lambda value: relative_reference(
                 value, path, output, site, (), code, (), resolve_target=resolve_target,
             ))
-            if updated != declaration:
-                yield attribute_edit(node, name, updated.partition(":")[2])
         if not has_href:
             continue
         for name in ("href", "xlink:href"):
