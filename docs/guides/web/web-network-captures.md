@@ -931,6 +931,8 @@ it from the others: the plan lists its latest recordings in
 `projected_record_ordinals` and the keys in `projected_query_keys` (`name`,
 with a `value` or `absent: true`), and serving replays calls matching them and
 calls asking for fields the checked lines do not show.
+Page sizes such as `maxSize`, `max_results` and `maxResults` do not become
+replay keys when an item on another page has extra fields.
 Otherwise the tool is a recorded view
 with reason `envelope-varies`, `fields-differ` or `list-differs`; the other
 reasons are `query-body` (a query `POST`, or one the capture shows only reading),
