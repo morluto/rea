@@ -134,11 +134,14 @@ class ReadingMarkdown(MarkdownConverter):
         return super().process_text(el, parent_tags)
 
     def convert_code(self, el, text, parent_tags):
-        if "_noformat" in parent_tags or text == text.strip(" "):
-            return super().convert_code(el, text, parent_tags)
+        if "_noformat" in parent_tags or not text:
+            return text
         longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
         delimiter = "`" * (longest + 1)
-        padding = " " if text.strip(" ") else ""
+        needs_padding = text.startswith("`") or text.endswith("`") or (
+            text.startswith(" ") and text.endswith(" ") and text.strip(" ")
+        )
+        padding = " " if needs_padding else ""
         return f"{delimiter}{padding}{text}{padding}{delimiter}"
 
     convert_kbd = convert_samp = convert_code
