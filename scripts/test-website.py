@@ -4392,6 +4392,20 @@ class WebsiteTranslationChecks(unittest.TestCase):
         self.assertEqual(website_i18n.render_attributes(source, "guide", messages),
                          source.replace("Amount", "Montant", 1))
 
+    def test_prose_context_uses_only_active_shared_comments(self):
+        messages = {("page:guide", "Home"): "Accueil", ("shared", "Home"): "Sommaire"}
+        for name in ("header", "footer", "sharing"):
+            with self.subTest(region=name):
+                start = f"<!-- website:{name}:start -->"
+                end = f"<!-- website:{name}:end -->"
+                example = f'<script>const example = "{start}";</script><template>{start}</template>'
+                region = f'{start}<a>Home</a><template>{end}</template>Home{end}'
+                source = f'<body>{example}<p>Home</p>{region}<p>Home</p></body>'
+                self.assertEqual(
+                    website_i18n.render_prose(source, "guide", messages),
+                    f'<body>{example}<p>Accueil</p>{region.replace("Home", "Sommaire")}<p>Accueil</p></body>',
+                )
+
     def test_attribute_context_ignores_header_examples_in_script_and_template(self):
         source = ('<script>const example = "<!-- website:header:start -->";</script>'
                   '<img alt="Local"><template><!-- website:header:start --></template><img alt="Local">'
