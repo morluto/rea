@@ -59,6 +59,15 @@ and record a typed unsupported-compression refusal; Distribution, PackageInfo
 and Scripts inventory still appear. `Bom` is reported by presence and size
 only.
 
+For a cpio hard link, `format_metadata.extracted_size` can differ from
+the size in its own odc header. For example, take two regular files with
+device 7, inode 12 and link count 2. If `alias.txt` has no stored body
+and `original.txt` follows with eight bytes, both occurrences report
+eight bytes and extraction writes the same contents to both paths.
+Changing only the alias's device to 8 leaves it empty. Compare the
+device as well as the inode before attributing a size difference to
+missing data.
+
 When the TOC names a signature or x-signature, inventory reports the
 algorithm and the embedded certificate subject's and issuer's common names
 through `node:crypto` `X509Certificate`. Verification is always
@@ -121,8 +130,8 @@ reports `unknown` coverage, and names the first non-zero offset in the decoded
 cpio stream.
 
 Extraction writes stored XAR files and expanded members from raw or
-gzip-compressed odc cpio into the existing contained output tree. pbzx payload
-contents are not decoded.
+gzip-compressed odc cpio into a new output directory. When you set
+`--output-root`, its parent must already exist. pbzx payloads stay undecoded.
 
 ## Extract duplicate XAR paths separately
 

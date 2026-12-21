@@ -33,9 +33,8 @@ The summary carries package, SDK and permission declarations, engine
 identity, class/resource counts, the manifest's length and component counts by
 kind, exported declaration, exported default and declaration coverage. It omits
 the decoded manifest text, component rows and duplicate raw provider replies.
-On VLC 3.7.2 it was 62,118 bytes before component rows moved to the view. A
-retaining session keeps the complete original Evidence and returns a distinct
-linked `inspect_analysis_view` summary. This changes delivery, not JADX analysis.
+A retaining session keeps the complete Evidence and returns a linked
+`inspect_analysis_view` summary.
 
 Use the summary's `normalized_result.parent_evidence_id` with
 `inspect_analysis_view`, source kind `retained-evidence`, and
@@ -302,15 +301,22 @@ inherited method lookup or possible runtime dispatch. Class-only queries and
 class/method inspection still require an APK definition; an external target has
 no invented body. Unknown class/method names remain input errors.
 
-A trace lists every using node, so it grows with the target's callers: on VLC's
-`org.videolan.vlc.PlaybackService` the MCP result was 214,955 bytes, 140 KB of it
-the retained raw provider reply. An MCP call that omits `detail` returns the
-trace inline when it fits the
+Direct invoke sites retain exact DEX code-unit offsets separately from each
+containing node's unknown `dex_offset`. `direct_invokes_exhaustive: false`
+means instruction rows were bounded by the local bridge frame budget; `null`
+means the producer did not establish instruction coverage. Using-node totals
+and coverage do not imply complete instruction evidence.
+`direct_invokes_coverage` reports counts of using nodes with complete, partial,
+or unknown positions, plus the number of retained instruction sites. This
+aggregate makes position truncation visible without scanning every caller.
+
+A trace grows with the number of using nodes. An MCP call that omits
+`detail` returns the trace inline when it fits the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
 and can return a summary for larger traces. The summary includes the
 target, `total`, direct-invoke coverage and
-counts by kind, top class and package, with the 32 most referenced packages. On
-that class the summary was 5,987 bytes. Page the using nodes with
+counts by kind, top class and package, with the 32 most referenced packages.
+Page the using nodes with
 `view: {kind: "android-references", facet: ...}`, in the call with
 `detail: "summary"` or later through `inspect_analysis_view`:
 
@@ -390,16 +396,36 @@ larger results. A method summary is
 the selected body with its normalized facts and mapping annotations. A class
 summary counts methods, constructors, overloaded method names, fields, encoded
 static values and inner classes, lists overloaded method names with their
-overload counts, and keeps the mapping's identity and record counts. On VLC's
-`org.videolan.vlc.PlaybackService` (302 methods) the previous summary, the whole
-member inventory, was 70,266 bytes. Page members with
+overload counts, and keeps the mapping's identity and record counts.
+Page members with
 `view: {kind: "android-class", facet: ...}`, in the call with `detail: "summary"`
 or later through `inspect_analysis_view`:
 
-- `methods`: one row per overload with its `index`; filter by exact `names`,
-  `name_prefixes` or `constructors`.
+- `methods`: one row per overload. The row's `index` is its position in the
+  full methods array. Filter by exact `names`, `name_prefixes` or `constructors`.
 - `fields`: filter by `names`, `name_prefixes` or `static_values`.
 - `inner-classes`, and `mapping-symbols` for the selected mapping.
+
+To inspect an overload, use the row's `name` and `overload_index` together.
+For example, suppose a class lists `<init>`, `setup()`, `seek(int)` and
+`seek(long)` in that order. This view skips the constructor and starts at
+the second matching method.
+
+```json
+{
+  "kind": "android-class",
+  "facet": "methods",
+  "name_prefixes": ["se"],
+  "offset": 1,
+  "limit": 1
+}
+```
+
+The result is `seek(int)` with `index: 2` and `overload_index: 0`. Pass
+`seek --overload-index 0` to `inspect-android-method` for that APK and
+class. Using the view offset of 1 as the overload index would select
+`seek(long)`. To page to that row, keep the filter and use
+`coverage.next_offset`, which is 2 here.
 
 The reply links the complete parent's identity and digest; export it with
 `export_evidence_bundle`. CLI summaries require `--evidence_output` and return
@@ -652,8 +678,23 @@ it is an alias to an extensionless file.
 An [Android library](https://developer.android.com/studio/projects/android-library#aar-contents)
 uses an `.aar` archive. Its required manifest alone keeps it in ZIP inventory.
 If `classes.jar` is present, extract that occurrence and inspect the JAR
-separately. Those class files are JVM bytecode. A root `classes.dex` or
-numbered DEX entry still selects the Android workflow.
+separately. Those class files are JVM bytecode.
+
+A root `classes.dex` or numbered DEX entry in an AAR selects the JADX
+workflow for package, class, method and reference requests. It does not
+change the archive inventory used by `project-android-application-graph`.
+For example, inspect an AAR containing `AndroidManifest.xml` and
+`classes2.dex`.
+
+```sh
+rea inspect-artifact library.aar --detail complete --json |
+  jq -r '.normalized_result.substeps[] | select(.operation == "inventory_artifact")
+    | .evidence.normalized_result.manifest.root_format'
+```
+
+The result is `zip`. Passing that inspection to the Android graph command
+returns `invalid_request` at `root_format`. For the application graph,
+inspect the standalone APK built with the library.
 
 Existing artifact inventory/extraction tools can supply archive evidence.
 Inventory records an APK root only for ZIP bytes whose name ends in `.apk`.
@@ -704,9 +745,21 @@ so splitting the graph path would assign the same ABI directory to both.
 
 File and slice occurrences supply component endpoints. Directory trees and
 symlinks retain their identities in
-the source inventory without being classified as code files. It does not decode DEX or
-claim observed runtime calls. DEX/JVM runtime hints summarize the classified
-bytecode component lists. Framework hints match complete native library names,
+the source inventory without being classified as code files.
+
+Check each component's `format` before interpreting `runtime_families`.
+For example, package the same Java class as `assets/misnamed.dex` and
+`assets/extra.bin`. Both paths appear in `components.jvm_classes` with
+`format: "jvm-class"` and the same SHA-256. Neither appears in
+`components.dex`. The observed class format takes precedence over the
+`.dex` suffix.
+
+If both entries contain ordinary text instead, the `.dex` path alone can
+put a row with `format: "file"` in `components.dex` and add the
+`dalvik-art` runtime hint. The projection does not decode DEX or establish
+which code ran.
+
+Framework hints match complete native library names,
 such as
 `libreactnativejni.so`, `libreactnative.so`, `libhermes.so`,
 `libhermes_executor.so`, `libflutter.so`, and `libunity.so`; unrelated names
@@ -895,12 +948,3 @@ refuses to overwrite a different existing file. APK/JAR files live under ignored
 `_reference/` and are excluded from package contents. The lane exercises actual
 REA CLI and MCP results with the real engine, separately from synthetic protocol
 regressions. It needs no Gradle build, emulator, Android SDK or Ghidra.
-
-Direct invoke sites retain exact DEX code-unit offsets separately from each
-containing node's unknown `dex_offset`. `direct_invokes_exhaustive: false`
-means instruction rows were bounded by the local bridge frame budget; `null`
-means the producer did not establish instruction coverage. Using-node totals
-and coverage do not imply complete instruction evidence.
-`direct_invokes_coverage` reports counts of using nodes with complete, partial,
-or unknown positions, plus the number of retained instruction sites. This
-aggregate makes position truncation visible without scanning every caller.

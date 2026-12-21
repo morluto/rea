@@ -47,8 +47,17 @@ directory. Keep the inventory to account for such nodes.
 ## Compression, encryption and malformed input
 
 Data blocks and blocks-info tables compressed with none, LZMA, LZ4 or LZ4HC are
-supported. Other compression values keep the directory when possible and report
-unsupported coverage or an `unavailable` member read.
+supported. For other compression codes, check which part of the bundle
+uses the code. A `verified` hash on the root only confirms that REA hashed
+the bundle itself.
+
+For example, inspect a format 8 bundle containing one file, `data.txt`,
+with `inspect-artifact --detail complete --json`. With compression code 4
+on the blocks-info table, `directory_status` is `unsupported-compression`,
+`block_count` is null and there is no row for `data.txt`. With a readable
+table and code 4 on the data block instead, `directory_status` is
+`available`, `block_count` is 1 and `data.txt` has `hash_status: "unavailable"`.
+The root hash is `verified` in both inventories.
 
 UnityFS writers emit one LZMA block for a whole data stream, so a large LZMA
 bundle is often one block. A block above the per-decode budget below keeps the
@@ -78,7 +87,7 @@ In the first two cases, `block_count`, `data_start` and `data_hash` are
 `null`. The inventory leaves the bundle's contents unknown.
 
 These are malformed-input errors: a declared size that excludes the bundle's
-header, directory or data blocks; node paths outside the block stream; and
+header, directory or data blocks; member byte ranges outside the decoded block stream; and
 counts that cannot fit their table. A header cut off by the end of the file,
 or a declared size that exceeds the file, is reported as `truncated`; a short
 header also reports `details.available_bytes` and `details.required_bytes`.
@@ -168,7 +177,6 @@ UnityPy 1.24.2 raw member bytes:
 | `atlas_test`       | 2018.4.11f1, format 6 | Members match (SHA-256 `61ee5afb5f5c64f0a4f65f039d09b2509198363e713423289c895067ac215177`) |
 | `banner_1`         | 2018.4.4f1            | Members match                                                                              |
 | `char_118_yuki.ab` | 5.6.7f1               | Members match                                                                              |
-| `xinzexi_2_n_tex`  | 2017.4.37f1, LZMA     | Unverified for this change (sample not rerun); synthetic LZMA round-trips only             |
 
 UnityPy-produced repacks additionally verify format 7/8, padded and unpadded
 front tables, end tables, and LZMA directories. They are library-produced, not

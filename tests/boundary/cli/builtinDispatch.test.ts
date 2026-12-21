@@ -265,6 +265,8 @@ cliTest(
       [["--llms", "--format", "csv"], "--llms", "csv"],
       [["--llms-full", "--format", "tsv"], "--llms-full", "tsv"],
       [["doctor", "--schema", "--format", "csv"], "--schema", "csv"],
+      [["mcp", "add", "--schema", "--format", "csv"], "--schema", "csv"],
+      [["mcp", "add", "--schema", "--format", "tsv"], "--schema", "tsv"],
     ] as const) {
       const reply = await cli.run({ arguments: arguments_ });
       expect(reply.exitCode).toBe(1);
@@ -278,6 +280,10 @@ cliTest(
         },
       });
       expect(reply.stdout).not.toContain("--filter-output");
+      if (arguments_[0] === "mcp") {
+        expect(reply.stdout).not.toContain("jsonl");
+        expect(reply.stdout).toContain("--format json");
+      }
     }
   },
 );

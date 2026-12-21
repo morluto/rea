@@ -1,4 +1,4 @@
-async function initializeGitHubStars(t) {
+async function initializeGitHubStars(t, pendingLabels) {
   const link = document.querySelector(".nav-github");
   const count = link?.querySelector(".nav-github-count");
   if (count === null || count === undefined) return;
@@ -7,11 +7,15 @@ async function initializeGitHubStars(t) {
     const formatted = new Intl.NumberFormat(
       document.documentElement.lang || undefined,
     ).format(stars);
-    const label = t("REA on GitHub ({count})", { count: formatted });
     count.textContent = formatted;
     count.hidden = false;
-    link.setAttribute("aria-label", label);
-    link.setAttribute("title", label);
+    const renderLabel = () => {
+      const label = t("REA on GitHub ({count})", { count: formatted });
+      link.setAttribute("aria-label", label);
+      link.setAttribute("title", label);
+    };
+    renderLabel();
+    pendingLabels.set(link, renderLabel);
   };
   const valid = (stars) => Number.isSafeInteger(stars) && stars >= 0;
   let savedStars = null;
@@ -91,6 +95,7 @@ async function initializeWebsite() {
   }
 
   function initializeCopyButtons() {
+    distinguishCopyCommands();
     document.querySelectorAll("[data-copy]").forEach((button) => {
       const label = button.textContent;
       // Each click restarts the label's lifetime; an earlier timer must not
@@ -249,6 +254,7 @@ async function initializeWebsite() {
   }
 
   initializeBackToTop();
+  const stars = initializeGitHubStars(t, pendingLabels);
 
   try {
     ({ t: translate } = await import("./i18n.js"));
@@ -258,7 +264,7 @@ async function initializeWebsite() {
   } finally {
     pendingLabels = undefined;
   }
-  return initializeGitHubStars(t);
+  return stars;
 }
 
 function isPlainFragmentClick(event) {
@@ -283,14 +289,35 @@ function initializeSectionCopy(t, beginCopy, setCopyLabel) {
   const data = document.getElementById("section-markdown");
   if (!data) return;
   const sections = JSON.parse(data.textContent);
+  const labels = import("./heading-text.js").catch((cause) => {
+    console.error("Section heading labels unavailable", cause);
+  });
   for (const [id, markdown] of Object.entries(sections)) {
     const heading = document.getElementById(id)?.querySelector(":scope > h2");
     if (!heading) continue;
     const button = document.createElement("button");
     button.type = "button";
     button.className = "section-copy";
+    let title;
+    const updateName = (action) => {
+      if (title) button.setAttribute("aria-label", `${action}: ${title}`);
+    };
+    labels.then((module) => {
+      if (!module) return;
+      title = module.headingText(heading, (node) =>
+        node.matches("button, .anchor-btn"),
+      );
+      updateName(button.textContent);
+    });
+    const setLabel = (getText) => {
+      setCopyLabel(button, () => {
+        const action = getText();
+        updateName(action);
+        return action;
+      });
+    };
     const idleLabel = () => t("Copy section as Markdown");
-    setCopyLabel(button, idleLabel);
+    setLabel(idleLabel);
     button.setAttribute("aria-live", "polite");
     heading.after(button);
 
@@ -301,15 +328,15 @@ function initializeSectionCopy(t, beginCopy, setCopyLabel) {
       try {
         await navigator.clipboard.writeText(markdown);
         if (!isCurrent()) return;
-        setCopyLabel(button, () => t("Copied"));
+        setLabel(() => t("Copied"));
         window.clearTimeout(reset);
         reset = window.setTimeout(() => {
-          setCopyLabel(button, idleLabel);
+          setLabel(idleLabel);
         }, 2000);
       } catch {
         if (!canSelect()) return;
         window.clearTimeout(reset);
-        setCopyLabel(button, idleLabel);
+        setLabel(idleLabel);
         const field = document.createElement("textarea");
         field.className = "section-selection";
         field.readOnly = true;
@@ -324,7 +351,7 @@ function initializeSectionCopy(t, beginCopy, setCopyLabel) {
           field.remove();
         });
         field.addEventListener("keydown", (event) => {
-          if (event.key === "Escape") button.focus();
+          if (!event.defaultPrevented && event.key === "Escape") button.focus();
         });
         button.after(field);
         field.focus();
@@ -340,4 +367,22 @@ initializeWebsite().catch((cause) => {
 
 function isSameDocumentFragment(link) {
   return link.href.split("#", 1)[0] === window.location.href.split("#", 1)[0];
+}
+
+function distinguishCopyCommands() {
+  const groups = new Map();
+  for (const button of document.querySelectorAll(
+    ".code-header > span + button[data-copy][aria-label]",
+  )) {
+    const name = button.getAttribute("aria-label");
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(button);
+  }
+  for (const [name, buttons] of groups) {
+    if (buttons.length < 2) continue;
+    for (const button of buttons) {
+      const context = button.previousElementSibling?.textContent.trim();
+      if (context) button.setAttribute("aria-label", `${name}: ${context}`);
+    }
+  }
 }

@@ -39,9 +39,9 @@ start without asking:
 
 When you cannot ask, as in a headless `claude -p` run, do not stop: take
 these defaults for whatever the request leaves open, say which you took in
-your first message and in the report, and go on. Install from the Ubuntu
-archive, make a synthetic seed, skip the review, and measure each task
-within $4 in all, with the model the request names, without hardening.
+your first message and in the report, and go on. Use the Ubuntu archive and
+make a synthetic seed. Measure tasks only when the requester supplies the model
+and budget and asks for measurement.
 
 ## When you are blocked
 
@@ -787,14 +787,16 @@ Stop after three witnesses of a task and report what still fails.
 
 ## Measure
 
-Only if the requester asked for it, or by the headless default above. If
+Measure only when the requester asks for it and supplies a model and budget. If
 they wanted to review the tasks first, show them each prompt and checks and
 wait for their approval. Then `measure_build_task` each task with `bundle`,
 `task`, `model` and `budget_usd`, its share of the budget. It runs the task
 in fresh computers, 3 times, then 2 more unless they passed none or all, and
-keeps a task that passes 1 to 3 of 5 (`band: "in_band"`). It stops before a
-solve the largest cost so far would take past the budget, and writes the
-record into the bundle's `difficulty.json` and README. The solver needs a
+keeps a task that passes 1 to 3 of 5 (`band: "in_band"`). The first solve runs
+before REA has observed a cost. For each later solve, REA uses the largest
+observed cost to decide whether to start it. An individual solve can exceed
+that estimate. REA writes the record into the bundle's `difficulty.json` and
+README. The solver needs a
 model endpoint where REA starts: `LITELLM_BASE_URL` and `LITELLM_API_KEY`, or
 `base_url` and `api_key` under `[model]` in `.agentenv/config.toml`; when the
 measure says a solve did not run for want of one, tell the person what to

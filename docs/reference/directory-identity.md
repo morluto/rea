@@ -37,8 +37,9 @@ Any change to a member's content, name or kind, or an added or removed member,
 gives a new one. The identity does not depend on modification times,
 ownership, permission bits or the order the host lists entries in.
 
-The inventory result carries the same fact as `root_digest`, with
-`member_count`, and the root node's `sha256` is the root digest.
+For a complete walk, the inventory result carries the same fact as
+`root_digest`, with `member_count`, and the root node's `sha256` is the root
+digest.
 
 ## Check executable changes when digests match
 
@@ -48,8 +49,8 @@ second has mode `0755`. Both inspections report the same
 `subject.identity.sha256`.
 
 ```sh
-rea inspect-artifact a --json
-rea inspect-artifact b --json
+rea inspect-artifact a --detail complete --json
+rea inspect-artifact b --detail complete --json
 rea compare-artifacts '{"left":{"kind":"path","path":"a"},"right":{"kind":"path","path":"b"}}' --json
 ```
 
@@ -95,6 +96,13 @@ whose target cannot be read), `root_digest` is:
 A partial walk has no digest, and its Evidence subject is
 `{"kind":"unknown","reason":"not-observed"}`. A digest of only the members a
 walk reached is never presented as the directory's identity.
+
+The manifest still records `root_sha256`, and the root node its `sha256`, as a
+canonical digest over the observed child occurrences. That value is not the
+directory digest: two partial walks that omit content behind the same
+unreadable path can share it while their hidden subtrees differ, and different
+omissions alone can change it. Read `root_digest.status` and the Evidence
+subject before comparing directory identities.
 
 ## Encoding, version 1
 

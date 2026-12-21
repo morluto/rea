@@ -86,9 +86,12 @@ row keeps scope, type, optional, classifier, and exclusions as present.
 `optional` is the interpreted boolean and `optional_spelling` keeps the text as
 written, so a `${property}` value stays visible and is listed in `unresolved`
 with `field` `optional`.
-`version_kind` is `literal`, `range`, `dynamic`, `property`, or `missing`;
-`dynamic` is Gradle's `+` prefix (`1.+`) or a `latest.<status>` selector
-(`latest.release`).
+`version_kind` is `literal`, `range`, `dynamic`, `property`, or `missing`.
+For Gradle, a trailing `+` marks a dynamic selector. For example,
+`1.+` reports `dynamic`, while `+1` reports `literal`. A selector starting
+with `latest.` such as `latest.release` also reports `dynamic`. In a Maven
+POM, both `1.+` and `latest.release` report `literal`. Property references
+take precedence in both formats, so `${major}.+` reports `property`.
 
 For Gradle module metadata, `gradle` records `format_version`,
 `created_by_gradle`, and each variant's name, `org.gradle.category`,
@@ -107,6 +110,15 @@ in `thirdPartyCompatibility.artifactSelector`. REA copies the selector's
 `classifier` and `type` to the dependency row as written, corresponding to
 `<classifier>` and `<type>` in a POM. The selector must be an object. The
 `classifier` and `type` must be strings when present.
+
+Before merging apparent duplicates in `normalized_result.dependencies`,
+compare `classifier` and `type` even within one variant. For example,
+`rea inspect-maven-gradle-metadata demo.module --json` can report two
+`runtimeElements` rows for `org.lwjgl:lwjgl:3.3.3` with type `jar`.
+The classifiers `natives-linux` and `natives-macos-arm64` distinguish
+two platform requests. Removing both artifact selectors leaves two
+rows with `null` in both fields. The row count alone cannot tell you
+how many different artifacts the declarations request.
 
 The same string requirement applies to `createdBy.gradle.version`,
 `available-at.url`, `org.gradle.category` and `org.gradle.usage`. Other

@@ -2,13 +2,13 @@
 
 Use `rea inspect-artifact /absolute/path/host --json` to inventory an ordinary
 .NET single-file host and `rea extract-artifact /absolute/path/host --json` to
-materialize its members into a fresh, REA-owned output directory. With a host
-selected through `open_binary`, the corresponding MCP tools are
-`inspect_artifact` and `extract_artifact`. No .NET installation is needed for
-inspection or extraction.
+materialize its members into a fresh output directory. For MCP inspection,
+call `inspect_artifact` with the host's absolute `path`, or use a host
+selected through `open_binary`. Open the host before calling
+`extract_artifact`. Both operations work without a .NET installation.
 
-For a compact inventory, call `inspect_artifact` with `detail: "summary"`,
-then use `inspect_analysis_view` with the returned `parent_evidence_id`.
+For a compact inventory, add `detail: "summary"` to `inspect_artifact`.
+Use the returned `parent_evidence_id` with `inspect_analysis_view`.
 Inventory occurrence pages accept `logical_paths`, `occurrence_ids`, selected
 `fields`, `offset`, and `limit`; node pages accept batches of `artifact_ids`
 to retrieve expanded-byte digests. Include `format_metadata` and

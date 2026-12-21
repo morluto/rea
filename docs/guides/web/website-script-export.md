@@ -7,9 +7,18 @@ verified manifest into one caller-selected, absent directory.
 
 ## Capture and export
 
-For passive inspection, select `include_script_sources: true` (CLI:
-`--include-script-sources`). For scenarios, select
-`capture.network.response_body: true`.
+For passive MCP inspection, select `include_script_sources: true`. For scenarios,
+select `capture.network.response_body: true`. When saving a passive CLI capture,
+request complete Evidence so the file contains the records needed by the exporter.
+
+Connect an existing page through [CDP](browser-observation.md). Replace
+`TARGET_ID` with a page ID from `list-browser-targets`.
+
+```sh
+rea list-browser-targets http://127.0.0.1:9222 --json
+rea inspect-web-page http://127.0.0.1:9222 TARGET_ID \
+  --include-script-sources --detail complete --json > capture.json
+```
 
 In MCP, pass the capture as `capture`: the complete Evidence record, or a
 `{"kind": "retained-evidence", "evidence_id": ...}` reference. A reference to
@@ -42,7 +51,7 @@ The CLI returns an Evidence record. Read
 starting analysis. For example, with `jq`:
 
 ```sh
-rea export-web-scripts /analysis/capture.json /analysis/exported-scripts --json > export.json &&
+rea export-web-scripts ./capture.json /analysis/exported-scripts --json > export.json &&
   input=$(jq -er '.normalized_result.analysis_input.input_path // empty' export.json) &&
   rea analyze-javascript-application "$input" --json
 ```
@@ -123,6 +132,13 @@ its own descriptor. It does not duplicate script bytes.
   both `main.js` and `main.js?` at the same origin and path, both get
   distinct isolated files even when their SHA-256 digests match. Use each
   manifest entry's `content.relative_path` to find its bytes.
+- Keep percent escapes when matching imports to exported files. For example,
+  `chunk+one.js` can keep its `url-path` layout, while `chunk%2Bone.js` at
+  the same origin gets an `isolated` path. Decoding the second URL before
+  looking up the file can select the wrong script. To follow an import
+  of `"./chunk%2Bone.js"`, [trace the importing script](website-module-trace.md)
+  and use the `script_index` in its `captured_candidates` entry with
+  `match: "exact-reported-url"`.
 - Case-distinct URL spellings keep their relative paths when the destination
   filesystem can store both. If a later spelling collides at publication, that
   record is isolated while an earlier canonical spelling can remain. Read each

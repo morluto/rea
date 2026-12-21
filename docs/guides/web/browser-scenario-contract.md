@@ -213,11 +213,19 @@ Choose captures by the question being asked:
 - `history` or `storage`: navigation history, or cookies and web storage the
   interaction wrote. Request them only when that state is the question; they
   are never captured implicitly.
-- `after_each_step` instead of `at_end`: intermediate state between actions in
-  a multi-step scenario.
+- `after_each_step`: capture the initial state and the result of each
+  action. The final step also includes the artifacts selected by `at_end`.
 - `events` (`console`, `page-errors`, `network`, and so on): how the page
   reached its result, such as the request a search issued or an error it
   logged. Select only the event families you need.
+
+For example, with two successful actions and
+`"capture": {"after_each_step": ["dom"]}`, check
+`normalized_result.steps[].artifacts`. The DOM appears three times,
+including `scenario_start`, and the last step also captures the default
+URL. Adding `"at_end": ["accessibility"]` replaces that default. The last
+step now captures both DOM and accessibility, while `artifacts.url.state`
+is `not_requested`. The step's `after_url` is still recorded separately.
 
 Capture states are reported per artifact. An artifact you did not request is
 `not_requested`, which means REA did not look, not that the page had nothing
@@ -415,7 +423,7 @@ Later events remain available; no initial navigation is synthesized from the
 popup's current URL.
 
 Each request names the exact launch executable or loopback CDP endpoint, target,
-actions, and capture behavior. Origin filters and environment-variable names
+actions, and capture behavior. environment-variable names
 are included when the scenario needs them.
 Launch owns a temporary profile; connect mode disconnects from the selected
 external browser without closing it. The request itself defines the operation;
@@ -731,8 +739,8 @@ ends, so each `request-finished` or `request-failed` event carries `started_at`,
 the browser's wall-clock start, and `elapsed_ms`, its time from that start to
 the end of the response, when the browser reports them. The environment views
 time scenario records from these, as HAR entries are timed: the browser's start
-where it reported one, else `observed_at`, which trails it by up to tens of
-milliseconds while REA reads other responses. A duration is retained only from a
+where reported, or `observed_at` when the browser start is unavailable.
+`observed_at` records when REA saw the request event. A duration is retained only from a
 unique terminal event that reports it; missing or ambiguous durations stay
 omitted, while an explicitly reported zero remains zero. Captures made before these fields existed lack them and
 are read in record order. REA versions before them refuse captures that carry
@@ -1004,10 +1012,10 @@ For the one-shot CLI, save the complete Evidence before selecting a summary:
 rea capture-browser-scenario scenario.json --detail summary --evidence_output /absolute/path/scenario-evidence.json --json
 ```
 
-Use the returned `normalized_result.parent_evidence_id` with
-`inspect_analysis_view` source `{kind: "retained-evidence", evidence_id: "..."}`.
-For a CLI bundle, use an `evidence-file` source with its absolute path and the
-parent Evidence ID. Views read the recorded capture; they never replay actions.
+The CLI reply gives the parent ID in `summary.normalized_result.parent_evidence_id`.
+Use an `evidence-file` source with the bundle's absolute path and that ID.
+In MCP, read `normalized_result.parent_evidence_id` from the summary and use a
+`retained-evidence` source. Views read the saved capture without replaying actions.
 
 - `{kind: "summary"}` returns the same overview.
 - `{kind: "browser-scenario", collection: "steps", step_indices: [2], artifacts: ["accessibility"], offset: 0, limit: 1}` returns selected recorded steps and artifacts.

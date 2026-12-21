@@ -160,6 +160,10 @@ apps, firmware, റെക്കോർഡ് ചെയ്ത runtime, network പ
 [പിന്തുണയ്ക്കുന്ന targets-ഉം ആവശ്യകതകളും](../reference/supported-targets.md),
 [guides](https://rea.tools/ml/guides/) എന്നിവ കാണുക.
 
+Program run ചെയ്യുമ്പോഴും നിങ്ങളുടെ agent-ന് അതിനുള്ളിൽ നോക്കാം, ഉദാഹരണത്തിന്
+അതിന്റെ memory വായിക്കാൻ: Frida, അല്ലെങ്കിൽ Linux-ൽ GDB അല്ലെങ്കിൽ Rizin
+ഉപയോഗിച്ച്.
+
 <a id="choosing-a-deep-analysis-provider"></a>
 
 Native decompilation-നായി, നിങ്ങളുടെ target format-ഉം host OS-ഉം പിന്തുണയ്ക്കുന്ന

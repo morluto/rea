@@ -123,6 +123,10 @@ await test(
     const directory = mkdtempSync(join(tmpdir(), "rea-page-"));
     const source = new URL("./public/assets/page.js", import.meta.url);
     cpSync(source, join(directory, "page.js"));
+    cpSync(
+      new URL("heading-text.js", source),
+      join(directory, "heading-text.js"),
+    );
     const fake = 'await gate;\nexport const t = () => "translated";\n';
     const translationModule = pathToFileURL(join(directory, "i18n.js"));
     writeFileSync(translationModule, fake);

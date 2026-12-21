@@ -1,10 +1,12 @@
+import { headingText, isAriaHidden } from "./heading-text.js";
+
 function headingLabel(heading) {
   for (let parent = heading.parentNode; parent; parent = parent.parentNode) {
     if (
       parent.nodeType === 1 &&
       (parent.hidden ||
         parent.inert ||
-        parent.getAttribute?.("aria-hidden") === "true" ||
+        isAriaHidden(parent) ||
         (parent.tagName === "DETAILS" &&
           !parent.open &&
           !Array.from(parent.children)
@@ -13,17 +15,7 @@ function headingLabel(heading) {
     )
       return "";
   }
-  if (!heading.childNodes) return heading.textContent.trim();
-  const collect = (node) => {
-    if (node.nodeType === 3) return node.textContent;
-    if (node.nodeType !== 1 || node.hidden || node.inert) return "";
-    if (node.getAttribute("aria-hidden") === "true") return "";
-    if (["script", "style", "noscript"].includes(node.localName)) return "";
-    if (node.tagName === "BR") return " ";
-    if (node.tagName === "IMG") return node.getAttribute("alt") ?? "";
-    return Array.from(node.childNodes, collect).join("");
-  };
-  return collect(heading).replace(/\s+/g, " ").trim();
+  return headingText(heading);
 }
 
 function createElement(tag, className, attributes) {

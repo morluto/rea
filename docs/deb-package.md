@@ -29,6 +29,15 @@ that are neither `debian-binary`, `control.tar*`, nor `data.tar*` stay in
 with the same role is also listed in `extra_member_names`, is not decoded, and
 keeps coverage partial.
 
+If `coverage.status` is `partial` while `issues` and
+`ar.extra_member_names` are both empty, check `limitations` for bytes
+after the end marker inside `control.tar` or `data.tar`. For example,
+append a 512-byte block of zeros to a complete `data.tar` before
+packaging it. Changing two bytes in that block to nonzero values leaves
+the entry list and `coverage.examined_data_bytes` unchanged but makes
+coverage partial. The limitation names the affected tar and counts the
+two nonzero bytes, even though the entire block was examined.
+
 REA reads only the first paragraph of the `control` file. The resulting
 `control` holds Package, Version (epoch, upstream, revision), Architecture,
 Maintainer, Installed-Size, Section, Priority, Homepage, the Description
@@ -110,9 +119,10 @@ and returns complete Evidence when `detail` is omitted.
 
 ## Failed inspection
 
-A file that is not a Debian ar archive, a member whose declared size runs past
-EOF, or a tar header whose checksum fails reports `unsupported_target` with
-a `failure_kind` of `malformed` or `truncated`. Members and control facts
+A file that is not a Debian ar archive or a tar header whose checksum fails
+reports `unsupported_target` with a `failure_kind` of `malformed` or
+`truncated`. A member extending past EOF normally reports `truncated`,
+but a BSD inline name can hit its size limit first. Members and control facts
 already parsed stay on the refusal as partial diagnostics. A per-file pax
 header, GNU long name or long link with no following member also reports
 `malformed` and retains the preceding entries, and so does a second one of the
@@ -128,6 +138,19 @@ If the file contains `!<arch>\n` followed by only the text `debian-binary`,
 the first member header is truncated. In that case
 `details.diagnostics.partial.ar` records the complete magic and an empty
 `members` list. Recover the complete package before interpreting that list.
+
+For example, append a fourth ar member header after `debian-binary`,
+`control.tar.gz` and `data.tar.gz`. Set the member size equal to the BSD
+inline name length and keep just one byte after the header.
+
+- With `#1/4096`, `inspect-deb-package --json` reports `unsupported_target`
+  with `details.failure_kind: "truncated"`.
+- With `#1/4097`, REA reports `resource_constraint` before checking the extent.
+  Check `details.reported_limits.boundary` for `ar_member_name_bytes`.
+  Increasing `--max-ar-members` cannot raise the fixed name limit.
+
+Both refusals retain the first three names in
+`details.diagnostics.partial.ar.members`.
 
 A bzip2 or lzma control or data member is `unsupported_target`. An xz member
 whose native decoder cannot load on this platform is the same refusal. Truncated
@@ -158,7 +181,7 @@ them.
 
 ## Relationship to other tools
 
-- `inspect_artifact` recognizes a `.deb` and routes it to
-  `inspect_deb_package` without decoding Debian control or data.tar contents.
+- `inspect_artifact` recognizes a `.deb` and recommends
+  `inspect_deb_package` for the control metadata and `data.tar` inventory.
 - Desktop capture of an installed package through `dpkg-deb` is a different
   authority: this reader never launches `dpkg` and never installs the archive.

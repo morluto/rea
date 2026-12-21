@@ -30,9 +30,10 @@ length, plus ELF class, byte order, machine, and object type.
 
 `eh_frame.status` is `present`, `absent`, `incomplete`, or `unknown`. A
 present table names its source: `section` when section headers name
-`.eh_frame`, or `program` when section headers are missing and
-`PT_GNU_EH_FRAME` supplies the bytes. `location` is the file range that was
-examined. A `.eh_frame` section that is `SHT_NOBITS` or lies outside the file
+`.eh_frame`. If the section is unavailable by name, REA can follow a usable
+`.eh_frame_hdr` pointer to the bytes in a load segment. That path reports
+`program`. REA reads the header from its named section or from
+`PT_GNU_EH_FRAME`. `location` is the file range that was examined. A `.eh_frame` section that is `SHT_NOBITS` or lies outside the file
 is `incomplete` with a null `location`. One that runs past the end of the
 file is `incomplete`, `location` is clamped to its in-file bytes, and the
 records in those bytes are still decoded. Only the first `.eh_frame` and

@@ -103,8 +103,10 @@ Before applying changes, REA checks your current configuration. The plan lists:
   commands.
 
 Malformed or unsafe existing configuration blocks the whole transaction before
-Hopper installation or any file write. Declining or pressing Ctrl-C makes no
-changes. Client configuration files and bundled skill files have separate
+Hopper installation or any file write. Declining or pressing Ctrl-C before
+approval leaves the plan unapplied. If you interrupt an approved setup, read
+its reported outcomes and backup paths before retrying. Client configuration
+files and bundled skill files have separate
 publication and recovery paths; the guarantees in this paragraph apply to
 client configuration. See [skill destinations](#skill-destinations) for skill
 rollback limits. Agent configuration writes preserve unrelated entries and comments,
@@ -276,9 +278,8 @@ Setup records MCP registrations that launch the installation performing setup
 directly: its absolute JavaScript runtime and entry script, followed by `mcp`
 (see [MCP Registry](#mcp-registry)). Client starts therefore run that
 installation instead of resolving a package. In the same plan, setup installs
-the matching skill and on-demand references and adds
-`startup_timeout_sec = 30` for Codex and Grok Build when no positive timeout
-is already configured. Codex also receives a
+the matching skill and on-demand references. It sets a 30-second minimum
+`startup_timeout_sec` for Codex and Grok Build. Codex also receives a
 `tool_timeout_sec` derived from known provider startup plus operation headroom.
 
 ## Limit REA to one project or agent profile
@@ -463,6 +464,21 @@ A scoped report has `scope.mode: "explicit"`. Its `scope_checks` determine
 `healthy` and the exit status. Other checks appear in `informational_checks`;
 `environment_healthy` summarizes the full audit. `--target` adds a target check,
 but the report remains audit-wide unless a scope option is also supplied.
+
+If a workflow requires both an agent registration and Ghidra, check them
+together. For example, a working Qwen Code registration can pass the first
+check even when its saved `GHIDRA_INSTALL_DIR` points to a missing directory.
+
+```sh
+rea doctor --client qwen_code --json
+rea doctor --client qwen_code --provider ghidra --json
+```
+
+In that case, the second command exits 1. Look through `scope_checks` for
+`ghidra-installation`. The row named `ghidra` can show the configured path
+and `ok: true` while `ghidra-installation` reports `config_drift`. Verify
+the installation directory recorded by the client before changing its
+registration.
 
 Without a scope option, `healthy` also counts clients and providers you never
 set up, so a working setup can report `healthy: false`. The audit-wide report
@@ -758,8 +774,8 @@ fails. Use the linked `rea` or
 `node /absolute/path/to/rea/scripts/rea.mjs` forms above. Run setup through
 that entrypoint to register the checkout for your agent.
 
-After `git pull`, run `npm ci --include=dev` and `npm run build:cached` again. If the
-checkout's skill changed, refresh each installed copy before restarting its
+After `git pull`, run `npm ci --include=dev` and repeat the build command for
+your host. If the checkout's skill changed, refresh each installed copy before restarting its
 agent. For example, preview and review the Claude Code skill changes:
 
 ```bash
@@ -1122,6 +1138,13 @@ sessions before removing that recovery directory and retrying.
 
 ### Launcher paths and troubleshooting
 
+Hopper setup distinguishes a confirmed occupied destination from a failed
+destination inspection. It also reports local archive staging and installed
+launcher inspection failures separately from download failure or launcher
+absence. Follow the reported operation, path, and available filesystem code; an
+unresolved inspection does not establish that a destination exists or a launcher
+is missing.
+
 On macOS, REA checks executable Hopper launchers in this order: the canonical
 system application, the canonical application installed by `rea setup` under
 `~/Applications`, then other `Hopper*.app` bundles in `/Applications` and
@@ -1437,8 +1460,8 @@ reported as incompatible instead of being admitted from its directory name, and
 a header that cannot be read or recognized is reported as unknown. REA does not
 build or install native tools, or change Gatekeeper quarantine settings.
 
-The adapter exposes 27 read-only operations: fifteen inventory/name/search
-operations and twelve function-analysis operations. These cover metadata,
+The adapter supports read-only inventory, search, and function analysis. These
+operations cover metadata,
 decompilation, assembly, resolved calls, typed references, xrefs, function
 dossiers, instructions, recovered data types, measured load mappings, loaded
 memory bytes, and observed file offsets. Independent load-image attestation
@@ -1532,54 +1555,12 @@ installation remains unavailable on Windows. Setup never installs Ghidra,
 Java, or Python. It preserves valid detected Ghidra/JDK settings in agent
 registrations. See [Windows Ghidra P0](../providers/windows-ghidra-p0.md) for provider diagnostics.
 
-`rea mcp add` registers the selected server launcher directly in client settings.
-It does not acquire a package or start the server. Omit `--command` to register
-the runtime and REA entrypoint currently executing the CLI. Use `--agent` to
-select clients; repeat it for a mixed selection. With no selection, REA uses
-detected user-level clients and Amp; if none of the other supported clients are
-detected, it selects their full registration catalog and Amp.
-
-REA preserves existing environment overrides, client policy, peer servers and
-unrelated settings. Registration checks the effective client environment
-before writing and reports the field to repair if it is invalid. A changed
-existing file gets a private backup. Repeating the same registration keeps
-the file and creates no new backup. The result reports exact
-`command` and `args`, each selected client's effective scope, and configured,
-unchanged, failed or not-started outcomes. A partial failure returns a nonzero
-status while retaining successful client outcomes and recovery paths.
-
-User-level registration for a client that `rea setup` also supports uses that
-client's setup definition, so the same native read rules apply, and doctor,
-update and uninstall inspect, refresh and remove what it wrote. For Kilo Code
-that is the last user-scope file Kilo loads (its config root, `KILO_CONFIG`,
-`~/.kilocode`, `~/.kilo`, then `KILO_CONFIG_DIR`); a relative Kilo path is
-reported as unresolved because Kilo's working directory is unknown.
-`KILO_CONFIG_CONTENT` is read as Kilo's highest layer and never edited: setup
-reports Kilo as needing manual repair when that value changes the `rea` entry,
-and doctor reports the registration Kilo actually loads. Uninstall changes no
-Kilo file when another layer or that value would keep a `rea` entry in effect,
-or expose a different one, after removal. Gemini CLI
-registration fails without writing when Gemini's system, defaults or trusted
-workspace settings exclude `rea`, leave it off a nonempty allowlist, or define
-a different `rea` entry with higher precedence. On Windows, registration refuses
-to write a Claude Desktop MSIX configuration the running app could overwrite,
-or any file this process's MSIX AppData redirection would divert.
-Because `rea mcp add` writes without an approval step, after it changes Claude
-Desktop's configuration it prints a notice on stderr: a running Claude Desktop
-can rewrite the file from memory and drop the registration, so quit it fully,
-rerun `rea mcp add`, then start it again. The JSON report is unchanged.
-fx registration follows `FX_HOME` and fails without writing when fx would
-refuse its value or when it contains `.` or `..` segments, which could name the
-home folder.
-
-`--no-global` writes only project-level settings. A selection containing Amp or
-another client without project storage fails before any writes; select those
-clients in a separate global registration. Managed `rea setup` remains available
-for its supported clients and additional setup tasks. Registration preserves
-Windows launcher paths and arguments as data. Windows ACL privacy cannot be
-verified through POSIX mode bits; Fx results distinguish requested Windows modes
-from verified POSIX modes. Controlled source tests do not establish real Windows
-client behavior.
+For direct MCP registration, see the [CLI options](cli.md#output-and-exit-status)
+and [client configuration](client-configuration.md). `rea mcp add` writes
+without an approval prompt. Use repeated `--agent` options to select clients.
+Without a selection, REA configures detected user-level clients and Amp. If
+it detects no other clients, it selects the full registration catalog.
+Use `rea setup` for a preview and additional setup steps.
 
 When `GHIDRA_INSTALL_DIR` is unset, doctor and the Ghidra provider also search
 `PATH` for `ghidra` or `ghidraRun`, resolve the selected launcher through its
@@ -1741,10 +1722,11 @@ One session contains exactly one imported Program; use `provider_id: "ghidra"`, 
 `REA_ANALYSIS_PROVIDER=ghidra` when both Hopper and Ghidra support the target.
 One persistent decompiler is owned by the Program, and a serial queue keeps
 Ghidra API calls on the owning Program thread without a fixed queue length.
-Operations run until a result, caller cancellation, or provider shutdown; there
-is no fixed per-operation or response-size ceiling. Cancelling an operation that
-is already running stops the Ghidra session, so one function whose
-decompilation runs past the MCP client's deadline costs the whole import.
+Replies are subject to the
+[bridge reply limit](../reference/rea-limit-inventory.md).
+Ghidra can preserve the imported program when it acknowledges cancellation of a
+read within the grace period. Cancelling edits or reads that miss that deadline
+closes the session. See [Active request cancellation](../providers/ghidra-provider.md#active-request-cancellation).
 `REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS` (an integer from 1 to 2,147,483; absent by
 default, which leaves decompilation unbounded) bounds each native decompile
 instead. This maximum keeps Ghidra’s signed 32-bit seconds-to-milliseconds
@@ -2326,9 +2308,9 @@ The qualified release archive contains a runtime-only manifest and
 for each supported OS and CPU; development dependencies and development-only overrides
 stay in the source manifest and lockfile. Both clients receive this same archive.
 
-This distribution becomes installable after the first qualified npm release
-containing these plugin manifests. Earlier published packages are not changed
-by this source proposal. For local source development, run `npm ci --include=dev && npm run build:cached` to generate
+The npm package includes the Claude Code and Codex plugin manifests.
+For local source development, run
+`npm ci --include=dev && npm run build:cached` to generate
 the runtime and packaged skill before loading the repository as a plugin.
 A source plugin uses the locally built runtime and generated skill; rebuild after
 source changes. Missing builds and mismatched version pins fail with an actionable
@@ -2440,10 +2422,6 @@ Restart Cursor after the plugin is listed. If tools stay missing, read the
 plugin server's launch error. `rea doctor --client cursor` does not see
 Marketplace state and can report `missing`; do not run setup to repair a
 plugin-only install.
-
-Publishing the listing is a separate maintainer step at
-[cursor.com/marketplace/publish](https://cursor.com/marketplace/publish).
-This repository change does not submit the plugin.
 
 ## MCP Registry
 
@@ -2632,10 +2610,3 @@ curl -fsSL https://raw.githubusercontent.com/morluto/rea/main/install.sh |
 ```
 
 Supported options are `--version <semver>`, `--dry-run`, `--no-setup`, `--no-prompt`, and `--verbose`. Neither `--no-prompt` nor a non-interactive shell grants permission to install external dependencies.
-
-Hopper setup distinguishes a confirmed occupied destination from a failed
-destination inspection. It also reports local archive staging and installed
-launcher inspection failures separately from download failure or launcher
-absence. Follow the reported operation, path, and available filesystem code; an
-unresolved inspection does not establish that a destination exists or a launcher
-is missing.

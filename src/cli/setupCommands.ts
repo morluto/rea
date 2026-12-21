@@ -369,7 +369,17 @@ const setupRunOptions = (
 ): SetupOptions => {
   const { options } = input;
   const desktopBuild = options.desktopBuild || options.installAgentenv;
-  const hasSkillClients = options.skillClient.length > 0;
+  const skillClients =
+    options.skill === true &&
+    !options.allDetected &&
+    !desktopBuild &&
+    options.client.length === 0 &&
+    options.skillClient.length === 0 &&
+    options.toolFamilies === undefined &&
+    options.toolCatalogProfile === undefined
+      ? ["shared"]
+      : options.skillClient;
+  const hasSkillClients = skillClients.length > 0;
   const hasSelectedClients = options.client.length > 0 || hasSkillClients;
   const agentIntegrationSelected =
     options.allDetected || hasSelectedClients || desktopBuild;
@@ -389,7 +399,7 @@ const setupRunOptions = (
       ? { desktopBuild: true, installAgentenv: options.installAgentenv }
       : {}),
     ...(hasSelectedClients ? { clientIds: options.client } : {}),
-    ...(hasSkillClients ? { skillClientIds: options.skillClient } : {}),
+    ...(hasSkillClients ? { skillClientIds: skillClients } : {}),
     ...(hasExplicitScope ? { installSkill } : {}),
     ...(options.toolFamilies === undefined
       ? {}
@@ -402,7 +412,7 @@ const setupRunOptions = (
       ? {
           readinessScope: {
             clients: options.client,
-            ...(hasSkillClients ? { skillClients: options.skillClient } : {}),
+            ...(hasSkillClients ? { skillClients } : {}),
             providers: [
               ...(options.installHopper ? ["hopper"] : []),
               ...(desktopBuild ? [DESKTOP_BUILD_PROVIDER_ID] : []),

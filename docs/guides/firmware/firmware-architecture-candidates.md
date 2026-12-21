@@ -130,14 +130,15 @@ detector examined.
 Each candidate includes `raw_binary_support`:
 
 - `admitted_today`: whether [`open_binary` `format=raw-binary`](../../providers/raw-binary.md)
-  currently admits that candidate without unresolved profile, instruction-mode,
-  or load-base inputs (`x86`, `x86_64`, little-endian A32 `arm` from ARM-state
-  opcode censuses, Cortex-M vector-table `arm` with a derived `base_address` and
-  caller-selected M-profile `architecture_variant`, little-endian `arm64`,
-  `6502`, and big-endian `m68k`; `EM_ARM` / `arm` `uImage` container headers
-  keep `isa_mode: "unknown"` because they do not distinguish ARM-state from
-  Thumb-state code, and Thumb opcode matches without a vector table leave the
-  ARM profile and load addresses unresolved);
+  has a raw-binary admission path for that candidate without unresolved
+  instruction-mode or load-base inputs. Caller-selected inputs remain reported
+  by `open_binary_arguments` (`x86`, `x86_64`, little-endian A32 `arm` from
+  ARM-state opcode censuses, Cortex-M vector-table `arm` with a derived
+  `base_address` and `architecture_variant_required: true`, little-endian
+  `arm64`, `6502`, and big-endian `m68k`; `EM_ARM` / `arm` `uImage` container
+  headers keep `isa_mode: "unknown"` because they do not distinguish ARM-state
+  from Thumb-state code, and Thumb opcode matches without a vector table leave
+  the ARM profile and load addresses unresolved);
 - `open_binary_arguments`: suggested arguments when admitted, without applying
   them automatically;
 - `rizin_decoder_hint`: `asm_arch` and `asm_bits` for one-shot
