@@ -178,12 +178,15 @@ def read_dex(archive, entry, allowed, checkpoint=lambda: None):
         elif pending > 0:
             chunk = source.read(min(65536, pending))
         else:
-            raise ProbeError('input', 'DEX entry ends before its Deflate stream completes.')
-        if not chunk:
+            chunk, fresh = b'', False
+        if fresh and not chunk:
             raise ProbeError('input', 'DEX entry is shorter than its advertised compressed size.')
         if fresh:
             pending -= len(chunk)
-        data += chunk if inflate is None else inflate.decompress(chunk, limit)
+        expanded = chunk if inflate is None else inflate.decompress(chunk, limit)
+        if inflate is not None and not fresh and not expanded and not inflate.eof:
+            raise ProbeError('input', 'DEX entry ends before its Deflate stream completes.')
+        data += expanded
     if inflate is not None and (not inflate.eof or pending or inflate.unused_data or inflate.unconsumed_tail):
         raise ProbeError('input', 'DEX entry Deflate stream does not end at its advertised compressed size.')
     if len(data) != entry.file_size:

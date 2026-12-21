@@ -339,10 +339,21 @@ class ReadDexTests(unittest.TestCase):
             self.assertEqual(rejected.exception.kind, 'input')
 
     def test_output_limited_reads_cross_the_block_boundary_and_end_cleanly(self):
+        for payload in [bytes(65537), bytes(range(256)) * 300, b'abc\n' * 17000]:
+            with self.subTest(size=len(payload)):
+                buffer = io.BytesIO()
+                with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
+                    archive.writestr('boundary.dex', payload, zipfile.ZIP_DEFLATED)
+                buffer.seek(0)
+                with zipfile.ZipFile(buffer) as archive:
+                    entry = archive.getinfo('boundary.dex')
+                    self.assertEqual(probe.read_dex(archive, entry, len(payload)), payload)
+                    with self.assertRaises(probe.ProbeError) as rejected:
+                        probe.read_dex(archive, entry, len(payload) - 1)
+                    self.assertEqual(rejected.exception.kind, 'capacity')
         payload = self.payloads[1][1]
         self.assertGreater(len(payload), 65536)
         self.assertEqual(self.read(1, len(payload)), payload)
-        self.assertEqual(len(self.read(1, len(payload) + 1)), len(payload))
 
     def test_a_stream_that_ends_with_unconsumed_input_is_rejected(self):
         real = probe.zlib.decompressobj
