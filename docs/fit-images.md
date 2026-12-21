@@ -219,8 +219,16 @@ The CLI returns a `{summary, evidence_bundle}` receipt. Use each response's
 `summary.normalized_result.parent_evidence_id` as the corresponding
 `evidence_id` below. Save this request as `comparison.json`, replacing the paths
 and IDs with the returned values, then run `rea compare-artifacts comparison.json
---json`. Evidence-file paths must be absolute. Naming the exact complete parent
-avoids ambiguity when a bundle contains several inspection or inventory records.
+--json`. Naming the exact complete parent avoids ambiguity when a bundle
+contains several inspection or inventory records.
+
+The CLI also accepts relative `evidence-file` paths. It resolves them from
+the working directory. For example, with both bundles in the current
+directory, use `baseline-evidence.json` and `candidate-evidence.json` as
+the paths even if you run `rea compare-artifacts requests/comparison.json
+--json`. Changing into `requests` first makes REA look for both bundles
+there. If `invalid_request` reports `details.reason: "missing"`, check
+`details.path` or use the absolute paths from the export receipts.
 
 ```json
 {
