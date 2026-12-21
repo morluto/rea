@@ -4,17 +4,12 @@ import {
   endsInsideBinaryPlistMagic,
   hasBinaryPlistHeaderPrefix,
 } from "../domain/apple/appleArchiveFormat.js";
-import {
-  BAML_HEADER_BYTES,
-  BAML_SIGNATURE_BYTES,
-  hasBamlHeader,
-} from "../domain/managed/baml.js";
+import { BAML_HEADER_BYTES, hasBamlHeader } from "../domain/managed/baml.js";
 import { hasHermesBytecodeHeader } from "../domain/javascript/hermesBytecode.js";
 import { truncatedInput } from "../domain/parseFailure.js";
 import {
   hasLabviewRsrcHeader,
   LABVIEW_RSRC_HEADER_BYTES,
-  LABVIEW_RSRC_MAGIC,
 } from "../domain/labview/labviewArtifact.js";
 import {
   hasWindowsShortcutHeader,
@@ -31,7 +26,6 @@ const headers = {
   baml: {
     label: "BAML document",
     bytes: BAML_HEADER_BYTES,
-    magicBytes: BAML_SIGNATURE_BYTES,
     matches: hasBamlHeader,
     malformed: "BAML header magic does not match",
     required: `BAML header needs ${String(BAML_HEADER_BYTES)} bytes`,
@@ -39,7 +33,6 @@ const headers = {
   "labview-rsrc": {
     label: "LabVIEW RSRC container",
     bytes: LABVIEW_RSRC_HEADER_BYTES,
-    magicBytes: LABVIEW_RSRC_MAGIC.length,
     matches: hasLabviewRsrcHeader,
     malformed: "LabVIEW RSRC header magic does not match",
     required: `LabVIEW RSRC header needs ${String(LABVIEW_RSRC_HEADER_BYTES)} bytes`,
@@ -101,8 +94,6 @@ export class HeaderOnlyArtifactReader extends PositionalArtifactReader<never> {
         };
       throw malformedArtifact(this.format, header.malformed);
     }
-    if ("magicBytes" in header && available < header.magicBytes)
-      return { entries: [], coverage: { status: "complete", limitations: [] } };
     if (available < header.bytes)
       throw artifactParseFailure(
         truncatedInput(

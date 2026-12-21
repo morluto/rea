@@ -1226,7 +1226,7 @@
 
 - Report incomplete MSBAML headers as truncated and show the available and required byte counts. [#20995](https://github.com/morluto/rea/pull/20995). Thanks @XiaoBinGan.
 
-- In artifact inspection, report truncated BAML and LabVIEW headers after matching their complete signatures. Thanks @Zarl-prog.
+- In artifact inspection, report truncated BAML and LabVIEW headers after recognizing full or cut signatures. Thanks @Zarl-prog.
 
 - Skip content-format probes for confirmed empty archive members and reuse path classifications when assigning member roles.
 
