@@ -457,6 +457,7 @@
 * **ci:** retry native client container image pulls ([#20284](https://github.com/morluto/rea/issues/20284)) ([5483f92](https://github.com/morluto/rea/commit/5483f9255b9b65066039f90b4e93fc2ff936331b))
 * **ci:** retry recorded-crash APT downloads on the mirror ([#20236](https://github.com/morluto/rea/issues/20236)) ([c1ad93e](https://github.com/morluto/rea/commit/c1ad93e77b09c6620129a383c4a6c3e0fb2afc2f))
 * **ci:** retry silent Interface Builder fixture exits ([#20380](https://github.com/morluto/rea/issues/20380)) ([a135913](https://github.com/morluto/rea/commit/a135913b2a0c63a57efa4d29528999fbadb24f3d))
+* **ci:** retry transient macOS DMG fixture attachment after cleanup ([#23196](https://github.com/morluto/rea/issues/23196)) ([dff100b](https://github.com/morluto/rea/commit/dff100b97be474bc926930b00220372193aa3afd))
 * **ci:** retry triage label reads after connection failures ([#20372](https://github.com/morluto/rea/issues/20372)) ([b3eb0a8](https://github.com/morluto/rea/commit/b3eb0a8574e93e27d872cc57affddf6e97864498))
 * **ci:** reuse verified timing history across repository name casing changes ([#19033](https://github.com/morluto/rea/issues/19033)) ([e3e332c](https://github.com/morluto/rea/commit/e3e332cd09b5a87708d7c71b2de1e513c87a4cc2))
 * **ci:** route Lua bytecode checks through portable CI ([#21120](https://github.com/morluto/rea/issues/21120)) ([c804da5](https://github.com/morluto/rea/commit/c804da5ae1c93dc16bb152a8fbbaeb09861c221b))
