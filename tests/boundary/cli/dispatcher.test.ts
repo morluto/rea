@@ -9,6 +9,8 @@ import { copyScriptsWithImports } from "../../support/scriptImportClosure.js";
 import type { TestWorkspace } from "../../support/workspace/workspaceFixture.js";
 
 const fixtureResultOutput = {
+  applyCliOutputFilter:
+    'export const applyCliOutputFilter = () => { throw new Error("Unexpected filter"); };',
   createCliResultOutput:
     "export const createCliResultOutput = () => undefined;",
   cliOutputCancellationStatus:

@@ -6,6 +6,8 @@
 
 - Suggest the existing JVM class, SQLite, EVTX and Python bytecode readers when artifact inspection finds those files in a directory. [#22057](https://github.com/morluto/rea/issues/22057). Thanks @Zarl-prog.
 
+- Apply `--filter-output` to command schemas and structured command manifests before counting or slicing tokens. Thanks @Plastic-time.
+
 - Keep Unicode letters, marks, numbers, pictographs and currency symbols when matching list filters, sort keys and write references. [#22882](https://github.com/morluto/rea/pull/22882). Thanks @Plastic-time.
 
 - Require a numeric response member to track different item IDs before replaying it as the ID of an update or delete. [#22873](https://github.com/morluto/rea/pull/22873). Thanks @Plastic-time.

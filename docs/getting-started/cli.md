@@ -2376,6 +2376,11 @@ takes precedence. For array results, an exact key in any record takes
 precedence for the entire selection. To request a literal leading space or
 tab explicitly, put the path first or begin it with a dot, as in `setting,. source`.
 
+Filtering applies to command schemas and structured `--llms` and `--llms-full`
+manifests before token counting or slicing. For example,
+`rea config --schema --json --filter-output options.type` prints
+`{"options":{"type":"object"}}`. The Markdown command index stays intact.
+
 When scripting a successful JSON object result, check that each requested
 key exists. A missing key can still give exit status `0`. For example, run
 these commands with `GHIDRA_INSTALL_DIR` unset in both the environment and

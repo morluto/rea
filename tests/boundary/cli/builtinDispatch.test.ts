@@ -288,6 +288,79 @@ cliTest(
   },
 );
 
+cliTest.for([
+  {
+    flag: "--schema",
+    path: "options.type",
+    expected: { options: { type: "object" } },
+  },
+  {
+    flag: "--llms",
+    path: "commands[0].name",
+    expected: { commands: [{ name: "config" }] },
+  },
+  {
+    flag: "--llms-full",
+    path: "commands[0].name",
+    expected: { commands: [{ name: "config" }] },
+  },
+])(
+  "filters $flag before counting discovery output",
+  async ({ flag, path, expected }, { cli }) => {
+    const run = (...flags: string[]) =>
+      cli.run({
+        arguments: [
+          "config",
+          flag,
+          "--json",
+          "--filter-output",
+          path,
+          ...flags,
+        ],
+      });
+    const selected = await run();
+    expect(selected.exitCode, selected.stderr).toBe(0);
+    expect(selected.json).toEqual(expected);
+    const counted = await run("--token-count");
+    expect(counted.exitCode, counted.stderr).toBe(0);
+    expect(counted.stdout).toBe(`${estimateTokenCount(selected.stdout)}\n`);
+  },
+);
+
+cliTest(
+  "keeps discovery filter errors separate from absent fields",
+  async ({ cli }) => {
+    const run = (path: string, format = "json", ...flags: string[]) =>
+      cli.run({
+        arguments: [
+          "config",
+          "--llms",
+          "--format",
+          format,
+          "--filter-output",
+          path,
+          ...flags,
+        ],
+      });
+    expect(await run("missing")).toMatchObject({ exitCode: 0, stdout: "{}\n" });
+    const conflict = "commands[0],commands.length";
+    const error = { code: "INVALID_OUTPUT_FILTER" };
+    expect(await run(conflict)).toMatchObject({ exitCode: 1, json: { error } });
+    const lines = await run(conflict, "jsonl");
+    expect(lines.exitCode).toBe(1);
+    expect(JSON.parse(lines.stdout)).toMatchObject({
+      type: "error",
+      result: { error },
+    });
+    const page = await run("commands[0].name", "toon", "--token-limit", "1");
+    expect(page.exitCode, page.stderr).toBe(0);
+    const total = estimateTokenCount("commands[1]{name}:\n  config\n");
+    expect(page.stdout).toContain(
+      `[truncated: showing tokens 0–1 of ${total}]`,
+    );
+  },
+);
+
 it.for([false, true])(
   "clamps dispatcher refusal token windows at the end (%s)",
   (fullOutput) => {

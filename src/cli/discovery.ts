@@ -14,8 +14,11 @@ import {
   renderCliDocument,
   renderCliOutputArgumentError,
   type CliOutputFormat,
+  type ParsedCliOutputArguments,
 } from "./cliOutput.js";
 import { formatCliOutput } from "./cliOutputFormatter.js";
+import { applyCliOutputFilter } from "./cliResultOutput.js";
+import { resolveOutputFilter } from "./outputFilter.js";
 import { estimateTokenCount } from "tokenx";
 import { jsonLinesErrorRecord } from "./jsonLines.js";
 import { formatTokenWindow } from "./tokenWindow.js";
@@ -163,6 +166,31 @@ const documentAnswer = (
   exitCode = 0,
 ): DiscoveryAnswer => ({ kind: "document", value, format, tokens, exitCode });
 
+const discoveryDocument = (
+  value: unknown,
+  format: CliOutputFormat,
+  { filterSelections }: ParsedCliOutputArguments,
+): DiscoveryAnswer => {
+  if (!filterSelections?.ok) return documentAnswer(value, format);
+  const selected = applyCliOutputFilter(
+    value,
+    resolveOutputFilter(value, filterSelections.value),
+  );
+  if (!selected.ok)
+    return renderedAnswer(
+      renderCliOutputArgumentError({
+        format: format === "jsonl" || format === "yaml" ? format : "json",
+        code: "INVALID_OUTPUT_FILTER",
+        message: selected.error,
+      }),
+      1,
+    );
+  return documentAnswer(
+    selected.value === undefined ? {} : selected.value,
+    format,
+  );
+};
+
 const presentDiscoveryAnswer = (
   result: DiscoveryAnswer,
   global: CliGlobalArguments,
@@ -205,7 +233,8 @@ const llmsAnswer = (
   global: CliGlobalArguments,
   full: boolean,
 ): DiscoveryAnswer => {
-  const { format, formatExplicit, validation } = readCliOutputArguments(global);
+  const controls = readCliOutputArguments(global);
+  const { format, formatExplicit, validation } = controls;
   if (!validation.ok)
     return renderedAnswer(renderCliOutputArgumentError(validation), 1);
   const scoped = cliCommands(cli).find(
@@ -218,9 +247,10 @@ const llmsAnswer = (
         ? formatLlmsFull(cli.name, commands)
         : formatLlmsIndex(cli.name, commands, CLI_DESCRIPTION),
     );
-  return documentAnswer(
+  return discoveryDocument(
     llmsManifest(commands, CLI_CUSTOM_GLOBAL_OPTIONS, full),
     format,
+    controls,
   );
 };
 
@@ -257,9 +287,10 @@ const schemaAnswer = (
   }
   if (!validation.ok)
     return renderedAnswer(renderCliOutputArgumentError(validation), 1);
-  return documentAnswer(
+  return discoveryDocument(
     commandSchemaDocument(entry, CLI_CUSTOM_GLOBAL_OPTIONS),
     formatExplicit ? format : "toon",
+    controls,
   );
 };
 

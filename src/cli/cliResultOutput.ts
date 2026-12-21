@@ -891,7 +891,7 @@ const delimitedMetadata = (
 
 type FilterProjection = Result<unknown, string>;
 
-const applyCliOutputFilter = (
+export const applyCliOutputFilter = (
   value: unknown,
   paths: readonly OutputFilterPath[],
 ): FilterProjection => {
