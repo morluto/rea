@@ -1075,6 +1075,6 @@ it.runIf(process.platform !== "win32")(
       },
     });
     expect(await inspect(emptyDirectory)).toEqual(await inspect());
-    expect(await readFile(client.configPath)).toEqual(contents);
+    expect((await readFile(client.configPath)).equals(contents)).toBe(true);
   },
 );
