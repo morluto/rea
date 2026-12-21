@@ -25,7 +25,7 @@ const headers = {
     bytes: 12,
     matches: hasHermesBytecodeHeader,
     malformed: "Hermes bytecode magic does not match",
-    required:
+    required: () =>
       "Hermes bytecode header needs its 8-byte magic and 4-byte version",
   },
   plist: {
@@ -34,7 +34,8 @@ const headers = {
     matches: (prefix: Uint8Array, fileSize: number) =>
       hasBinaryPlistHeaderPrefix(prefix) ||
       endsInsideBinaryPlistMagic(prefix, fileSize),
-    required: `Binary plist header needs ${String(BINARY_PLIST_HEADER_BYTES)} bytes`,
+    required: () =>
+      `Binary plist header needs ${String(BINARY_PLIST_HEADER_BYTES)} bytes`,
     admitsOtherEncodings: true,
   },
   "python-pyc": {
@@ -44,15 +45,20 @@ const headers = {
       const observed = observePythonBytecodePrefix(prefix);
       return observed.state === "framed" && observed.identity !== null;
     },
+    headerBytes: (prefix: Uint8Array) =>
+      observePythonBytecodePrefix(prefix).identity?.headerBytes ??
+      PYTHON_PYC_HEADER_BYTES,
     malformed: "python-pyc magic does not match",
-    required: `CPython pyc header needs ${String(PYTHON_PYC_HEADER_BYTES)} bytes`,
+    required: (bytes: number) =>
+      `CPython pyc header needs ${String(bytes)} bytes`,
   },
   "windows-shortcut": {
     label: "Windows shortcut",
     bytes: SHELL_LINK_HEADER_BYTES,
     matches: hasWindowsShortcutHeader,
     malformed: "Windows shortcut header magic does not match",
-    required: `ShellLinkHeader needs ${String(SHELL_LINK_HEADER_BYTES)} bytes`,
+    required: () =>
+      `ShellLinkHeader needs ${String(SHELL_LINK_HEADER_BYTES)} bytes`,
   },
 } as const;
 
@@ -87,15 +93,17 @@ export class HeaderOnlyArtifactReader extends PositionalArtifactReader<never> {
         };
       throw malformedArtifact(this.format, header.malformed);
     }
-    if (available < header.bytes)
+    const requiredBytes =
+      "headerBytes" in header ? header.headerBytes(prefix) : header.bytes;
+    if (available < requiredBytes)
       throw artifactParseFailure(
         truncatedInput(
           this.format,
-          `${header.required}; the file holds ${String(initial.size)}`,
+          `${header.required(requiredBytes)}; the file holds ${String(initial.size)}`,
           {
             offset: 0,
             field: "header",
-            extent: { availableBytes: available, requiredBytes: header.bytes },
+            extent: { availableBytes: available, requiredBytes },
           },
         ),
         signal,
