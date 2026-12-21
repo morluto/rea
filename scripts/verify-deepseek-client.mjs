@@ -1,3 +1,4 @@
+import { clientSystemEnvironment } from "./verify/clients/system-environment.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -97,6 +98,7 @@ await withVerifierCleanup(async () => {
       mkdir(target, { recursive: true }),
     ]);
     const environment = {
+      ...clientSystemEnvironment,
       PATH: process.env.PATH ?? "",
       HOME: account,
       USERPROFILE: account,

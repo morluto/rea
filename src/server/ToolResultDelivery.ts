@@ -5,6 +5,7 @@ import type {
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
 
 import type { ToolContract } from "../contracts/toolContractTypes.js";
+import { summaryParentReference } from "../application/EvidenceInputResolver.js";
 import type { EvidenceWriter } from "../application/investigation/InvestigationRecordPort.js";
 import type { Evidence } from "../domain/evidence.js";
 import { safeParseEvidence } from "../domain/evidenceValidation.js";
@@ -24,6 +25,8 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import type { Result } from "../domain/result.js";
 import {
   AnalysisResourceConstraintError,
+  cancelledBy,
+  isAborted,
   type ResourceConstraintRecovery,
 } from "../domain/analysisErrorCore.js";
 import {
@@ -43,6 +46,7 @@ import {
   type ToolResultEncoding,
 } from "./toolResultEncoding.js";
 import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysisViewErrors.js";
+import { MAXIMUM_EVIDENCE_JSON_PAGE_CODE_UNITS } from "../domain/analysisView/evidenceJsonView.js";
 import {
   AGENT_RESULT_BUDGET_SETTING,
   agentBudgetDelivery,
@@ -54,7 +58,10 @@ import {
 } from "../domain/agentResultBudget.js";
 import { currentMcpToolRequest } from "./McpToolRequest.js";
 import { isAgentBudgetOperation } from "../domain/analysisView/retainedViewOperations.js";
-import { retainedEvidenceLink } from "./retainedEvidenceResource.js";
+import {
+  retainedEvidenceLink,
+  retainedEvidencePagingCall,
+} from "./retainedEvidenceResource.js";
 import {
   boundedFailureSummary,
   failureEvidence,
@@ -94,7 +101,7 @@ export const mcpResponseOverflowProjection = (input: {
 };
 
 export interface OverflowNextCall {
-  readonly operation: string;
+  readonly operation?: string;
   readonly guidance: string;
 }
 
@@ -168,23 +175,62 @@ const overflowNextStep = (
 const CONTINUATION_NEXT_CALL: OverflowNextCall = {
   operation: "inspect_analysis_view",
   guidance:
-    "Call inspect_analysis_view with the supplied continuation arguments to read retained analysis. Follow coverage.next_offset for subsequent pages; reduce the page limit if needed, or export the complete retained Evidence.",
+    "Call inspect_analysis_view with the supplied continuation arguments to read retained analysis. Follow coverage.next_offset for subsequent pages; reduce the page limit if needed.",
+};
+
+interface RetainedRecoveryTools {
+  readonly page: boolean;
+  readonly exportBundle: boolean;
+}
+
+const EXPORT_EVIDENCE_NEXT_CALL: OverflowNextCall = {
+  operation: "export_evidence_bundle",
+  guidance:
+    "Export the retained Evidence with export_evidence_bundle to consume the complete analysis.",
+};
+
+const RETAINED_EVIDENCE_GUIDANCE: OverflowNextCall = {
+  guidance:
+    "The Evidence remains retained in this session. The current tool catalog omits Evidence paging and bundle export.",
+};
+
+const EVIDENCE_JSON_NEXT_CALL: OverflowNextCall = {
+  operation: "inspect_analysis_view",
+  guidance: `Call inspect_analysis_view with the supplied continuation arguments to page the exact JSON of the retained Evidence. Follow coverage.next_offset and join the pages in offset order; set view.limit, at most ${String(MAXIMUM_EVIDENCE_JSON_PAGE_CODE_UNITS)} UTF-16 code units, for fewer and larger pages.`,
 };
 
 const retainedEvidenceOverflow = (
+  retainedEvidenceId: string,
   facts: Readonly<Record<string, JsonValue>>,
-): OverflowRecovery => ({
-  kind: "retained",
-  next:
-    facts.continuation === undefined
-      ? {
-          operation: "export_evidence_bundle",
-          guidance:
-            "Export the retained Evidence with export_evidence_bundle to consume the complete analysis.",
-        }
-      : CONTINUATION_NEXT_CALL,
-  facts,
-});
+  tools: RetainedRecoveryTools,
+): OverflowRecovery => {
+  const located = {
+    ...facts,
+    evidence_reference: {
+      kind: "retained-evidence",
+      evidence_id: retainedEvidenceId,
+    },
+  };
+  if (!tools.page)
+    return {
+      kind: "retained",
+      next: tools.exportBundle
+        ? EXPORT_EVIDENCE_NEXT_CALL
+        : RETAINED_EVIDENCE_GUIDANCE,
+      facts: located,
+    };
+  if (facts.continuation !== undefined)
+    return { kind: "retained", next: CONTINUATION_NEXT_CALL, facts: located };
+  const paging = retainedEvidencePagingCall(retainedEvidenceId);
+  return {
+    kind: "retained",
+    next: EVIDENCE_JSON_NEXT_CALL,
+    facts: {
+      ...located,
+      continuation: { name: paging.operation, arguments: paging.arguments },
+    },
+  };
+};
 
 export type ProjectedErrorEncoding =
   | {
@@ -228,6 +274,10 @@ export class ToolResultDelivery {
     private readonly noTargetRecovery?: string,
     readonly agentBudgetSeed?: string,
     summarizeEvidence?: EvidenceSummarizer,
+    private readonly retainedRecoveryTools: RetainedRecoveryTools = {
+      page: true,
+      exportBundle: true,
+    },
   ) {
     let selectedSummary = summarizeEvidence;
     this.resolveEvidenceSummary = (fallback) => {
@@ -246,6 +296,18 @@ export class ToolResultDelivery {
       recovery,
       this.agentBudgetSeed,
       this.resolveEvidenceSummary(),
+      this.retainedRecoveryTools,
+    );
+  }
+
+  withRetainedRecoveryTools(tools: RetainedRecoveryTools): ToolResultDelivery {
+    return new ToolResultDelivery(
+      this.maximumResponseBytes,
+      tools.page ? this.nativeContinuation : undefined,
+      this.noTargetRecovery,
+      this.agentBudgetSeed,
+      this.resolveEvidenceSummary(),
+      tools,
     );
   }
 
@@ -334,11 +396,8 @@ export class ToolResultDelivery {
     viewSource?: JsonValue | (() => JsonValue | undefined),
     recordSummary?: EvidenceWriter["recordEvidence"],
   ): CallToolResult {
-    if (recorded !== undefined && !recorded.ok)
-      return this.toErrorToolResult(
-        recorded.error,
-        contract.returnsTargetContent,
-      );
+    const refusal = this.evidenceDeliveryRefusal(contract, recorded);
+    if (refusal !== undefined) return refusal;
     const budgeted =
       recorded === undefined
         ? undefined
@@ -353,28 +412,25 @@ export class ToolResultDelivery {
         contract.returnsTargetContent,
       );
     if (budgeted !== undefined) {
-      const delivered = this.successResult(
+      return this.successResult(
         {
           summary: budgeted.summary,
           delivery: budgeted.delivery,
         } as unknown as JsonValue,
         contract,
-        retainedEvidenceOverflow({
-          evidence_id: budgeted.summary.evidence_id,
-          evidence_reference: {
-            kind: "retained-evidence",
-            evidence_id: evidence.evidence_id,
+        retainedEvidenceOverflow(
+          evidence.evidence_id,
+          {
+            evidence_id: budgeted.summary.evidence_id,
+            agent_budget: budgeted.delivery as unknown as JsonValue,
           },
-          agent_budget: budgeted.delivery as unknown as JsonValue,
-        }),
+          this.retainedRecoveryTools,
+        ),
         undefined,
-        budgeted.link === undefined ? 0 : contentBlockBytes(budgeted.link),
+        budgeted.link,
       );
-      return delivered.isError === true || budgeted.link === undefined
-        ? delivered
-        : { ...delivered, content: [...delivered.content, budgeted.link] };
     }
-    return this.successResult(evidence, contract, () => {
+    const recovery = (): OverflowRecovery => {
       const resolvedViewSource =
         typeof viewSource === "function" ? viewSource() : viewSource;
       const facts: Readonly<Record<string, JsonValue>> = {
@@ -384,17 +440,24 @@ export class ToolResultDelivery {
           : this.nativeContinuation(evidence, undefined, resolvedViewSource)),
       };
       if (recorded !== undefined)
-        return retainedEvidenceOverflow({
-          ...facts,
-          evidence_reference: {
-            kind: "retained-evidence",
-            evidence_id: evidence.evidence_id,
-          },
-        });
+        return retainedEvidenceOverflow(
+          evidence.evidence_id,
+          facts,
+          this.retainedRecoveryTools,
+        );
       return facts.continuation === undefined
         ? contractOverflow(contract, facts)
         : { kind: "stateless", next: CONTINUATION_NEXT_CALL, facts };
-    });
+    };
+    return this.successResult(
+      evidence,
+      contract,
+      recovery,
+      undefined,
+      recorded !== undefined && this.retainedRecoveryTools.page
+        ? retainedSummaryExample(evidence, contract)
+        : undefined,
+    );
   }
 
   toSelectedViewToolResult(
@@ -403,20 +466,38 @@ export class ToolResultDelivery {
     contract: ToolContract,
     recorded: Result<unknown, AnalysisError> | undefined,
   ): CallToolResult {
-    return recorded !== undefined && !recorded.ok
-      ? this.toErrorToolResult(recorded.error, contract.returnsTargetContent)
-      : this.successResult(
-          view,
-          contract,
-          retainedEvidenceOverflow({
-            evidence_id: view.evidence_id,
-            evidence_reference: {
-              kind: "retained-evidence",
-              evidence_id: selection.parent.evidence_id,
-            },
-            ...this.nativeContinuation(selection.parent, selection.request),
-          }),
-        );
+    const refusal = this.evidenceDeliveryRefusal(contract, recorded);
+    if (refusal !== undefined) return refusal;
+    return this.successResult(
+      view,
+      contract,
+      retainedEvidenceOverflow(
+        selection.parent.evidence_id,
+        {
+          evidence_id: view.evidence_id,
+          ...this.nativeContinuation(selection.parent, selection.request),
+        },
+        this.retainedRecoveryTools,
+      ),
+    );
+  }
+
+  private evidenceDeliveryRefusal(
+    contract: ToolContract,
+    recorded: Result<unknown, AnalysisError> | undefined,
+  ): CallToolResult | undefined {
+    if (recorded !== undefined && !recorded.ok)
+      return this.toErrorToolResult(
+        recorded.error,
+        contract.returnsTargetContent,
+      );
+    const signal = currentMcpToolRequest()?.cancellation.signal;
+    if (isAborted(signal))
+      return this.toErrorToolResult(
+        cancelledBy(contract.name, signal),
+        contract.returnsTargetContent,
+      );
+    return undefined;
   }
 
   toErrorToolResult(
@@ -627,8 +708,10 @@ export class ToolResultDelivery {
       failure: Extract<ToolResultEncoding, { readonly ok: false }>,
       budgetBytes: number,
     ) => Iterable<JsonValue>,
-    reservedBytes = 0,
+    supplement?: ResourceLink | ExampleText,
   ): CallToolResult {
+    const reservedBytes =
+      supplement?.type === "resource_link" ? contentBlockBytes(supplement) : 0;
     const budgetBytes = this.resultBudgetBytes - reservedBytes;
     let encoded = encodeToolResult(
       value,
@@ -650,14 +733,25 @@ export class ToolResultDelivery {
           break;
         }
       }
-    if (encoded.ok)
+    if (encoded.ok) {
+      const content: CallToolResult["content"] = [
+        { type: "text", text: encoded.text },
+      ];
+      if (
+        supplement !== undefined &&
+        (supplement.type === "resource_link" ||
+          encoded.bytes + contentBlockBytes(supplement) <=
+            Math.min(budgetBytes, MCP_RESULT_STRING_LIMIT))
+      )
+        content.push(supplement);
       return {
-        content: [{ type: "text", text: encoded.text }],
+        content,
         structuredContent: value,
         ...(contract.returnsTargetContent
           ? { _meta: TARGET_CONTENT_RESULT_META }
           : {}),
       };
+    }
     const overflow = typeof recovery === "function" ? recovery() : recovery;
     const nextStep = overflowNextStep(overflow, contract);
     const projected = mcpResponseOverflowProjection({
@@ -679,7 +773,7 @@ export class ToolResultDelivery {
           response_code_units_at_least: encoded.codeUnitsAtLeast,
           constraint: encoded.constraint,
           ...overflow.facts,
-          ...(overflow.next === undefined
+          ...(overflow.next?.operation === undefined
             ? {}
             : { next_operation: overflow.next.operation }),
         },
@@ -817,7 +911,35 @@ const withheldSummaryRefusal = (
     },
   );
 
-const contentBlockBytes = (block: ResourceLink): number =>
+type ExampleText = { readonly type: "text"; readonly text: string };
+
+const retainedSummaryExample = (
+  evidence: Evidence,
+  contract: ToolContract,
+): ExampleText | undefined => {
+  if (
+    contract.retainedViewExample === undefined ||
+    currentMcpToolRequest()?.deliverySelection?.isViewReaderEnabled?.() ===
+      false
+  )
+    return undefined;
+  const parent = summaryParentReference(evidence);
+  if (parent?.operation !== contract.name) return undefined;
+  return {
+    type: "text",
+    text: JSON.stringify({
+      example: {
+        name: INSPECT_ANALYSIS_VIEW_OPERATION,
+        arguments: {
+          source: parent.source,
+          view: contract.retainedViewExample,
+        },
+      },
+    }),
+  };
+};
+
+const contentBlockBytes = (block: ResourceLink | ExampleText): number =>
   Buffer.byteLength(JSON.stringify(block)) + 1;
 
 interface BudgetedPartialObservation {

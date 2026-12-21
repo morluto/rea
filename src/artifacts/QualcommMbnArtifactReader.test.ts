@@ -72,6 +72,31 @@ it("inventories a legacy MBN by content and lists its regions", async () => {
   });
 });
 
+it("reports bytes after the declared MBN image as unknown coverage", async () => {
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeMbn(
+      "trailing.mbn",
+      Buffer.concat([LEGACY, Buffer.from("trailing")]),
+    ),
+  );
+  expect(snapshot.manifest.root_format).toBe("qualcomm-mbn");
+  expect(snapshot.coverage).toMatchObject({ status: "unknown" });
+  expect(snapshot.limitations.join("\n")).toContain(
+    "8 byte(s) after the declared MBN image at offset 592 were not exposed as entries.",
+  );
+  expect(
+    snapshot.occurrences
+      .map((row) => row.logical_path)
+      .filter((path) => path !== ".")
+      .sort(),
+  ).toEqual([
+    "certificate-chain.bin",
+    "code.bin",
+    "header.bin",
+    "signature.bin",
+  ]);
+});
+
 it("keeps a DOS MZ executable that resembles MBN v3 classified as dos-mz", async () => {
   const dosMz = Buffer.alloc(1536);
   dosMz.set([0x4d, 0x5a], 0);
@@ -352,6 +377,29 @@ it("fails an ELF without a hash segment when read directly", async () => {
     await expect(collectEntriesWithCoverage(reader)).rejects.toMatchObject({
       reason: "malformed",
       parseFailure: { format: "qualcomm-mbn", field: "header" },
+    });
+  } finally {
+    await reader.close();
+  }
+});
+
+it("reports a legacy header cut after the version as truncated", async () => {
+  const header = Buffer.alloc(12);
+  header.writeUInt32LE(21, 0);
+  header.writeUInt32LE(3, 4);
+  const reader = new QualcommMbnArtifactReader(
+    await writeMbn("short-header.mbn", header),
+  );
+  try {
+    await expect(collectEntriesWithCoverage(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "qualcomm-mbn",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: 12, requiredBytes: 40 },
+      },
     });
   } finally {
     await reader.close();

@@ -14,6 +14,7 @@ import {
   AnalysisCancelledError,
   cancelledBy,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
@@ -181,7 +182,7 @@ export const withCdpDiscoveryDeadline = async <T>(
     deadline.abort(reason);
   };
   const onCallerAbort = (): void => {
-    if (signal?.aborted === true) abort("caller", signal.reason);
+    if (isAborted(signal)) abort("caller", signal.reason);
   };
   const timer = setTimeout(
     () => abort("deadline", new Error("CDP discovery deadline exceeded")),
@@ -447,7 +448,7 @@ export const readCdpJson = async (
   limits: CdpDiscoveryResponseLimits = CDP_DISCOVERY_RESPONSE_LIMITS,
 ): Promise<unknown> =>
   await new Promise((resolve, reject) => {
-    if (signal?.aborted === true) {
+    if (isAborted(signal)) {
       reject(cancelledBy(operation, signal));
       return;
     }
@@ -468,7 +469,7 @@ export const readCdpJson = async (
       } else resolve(value);
     };
     const onAbort = (): void => {
-      if (signal?.aborted === true) finish(cancelledBy(operation, signal));
+      if (isAborted(signal)) finish(cancelledBy(operation, signal));
     };
     request_ = request(
       url,
@@ -566,7 +567,7 @@ const endpointFailure = (
   signal?: AbortSignal,
 ): AnalysisError => {
   if (cause instanceof AnalysisError) return cause;
-  if (signal?.aborted === true) return cancelledBy(operation, signal);
+  if (isAborted(signal)) return cancelledBy(operation, signal);
   return new BrowserObservationError(operation, "endpoint_unreachable", {
     cause,
   });

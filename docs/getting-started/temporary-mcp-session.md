@@ -8,8 +8,9 @@ analysis. The client owns the connection lifecycle.
 
 The CLI is the default for a single command. Use MCP when dependent calls benefit from
 one open target and provider session, such as paging through an inventory and reading
-its retained Evidence. CLI commands can also preserve Evidence through
-`--evidence_output`, `--evidence-bundle`, and retained-result recovery. See
+its retained Evidence. Use `--evidence_output` on supporting CLI commands to
+save results. Use `--evidence-bundle` on a later command to resolve IDs from a
+saved bundle. See
 [limits and recovery](../reference/limits-and-recovery.md).
 
 ## Start a session without registering anything
@@ -26,19 +27,28 @@ Saved Evidence and published output files remain separate from the connection.
 
 ## When the client needs a registration
 
-Identify the client's exact configuration file and scope before changing it. Preserve
-its existing contents and any existing `rea` entry. Follow
-[client configuration and troubleshooting](client-configuration.md) for the selected
-client and scope, then add the registration:
+Check the configuration file and scope for your client in
+[client configuration and troubleshooting](client-configuration.md). Reuse a working
+`rea` entry in that scope. Before adding or replacing an entry, back up the file if
+it exists.
+
+`rea mcp add --agent <client>` selects the client's global scope by default,
+even when run from a project. For a project-only Claude Code registration, run
+this from the project root instead:
 
 ```bash
-rea mcp add --agent <client>
+rea mcp add --agent claude-code --no-global
 ```
 
-A client that reads its configuration only at startup needs the registration in place
-before it starts. When the task is complete, remove only the entry introduced for this
-task, or restore the previous entry. Restore a whole-file backup only if no unrelated
-changes occurred meanwhile. Restart the affected client and verify its configuration.
+This writes the project's `.mcp.json`, not the user-level `.claude.json`.
+If your client doesn't support project registration, use its supported profile
+or registration scope rather than assuming it can isolate one project.
+
+A client that reads its configuration only at startup needs the registration in
+place before it starts. After the task, remove only the entry you added or restore
+the previous entry in that same file. Restore a whole-file backup only if no
+unrelated changes occurred meanwhile. Restart the affected client and verify its
+configuration.
 
 `rea mcp doctor` checks this installation's MCP adapter with the current runtime. It
 does not verify a client's registered command or launch environment, prove your client
@@ -56,10 +66,17 @@ Treat these as separate outcomes:
   remove them. Kuna project exports, for example, can remain in a per-user cache after
   the provider closes.
 
-For an intentional removal of REA across clients, see
-[uninstalling REA](installation.md#diagnose-update-and-remove). That broader operation is separate from
-ending a temporary session: it can remove other REA registrations and owned skill files,
-and its data-purge option affects pre-existing caches and state.
+Plain `rea uninstall` targets REA-owned user registrations and managed skills,
+even when run from the project root. It leaves the project's `.mcp.json` in
+place. Adding `--purge-data` also removes REA caches and state.
+
+If you want to remove **all** REA-owned registrations from supported project
+files in that directory, use `rea uninstall --project DIR --json` with the
+project root in place of `DIR`. Check each reported `configuration_path`.
+Several clients can share `.mcp.json`, so the result can list `copilot_cli`
+even for the Claude Code example above. If other registrations need to stay,
+remove only the entry you added as described above. See
+[uninstalling REA](installation.md#diagnose-update-and-remove) for removal scopes.
 
 ## Limits worth knowing before you start
 

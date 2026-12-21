@@ -52,8 +52,16 @@ const silentExitAfter = (elapsed: number) => {
 
 it("retries a silent exit once with the remaining compile budget", async () => {
   silentExitAfter(37_500);
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  onTestFinished(() => {
+    warning.mockRestore();
+  });
 
   await compileIbtoolFixture(source, output);
+
+  expect(warning).toHaveBeenCalledExactlyOnceWith(
+    "Interface Builder fixture compilation recovered after ibtool exited with code 255 without diagnostics.",
+  );
 
   expect(command.exec).toHaveBeenCalledTimes(2);
   expect(command.lstat).toHaveBeenCalledExactlyOnceWith(output);

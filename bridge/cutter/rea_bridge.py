@@ -49,10 +49,6 @@ _AUTHENTICATED_FRAME_OVERHEAD = (
 )
 _AUTHENTICATED_WRITE_BUFFER_BYTES = 64 * 1024
 _JSON_CHUNK_CHARS = 64 * 1024
-# Fixed admission cap. It does not follow REA_BRIDGE_MAX_REQUEST_BYTES.
-# When every slot is taken, a new accept evicts the oldest connection that
-# has not proved the token; with none left to evict it is closed. Starting a
-# worker must not stop the listener.
 MAX_CONNECTION_WORKERS = 8
 EVICTED_WORKER_EXIT_SECONDS = 1.0
 
@@ -795,8 +791,6 @@ class _BridgeServer(threading.Thread):
                         self._send(connection, {"ok": False, "error": "authentication-failed"})
                         return
                     with self._connections_lock:
-                        # An evicted connection has already lost its slot and
-                        # had its socket shut down; it must not run a command.
                         if connection in self._evicted:
                             return
                         self._unauthenticated.pop(connection, None)
@@ -1005,7 +999,6 @@ class _BridgeServer(threading.Thread):
         try:
             self._write_authenticated_frame(connection, value, proof)
         except OSError:
-            # A disconnected caller must not fall through to another payload.
             pass
         return True
 
@@ -1137,8 +1130,6 @@ class _BridgeServer(threading.Thread):
         try:
             connection.sendall(encoded + b"\n")
         except OSError:
-            # A disconnected caller must not terminate the bridge thread or
-            # prevent later commands from being served.
             pass
 
     def stop(self) -> None:

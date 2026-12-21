@@ -641,16 +641,37 @@ describe("analysis error projection: Hopper caller lifetime", () => {
 });
 
 describe("Hopper error catalogue", () => {
+  it("reports how to recover from an unreadable Hopper reply", () => {
+    const error = new HopperProtocolError("unreadable reply");
+    expect(projectAnalysisError(error)).toMatchObject({
+      code: "unreadable_output",
+      retry_class: "never",
+      remediation: {
+        action:
+          "Review the reported details and any captured provider output. Correct the cause before retrying.",
+      },
+    });
+  });
+
   it("lets an unsent cancellation repeat, but not one Hopper may still apply", () => {
     expect(projectAnalysisError(new HopperCancelledError())).toMatchObject({
       retryable: true,
       retry_class: "same_call",
+      remediation: { action: "Start the analysis again when ready." },
     });
-    expect(
-      projectAnalysisError(
-        new HopperCancelledError(undefined, { requestSent: true }),
-      ),
-    ).toMatchObject({ retryable: false, retry_class: "unknown_outcome" });
+
+    const sent = new HopperCancelledError(undefined, { requestSent: true });
+    expect(projectAnalysisError(sent)).toMatchObject({
+      retryable: false,
+      retry_class: "unknown_outcome",
+      remediation: {
+        action:
+          "Wait until binary_session.analysis_activity no longer shows the Hopper request, then read the current state before repeating the operation.",
+      },
+    });
+    expect(projectAnalysisError(sent, "invocation").remediation.action).toBe(
+      "Read the current state before repeating the operation; Hopper may already have applied it.",
+    );
   });
 
   it("asks for changed launch arguments before retrying an unencodable launch", () => {

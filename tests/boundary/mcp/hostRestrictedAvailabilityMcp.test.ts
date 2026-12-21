@@ -448,27 +448,54 @@ it("respects the native worker architecture on Windows even under a custom polic
 
 it.each([
   {
+    runtime: "Node.js",
     protocolStdin: false,
     runtimeWriteTransient: true,
+    jobMemoryLimit: false,
     remediation: "Windows x64",
   },
   {
+    runtime: "Node.js",
     protocolStdin: true,
     runtimeWriteTransient: false,
+    jobMemoryLimit: false,
     remediation: "exact source checkout",
   },
   {
+    runtime: "Node.js",
     protocolStdin: true,
     runtimeWriteTransient: true,
+    jobMemoryLimit: false,
+    remediation: undefined,
+  },
+  {
+    runtime: "Bun",
+    protocolStdin: true,
+    runtimeWriteTransient: true,
+    jobMemoryLimit: false,
+    remediation: "Windows x64",
+  },
+  {
+    runtime: "Bun",
+    protocolStdin: true,
+    runtimeWriteTransient: true,
+    jobMemoryLimit: true,
     remediation: undefined,
   },
 ] as const)(
-  "checks Windows Node.js worker controls (stdin $protocolStdin, transient write $runtimeWriteTransient)",
-  async ({ protocolStdin, runtimeWriteTransient, remediation }) => {
+  "checks Windows $runtime worker controls (stdin $protocolStdin, transient write $runtimeWriteTransient, memory limit $jobMemoryLimit)",
+  async ({
+    runtime,
+    protocolStdin,
+    runtimeWriteTransient,
+    jobMemoryLimit,
+    remediation,
+  }) => {
     const harness = await connect("win32", "x64", processOptions);
     const authority = windowsObservationAuthority({
       ...(protocolStdin ? { protocolStdin: true } : {}),
       ...(runtimeWriteTransient ? { runtimeWriteTransient: true } : {}),
+      ...(jobMemoryLimit ? { jobMemoryLimit: true } : {}),
     });
     const needsJobMemoryLimit =
       workerMemory.javaScriptWorkerNeedsJobMemoryLimit;
@@ -477,7 +504,10 @@ it.each([
       .mockImplementation(() =>
         needsJobMemoryLimit({
           platform: "win32",
-          versions: { node: "24.22.1" },
+          versions:
+            runtime === "Bun"
+              ? { node: "24.22.1", bun: "1.4.2" }
+              : { node: "24.22.1" },
         }),
       );
     const loader = vi

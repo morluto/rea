@@ -81,6 +81,14 @@ export interface AsarHeaderExtents {
   readonly jsonBytes: number;
 }
 
+export const asarHeaderSlack = (
+  extents: Pick<AsarHeaderExtents, "headerBytes" | "jsonBytes">,
+): { readonly offset: number; readonly bytes: number } | null => {
+  const offset = 16 + Math.ceil(extents.jsonBytes / 4) * 4;
+  const headerEnd = 8 + extents.headerBytes;
+  return headerEnd > offset ? { offset, bytes: headerEnd - offset } : null;
+};
+
 export type AsarHeaderProbeExtents = Pick<
   AsarHeaderExtents,
   "headerBytes" | "jsonBytes"
@@ -93,7 +101,7 @@ export type AsarHeaderProbeObservation =
       readonly scannedJsonBytes: number;
     }
   | {
-      readonly state: "matched";
+      readonly state: "matched" | "truncated";
       readonly extents: AsarHeaderProbeExtents;
       readonly signatureOffset: number;
       readonly scannedJsonBytes: number;
@@ -259,12 +267,13 @@ class AsarHeaderSignatureProbeImpl implements AsarHeaderSignatureProbe {
     if (this.#fixedBytes < this.#fixed.length) {
       this.#stop = { state: "rejected", reason: "invalid-pickle-extents" };
     } else if (this.#extents !== undefined) {
-      if (
-        !Number.isSafeInteger(archiveBytes) ||
-        archiveBytes < 8 ||
-        this.#extents.headerBytes > archiveBytes - 8
-      ) {
+      if (!Number.isSafeInteger(archiveBytes) || archiveBytes < 8) {
         this.#stop = { state: "rejected", reason: "archive-too-short" };
+      } else if (this.#extents.headerBytes > archiveBytes - 8) {
+        this.#stop =
+          this.#stop.state === "matched"
+            ? { ...this.#stop, state: "truncated" }
+            : { state: "rejected", reason: "archive-too-short" };
       } else if (
         this.#extents.headerBytes > this.admission.maximumBytes &&
         this.#stop.state === "matched"
@@ -321,8 +330,9 @@ class AsarHeaderSignatureProbeImpl implements AsarHeaderSignatureProbe {
           admission: this.admission,
         };
       case "matched":
+      case "truncated":
         return {
-          state: "matched",
+          state: this.#stop.state,
           extents:
             archiveBytes === undefined
               ? this.#stop.extents
@@ -364,7 +374,7 @@ class AsarHeaderSignatureProbeImpl implements AsarHeaderSignatureProbe {
 type ProbeStop =
   | { readonly state: "pending" }
   | {
-      readonly state: "matched";
+      readonly state: "matched" | "truncated";
       readonly signatureOffset: number;
       readonly extents: Omit<AsarHeaderExtents, "archiveBytes">;
     }

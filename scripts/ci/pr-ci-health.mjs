@@ -3,16 +3,18 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
-  createGhApiRequest,
-  createGhPullRequestHeadLookup,
+  createGhReportingClient,
   parseGitHubTimestamp,
   validateRepository,
 } from "./github-api.mjs";
 
+import { isGitHubId } from "./workflow-run.mjs";
+
 const OUTPUT_DIRECTORY = join(".cache", "ci-pr-health");
 const PAGE_SIZE = 100;
 const MAX_PULL_REQUEST_PAGES = 3;
-const MAX_WORKFLOW_RUN_PAGES = 10;
+const MAX_WORKFLOW_RUN_WINDOW_PAGES = 10;
+const MAX_WORKFLOW_RUN_PAGES = 20;
 const MAX_PULL_REQUEST_DETAILS = 40;
 const MAX_CONCURRENT_PULL_REQUEST_DETAILS = 4;
 const MAX_API_REQUESTS =
@@ -39,9 +41,7 @@ export async function collectPrCiHealth({
   lookbackHours,
   now = Date.now(),
   apiRequest,
-  apiHeadLookup = apiRequest === undefined
-    ? createGhPullRequestHeadLookup()
-    : undefined,
+  apiHeadLookup,
 }) {
   const identity = validateInputs({
     repository,
@@ -53,9 +53,13 @@ export async function collectPrCiHealth({
   });
   const observedAt = new Date(now).toISOString();
   const cutoff = now - identity.lookbackHours * 60 * 60 * 1_000;
+  const github = createGhReportingClient();
   const snapshot = await collectApiSnapshot({
-    apiRequest: apiRequest ?? createGhApiRequest(),
-    apiHeadLookup,
+    apiRequest: apiRequest ?? github.apiRequest,
+    apiHeadLookup:
+      apiHeadLookup === undefined && apiRequest === undefined
+        ? github.apiHeadLookup
+        : apiHeadLookup,
     identity,
     cutoff,
   });
@@ -137,11 +141,20 @@ async function collectApiSnapshot({
     cutoff,
   });
 
+  const unresolved = candidates.filter(needsMergeability);
+  const batchDetails =
+    pulls.complete && unresolved.length > MAX_PULL_REQUEST_DETAILS;
   const headLookup =
-    !pulls.complete && runs.complete && apiHeadLookup
-      ? await resolveRunHeadProofs({
-          candidates,
-          runs: runs.items,
+    apiHeadLookup && (batchDetails || (!pulls.complete && runs.complete))
+      ? await queryHeadDetails({
+          candidates: batchDetails
+            ? unresolved
+            : unresolvedRunHeads(candidates, runs.items),
+          proveRunHeads: !batchDetails,
+          additionalDetails:
+            !pulls.complete && unresolved.length > MAX_PULL_REQUEST_DETAILS
+              ? unresolved
+              : [],
           identity,
           request,
           apiHeadLookup,
@@ -151,6 +164,17 @@ async function collectApiSnapshot({
     candidates,
     requestGet,
     identity,
+    lookupPending:
+      apiHeadLookup && pulls.complete && !batchDetails
+        ? (pending) =>
+            queryHeadDetails({
+              candidates: pending,
+              proveRunHeads: false,
+              identity,
+              request,
+              apiHeadLookup,
+            })
+        : undefined,
   });
   return {
     budget,
@@ -164,15 +188,10 @@ async function collectApiSnapshot({
   };
 }
 
-async function resolveRunHeadProofs({
-  candidates,
-  runs,
-  identity,
-  request,
-  apiHeadLookup,
-}) {
+function unresolvedRunHeads(candidates, runs) {
   const runsByHead = new Map();
-  for (const run of runs) {
+  for (const row of runs) {
+    const { run } = row;
     if (
       run.event !== "pull_request" ||
       positiveInteger(run.head_repository?.id) === null ||
@@ -186,33 +205,46 @@ async function resolveRunHeadProofs({
       run.head_sha.toLowerCase(),
     );
     const group = runsByHead.get(key) ?? [];
-    group.push(run);
+    group.push(row);
     runsByHead.set(key, group);
   }
-  const byRef = new Map();
-  for (const pull of candidates) {
-    if (!pull.identityValid) continue;
+  return candidates.filter((pull) => {
+    if (!pull.identityValid) return false;
     const key = runHeadKey(
       pull.head.repositoryId,
       pull.head.ref,
       pull.head.sha,
     );
-    const matching = runsByHead.get(key) ?? [];
-    if (
-      !matching.some(
-        (run) => matchExplicitPullAssociation(run, pull) === "absent",
-      )
-    )
-      continue;
+    return (runsByHead.get(key) ?? []).some(
+      ({ run, associations }) =>
+        matchExplicitPullAssociation(run, pull, associations) === "absent",
+    );
+  });
+}
+
+async function queryHeadDetails({
+  candidates,
+  proveRunHeads,
+  additionalDetails = [],
+  identity,
+  request,
+  apiHeadLookup,
+}) {
+  const byRef = new Map();
+  const add = (pull) => {
     const group = byRef.get(pull.head.ref) ?? [];
     group.push(pull);
     byRef.set(pull.head.ref, group);
-  }
+  };
+  const prioritized = new Set(candidates);
+  for (const pull of candidates) add(pull);
+  const proofRefs = byRef.size;
+  for (const pull of additionalDetails) if (!prioritized.has(pull)) add(pull);
   const refs = [...byRef.keys()];
   const limit = MAX_HEAD_LOOKUP_REQUESTS * HEAD_LOOKUP_BATCH_SIZE;
   const proven = new Set();
   const errors = new Set();
-  if (refs.length > limit)
+  if (proveRunHeads && proofRefs > limit)
     errors.add("pull_request_head_lookup_budget_exhausted");
   for (
     let index = 0;
@@ -257,7 +289,12 @@ async function resolveRunHeadProofs({
             match.isDraft === false &&
             match.baseRefName === pull.base.ref
           ) {
-            proven.add(pull.number);
+            if (proveRunHeads && prioritized.has(pull)) proven.add(pull.number);
+            if (pull.mergeable === undefined) {
+              if (match.mergeable === "MERGEABLE") pull.mergeable = true;
+              else if (match.mergeable === "CONFLICTING")
+                pull.mergeable = false;
+            }
           }
         }
       }
@@ -299,17 +336,47 @@ function classifyPullRequests(snapshot) {
   const identityCounts = countHeadIdentities(
     pulls.items.map(({ pull }) => pull),
   );
+  const byNumber = new Map();
+  const byHead = new Map();
+  const append = (map, key, index) => {
+    const group = map.get(key) ?? [];
+    group.push(index);
+    map.set(key, group);
+  };
+  for (const [index, { run, associations }] of runs.items.entries()) {
+    if (run.event !== "pull_request") continue;
+    if (associations.byNumber.size > 0) {
+      for (const number of associations.byNumber.keys())
+        append(byNumber, number, index);
+    } else if (
+      typeof run.head_branch === "string" &&
+      typeof run.head_repository?.id === "number"
+    ) {
+      append(
+        byHead,
+        headIdentityKey(run.head_repository.id, run.head_branch),
+        index,
+      );
+    }
+  }
   return candidates.map((pull) => {
     const relevant = [];
     const ambiguousRuns = [];
-    for (const run of runs.items) {
-      const match = matchRunToPullRequest({
-        run,
-        pull,
-        identityCounts,
-        inventoryComplete: pulls.complete,
-        headUniquenessProven: provenRunHeads.has(pull.number),
-      });
+    const explicit = byNumber.get(pull.number) ?? [];
+    const fallback =
+      byHead.get(headIdentityKey(pull.head.repositoryId, pull.head.ref)) ?? [];
+    for (const index of [...explicit, ...fallback].sort((a, b) => a - b)) {
+      const { run, associations } = runs.items[index];
+      const match = matchRunWithPullAssociations(
+        {
+          run,
+          pull,
+          identityCounts,
+          inventoryComplete: pulls.complete,
+          headUniquenessProven: provenRunHeads.has(pull.number),
+        },
+        associations,
+      );
       if (match.kind === "match") relevant.push({ run, basis: match.basis });
       if (match.kind === "ambiguous")
         ambiguousRuns.push({ run, basis: "ambiguous_head_identity" });
@@ -327,8 +394,18 @@ function classifyPullRequests(snapshot) {
   });
 }
 
-async function resolveMergeability({ candidates, requestGet, identity }) {
-  const unresolved = candidates.filter((pull) => pull.mergeable === undefined);
+function needsMergeability(pull) {
+  return pull.identityValid && pull.mergeable === undefined;
+}
+
+async function resolveMergeability({
+  candidates,
+  requestGet,
+  identity,
+  lookupPending,
+}) {
+  const pending = [];
+  const unresolved = candidates.filter(needsMergeability);
   const selected = unresolved.slice(0, MAX_PULL_REQUEST_DETAILS);
   const lookups = [];
   for (
@@ -374,10 +451,17 @@ async function resolveMergeability({ candidates, requestGet, identity }) {
     } else {
       pull.mergeable = detail.mergeable;
       pull.detailFetched = true;
-      if (detail.mergeable === undefined)
+      if (detail.pending) pending.push(pull);
+      else if (detail.mergeable === undefined)
         errors.add("pull_request_mergeability_unknown");
     }
   }
+  if (lookupPending && pending.length) {
+    const lookup = await lookupPending(pending);
+    for (const error of lookup.errors) errors.add(error);
+  }
+  if (pending.some(needsMergeability))
+    errors.add("pull_request_mergeability_unknown");
   if (unresolved.length > selected.length)
     errors.add("pull_request_mergeability_lookup_budget_exhausted");
   return { fetched: selected.length, errors: [...errors] };
@@ -475,16 +559,26 @@ export function classifyPrCi({
   return result("missing", "no_pull_request_event_run_for_current_head", []);
 }
 
-export function matchRunToPullRequest({
-  run,
-  pull,
-  identityCounts,
-  inventoryComplete = true,
-  headUniquenessProven = false,
-}) {
+export function matchRunToPullRequest(input) {
+  return matchRunWithPullAssociations(
+    input,
+    parseRunPullAssociations(input.run?.pull_requests),
+  );
+}
+
+function matchRunWithPullAssociations(
+  {
+    run,
+    pull,
+    identityCounts,
+    inventoryComplete = true,
+    headUniquenessProven = false,
+  },
+  associations,
+) {
   if (run?.event !== "pull_request") return { kind: "none" };
   if (!pull.identityValid || !isRecord(run)) return { kind: "none" };
-  const association = matchExplicitPullAssociation(run, pull);
+  const association = matchExplicitPullAssociation(run, pull, associations);
   if (association === "match")
     return { kind: "match", basis: "event_pr_number_and_head_sha" };
   if (association === "ambiguous") return { kind: "ambiguous" };
@@ -495,48 +589,93 @@ export function matchRunToPullRequest({
     !uniqueHeadRepositoryAndRef(pull, identityCounts, inventoryComplete)
   )
     return { kind: "ambiguous" };
-  if (isSha(run.head_sha) && run.head_sha.toLowerCase() === pull.head.sha)
+  if (isSha(run.head_sha) && run.head_sha.toLowerCase() === pull.head.sha) {
+    if (association === "malformed_repository") return { kind: "ambiguous" };
     return { kind: "match", basis: "event_unique_head_ref_and_repository_id" };
+  }
   return { kind: "none" };
 }
 
-function matchExplicitPullAssociation(run, pull) {
-  const associations = Array.isArray(run.pull_requests)
-    ? run.pull_requests
-    : [];
-  if (associations.length === 0) return "absent";
-  const matchingNumber = associations.filter(
-    (item) => item?.number === pull.number,
-  );
-  if (matchingNumber.length === 0) return "other";
-  const exactHead = matchingNumber.find(
-    (item) =>
-      isSha(item?.head?.sha) && item.head.sha.toLowerCase() === pull.head.sha,
-  );
-  if (exactHead === undefined) {
-    return matchingNumber.some(
-      (item) =>
-        typeof item?.head?.sha === "string" && item.head.sha !== pull.head.sha,
-    )
-      ? "other"
-      : "absent";
+function parseRunPullAssociations(rawAssociations) {
+  const byNumber = new Map();
+  const unidentified = [];
+  for (const item of Array.isArray(rawAssociations) ? rawAssociations : []) {
+    const number =
+      isRecord(item) && Number.isSafeInteger(item.number) && item.number > 0
+        ? item.number
+        : null;
+    const sha = item?.head?.sha;
+    const association = {
+      headSha: isSha(sha)
+        ? sha.toLowerCase()
+        : typeof sha === "string"
+          ? "malformed"
+          : null,
+      headRepositoryId: parseAssociatedRepositoryId(item?.head?.repo?.id),
+      baseRepositoryId: parseAssociatedRepositoryId(item?.base?.repo?.id),
+      headRef: typeof item?.head?.ref === "string" ? item.head.ref : null,
+      baseRef: typeof item?.base?.ref === "string" ? item.base.ref : null,
+    };
+    if (number === null) {
+      unidentified.push(association);
+    } else {
+      const group = byNumber.get(number) ?? [];
+      group.push(association);
+      byNumber.set(number, group);
+    }
   }
-  const associatedHeadRepositoryId = positiveInteger(exactHead.head?.repo?.id);
+  return { byNumber, unidentified };
+}
+
+function conflictsWithPull(association, pull) {
+  const { headSha, headRef, baseRef, headRepositoryId, baseRepositoryId } =
+    association;
+  return (
+    (headSha !== null &&
+      headSha !== "malformed" &&
+      headSha !== pull.head.sha) ||
+    (headRef !== null && headRef !== pull.head.ref) ||
+    (baseRef !== null && baseRef !== pull.base.ref) ||
+    (typeof headRepositoryId === "number" &&
+      headRepositoryId !== pull.head.repositoryId) ||
+    (typeof baseRepositoryId === "number" &&
+      baseRepositoryId !== pull.base.repositoryId)
+  );
+}
+
+function matchExplicitPullAssociation(run, pull, { byNumber, unidentified }) {
+  if (byNumber.size === 0) {
+    if (!sameHeadRepositoryAndRef(run, pull)) return "other";
+    if (
+      parseGitHubTimestamp(run.created_at) <
+      parseGitHubTimestamp(pull.createdAt)
+    )
+      return "other";
+    if (unidentified.length === 0) return "absent";
+    return unidentified.some((item) => !conflictsWithPull(item, pull))
+      ? "ambiguous"
+      : "other";
+  }
+  const matching = byNumber.get(pull.number);
+  if (matching === undefined) return "other";
+  if (matching.length > 1) return "ambiguous";
+  const [association] = matching;
+  if (conflictsWithPull(association, pull)) return "other";
+  const { headSha, headRepositoryId, baseRepositoryId } = association;
+  const malformedRepository =
+    headRepositoryId === "malformed" || baseRepositoryId === "malformed";
+  if (headSha === null)
+    return malformedRepository ? "malformed_repository" : "absent";
+  if (headSha === "malformed") return "other";
   const runHeadRepositoryId = positiveInteger(run.head_repository?.id);
-  if (associatedHeadRepositoryId === null || runHeadRepositoryId === null)
+  if (headRepositoryId === null || runHeadRepositoryId === null)
     return "ambiguous";
-  if (
-    associatedHeadRepositoryId !== pull.head.repositoryId ||
-    runHeadRepositoryId !== pull.head.repositoryId
-  )
-    return "other";
-  const baseRefMatches =
-    typeof exactHead.base?.ref !== "string" ||
-    exactHead.base.ref === pull.base.ref;
-  const baseRepositoryId = positiveInteger(exactHead.base?.repo?.id);
-  const baseRepositoryMatches =
-    baseRepositoryId === null || baseRepositoryId === pull.base.repositoryId;
-  return baseRefMatches && baseRepositoryMatches ? "match" : "other";
+  if (runHeadRepositoryId !== pull.head.repositoryId) return "other";
+  return malformedRepository ? "ambiguous" : "match";
+}
+
+function parseAssociatedRepositoryId(rawId) {
+  return rawId == null ? null : (positiveInteger(rawId) ?? "malformed");
 }
 
 function sameHeadRepositoryAndRef(run, pull) {
@@ -678,15 +817,20 @@ function result(category, reason, runs) {
   };
 }
 
-async function listPages(limit, readRows, parseRows) {
+async function listPages(
+  limit,
+  readRows,
+  parseRows,
+  reachedTotal = () => false,
+) {
   const items = [];
   let pages = 0;
   for (let page = 1; page <= limit; page += 1) {
     try {
       const rows = await readRows(page);
       pages += 1;
-      items.push(...parseRows(rows));
-      if (rows.length < PAGE_SIZE)
+      items.push(...parseRows(rows, page));
+      if (rows.length < PAGE_SIZE || reachedTotal(items.length))
         return { items, pages, complete: true, error: null };
     } catch (cause) {
       return { items, pages, complete: false, error: safeErrorCode(cause) };
@@ -733,14 +877,84 @@ async function listOpenPullRequests({ requestGet, identity }) {
 }
 
 async function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
-  const cutoffIso = new Date(cutoff).toISOString();
-  let created = encodeURIComponent(`>=${cutoffIso}`);
+  let requests = 0;
+  const requestPage = (endpoint) => {
+    if (requests >= MAX_WORKFLOW_RUN_PAGES)
+      throw new Error("lookup_request_budget_exhausted");
+    requests += 1;
+    return requestGet(endpoint);
+  };
+  const scan = async (start, end) => {
+    const first = await listWorkflowRunWindow({
+      requestPage,
+      identity,
+      start,
+      end,
+    });
+    if (first.split === undefined) return first;
+
+    const { through, count } = first.split;
+    const midpoint = Math.floor((start + through) / 2);
+    const oldest = Math.min(
+      ...first.items.map(({ run }) => parseGitHubTimestamp(run.created_at)),
+    );
+    const remainingFits =
+      count - first.items.length <= MAX_WORKFLOW_RUN_WINDOW_PAGES * PAGE_SIZE;
+    const boundary =
+      remainingFits && oldest > midpoint && oldest < through
+        ? oldest - 1
+        : midpoint;
+    const recent = await scan(boundary + 1, through);
+    const earlier = await scan(start, boundary);
+    const rows = [...recent.items, ...earlier.items];
+    const known = new Map(
+      rows.map((row) => [positiveInteger(row.run.id), row]),
+    );
+    const complete =
+      recent.complete &&
+      earlier.complete &&
+      known.size === rows.length &&
+      known.size === count &&
+      !known.has(null) &&
+      first.items.every(
+        ({ run }) =>
+          known.get(positiveInteger(run.id))?.run.created_at === run.created_at,
+      );
+    return {
+      items: complete
+        ? rows
+        : [
+            ...rows,
+            ...first.items.filter(
+              ({ run }) => !known.has(positiveInteger(run.id)),
+            ),
+          ],
+      pages: first.pages + recent.pages + earlier.pages,
+      complete,
+      error: complete
+        ? null
+        : (recent.error ??
+          earlier.error ??
+          "workflow_run_inventory_incomplete"),
+    };
+  };
+  return scan(cutoff, undefined);
+}
+
+async function listWorkflowRunWindow({ requestPage, identity, start, end }) {
+  const cutoffIso = new Date(start).toISOString();
+  let created = encodeURIComponent(
+    end === undefined
+      ? `>=${cutoffIso}`
+      : `${cutoffIso}..${new Date(end).toISOString()}`,
+  );
   let expected;
   let countError;
+  let split;
   const inventory = await listPages(
-    MAX_WORKFLOW_RUN_PAGES,
+    MAX_WORKFLOW_RUN_WINDOW_PAGES,
     async (page) => {
-      const response = await requestGet(
+      const response = await requestPage(
         `repos/${identity.repository}/actions/workflows/ci.yml/runs?event=pull_request&created=${created}&per_page=${PAGE_SIZE}&page=${page}`,
       );
       if (!isRecord(response) || !Array.isArray(response.workflow_runs))
@@ -759,23 +973,62 @@ async function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
             countError ??= "workflow_run_inventory_incomplete";
         }
       }
-      const runs = response.workflow_runs;
-      if (page === 1 && expected !== undefined && runs.length === PAGE_SIZE) {
+      if (end !== undefined && count === undefined)
+        countError ??= "workflow_run_page_malformed";
+      return response.workflow_runs;
+    },
+    (rows, page) => {
+      let runs = rows;
+      if (end === undefined) {
+        if (!rows.every(isRecord))
+          throw new Error("workflow_run_page_malformed");
+      } else {
+        runs = rows.filter((run) => {
+          const time = parseGitHubTimestamp(run?.created_at);
+          return (
+            isRecord(run) &&
+            Number.isFinite(time) &&
+            time >= start &&
+            time <= end
+          );
+        });
+        if (runs.length !== rows.length)
+          countError ??= "workflow_run_page_malformed";
+      }
+      if (
+        page === 1 &&
+        countError === undefined &&
+        expected !== undefined &&
+        runs.length === PAGE_SIZE
+      ) {
         const newestCreatedAt = Math.max(
-          ...runs.map((run) => parseGitHubTimestamp(run?.created_at)),
+          ...runs.map((run) => parseGitHubTimestamp(run.created_at)),
         );
-        if (Number.isFinite(newestCreatedAt) && newestCreatedAt >= cutoff)
+        const through = end ?? newestCreatedAt;
+        if (
+          expected > MAX_WORKFLOW_RUN_WINDOW_PAGES * PAGE_SIZE &&
+          Number.isFinite(through) &&
+          through > start
+        )
+          split = { through, count: expected };
+        else if (
+          end === undefined &&
+          Number.isFinite(newestCreatedAt) &&
+          newestCreatedAt >= start
+        )
           created = encodeURIComponent(
             `${cutoffIso}..${new Date(newestCreatedAt).toISOString()}`,
           );
       }
-      return runs;
+      return runs.map((run) => ({
+        run,
+        associations: parseRunPullAssociations(run.pull_requests),
+      }));
     },
-    (rows) => {
-      if (!rows.every(isRecord)) throw new Error("workflow_run_page_malformed");
-      return rows;
-    },
+    (size) =>
+      split !== undefined || (countError === undefined && size === expected),
   );
+  if (split !== undefined) return { ...inventory, complete: false, split };
   if (countError !== undefined)
     return {
       ...inventory,
@@ -783,7 +1036,9 @@ async function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
       error: inventory.error ?? countError,
     };
   if (!inventory.complete || expected === undefined) return inventory;
-  const ids = new Set(inventory.items.map((run) => positiveInteger(run.id)));
+  const ids = new Set(
+    inventory.items.map(({ run }) => positiveInteger(run.id)),
+  );
   return ids.has(null) || ids.size !== expected
     ? {
         ...inventory,
@@ -804,6 +1059,7 @@ async function getPullRequestDetails({ requestGet, identity, pull }) {
       return { detail: null, error: "pull_request_detail_malformed" };
     return {
       detail: {
+        pending: response.mergeable === null,
         closed: response.state === "closed",
         draft: response.draft === true,
         mergeable:
@@ -869,9 +1125,7 @@ function validateInputs({
 }
 
 function positiveInteger(value) {
-  if (typeof value !== "number" && typeof value !== "string") return null;
-  const number = typeof value === "number" ? value : Number(value);
-  return Number.isSafeInteger(number) && number > 0 ? number : null;
+  return isGitHubId(value) ? Number(value) : null;
 }
 
 function isSha(value) {
@@ -887,8 +1141,11 @@ function safeErrorCode(cause) {
     return "lookup_time_budget_exhausted";
   if (cause?.message === "lookup_request_budget_exhausted")
     return "lookup_request_budget_exhausted";
-  if (cause?.message === "github_api_malformed_json")
-    return "github_api_malformed_json";
+  if (
+    cause?.message === "github_api_malformed_json" ||
+    cause?.message === "github_api_rate_limited"
+  )
+    return cause.message;
   if (cause?.message?.endsWith("_malformed")) return cause.message;
   if (cause?.code === "ETIMEDOUT" || cause?.killed) return "github_api_timeout";
   return "github_api_request_failed";

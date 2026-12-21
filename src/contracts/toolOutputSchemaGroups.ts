@@ -1,4 +1,5 @@
 import { artifactComparisonSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/artifactComparisonSummarySchema.js";
+import { bundleComparisonSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/bundleComparisonSummarySchema.js";
 import { artifactFamilyClusteringSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/artifactFamilyClusteringSummarySchema.js";
 import { coverageStatusSchema } from "../domain/coverage.js";
 import { discardedCheckpointEditsSchema } from "../domain/engineCloseReport.js";
@@ -90,6 +91,7 @@ import { artifactExtractionSummaryViewResultSchema } from "../domain/analysisVie
 import { artifactInspectionResultSchema } from "../domain/artifactInspection.js";
 import { interfaceBuilderAnalysisSchema } from "../domain/apple/interfaceBuilderGraph.js";
 import { dylibResolutionResultSchema } from "../domain/apple/dylibResolution.js";
+import { jvmMemberResultSchema } from "../domain/java/jvmMembers.js";
 import { keyedArchiveResultSchema } from "../domain/apple/keyedArchive.js";
 import { appleAssetCatalogResultSchema } from "../domain/apple/appleAssetCatalog.js";
 import {
@@ -454,6 +456,7 @@ export const artifactOutputSchemas = {
     interfaceBuilderAnalysisSchema,
     interfaceBuilderSummaryViewResultSchema,
   ),
+  inspect_jvm_members: evidenceResultOf(jvmMemberResultSchema),
   inspect_keyed_archive: evidenceResultOf(keyedArchiveResultSchema),
   inspect_asset_catalog: evidenceResultOf(appleAssetCatalogResultSchema),
   trace_dylib_resolution: evidenceResultOf(dylibResolutionResultSchema),
@@ -592,7 +595,10 @@ export const sessionOutputSchemas = {
     nativeFunctionMatchingSchema,
     nativeFunctionMatchingSummaryViewResultSchema,
   ),
-  compare_bundles: evidenceResultOf(bundleComparisonResultSchema),
+  compare_bundles: analysisDetailOutputSchemaOf(
+    bundleComparisonResultSchema,
+    bundleComparisonSummaryViewResultSchema,
+  ),
   find_changed_behavior: evidenceResultOf(changedBehaviorResultSchema),
   build_call_path: evidenceResultOf(callPathResultSchema),
   correlate_static_and_runtime: evidenceResultOf(
