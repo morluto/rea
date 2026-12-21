@@ -744,16 +744,6 @@ it("accepts boundary blocks beside the invalid ones", () => {
   });
 });
 
-it("keeps a partial final block after a complete block as incomplete coverage", () => {
-  const complete = standaloneBlock(0x1000_0000, [1]);
-  const bytes = Buffer.concat([complete, complete.subarray(0, 8)]);
-  const decoded = image(bytes);
-  expect(decoded.complete).toBe(false);
-  expect(decoded.limitations.join("\n")).toContain(
-    "ends with 8 bytes after its last complete 512-byte block",
-  );
-});
-
 it("refuses a larger file than its decoder admitted with a typed limit", () => {
   const block = standaloneBlock(0, [1]);
   const decoder = createUf2Decoder(511);

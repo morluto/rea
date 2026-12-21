@@ -229,6 +229,38 @@ it("reports a file cut inside the first UF2 block as truncated", async () => {
   }
 });
 
+it("retains complete UF2 regions and marks coverage unknown after a partial final block", async () => {
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeImage(
+      "partial-tail.uf2",
+      uf2File([UNNAMED, ABSOLUTE.subarray(0, 8)]),
+    ),
+  );
+  expect(snapshot.coverage).toEqual({
+    scope: "container-entries",
+    status: "unknown",
+  });
+  expect(snapshot.limitations).toContainEqual(
+    expect.stringContaining(
+      "ends with 8 bytes after its last complete 512-byte block",
+    ),
+  );
+  expect(
+    snapshot.occurrences.filter((row) => row.logical_path !== "."),
+  ).toMatchObject([
+    {
+      logical_path: "family-0x12345678/0x20000000-0x20000002.bin",
+      declared_size: 3,
+      format_metadata: {
+        kind: "uf2-region",
+        family_id: 0x1234_5678,
+        first_file_block: 0,
+        last_file_block: 0,
+      },
+    },
+  ]);
+});
+
 it("leaves files without the start magic or a complete invalid block unrecognized", async () => {
   const wrongStart = uf2Block({
     address: 0x1000_0000,
