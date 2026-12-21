@@ -1386,6 +1386,22 @@ it("renders selection reasons with line breaks on one summary line", async () =>
   );
 });
 
+it("stops at invalid coverage before loading another shard", async () => {
+  const { default: coverage } =
+    await import("../../../scripts/ci/coverage-merge-provider.mjs");
+  const provider = await coverage.getProvider();
+  const reports = [{ "missing-counters.ts": {} }];
+  let readNext = false;
+  Object.defineProperty(reports, 1, {
+    get() {
+      readNext = true;
+      return {};
+    },
+  });
+  await expect(provider.mergeReports(reports)).rejects.toThrow();
+  expect(readNext).toBe(false);
+});
+
 it("merges coverage from complementary CI shards and enforces global thresholds", async () => {
   const root = await createTestTempDirectory("rea-ci-coverage-");
   const vitest = fileURLToPath(
