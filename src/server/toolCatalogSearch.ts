@@ -56,8 +56,9 @@ export const rankCatalogToolMatches = (
       continue;
     }
     let nameScore = 0;
+    const lowerName = tool.name.toLowerCase();
     for (let i = 0; i < words.length; i += 1) {
-      if (tool.name.includes(words[i]!)) nameScore += 1;
+      if (lowerName.includes(words[i]!)) nameScore += 1;
     }
     const leadMatch =
       preferDescriptionLead &&
