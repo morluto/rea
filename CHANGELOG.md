@@ -2125,7 +2125,7 @@
 
 - Exclude shadowed browser network calls from web bundle endpoint candidates. Keep receiverless `navigator.sendBeacon` calls as unverified candidates. [#19871](https://github.com/morluto/rea/pull/19871). Thanks @ShuaixinHuang.
 
-- Remove URL credentials from web bundle chunk-edge specifiers. [#20590](https://github.com/morluto/rea/pull/20590). Thanks @pedrocormann.
+- Remove URL credentials from web bundle chunk-edge specifiers while preserving relative paths that contain `@`. [#20590](https://github.com/morluto/rea/pull/20590). Thanks @pedrocormann.
 
 - Cancel CDP discovery and its HTTP request when another listener stops the abort event. [#19656](https://github.com/morluto/rea/pull/19656). Thanks @ShuaixinHuang.
 

@@ -394,7 +394,10 @@ interface AddEdgeContext {
 }
 
 const addEdge = (context: AddEdgeContext): void => {
-  const specifier = sanitizeEndpointCandidate(context.specifier);
+  const specifier = sanitizeEndpointCandidate(
+    context.specifier,
+    context.script.url,
+  );
   if (specifier === null) return;
   const key = `edge\0${context.script.script_key}\0${context.kind}\0${specifier}`;
   addFindingOnce(context.accumulator, key, () =>

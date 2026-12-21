@@ -1954,6 +1954,38 @@ it("removes URL userinfo from chunk edge specifiers", () => {
   expect(JSON.stringify(result)).not.toContain("fixture-value");
 });
 
+it("keeps same-scheme worker import paths distinct when they contain @", () => {
+  const specifiers = [
+    "https:one@cdn.example.test/chunk.js",
+    "https:two@cdn.example.test/chunk.js",
+  ];
+  const result = analyzeWebBundleFixture(
+    inspection(
+      `importScripts(${specifiers.map((value) => JSON.stringify(value)).join(", ")});`,
+    ),
+  );
+  expect(
+    result.observations.chunks.edges.map(
+      ({ kind, specifier, resolved_url }) => ({
+        kind,
+        specifier,
+        resolved_url,
+      }),
+    ),
+  ).toEqual([
+    {
+      kind: "worker_import",
+      specifier: specifiers[0],
+      resolved_url: `${origin}/assets/one@cdn.example.test/chunk.js`,
+    },
+    {
+      kind: "worker_import",
+      specifier: specifiers[1],
+      resolved_url: `${origin}/assets/two@cdn.example.test/chunk.js`,
+    },
+  ]);
+});
+
 it("requires an ambient worker importScripts call for worker chunk edges", () => {
   const result = analyzeWebBundleFixture(
     inspection(`
