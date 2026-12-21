@@ -1,4 +1,5 @@
-interface RecordedCommand {
+export interface RecordedCommand {
+  readonly argumentSuffix: string;
   readonly name: string;
   readonly description?: string | undefined;
 }

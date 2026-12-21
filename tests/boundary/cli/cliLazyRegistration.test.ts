@@ -375,8 +375,8 @@ const COMPLETE_CLI_DISCOVERY_CASES: readonly LazyDiscoveryCase[] = [
     assertOutput: assertRootIndex,
   },
   {
-    label: "root --llms",
-    arguments: ["--llms"],
+    label: "explicit Markdown --llms",
+    arguments: ["--llms", "--format", "md"],
     assertOutput: assertRootIndex,
   },
   {
@@ -466,6 +466,23 @@ describe("lazy CLI discovery", () => {
       );
       expect(result.exitCode, result.stderr).toBe(0);
       expect(result.stdout).toBe(expected);
+      expect(result.stderr).not.toContain(COMPLETE_CLI_IMPORT);
+    },
+  );
+
+  processTest(
+    "matches the complete root --llms index without loading the complete CLI",
+    async ({ processes }) => {
+      const home = await createTestTempDirectory("rea-cli-index-");
+      const args = ["--llms"];
+      const result = await runMonitoredDiscoveryCli(processes, args, {
+        home,
+        compileCache,
+      });
+      const expected = await serveInProcessCli(createCli(ENVIRONMENT), args);
+      expect(result.exitCode, result.stderr).toBe(0);
+      assertRootIndex(result.stdout);
+      expect(result.stdout).toBe(expected.stdout);
       expect(result.stderr).not.toContain(COMPLETE_CLI_IMPORT);
     },
   );

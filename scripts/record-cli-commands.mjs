@@ -11,12 +11,14 @@ const [
   { createDirectAnalysis },
   { cliCommand, cliCommands },
   { cliOptionValueFlags },
+  { llmsIndexRow },
 ] = await Promise.all([
   read("cli/cliCommandRegistrations.js"),
   read("cli/cliShell.js"),
   read("composition/directAnalysis.js"),
   read("cli/commandRegistry.js"),
   read("cli/argvParser.js"),
+  read("cli/commandManifests.js"),
 ]);
 
 const home = await mkdtemp(join(tmpdir(), "rea-cli-commands-"));
@@ -62,10 +64,7 @@ if (Object.keys(recorded).length === 0)
 const sorted = Object.fromEntries(
   Object.entries(recorded).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
 );
-const helpRows = cliCommands(cli).map(({ name, definition }) => ({
-  name,
-  description: definition.description,
-}));
+const helpRows = cliCommands(cli).map(llmsIndexRow);
 const valueFlags = Object.fromEntries(
   Object.keys(sorted)
     .map((name) => [

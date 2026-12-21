@@ -25,6 +25,7 @@ import {
   formatLlmsFull,
   formatLlmsIndex,
   llmsManifest,
+  llmsIndexRow,
 } from "./commandManifests.js";
 import { cliCommands, type CliCommandEntry } from "./commandRegistry.js";
 import { suggestCommand } from "./commandSuggestion.js";
@@ -209,6 +210,12 @@ const llmsAnswer = (
   const { format, formatExplicit, validation } = readCliOutputArguments(global);
   if (!validation.ok)
     return renderedAnswer(renderCliOutputArgumentError(validation), 1);
+  if (!full && !formatExplicit && cli.rootHelp !== undefined) {
+    const rows = cli.rootHelp
+      .slice()
+      .sort((a, b) => a.name.localeCompare(b.name));
+    return markupAnswer(formatLlmsIndex(cli.name, rows, CLI_DESCRIPTION));
+  }
   const scoped = cliCommands(cli).find(
     ({ name }) => name === global.command[0],
   );
@@ -217,7 +224,11 @@ const llmsAnswer = (
     return markupAnswer(
       full
         ? formatLlmsFull(cli.name, commands)
-        : formatLlmsIndex(cli.name, commands, CLI_DESCRIPTION),
+        : formatLlmsIndex(
+            cli.name,
+            commands.map(llmsIndexRow),
+            CLI_DESCRIPTION,
+          ),
     );
   return documentAnswer(
     llmsManifest(commands, CLI_CUSTOM_GLOBAL_OPTIONS, full),

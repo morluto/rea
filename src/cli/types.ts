@@ -1,4 +1,4 @@
-import type { HelpCommandRow } from "./help.js";
+import type { RecordedCommand } from "../recordedCliCommandRegistrations.js";
 
 export type CliCompletionInput =
   | { readonly kind: "script" }
@@ -18,7 +18,7 @@ export interface CliServeOptions {
 }
 
 export interface CliInstance {
-  readonly rootHelp?: readonly HelpCommandRow[] | undefined;
+  readonly rootHelp?: readonly RecordedCommand[] | undefined;
   readonly name: string;
   serve(
     arguments_?: readonly string[],

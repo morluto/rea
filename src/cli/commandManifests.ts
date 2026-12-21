@@ -23,6 +23,7 @@
  */
 import { z } from "zod";
 
+import type { RecordedCommand } from "../recordedCliCommandRegistrations.js";
 import type { CliCommandEntry } from "./commandRegistry.js";
 import { optionFlagName } from "./optionFields.js";
 
@@ -58,21 +59,29 @@ const tableType = (property: JsonSchema | undefined): string => {
 const shape = (schema: z.ZodObject): Readonly<Record<string, z.ZodType>> =>
   schema.shape as Readonly<Record<string, z.ZodType>>;
 
-const signature = (cli: string, { name, definition }: CliCommandEntry) => {
-  const base = `${cli} ${name}`;
-  if (definition.args === undefined) return base;
-  const json = commandInputJsonSchema(definition.args);
+const argumentSuffix = ({ args }: CliCommandEntry["definition"]) => {
+  if (args === undefined) return "";
+  const json = commandInputJsonSchema(args);
   const required = new Set(json.required ?? []);
-  const names = Object.keys(shape(definition.args)).map((key) => {
+  const names = Object.keys(shape(args)).map((key) => {
     const label = json.properties?.[key]?.type === "array" ? `${key}...` : key;
     return required.has(key) ? `<${label}>` : `[${label}]`;
   });
-  return `${base} ${names.join(" ")}`;
+  return ` ${names.join(" ")}`;
 };
+
+export const llmsIndexRow = ({
+  name,
+  definition,
+}: CliCommandEntry): RecordedCommand => ({
+  name,
+  description: definition.description,
+  argumentSuffix: argumentSuffix(definition),
+});
 
 export const formatLlmsIndex = (
   cli: string,
-  commands: readonly CliCommandEntry[],
+  commands: readonly RecordedCommand[],
   description: string,
 ): string =>
   [
@@ -83,8 +92,8 @@ export const formatLlmsIndex = (
     "| Command | Description |",
     "|---------|-------------|",
     ...commands.map(
-      (command) =>
-        `| \`${signature(cli, command)}\` | ${command.definition.description ?? ""} |`,
+      ({ name, argumentSuffix, description }) =>
+        `| \`${cli} ${name}${argumentSuffix}\` | ${description ?? ""} |`,
     ),
     "",
     `Run \`${cli} --llms-full\` for full manifest. Run \`${cli} <command> --schema\` for argument details.`,
