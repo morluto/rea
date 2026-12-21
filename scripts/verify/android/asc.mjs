@@ -23,7 +23,6 @@ assert(
   "Select REA_ANDROID_TEST_APK (pinned ApiDemos) and REA_ASC_PYTHON with an existing DroidASC installation",
 );
 assert.equal(await sha256File(apk), fixture.sha256);
-// Prove ASC selection does not acquire Java/JADX as a fallback or prerequisite.
 const run = createVerifierRun();
 const environment = {
   ...process.env,

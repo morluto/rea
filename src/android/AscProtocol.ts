@@ -132,7 +132,6 @@ const LIMITATIONS = [
   "Input, advertised expanded DEX and JSON output budgets do not enforce a process RSS limit. Shared target admission and streaming hashes have separate costs; no OS sandbox or memory cap is claimed.",
 ] as const;
 
-/** Decode a complete byte-counted worker response once, preserving bad output. */
 export const parseAscOutput = (
   snapshot: ProviderProcessSnapshot,
   operation: string,
@@ -167,7 +166,6 @@ export const parseAscOutput = (
   }
 };
 
-/** Interpret named worker failures, never arbitrary stderr or distribution version text. */
 export const parseAscProbe = (
   raw: JsonValue,
   snapshot: ProviderProcessSnapshot,
@@ -249,7 +247,6 @@ export const parseAscProbe = (
   return probe.provider;
 };
 
-/** One adapter owner validates all DEX inventory and source-attribution facts. */
 export const normalizeAscClassSearch = (
   raw: JsonValue,
   snapshot: ProviderProcessSnapshot,
@@ -349,7 +346,6 @@ export const normalizeAscClassSearch = (
   };
 };
 
-/** Raw replies survive invalid output, late cancellation and failed owned cleanup. */
 export const ascPartialObservation = (
   target: BinaryTarget,
   request: AndroidRequest,
@@ -368,7 +364,6 @@ export const ascPartialObservation = (
     locations: completed?.locations ?? [],
   });
 
-/** Execution controls are observed by their owners, not inferred from diagnostic text. */
 export interface AscFailureContext {
   readonly operation: string;
   readonly timeoutMs: number;
@@ -377,7 +372,6 @@ export interface AscFailureContext {
   readonly interruption: "cancelled" | "timeout" | undefined;
 }
 
-/** Provider-owned inputs to ASC's shared failure dialect. */
 export interface AscFailureDialectOptions {
   readonly fileLeaseFor?: (
     owner: OwnedFileHandle,
@@ -385,7 +379,6 @@ export interface AscFailureDialectOptions {
   readonly cleanupResources?: () => readonly string[];
 }
 
-/** Keep the deadline's interruption distinct from a caller cancellation. */
 export const ascTimeoutIfInterrupted = (
   failure: AnalysisError,
   context: AscFailureContext,
@@ -404,12 +397,6 @@ export const ascTimeoutIfInterrupted = (
       })
     : failure;
 
-/**
- * ASC's dialect for the shared provider-failure classifier. The shared
- * classifier owns raw outcome classification; ASC supplies only its Python
- * input/output controls, malformed producer output, file-close cleanup and the
- * deadline/cancellation distinction.
- */
 export const ascFailureDialect = (
   context: AscFailureContext,
   options: AscFailureDialectOptions = {},

@@ -75,7 +75,6 @@ type Launcher = NonNullable<Parameters<typeof runOwnedCommand>[2]>["launcher"];
 const WORKER = fileURLToPath(
   new URL("../../bridge/android/rea_asc.py", import.meta.url),
 );
-/** Optional BYO ASC worker. No implicit dependency installation or JADX fallback. */
 export class AscProvider implements AndroidAnalysisPort {
   readonly #resources = new ArtifactResourceScope();
   readonly #shutdown = new AbortController();
@@ -90,11 +89,9 @@ export class AscProvider implements AndroidAnalysisPort {
       Record<string, string | undefined>
     > = process.env,
     readonly launcher?: Launcher,
-    /** The host ASC runs on; tests select another host's admission rules. */
     readonly host: HostPlatform = HOST_PLATFORM,
   ) {}
 
-  /** Probe the explicit interpreter's actual ASC imports without opening an APK. */
   async inspectAvailability(
     signal?: AbortSignal,
   ): Promise<ProviderAvailability> {
@@ -286,7 +283,6 @@ export class AscProvider implements AndroidAnalysisPort {
     );
   }
 
-  /** Cancel active and queued requests; failed owners remain available for close retry. */
   close(): Promise<void> {
     this.#shutdown.abort(OwnerCancellation.ownerClosed);
     this.#closePromise ??= this.#tail
@@ -391,8 +387,6 @@ export class AscProvider implements AndroidAnalysisPort {
           diagnosticBytes: configuration.maxOutputBytes,
           acceptNonZeroExit: true,
           observeCompleted: (snapshot) => {
-            // Semantic consumption belongs before final cleanup: an invalid identity
-            // remains the primary failure if cancellation arrives during owner stop.
             try {
               const raw = parseAscOutput(snapshot, operation);
               observation = {

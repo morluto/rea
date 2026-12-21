@@ -10,7 +10,6 @@ import type { AnalysisControlLimit } from "../domain/analysisSettings.js";
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import type { HostPlatform } from "../platform/HostPlatform.js";
 
-/** Restart-only numeric bounds exported for the limit inventory verifier. */
 export const DEFAULT_ASC_OPERATION_TIMEOUT_MS = 120_000;
 export const MINIMUM_ASC_OPERATION_TIMEOUT_MS = 1;
 export const MAXIMUM_ASC_OPERATION_TIMEOUT_MS = MAX_NODE_TIMER_DELAY_MS;
@@ -24,7 +23,6 @@ export const DEFAULT_ASC_MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
 export const MINIMUM_ASC_MAX_OUTPUT_BYTES = 1;
 export const MAXIMUM_ASC_MAX_OUTPUT_BYTES = bufferConstants.MAX_STRING_LENGTH;
 
-/** Project one ASC launch-environment budget into a typed refusal control. */
 export const ascEnvironmentLimit = (
   environment: string,
   effectiveValue: number,
@@ -43,7 +41,6 @@ export const ascEnvironmentLimit = (
   applies_at: "next_startup",
 });
 
-/** Explicit caller-owned Python and independent input, expansion and wire budgets. */
 export interface AscConfiguration {
   readonly python: string;
   readonly timeoutMs: number;
@@ -66,7 +63,6 @@ const unavailable = (
     remediationAction: context.remediation,
   });
 
-/** Validate every optional bound before opening a target or starting Python. */
 export const resolveAscConfiguration = async (
   environment: Readonly<Record<string, string | undefined>>,
   operation: string,

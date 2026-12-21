@@ -9,7 +9,6 @@ import { AscProvider } from "./AscProvider.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 
-/** Caller settings read by the optional Python/core readiness probe. */
 export const ASC_DOCTOR_SETTINGS = [
   "REA_ASC_PYTHON",
   "REA_ASC_OPERATION_TIMEOUT_MS",
@@ -18,7 +17,6 @@ export const ASC_DOCTOR_SETTINGS = [
   "REA_ASC_MAX_OUTPUT_BYTES",
 ] as const;
 
-/** Optional Python/core discovery never opens a target or installs a dependency. */
 export const inspectAscProvider = async (
   environment: Readonly<Record<string, string | undefined>>,
   resourceOwner: RetainedResourceScope,
@@ -98,7 +96,6 @@ export const inspectAscProvider = async (
     configured: environment.REA_ASC_PYTHON !== undefined,
     available,
     providerVersion: null,
-    // Do not persist PYTHONPATH or any other ambient Python environment.
     registrationEnvironment: available
       ? Object.fromEntries(
           [

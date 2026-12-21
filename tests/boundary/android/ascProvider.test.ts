@@ -20,7 +20,6 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const it = test.skipIf(process.platform === "win32");
 
-/** A real owned subprocess with the bridge's documented wire shape, not an ASC claim. */
 const fixture = async (
   mode = "normal",
   settings: Readonly<Record<string, string>> = {},

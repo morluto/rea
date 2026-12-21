@@ -228,7 +228,7 @@ def run(apk, operation, query, *, expected_sha256, max_apk_bytes, max_dex_bytes,
                     raise ProbeError('capacity', 'Evidence envelope exceeds max-output-bytes.')
                 for entry in selected:
                     checkpoint()
-                    data = archive.read(entry)  # ZipFile verifies each selected entry's CRC.
+                    data = archive.read(entry)
                     admit_dex(data)
                     entry_sha = hashlib.sha256(data).hexdigest()
                     dex_index = len(result['dexes'])

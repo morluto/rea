@@ -11,7 +11,6 @@ import { AnalysisCleanupRelease } from "../../domain/analysisCleanupRelease.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
 import { err } from "../../domain/result.js";
 
-/** Explicit per-request selection; providers retain their own resources and semantics. */
 export class AndroidBackendRouter implements AndroidAnalysisPort {
   readonly #providers: Readonly<Record<"jadx" | "asc", AndroidAnalysisPort>>;
   readonly #pending: Map<string, AndroidAnalysisPort>;
@@ -72,8 +71,6 @@ export class AndroidBackendRouter implements AndroidAnalysisPort {
       }),
     );
     if (this.#pending.size > 0) {
-      // A lone backend already owns its typed failure, diagnostics and cleanup
-      // capability. Only independent failures need a router-owned aggregate.
       const failures = [...this.#failures.values()];
       if (failures.length === 1 && failures[0] instanceof AnalysisError)
         throw failures[0];

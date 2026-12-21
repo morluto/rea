@@ -1,5 +1,3 @@
-// Exercise the real ASC verifier lifecycle with controlled CLI/MCP failures.
-// The command owner and verifier lineage helpers remain real.
 import { registerHooks } from "node:module";
 
 import fixture from "../../../scripts/fixtures/android/apidemos.json" with { type: "json" };
