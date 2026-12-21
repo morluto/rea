@@ -881,12 +881,14 @@ export const createSemanticModuleInterop = (
     const [selected, ...rest] = [...record.origin.importedPath, ...members];
     if (selected === "default")
       return record.defaultIsModule &&
-        !ambientPathMayObserveAt(state, node, [
-          "global",
-          "Object",
-          "prototype",
-          "__esModule",
-        ])
+        !["Object", "Function"].some((owner) =>
+          ambientPathMayObserveAt(state, node, [
+            "global",
+            owner,
+            "prototype",
+            "__esModule",
+          ]),
+        )
         ? { ...record.origin, importedPath: rest }
         : undefined;
     return selected === undefined || record.defaultOnly

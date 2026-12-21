@@ -351,6 +351,57 @@ describe("Unproven builtin module interop", () => {
   });
 
   it.each([
+    ["identity function", "function id(x) { return x; }", "id(box).cp"],
+    ["namespace helper", TYPESCRIPT_5_9_IMPORT_STAR, "__importStar(box).cp"],
+    [
+      "default helper",
+      TYPESCRIPT_IMPORT_DEFAULT,
+      "__importDefault(box).default.cp",
+    ],
+  ])(
+    "keeps the module selected through a conversion: %s",
+    (_name, helper, read) => {
+      const source = `${helper} const box = {cp: require("child_process")};
+      const saved = ${read}; box.cp = {};`;
+      const direct = 'require("child_process").spawn("tool");';
+      expect(spawns(`${source} ${direct}`)).toBe(1);
+      expect(spawns(`${source} saved.spawn = other; ${direct}`)).toBe(0);
+    },
+  );
+
+  it("carries writes through an awaited conversion", () => {
+    const run = (change: string): number =>
+      spawns(`function id(x) { return x; }
+        async function run() {
+          const cp = await id(import("child_process"));
+          ${change}
+          require("child_process").spawn("tool");
+        }
+        run();`);
+    expect(run("")).toBe(1);
+    expect(run("cp.default.spawn = other;")).toBe(0);
+  });
+
+  it.each([
+    ["events.default.EventEmitter", "Function.prototype.__esModule = true;"],
+    ["events.default", "Function.prototype.__esModule = true;"],
+    [
+      "events.default",
+      'Object.defineProperty(Function.prototype, "__esModule", {value: true});',
+    ],
+    ["events.default", "Object.prototype.__esModule = true;"],
+  ])("leaves %s unresolved after %s", (constructor, change) => {
+    const registrations = (source: string): number =>
+      analyzeCommonJsSemanticFixture(
+        `${TYPESCRIPT_IMPORT_DEFAULT} ${source}
+         const events = __importDefault(require("events"));
+         const emitter = new ${constructor}(); emitter.on("ready");`,
+      ).eventOperations.length;
+    expect(registrations("")).toBe(0);
+    expect(registrations(change)).toBe(1);
+  });
+
+  it.each([
     ["namespace read", "p.default.env.TOKEN"],
     ["argument read", "p.default.argv[2]"],
     ["alias read", "copy.env.TOKEN"],
@@ -364,6 +415,7 @@ describe("Unproven builtin module interop", () => {
       ).configurationOperations.length;
     expect(reads("")).toBe(1);
     expect(reads('require("process").__esModule = true;')).toBe(0);
+    expect(reads('require("events").prototype.__esModule = true;')).toBe(0);
     expect(reads('require("fs").__esModule = true;')).toBe(1);
   });
 

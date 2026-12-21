@@ -1294,6 +1294,11 @@ export function* collectSemanticMemberMutationsSteps(
             definiteReceiver: false,
             originAt: node,
             memberReadAt: current.memberReadAt,
+            awaitDepths: current.awaitDepths,
+            capturedSelections: semanticShiftCapturedSelections(
+              current.capturedSelections,
+              path.length - current.path.length,
+            ),
           });
         continue;
       }
