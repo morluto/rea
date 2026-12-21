@@ -29,7 +29,7 @@ with a value of `null` because REA does not resolve workspace inheritance.
 
 | fact               | meaning                                                                                                                       |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| `dependency_key`   | identity that survives later edits to the same declaration                                                                    |
+| `dependency_key`   | identity of the table pointer and manifest key                                                                                |
 | `dependency_id`    | source-scoped identity, including the manifest digest                                                                         |
 | `name` / `alias`   | package name and the manifest key when it was renamed                                                                         |
 | `source`           | `registry`, `git`, `path`, `workspace` or `unknown`                                                                           |
@@ -88,6 +88,67 @@ partial. For example, if `[dependencies]` declares `helper = "1"` and
 `[patch.crates-io]` points `helper` at a Git repository, the dependency row
 still describes the registry declaration. Read the override in the supplied
 `Cargo.toml` before drawing conclusions about the dependency's source.
+
+## Check a dependency diagnostic against the inventory
+
+An `invalid-dependency-declaration` diagnostic can refer to a retained
+row or a skipped one. Match its `source_pointer` against the dependency
+rows and read the message before interpreting defaults.
+
+For example, inspect this manifest with `inspect_cargo_manifest`.
+
+```toml
+[package]
+name = "demo"
+
+[dependencies]
+serde = { version = "1", optional = "yes", features = 7 }
+```
+
+REA retains the row because it can identify the source. The row reports
+`optional: false` and `features: []`, the same values as if both fields
+were omitted. The diagnostic at `/dependencies/serde` identifies the two
+invalid fields and `source_coverage.status` is `partial`.
+
+Replacing the declaration with `serde = { optional = true }` gives the
+same diagnostic code at the same pointer, but there is no dependency
+row. The message identifies the missing source.
+
+## Compare declarations across revisions
+
+First match the manifests by project and path. Two unrelated packages can
+both declare `json` under `[dependencies]` and produce the same
+`dependency_key`. Use that key to match rows within the selected manifest,
+then compare `name`, `alias`, `requirement`, `source`, `source_detail`,
+`registry`, `features`, `optional` and `default_features`. For a Git
+dependency, changing only `rev` changes `source_detail` even when the key,
+package name and version requirement stay the same.
+
+For example, start with `json = { package = "serde_json", version = "1" }`.
+
+- Changing only a comment changes the manifest digest and `dependency_id`
+  while leaving the dependency declaration unchanged.
+- Replacing `serde_json` with another package keeps `dependency_key` because
+  the declaration still occupies `/dependencies/json`.
+- Renaming the key from `json` to `data` changes `dependency_key` even if
+  both declarations name `serde_json`.
+
+### Comparing Git URLs and local paths
+
+Check `source` before comparing `source_detail`. For example, consider
+these two dependencies in the same package.
+
+```toml
+[dependencies]
+tool = { git = "https://alice@example.test/tool", tag = "v1" }
+local = { path = "//build@cache/helper", version = "1" }
+```
+
+The Git row reports `https://example.test/tool tag=v1`. Changing only
+`alice` to `bob` changes the manifest digest and `dependency_id` but leaves
+`source_detail` unchanged. Check the original manifest if the account
+matters. The path row preserves `//build@cache/helper` verbatim, including
+the text before `@`. Review local paths before sharing the inventory.
 
 ## Inspect a manifest over MCP
 

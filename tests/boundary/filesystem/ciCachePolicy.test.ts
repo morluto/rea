@@ -932,17 +932,20 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
       .replaceAll("${{ github.sha }}", savedOnThisRun)
       .replaceAll("hashFiles('", "hashFiles('triggering-source/")
       .replaceAll(", '", ", 'triggering-source/");
-  const fastStaticKey = targetSourceKey(staticSteps, "static-cache").replace(
-    "${{ runner.os }}-${{ runner.arch }}",
-    "Linux-ARM64",
+  const onStaticRunner = (key: string) =>
+    key.replace("${{ runner.os }}-${{ runner.arch }}", "Linux-ARM64");
+  const fastStaticKey = onStaticRunner(
+    targetSourceKey(staticSteps, "static-cache"),
   );
   expect(retentionEnv.CACHE_KEEP_KEY).toBe(fastStaticKey);
   const staticPrefix = z.string().min(1).parse(retentionEnv.CACHE_PREFIX);
   expect(fastStaticKey.startsWith(staticPrefix)).toBe(true);
-  expect(retentionEnv.CACHE_DEEP_PREFIX).toBe(deepPrefix);
+  expect(retentionEnv.CACHE_DEEP_PREFIX).toBe(onStaticRunner(deepPrefix));
   expect(retentionEnv.CACHE_DEEP_KEEP_KEY).toBe(
-    targetSourceKey(deepSteps, "static-cache"),
+    onStaticRunner(targetSourceKey(deepSteps, "static-cache")),
   );
+  expect(retentionEnv).not.toHaveProperty("CACHE_DEEP_ARM64_PREFIX");
+  expect(retentionEnv).not.toHaveProperty("CACHE_DEEP_ARM64_KEEP_KEY");
   expect(publishedKey(deepSteps, "static-cache").startsWith(deepPrefix)).toBe(
     true,
   );
@@ -975,12 +978,6 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
   expect(ci.jobs?.["static-deep"]).toHaveProperty(
     "runs-on",
     "ubuntu-24.04-arm",
-  );
-  const onDeepRunner = (key: string) =>
-    key.replace("${{ runner.os }}-${{ runner.arch }}", "Linux-ARM64");
-  expect(retentionEnv.CACHE_DEEP_ARM64_PREFIX).toBe(onDeepRunner(deepPrefix));
-  expect(retentionEnv.CACHE_DEEP_ARM64_KEEP_KEY).toBe(
-    onDeepRunner(targetSourceKey(deepSteps, "static-cache")),
   );
   const windowsNativeSteps = ci.jobs?.["windows-native-build"]?.steps ?? [];
   const windowsNativeKey = windowsNativeSteps.find(

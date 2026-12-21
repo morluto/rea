@@ -505,6 +505,23 @@ it("preserves earlier entries when a later member is truncated", async () => {
   ]);
 });
 
+it("reports a cut BSD name as invalid instead of over the name limit", async () => {
+  const result = await inspect(
+    arFile(arMember("first.o/", "ok"), arMember("#1/6", "x", 7)),
+    { ...DEFAULT_AR_READER_LIMITS, name_bytes: 5 },
+  );
+  expect(result.failure).toBeUndefined();
+  expect([...result.contents]).toEqual([["first.o", "ok"]]);
+  expect(result.coverage).toMatchObject([
+    {
+      status: "unknown",
+      limitations: [
+        expect.stringContaining("Invalid or unsupported BSD ar name"),
+      ],
+    },
+  ]);
+});
+
 it("keeps thin external paths as declarations without opening their files", async () => {
   const result = await inspect(
     Buffer.concat([

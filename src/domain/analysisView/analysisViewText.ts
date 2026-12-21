@@ -79,12 +79,14 @@ const projectAnalysisTextRange = (
   if (splitsSurrogatePair(body, start))
     return invalidAnalysisView(
       `${label} offset splits a UTF-16 surrogate pair.`,
+      "offset",
     );
   const maxEnd = Math.min(start + limit, body.length);
   const end = selectEnd(start, maxEnd);
   if (end === start && start < body.length)
     return invalidAnalysisView(
       `Increase ${label.toLowerCase()} limit to include the next complete Unicode character.`,
+      "limit",
     );
   return ok({
     item: { text: body.slice(start, end), unit: "utf16-code-units" },

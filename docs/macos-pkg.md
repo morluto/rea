@@ -17,13 +17,39 @@ A product archive carries a `Distribution` document plus nested
 `*.pkg/PackageInfo` component packages. A component package carries
 `PackageInfo` at the archive root. Inventory reports title, `pkg-ref`
 identifiers, versions and `installKBytes`, the choices outline,
-`allowed-os-versions`, and whether `installation-check` / `volume-check`
-scripts are present. Script bodies are reported by byte length only and are
-never executed. Each `PackageInfo` contributes identifier, version,
+`allowed-os-versions`, and text lengths for installer checks. Each
+`PackageInfo` contributes identifier, version,
 install-location, auth, `postinstall-action`, bundle entries, and declared
 preinstall/postinstall names. A bundle with a declared `CFBundleShortVersionString`
 reports it as `cf_bundle_short_version` alongside the build version in
 `cf_bundle_version`.
+
+### Reading installer check lengths
+
+In `distribution`, `installation_check_script_bytes` and
+`volume_check_script_bytes` are `null` when the corresponding check element
+is absent. For a present check, REA counts UTF-8 bytes of the child
+`<script>` text or, if there is no such child, the check's text content.
+
+For example, `<volume-check script="checkVolume()"/>` reports `0` because
+the expression is in an attribute. Two spaces between the opening and
+closing tags count as two bytes. Inspect the original `Distribution` to
+identify the expression a check references.
+
+### Allowed OS versions from volume-check
+
+`allowed_os_versions` collects the `os-version` children of a top-level
+`<allowed-os-versions>` element and of an `<allowed-os-versions>` element
+inside `<volume-check>`. Top-level entries come first, followed by the
+volume-check entries, and each entry keeps its declared `min` and `max`
+strings. For example, a Distribution with a top-level `min="12.0"` and a
+volume-check entry `min="14.0" max="15.0"` reports both entries in that
+order. A Distribution that declares the list only inside `<volume-check>`
+still reports its entries.
+
+`pkg-ref` rows, choices entries and both groups of `os-version` entries count
+together against the Distribution metadata-record allowance described under
+[Bounded work](#bounded-work-and-retained-facts).
 
 `Scripts` and `Payload` members containing raw or gzip-compressed odc cpio
 (`070707`) are expanded into nested occurrences (path, mode, uid/gid, size, symlink
@@ -32,6 +58,15 @@ not executed. `pbzx` (xz-chunked) payloads keep the stored `Payload` member
 and record a typed unsupported-compression refusal; Distribution, PackageInfo
 and Scripts inventory still appear. `Bom` is reported by presence and size
 only.
+
+For a cpio hard link, `format_metadata.extracted_size` can differ from
+the size in its own odc header. For example, take two regular files with
+device 7, inode 12 and link count 2. If `alias.txt` has no stored body
+and `original.txt` follows with eight bytes, both occurrences report
+eight bytes and extraction writes the same contents to both paths.
+Changing only the alias's device to 8 leaves it empty. Compare the
+device as well as the inode before attributing a size difference to
+missing data.
 
 When the TOC names a signature or x-signature, inventory reports the
 algorithm and the embedded certificate subject's and issuer's common names
@@ -95,8 +130,32 @@ reports `unknown` coverage, and names the first non-zero offset in the decoded
 cpio stream.
 
 Extraction writes stored XAR files and expanded members from raw or
-gzip-compressed odc cpio into the existing contained output tree. pbzx payload
-contents are not decoded.
+gzip-compressed odc cpio into a new output directory. When you set
+`--output-root`, its parent must already exist. pbzx payloads stay undecoded.
+
+## Extract duplicate XAR paths separately
+
+Two TOC records can have the same name and different contents. For
+example, an uncompressed package can store `dup.txt` twice, with one
+six-byte range and one seven-byte range. Coverage can be `complete`
+even though extracting both records together fails with a path collision.
+
+```sh
+rea inspect-artifact ./sample.pkg --detail complete --json
+```
+
+Find both occurrences whose `logical_path` is `dup.txt` in the inventory.
+Use `source_location.offset` and `source_location.length` to distinguish
+the stored ranges. Set `first_id` and `second_id` to the corresponding
+`occurrence_id` values and choose two new output directories.
+
+```sh
+rea extract-artifact ./sample.pkg --occurrence-id "$first_id" --output-root "$PWD/first" --json
+rea extract-artifact ./sample.pkg --occurrence-id "$second_id" --output-root "$PWD/second" --json
+```
+
+Each output contains its own `dup.txt`, so you can compare the two
+records without assigning either one precedence.
 
 ## Delivery
 

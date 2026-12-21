@@ -83,6 +83,26 @@ export const opusTagsPacket = (
     ...comments.flatMap((comment) => [u32(comment.length), comment]),
   ]);
 
+export const oggOpusCommentFixture = (tags: Buffer): Buffer => {
+  const pages = [oggPage(0, 0n, opusHeadPacket(), 2)];
+  for (let offset = 0; offset <= tags.length; offset += 255) {
+    const payload = tags.subarray(offset, offset + 255);
+    const continues = payload.length === 255;
+    pages.push(
+      oggPage(
+        pages.length,
+        continues ? -1n : 0n,
+        payload,
+        offset === 0 ? 0 : 1,
+        { segmentSizes: [payload.length] },
+      ),
+    );
+    if (!continues) break;
+  }
+  pages.push(oggPage(pages.length, 960n, Buffer.from([0xf8, 0xff, 0xfe]), 4));
+  return Buffer.concat(pages);
+};
+
 export const oggOpusFixture = (version = 1): Buffer => {
   const head = opusHeadPacket();
   head[8] = version;
