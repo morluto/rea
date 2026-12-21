@@ -50,3 +50,38 @@ it("rejects incomplete artifacts when repacking without source", async () => {
   expect(missingLauncher.status).toBe(1);
   expect(missingLauncher.stderr).toContain("rea.mjs");
 });
+
+it("prints the bare version without importing the one-shot CLI", async () => {
+  const root = await createTestTempDirectory("rea-bare-version-");
+  await mkdir(join(root, "scripts/lib"), { recursive: true });
+  const runtime = join(root, "dist/cli-runtime");
+  await mkdir(runtime, { recursive: true });
+  for (const file of [
+    "scripts/rea.mjs",
+    "scripts/lib/cli-compiled-runtime.mjs",
+    "scripts/lib/cli-process-environment.mjs",
+    "scripts/lib/runtime-admission.mjs",
+  ])
+    await copyFile(file, join(root, file));
+  await writeFile(
+    join(root, "package.json"),
+    JSON.stringify({ type: "module", version: "1.2.3" }),
+  );
+  await writeFile(
+    join(runtime, "cliBuiltinArguments.js"),
+    "export const classifyCliEntrypoint = () => undefined;",
+  );
+  for (const file of ["cli.js", "cliOneShot.js", "cliResultOutput.js"])
+    await writeFile(join(runtime, file), 'throw new Error("loaded");');
+  const env = { ...process.env };
+  delete env.COMPLETE;
+  delete env.REA_LOG_LEVEL;
+  const result = spawnSync(process.execPath, ["scripts/rea.mjs", "--version"], {
+    cwd: root,
+    encoding: "utf8",
+    env,
+  });
+  expect(result.status).toBe(0);
+  expect(result.stdout).toBe("1.2.3\n");
+  expect(result.stderr).toBe("");
+});
