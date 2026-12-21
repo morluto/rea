@@ -213,6 +213,11 @@ it("names trace_feature's paging recovery and retained view", () => {
   expect(description).toContain("native-feature-trace");
 });
 
+it("names batch_decompile's agent-budget continuation field", () => {
+  const description = toolContract("batch_decompile").description;
+  expect(description).toContain("details.reported_limits.agent_budget.next");
+});
+
 it("describes inspect_erlang_beam's omitted-detail delivery and withheld-summary recovery", () => {
   const description = toolContract("inspect_erlang_beam").description;
   expect(description).toContain(

@@ -142,7 +142,7 @@
         <nav class="navigation" aria-label="Main navigation">
           <a href="../../get-started/" class="nav-start">Get started</a>
           <a href="../../showcase/">Showcases</a>
-          <a href="../../blog/" aria-current="page">Blog</a>
+          <a href="../../blog/" aria-current="true">Blog</a>
           <a href="../../guides/">Guides</a>
           <a href="../../contributors/">Contributors</a>
         </nav>
@@ -184,7 +184,7 @@
               const saved = JSON.parse(localStorage.getItem("rea-github-stars") ?? "null");
               if (Number.isSafeInteger(saved?.stars) && saved.stars >= 0) {
                 const count = document.currentScript.previousElementSibling.lastElementChild;
-                count.textContent = new Intl.NumberFormat(document.documentElement.lang).format(saved.stars);
+                count.textContent = new Intl.NumberFormat(document.documentElement.lang || undefined).format(saved.stars);
                 count.hidden = false;
               }
             } catch {}

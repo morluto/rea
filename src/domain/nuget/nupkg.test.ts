@@ -73,3 +73,22 @@ it("gives a nested .nuspec its folder role, as NuGet reads only a root .nuspec a
   expect(nugetNupkgEntryRole("samples/Demo.nuspec")).toBe("unknown");
   expect(nugetNupkgEntryRole("./Demo.Package.nuspec")).toBe("nuspec");
 });
+
+it("keeps .rels members outside _rels/ and package/ in their folder role, as a .rels suffix alone is not an OPC part", () => {
+  expect(nugetNupkgEntryRole("content/Demo.rels")).toBe("content");
+  expect(nugetNupkgEntryRole("lib/net8.0/Demo.xml.rels")).toBe("lib");
+  expect(nugetNupkgEntryRole("contentFiles/any/any/config.rels")).toBe(
+    "contentFiles",
+  );
+  expect(nugetNupkgEntryRole("Demo.rels")).toBe("unknown");
+  expect(nugetNupkgEntryRole("_rels/Demo.nuspec.rels")).toBe("opc");
+  expect(nugetNupkgEntryRole("_RELS\\.rels")).toBe("opc");
+});
+
+it("keeps nested OPC relationship parts whose immediate parent is _rels/ in the opc role", () => {
+  expect(nugetNupkgEntryRole("content/_rels/Demo.xml.rels")).toBe("opc");
+  expect(nugetNupkgEntryRole("lib\\net8.0\\_RELS\\Demo.dll.rels")).toBe("opc");
+  expect(nugetNupkgEntryRole("content/_rels/sub/Demo.rels")).toBe("content");
+  expect(nugetNupkgEntryRole("content/_rels/Demo.xml")).toBe("content");
+  expect(nugetNupkgEntryRole("content/my_rels/Demo.rels")).toBe("content");
+});

@@ -199,7 +199,9 @@ it("lists rev 2 relocation words as stored without range-checking them", () => {
 it("refuses a short or unmarked header", () => {
   expect(parseBflt(new Uint8Array(10)).ok).toBe(false);
   expect(parseBflt(new Uint8Array(64)).ok).toBe(false);
-  expect(hasBfltMagic(Buffer.from("bFLT"))).toBe(true);
+  expect(hasBfltMagic(Buffer.from("bFLT"), 64)).toBe(true);
+  expect(hasBfltMagic(Buffer.from("bFL"), 3)).toBe(true);
+  expect(hasBfltMagic(Buffer.from("bFL"), 64)).toBe(false);
 });
 
 it("reports a header cut short after its magic as truncated", () => {

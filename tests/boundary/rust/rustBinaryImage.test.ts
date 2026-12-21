@@ -18,6 +18,7 @@ import {
   wasmSection,
 } from "../../fixtures/rust/image.js";
 import { readRustBinaryImageFromHandle } from "../../../src/rust/RustBinaryImage.js";
+import { startsWasmModule } from "../../../src/rust/RustWasmImage.js";
 import { readBinaryContainer } from "../../../src/domain/native/readBinaryContainer.js";
 import { ParseFailureError } from "../../../src/domain/parseFailure.js";
 
@@ -334,6 +335,46 @@ it("accepts a WebAssembly module at the exact section limit", async () => {
   expect(
     (await inspectImage(createWasmSectionFlood(65_536))).auditable_metadata,
   ).toBeNull();
+});
+
+it.each([2, 3, 4, 7])(
+  "reports a WebAssembly module cut after %i header bytes as truncated",
+  async (length) => {
+    await expect(
+      inspectImage(WASM_MODULE_HEADER.subarray(0, length)),
+    ).rejects.toMatchObject({
+      failure: {
+        kind: "truncated",
+        format: "wasm",
+        detail: "WebAssembly header is truncated",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: length, requiredBytes: 8 },
+      },
+    });
+  },
+);
+
+it.each([2, 3])(
+  "does not start a module from %i preamble bytes of a 64-byte file",
+  (length) => {
+    expect(startsWasmModule(WASM_MODULE_HEADER.subarray(0, length), 64)).toBe(
+      false,
+    );
+  },
+);
+
+it.each([
+  ["a lone NUL byte", Buffer.from("00", "hex")],
+  ["a longer file that leaves the preamble", Buffer.from("00617a7a", "hex")],
+  [
+    "a 64-byte file that leaves the preamble at its fourth byte",
+    Buffer.concat([Buffer.from("006173", "hex"), Buffer.alloc(61)]),
+  ],
+])("keeps %s an unrecognized native binary", async (_name, bytes) => {
+  await expect(inspectImage(bytes)).rejects.toMatchObject({
+    failure: { kind: "unrecognized", format: "native-binary" },
+  });
 });
 
 it.each([

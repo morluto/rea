@@ -42,6 +42,7 @@ import {
   stableJavaHome,
   type GhidraJavaSelectionHost,
 } from "./GhidraJavaSelection.js";
+import type { GhidraLaunchPreparation } from "./GhidraLaunchPreparation.js";
 import { NATIVE_PLATFORMS } from "./GhidraNativePlatform.js";
 
 export interface GhidraInstallationOptions {
@@ -52,6 +53,7 @@ export interface GhidraInstallationOptions {
   readonly javaHome?: string;
   readonly platform?: NodeJS.Platform;
   readonly architecture?: NodeJS.Architecture;
+  readonly launchPreparation?: GhidraLaunchPreparation;
 }
 
 interface GhidraInstallationObservation {
@@ -303,6 +305,31 @@ const installationCoordinates = async (
   // Java is a prerequisite of an existing installation. Missing application
   // properties or a relative JAVA_HOME already refuse Ghidra before Java can
   // matter, so callers such as setup and doctor must not execute a host JVM.
+  const launchPreparation = options.launchPreparation;
+  const javaHost: GhidraJavaSelectionHost =
+    launchPreparation === undefined ||
+    installDir === null ||
+    applicationPropertiesPath === null
+      ? host
+      : {
+          executable: (candidate) => host.executable(candidate),
+          ...(host.directoryEntries === undefined
+            ? {}
+            : {
+                directoryEntries: (directory) =>
+                  host.directoryEntries!(directory),
+              }),
+          probeJava: (command, environment, probeOptions) =>
+            launchPreparation.observeJava({
+              platform,
+              installDir,
+              applicationPropertiesPath,
+              command,
+              environment,
+              probeOptions,
+              probe: () => host.probeJava(command, environment, probeOptions),
+            }),
+        };
   const java = await selectGhidraJava(
     {
       javaHome: options.javaHome,
@@ -317,7 +344,7 @@ const installationCoordinates = async (
       architecture,
       javaRequirement,
     },
-    host,
+    javaHost,
   );
   return {
     installDir,

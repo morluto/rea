@@ -248,3 +248,41 @@ it("auto-detects a magic-only Nintendo 64 header and reports its short header as
     },
   });
 });
+
+it.each(["z64", "v64", "n64"] as const)(
+  "reports a %s ROM cut before the last magic byte as a truncated header",
+  async (order) => {
+    const bytes = Buffer.from(n64RomImage({ order }).encoded.subarray(0, 3));
+    expect(classifyArtifactBytesAtPath("game.bin", bytes)).toEqual({
+      kind: "container",
+      format: "n64-rom",
+    });
+    const path = await write(bytes, "game.bin");
+    expect(await parseBinaryTarget(path)).toMatchObject({
+      ok: true,
+      value: { kind: "archive", format: "n64-rom" },
+    });
+    const result = await readArtifactEntriesWithFailure(
+      new N64RomArtifactReader(path),
+    );
+    expect(result.failure).toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "n64-rom",
+        detail: "Nintendo 64 ROM header needs 64 bytes; the file has 3.",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: 3, requiredBytes: N64_HEADER_BYTES },
+      },
+    });
+  },
+);
+
+it("keeps shorter and different Nintendo 64 magic prefixes unrecognized", () => {
+  const rom = n64RomImage().encoded;
+  const otherLastByte = Buffer.from(rom.subarray(0, 8));
+  otherLastByte[3] = 0x41;
+  for (const bytes of [rom.subarray(0, 2), otherLastByte])
+    expect(classifyArtifactBytesAtPath("game.bin", bytes).format).toBe("file");
+});

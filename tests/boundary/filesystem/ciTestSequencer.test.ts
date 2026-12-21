@@ -300,3 +300,20 @@ it("retains duration order when packing serial tests first only ties", () => {
   ];
   expect(allocateByDuration(items, 2)).toEqual([["parallel"], ["serial"]]);
 });
+
+it("preserves shard choices across mixed groups with partially occupied lanes", () => {
+  const entries = Array.from({ length: 12 }, (_, i) => ({
+    item: i,
+    key: String(i),
+    duration: 12 - i,
+    groupOrder: i % 3,
+    laneWidth: 1 + (i % 3),
+  }));
+  const expected = [
+    [0, 4, 7],
+    [3, 1, 10],
+    [6, 9, 2, 5, 8, 11],
+  ];
+  expect(allocateByDuration(entries, 3)).toEqual(expected);
+  expect(allocateByDuration(entries.toReversed(), 3)).toEqual(expected);
+});

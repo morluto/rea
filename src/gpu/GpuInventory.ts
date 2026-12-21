@@ -8,6 +8,8 @@ import type {
 } from "../domain/gpu/gpuCodeObjects.js";
 import {
   CCOB_MAGIC,
+  CCOB_MIN_HEADER_BYTES,
+  CLANG_BUNDLE_HEADER_BYTES,
   CLANG_BUNDLE_MAGIC,
   findLegacyCcobRecoveryTotal,
   readClangBundleDirectory,
@@ -20,7 +22,11 @@ import {
   type GpuPayloadTarget,
 } from "./GpuObject.js";
 import { readCudaTarget } from "./CudaTarget.js";
-import { CUDA_FATBINARY_MAGIC, readCudaFatbinary } from "./CudaFatbinary.js";
+import {
+  CUDA_FATBINARY_HEADER_BYTES,
+  CUDA_FATBINARY_MAGIC,
+  readCudaFatbinary,
+} from "./CudaFatbinary.js";
 import {
   decodeGpuPayload,
   decodeGpuPayloadStream,
@@ -66,6 +72,7 @@ import {
   nextGpuContainerOffset,
   readGpuNativeDirectory,
   rejectGpu,
+  rejectGpuTruncatedHeader,
   type GpuSource,
 } from "./GpuSource.js";
 import {
@@ -116,6 +123,36 @@ interface MeteredGpuSource extends GpuSource {
   ): Promise<Buffer>;
   readPrecharged?(offset: number, size: number): Promise<Buffer>;
 }
+
+const CONTAINER_MAGICS = [
+  {
+    magic: CUDA_FATBINARY_MAGIC,
+    format: "cuda-fatbin",
+    label: "CUDA fatbinary",
+    headerBytes: CUDA_FATBINARY_HEADER_BYTES,
+  },
+  {
+    magic: CLANG_BUNDLE_MAGIC,
+    format: "hip-bundle",
+    label: "Clang offload bundle",
+    headerBytes: CLANG_BUNDLE_HEADER_BYTES,
+  },
+  {
+    magic: CCOB_MAGIC,
+    format: "hip-bundle",
+    label: "CCOB",
+    headerBytes: CCOB_MIN_HEADER_BYTES,
+  },
+] as const;
+
+const cutContainerMagic = (prefix: Buffer, sourceBytes: number) =>
+  prefix.length === 0 || prefix.length !== sourceBytes
+    ? undefined
+    : CONTAINER_MAGICS.find(
+        ({ magic }) =>
+          prefix.length < magic.length &&
+          magic.subarray(0, prefix.length).equals(prefix),
+      );
 
 export class GpuInventory {
   readonly objects: GpuObject[] = [];
@@ -304,6 +341,14 @@ export class GpuInventory {
       await this.#hip(source, depth);
       return "hip-bundle";
     }
+    const cut = cutContainerMagic(prefix, source.size);
+    if (cut !== undefined)
+      rejectGpuTruncatedHeader(`${cut.label} header is truncated`, {
+        format: cut.format,
+        offset: 0,
+        availableBytes: prefix.length,
+        requiredBytes: cut.headerBytes,
+      });
     if (hasElfMagic(prefix) || hasDosMzMagic(prefix)) {
       const elf = prefix[0] === 0x7f;
       const directory = await readGpuNativeDirectory(

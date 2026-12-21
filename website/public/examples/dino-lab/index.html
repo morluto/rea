@@ -185,7 +185,7 @@
               const saved = JSON.parse(localStorage.getItem("rea-github-stars") ?? "null");
               if (Number.isSafeInteger(saved?.stars) && saved.stars >= 0) {
                 const count = document.currentScript.previousElementSibling.lastElementChild;
-                count.textContent = new Intl.NumberFormat(document.documentElement.lang).format(saved.stars);
+                count.textContent = new Intl.NumberFormat(document.documentElement.lang || undefined).format(saved.stars);
                 count.hidden = false;
               }
             } catch {}
@@ -300,16 +300,19 @@
                   <button type="button" data-dino-jump>Jump ↑</button>
                   <button type="button" data-dino-reset>Restart</button>
                 </div>
-                <label class="dino-speed-label"
-                  >Speed <output data-dino-speed>6.0</output
-                  ><input
+                <div class="dino-speed-label">
+                  <label for="dino-slider">Speed</label>
+                  <output data-dino-speed>6.0</output>
+                  <input
+                    id="dino-slider"
                     type="range"
                     min="2"
                     max="18"
                     step="0.1"
                     value="6"
                     data-dino-slider
-                /></label>
+                  />
+                </div>
                 <label class="dino-auto-label"
                   ><input type="checkbox" data-dino-auto checked /> Use the
                   recovered acceleration rule</label

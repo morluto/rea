@@ -22,12 +22,15 @@ const bufferReader = (bytes: Buffer) => ({
 describe("romfs domain parser", () => {
   it("recognizes -rom1fs- magic independently of the 16-byte superblock", () => {
     const valid = buildRomfsImage({ entries: [] }).bytes;
-    expect(hasRomfsMagic(valid)).toBe(true);
-    expect(hasRomfsMagic(valid.subarray(0, 16))).toBe(true);
-    expect(hasRomfsMagic(valid.subarray(0, 15))).toBe(true);
-    expect(hasRomfsMagic(valid.subarray(0, 8))).toBe(true);
-    expect(hasRomfsMagic(valid.subarray(0, 7))).toBe(false);
-    expect(hasRomfsMagic(Buffer.from("-rom2fs-00000000"))).toBe(false);
+    expect(hasRomfsMagic(valid, valid.length)).toBe(true);
+    expect(hasRomfsMagic(valid.subarray(0, 16), valid.length)).toBe(true);
+    expect(hasRomfsMagic(valid.subarray(0, 15), 15)).toBe(true);
+    expect(hasRomfsMagic(valid.subarray(0, 8), 8)).toBe(true);
+    expect(hasRomfsMagic(valid.subarray(0, 7), 7)).toBe(true);
+    expect(hasRomfsMagic(valid.subarray(0, 7), 16)).toBe(false);
+    expect(hasRomfsMagic(Buffer.alloc(0), 0)).toBe(false);
+    expect(hasRomfsMagic(Buffer.from("-rom2"), 5)).toBe(false);
+    expect(hasRomfsMagic(Buffer.from("-rom2fs-00000000"), 16)).toBe(false);
   });
 
   it("pads NUL-terminated names to 16-byte boundaries", () => {

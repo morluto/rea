@@ -10,14 +10,17 @@ REA preserves ELF class, byte order, `e_type`, raw `e_flags`, a validated
 `PT_INTERP` declaration when present, and inspected `.ARM.attributes`.
 The supported little-endian ELF32 shapes are:
 
-| ELF shape                                          | Ghidra import language                       |
-| -------------------------------------------------- | -------------------------------------------- |
-| EABI5 hard-float ARMv7-A `ET_EXEC`                 | Pinned `ARM:LE:32:v7`, default compiler spec |
-| EABI5 hard-float ARMv7-A `ET_DYN` with `PT_INTERP` | Header-selected                              |
-| EABI5 soft-float ARMv5TE `ET_EXEC`                 | Header-selected                              |
-| EABI4 `ET_EXEC`                                    | Header-selected                              |
+| ELF shape                                                  | Ghidra import language                       |
+| ---------------------------------------------------------- | -------------------------------------------- |
+| EABI5 hard-float ARMv7-A `ET_EXEC`                         | Pinned `ARM:LE:32:v7`, default compiler spec |
+| EABI5 hard-float ARMv7-A `ET_DYN` with `PT_INTERP`         | Header-selected                              |
+| EABI5 soft-float ARMv5TE `ET_EXEC`, no Application profile | Header-selected                              |
+| EABI4 `ET_EXEC`                                            | Header-selected                              |
 
-The ARMv7-A cases require the ARMv7 Application profile. Declarations of
+The ARMv7-A cases require the ARMv7 Application profile. The soft-float
+ARMv5TE `ET_EXEC` row requires no `Tag_CPU_arch_profile` declaration or the
+NUL `Not Applicable` profile; an Application profile is refused in the
+soft-float lane. Declarations of
 `Tag_DIV_use=2`, nonzero `Tag_T2EE_use`, or nonzero
 `Tag_Virtualization_use` still require separate verification. Big-endian
 and BE8 images, relocatable objects, `ET_DYN` without `PT_INTERP`, and
@@ -31,10 +34,10 @@ REA performs static analysis of the ELF in a temporary project.
 
 For the hard-float ARMv7-A ET_EXEC shape, REA pins `-processor ARM:LE:32:v7` with the default
 compiler spec and checks the bridge-reported `language_id` after import, the
-same mechanism the DOS lanes use. A caller-selected
-`REA_GHIDRA_LANGUAGE_ID`/`REA_GHIDRA_COMPILER_SPEC_ID` still wins over the pin;
-combining the pinned profile with an environment override is a typed refusal
-that asks for a reopen without the override.
+same mechanism the DOS lanes use. On a fresh open, an explicit `REA_GHIDRA_LANGUAGE_ID` selects a configured
+profile, with `REA_GHIDRA_COMPILER_SPEC_ID` when supplied. If a target already has
+a pinned profile, reopen it to resolve a new profile after changing the
+environment override.
 
 The profile records `elf32-exec-le-eabi5-v7-pinned` for the pinned import or
 `elf32-le-header-selected` for the compatibility cases. It includes the

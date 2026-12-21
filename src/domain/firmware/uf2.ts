@@ -224,6 +224,9 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
   #fileContainer = 0;
   #md5 = 0;
   #extensionTags = 0;
+  #slackBlocks = 0;
+  #slackBytes = 0;
+  #firstSlack: number | undefined;
   #repeated = 0;
   #outOfOrder = 0;
   #outOfRange = 0;
@@ -321,6 +324,11 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
       (flags & UF2_FLAG_FAMILY_ID) !== 0 ? readUint32At(block, 28, true) : null;
     if ((flags & UF2_FLAG_MD5) !== 0) this.#md5 += 1;
     if ((flags & UF2_FLAG_EXTENSION_TAGS) !== 0) this.#extensionTags += 1;
+    if (
+      !fileContainer &&
+      (flags & (UF2_FLAG_MD5 | UF2_FLAG_EXTENSION_TAGS)) === 0
+    )
+      this.#recordSlack(index, block, UF2_DATA_OFFSET + size);
     const workaround = isRp2350Workaround(block);
     const numberedPayloadAddress =
       !fileContainer && size > 0 && !workaround ? address : null;
@@ -365,6 +373,20 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
       address,
       block.subarray(UF2_DATA_OFFSET, UF2_DATA_OFFSET + size),
     );
+  }
+
+  #recordSlack(index: number, block: Uint8Array, from: number): void {
+    let bytes = 0;
+    let first: number | undefined;
+    for (let at = from; at < UF2_DATA_OFFSET + UF2_DATA_BYTES; at += 1)
+      if (block[at] !== 0) {
+        bytes += 1;
+        first ??= at;
+      }
+    if (first === undefined) return;
+    this.#slackBlocks += 1;
+    this.#slackBytes += bytes;
+    this.#firstSlack ??= index * UF2_BLOCK_BYTES + first;
   }
 
   #number(
@@ -478,6 +500,10 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
     if (this.#firstInvalid !== undefined)
       unknown.push(
         `${String(this.#invalid)} UF2 block(s) are invalid and were excluded; the first is block ${String(this.#firstInvalid.block)} at byte offset ${String(this.#firstInvalid.block * UF2_BLOCK_BYTES)}: ${this.#firstInvalid.reason}.`,
+      );
+    if (this.#firstSlack !== undefined)
+      unknown.push(
+        `${String(this.#slackBytes)} nonzero byte(s) in the data area of ${String(this.#slackBlocks)} UF2 block(s), the first at offset ${String(this.#firstSlack)}, follow the declared payload and were not examined.`,
       );
     if (numbering.missing > 0)
       unknown.push(

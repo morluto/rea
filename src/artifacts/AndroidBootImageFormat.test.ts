@@ -768,13 +768,14 @@ it("records an AVB footer and rejects vbmeta that overlaps a component", () => {
       versionMinor: 0,
       originalImageSize: image.length,
       vbmetaOffset: image.length,
+      undecodedTrailingBytes: 0,
       limitations: [],
     },
   });
   const bare = inspectFooter(image.length, image.subarray(image.length - 64));
   expect(bare).toMatchObject({
     ok: true,
-    value: { present: false, limitations: [] },
+    value: { present: false, undecodedTrailingBytes: 0, limitations: [] },
   });
   const short = Buffer.concat([image, Buffer.alloc(10)]);
   const shortFooter = inspectFooter(
@@ -783,11 +784,23 @@ it("records an AVB footer and rejects vbmeta that overlaps a component", () => {
   );
   expect(shortFooter.ok).toBe(true);
   if (!shortFooter.ok) return;
+  expect(shortFooter.value.undecodedTrailingBytes).toBe(10);
   expect(shortFooter.value.limitations[0]).toContain("10 trailing bytes");
+  const extra = Buffer.concat([image, Buffer.alloc(128, 0xaa)]);
+  const extraFooter = inspectFooter(
+    extra.length,
+    extra.subarray(extra.length - 64),
+  );
+  expect(extraFooter.ok).toBe(true);
+  if (!extraFooter.ok) return;
+  expect(extraFooter.value.undecodedTrailingBytes).toBe(128);
+  expect(extraFooter.value.limitations[0]).toContain(
+    "128 trailing bytes follow the boot image and were not decoded as an AVB footer.",
+  );
   const unpadded = inspectFooter(facts.dataEnd, null);
   expect(unpadded).toMatchObject({
     ok: true,
-    value: { present: false, limitations: [] },
+    value: { present: false, undecodedTrailingBytes: 0, limitations: [] },
   });
   const cut = inspectFooter(facts.dataEnd - 1, null);
   expect(cut).toMatchObject({
@@ -828,4 +841,38 @@ it("records an AVB footer and rejects vbmeta that overlaps a component", () => {
   expect(collision.error.message).toContain(
     "AVB vbmeta overlaps a component at offset 2048",
   );
+});
+
+it("refuses an AVB footer with a major version libavb does not support", () => {
+  const image = buildBootImage({
+    version: 0,
+    kernel: Buffer.alloc(64, 1),
+    ramdisk: Buffer.alloc(0),
+  });
+  const facts = parsed(image);
+  const footerWithMajor = (major: number, minor = 0) => {
+    const bytes = appendAvbFooter(image);
+    bytes.writeUInt32BE(major, bytes.length - 60);
+    bytes.writeUInt32BE(minor, bytes.length - 56);
+    return inspectAvbFooter({
+      fileSize: bytes.length,
+      dataEnd: facts.dataEnd,
+      imageEnd: facts.imageEnd,
+      headerOccupied: facts.headerOccupied,
+      components: facts.components,
+      tail: bytes.subarray(bytes.length - 64),
+    });
+  };
+  expect(footerWithMajor(1, 3)).toMatchObject({
+    ok: true,
+    value: { present: true, versionMajor: 1, versionMinor: 3 },
+  });
+  for (const major of [2, 99]) {
+    const result = footerWithMajor(major);
+    expect(result).toMatchObject({ ok: false, error: { kind: "malformed" } });
+    if (result.ok) return;
+    expect(result.error.message).toContain(
+      `AVB footer version ${major}.0 is not supported`,
+    );
+  }
 });

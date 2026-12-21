@@ -76,20 +76,17 @@ in the component lists. Their JavaScript and native candidates are grouped with
 other unrooted components, preserving the inventory projection's path pairing
 semantics without attributing them to an application bundle.
 
-Coverage is `complete-within-inventory` when the supplied pages reconstruct the
-complete authenticated inventory, and `partial` otherwise. A partial result
-states that absence is unknown. Component arrays remain complete when candidate
-hypotheses are omitted; component arrays still include every component from
-the supplied inventory pages, and overall coverage is `partial` in that case.
+Check `inventory_complete` and `coverage.status` separately. A complete
+authenticated inventory can still produce `partial` coverage when some
+candidate hypotheses or component contents are unavailable. Component
+arrays still list the components identified in the supplied pages. A
+partial result leaves component absence unknown.
 
-Inventoried files whose bytes were not read, such as encrypted archive members,
-are listed in `unavailable_components` with their original path, format,
-encryption flag, limitations, and null content identity. The same application-root
-and AppleDouble attribution rules apply. These files make overall coverage
-`partial`; component absence is unknown even when `inventory_complete` is true.
-Directories have no file bytes and symlinks remain in `symlinks`, so neither is
-an unavailable file component. The additive field participates in `projection_id`,
-including when empty, so Apple projection identifiers change.
+`unavailable_components` lists unread files, such as encrypted archive
+members. It preserves their path, format, encryption flag and limitations,
+with a null content identity. Application-root and AppleDouble attribution
+still apply. Directory identities remain in the inventory, and links appear
+in `symlinks`.
 
 ## Application roots
 
@@ -114,14 +111,25 @@ macOS mounting adapter. When a DMG has only its root identity, the projection is
 `partial` and says that bundle absence is unknown. Other inventory formats, such
 as APK or ASAR, are rejected as input errors.
 
-A raw disk image can fail before child inventory starts. For example, if
+A raw disk image can fail before child inventory starts. If
 `rea inspect-artifact ./capture.dmg --json` reports `target_unavailable`
 with `details.constraint` set to `file_format_rejected`, check
-`details.reason`. A capture ending just after `EFI PART` at offset 512
-has only 8 of the minimum 92 bytes of the GPT header. The byte counts
-refer to the header, even though the file is 520 bytes long. Recover the
-complete image before retrying. Changing the mounting adapter cannot
-supply the missing bytes.
+`details.reason`. The byte counts describe the incomplete field. Check
+where the capture ends to identify which structure was cut short.
+
+- A 520-byte capture ending with `EFI PART` at offset 512 has only 8 of
+  the minimum 92 bytes of the GPT header.
+- A 513-byte capture starting with `ER` and ending with `P` at offset 512
+  has only the first byte of the Apple partition map signature `PM`.
+  The two bytes required in this case cover the signature alone.
+- A 1026-byte capture ending with `H+` at offset 1024 reports a truncated
+  HFS+ volume header with 2 bytes available. An HFSX capture ending with
+  `HX` and a zero byte at the same offset reports 3 available. Both need
+  4 bytes to read the signature and version. The diagnostic names HFS+
+  in both cases.
+
+Recover the complete image before retrying. Changing the mounting adapter
+cannot supply the missing bytes.
 
 An inventoried directory whose name ends in `.app` is its own root even when its
 inventory is partial or lacks `Contents/`. For directory, ZIP, and DMG

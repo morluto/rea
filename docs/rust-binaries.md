@@ -58,8 +58,17 @@ of returning the complete graph:
 }
 ```
 
-`detail: "summary"` returns section ranges, root index, package/edge/cycle counts
-and compiler-hash count. A `view` selects compact delivery automatically;
+`detail: "summary"` returns section ranges, root index, package and edge counts,
+the number of packages participating in cycles, and the compiler-hash count.
+
+For example, suppose package 0 lists dependencies `[1, 1]`, package 1 lists
+`[2]` and package 2 lists `[1]`. In the summary, `auditable_metadata.counts`
+reports `edges: 4` because both references from package 0 are retained.
+The single cycle between packages 1 and 2 gives `cyclic_packages: 2`.
+The complete record lists `cyclic_dependency_indices: [1, 2]`. Package 0
+reaches the cycle but stays outside it.
+
+A `view` selects compact delivery automatically;
 combining it with explicit `detail: "complete"` is an input error. The complete
 parent Evidence is retained in the MCP session and remains exportable. Subsequent
 `inspect_analysis_view` calls accept that `parent_evidence_id`, or its portable
@@ -111,6 +120,22 @@ Compact results distinguish complete embedded-record coverage from unknown
 runtime dependency coverage. A missing section remains unknown rather than an
 empty dependency set. Retained views describe the captured artifact digest;
 they do not assert that the current file or running application is unchanged.
+
+For example, compare two WebAssembly modules with `--detail summary --json`.
+Both can report `coverage.status: "complete-within-view"` and
+`coverage.total: 1` because the view contains one summary. Read
+`source_coverage` and `summary.auditable_metadata` under
+`summary.normalized_result` to tell what that summary covers.
+
+| Module                                        | `source_coverage.embedded_records` | `summary.auditable_metadata`     |
+| --------------------------------------------- | ---------------------------------- | -------------------------------- |
+| No `.dep-v0` section                          | `"unknown"`                        | `null`                           |
+| Valid compressed metadata with `packages: []` | `"complete"`                       | Object with `counts.packages: 0` |
+
+In the complete result (`--detail complete --json`), the second module
+retains `normalized_result.auditable_metadata.packages: []` and
+`root_package_index: null`. A reader that substitutes zero for missing
+counts loses this distinction.
 
 ELF section names are resolved through the section-header string table.
 Zlib- and Zstandard-compressed name tables are decoded within the native structural
@@ -185,7 +210,10 @@ For damaged WebAssembly framing, `inspect-rust-binary --json` returns
 that the reader crossed determines `details.failure_kind`.
 
 - `truncated` means the file ends inside the header, a section or its size
-  field. Retrieve the complete module.
+  field. Retrieve the complete module. A file cut inside the 8-byte module
+  header reports `details.field` as `header` with the available and required
+  byte counts. This includes a two- or three-byte file that matches the start
+  of the `\0asm` preamble.
 - `malformed` applies when a custom section fits in the file but its name
   or encoded name length exceeds the section, even at the end of the file.
   For example, a one-byte custom section containing only `0x80` reports
@@ -210,6 +238,23 @@ selects a universal Mach-O slice.
 | Inflated JSON             | Smaller of 8 MiB and 64 × the consumed stream | `max_inflated_dependency_bytes`, `max_dependency_inflate_ratio` |
 | Distinct rustc hashes     | 64                                            | `max_rustc_hashes`                                              |
 | WebAssembly sections      | 65,536 (at most 16,777,216)                   | `max_wasm_sections`                                             |
+
+For a `resource_constraint` during inflation, check
+`details.limit.parameter` before adjusting either limit. For example,
+a WebAssembly module with a 94-byte zlib stream that expands to 1,092
+bytes needs both a sufficient ratio and enough output bytes.
+
+```sh
+rea inspect-rust-binary sample.wasm --max-dependency-inflate-ratio 12 --max-inflated-dependency-bytes 1092 --json
+```
+
+| Ratio | Inflated byte limit | Result                                                         |
+| ----- | ------------------- | -------------------------------------------------------------- |
+| 11    | 1092                | `max_dependency_inflate_ratio` limits output to 1,034 bytes    |
+| 12    | 1091                | `max_inflated_dependency_bytes` stops inflation one byte short |
+| 12    | 1092                | Success with `auditable_metadata.uncompressed_bytes: 1092`     |
+
+Raising the compressed byte limit alone leaves both checks in place.
 
 If the `.dep-v0` zlib stream ends inside its header, compressed data or
 checksum trailer, `inspect-rust-binary --json` reports `unsupported_target`

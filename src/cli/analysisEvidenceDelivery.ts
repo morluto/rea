@@ -27,7 +27,6 @@ import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { redactExplicitFailure } from "../domain/explicitSensitiveFailure.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { EvidenceFileError } from "../domain/evidenceErrors.js";
-import type { RetentionStop } from "./cliEvidenceRetention.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import {
   cliEvidenceDeliveryInputError,
@@ -121,6 +120,9 @@ export const deliverCliAnalysisEvidence = async (
     signal,
     detail,
     evidenceOutput,
+    ...(input.rerunRecoversResult === undefined
+      ? {}
+      : { rerunRecoversResult: input.rerunRecoversResult }),
     ...(input.callerInputPath === undefined
       ? {}
       : { callerInputPath: input.callerInputPath }),
@@ -158,7 +160,7 @@ export const publishCliAnalysisEvidence = async (
   result: AnalysisResultWithSources<Evidence, JsonValue>,
   input: CliEvidencePublication,
 ): Promise<JsonValue> => {
-  const { detail, evidenceOutput } = input;
+  const { evidenceOutput } = input;
   const capturedSources = [
     ...(input.sourceEvidence ?? []),
     ...(result.sourceEvidence ?? []),
@@ -256,20 +258,16 @@ const deliverRetainedSummary = async (
   );
   if (retained?.ok === false && retained.error.reportError !== undefined)
     return projectFailure(retained.error.reportError);
-  if (retained?.ok !== true && input.rerunRecoversResult === false)
-    return complete;
-  return retained?.ok === true
-    ? budgetedSummaryAnswer(
-        { summary, evidence_bundle: retained.value.receipt },
-        (withheld) => cacheFileDelivery(overBudget, retained.value, withheld),
-      )
+  if (retained?.ok === true)
+    return budgetedSummaryAnswer(
+      { summary, evidence_bundle: retained.value.receipt },
+      (withheld) => cacheFileDelivery(overBudget, retained.value, withheld),
+    );
+  const recovery = rerunRecovery(input, retained?.error.reason);
+  return recovery === undefined
+    ? complete
     : budgetedSummaryAnswer({ summary }, (withheld) =>
-        notRetainedDelivery(
-          overBudget,
-          retained?.error.reason,
-          input,
-          withheld,
-        ),
+        overBudget(recovery, withheld),
       );
 };
 
@@ -307,23 +305,21 @@ const cacheFileDelivery = (
     withheld,
   );
 
-const notRetainedDelivery = (
-  overBudget: OverBudgetDelivery,
+const rerunRecovery = (
+  input: Pick<
+    CliEvidencePublication,
+    "rerunRecoversResult" | "sensitiveValues"
+  >,
   reason: string | undefined,
-  input: Pick<CliEvidencePublication, "sensitiveValues">,
-  withheld = false,
-): AgentBudgetDelivery =>
-  overBudget(
-    {
-      kind: "not-retained",
-      ...(reason === undefined
-        ? {}
-        : {
-            reason: redactExplicitText(reason, input.sensitiveValues ?? []),
-          }),
-    },
-    withheld,
-  );
+): AgentBudgetRecovery | undefined => {
+  if (input.rerunRecoversResult === false) return undefined;
+  return {
+    kind: "not-retained",
+    ...(reason === undefined
+      ? {}
+      : { reason: redactExplicitText(reason, input.sensitiveValues ?? []) }),
+  };
+};
 
 const retainOverBudgetEvidence = async (
   complete: Evidence,
@@ -607,14 +603,14 @@ const budgetFailurePartialEvidence = async (
       },
     };
   }
+  const recovery = rerunRecovery(input, retained?.error.reason);
+  if (recovery === undefined) return failure;
   return {
     ...found.failure,
     details: {
       ...details,
       partial_observation: summary,
-      [PARTIAL_OBSERVATION_DELIVERY]: deliveryJson(
-        notRetainedDelivery(overBudget, retained?.error.reason, input),
-      ),
+      [PARTIAL_OBSERVATION_DELIVERY]: deliveryJson(overBudget(recovery)),
     },
   };
 };
@@ -706,9 +702,9 @@ const retainOverBudgetFailure = async (
 const overBudgetSummary = async (
   complete: Evidence,
 ): Promise<Evidence | undefined> => {
-  const { summarizeOverBudgetEvidence } =
-    await import("../application/analysisView/AnalysisViewService.js");
-  const summary = summarizeOverBudgetEvidence(complete);
+  const { summarizeDeliveredEvidence } =
+    await import("../application/analysisView/DeliveredAnalysisView.js");
+  const summary = await summarizeDeliveredEvidence(complete);
   if (!summary.ok) return undefined;
   return complete.caller_input_path !== undefined ||
     complete.caller_input_paths !== undefined
@@ -740,20 +736,18 @@ const prepareDeliveredEvidence = async (
   input: CliEvidencePublication,
   budgeted?: Evidence,
 ): Promise<Result<PreparedCliEvidence, CliEvidencePublicationFailure>> => {
-  const summarized = input.detail === "summary" || budgeted !== undefined;
-  const delivered =
+  const explicitView =
     input.detail === "summary"
-      ? (
-          await import("../application/analysisView/AnalysisViewService.js")
-        ).inspectAnalysisViewValidated(
-          {
-            source: { kind: "inline", evidence: complete },
-            view: input.view ?? { kind: "summary" },
-          },
-          undefined,
+      ? await import("../application/analysisView/DeliveredAnalysisView.js")
+      : undefined;
+  const delivered =
+    explicitView === undefined
+      ? ok(budgeted ?? complete)
+      : await explicitView.inspectDeliveredView(
+          complete,
+          input.view ?? { kind: "summary" },
           cliPublicationInvocation().agentBudgetSeed,
-        )
-      : ok(budgeted ?? complete);
+        );
   if (!delivered.ok)
     return err({
       error: delivered.error.retainPartialObservation(complete),
@@ -761,7 +755,7 @@ const prepareDeliveredEvidence = async (
       viewRefused: true,
     });
   const selected =
-    input.detail === "summary" &&
+    explicitView !== undefined &&
     (complete.caller_input_path !== undefined ||
       complete.caller_input_paths !== undefined)
       ? withEvidenceCallerInputPath(
@@ -797,7 +791,7 @@ const prepareDeliveredEvidence = async (
     complete,
     delivered: selected,
     bundle,
-    summarized,
+    summarized: explicitView !== undefined || budgeted !== undefined,
     budgeted: budgeted !== undefined,
   });
 };

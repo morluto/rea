@@ -17,6 +17,13 @@ if (
   arguments_.some((argument) => /^--(?:project|exclude)(?:=|$)/u.test(argument))
 )
   throw new Error("Test groups cannot override their project inventory");
+// Only the outer built runner owns the job deadline. A test can itself
+// launch another group, which must not install a competing deadline.
+const deadline =
+  group === "built" || group === "fast-built"
+    ? process.env.REA_SHARD_DEADLINE_SECONDS
+    : undefined;
+delete process.env.REA_SHARD_DEADLINE_SECONDS;
 let runner;
 let environment = process.env;
 if (group === "selected") {
@@ -84,13 +91,6 @@ if (group === "selected") {
     ...arguments_,
   ];
 }
-// Only the outer built runner owns the job deadline. A test can itself
-// launch another group, which must not install a competing deadline.
-const deadline =
-  group === "built" || group === "fast-built"
-    ? process.env.REA_SHARD_DEADLINE_SECONDS
-    : undefined;
-delete process.env.REA_SHARD_DEADLINE_SECONDS;
 const remaining =
   deadline === undefined ? undefined : Number(deadline) * 1000 - Date.now();
 if (

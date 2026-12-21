@@ -18,6 +18,8 @@ import {
   WXAPKG_LAST_MARK,
 } from "../domain/wxapkgFormat.js";
 import { WxapkgArtifactReader } from "./WxapkgArtifactReader.js";
+import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
+import { classifyArtifactBytesAtPath } from "../../tests/fixtures/artifactClassification.js";
 import { recognizeArtifactFormat } from "../domain/artifactFormatRecognition.js";
 
 const writePackage = (bytes: Buffer): Promise<string> =>
@@ -643,3 +645,56 @@ it("names truncation when member data runs past the file", async () => {
     "wxapkg is truncated:",
   );
 });
+
+it("reports an encrypted package cut before the last V1MMWX byte as truncated", async () => {
+  const bytes = Buffer.from("V1MMW", "latin1");
+  expect(classifyArtifactBytesAtPath("package.wxapkg", bytes)).toEqual({
+    kind: "container",
+    format: "wxapkg",
+  });
+  const path = await writePackage(bytes);
+  expect(await parseBinaryTarget(path)).toMatchObject({
+    ok: true,
+    value: { kind: "archive", format: "wxapkg" },
+  });
+  const reader = new WxapkgArtifactReader(path);
+  try {
+    await expect(list(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "wxapkg",
+        detail:
+          "wxapkg is truncated: V1MMWX magic is cut short: 5 bytes available, 6 required",
+        offset: 0,
+        field: "magic",
+        extent: { availableBytes: 5, requiredBytes: 6 },
+      },
+    });
+  } finally {
+    await reader.close();
+  }
+});
+
+it("keeps shorter and different V1MMWX prefixes unrecognized", () => {
+  for (const bytes of [
+    Buffer.from("V1MM", "latin1"),
+    Buffer.concat([Buffer.from("V1MMWY", "latin1"), Buffer.alloc(8)]),
+  ])
+    expect(classifyArtifactBytesAtPath("package.wxapkg", bytes).format).toBe(
+      "file",
+    );
+});
+
+it.each([1, 2, 3, 4, 5])(
+  "keeps a %i-byte V1MMWX prefix of a longer file unrecognized",
+  (length) => {
+    expect(
+      recognizeArtifactFormat({
+        prefix: Buffer.from("V1MMWX", "latin1").subarray(0, length),
+        fileSize: 64,
+        espFlashLayout: false,
+      })?.format,
+    ).not.toBe("wxapkg");
+  },
+);

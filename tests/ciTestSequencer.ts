@@ -206,6 +206,32 @@ function choosePacking<T>(
   return slowest(alternative) < slowest(baseline) ? alternative : baseline;
 }
 
+function projectedWall(
+  phases: ReadonlyMap<number, Phase>,
+  group: number,
+  width: number,
+  duration: number,
+) {
+  let wall = 0;
+  for (const [order, phase] of phases) {
+    let longest = 0;
+    let shortest = Infinity;
+    for (const lane of phase.lanes) {
+      longest = Math.max(longest, lane);
+      shortest = Math.min(shortest, lane);
+    }
+    if (order === group) {
+      if (phase.laneWidth !== width)
+        throw new RangeError(
+          "one sequence group must keep a single lane width",
+        );
+      longest = Math.max(longest, shortest + duration);
+    }
+    wall += longest;
+  }
+  return phases.has(group) ? wall : wall + duration;
+}
+
 function packShards<T>(
   ordered: readonly TimedItem<T>[],
   shardCount: number,
@@ -217,22 +243,21 @@ function packShards<T>(
   }));
   for (const entry of ordered) {
     const duration = durationOf(entry, median);
+    const group = groupOrderOf(entry);
+    const width = laneWidthOf(entry);
     let chosen = shards[0]!;
-    let chosenPhases = place(chosen.phases, entry, duration);
-    let chosenWall = wallOf(chosenPhases);
-    for (const candidate of shards.slice(1)) {
-      const phases = place(candidate.phases, entry, duration);
-      const wall = wallOf(phases);
+    let chosenWall = Infinity;
+    for (const candidate of shards) {
+      const wall = projectedWall(candidate.phases, group, width, duration);
       if (
         wall < chosenWall ||
         (wall === chosenWall && candidate.items.length < chosen.items.length)
       ) {
         chosen = candidate;
-        chosenPhases = phases;
         chosenWall = wall;
       }
     }
-    chosen.phases = chosenPhases;
+    chosen.phases = place(chosen.phases, entry, duration);
     chosen.items.push(entry.item);
   }
   return shards;

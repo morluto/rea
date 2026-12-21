@@ -736,6 +736,50 @@ it("retains the exact source when recognized magic has no complete version", asy
   });
 });
 
+it.each([1, 2, 3])(
+  "reports metadata cut after %i byte(s) of the magic as truncated",
+  async (length) => {
+    const root = await createTestTempDirectory("rea-il2cpp-cut-magic-");
+    const path = join(root, "global-metadata.dat");
+    const magic = Buffer.alloc(4);
+    magic.writeUInt32LE(0xfab11baf, 0);
+    await writeFile(path, magic.subarray(0, length));
+    const result = await inspectMetadata(path);
+
+    if (result.ok) throw new Error("Expected truncated metadata magic");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisTargetFailureError",
+      path,
+      failure: {
+        kind: "truncated",
+        format: "il2cpp-metadata",
+        detail: `truncated-header: the file has ${length} bytes and ends inside the 4-byte IL2CPP global-metadata magic 0xFAB11BAF`,
+        offset: 0,
+        field: "magic",
+        extent: { availableBytes: length, requiredBytes: 4 },
+      },
+    });
+  },
+);
+
+it("keeps a longer file that starts with part of the magic unrecognized", async () => {
+  const root = await createTestTempDirectory("rea-il2cpp-near-magic-");
+  const path = join(root, "global-metadata.dat");
+  await writeFile(path, Buffer.from([0xaf, 0x1b, 0xb1, 0x00, 0, 0, 0, 0]));
+  const result = await inspectMetadata(path);
+
+  if (result.ok) throw new Error("Expected unrecognized metadata magic");
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisTargetFailureError",
+    path,
+    failure: {
+      kind: "unsupported",
+      format: "il2cpp-metadata",
+      detail: expect.stringMatching(/^unrecognized-magic: /u),
+    },
+  });
+});
+
 it("keeps the metadata source observation when the selected binary does not link", async () => {
   const root = await createTestTempDirectory("rea-il2cpp-binary-failure-");
   const path = join(root, "global-metadata.dat");

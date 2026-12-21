@@ -16,6 +16,7 @@ import {
   admitWxapkgMemberExtents,
   hasWxapkgEncryptedMagic,
   hasWxapkgMagic,
+  WXAPKG_ENCRYPTED_MAGIC,
   readWxapkgHeaderFacts,
   resolveWxapkgIndexLayouts,
   WXAPKG_HEADER_BYTES,
@@ -77,7 +78,20 @@ export const readWxapkgHeader = async (
     size,
     signal,
   );
-  if (hasWxapkgEncryptedMagic(prefix))
+  if (
+    prefix.length < WXAPKG_ENCRYPTED_MAGIC.length &&
+    hasWxapkgEncryptedMagic(prefix, size)
+  )
+    throw wxapkgTruncatedFailure(
+      `V1MMWX magic is cut short: ${String(prefix.length)} bytes available, ${String(WXAPKG_ENCRYPTED_MAGIC.length)} required`,
+      {
+        offset: 0,
+        field: "magic",
+        availableBytes: prefix.length,
+        requiredBytes: WXAPKG_ENCRYPTED_MAGIC.length,
+      },
+    );
+  if (hasWxapkgEncryptedMagic(prefix, size))
     return {
       info: 0,
       indexLength: 0,
