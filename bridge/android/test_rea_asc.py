@@ -282,6 +282,70 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(json.loads(output.getvalue())['error']['kind'], 'input')
 
 
+class OutputBudgetTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.apk = Path(self.tmp.name) / 'sample.apk'
+        payload = wrapper_dex(b'first')
+        with zipfile.ZipFile(self.apk, 'w') as archive:
+            archive.writestr('classes.dex', payload)
+        self.backend = fake_backend()
+        patcher = patch.object(probe, 'load_backend', return_value=self.backend)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def run_probe(self, **changes):
+        options = dict(expected_sha256=hashlib.sha256(self.apk.read_bytes()).hexdigest(),
+                       max_apk_bytes=100000, max_dex_bytes=1000, max_output_bytes=100000)
+        options.update(changes)
+        return probe.run(self.apk, 'classes', 'Long', **options)
+
+    def test_escaped_size_matches_real_json_for_ordinary_text(self):
+        samples = ['plain', '雨', 'a"b\\c\n\x00\x7f', '\U0001f600' * 3 + 'x' * 255 + '\U0001f600',
+                   'e' * 600, '\ud800']
+        for text in samples:
+            with self.subTest(text=repr(text[:12])):
+                self.assertEqual(probe.escaped_size(text, 10 ** 9),
+                                 len(probe.encoded(text)), 'Preflight equals the encoded length')
+        self.assertEqual(probe.escaped_size('雨' * 10, 2 + 60), 62)
+        self.assertIsNone(probe.escaped_size('雨' * 10, 2 + 60 - 1))
+        self.assertTrue(probe.row_fits({'name': 'a' * 10, 'dex': 0}, 12))
+        self.assertFalse(probe.row_fits({'name': 'a' * 10, 'dex': 0}, 11))
+
+    def test_long_class_names_accept_the_exact_budget_and_reject_one_byte_less(self):
+        self.backend.classes = lambda _: ['Lx/' + 'Long' + '\U0001f600' * 200 + ';']
+        low, high = 1, 100000
+        self.assertTrue(self.run_probe(max_output_bytes=high)['complete'])
+        while low < high:
+            middle = (low + high) // 2
+            if self.run_probe(max_output_bytes=middle)['complete']:
+                high = middle
+            else:
+                low = middle + 1
+        accepted = self.run_probe(max_output_bytes=low)
+        self.assertTrue(accepted['complete'])
+        self.assertEqual([c['name'] for c in accepted['classes']], ['x.' + 'Long' + '\U0001f600' * 200])
+        rejected = self.run_probe(max_output_bytes=low - 1)
+        self.assertFalse(rejected['complete'])
+        self.assertEqual(rejected['error']['kind'], 'capacity')
+
+    def test_over_budget_rows_never_build_their_json(self):
+        self.backend.classes = lambda _: ['Lx/' + 'Long' + '\U0001f600' * 200 + ';']
+        original = probe.encoded
+        built = []
+
+        def recording(value):
+            built.append(value)
+            return original(value)
+
+        with patch.object(probe, 'encoded', recording):
+            result = self.run_probe(max_output_bytes=1000)
+        self.assertEqual(result['error']['kind'], 'capacity')
+        self.assertFalse(any(isinstance(row, dict) and 'name' in row for row in built),
+                         'An over-budget class row must be refused before JSON encoding')
+
+
 class ReadDexTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

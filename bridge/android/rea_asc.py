@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import importlib
 import json
+from json.encoder import encode_basestring_ascii
 import os
 from pathlib import Path
 import re
@@ -114,6 +115,20 @@ def encoded(value):
     return json.dumps(value, ensure_ascii=True, separators=(',', ':')).encode('utf-8')
 
 
+def escaped_size(text, budget):
+    total = 2
+    for start in range(0, len(text), 256):
+        total += len(encode_basestring_ascii(text[start:start + 256]).encode('ascii')) - 2
+        if total > budget:
+            return None
+    return total
+
+
+def row_fits(row, remaining):
+    return all(not isinstance(value, str) or escaped_size(value, remaining) is not None
+               for value in row.values())
+
+
 def occurrences(backend, data, name, needle):
     dex = backend.parse(memoryview(data), name)
     query = {'string': needle}
@@ -217,6 +232,9 @@ def run(apk, operation, query, *, expected_sha256, max_apk_bytes, max_dex_bytes,
     def append(key, row):
         nonlocal used
         checkpoint()
+        if not row_fits(row, max_output_bytes - used):
+            raise ProbeError('capacity', 'Successful evidence exceeds max-output-bytes; '
+                             'failure diagnostics may exceed this limit. No complete result was truncated.')
         cost = len(encoded(row)) + bool(result[key])
         if used + cost > max_output_bytes:
             raise ProbeError('capacity', 'Successful evidence exceeds max-output-bytes; '
