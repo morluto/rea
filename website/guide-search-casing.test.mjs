@@ -61,6 +61,8 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
               "Que se passe-t-il quand vous cliquez sur Exporter ?",
               "browser-fr",
             ],
+            ["3. REA را متصل کنید", "agent"],
+            ["2. اسأل أين يُكتب ملف CSV", "csv-ar"],
             ["پیکربندی", "setup"],
             ["كتاب", "book"],
             ["الإعداد والتحديثات", "arabic-setup"],
@@ -113,10 +115,10 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
   assert.deepEqual(await lookup("расчеты"), []);
   document.documentElement.lang = "bn";
   for (const step of ["2.", "২.", "２."]) {
-    assert.deepEqual(await lookup(step), ["#choose-agent", "#ask"]);
+    assert.deepEqual(await lookup(step), ["#choose-agent", "#ask", "#csv-ar"]);
   }
   assert.deepEqual(await lookup("2. কোডিং"), ["#choose-agent"]);
-  assert.deepEqual(await lookup("২. CSV"), ["#ask"]);
+  assert.deepEqual(await lookup("২. CSV"), ["#ask", "#csv-ar"]);
   assert.deepEqual(await lookup("৩. CSV"), []);
   document.documentElement.lang = "ml";
   assert.deepEqual(await lookup("ഡെസ്ക്ടോപ്പ്"), ["#desktop"]);
@@ -133,11 +135,15 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
   assert.deepEqual(await lookup("پيكربندي"), []);
   document.documentElement.lang = "fa-IR";
   assert.deepEqual(await lookup("پيكربندي"), ["#setup"]);
+  assert.deepEqual(await lookup("۳. REA"), ["#agent"]);
+  assert.deepEqual(await lookup("۲. REA"), []);
   assert.deepEqual(await lookup("کتاب"), ["#book"]);
   document.documentElement.lang = "fr";
   assert.deepEqual(await lookup("Exporter?"), ["#browser-fr"]);
   assert.deepEqual(await lookup("Exporter ?"), ["#browser-fr"]);
   document.documentElement.lang = "ar";
+  assert.deepEqual(await lookup("٢. ملف"), ["#csv-ar"]);
+  assert.deepEqual(await lookup("٣. ملف"), []);
   assert.deepEqual(await lookup("Export?"), ["#browser-ar"]);
   assert.deepEqual(await lookup("Export؟"), ["#browser-ar"]);
   assert.deepEqual(await lookup("Export!"), []);
