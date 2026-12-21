@@ -124,8 +124,6 @@ try {
       );
     }
     if (ciFastBuilt && shutdownSignal === undefined) {
-      // Isolated acceptance workers all invoke the same built CLI. Share only
-      // schema facts, leaving path-dependent routing to the calling worker.
       const acceptance = specifications.find(
         ({ project }) => project.name === "acceptance",
       )?.project;
