@@ -2,22 +2,107 @@ import { constants } from "node:buffer";
 import { zstdDecompressSync } from "node:zlib";
 
 import v8 from "@vitest/coverage-v8";
+import { BaseCoverageProvider } from "vitest/node";
 
-/** @param {unknown} report */
-function decodeCoverage(report) {
-  if (typeof report !== "string") return report;
-  const bytes = zstdDecompressSync(Buffer.from(report, "base64"), {
-    maxOutputLength: constants.MAX_STRING_LENGTH,
-  });
-  return JSON.parse(bytes.toString());
+const hitMaps = [
+  ["s", "statementMap"],
+  ["f", "fnMap"],
+  ["b", "branchMap"],
+];
+
+function matchingCounts(left, right, branch) {
+  if (!branch) return Number.isSafeInteger(left) && Number.isSafeInteger(right);
+  return (
+    Array.isArray(left) &&
+    Array.isArray(right) &&
+    left.length === right.length &&
+    left.every(Number.isSafeInteger) &&
+    right.every(Number.isSafeInteger)
+  );
+}
+
+function canAddHits(merged, file) {
+  if (!merged || merged.all || file.all || merged.bT || file.bT) return false;
+  for (const [hits, locations] of hitMaps) {
+    const next = file[hits];
+    if (!next || typeof next !== "object") return false;
+    const keys = Object.keys(next);
+    if (keys.length !== Object.keys(merged[hits]).length) return false;
+    for (const key of keys) {
+      if (
+        !file[locations][key] ||
+        merged[locations][key] !== file[locations][key] ||
+        !matchingCounts(merged[hits][key], next[key], hits === "b")
+      )
+        return false;
+    }
+  }
+  return true;
+}
+
+function addHits(merged, file) {
+  for (const key of Object.keys(file.s)) merged.s[key] += file.s[key];
+  for (const key of Object.keys(file.f)) merged.f[key] += file.f[key];
+  for (const [key, counts] of Object.entries(file.b)) {
+    for (let i = 0; i < counts.length; i++) merged.b[key][i] += counts[i];
+  }
+}
+
+function createCoverageMerger(coverage) {
+  let previous;
+  return (report) => {
+    if (typeof report !== "string") return coverage.merge(report);
+    const split = report.startsWith("v2:");
+    const bytes = zstdDecompressSync(
+      Buffer.from(split ? report.slice(3) : report, "base64"),
+      {
+        maxOutputLength: constants.MAX_STRING_LENGTH,
+      },
+    );
+    if (!split) return coverage.merge(JSON.parse(bytes.toString()));
+    const end = bytes.indexOf("\n");
+    if (end < 0) throw new Error("Missing coverage counters");
+    const raw = bytes.subarray(0, end);
+    if (!previous?.raw.equals(raw)) {
+      previous = { raw, maps: JSON.parse(raw.toString()), merged: 0 };
+    }
+    const files = JSON.parse(bytes.toString("utf8", end + 1));
+    const names = Object.keys(files);
+    if (
+      names.length !== Object.keys(previous.maps).length ||
+      names.some((name) => !Object.hasOwn(previous.maps, name))
+    )
+      throw new Error("Mismatched coverage files");
+    const hasMergedPair = previous.merged >= 2;
+    const targets =
+      hasMergedPair && names.every((name) => previous.maps[name].path === name)
+        ? coverage.toJSON()
+        : undefined;
+    const pending = Object.create(null);
+    for (const name of names) {
+      const { meta, ...locations } = previous.maps[name];
+      const { s, f, b } = files[name];
+      const file = { ...locations, s, f, b, meta };
+      const target = targets?.[name]?.toJSON();
+      if (canAddHits(target, file)) addHits(target, file);
+      else pending[name] = file;
+    }
+    coverage.merge(pending);
+    previous.merged++;
+  };
 }
 
 export default {
   async getProvider() {
     const provider = await v8.getProvider();
-    const merge = provider.mergeReports?.bind(provider);
-    if (!merge) throw new Error("Vitest V8 coverage merging is unavailable");
-    provider.mergeReports = (reports) => merge(reports.map(decodeCoverage));
+    if (!(provider instanceof BaseCoverageProvider))
+      throw new Error("Vitest V8 coverage merging is unavailable");
+    provider.mergeReports = async (reports) => {
+      const coverage = provider.createCoverageMap();
+      const mergeReport = createCoverageMerger(coverage);
+      for (const report of reports) mergeReport(report);
+      await provider.generateReports(coverage, true);
+    };
     return provider;
   },
 };

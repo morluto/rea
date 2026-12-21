@@ -819,9 +819,9 @@ jobs:
           --coverage.reportsDirectory=coverage
           --coverage.reporter=text
           --coverage.reporter=json-summary
-          --coverage.reporter=lcov
+          --coverage.reporter="$PWD/scripts/ci/lcov-reporter.mjs"
           --reporter=dot
-          --reporter=junit
+          --reporter=./scripts/ci/junit-reporter.mjs
           --reporter=json
           --reporter=./scripts/ci/test-timing-reporter.mjs
           --outputFile.junit=test-results.xml
@@ -834,7 +834,7 @@ jobs:
         run: >-
           npm exec -- vitest --merge-reports
           --reporter=dot
-          --reporter=junit
+          --reporter=./scripts/ci/junit-reporter.mjs
           --reporter=json
           --reporter=./scripts/ci/test-timing-reporter.mjs
           --outputFile.junit=test-results.xml
@@ -1251,6 +1251,8 @@ jobs:
         run: node scripts/verify-windows-native-inspection.mjs
       - name: Run curated Windows capability tests
         if: matrix.suite == 'capabilities' && needs.changes.outputs.package == 'true'
+        env:
+          REA_CI_WINDOWS_CURATED: "1"
         run: >-
           npx vitest run --coverage.enabled=false
           --reporter=default --reporter=./scripts/ci/test-timing-reporter.mjs
