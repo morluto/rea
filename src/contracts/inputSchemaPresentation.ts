@@ -306,7 +306,9 @@ const flattenRootObjectUnion = (
     const withoutDefaults: unknown[] = [];
     for (const schema of schemas) {
       const withoutDefault = ownedByEveryGroup
-        ? isObject(schema) && Object.hasOwn(schema, "default")
+        ? isObject(schema) &&
+          Object.hasOwn(schema, "default") &&
+          !referencedDefaultPaths(schema).has(JSON.stringify(["default"]))
           ? Object.fromEntries(
               Object.entries(schema).filter(([key]) => key !== "default"),
             )

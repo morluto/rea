@@ -777,16 +777,33 @@ describe("root union default presentation", () => {
     },
   );
 
-  it.each(drafts)(
-    "keeps a nested default targeted by a reference in its resource in %s",
-    (target) => {
+  it.each(
+    drafts.flatMap((target) =>
+      [false, true].map((shared) => ({ target, shared })),
+    ),
+  )(
+    "keeps a referenced default in $target with shared property $shared",
+    ({ target, shared }) => {
       const canonical = {
         $schema:
           target === "draft-07"
             ? "http://json-schema.org/draft-07/schema#"
             : "https://json-schema.org/draft/2020-12/schema",
         anyOf: [
-          closedObjectSchema({ text: { type: "string" } }, ["text"]),
+          closedObjectSchema(
+            {
+              text: { type: "string" },
+              ...(shared
+                ? {
+                    normalization: closedObjectSchema(
+                      { enabled: { type: "boolean" } },
+                      ["enabled"],
+                    ),
+                  }
+                : {}),
+            },
+            ["text"],
+          ),
           closedObjectSchema(
             {
               normalization: {
