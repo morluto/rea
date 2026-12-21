@@ -4385,7 +4385,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
     def test_preview_only_reuses_output_when_requested_and_available(self):
         for reuse, has_build in ((False, True), (True, True), (True, False)):
             with self.subTest(reuse=reuse, has_build=has_build), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
+                root = Path(directory).resolve()
                 site = root / "website/_site"
                 if has_build:
                     site.mkdir(parents=True)
