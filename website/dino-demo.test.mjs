@@ -134,13 +134,27 @@ await test("the dinosaur demo plays while labels are loading", async (t) => {
 
 await test("Space jumps after Play and Tab still reaches Pause", async (t) => {
   const page = await dinoPage(t, (route) => route.abort());
-  await page.addInitScript(() => {
-    window.requestAnimationFrame = () => 0;
-  });
+  await page.clock.install({ time: new Date("2026-01-01T00:00:00Z") });
+  await page.clock.pauseAt(new Date("2026-01-01T00:01:00Z"));
   await page.goto(origin + "/");
   const start = page.locator("[data-dino-start]");
+  const dinosaurTop = () =>
+    page.locator("canvas").evaluate((canvas) => {
+      const width = canvas.width / 4;
+      const { data } = canvas
+        .getContext("2d")
+        .getImageData(0, 0, width, canvas.height);
+      const first = data.findIndex(
+        (value, index) => index % 4 === 3 && value > 0,
+      );
+      return Math.floor(first / (4 * width));
+    });
   await start.click();
+  const standing = await dinosaurTop();
   await page.keyboard.press("Space");
+  await page.clock.runFor(50);
+  const jumping = await dinosaurTop();
+  assert.ok(jumping >= 0 && jumping < standing);
   assert.equal(await start.textContent(), "Pause");
   assert.equal(await page.locator("canvas:focus").count(), 1);
   await page.keyboard.press("Tab");
