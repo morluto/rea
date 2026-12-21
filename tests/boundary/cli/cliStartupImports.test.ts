@@ -294,9 +294,36 @@ describe("CLI startup imports", () => {
   });
 
   it("does not load command-specific code to register the command catalog", async () => {
-    await expect(
-      resolvedPackages(["scripts/rea.mjs", "--help"]),
-    ).resolves.toEqual(new Set());
+    const commands = await createVerifierCommands();
+    onTestFinished(() => commands.close());
+    const run = (args: readonly string[]) =>
+      commands.exec(process.execPath, [...args], {
+        cwd: process.cwd(),
+        timeout: 15_000,
+      });
+    const { stdout } = await run(
+      evaluate(`
+      const { createCli } = await import("./dist/cli.js");
+      await createCli().serve(["--help"], {
+        stdout: (text) => process.stdout.write(text),
+        exit: (code) => { process.exitCode = code; },
+      });
+    `),
+    );
+    expect(stdout).toContain("inspect-artifact");
+    const hook = createResolutionHook([
+      ...DEFERRED_IMPORTS,
+      {
+        name: "artifact-commands",
+        path: "/dist/cli/artifactCommands.js",
+        bundledSource: true,
+      },
+    ]);
+    for (const flag of ["--help", "-h"]) {
+      const actual = await run([`--import=${hook}`, "scripts/rea.mjs", flag]);
+      expect(actual.stdout).toBe(stdout);
+      expect(resolvedMarkers(actual.stderr)).toEqual(new Set());
+    }
     await expect(
       resolvedPackages(evaluate('await import("./dist/cli.js");')),
     ).resolves.toEqual(new Set());
