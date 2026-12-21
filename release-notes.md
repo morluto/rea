@@ -2328,6 +2328,7 @@
 * **tar:** speed up trailing byte counts ([#20312](https://github.com/morluto/rea/issues/20312)) ([26e5fd4](https://github.com/morluto/rea/commit/26e5fd4292268c75aa3488043c6b4711349daea6))
 * **tar:** streamline dialect and checksum checks ([#20413](https://github.com/morluto/rea/issues/20413)) ([e4581c0](https://github.com/morluto/rea/commit/e4581c02790d98dae0a63feb3e3a53938b34c32b))
 * **tar:** streamline octal header parsing ([#20296](https://github.com/morluto/rea/issues/20296)) ([2110140](https://github.com/morluto/rea/commit/21101400511107aa12d0313c2833fecf7f1563e8))
+* **tests:** avoid loading the MCP catalog in CLI fixtures ([#23313](https://github.com/morluto/rea/issues/23313)) ([88cde4f](https://github.com/morluto/rea/commit/88cde4f5843d6b59d56b8d661608caf0b68cffba))
 * **tests:** avoid repeated loader analysis across transports ([#20154](https://github.com/morluto/rea/issues/20154)) ([1fc13eb](https://github.com/morluto/rea/commit/1fc13ebbcdaf0a9890a92b24501bdd83f82068b7))
 * **tests:** reuse the artifact startup trace ([#20288](https://github.com/morluto/rea/issues/20288)) ([55cb9c0](https://github.com/morluto/rea/commit/55cb9c0754c6847b8d9aa288ef7737d5c4a881e4))
 * **test:** trim JavaScript route checkpoint fixture ([#20298](https://github.com/morluto/rea/issues/20298)) ([64c73c8](https://github.com/morluto/rea/commit/64c73c83e9df9a8e3beb2c5dceb3883829f78989))
