@@ -191,6 +191,14 @@ it.each(["--help", "-h", "--timings", "--format=json", "--format", "--"])(
   },
 );
 
+it("keeps inline global flags literal when a command option takes the word", () => {
+  expect(completeInstructions("--procedure", "--format=j")).toEqual([]);
+  expect(completeInstructions("--procedure", "text", "--format=j")).toEqual([
+    "--format=json",
+    "--format=jsonl",
+  ]);
+});
+
 it("does not offer output formats after --format was consumed as text", () => {
   expect(completeInstructions("--procedure", "--format", "j")).toEqual([]);
   expect(completeInstructions("--format", "j")).toEqual(["json", "jsonl"]);

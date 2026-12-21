@@ -283,12 +283,7 @@ export const completeWords = (
       leaf?.options === undefined
         ? undefined
         : pendingCommandFlag(precedingWords, leaf.options, leaf.alias);
-    if (
-      equals >= 0 &&
-      pending !== undefined &&
-      optionKey(option, globals.schema, globals.alias) === undefined
-    )
-      return [];
+    if (equals >= 0 && pending !== undefined) return [];
     const commandFlag = equals >= 0 ? option : pending;
     const values =
       (leaf?.options === undefined || commandFlag === undefined
