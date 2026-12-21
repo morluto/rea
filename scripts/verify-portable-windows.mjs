@@ -325,7 +325,12 @@ try {
     const pipelineScript = join(workspace, `portable-pipeline-${name}.ps1`);
     await writeFile(
       pipelineScript,
-      `\uFEFF${source}\nexit $LASTEXITCODE\n`,
+      `\uFEFFif ($PSVersionTable.PSVersion.Major -eq 5) {
+  Import-Module "$PSHOME\\Modules\\Microsoft.PowerShell.Utility\\Microsoft.PowerShell.Utility.psd1" -ErrorAction Stop
+}
+${source}
+exit $LASTEXITCODE
+`,
       "utf8",
     );
     let observed = null;
