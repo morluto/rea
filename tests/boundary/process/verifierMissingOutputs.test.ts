@@ -1,4 +1,10 @@
-import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  readFile,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -20,8 +26,7 @@ const verifierFixture = async () => {
   return { cwd, run };
 };
 
-it("explains how to build missing rendered docs and preserves missing route errors", async () => {
-  const { cwd, run } = await verifierFixture();
+const copyRouteVerifier = async (cwd: string) => {
   const scripts = join(cwd, "scripts");
   await mkdir(scripts);
   const verifier = join(scripts, "verify-documentation-routes.mjs");
@@ -32,6 +37,17 @@ it("explains how to build missing rendered docs and preserves missing route erro
     ),
     verifier,
   );
+  await symlink(
+    fileURLToPath(new URL("../../../node_modules", import.meta.url)),
+    join(cwd, "node_modules"),
+    "junction",
+  );
+  return verifier;
+};
+
+it("explains how to build missing rendered docs and preserves missing route errors", async () => {
+  const { cwd, run } = await verifierFixture();
+  const verifier = await copyRouteVerifier(cwd);
 
   await expect(run(verifier)).rejects.toMatchObject({
     code: 1,
@@ -99,16 +115,7 @@ it("explains how to build the default fixture manifest and preserves caller path
 
 it("checks rendered link attributes and decoded ids", async () => {
   const { cwd, run } = await verifierFixture();
-  const scripts = join(cwd, "scripts");
-  await mkdir(scripts);
-  const verifier = join(scripts, "verify-documentation-routes.mjs");
-  await copyFile(
-    new URL(
-      "../../../scripts/verify-documentation-routes.mjs",
-      import.meta.url,
-    ),
-    verifier,
-  );
+  const verifier = await copyRouteVerifier(cwd);
   const source = await readFile(verifier, "utf8");
   const routes = source
     .match(/const routes = `([^`]+)`/u)?.[1]
@@ -152,9 +159,29 @@ it("checks rendered link attributes and decoded ids", async () => {
       },
     },
   });
+  expect(
+    await check('<a href="#manual">Read</a><div id="manual<!--note-->"></div>'),
+  ).toMatchObject({
+    code: 1,
+    snapshot: {
+      stderr: {
+        text: expect.stringContaining(
+          "index.html: missing rendered anchor #manual",
+        ),
+      },
+    },
+  });
+  expect(
+    await check(
+      '<a href="#ok">Read</a><div title="<!--" id="ok"></div><!-- note -->',
+    ),
+  ).toMatchObject({
+    stdout: expect.stringContaining('"ok":true'),
+  });
   await writeFile(
     index,
-    `<a href="#manual%26setup">Read</a><div id='manual&amp;setup'></div>`,
+    `<a href="#manual%26setup">Read</a><div id='manual&amp;setup'></div>` +
+      `<a href="#manual%C2%A9setup">Read</a><div id="manual&copy;setup"></div>`,
   );
   await expect(run(verifier)).resolves.toMatchObject({
     stdout: expect.stringContaining('"ok":true'),
