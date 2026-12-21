@@ -173,9 +173,9 @@ rejects selected summary before analysis; complete delivery remains available.
 
 ### Member summary and retained member rows
 
-`type_names` narrows every collection: `member_refs` to the MemberRef rows the
-selected method bodies use, and `exported_types` to rows whose full name was
-selected. Complete delivery of a whole assembly can still be megabytes, so an
+`type_names` narrows the member inventory. It keeps MemberRef rows used by
+selected method bodies and exported types with a selected full name.
+Unresolved TypeDef coordinates still cover the assembly-wide name scan. Complete delivery of a whole assembly can still be megabytes, so an
 omitted `detail` uses the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
 described above. In MCP, select
@@ -201,7 +201,8 @@ rows with view kind `managed-members`:
 ```
 
 Collections are `types`, `exported_types`, `fields`, `methods`, `member_refs`,
-`call_edges`, `field_accesses` and `user_strings` (the literals). Each page names
+`call_edges`, `field_accesses`, `user_strings` and `unresolved_definitions`.
+Use only `offset` and `limit` to page `unresolved_definitions`. Each page names
 its collection, retains original rows, order, tokens, signatures and body facts,
 and carries the source selection and coverage; `user_strings` pages carry the
 literal pool's own coverage. Evidence whose member decoding exceeded capacity
@@ -679,12 +680,11 @@ score and remains ambiguous when the evidence does not distinguish them. The
 digest does not itself remap metadata tokens.
 
 Matched methods also compare aligned references. `call-shape` and
-`field-shape` report opcode and operand-kind differences; `call-target` and
-`field-target` report differences in the observed target declaring type or
-name from `call_edges` and `field_accesses`. Target tokens remain build-local
-and are not compared across artifacts. Missing or unaligned edges and missing
-target names leave that facet unknown; equal names do not establish overload
-identity or runtime dispatch. `exception-shape` compares clause flags and
+`field-shape` report opcode and operand-kind differences. `call-target`
+and `field-target` compare resolved member identities from `call_edges` and
+`field_accesses`. Within the same artifact they can also match the same
+metadata row. Across artifacts, tokens and display names alone cannot
+establish target identity. Missing or unaligned edges leave it unknown. `exception-shape` compares clause flags and
 ranges. `exception-target` compares the nested nominal catch-type name digest;
 for resolved TypeDefs it also compares the enclosing assembly identity. A
 different known name or assembly scope establishes a change. Equal TypeRef

@@ -1,4 +1,5 @@
 import { readFile, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
@@ -72,7 +73,10 @@ it("refreshes title validation on edits without checking out PR code or cancelli
   expect(title.on.pull_request).toMatchObject({
     types: ["opened", "synchronize", "reopened", "edited"],
   });
-  expect(title.permissions).toEqual({});
+  expect(title.on.pull_request_review).toEqual({
+    types: ["submitted", "dismissed"],
+  });
+  expect(title.permissions).toEqual({ "pull-requests": "read" });
   expect(title.concurrency?.group).not.toBe(
     (await workflow("ci.yml")).concurrency?.group,
   );
@@ -81,9 +85,9 @@ it("refreshes title validation on edits without checking out PR code or cancelli
   expect(jobs[0]?.name).toBe("Conventional PR title");
   expect(jobs[0]?.if).toBeUndefined();
   const steps = jobs[0]?.steps ?? [];
-  expect(steps).toHaveLength(1);
+  expect(steps).toHaveLength(2);
+  expect(steps.every((step) => step.uses === undefined)).toBe(true);
   expect(steps[0]?.if).toBeUndefined();
-  expect(steps[0]?.uses).toBeUndefined();
   expect(steps[0]?.env).toEqual({
     PR_TITLE: "${{ github.event.pull_request.title }}",
   });
@@ -107,6 +111,83 @@ it("refreshes title validation on edits without checking out PR code or cancelli
     ).rejects.toMatchObject({ code: 1 });
   }
   expect((await workflow("ci.yml")).jobs["pr-title"]).toBeUndefined();
+});
+
+it("requires an independent writer to approve the current fork revision", async ({
+  onTestFinished,
+}) => {
+  const title = await workflow("pr-title.yml");
+  const step = title.jobs["pr-title"]?.steps?.[1];
+  expect(step?.if).toBe(
+    "github.event.pull_request.head.repo.id != github.event.repository.id",
+  );
+  const command = z.string().parse(step?.run);
+  const eventPath = join(
+    await createTestTempDirectory("pr-approval-"),
+    "event.json",
+  );
+  await writeFile(
+    eventPath,
+    JSON.stringify({
+      pull_request: { number: 12, user: { id: 20 }, head: { sha: "current" } },
+    }),
+  );
+  const approval = {
+    state: "APPROVED",
+    commit_id: "current",
+    user: { id: 21, type: "User", login: "reviewer" },
+  };
+  let reviews: (typeof approval)[] = [];
+  let permission = "write";
+  const server = createServer((request, response) => {
+    response.setHeader("Content-Type", "application/json");
+    switch (request.url) {
+      case "/repos/test/fixture/pulls/12/reviews?per_page=100&page=1":
+        response.end(JSON.stringify(reviews));
+        break;
+      case "/repos/test/fixture/collaborators/reviewer/permission":
+        response.end(JSON.stringify({ permission }));
+        break;
+      default:
+        response.writeHead(404).end();
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  onTestFinished(
+    () => new Promise<void>((resolve) => server.close(() => resolve())),
+  );
+  const address = z.object({ port: z.number() }).parse(server.address());
+  const run = () =>
+    executeWorkflowFixture("bash", ["-c", command], {
+      env: workflowFixtureEnvironment({
+        GH_TOKEN: "fixture",
+        GITHUB_API_URL: `http://127.0.0.1:${address.port}`,
+        GITHUB_EVENT_PATH: eventPath,
+        GITHUB_REPOSITORY: "test/fixture",
+      }),
+    });
+
+  for (const unapproved of [
+    [],
+    [{ ...approval, commit_id: "old" }],
+    [{ ...approval, user: { ...approval.user, id: 20 } }],
+    [approval, { ...approval, state: "DISMISSED" }],
+    [approval, { ...approval, state: "CHANGES_REQUESTED" }],
+  ]) {
+    reviews = unapproved;
+    await expect(run()).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining(
+        "must approve the current fork PR commit",
+      ),
+    });
+  }
+  reviews = [approval];
+  permission = "read";
+  await expect(run()).rejects.toMatchObject({ code: 1 });
+  permission = "write";
+  reviews.push({ ...approval, state: "COMMENTED" });
+  await expect(run()).resolves.toMatchObject({ stderr: "" });
 });
 
 it("qualifies only ci:full label additions at the caller's merge revision", async () => {
