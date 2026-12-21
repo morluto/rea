@@ -25,6 +25,69 @@ design/limits-and-recovery linux-auditd-logs
 assert.equal(routes.length, 67);
 assert.equal(new Set(routes).size, routes.length);
 
+const namedReferences = { amp: "&", apos: "'", gt: ">", lt: "<", quot: '"' };
+function decodeReferences(value) {
+  return value.replace(
+    /&(#(?:x[0-9a-fA-F]+|\d+)|amp|apos|gt|lt|quot);/gu,
+    (reference, body) => {
+      if (!body.startsWith("#")) return namedReferences[body];
+      const codePoint =
+        body[1] === "x"
+          ? Number.parseInt(body.slice(2), 16)
+          : Number.parseInt(body.slice(1), 10);
+      return codePoint > 0 && codePoint <= 0x10ffff
+        ? String.fromCodePoint(codePoint)
+        : reference;
+    },
+  );
+}
+function renderedAttributes(html) {
+  const rendered = html
+    .replace(/<!--[\s\S]*?-->/gu, "")
+    .replace(
+      /<(script|style)\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/\1\s*>/giu,
+      "",
+    );
+  const elements = [];
+  for (const tag of rendered.matchAll(
+    /<([a-zA-Z][^\s/>]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/gu,
+  )) {
+    const attributes = new Map();
+    for (const attribute of tag[2].matchAll(
+      /([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/gu,
+    )) {
+      const name = attribute[1].toLowerCase();
+      if (!attributes.has(name))
+        attributes.set(
+          name,
+          decodeReferences(attribute[2] ?? attribute[3] ?? attribute[4] ?? ""),
+        );
+    }
+    elements.push({ name: tag[1].toLowerCase(), attributes });
+  }
+  return elements;
+}
+function renderedDestinations(html) {
+  const destinations = [];
+  for (const element of renderedAttributes(html)) {
+    const destination =
+      element.name === "a"
+        ? element.attributes.get("href")
+        : element.name === "img"
+          ? element.attributes.get("src")
+          : undefined;
+    if (destination) destinations.push(destination);
+  }
+  return destinations;
+}
+function renderedIds(html) {
+  const ids = new Set();
+  for (const element of renderedAttributes(html)) {
+    const id = element.attributes.get("id");
+    if (id) ids.add(id);
+  }
+  return ids;
+}
 const documentation = resolve(
   fileURLToPath(new URL("../docs/", import.meta.url)),
 );
@@ -87,10 +150,7 @@ for (const page of htmlPages) {
     );
     sourceLinks++;
   }
-  for (const match of html.matchAll(
-    /<(?:a|img)\b[^>]*\b(?:href|src)="([^"]+)"/gu,
-  )) {
-    const destination = match[1].replaceAll("&amp;", "&");
+  for (const destination of renderedDestinations(html)) {
     const url = new URL(destination, origin + "/rea/" + route);
     if (url.origin !== origin) continue;
     assert.ok(
@@ -110,8 +170,9 @@ for (const page of htmlPages) {
     );
     const cachedTargetHtml = htmlByPath.get(physical);
     if (cachedTargetHtml === undefined) {
+      const targetStat = await stat(physical).catch(() => undefined);
       assert.ok(
-        (await stat(physical)).isFile(),
+        targetStat?.isFile(),
         route + ": broken rendered target " + destination,
       );
     }
@@ -119,7 +180,7 @@ for (const page of htmlPages) {
       const fragment = decodeURIComponent(url.hash.slice(1));
       const targetHtml = cachedTargetHtml ?? (await readFile(physical, "utf8"));
       assert.ok(
-        targetHtml.includes('id="' + fragment + '"'),
+        renderedIds(targetHtml).has(fragment),
         route + ": missing rendered anchor " + destination,
       );
     }
@@ -127,11 +188,15 @@ for (const page of htmlPages) {
   }
 }
 function physicalEditSource(html, route) {
-  const edit = html.match(
-    /href="https:\/\/github\.com\/morluto\/rea\/edit\/main\/docs\/([^"]+)"/u,
+  const prefix = "https://github.com/morluto/rea/edit/main/docs/";
+  const edit = renderedDestinations(html).find((destination) =>
+    destination.startsWith(prefix),
   );
   assert.ok(edit, route + ": missing physical-source edit link");
-  const source = resolve(documentation, decodeURIComponent(edit[1]));
+  const source = resolve(
+    documentation,
+    decodeURIComponent(edit.slice(prefix.length)),
+  );
   assert.ok(
     source.startsWith(documentation + sep),
     route + ": source escaped documentation root",
