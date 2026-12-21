@@ -374,7 +374,9 @@ const setupRunOptions = (
     !options.allDetected &&
     !desktopBuild &&
     options.client.length === 0 &&
-    options.skillClient.length === 0
+    options.skillClient.length === 0 &&
+    options.toolFamilies === undefined &&
+    options.toolCatalogProfile === undefined
       ? ["shared"]
       : options.skillClient;
   const hasSkillClients = skillClients.length > 0;

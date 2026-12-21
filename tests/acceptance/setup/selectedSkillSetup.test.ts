@@ -200,6 +200,45 @@ cliTest(
   },
 );
 
+cliTest.for([
+  ["--tool-families", "session"],
+  ["--tool-catalog-profile", "hot-cold"],
+] as const)(
+  "--skill %s keeps a registered client in scope",
+  async (toolOption, { cli }) => {
+    const home = await createTestTempDirectory("rea-skill-tool-options-");
+    const profile = join(home, ".qwen");
+    const environment = { USERPROFILE: home, QWEN_HOME: profile };
+    const run = (args: readonly string[]) =>
+      cli.run({ arguments: ["setup", ...args, "--json"], environment });
+    const registered = await run([
+      "--client",
+      "qwen_code",
+      "--skill=false",
+      "--yes",
+    ]);
+    expect(registered.exitCode, registered.stderr).toBe(0);
+    const settings = await readFile(join(profile, "settings.json"), "utf8");
+
+    const standalone = await run(["--skill", "--dry-run"]);
+    expect(standalone.json).toMatchObject({
+      status: "planned",
+      plannedActions: [{ kind: "install_skill" }],
+    });
+
+    const selected = await run(["--skill", ...toolOption, "--dry-run"]);
+    expect(selected.exitCode, selected.stderr).toBe(0);
+    expect(selected.json).toMatchObject({
+      plannedActions: expect.arrayContaining([
+        expect.objectContaining({ id: "configure_client:qwen_code" }),
+      ]),
+    });
+    expect(await readFile(join(profile, "settings.json"), "utf8")).toBe(
+      settings,
+    );
+  },
+);
+
 cliTest(
   "skill-only setup verifies its selected client copy on install, rerun and repair",
   async ({ cli }) => {
