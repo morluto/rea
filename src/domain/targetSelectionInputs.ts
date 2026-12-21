@@ -5,8 +5,7 @@ import type { TargetSelectionInputs } from "./providerAlternativeRecovery.js";
 import type { TargetFormatHint } from "./targetFormats.js";
 
 const selectedFormat = (target: BinaryTarget): TargetFormatHint | undefined =>
-  target.format === "dos-com" ||
-  target.format === "gamecube-dol"
+  target.format === "dos-com" || target.format === "gamecube-dol"
     ? target.format
     : target.format === "esp-flash-image" && target.espFlash.selected
       ? "esp-flash-image"
