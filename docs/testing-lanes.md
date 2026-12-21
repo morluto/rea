@@ -818,6 +818,49 @@ Keep the provider-specific acceptance path independent from optional
 cross-compilers. Cross-format failures belong to the cross-format lane and must
 not make native host acceptance unavailable.
 
+## macOS VM restore
+
+`REA_MACOS_VM_BASE=<name> npm run verify:macos-vm` checks that two restores of
+one local [Tart](https://tart.run) base image give equal manifests. It also
+checks isolation (a non-admin guest user, no Apple ID, no host shares) and
+deletes every working clone it makes. It is an opt-in lab lane: run it on a
+provisioned Apple-silicon Mac where the person has installed Tart. REA never
+installs Tart. No CI runner is assigned to it, the base image stays on that
+Mac, and the scripts are not part of the published package. Apple's license
+allows at most two macOS VMs per Mac; the verifier runs one at a time.
+
+Build the base once by hand:
+
+1. `tart create --from-ipsw latest <name>`.
+2. Boot it once and create a local non-admin user. Skip Apple ID sign-in and
+   share no host folders.
+3. Install and enable the Tart guest agent in the guest, following the
+   [Tart guest agent guide](https://tart.run/blog/2025/06/01/bridging-the-gaps-with-the-tart-guest-agent/).
+   The verifier runs every guest command through the agent, not SSH. Run the
+   agent in the non-admin user's session; the verifier fails if guest commands
+   run as an administrator.
+4. Grant the guest agent Full Disk Access so it can read the TCC databases.
+5. Shut the guest down. Never boot the base again; only clones run.
+6. Record the macOS build.
+
+An interrupted run can leave clones behind. List them with `tart list` and
+delete those named `rea-vm-<run id>-*`.
+
+The JSON report records the Tart version, the base name and the SHA-256 of its
+`config.json` (the base snapshot ID), the macOS build, the guest agent version,
+each restore's manifest SHA-256 and any differences. Attach the report to
+issue 381 before closing it. Each manifest holds:
+
+- macOS version, build and architecture
+- guest agent version
+- the guest user and whether it is an admin
+- the number of Apple ID accounts
+- user and system TCC rows
+- the keychain search list and keychain file hashes
+- quarantine attributes under `~/Downloads`, `~/Applications` and
+  `/Applications`
+- virtiofs mounts
+
 ## Native platform baseline in CI
 
 Pull requests that change only root `README*.md` files, `docs/`, `AGENTS.md`,
