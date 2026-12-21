@@ -118,6 +118,24 @@ single-parameter syntax limit remain fixed ceilings; see
 Graph tools accept per-call traversal bounds (`max_depth` and `max_nodes` on
 `get_call_graph` and `trace_call_path`).
 
+`compare_functions` accepts `max_named_symbol_code_units` with
+`include_normalized_views: true`: the code units each side's named-symbol
+matching may examine (default 1,000,000, floor 1, maximum
+`Number.MAX_SAFE_INTEGER`). It never refuses the comparison. Once either side
+has spent it, a normalized view is `unknown`, and its limitations name the
+parameter, its effective value and source, and the next call. It does not raise
+the line diff of each view, which has its own per-call allowances:
+`max_normalized_diff_edits` (line edits, default 10,000) and
+`normalized_diff_timeout_ms` (default 100 ms, at most 2,147,483,647). Pseudocode
+and assembly each get the full allowances, both have floor 1, and both need
+`include_normalized_views: true`. A diff that stops leaves its view `unknown` with
+both digests and the masking record. Within its time allowance only the edit
+allowance can stop it, so the limitation names that parameter and says that
+raising it does not raise `normalized_diff_timeout_ms`; once the time allowance
+has passed it names both, since either may have stopped it. Each allowance that
+may have stopped the diff comes with its effective value, source, default and
+range, and the next call can raise it with no restart.
+
 `inspect_elf_notes` and `inspect_elf_debug_link` refuse a file above
 `max_file_bytes`, a decoded section-name table above it, a streamed
 `candidate_path` above `max_candidate_bytes` (default 4 GiB minus 1 byte, up to
@@ -149,7 +167,7 @@ their per-call budgets (`max_file_bytes`, entry, depth and decoded-byte budgets,
 `inspect_v8_code_cache` (`max_file_bytes`, `max_strings`) and
 `inspect_erlang_beam` and `inspect_model_artifact` (`max_pickle_opcodes`,
 `max_pickle_memo_entries`; see [model files](../model-artifacts.md#bounds-and-unsupported-inputs))
-report it too. The per-page symbol-name text allowance of `inspect_elf_unwind_ranges` is a fixed allowance (`details.refusal.kind` `fixed_ceiling`); its `narrowing` asks for a smaller page `limit` or paging with `offset`. `inspect_erlang_beam` accepts `max_table_rows` (export,
+report it too. For `inspect_elf_unwind_ranges`, `max_text_bytes` (default 16 MiB, at most 256 MiB) bounds the symbol-name text decoded for one returned page; refusals report `details.limit` without `required_value` (decoding stops at the first excess), and callers can pass a higher `max_text_bytes`, request a smaller page `limit`, or page with `offset`. `inspect_erlang_beam` accepts `max_table_rows` (export,
 import and lambda rows combined; default 65,536, at most 1,048,576).
 
 `recover_protobuf_descriptors` reports `details.limit` for `max_descriptor_bytes`, `max_descriptor_depth`, `max_snapshot_bytes` and `max_metadata_representation_bytes`.
@@ -542,6 +560,15 @@ the delivery facts describe how to recover the complete result:
   An explicit `limit` counts code units, up to 1,048,576, and is not sized
   to the budget. The producer's own views (`managed-members`, `inventory`
   and so on) select facts more cheaply.
+- When replaying a paging request against an exported `evidence-file` or
+  `inline` source, remove `retain_page`. Both `true` and `false` are
+  rejected for these sources. Keep the same parent and follow
+  `normalized_result.coverage.next_offset` until it is null.
+  To reconstruct the parent from saved page replies in offset order, use
+  `jq -j '.normalized_result.text' page-1.json page-2.json > parent.json`
+  for a two-page result. Plain `jq -r` inserts a newline between pages.
+  If the page boundary falls inside a JSON string, that newline makes the
+  reconstructed record invalid.
 - For clients that read MCP resources, the summary also carries a
   `resource_link` to `rea://evidence/<evidence_id>`, named
   `complete-evidence`, whose `size` is the complete record's UTF-8 JSON
@@ -590,7 +617,16 @@ the delivery facts describe how to recover the complete result:
     `REA_CLI_RETAINED_EVIDENCE_BYTES=0` for every run that environment
     reaches. An invalid seed also retains nothing, and settings inspection
     reports it. The MCP server ignores this setting: its session retains
-    over-budget Evidence instead.
+    over-budget Evidence instead. That session retention has its own
+    allowance, one quarter of the V8 heap that the REA process had
+    available when its session started, which `binary_session` reports as
+    `maximum_representation_bytes` beside `retained_representation_bytes`.
+    `reset_investigation` empties the retained records but keeps the
+    allowance; only a larger process heap at the next start
+    (`NODE_OPTIONS=--max-old-space-size=<MiB>`) raises it. A refusal's
+    `requested_delta_bytes` counts the request only until it passes the
+    remaining space, so it is a lower bound. A request that cannot fit even
+    an empty investigation is refused with `retry_class: "change_first"`.
   - **Directory inputs:** if the cache resolves to the input directory or
     a directory inside it, the CLI skips automatic retention so the read
     does not change the input. Use `--detail complete` or choose an

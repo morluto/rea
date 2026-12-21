@@ -38,6 +38,20 @@ were examined; an unavailable section name does not erase those note facts.
 For GNU notes, `gnu.build_id_hex`, `gnu.abi_tag`, or `gnu.gold_version` are
 filled when the descriptor matches that type. Other owners keep `gnu` null.
 
+For a GNU build ID, check `gnu.build_id_hex` even when `descriptor.hex`
+is `null`. The 64-byte preview threshold applies to the generic descriptor
+field. For example, run `rea inspect-elf-notes ./program --json` on a
+file containing one GNU build ID note.
+
+| `descsz` | `descriptor.hex` | `gnu.build_id_hex` |
+| -------- | ---------------- | ------------------ |
+| 64       | 128 hex digits   | 128 hex digits     |
+| 65       | `null`           | 130 hex digits     |
+
+Both cases can report complete coverage. To check the longer ID against
+the original bytes, read exactly 65 bytes from `descriptor.location.offset`
+and exclude any alignment padding.
+
 For Linux `CORE` notes, `core.prpsinfo`, `core.file`, `core.siginfo`, or
 `core.auxv` are decoded for process arguments and status (`NT_PRPSINFO`), mapped
 file memory regions and paths (`NT_FILE`), fault signal and code (`NT_SIGINFO`), and
@@ -65,9 +79,25 @@ type `1`) notes, `android.android_api` is decoded from both legacy 4-byte
 descriptors (where `ndk_version` and `ndk_build_number` remain null) and modern
 132-byte or extended NDK descriptors, which also populate `android.ndk_version`
 and `ndk_build_number` when their 64-byte slots hold NUL-padded
-printable ASCII. Truncated or non-ASCII Android descriptors degrade `android`
-to null while preserving the raw descriptor digest and preview, and other
-owners keep `android` null.
+printable ASCII. An incomplete Android layout or invalid slot text leaves
+`android` null. The raw descriptor still has a range and digest. The
+64-byte preview limit applies even when the decoder cannot read the
+Android fields. Other owners keep `android` null.
+
+For example, run `rea inspect-elf-notes libtarget.so --json` on a
+little-endian image with one Android identification note. Compare an
+API 24 legacy descriptor with a modern descriptor for the same API and
+a copy missing its final padding byte inside the second NDK slot.
+
+| `descsz` | `descriptor.hex` | `android`                            |
+| -------- | ---------------- | ------------------------------------ |
+| 4        | `"18000000"`     | API 24 with both NDK fields null     |
+| 131      | `null`           | `null`                               |
+| 132      | `null`           | API 24 with both NDK strings decoded |
+
+All three notes can have complete table coverage. The 131-byte case
+has a complete ELF note with a short Android descriptor. Check
+`descriptor.location` to inspect the original bytes.
 
 Freedesktop `FDO` notes can declare
 [package metadata](https://uapi-group.org/specifications/specs/package_metadata_for_executable_files/)
@@ -86,7 +116,33 @@ keep `fdo` null. Table coverage describes the notes examined and includes
 entries whose FDO metadata could not be decoded.
 
 `PT_NOTE` and `SHT_NOTE` are examined independently. The same file range may
-appear twice when both tables declare it.
+appear twice when both tables declare it. Both entries count toward
+`--max-entries`. For example, suppose both tables point to a single
+four-byte-aligned GNU build ID note at file offset 312. Its 12-byte header
+and four-byte `GNU\0` owner precede a 20-byte build ID.
+
+An entry limit of one produces `resource_constraint`. Allow two entries
+and compare the results with the
+[ELF debug file inspection](guides/native/elf-debug-link.md):
+
+```sh
+rea inspect-elf-notes ./program --max-entries 2 --json
+rea inspect-elf-debug-link ./program --json
+```
+
+In both entries, `location` covers the full 36-byte note at offset 312.
+`descriptor.location` covers only the 20-byte build ID at offset 328.
+The entries differ in `table_kind` (`program` and `section`). The debug
+file report lists both sources in `build_id.sources` but only one
+identifier in `build_id.ids`.
+
+When two FDO entries have matching `descriptor.sha256` values but only one
+has decoded metadata, compare `descriptor.location` and `fdo.issue`.
+For example, a package note with a 33,000-character ASCII `name` shared by
+`PT_NOTE` and `SHT_NOTE` is decoded once. The second entry exceeds the
+64 KiB projected JSON allowance. Two copies of the same note at different
+file offsets instead exhaust the 64 KiB descriptor decode allowance on the
+second copy. Both cases can have `complete` table coverage.
 
 A missing table list is observed absence of those declarations. It is not proof
 the image never carried notes in another container or overlay.
@@ -106,7 +162,12 @@ scan budget for the same source and decoded names. Repeated table ranges count a
 and each GNU version's trailing NUL run is scanned once; neither walk may
 exceed that byte ceiling. Malformed ELF headers, truncated header
 tables, declared note tables that extend past the file, and truncated
-note entries are malformed-target refusals without partial success. ELF extended program counts
+note entries are malformed-target refusals without partial success. A file
+shorter than the four-byte magic that matches it as far as it goes, or an ELF
+file that ends before its 16-byte identification or its 52-byte (ELF32) or
+64-byte (ELF64) header, is `truncated` at `offset: 0` with `field`
+`identification` or `header` and the available and required byte counts. A
+shorter file that differs from the magic is `unrecognized`. ELF extended program counts
 (`PN_XNUM`), section counts (`e_shnum` equal to zero with a nonzero section-table
 offset), and section-name indices (`SHN_XINDEX`) are resolved from inactive
 section zero. Their complete declared tables must fit inside the selected image;

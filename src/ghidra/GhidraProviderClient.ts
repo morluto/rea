@@ -136,6 +136,7 @@ import {
   unverifiedGhidraBuildLimitation,
 } from "./GhidraReleasePolicy.js";
 import { GhidraHeadlessLauncher } from "./GhidraLauncher.js";
+import type { GhidraLaunchPreparation } from "./GhidraLaunchPreparation.js";
 import { attestGhidraNativeLoadImage } from "./GhidraLoadImageAttest.js";
 import type { NativeAotPeResult } from "../domain/native/nativeAotPe.js";
 import { parseContainingProcedureResolution } from "../domain/native/nativeObservation.js";
@@ -352,6 +353,7 @@ export const createGhidraProviderClient = (input: {
   readonly admission: GhidraClientAdmission;
   readonly context?: AnalysisClientContext;
   readonly installation: GhidraInstallationInspection;
+  readonly launchPreparation?: GhidraLaunchPreparation;
   readonly signal: AbortSignal;
 }): Result<AnalysisClient, AnalysisError> => {
   const { config, logger, clientFactory, context, installation } = input;
@@ -788,6 +790,9 @@ export const createGhidraProviderClient = (input: {
       ...(installation.javaVmName === undefined
         ? {}
         : { javaVmName: installation.javaVmName }),
+      ...(input.launchPreparation === undefined
+        ? {}
+        : { launchPreparation: input.launchPreparation }),
       bridgeScriptPath: fileURLToPath(
         new URL(
           `../../bridge/ghidra/${GHIDRA_BRIDGE_SOURCES.bridge}`,
@@ -940,9 +945,7 @@ export const createGhidraProviderClient = (input: {
       signal,
     );
     if (!read.ok)
-      return read.error.cleanupFailure === undefined
-        ? {}
-        : { cleanupFailure: read.error.cleanupFailure };
+      return read.error.cleanupIncomplete ? { cleanupFailure: read.error } : {};
     if (read.value === undefined) return {};
     const { address, fileOffset } = read.value;
     const observed = await client.callTool(
@@ -956,9 +959,9 @@ export const createGhidraProviderClient = (input: {
       signal === undefined ? undefined : { signal },
     );
     if (!observed.ok)
-      return observed.error.cleanupFailure === undefined
-        ? {}
-        : { cleanupFailure: observed.error.cleanupFailure };
+      return observed.error.cleanupIncomplete
+        ? { cleanupFailure: observed.error }
+        : {};
     // This lookup can also resolve a containing function. Only its exact
     // entry can substantiate the candidate derived from LC_MAIN.
     if (observed.value !== address) return {};

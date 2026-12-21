@@ -31,6 +31,8 @@ export const N64_MAGIC: Readonly<Record<N64ByteOrder, number>> = {
   n64: 0x4012_3780,
 };
 
+const N64_MAGIC_BYTES = 4;
+
 export const N64_HEADER_FIELD = {
   piDom1Config: 0x00,
   clockRate: 0x04,
@@ -147,7 +149,7 @@ const readBe = (bytes: Uint8Array, offset: number): number => {
 };
 
 export const n64ByteOrder = (prefix: Uint8Array): N64ByteOrder | undefined => {
-  if (prefix.length < 4) return undefined;
+  if (prefix.length < N64_MAGIC_BYTES) return undefined;
   const word = readBe(prefix, N64_HEADER_FIELD.piDom1Config);
   for (const order of ["z64", "v64", "n64"] as const)
     if (word === N64_MAGIC[order]) return order;
@@ -327,12 +329,26 @@ export type N64RomClaim =
   | { readonly state: "recognized" }
   | { readonly state: "refused"; readonly reason: string };
 
+const hasN64MagicCutBeforeLastByte = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean =>
+  fileSize === N64_MAGIC_BYTES - 1 &&
+  prefix.length === fileSize &&
+  Object.values(N64_MAGIC).some(
+    (magic) =>
+      ((prefix[0]! << 16) | (prefix[1]! << 8) | prefix[2]!) === magic >>> 8,
+  );
+
 export const n64RomRecognition = (
   prefix: Uint8Array,
   fileSize: number,
 ): N64RomClaim | undefined => {
   const order = n64ByteOrder(prefix);
-  if (order === undefined) return undefined;
+  if (order === undefined)
+    return hasN64MagicCutBeforeLastByte(prefix, fileSize)
+      ? { state: "recognized" }
+      : undefined;
   const size = n64RomSizeFailure(fileSize, order);
   if (size?.kind === "truncated") return { state: "recognized" };
   if (prefix.length < N64_HEADER_BYTES) return undefined;
@@ -374,6 +390,7 @@ const DESTINATION_NAMES: Readonly<Record<number, N64DestinationName>> = {
   0x57: "Scandinavia",
   0x58: "Europe",
   0x59: "Europe",
+  0x5a: "Europe",
   0x37: "Beta",
 };
 

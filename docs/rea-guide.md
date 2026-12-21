@@ -6,7 +6,7 @@ There is no separate "REA agent" process. REA = **MCP server + CLI + `reverse-en
 
 | Piece                             | What it does                                                                                                                                                | Where it goes                                                         |
 | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| MCP server (`rea mcp`)            | Gives the agent tools (`analyze_javascript_application`, `decompile`, `xrefs`, process capture, ...)                                                        | Agent config (e.g. `~/.cursor/mcp.json`, `~/.claude.json`)            |
+| MCP server (`rea mcp`)            | Gives the agent tools (`analyze_javascript_application`, `procedure_pseudo_code`, `xrefs`, process capture, ...)                                            | Agent config (e.g. `~/.cursor/mcp.json`, `~/.claude.json`)            |
 | Skill `reverse-engineer-anything` | `SKILL.md` + references (native, JS, Android, runtime, evidence workflows) telling the agent when/how to use the tools, handle Evidence, page large results | Agent skills dir (e.g. `~/.agents/skills/reverse-engineer-anything/`) |
 
 Without the skill the tools exist but get used poorly.

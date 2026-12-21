@@ -13,6 +13,17 @@ export const hasBinaryPlistHeaderPrefix = (bytes: Uint8Array): boolean =>
     bytes[7] === 0x30 ||
     bytes[7] === 0x31);
 
+export const endsInsideBinaryPlistMagic = (
+  bytes: Uint8Array,
+  fileSize: number,
+): boolean =>
+  bytes.length > 0 &&
+  bytes.length === fileSize &&
+  bytes.length < BINARY_PLIST_PREFIX.length &&
+  BINARY_PLIST_PREFIX.every(
+    (byte, index) => index >= bytes.length || bytes[index] === byte,
+  );
+
 export const hasBinaryPlistSignature = (bytes: Uint8Array): boolean =>
   bytes.length >= BINARY_PLIST_HEADER_BYTES &&
   hasBinaryPlistHeaderPrefix(bytes);
@@ -187,3 +198,9 @@ const isXmlWhitespace = (character: string): boolean =>
 
 export const hasNibArchiveSignature = (bytes: Uint8Array): boolean =>
   NIB_ARCHIVE_MAGIC.every((byte, index) => bytes[index] === byte);
+
+export const hasNibArchiveMagicPrefix = (bytes: Uint8Array): boolean =>
+  bytes.length > 0 &&
+  NIB_ARCHIVE_MAGIC.every(
+    (byte, index) => index >= bytes.length || bytes[index] === byte,
+  );

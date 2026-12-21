@@ -1,6 +1,6 @@
 ---
 name: reverse-engineer-anything
-description: Reverse engineer native, managed, Electron/JavaScript, packaged, firmware, and browser targets with REA, and build agent environments (AgentEnv bundles) of web applications from a live instance or a capture, and of Linux desktop apps with a task from a request. Use shipped-artifact or requested runtime evidence to explain features, compare versions, decompile code, or guide a reconstruction. Skip REA for ordinary source-repository architecture analysis.
+description: Reverse engineer native, JVM, managed, Electron/JavaScript, packaged, firmware, and browser targets with REA, and build agent environments (AgentEnv bundles) of web applications from a live instance or a capture, and of Linux desktop apps with a task from a request. Use shipped-artifact or requested runtime evidence to explain features, compare versions, decompile code, or guide a reconstruction. Skip REA for ordinary source-repository architecture analysis.
 metadata:
   version: "64"
 ---
@@ -53,8 +53,13 @@ JADX, Kuna, Binwalk, or Unblob. Use existing prerequisites; do not install unrel
 software to repair MCP registration. For an unsupported client, use manual stdio
 registration with an existing installation’s absolute runtime and entry script, or continue through the CLI.
 
-When a person asks you to update REA, run `rea update` for a global npm or Bun
-installation. Otherwise, including a setup made with `npx rea-agents setup`, run
+When a person asks you to update REA, first identify the installation owner.
+For a Claude Code, Codex, or Cursor Marketplace plugin, use the
+[client update steps](references/connection-and-recovery.md#update-a-client-plugin)
+and then restart the agent. Reserve setup for setup-owned registrations.
+
+For a global npm or Bun installation, run `rea update`. For a setup made with
+`npx rea-agents setup`, run
 `npx rea-agents@latest setup` from a trusted directory outside the target
 project. Show its setup plan, apply it only after their approval, then ask them
 to restart this agent so it loads the new version.
@@ -135,6 +140,10 @@ explicit path or endpoint and do not need it.
 - Android APK code, classes, methods, or incoming references:
   `inspect_android_package`, then focused Android tools when advertised.
   Archive member inventory still uses the archive route above.
+- JVM source from a selected `.class`, JAR or ZIP: use `decompile_jvm_artifact`
+  with a new output directory. Keep the source manifest and check inferences
+  against the original bytecode. Route DEX to Android. See the
+  [JVM workflow](references/native-and-artifacts.md#jvm-bytecode).
 - Managed PE/CLI assembly: `inspect_managed_artifact`. One that embeds
   manifest resources also inventories them with `inspect_artifact` as
   `dotnet-assembly`; extract a `.g.resources` member and inspect it as a
@@ -258,6 +267,9 @@ explicit path or endpoint and do not need it.
     rather than a trust verdict ([APK signature guide](https://github.com/morluto/rea/blob/main/docs/apk-signature.md)).
   - EVM bytecode: `inspect_evm_interface`; selectors, arguments and mutability
     are inferred candidates ([EVM bytecode guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/evm-bytecode.md)).
+  - Whether a local Solidity metadata JSON belongs to bytecode:
+    `verify_solidity_metadata`; a match does not verify source or deployment
+    ([metadata guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/solidity-metadata.md)).
   - Go build metadata or static `(ptr, len)` strings: `inspect_go_binary`
     ([Go binary guide](https://github.com/morluto/rea/blob/main/docs/guides/native/go-binaries.md)).
   - Rust cargo-auditable dependencies: `inspect_rust_binary`; for selected
@@ -543,7 +555,7 @@ questions remain open.
 
 ## Read only the relevant guide
 
-- Native binaries, managed assemblies, archives, and extraction:
+- Native binaries, JVM bytecode, managed assemblies, archives, and extraction:
   [references/native-and-artifacts.md](references/native-and-artifacts.md)
 - ASARs, extracted JavaScript, feature tracing, and version comparison:
   [references/javascript-applications.md](references/javascript-applications.md)

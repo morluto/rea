@@ -574,6 +574,116 @@ describe("parseEspNvsPartition", () => {
     ]);
   });
 
+  it("resolves namespace definitions by page sequence number and entry index rather than physical page order", async () => {
+    const wrappedNewer = initActivePage(2);
+    wrappedNewer.writeUInt32LE(0xffff_fffc, 0);
+    writeNamespaceSlot(wrappedNewer, 0, "newer_ns", 1);
+    writeU32Slot({
+      page: wrappedNewer,
+      slotIdx: 1,
+      nsId: 1,
+      key: "on_newer",
+      val: 2,
+    });
+    const wrappedOlder = initActivePage(1);
+    wrappedOlder.writeUInt32LE(0xffff_fff8, 0);
+    writeNamespaceSlot(wrappedOlder, 0, "older_ns", 1);
+    writeU32Slot({
+      page: wrappedOlder,
+      slotIdx: 1,
+      nsId: 1,
+      key: "on_older",
+      val: 1,
+    });
+    const wrappedReport = await parse(
+      Buffer.concat([wrappedNewer, wrappedOlder]),
+    );
+    expect(wrappedReport.namespaces).toEqual([
+      { namespace_id: 1, name: "newer_ns", page_index: 0, entry_index: 0 },
+    ]);
+    expect(
+      wrappedReport.entries.map((entry) => [
+        entry.page_index,
+        entry.key,
+        entry.namespace,
+      ]),
+    ).toEqual([
+      [0, "on_newer", "newer_ns"],
+      [1, "on_older", "newer_ns"],
+    ]);
+
+    const sameSeqPage = initActivePage(5);
+    writeNamespaceSlot(sameSeqPage, 0, "first_ns", 1);
+    writeNamespaceSlot(sameSeqPage, 1, "second_ns", 1);
+    writeU32Slot({
+      page: sameSeqPage,
+      slotIdx: 2,
+      nsId: 1,
+      key: "item",
+      val: 3,
+    });
+    const sameSeqReport = await parse(sameSeqPage);
+    expect(sameSeqReport.namespaces).toEqual([
+      { namespace_id: 1, name: "second_ns", page_index: 0, entry_index: 1 },
+    ]);
+    expect(sameSeqReport.entries[0]?.namespace).toBe("second_ns");
+
+    const ascOlder = initActivePage(0);
+    ascOlder.writeUInt32LE(0xffff_fffc, 0);
+    writeNamespaceSlot(ascOlder, 0, "zero_ns", 1);
+    const ascNewer = initActivePage(1);
+    writeNamespaceSlot(ascNewer, 0, "one_ns", 1);
+    writeU32Slot({
+      page: ascNewer,
+      slotIdx: 1,
+      nsId: 1,
+      key: "item",
+      val: 4,
+    });
+    const ascReport = await parse(Buffer.concat([ascOlder, ascNewer]));
+    expect(ascReport.namespaces).toEqual([
+      { namespace_id: 1, name: "one_ns", page_index: 1, entry_index: 0 },
+    ]);
+    expect(ascReport.entries[0]?.namespace).toBe("one_ns");
+
+    const zeroHigherPhys = await parse(Buffer.concat([ascNewer, ascOlder]));
+    expect(zeroHigherPhys.namespaces).toEqual([
+      { namespace_id: 1, name: "one_ns", page_index: 0, entry_index: 0 },
+    ]);
+
+    const crossPageSameSeqA = initActivePage(5);
+    crossPageSameSeqA.writeUInt32LE(0xffff_fffc, 0);
+    writeNamespaceSlot(crossPageSameSeqA, 1, "p0_s1", 1);
+    const crossPageSameSeqB = initActivePage(5);
+    writeNamespaceSlot(crossPageSameSeqB, 0, "p1_s0", 1);
+    const crossPageSameSeqReport = await parse(
+      Buffer.concat([crossPageSameSeqA, crossPageSameSeqB]),
+    );
+    expect(crossPageSameSeqReport.namespaces).toEqual([
+      { namespace_id: 1, name: "p0_s1", page_index: 0, entry_index: 1 },
+    ]);
+
+    const crossPageTieA = initActivePage(5);
+    crossPageTieA.writeUInt32LE(0xffff_fffc, 0);
+    writeNamespaceSlot(crossPageTieA, 0, "p0_tie", 1);
+    const crossPageTieB = initActivePage(5);
+    writeNamespaceSlot(crossPageTieB, 0, "p1_tie", 1);
+    const crossPageTieReport = await parse(
+      Buffer.concat([crossPageTieA, crossPageTieB]),
+    );
+    expect(crossPageTieReport.namespaces).toEqual([
+      { namespace_id: 1, name: "p0_tie", page_index: 0, entry_index: 0 },
+    ]);
+
+    const unsortedNs = initActivePage(1);
+    writeNamespaceSlot(unsortedNs, 0, "ns_two", 2);
+    writeNamespaceSlot(unsortedNs, 1, "ns_one", 1);
+    const unsortedReport = await parse(unsortedNs);
+    expect(unsortedReport.namespaces.map((ns) => ns.namespace_id)).toEqual([
+      1, 2,
+    ]);
+  });
+
   it.each([
     ["sz", 0x21, Buffer.from([0xc3, 0x28, 0x00])],
     ["blob_v1", 0x41, Buffer.from([0x41, 0x00, 0x42])],
@@ -1098,5 +1208,65 @@ describe("parseEspNvsPartition", () => {
         maximum: 4096,
       });
     }
+  });
+});
+
+it("charges the retained longer namespace name against max_decoded_bytes", async () => {
+  const page = initActivePage(1);
+  writeNamespaceSlot(page, 0, "a", 1);
+  writeNamespaceSlot(page, 1, "newer_namespace", 1);
+  const input = {
+    artifact: {
+      path: "/test/nvs.bin",
+      sha256: "e".repeat(64),
+      bytes: page.length,
+    },
+    partitionOffset: 0,
+    sliceBytes: page,
+  };
+  const shortLimit = await parseEspNvsPartition({
+    ...input,
+    maxDecodedBytes: 386,
+  });
+  expect(shortLimit).toMatchObject({
+    ok: false,
+    error: {
+      failure: {
+        kind: "limit",
+        limit: { name: "max_decoded_bytes", maximum: 386 },
+      },
+    },
+  });
+  const enough = await parseEspNvsPartition({ ...input, maxDecodedBytes: 414 });
+  expect(enough).toMatchObject({
+    ok: true,
+    value: { namespaces: [{ namespace_id: 1, name: "newer_namespace" }] },
+  });
+});
+
+it("reclaims the previous namespace name's charge when its replacement is shorter", async () => {
+  const page = initActivePage(1);
+  writeNamespaceSlot(page, 0, "older_namespace", 1);
+  writeNamespaceSlot(page, 1, "a", 1);
+  writeNamespaceSlot(page, 2, "b", 2);
+  await expect(
+    parseEspNvsPartition({
+      artifact: {
+        path: "/test/nvs.bin",
+        sha256: "e".repeat(64),
+        bytes: page.length,
+      },
+      partitionOffset: 0,
+      sliceBytes: page,
+      maxDecodedBytes: 516,
+    }),
+  ).resolves.toMatchObject({
+    ok: true,
+    value: {
+      namespaces: [
+        { namespace_id: 1, name: "a" },
+        { namespace_id: 2, name: "b" },
+      ],
+    },
   });
 });

@@ -10,6 +10,7 @@ import {
   MANUAL_VERIFIERS,
   AUTOMATIC_VERIFIERS,
   CI_LANES,
+  PR_CI_HEALTH_INPUTS,
   SHARED_BOUNDARY,
 } from "./scopes.mjs";
 import {
@@ -50,14 +51,18 @@ const PORTABLE_CI_REPORTERS = new Set([
   "scripts/ci/github-api.mjs",
   "scripts/ci/job-timings.mjs",
   "scripts/ci/job-timings-batch.mjs",
-  "scripts/ci/pr-ci-health.d.mts",
-  "scripts/ci/pr-ci-health.mjs",
+  ...PR_CI_HEALTH_INPUTS,
+  "scripts/ci/summary-text.mjs",
   "scripts/ci/test-progress-reporter.mjs",
   "scripts/ci/test-report.mjs",
   "scripts/ci/test-timing-reporter.mjs",
   "scripts/ci/test-history.mjs",
 ]);
 const STATIC_CODE_ONLY_INPUTS = [
+  "scripts/ci/duplicate-report-path.mjs",
+  "scripts/ci/static-check-report.mjs",
+  "scripts/ci/static-task-context.d.mts",
+  "scripts/ci/static-task-context.mjs",
   "scripts/lib/module-layers.baseline.json",
   "scripts/lib/module-layers.*",
   "scripts/lib/module-boundaries.*",
@@ -225,7 +230,10 @@ export function planChanges(request, repository) {
       ]),
     ].filter((key) => beforeScripts?.[key] !== afterScripts?.[key]);
     for (const script of changed) {
-      const lifecycleTarget = script.replace(/^(?:pre|post)(?=test:)/u, "");
+      const lifecycleTarget = script.replace(
+        /^(?:pre|post)(?=(?:test|check|lint|format|knip)(?::|$)|jscpd(?::details)?$)/u,
+        "",
+      );
       if (/^test:(coverage|mutation):reverse-tools$/.test(lifecycleTarget)) {
         selected.reverse_tools = true;
         continue;
@@ -242,13 +250,13 @@ export function planChanges(request, repository) {
         continue;
       }
       if (
-        /^(test(?::|$)|check(?::|$)|lint(?::|$)|format(?::|$)|knip(?::|$)|jscpd$)/.test(
-          script,
+        /^(?:(?:test|check|lint|format|knip)(?::|$)|jscpd(?::details)?$)/u.test(
+          lifecycleTarget,
         )
       )
         continue;
       if (
-        ["compile:termux", "build:termux", "build:termux:run"].includes(script)
+        /^(?:pre|post)?(?:compile:termux|build:termux(?::run)?)$/u.test(script)
       ) {
         selected.workflows = true;
         reasons.push(

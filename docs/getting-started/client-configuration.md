@@ -49,13 +49,17 @@ If a runtime manager removes the registered executable, run
 `rea doctor --client <client-id> --json` before editing the configuration.
 Check `command_identity` separately from the registration's readiness `state`:
 
+- **`missing` state:** there is no registration to refresh. For example,
+  `rea doctor --client claude_code --json` can report an empty `command` and
+  `command_identity: "unknown"` when the user configuration has no REA entry.
+  Preview the addition with `rea setup --client claude_code --skill=false --dry-run`.
 - **`owned` and `stale`:** the launcher may point to another REA installation
   or runtime. Even if Node or Bun is gone, REA can recognize the saved script
   as the declared CLI of an installed `rea-agents` package. Preview the scoped
   setup plan above, approve the new launcher and restart the client. For a
   removed npm cache entry, see
   [package-runner recovery](installation.md#repair-a-stale-package-runner-registration).
-- **`unknown` or `foreign` ownership:** setup leaves the entry alone. Back up
+- **Existing entry with `unknown` or `foreign` ownership:** setup leaves it alone. Back up
   the configuration and verify the launcher before following doctor's recovery
   instructions. A script argument alone does not identify an arbitrary missing
   executable as Node.
@@ -211,6 +215,20 @@ separately. Setup preserves its existing feature flags and tool approval lists.
 To advertise all tools in the selected families upfront, use
 `--tool-catalog-profile full`, then reconnect. Omitting the option preserves
 the saved profile and keeps `full` for a new registration.
+
+If setup reports `VALIDATION_ERROR` for `toolCatalogProfile` even though the
+last value is valid, check whether a wrapper supplied an earlier value.
+For example, this dry run fails before producing a plan.
+
+```sh
+rea setup --client codex --no-skill --dry-run --json \
+  --tool-catalog-profile=auto --tool-catalog-profile hot-cold
+```
+
+Remove `--tool-catalog-profile=auto` from the wrapper. Setup accepts only
+`full` and `hot-cold` for this option. When every occurrence is valid,
+the last one determines the profile. Check `REA_MCP_TOOL_CATALOG_PROFILE`
+in the planned action before applying it.
 
 Changing the profile leaves the family selection in place. For example, if you
 previously selected `--tool-families session`, switching to `full` still exposes
@@ -1435,10 +1453,11 @@ that produces the entire REA config, or a group-targeted REA insertion. Use a
 literal config and a root-level insertion as shown above.
 
 For a global npm installation, the launcher is under
-`$(npm root -g)/rea-agents/scripts/rea.mjs`. Restart Harness after setup; it
-exposes tools as `mcp__rea__<tool_name>`. Run `rea setup --skill --dry-run`,
-review the destination, then `rea setup --skill --yes` to install the workflow
-in `~/.agents/skills` (`$DSH_AGENTS_HOME/skills` when configured); Harness
+`$(npm root -g)/rea-agents/scripts/rea.mjs`. Restart Harness after setup.
+It exposes tools as `mcp__rea__<tool_name>`. Run
+`rea setup --skill-client dsh --dry-run` and review the destination.
+Then run `rea setup --skill-client dsh --yes` to install the workflow in
+`~/.agents/skills` (`$DSH_AGENTS_HOME/skills` when configured). Harness
 discovers that directory, and its native `skill` tool can load
 `reverse-engineer-anything`.
 
@@ -1700,7 +1719,14 @@ and their source (`env`, `config`, or `auto`) under
 Hopper and ILSpy. Setup leaves values from the saved file in that file so a
 later edit takes effect at the next MCP start.
 
-An edit to an existing file retains its original contents in
-`rea.json.rea.backup`. If doctor reports malformed or unreadable configuration,
+REA accepts UTF-8 JSON with or without a single leading byte order mark
+(BOM). If `rea config --get NAME --json` reports `configuration_invalid`
+after an editor change, check for a second BOM or one after whitespace.
+Setting a value to its current value leaves the original bytes untouched
+and creates no backup. A change to an existing file preserves its original
+bytes, including any BOM, in `rea.json.rea.backup` and writes UTF-8 JSON
+without a BOM.
+
+If doctor reports malformed or unreadable configuration,
 repair the named file or restore the verified backup. MCP startup reports the
 same file error.

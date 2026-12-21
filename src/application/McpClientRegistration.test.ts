@@ -5,6 +5,8 @@ import {
   registerMcpClientsOnHost,
 } from "../../tests/fixtures/mcpRegistration.js";
 import {
+  chmod,
+  link,
   lstat,
   mkdir,
   readFile,
@@ -501,6 +503,23 @@ describe("Selected argv and client metadata preservation", () => {
       '{"theme":"first"}',
     );
   });
+  it.skipIf(process.platform === "win32")(
+    "preserves an independent recovery snapshot when the first backup is a hard link",
+    async () => {
+      const original = '{"theme":"first"}';
+      const { path } = await settingsFixture(original);
+      await chmod(path, 0o644);
+      await link(path, `${path}.rea.backup`);
+      const result = await register(path, launcher);
+      expect(result.ok && result.value.backupPath).toMatch(/\.recovery$/);
+      if (!result.ok || result.value.backupPath === undefined)
+        throw new Error("Missing recovery backup");
+      expect((await stat(result.value.backupPath)).mode & 0o777).toBe(0o600);
+      expect((await stat(`${path}.rea.backup`)).mode & 0o777).toBe(0o644);
+      await writeFile(path, '{"theme":"edited"}');
+      expect(await readFile(result.value.backupPath, "utf8")).toBe(original);
+    },
+  );
   it("refuses malformed UTF-8 and an occupied backup without replacing source facts", async () => {
     const { path, directory } = await settingsFixture();
     const invalid = Buffer.from([0x7b, 0xff, 0x7d]);

@@ -100,7 +100,9 @@ stdout as a parseable result and writes
 measures CLI command dispatch and result delivery; it is not provider-only or
 analysis-only time. The flag is off by default, and the record omits stages
 that REA did not measure. Root version reporting does not dispatch a command
-and has no command timing record.
+and has no command timing record. `rea mcp add --timings` reports the time
+for a registration attempt, including one that fails argument validation.
+Help, version and schema requests do not attempt registration.
 
 Commands such as `analyze-javascript-application` can also write
 `rea_progress` records to stderr. Keep stderr separate from the result and
@@ -214,6 +216,20 @@ into the current shell:
 ```bash
 eval "$(rea completions bash)"
 ```
+
+If Bash loads the hook but `rea mcp d` followed by Tab does not suggest
+`doctor`, check both the registration and the command it calls.
+
+```bash
+complete -p rea
+type -a rea
+```
+
+An alias alone can generate the hook, but the hook invokes the quoted
+command `'rea'` on each completion request. Bash skips alias expansion
+there. Make the `rea` executable available on `PATH` or use a Bash
+function named `rea` that forwards `"$@"` to the same launcher. If an
+alias and an executable coexist, check that they run the same version.
 
 For zsh, initialize completion before loading the hook. If your shell already
 runs `compinit`, place the hook after that existing initialization:
@@ -346,6 +362,83 @@ Add `--table NAME --row-limit 20` to read a bounded sample from an ordinary
 table. This command does not require a native analysis provider. See
 [SQLite database snapshots](../guides/data/sqlite-databases.md) for database/WAL identity,
 source-file handling and row-value semantics.
+
+## Inspect JVM members
+
+Use a standalone class file, including one extracted from a JAR. These commands
+read declarations and symbolic references without loading the class or installing a JDK.
+
+```bash
+rea inspect-jvm-members /absolute/path/Example.class --table methods --limit 8 --json
+rea inspect-jvm-members /absolute/path/Example.class --table fields --json
+rea inspect-jvm-members /absolute/path/Example.class --table interfaces --name java/lang/Runnable --json
+rea inspect-jvm-members /absolute/path/Example.class --table class_constants --name '[Ljava/lang/String;' --json
+rea inspect-jvm-members /absolute/path/Example.class --table references --owner java/io/InputStream --name read --json
+rea inspect-jvm-members /absolute/path/Example.class --table methods --name read --descriptor '(I)V' --include-bytecode --json
+```
+
+Select `interfaces` to see which interfaces a class implements directly
+or an interface extends directly. Omit `--name` to list them in declaration
+order. REA does not load dependencies to find inherited types.
+
+Use `class_constants` to find `CONSTANT_Class` entries by their stored
+name, such as `java/lang/String` or `[Ljava/lang/String;`. A match alone
+cannot establish a dependency.
+
+A class can declare a field of that type even when the query returns no rows. Compile
+`class Names { String[] names; }` with `javac --release 8 Names.java` and
+compare these queries.
+
+```bash
+rea inspect-jvm-members Names.class --table class_constants --name '[Ljava/lang/String;' --json
+rea inspect-jvm-members Names.class --table fields --descriptor '[Ljava/lang/String;' --json
+```
+
+The first finds no class constant. The second finds `names` because the
+field descriptor points directly to a UTF-8 entry. Add a method returning
+`String[].class` and recompile. The class literal gives the first query a
+match too.
+
+For fields, methods or references, use `--name` alone to find all overloads
+or add `--descriptor` to select an exact signature. Filters are case-sensitive. Offsets
+count matching rows. If `filter_coverage.unresolved` is nonzero,
+omit the filters to examine rows with undecodable text. Each
+row identifies the original entry by its zero-based table index, byte offset
+and length in the class file. A null name or descriptor means its modified
+UTF-8 could not be decoded. The constant-pool index remains available.
+
+Select `references` to see which fields, methods and interface methods
+appear in the constant pool. The owner is the class or interface named in
+the reference. Use `--owner` with its exact internal name to select that
+class or interface alone. Combine it with `--name` or `--descriptor` when
+needed. REA does not load dependencies or establish whether code
+uses the entry. Duplicate references keep their original pool indexes.
+
+For an inherited method, the symbolic owner can differ from the class
+that declares it. Suppose `Child` inherits `ping()` from `Base` and
+`Caller` calls `c.ping()` on a parameter declared as `Child`.
+If `--owner Base` returns no rows, look up the stored owner first.
+
+```bash
+rea inspect-jvm-members Caller.class --table references --name ping --json
+rea inspect-jvm-members Caller.class --table references --name ping --owner Child --json
+```
+
+With `javac --release 8`, the first query shows `Child` in
+`normalized_result.items[].owner`. The second selects that reference.
+
+For methods, add `--include-bytecode` to inspect the original code array as
+hex with its file offset, length and SHA-256. A native or abstract method
+can have no `Code` attribute. If a body cannot be read, the declaration
+and a reason remain available. Omit this flag for declarations alone.
+
+The default page contains up to 32 entries. Pass the returned
+`coverage.next_offset` as `--offset` until it is null. A page can end before
+the requested limit when the next row would exceed the byte budget.
+These are bytecode declarations. They do not reconstruct Java source.
+
+To compare one overload with a decompiler's output, see
+[Reconstruct source for one JVM class](../guides/artifacts/jvm-selected-class.md).
 
 ## Native analysis
 
@@ -516,6 +609,68 @@ rea extract-artifact ./nand.ubi --json
 See [UBI images](../guides/firmware/ubi-images.md) for eraseblock layout, the volume
 table, LEB reassembly and missing-LEB refusals.
 
+List the stored entries in a JAR, WAR or EAR without starting Java:
+
+```sh
+rea inspect-artifact ./app.war --json
+```
+
+Use `extract-artifact` to retrieve an embedded JAR for separate inspection.
+The ZIP inventory lists stored paths, including `META-INF/versions/` paths in
+multi-release JARs.
+
+JAR inventory reports the manifest's multi-release declaration when the
+manifest is readable and the ZIP directory is complete. Duplicate manifest
+names, malformed attributes and unreadable manifests keep the effective
+declaration unknown. If the manifest exceeds 16,000,000 bytes, extract the
+selected entry with `extract-artifact` for separate examination. Inventory
+always reports stored class paths.
+
+If the JAR manifest fails its CRC32 check, inspection stops by default.
+Use `--integrity-policy record-and-continue` to inspect or extract intact
+entries by occurrence ID. REA marks the manifest unreadable, leaves its
+multi-release declaration unknown and refuses to extract the damaged entry.
+
+To inspect one class, select the occurrence ID for its exact stored path and
+pass it to `extract-artifact --occurrence-id`. A base class and an entry under
+`META-INF/versions/` have separate occurrence IDs. Use `inspect-artifact` on the
+extracted class file. Ask your agent to do this when the inventory has several
+versions or a nested archive.
+
+To choose the class entry for a Java release, give the internal class name,
+such as `app/Main`, and the Java release:
+
+```sh
+rea extract-artifact ./app.jar --jar-class '{"internal_name":"app/Main","java_release":17}' --json
+```
+
+To get several classes for the same release in one pass, supply their exact
+names together. If any name cannot be resolved, no files are written.
+
+```sh
+rea extract-artifact ./app.jar --jar-class '{"internal_name":["app/Main","app/Main$Options"],"java_release":17}' --json
+```
+
+Read `normalized_result.artifacts[].relative_path` before pairing the files
+with the requested classes. REA selects each class independently and lists
+the results in path order. For example, suppose a multi-release JAR has
+both base classes and only `Main` has a Java 17 override.
+
+| Requested release | First result                          | Second result            |
+| ----------------- | ------------------------------------- | ------------------------ |
+| 8                 | `app/Main$Options.class`              | `app/Main.class`         |
+| 17                | `META-INF/versions/17/app/Main.class` | `app/Main$Options.class` |
+
+The same request order can put `Main` at different array indexes. Use
+each returned file path with `inspect-artifact`. The selector checks the
+manifest before choosing a versioned entry and refuses ambiguous results.
+Java looks up the stored UTF-8 name. If a ZIP Unicode Path field or legacy
+encoding changes the displayed path, JAR inventory preserves the lookup name in
+`format_metadata.stored_name`. A null name means the stored bytes are invalid
+UTF-8. An unreadable winning entry never falls back to an older version.
+`compare-artifacts` compares the stored names of JAR members as metadata,
+even when the displayed paths and content hashes agree.
+
 `inspect-artifact` and `extract-artifact` also read ZIP members compressed with
 Zstandard (standard method 93). They retain the shared ZIP CRC, declared-size,
 overlap and archive expansion checks. The native streaming decoder keeps the
@@ -524,6 +679,17 @@ reported as a resource limit (`reason: limit`, `boundary: memory`), rather than
 as archive corruption. The cap cannot be raised at runtime: recompress with a
 window of at most 128 MiB, or decompress externally before retrying.
 Deprecated method 20 and other unregistered ZIP codecs remain unsupported.
+
+Complete ZIP inventory coverage does not guarantee that every member can
+be extracted. For example, in an archive with a Deflate member and a bzip2
+member (method 12), the inventory lists both. The bzip2 occurrence has
+`hash_status: "unavailable"` and a limitation naming the method. Extracting
+the whole archive fails with `details.reason: "unavailable"`.
+
+To recover the readable file, find its `occurrence_id` in the
+`inventory_artifact` substep of `inspect-artifact --detail complete --json`.
+Pass that ID to `extract-artifact` with `--occurrence-id` and select a new
+`--output-root`. Changing `--integrity-policy` cannot supply a missing decoder.
 
 Extraction verifies each written file before publishing the output. REA syncs
 the file, reopens it, and checks its size and SHA-256 against the bytes it wrote.
@@ -1403,6 +1569,22 @@ counts revisions, not distinct Unknown IDs. It does not retain records in a
 separate or background MCP server process. To retain records across calls in an
 active MCP session, use the MCP tool `import_evidence_bundle` in that session.
 
+For CLI imports, pass the file written by `--evidence_output`. Redirecting
+the command's JSON to a file saves a different document. For example,
+use a small build directory and a fresh bundle path.
+
+```bash
+rea inspect-artifact ./build --detail summary --evidence_output bundle.json --json > summary.json
+rea evidence-import bundle.json --json
+```
+
+Here `summary.json` contains the summary and a receipt. Its
+`evidence_bundle.path` identifies the file to import. Using the summary
+itself can produce `evidence_integrity_mismatch` even with a freshly
+generated bundle. Redirecting `--detail complete --json` instead saves
+one Evidence record, which `evidence-import` rejects with `invalid_request`.
+Check which file you supplied before recreating the analysis.
+
 `rea compare` compares records by Evidence identity and explicit pairs. It does
 not read artifact contents: the inventories of two builds are unresolved
 records, or one opaque change when you pair them. Use `compare-artifacts`,
@@ -1569,6 +1751,22 @@ an unreadable or invalid policy still fails the import. Project negations cannot
 override defaults or caller exclusions; caller patterns retain their own ordered
 negations. Configured secret exclusions remain final.
 
+In the `--exclude-paths` example above, `!keep.generated` restores a
+root-level `keep.generated`. It cannot restore `vendor/keep.generated`
+because `vendor/` stops traversal at the directory. To keep that file,
+exclude the directory's children and leave the directory open for traversal.
+
+```bash
+rea import-reference-source ./source --detail summary \
+  --exclude-paths '["vendor/*","*.generated","!keep.generated"]' --json
+```
+
+With no other exclusions, `outline.entries` now includes both copies of
+`keep.generated`. A sibling such as `vendor/pkg.js` appears in
+`exclusions` with pattern `vendor/*`. Check the excluded path before
+increasing the outline depth. A deeper outline cannot reveal a file the
+importer never visited.
+
 `--outline-depth` requires `--detail summary` and accepts a nonnegative safe
 integer. Depth 1 shows root children, depth 2 (the default) also shows their
 children, and depth 0 omits all outline entries. Paths retain canonical Unicode
@@ -1717,7 +1915,18 @@ rea mcp --http --port 8765
 ```
 
 `--host` and `--port` default to `MCP_HOST` and `MCP_PORT` from the environment,
-then to `127.0.0.1` and an ephemeral port. A bind outside loopback requires
+then to `127.0.0.1` and an ephemeral port. Unset the variables to use
+those defaults. A blank `MCP_HOST` fails validation, and the port must be
+decimal digits without spaces or leading zeros. Use `0` for an ephemeral
+port. Both `MCP_PORT=00` and `--port 00` fail before the listener starts.
+
+Each flag overrides only its own setting. If a launch script sets a
+blank host and a zero-padded port, `--host 127.0.0.1` alone still leaves
+the port error. To check both settings in one run, use
+`rea mcp --http --host 127.0.0.1 --port 0` and read the assigned URL
+from stderr.
+
+A bind outside loopback requires
 `MCP_ALLOWED_HOSTS` or `--allowed-hosts`, a comma-separated list of client host
 names or IP addresses without URLs or ports. On a loopback bind the declared
 names are admitted in addition to the loopback names.
@@ -1852,10 +2061,12 @@ Input-pair refusals, an occupied destination, a missing package tarball, and
 invalid labels fail before writing output. Host permission failures identify
 whether reading or writing was denied and retain the affected path.
 
-A failure during writing can leave a partial folder. Inspect it before removing
-it and retrying; the next attempt refuses a non-empty destination. When one
-file caused the failure, the diagnostic names that file. A folder-sync failure
-can report only its cause.
+A failure during writing, before the bundle is published, attempts to remove
+the partial folder. When that removal is verified the destination can be
+retried; when it cannot be verified the error reports the incomplete cleanup,
+and the destination must be inspected before retrying because a non-empty
+destination is refused. When one file caused the failure, the diagnostic
+names that file. A folder-sync failure can report only its cause.
 
 If `details.partial_observation.kind` is `environment-bundle-publication`, the
 bundle was already published. Its `directory` and `files` record the committed
@@ -1945,6 +2156,12 @@ backing up client settings or starting registration. Its `--agent` and
 `--command`/`-c` options accept spaced and equals forms. Values must be nonempty; a following flag does not satisfy a spaced option's
 missing value.
 
+For the registration schema, run `rea mcp add --schema --format json`.
+Registration reports and schemas are complete documents. Use `--format json`,
+`yaml`, `md`, or `toon`. REA rejects JSONL, CSV and TSV before writing settings.
+For successful TOON output, a token window over a missing field prints
+no report or schema.
+
 Registration command text is a launcher format, not a shell program. ASCII spaces
 separate words; single and double quotes delimit adjacent fragments of a word.
 Backslashes, tabs, variables and shell punctuation are literal data. Quoted empty
@@ -2020,6 +2237,38 @@ Token counting and token windows require a complete formatted string. For struct
 TOON output, every selected key and string must contain well-formed UTF-16,
 including values outside the requested token window. Use `--filter-output` to
 select a representable field, or JSON or YAML to retain unpaired surrogates.
+YAML preserves trailing blank lines in selected text. For example, parsing
+the YAML output for `"report\n\n"` returns exactly two trailing line breaks.
+YAML also preserves spaces in fields made up entirely of blank lines.
+Double-quoted YAML strings use JSON escapes without line wrapping to preserve
+single-space lines and characters that span multiple UTF-16 code units.
+
+Parse YAML before comparing filtered values. Selecting only `value` can
+produce a double-quoted string with `\n` escapes where selecting
+`setting,value` shows the same text as an indented block. Both preserve
+the leading spaces on the first line.
+
+If a configured path looks right but fails an exact comparison, check
+for an invisible leading U+FEFF. REA preserves it as part of the selected
+string. To check the first character of the effective path, run this
+command with `jq` in the same shell where the comparison failed.
+
+```sh
+rea config --get GHIDRA_INSTALL_DIR --json --filter-output value | jq 'explode[0]'
+```
+
+A leading U+FEFF prints `65279`. A path starting with `/` prints `47`.
+Correct the setting at its source if the prefix was unintended.
+
+To reproduce the `65279` result in a POSIX shell, the following example
+supplies a sample path with U+FEFF. It overrides the saved setting for
+this command only.
+
+```sh
+GHIDRA_INSTALL_DIR="$(printf '\357\273\277/opt/ghidra')" \
+  rea config --get GHIDRA_INSTALL_DIR --json --filter-output value | jq 'explode[0]'
+```
+
 Use `--json` to stream the result without TOON staging or to save it for a
 JSON consumer. Valued output flags (`--format`, `--filter-output`,
 `--token-limit`, `--token-offset`) accept `--flag value` or `--flag=value`; a
@@ -2028,17 +2277,41 @@ Malformed format values and invalid token bounds fail with `INVALID_OUTPUT_VALUE
 before command execution. These errors use YAML or JSONL when selected and
 JSON otherwise.
 
+Use `--format json` for a complete report from `mcp add`, `config --set`,
+`config --unset`, `evidence-export`, `setup --yes` or `update`. These commands reject JSON Lines
+before making changes because their reports have no JSON Lines collection.
+Configuration writes and Evidence exports also reject CSV and TSV. Their
+reports contain setting names or summary counts, with no rows of named fields.
+
 For TOON and Markdown, token limits and offsets must be nonnegative safe
-integers. `--token-offset 0` starts at the beginning and returns the whole
-document if you omit the limit. `--token-limit 0` selects no tokens and
+integers. `--token-offset 0` starts at the beginning and leaves the end
+unbounded if you omit the limit. `--token-limit 0` selects no tokens and
 still prints a truncation marker for a nonempty document. JSON, JSONL, YAML,
 CSV and TSV reject token windows with `UNSUPPORTED_OUTPUT_COMBINATION`, even
 for a zero offset. Use `--filter-output` or command pagination instead.
+
+When a successful TOON command selects a single string, requesting a
+token window can change how that string is quoted even if all the text
+fits. Compare these two commands in a POSIX shell.
+
+```sh
+GHIDRA_INSTALL_DIR=42 rea config --get GHIDRA_INSTALL_DIR --format toon --filter-output value
+GHIDRA_INSTALL_DIR=42 rea config --get GHIDRA_INSTALL_DIR --format toon --filter-output value --token-offset 0
+```
+
+The first prints `"42"`, a TOON string. The second prints the raw text
+`42`, which a TOON decoder reads as a number. Omit both token window
+flags when passing the selected string to a TOON decoder.
 
 `--json` is indented on a terminal and compact when piped or
 redirected, which keeps large results smaller for agents and scripts; pipe
 through `jq .` for indented files. A formatting refusal exits nonzero even when
 the underlying operation succeeded.
+
+In `--format md` headings, dots separate nested keys. REA quotes a key as a
+JSON string if it is empty, contains a dot, or starts with a double quote.
+For example, a literal key named `build.id` appears as `"build.id"`, while
+`id` under `build` appears as `build.id`.
 
 `--format md` escapes backslashes, pipes, and inline Markdown syntax in table
 headers and cells so source text is displayed literally, and renders cell line
@@ -2103,11 +2376,29 @@ takes precedence. For array results, an exact key in any record takes
 precedence for the entire selection. To request a literal leading space or
 tab explicitly, put the path first or begin it with a dot, as in `setting,. source`.
 
+When scripting a successful JSON object result, check that each requested
+key exists. A missing key can still give exit status `0`. For example, run
+these commands with `GHIDRA_INSTALL_DIR` unset in both the environment and
+the user configuration.
+
+```sh
+rea config --get GHIDRA_INSTALL_DIR --json --filter-output value
+rea config --get GHIDRA_INSTALL_DIR --json --filter-output values
+rea config --get GHIDRA_INSTALL_DIR --json --filter-output setting,value
+```
+
+The first command prints `null` because the single selected field exists
+and has no configured value. The extra `s` in the second selector names
+a missing field, so the result is `{}`. The third command retains the
+keys in `{"setting":"GHIDRA_INSTALL_DIR","value":null}`. Selecting
+`setting,values` would leave only `setting` in that object.
+
 Array selectors retain an array result: `rows[0].name` selects the first row,
 and `rows[-1].name` selects the last. A slice excludes its end index;
 `rows[1,]` selects from the second row onward, `rows[,2]` selects the first two,
-and `rows[]` selects every row. `[index]` requires a finite integer. An index
-outside the array selects no rows.
+and `rows[]` selects every row. `[index]` requires a finite integer. A doubled
+opening bracket in a single index, such as `rows[[0]`, fails before the command
+runs. An index outside the array selects no rows.
 
 Sibling array slices that select different fields are combined by original row
 index and emitted in source order, regardless of selector order. Selecting a

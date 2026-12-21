@@ -23,6 +23,308 @@ I18N = load_script("website_i18n")
 
 
 class WebsiteTemplateStructureChecks(unittest.TestCase):
+    def test_table_headers_require_live_header_cell_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<table><tr><th headers="group missing">Name</th><th id="group">Group</th></tr>'
+                '<tr><td headers="group&#9;price inert cell">Value</td><td id="cell">Other</td></tr>'
+                '<tr><th id="price">Price</th></tr></table>'
+                '<template><table><tr><th id="inert" headers="ignored"></th></tr></table></template>'
+                '<div headers="ignored"></div>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "headers]" in error], [
+            "index.html: missing th[headers] target: missing",
+            "index.html: missing td[headers] target: inert",
+            "index.html: td[headers] requires a header cell: cell",
+        ])
+
+    def test_image_maps_resolve_to_live_maps_in_the_same_document(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<img usemap="#named"><map name="named"></map>'
+                '<img usemap="#by-id"><map id="by-id"></map>'
+                '<img usemap="#ordinary"><div id="ordinary"></div>'
+                '<img usemap="#inert"><template><map name="inert"></map>'
+                '<img usemap="#ignored"></template><img usemap="#Named">'
+                '<div usemap="#ignored"></div>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "image map" in error], [
+            "index.html: missing image map: #ordinary",
+            "index.html: missing image map: #inert",
+            "index.html: missing image map: #Named",
+        ])
+
+    def test_image_maps_report_ambiguous_names_but_allow_matching_id_and_name(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "index.html"
+            allowed = (
+                '<img usemap="#chart"><map id="chart" name="chart"></map>'
+                '<template><map name="chart"></map></template><map name="Chart"></map>'
+            )
+            page.write_text(allowed)
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([e for e in errors if "image map" in e], [])
+
+            page.write_text(allowed + '<map name="chart"></map><img usemap="#missing">')
+            errors = VERIFY.check_site(site)[3]
+            self.assertCountEqual([e for e in errors if "image map" in e], [
+                "index.html: duplicate image map: #chart",
+                "index.html: missing image map: #missing",
+            ])
+
+    def test_image_maps_require_a_nonempty_local_hash_reference(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<map name="diagram"></map><img usemap="#diagram">'
+                '<img usemap="diagram"><img usemap="other.html#diagram"><img usemap>'
+                '<img usemap="#"><template><img usemap="inert"></template><div usemap="unused"></div>'
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "invalid usemap" in error], [
+            "index.html: invalid usemap: 'diagram'",
+            "index.html: invalid usemap: 'other.html#diagram'",
+            "index.html: invalid usemap: ''",
+            "index.html: invalid usemap: '#'",
+        ])
+
+    def test_dialog_commands_require_dialog_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<button command="SHOW-MODAL" commandfor="panel">Open</button>'
+                '<button command="request-close" commandfor="menu">Close</button>'
+                '<button command="show-popover" commandfor="menu">Show</button>'
+                '<button command="close" commandfor="settings">Close</button>'
+                '<button command="--refresh" commandfor="panel">Refresh</button>'
+                '<div id="panel"></div><dialog id="settings"></dialog><div popover id="menu"></div>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "commandfor" in error], [
+            "index.html: show-modal commandfor requires a dialog: panel",
+            "index.html: request-close commandfor requires a dialog: menu",
+        ])
+
+    def test_popover_commands_allow_script_handled_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<button command="show-popover" commandfor="target">Open</button>'
+                '<div id="target"></div>'
+                '<script>document.getElementById("target").addEventListener("command", '
+                '(event) => event.currentTarget.textContent = event.command);</script>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "commandfor" in error], [])
+
+    def test_popover_commands_require_html_targets_before_event_dispatch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<button command="SHOW-POPOVER" commandfor="diagram">Show</button>'
+                '<button command="hide-popover" commandfor="formula">Hide</button>'
+                '<button command="toggle-popover" commandfor="icon">Toggle</button>'
+                '<button command="--refresh" commandfor="diagram">Refresh</button>'
+                '<button command="toggle-popover" commandfor="help">Help</button>'
+                '<svg id="diagram"><g id="icon" popover></g>'
+                '<foreignObject><div id="help" popover></div></foreignObject></svg>'
+                '<math id="formula"></math>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "commandfor" in error], [
+            "index.html: show-popover commandfor requires an HTML element: diagram",
+            "index.html: hide-popover commandfor requires an HTML element: formula",
+            "index.html: toggle-popover commandfor requires an HTML element: icon",
+        ])
+
+    def test_command_buttons_require_live_target_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<button command="show-modal" commandfor="settings">Settings</button>'
+                '<dialog id="settings"></dialog>'
+                '<button command="--refresh" commandfor="panel">Refresh</button><div id="panel"></div>'
+                '<button command="show-modal" commandfor="missing">Open</button>'
+                '<button command="--update" commandfor="inert">Update</button>'
+                '<button command="close" commandfor>Close</button>'
+                '<template><dialog id="inert"></dialog><button commandfor="ignored"></button></template>'
+                '<div commandfor="ignored"></div>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "commandfor" in error], [
+            "index.html: missing commandfor target: missing",
+            "index.html: missing commandfor target: inert",
+            "index.html: empty commandfor",
+        ])
+
+    def test_popover_controls_require_live_target_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<button popovertarget="missing">Open</button>'
+                '<input type="BUTTON" popovertarget="inert">'
+                '<input type="SUBMIT" popovertarget="missing-submit">'
+                '<input type="RESET" popovertarget="missing-reset">'
+                '<input type="IMAGE" popovertarget="missing-image">'
+                '<button popovertarget="ordinary">Ordinary</button><div id="ordinary"></div>'
+                '<button popovertarget>Empty</button>'
+                '<button popovertarget="">Empty value</button><div popover id=""></div>'
+                '<button popovertarget="menu">Menu</button><div popover id="menu"></div>'
+                '<input type="reset" popovertarget="menu">'
+                '<template><div popover id="inert"></div><button popovertarget="ignored"></button></template>'
+                '<input type="text" popovertarget="unused"><div popovertarget="unused"></div>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "popovertarget" in error], [
+            "index.html: missing popovertarget target: missing",
+            "index.html: missing popovertarget target: inert",
+            "index.html: missing popovertarget target: missing-submit",
+            "index.html: missing popovertarget target: missing-reset",
+            "index.html: missing popovertarget target: missing-image",
+            "index.html: popovertarget requires a popover element: ordinary",
+            "index.html: empty popovertarget",
+            "index.html: empty popovertarget",
+        ])
+
+    def test_explicit_labels_require_labelable_html_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<label for="panel">Panel</label><div id="panel"></div>'
+                '<label for="secret">Secret</label><input type="HIDDEN" id="secret">'
+                '<label for="drawing">Drawing</label><svg id="drawing"></svg>'
+                '<label for="query">Query</label><input id="query">'
+                '<label for="total">Total</label><output id="total"></output>'
+                '<label for="custom">Custom</label><custom-input id="custom"></custom-input>'
+                '<label for="first-invalid">First invalid</label><div id="first-invalid"></div><input id="first-invalid">'
+                '<label for="first-valid">First valid</label><input id="first-valid"><div id="first-valid"></div>'
+                '<template><label for="panel">Inert</label></template>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "form association" in error], [
+            f"index.html: form association label[for] requires a labelable element: {target}"
+            for target in ("panel", "secret", "drawing", "first-invalid")
+        ])
+
+    def test_input_list_requires_an_input_type_that_accepts_suggestions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<datalist id="choices"><option value="1"></datalist>'
+                '<input type="HIDDEN" list="choices"><input type="password" list="choices">'
+                '<input type="checkbox" list="choices"><input type="radio" list="choices">'
+                '<input type="file" list="choices"><input type="submit" list="choices">'
+                '<input type="image" list="choices"><input type="reset" list="choices">'
+                '<input type="button" list="choices"><input type="range" list="choices">'
+                '<input type="color" list="choices"><input type="unknown" list="choices">'
+                '<input list="choices"><template><input type="radio" list="choices"></template>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "input[list]" in error], [
+            f"index.html: input[list] does not apply to type={kind}: choices"
+            for kind in ("hidden", "password", "checkbox", "radio", "file", "submit", "image", "reset", "button")
+        ])
+
+    def test_output_for_requires_live_element_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<output for="missing&#9;also-missing">Total</output>'
+                '<input id="quantity" value="2"><output id="result" for="quantity">2</output>'
+                '<output for="missing&#10;quantity">Mixed</output>'
+                '<input id="route&nbsp;hint"><output for="route&nbsp;hint">Hint</output>'
+                '<template><output for="inert">Inert</output></template>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "form association" in error], [
+            "index.html: missing form association output[for]: missing",
+            "index.html: missing form association output[for]: also-missing",
+            "index.html: missing form association output[for]: missing",
+        ])
+
+    def test_accessible_names_and_descriptions_require_live_element_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<nav aria-labelledby="product&#9;missing" aria-describedby="hint inert named"></nav>'
+                '<span id="product">Product</span><p hidden id="hint">More information</p>'
+                '<a name="named"></a><template><div id="inert" aria-labelledby="ignored"></div></template>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "aria-" in error], [
+            "index.html: missing aria-labelledby target: missing",
+            "index.html: missing aria-describedby target: inert",
+            "index.html: missing aria-describedby target: named",
+        ])
+
+    def test_remaining_aria_reference_attributes_require_live_element_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<input aria-invalid="true" aria-errormessage="error&#9;missing-error">'
+                '<button aria-details="missing-details&#10;details">Details</button>'
+                '<span id="error">Required</span><span id="details">More</span>'
+                '<span id="route&nbsp;hint">Route hint</span>'
+                '<nav aria-flowto="missing-next details&#13;route&nbsp;hint"></nav>'
+                '<template><a aria-details="inert-details">Inert</a></template>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "aria-" in error], [
+            "index.html: missing aria-errormessage target: missing-error",
+            "index.html: missing aria-details target: missing-details",
+            "index.html: missing aria-flowto target: missing-next",
+        ])
+
+    def test_copy_targets_cannot_use_attribute_values_or_template_contents(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<button data-copy="command">Copy</button><input id="command" value="rea setup">'
+                '<button data-copy="example">Copy</button><template id="example">rea setup</template>'
+                '<img id="picture" alt="rea setup"><button data-copy="picture">Copy</button>'
+                '<button data-copy="valid">Copy</button><code id="valid"><span>rea setup</span></code>'
+                '<template><button data-copy="command">Inert</button></template>'
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "copy target" in error], [
+            "index.html: copy target command cannot supply textContent: <input>",
+            "index.html: copy target example cannot supply textContent: <template>",
+            "index.html: copy target picture cannot supply textContent: <img>",
+        ])
+
+    def test_empty_copy_targets_do_not_resolve_even_with_an_empty_id(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<div id=""></div><code id="command">rea setup</code>'
+                '<button data-copy>Copy</button><button data-copy="">Copy</button>'
+                '<button data-copy="command">Copy</button><button>Other</button>'
+                '<template><button data-copy="">Inert</button></template>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual(
+            [error for error in errors if "copy target" in error],
+            ["index.html: empty copy target"] * 2,
+        )
+
     def test_template_descendants_do_not_supply_live_structure_or_urls(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -73,11 +375,12 @@ class WebsitePageTextChecks(unittest.TestCase):
             '<script/>const docs = "https://rea.tools/api/missing/";</script>'
             '<style/>.logo{background:url("https://rea.tools/assets/missing.png")}</style>'
         )
-        for content in (
-            raw_text,
-            '<svg><foreignObject>' + raw_text + '</foreignObject></svg>',
-            '<svg><script/><style/></svg>',
-            '<math><script/><style/></math>',
+        stylesheet_error = "index.html: missing local target: https://rea.tools/assets/missing.png"
+        for content, stylesheet_errors in (
+            (raw_text, [stylesheet_error]),
+            ('<svg><foreignObject>' + raw_text + '</foreignObject></svg>', [stylesheet_error]),
+            ('<svg><script/><style/></svg>', []),
+            ('<math><script/><style/></math>', []),
         ):
             with self.subTest(content=content), tempfile.TemporaryDirectory() as directory:
                 site = Path(directory)
@@ -94,6 +397,7 @@ class WebsitePageTextChecks(unittest.TestCase):
                 ]
                 self.assertEqual(errors, [
                     "index.html: missing local target: https://rea.tools/visible-missing.html",
+                    *stylesheet_errors,
                 ])
 
     def test_script_and_style_source_are_not_visible_page_links(self):
@@ -115,6 +419,7 @@ class WebsitePageTextChecks(unittest.TestCase):
             ]
         self.assertEqual(errors, [
             "index.html: missing local target: https://rea.tools/visible-missing.html",
+            "index.html: missing local target: https://rea.tools/assets/missing.png",
         ])
 
 
@@ -127,13 +432,14 @@ class WebsiteForeignTextModeChecks(unittest.TestCase):
                 '<meta name="robots" content="noindex"></head>'
                 '<body><h1>Guide</h1><svg>'
                 '<script>const docs = "https://rea.tools/api/missing/";</script>'
-                '<style>path{fill:url("https://rea.tools/assets/missing.svg")}</style>'
+                '<style>path{fill:url("https://rea.tools/assets/missing.svg");content:"https://rea.tools/css/text-only/"}</style>'
                 '</svg><p>https://rea.tools/visible-missing.html</p></body></html>',
                 encoding="utf-8",
             )
             errors = [error for error in VERIFY.check_site(site)[3] if error.startswith("index.html:")]
         self.assertEqual(errors, [
             "index.html: missing local target: https://rea.tools/visible-missing.html",
+            "index.html: missing local target: https://rea.tools/assets/missing.svg",
         ])
 
     def test_foreign_text_elements_do_not_hide_live_references(self):
@@ -178,11 +484,51 @@ class WebsiteForeignTextModeChecks(unittest.TestCase):
 
 
 class WebsiteSrcsetChecks(unittest.TestCase):
+    def test_blank_responsive_image_attributes_are_reported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<link rel="preload" as="image" imagesrcset="">'
+                '<link rel="preload" as="font" imagesrcset="">'
+                '<picture><source srcset=" &#9;"><img srcset></picture>'
+                '<template><img srcset=""></template><div srcset=""></div>',
+                encoding="utf-8",
+            )
+            errors = [error for error in VERIFY.check_site(site)[3] if ": empty " in error]
+        self.assertEqual(errors, [
+            "index.html: empty imagesrcset on <link>",
+            "index.html: empty srcset on <source>",
+            "index.html: empty srcset on <img>",
+        ])
+
+    def test_responsive_image_separators_alone_supply_no_candidate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<link rel="preload" as="image" imagesrcset=", ,">'
+                '<link rel="preload" as="font" imagesrcset=",">'
+                '<picture><source srcset=",&#9;,"><img srcset=",,"></picture>'
+                '<img srcset=",, present,comma.png 1x, ,">'
+                '<template><img srcset=","></template>',
+                encoding="utf-8",
+            )
+            (site / "present,comma.png").touch()
+            _, references, _, errors = VERIFY.check_site(site)
+        self.assertEqual(references, 1)
+        self.assertEqual([error for error in errors if ": empty " in error], [
+            "index.html: empty imagesrcset on <link>",
+            "index.html: empty srcset on <source>",
+            "index.html: empty srcset on <img>",
+        ])
+
     def test_missing_image_candidates_in_srcset_are_local_targets(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
             (site / "index.html").write_text(
                 '<html lang="en"><head><title>Guide</title>'
+                '<link rel="PRELOAD" as="IMAGE" imagesrcset="present.png 1x, missing-preload.png 2x">'
+                '<link rel="preload" as="font" imagesrcset="ignored.png">'
+                '<link rel="icon" as="image" imagesrcset="ignored.png">'
                 '<meta name="robots" content="noindex"></head>'
                 '<body><h1>Guide</h1>'
                 '<img src="present.png" srcset="present,comma.png 1x, missing.png 2x">'
@@ -199,11 +545,12 @@ class WebsiteSrcsetChecks(unittest.TestCase):
             _, references, _, errors = VERIFY.check_site(site)
             errors = [error for error in errors if error.startswith("index.html:")]
         self.assertEqual(errors, [
+            "index.html: missing local target: missing-preload.png",
             "index.html: missing local target: missing.png",
             "index.html: missing local target: missing-wide.png",
             "index.html: missing local target: last.png",
         ])
-        self.assertEqual(references, 7)
+        self.assertEqual(references, 9)
 
     def test_markdown_srcset_candidates_are_repository_targets(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -211,11 +558,13 @@ class WebsiteSrcsetChecks(unittest.TestCase):
             (root / "website").mkdir()
             (root / "website/present.png").touch()
             (root / "website/guide.md").write_text(
+                '<link rel="preload" as="image" imagesrcset="present.png 1x, preload.png 2x">\n'
                 '<img srcset="present.png future(1, phantom.png), missing.png 2x">\n',
                 encoding="utf-8",
             )
             errors = VERIFY.check_repository_links(root)
         self.assertEqual(errors, [
+            "website/guide.md: missing repository target: preload.png",
             "website/guide.md: missing repository target: missing.png",
         ])
 
@@ -223,6 +572,7 @@ class WebsiteSrcsetChecks(unittest.TestCase):
         root = Path("project")
         page = root / "website/public/guides/demo/index.html"
         source = (
+            '<link rel="preload" as="image" imagesrcset="../../assets/figures/flow.svg 2x">'
             '<img src="../../assets/diagram.svg" '
             'srcset="../../assets/diagram.svg?v=2#start 1x, ../../assets/figures/flow.svg 2x, '
             'https://example.org/remote.png 3x, data:image/png;base64,AAAA 4x">'
@@ -233,6 +583,7 @@ class WebsiteSrcsetChecks(unittest.TestCase):
             root, page, source, {"code": "fr", "dir": "ltr"},
             figures={"assets/figures/flow.svg"},
         )
+        self.assertIn('imagesrcset="../../../assets/localized/fr/figures/flow.svg 2x"', output)
         self.assertIn(
             'srcset="../../../assets/diagram.svg?v=2#start 1x, '
             '../../../assets/localized/fr/figures/flow.svg 2x, '
@@ -251,21 +602,63 @@ class WebsiteSrcsetChecks(unittest.TestCase):
             page = root / "website/public/guides/demo/index.html"
             page.parent.mkdir(parents=True)
             page.write_text(
+                '<link rel="preload" as="image" imagesrcset="../../assets/figures/preload.svg 1x">'
                 '<picture><source srcset="../../assets/figures/wide.svg 960w">'
                 '<img srcset="../../assets/figures/default.svg 1x"></picture>'
                 '<template><img srcset="../../assets/figures/inert.svg 1x"></template>',
                 encoding="utf-8",
             )
-            names = ("wide.svg", "default.svg", "inert.svg")
+            names = ("preload.svg", "wide.svg", "default.svg", "inert.svg")
             template = [SimpleNamespace(msgctxt=f"figure:{name}", msgid="Caption") for name in names]
             required = I18N.required_messages(root, page, template, runtime_labels=[])
             self.assertEqual(
                 {key for key in required if key[0].startswith("figure:")},
-                {("figure:wide.svg", "Caption"), ("figure:default.svg", "Caption")},
+                {("figure:preload.svg", "Caption"), ("figure:wide.svg", "Caption"), ("figure:default.svg", "Caption")},
             )
 
 
 class WebsiteObjectReferenceChecks(unittest.TestCase):
+    def test_blank_object_data_is_not_a_current_page_link(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "present.svg").touch()
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex"></head><body><h1>Guide</h1>'
+                '<object data></object><object data=""></object><object data=" &#9;"></object>'
+                '<object type="image/svg+xml"></object><object data="present.svg"></object>'
+                '<template><object data=""></object></template>'
+                '<div data=""></div><a href="">Here</a></body></html>',
+                encoding="utf-8",
+            )
+            _, references, _, errors = VERIFY.check_site(site)
+        self.assertEqual(
+            [error for error in errors if error.startswith("index.html:")],
+            ["index.html: empty data on <object>"] * 3,
+        )
+        self.assertEqual(references, 2)
+
+    def test_blank_link_hrefs_are_not_current_page_references(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "present.css").touch()
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex">'
+                '<link rel="stylesheet" href=""><link rel="icon" href="  ">'
+                '<link rel="preload" href><link rel="stylesheet" href="present.css">'
+                '</head><body><h1>Guide</h1><a href="">Here</a>'
+                '<template><link rel="stylesheet" href=""></template>'
+                '</body></html>',
+                encoding="utf-8",
+            )
+            _, references, _, errors = VERIFY.check_site(site)
+        self.assertEqual(
+            [error for error in errors if error.startswith("index.html:")],
+            ["index.html: empty href on <link>"] * 3,
+        )
+        self.assertEqual(references, 2)
+
     def test_object_data_targets_are_local_references(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -294,7 +687,77 @@ class WebsiteObjectReferenceChecks(unittest.TestCase):
         self.assertIn('<object data="../diagram.svg"></object>', output)
 
 
+class WebsiteDirectoryReferenceChecks(unittest.TestCase):
+    def test_stylesheet_urls_cannot_require_an_existing_file_to_be_a_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "logo.svg").touch()
+            (site / "site.css").write_text(
+                ".a{background:url(logo.svg?v=2)}.b{background:url(logo.svg/?v=2)}"
+                ".c{background:url(logo.svg/.)}.d{background:url(logo.svg/%2e)}"
+                ".e{background:url(logo.svg/child/..)}",
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual(
+            [error for error in errors if error.startswith("site.css:")],
+            [
+                "site.css: missing local target: logo.svg/?v=2",
+                "site.css: missing local target: logo.svg/.",
+                "site.css: missing local target: logo.svg/%2e",
+                "site.css: missing local target: logo.svg/child/..",
+            ],
+        )
+
+    def test_markdown_paths_preserve_terminal_directory_segments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website").mkdir()
+            (root / "docs").mkdir()
+            (root / "docs/guide.md").write_text("# Guide", encoding="utf-8")
+            (root / "website/index.md").write_text(
+                "[Directory](../docs/) [File](../docs/guide.md#guide) "
+                "[Relative](../docs/guide.md/#guide) [Root](/docs/guide.md/) "
+                "[Dot](../docs/guide.md/.#guide) [Encoded](/docs/guide.md/%2e) "
+                "[Parent](/docs/guide.md/child/..) "
+                "[Blob](https://github.com/morluto/rea/blob/main/docs/guide.md/.) "
+                "[Raw](https://raw.githubusercontent.com/morluto/rea/main/docs/guide.md/.) "
+                "[Encoded directory](https://raw.githubusercontent.com/morluto/rea/main/docs/guide.md%2F.)",
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_repository_links(root)
+        self.assertEqual(errors, [
+            "website/index.md: missing repository directory: ../docs/guide.md/#guide",
+            "website/index.md: missing repository directory: /docs/guide.md/",
+            "website/index.md: missing repository directory: ../docs/guide.md/.#guide",
+            "website/index.md: missing repository directory: /docs/guide.md/%2e",
+            "website/index.md: missing repository directory: /docs/guide.md/child/..",
+            "website/index.md: missing repository file: https://github.com/morluto/rea/blob/main/docs/guide.md/.",
+            "website/index.md: missing repository file: https://raw.githubusercontent.com/morluto/rea/main/docs/guide.md/.",
+            "website/index.md: missing repository file: https://raw.githubusercontent.com/morluto/rea/main/docs/guide.md%2F.",
+        ])
+
+
 class WebsiteStylesheetReferenceChecks(unittest.TestCase):
+    def test_html_style_attributes_check_local_assets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "present.png").touch()
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title><meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1><div style="background:url(present.png)" style="background:url(duplicate.png)"></div>'
+                '<div style="background:image-set(&quot;missing.png&quot; 2x); /* url(comment.png) */"></div>'
+                '<template><img style="background:url(inert.png)"></template>'
+                '<p style="mask:url(missing.svg#mask)">Guide</p></body></html>',
+                encoding="utf-8",
+            )
+            _, references, _, errors = VERIFY.check_site(site)
+        self.assertEqual([error for error in errors if error.startswith("index.html:")], [
+            "index.html: missing local target: missing.png",
+            "index.html: missing local target: missing.svg#mask",
+        ])
+        self.assertEqual(references, 3)
+
     def test_stylesheet_url_and_import_targets_are_local_references(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -328,6 +791,34 @@ class WebsiteStylesheetReferenceChecks(unittest.TestCase):
         )
         self.assertEqual(references, 5)
 
+    def test_stylesheet_image_set_string_candidates_are_local_references(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "present.png").touch()
+            (site / "site.css").write_text(
+                '.plain{background-image:image-set(url("missing-first.png") 1x, "present.png" 2x, "wide,missing.png" 3x)}\n'
+                '.typed{background-image:image-set("present.png" type("image/png") 2x)}\n'
+                '.prefixed{background-image:-webkit-image-set("missing-prefixed.png" 1x)}\n'
+                '.quoted::before{content:"image-set(\\"in-string.png\\" 1x)"}\n'
+                '.comment{background-image:image-set("present.png" 1x /* "commented.png" 2x */)}\n',
+                encoding="utf-8",
+            )
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title></head>'
+                '<body><h1>Guide</h1></body></html>',
+                encoding="utf-8",
+            )
+            _, references, _, errors = VERIFY.check_site(site)
+        self.assertEqual(
+            [error for error in errors if error.startswith("site.css:")],
+            [
+                "site.css: missing local target: missing-first.png",
+                "site.css: missing local target: wide,missing.png",
+                "site.css: missing local target: missing-prefixed.png",
+            ],
+        )
+        self.assertEqual(references, 6)
+
     def test_stylesheet_errors_survive_a_missing_index(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -338,7 +829,179 @@ class WebsiteStylesheetReferenceChecks(unittest.TestCase):
         self.assertTrue(any("index.html is missing" in error for error in errors))
 
 
+    def test_css_namespace_identifiers_are_not_downloads(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "app.css").write_text(
+                '@import url(base.css); @namespace svg url(namespaces/svg);'
+                'svg|a { background: url(icon.png) }')
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([error for error in errors if error.startswith("app.css:")], [
+                "app.css: missing local target: base.css",
+                "app.css: missing local target: icon.png",
+            ])
+
+    def test_css_condition_queries_do_not_request_urls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "site.css").write_text(
+                '@media (background: url("media-probe.png")) {'
+                ' .hero { background: url(declared.png) } }\n'
+                '@container style(--cover: url("container-probe.png")) {'
+                ' .card { background: url(missing.png) } }\n',
+                encoding="utf-8",
+            )
+            _, references, _, errors = VERIFY.check_site(site)
+        self.assertEqual(
+            [error for error in errors if error.startswith("site.css:")],
+            [
+                "site.css: missing local target: declared.png",
+                "site.css: missing local target: missing.png",
+            ],
+        )
+        self.assertEqual(references, 2)
+
 class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
+    def test_svg_inline_styles_check_local_urls_in_declarations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "present.svg").touch()
+            (site / "diagram.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" xmlns:meta="urn:example:metadata">'
+                '<defs><linearGradient id="local"/></defs>'
+                '<path style="fill:url(#local); stroke:url(present.svg#stroke)"/>'
+                '<g style="filter:url(&quot;missing.svg#blur&quot;); /* url(comment.svg) */ '
+                'mask:url(missing-mask.svg#shape)" meta:style="fill:url(metadata.svg)"/>'
+                '<text style="font-family:&quot;url(label.svg)&quot;">Guide</text>'
+                '</svg>',
+                encoding="utf-8",
+            )
+            _, references, _, errors = VERIFY.check_site(site)
+        self.assertEqual(
+            [error for error in errors if error.startswith("diagram.svg:")],
+            [
+                "diagram.svg: missing local target: missing.svg#blur",
+                "diagram.svg: missing local target: missing-mask.svg#shape",
+            ],
+        )
+        self.assertEqual(references, 4)
+
+    def test_svg_presentation_attributes_check_local_urls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "present.svg").touch()
+            (site / "diagram.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" '
+                'xmlns:meta="urn:example:metadata">'
+                '<defs><linearGradient id="local"/></defs>'
+                '<path fill="url(#local)" stroke="url(present.svg#stroke)"/>'
+                '<path fill="url(missing-paint.svg#paint)" '
+                'filter="url(&quot;missing-filter.svg#blur&quot;)"/>'
+                '<g clip-path="url(present.svg#clip)" mask="url(missing-mask.svg#shape)"/>'
+                '<rect marker-end="url(missing-marker.svg#arrow)" '
+                'data-fill="url(metadata.svg)" meta:fill="url(meta.svg)"/>'
+                '<text fill="not-a-url(missing-text.svg)">Guide</text>'
+                '</svg>',
+                encoding="utf-8",
+            )
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1></body></html>',
+                encoding="utf-8",
+            )
+            _, references, _, errors = VERIFY.check_site(site)
+        self.assertEqual(
+            [error for error in errors if error.startswith("diagram.svg:")],
+            [
+                "diagram.svg: missing local target: missing-paint.svg#paint",
+                "diagram.svg: missing local target: missing-filter.svg#blur",
+                "diagram.svg: missing local target: missing-mask.svg#shape",
+                "diagram.svg: missing local target: missing-marker.svg#arrow",
+            ],
+        )
+        self.assertEqual(references, 7)
+
+    def test_standalone_svg_requires_an_svg_document_element(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "error.svg").write_text("<html><body>Not found</body></html>")
+            (site / "plain.svg").write_text("<svg/>")
+            (site / "group.svg").write_text('<g xmlns="http://www.w3.org/2000/svg"/>')
+            (site / "valid.svg").write_text(
+                '<s:svg xmlns:s="http://www.w3.org/2000/svg"><s:image href="missing.png"/></s:svg>')
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if ".svg:" in error], [
+            "error.svg: expected an svg root in the SVG namespace",
+            "group.svg: expected an svg root in the SVG namespace",
+            "plain.svg: expected an svg root in the SVG namespace",
+            "valid.svg: missing local target: missing.png",
+        ])
+
+    def test_inline_foreign_ids_follow_document_token_rules(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<svg><g id="two words"/><path id/><path id="icon&#160;"/></svg>'
+                '<math><mi id="bad&#9;tab">x</mi></math>'
+                '<template><svg><g id="not active"/></svg></template>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if "invalid HTML ID" in error], [
+            "index.html: invalid HTML ID 'two words'",
+            "index.html: invalid HTML ID ''",
+            "index.html: invalid HTML ID 'bad\\ttab'",
+        ])
+
+    def test_standalone_svg_ids_must_be_nonempty_tokens(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "sprite.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg"><path id=""/><g id="two words"/>'
+                '<symbol id="bad&#9;tab"/><path id="café"/><path id="icon&#160;"/>'
+                '<use href="#missing"/></svg>', encoding="utf-8")
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if error.startswith("sprite.svg:")], [
+            "sprite.svg: invalid SVG ID ''",
+            "sprite.svg: invalid SVG ID 'two words'",
+            "sprite.svg: invalid SVG ID 'bad\\ttab'",
+            "sprite.svg: missing SVG fragment: #missing",
+        ])
+
+    def test_svg_use_requires_a_local_symbol_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "sprite.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
+                '<use href="#cafe%C3%A9"/><use xlink:href="#gone"/><use href="#missing"/>'
+                '<use href="#ok" xlink:href="#ignored"/><a href="#gone"/>'
+                '<use href="#icon\u00a0"/><use href="#icon%C2%A0"/>'
+                '<symbol id="cafeé"/><path id="ok"/><path id="icon\u00a0"/></svg>')
+            errors = VERIFY.check_site(site)[3]
+            self.assertEqual([error for error in errors if error.startswith("sprite.svg:")], [
+                "sprite.svg: missing SVG fragment: #gone",
+                "sprite.svg: missing SVG fragment: #missing",
+            ])
+
+    def test_svg_filter_inheritance_requires_live_fragment_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "diagram.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" '
+                'xmlns:xlink="http://www.w3.org/1999/xlink">'
+                '<filter id="base"/><filter href="#base"/><filter href="#missing"/>'
+                '<filter xlink:href="#missing-xlink"/></svg>', encoding="utf-8")
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1></body></html>', encoding="utf-8")
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual([error for error in errors if error.startswith("diagram.svg:")], [
+            "diagram.svg: missing SVG fragment: #missing",
+            "diagram.svg: missing SVG fragment: #missing-xlink",
+        ])
+
     def test_svg_asset_href_and_xlink_targets_are_local_references(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -410,8 +1073,155 @@ class WebsiteSvgAssetReferenceChecks(unittest.TestCase):
         )
         self.assertEqual(references, 5)
 
+    def test_svg_foreign_html_styles_check_local_urls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "present.png").touch()
+            (site / "diagram.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" '
+                'xmlns:h="http://www.w3.org/1999/xhtml">'
+                '<defs><filter id="blur"/></defs>'
+                '<foreignObject width="80" height="40">'
+                '<h:div style="background-image:url(present.png); filter:url(#blur)">A</h:div>'
+                '<h:div style="background:url(missing-style.png); filter:url(#missing)">B</h:div>'
+                '<h:style>.sheet { background: url(missing-sheet.png) }</h:style>'
+                '<h:style type="text/plain">.plain { background: url(ignored-plain.png) }</h:style>'
+                '<h:div fill="url(ignored-fill.svg)"></h:div>'
+                '</foreignObject></svg>',
+                encoding="utf-8",
+            )
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1></body></html>',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual(
+            [error for error in errors if error.startswith("diagram.svg:")],
+            [
+                "diagram.svg: missing local target: missing-style.png",
+                "diagram.svg: missing local target: missing-sheet.png",
+                "diagram.svg: missing SVG fragment: #missing",
+            ],
+        )
+
+
+class WebsiteSitemapStructureChecks(unittest.TestCase):
+    def test_sitemap_locations_are_text_only_and_have_no_stray_content(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory).resolve()
+            page = VERIFY.HtmlReferences()
+            page.feed('<html lang="en"><head><title>Guide</title></head></html>')
+            pages = {site / "index.html": page}
+            location = "<loc>https://rea.tools/</loc>"
+            for body, valid in (
+                (f"<url>\n  {location}\n</url>\n", True),
+                ("<url><loc>https://rea.tools/<extra/>wrong</loc></url>", False),
+                (f"<url>unexpected{location}</url>", False),
+                (f"<url>{location}unexpected</url>", False),
+                (f"<url>{location}</url>unexpected", False),
+                (f"unexpected<url>{location}</url>", False),
+            ):
+                with self.subTest(body=body):
+                    (site / "sitemap.xml").write_text(
+                        f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{body}</urlset>'
+                    )
+                    _, errors = VERIFY.check_search_metadata(site, pages)
+                    self.assertEqual(not any(e.startswith("sitemap.xml:") for e in errors), valid)
+
+
+class WebsiteAlternateRouteChecks(unittest.TestCase):
+    def test_reciprocal_alternates_must_describe_the_same_page(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory).resolve()
+            for route in ("guide", "other"):
+                with self.subTest(route=route):
+                    pages = {}
+                    for language, folder in (("en", "guide"), ("fr", f"fr/{route}")):
+                        (site / folder).mkdir(parents=True, exist_ok=True)
+                        page = VERIFY.HtmlReferences()
+                        page.feed(f'<html lang="{language}"><head>'
+                                  '<link rel="alternate" hreflang="en" href="https://rea.tools/guide/">'
+                                  f'<link rel="alternate" hreflang="fr" href="https://rea.tools/fr/{route}/">'
+                                  '</head></html>')
+                        pages[site / folder / "index.html"] = page
+                    _, errors = VERIFY.check_search_metadata(site, pages)
+                    self.assertEqual([error for error in errors if "hreflang" in error], [] if route == "guide" else [
+                        "fr/other/index.html: hreflang=en must point to https://rea.tools/other/",
+                    ])
+
 
 class WebsiteUnreadableFileChecks(unittest.TestCase):
+    def test_unresolvable_asset_keeps_other_page_diagnostics(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory).resolve()
+            (site / "index.html").write_text('<img src="bad.png"><img src="missing.png">')
+            resolve = Path.resolve
+
+            def resolve_path(path):
+                if path.name == "bad.png":
+                    raise OSError("path too long")
+                return resolve(path)
+
+            with patch.object(Path, "resolve", resolve_path):
+                errors = VERIFY.check_site(site)[3]
+            self.assertIn("index.html: cannot resolve local target: bad.png (path too long)", errors)
+            self.assertIn("index.html: missing local target: missing.png", errors)
+
+    def test_unresolvable_hreflang_is_reported_once_and_keeps_other_diagnostics(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory).resolve()
+            target = "https://rea.tools/loop/"
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<link rel="alternate" hreflang="fr" href="' + target + '">'
+                '</head><body><h1>Guide</h1><img src="missing.png"></body></html>'
+            )
+            resolve = Path.resolve
+            failures = []
+
+            def resolve_path(path):
+                if path == site / "loop":
+                    failures.append(path)
+                    raise RuntimeError("symlink loop")
+                return resolve(path)
+
+            with patch.object(Path, "resolve", resolve_path):
+                _, _, count, errors = VERIFY.check_site(site)
+            self.assertEqual(failures, [site / "loop"])
+            self.assertEqual(count, 1)
+            self.assertEqual(
+                errors.count(f"index.html: cannot resolve local target: {target} (symlink loop)"),
+                1,
+            )
+            self.assertIn("index.html: missing local target: missing.png", errors)
+
+    def test_unresolvable_repository_link_keeps_other_diagnostics(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "website").mkdir()
+            (root / "website/guide.md").write_text("[loop](loop.md) [missing](missing.md)")
+            resolve = Path.resolve
+
+            def resolve_path(path):
+                if path.name == "loop.md":
+                    raise OSError("name too long")
+                return resolve(path)
+
+            with patch.object(Path, "resolve", resolve_path):
+                errors = VERIFY.check_repository_links(root)
+            self.assertEqual(errors, [
+                "website/guide.md: cannot resolve local target: loop.md (name too long)",
+                "website/guide.md: missing repository target: missing.md",
+            ])
+
     def test_unreadable_html_and_robots_keep_other_errors(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -528,6 +1338,24 @@ class WebsiteUnreadableFileChecks(unittest.TestCase):
 
 
 class WebsiteRepositoryFragmentChecks(unittest.TestCase):
+    def test_repository_owner_and_name_ignore_case_without_folding_refs_or_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website").mkdir()
+            repo = "https://github.com/Morluto/REA"
+            raw = "https://raw.githubusercontent.com/MORLUTO/Rea"
+            (root / "website/guide.md").write_text(
+                f"[File]({repo}/blob/main/Absent.md) [Folder]({repo}/tree/main/Absent) "
+                f"[Download]({repo}/raw/main/Absent.txt) [Raw]({raw}/refs/heads/main/Absent.txt) "
+                f"[Other ref]({repo}/blob/Main/Other.md) [Other project]({repo}der/blob/main/Other.md)"
+            )
+            self.assertEqual(VERIFY.check_repository_links(root), [
+                f"website/guide.md: missing repository target: {repo}/blob/main/Absent.md",
+                f"website/guide.md: missing repository target: {repo}/tree/main/Absent",
+                f"website/guide.md: missing repository file: {repo}/raw/main/Absent.txt",
+                f"website/guide.md: missing repository file: {raw}/refs/heads/main/Absent.txt",
+            ])
+
     def test_repository_links_accept_browser_top_and_text_fragments(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -549,6 +1377,21 @@ class WebsiteRepositoryFragmentChecks(unittest.TestCase):
             self.assertEqual(VERIFY.check_repository_links(root), [
                 "website/index.md: missing Markdown fragment: ../docs/guide.md#gone",
                 "website/index.md: missing repository target: ../docs/missing.md#top",
+            ])
+
+    def test_markdown_headings_in_html_text_do_not_claim_fragment_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website").mkdir()
+            (root / "website/guide.md").write_text(
+                "<iframe>\n\n## Example\n\n## Setup\n\n</iframe>\n\n## Setup\n"
+            )
+            (root / "website/index.md").write_text(
+                "[Hidden](guide.md#example) [Live](guide.md#setup) [Extra](guide.md#setup-1)"
+            )
+            self.assertEqual(VERIFY.check_repository_links(root), [
+                "website/index.md: missing Markdown fragment: guide.md#example",
+                "website/index.md: missing Markdown fragment: guide.md#setup-1",
             ])
 
     def test_repository_links_ignore_headings_inside_inert_templates(self):
@@ -575,6 +1418,23 @@ class WebsiteRepositoryFragmentChecks(unittest.TestCase):
 
 
 class WebsiteNamedAnchorChecks(unittest.TestCase):
+    def test_encoded_fragments_match_literal_or_once_decoded_anchors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website"
+            site.mkdir()
+            anchors = '<h2 id="a%20b">A</h2><a name="n%20p">N</a><div id="d e">D</div>'
+            links = '<a href="#a%20b">A</a><a href="#n%20p">N</a><a href="#d%20e">D</a><a href="#d%2520e">Bad</a>'
+            for name in ("index.html", "guide.md"):
+                (site / name).write_text(anchors + links, encoding="utf-8")
+            errors = VERIFY.check_site(site)[3]
+            repository_errors = VERIFY.check_repository_links(root)
+        self.assertEqual(
+            [error for error in errors if "missing HTML fragment" in error],
+            ["index.html: missing HTML fragment: #d%2520e"],
+        )
+        self.assertEqual(repository_errors, ["website/guide.md: missing Markdown fragment: #d%2520e"])
+
     def test_named_anchors_inside_templates_are_inert(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -700,6 +1560,84 @@ class WebsiteSelfClosingTemplateChecks(unittest.TestCase):
         self.assertEqual(errors, ["index.html: missing HTML fragment: #ghost"])
 
 
+class WebsiteLanguageTagChecks(unittest.TestCase):
+    def test_root_rtl_direction_matches_the_html_keyword_case_insensitively(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for code, direction, valid in (("ar", "RTL", True), ("fa", "RtL", True),
+                                           ("ar", "ltr", False), ("fa", None, False)):
+                with self.subTest(code=code, direction=direction):
+                    attribute = f' dir="{direction}"' if direction else ""
+                    page = VERIFY.HtmlReferences()
+                    page.feed(f'<html lang="{code}"{attribute}><head><title>Guide</title>'
+                              '<meta name="robots" content="noindex"></head><body><h1>Guide</h1></body></html>')
+                    _, errors = VERIFY.check_search_metadata(site, {site / code / "index.html": page})
+                    self.assertEqual([e for e in errors if "needs dir=rtl" in e],
+                                     [] if valid else [f"{code}/index.html: needs dir=rtl"])
+
+    def test_language_tags_compare_case_insensitively(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for path, language in (("index.html", "EN"), ("zh-CN/index.html", "zh-cn")):
+                page = site / path
+                page.parent.mkdir(parents=True, exist_ok=True)
+                page.write_text(
+                    f'<html lang="{language}"><head><title>Guide</title>'
+                    '<meta name="robots" content="noindex"></head>'
+                    '<body><h1>Guide</h1></body></html>',
+                    encoding="utf-8",
+                )
+            errors = [
+                error for error in VERIFY.check_site(site)[3]
+                if "needs lang=" in error
+            ]
+        self.assertEqual(errors, [])
+
+    def test_duplicate_search_titles_group_case_variants_of_a_language(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for path, language in (
+                ("index.html", "en"),
+                ("sections/index.html", "EN"),
+                ("fr/index.html", "fr"),
+            ):
+                page = site / path
+                page.parent.mkdir(parents=True, exist_ok=True)
+                page.write_text(
+                    f'<html lang="{language}"><head><title>Shared title</title></head>'
+                    '<body><h1>Guide</h1></body></html>',
+                    encoding="utf-8",
+                )
+            duplicates = [
+                error for error in VERIFY.check_site(site)[3]
+                if "duplicate search title" in error
+            ]
+        self.assertEqual(duplicates, ["sections/index.html: duplicate search title 'Shared title'"])
+
+    def test_mismatched_language_tags_still_report_the_edition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1></body></html>',
+                encoding="utf-8",
+            )
+            page = site / "fr/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text(
+                '<html lang="de"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1></body></html>',
+                encoding="utf-8",
+            )
+            errors = [
+                error for error in VERIFY.check_site(site)[3]
+                if "needs lang=" in error
+            ]
+        self.assertEqual(errors, ["fr/index.html: needs lang=fr and exactly one h1"])
+
+
 class WebsiteHeadBoundaryChecks(unittest.TestCase):
     def test_published_metadata_uses_the_explicit_or_implicit_head_boundary(self):
         prepare = load_script("prepare-website")
@@ -815,6 +1753,47 @@ class WebsiteValuelessReferenceChecks(unittest.TestCase):
                 self.assertIn('<a href="">Current page</a>', output)
 
 
+class WebsiteDuplicateAttributeChecks(unittest.TestCase):
+    def test_duplicate_reference_attributes_use_the_first_authored_value(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            (site / "present.png").touch()
+            (site / "present.html").write_text(
+                '<html lang="en"><head><title>Present</title>'
+                '<meta name="robots" content="noindex"></head>'
+                '<body><h1>Present</h1></body></html>',
+                encoding="utf-8",
+            )
+            (site / "index.html").write_text(
+                '<html lang="en"><head><title>Guide</title>'
+                '<meta name="robots" content="noindex"></head>'
+                '<body><h1>Guide</h1>'
+                '<img src="missing.png" src="present.png">'
+                '<a href="missing.html" href="present.html">Missing</a>'
+                '<img src="present.png" src="also-missing.png">'
+                '<img srcset="missing-first.png 1x" srcset="present.png 1x">'
+                '<video poster="missing-poster.png" poster="present.png"></video>'
+                '<object data="missing-object.svg" data="present.png"></object>'
+                '<img src="" src="present.png">'
+                '<object data data="present.png"></object>'
+                '</body></html>',
+                encoding="utf-8",
+            )
+            errors = [
+                error for error in VERIFY.check_site(site)[3]
+                if error.startswith("index.html:")
+            ]
+        self.assertEqual(errors, [
+            "index.html: empty src on <img>",
+            "index.html: empty data on <object>",
+            "index.html: missing local target: missing.png",
+            "index.html: missing local target: missing.html",
+            "index.html: missing local target: missing-first.png",
+            "index.html: missing local target: missing-poster.png",
+            "index.html: missing local target: missing-object.svg",
+        ])
+
+
 class WebsiteTranslationNamespaceChecks(unittest.TestCase):
     def test_html_breakout_from_foreign_content_keeps_live_text_translatable(self):
         for namespace, content in (
@@ -845,12 +1824,12 @@ class WebsiteTranslationNamespaceChecks(unittest.TestCase):
 
     def test_text_and_entities_follow_the_active_parent_after_breakout(self):
         for content, expected in (
-            ('<svg><img alt="Diagram">Live &amp; caption</svg>', ["Live", "caption"]),
-            ('<math><p>First paragraph</p>Live &amp; caption</math>', ["First paragraph", "Live", "caption"]),
+            ('<svg><img alt="Diagram">Live &amp; caption</svg>', ["Live & caption"]),
+            ('<math><p>First paragraph</p>Live &amp; caption</math>', ["First paragraph", "Live & caption"]),
         ):
             source = f"<main>{content}</main>"
             messages = {("page:guide", text): text for text in expected}
-            messages.update({("page:guide", "Live"): "Texte", ("page:guide", "caption"): "visible"})
+            messages[("page:guide", "Live & caption")] = "Légende & texte"
             with self.subTest(content=content):
                 document = I18N.Document(source)
                 main = next(node for node in document.nodes if node.tag == "main")
@@ -862,7 +1841,7 @@ class WebsiteTranslationNamespaceChecks(unittest.TestCase):
                 )
                 self.assertEqual(
                     I18N.render_prose(source, "guide", messages),
-                    source.replace("Live &amp; caption", "Texte &amp; visible"),
+                    source.replace("Live &amp; caption", "Légende &amp; texte"),
                 )
 
     def test_protected_foreign_content_stays_excluded_after_html_breakout(self):

@@ -206,7 +206,8 @@ describe("executable header parsing", () => {
     const shortHeader = dosMz(128).subarray(0, 27);
     expect(parseExecutableHeader(shortHeader, "x64")).toEqual({
       ok: false,
-      error: "invalid or truncated DOS MZ header",
+      error:
+        "truncated DOS MZ header: 27 bytes available, at least 28 required",
     });
   });
 });

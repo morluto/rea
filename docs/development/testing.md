@@ -106,6 +106,10 @@ or running tests. Check the include and exclude patterns for the intended
 project and move the new file to a matching directory.
 
 Use `--dry-run` to inspect the plan without building or running tests.
+
+`npm run check:changed -- --base upstream/main --dry-run` still runs the
+fast checks first, then prints the changed-test plan for the specified base
+without running those tests.
 For `test:focused`, check both `needsBuild` and `artifactTasks`. Source-only
 selections skip the build. Selecting any boundary, acceptance or process-global
 test sets `needsBuild` to `true`, so the runner prepares `artifacts:skills`
@@ -151,6 +155,8 @@ live process-lineage checks remain required.
 
 The Rust compiler defaults to at most two checker threads. For `--noEmit` checks,
 `--maxMemory 3G` also sets a soft memory target; emit builds do not use that target.
+In project build mode (`--build` or `-b`), the launcher keeps the mode flag first
+and supplies the checker-thread default.
 Explicit compiler arguments can override the defaults. These controls do not
 impose a process-family memory limit. Termux's explicit build, Stryker's compiler
 API dependency, and independent fixture compiler oracles keep their existing
@@ -199,6 +205,9 @@ no compiled-runtime prerequisite, not a fixed time budget.
 
 `npm run lint` prints errors and a warning summary; `npm run jscpd` prints
 duplication statistics. Complete reports remain in `.cache/static-checks/`.
+To check the installed version or see the available options without scanning,
+run `npm run jscpd -- --version` or `npm run lint:typed -- --help`. Neither
+command creates or refreshes a report; an existing report is from the last scan.
 The fast gate uploads them as `static-check-reports`. Full qualification
 uploads duplication diagnostics from the deep job as
 `static-deep-check-reports`, including after that gate fails. On reruns, both
@@ -208,6 +217,11 @@ without the artifacts lock, so it can record hashes while `check:pr` or
 `check:test` already holds that lock. The CI jobs still run the locked
 `check:ci:fast` and `check:ci:deep:job` commands.
 Use `npm run lint:details` or `npm run jscpd:details` for all console diagnostics.
+Use `npm run jscpd -- --list` to list supported formats without replacing the
+last report. Use `--semantic-models` instead for the model list, or `--debug`
+for the merged configuration. To scan a directory named `--list` instead, use
+`npm run jscpd -- -- --list`: npm consumes the first `--`, and jscpd treats
+everything after the second as a path.
 Both duplicate commands scan production and test code using the limit in
 [`.jscpd.json`](https://github.com/morluto/rea/blob/main/.jscpd.json).
 The summary commands preserve checker failures and restore reports from cached
@@ -633,6 +647,25 @@ pre-workspace toolchain probe is `requireLaneToolchain`, which runs each probe
 through `runOwnedCommand` so the tool starts under an owner. Scripts that still
 call `execFile` directly are known debt. Migrate them separately; a new or
 touched verifier uses these helpers.
+
+### Snapshot rollback fixture controls
+
+Run `npm run --silent verify:rollback-fixture` on macOS or Linux with the
+pinned Node.js version. It writes a JSON manifest to stdout after fixture
+cleanup. Redirect stdout to a location outside the fixture when keeping the
+manifest.
+
+The control checks one declared marker file and one owned process before and
+after teardown. It checks the same captured process identity both times and
+reports an unknown state when inspection cannot establish whether that
+process is present. The control passes only when both resources are present
+before teardown and absent afterward.
+
+The manifest records the host OS build source and version. Its
+`local_fixture_cleanup` scope leaves the snapshot ID and guest permission,
+Keychain, quarantine, and credential results unknown. Guest rollback
+qualification needs two restores of the declared snapshot and observations
+of those fixture states after each restore.
 
 ## CodeQL production scope
 
@@ -1488,8 +1521,11 @@ shards; its longer instrumentation is outside this fast budget.
 
 The separate `CI timings` workflow batches recent completed CI and Release runs
 every six hours or on manual dispatch, and snapshots pull-request CI health across
-the preceding twelve hours using full ISO 8601 timestamps within a ten-page
-(1,000-run) API budget. It uploads `ci-job-timings-batch` with raw API pages and
+the preceding twelve hours using full ISO 8601 timestamps within a twenty-page
+request budget. If a search exceeds GitHub's 1,000-run limit, the reporter
+partitions the same time window and reconciles the distinct run IDs against
+the original count and observations. Incomplete coverage stays partial.
+The workflow uploads `ci-job-timings-batch` with raw API pages and
 a normalized point-in-time report for each collected workflow attempt, plus a
 batch manifest describing examined coverage, failures, and limits. Overlapping
 lookback windows may collect an attempt again; identify records by run ID and
@@ -1509,7 +1545,9 @@ placeholder start times, skipped jobs, and missing or invalid timestamps remain
 unknown. The reporter targets each selected run and attempt explicitly.
 Summed job elapsed time is parallel work, not workflow wall time, CPU time,
 memory usage, or billing. Step names identify samples, not complete transfer
-costs. Its queue, execution, and failures are independent of the required gate
+costs. A named install step that starts with `npm ci` contributes its whole
+duration, including any later commands in the same step. The timing collector's
+queue, execution, and failures are independent of the required gate
 and publication. CPU time and peak process-family memory are not measured by this API.
 
 The build job saves portable Turbo outputs across runs. Linux real-system lanes
@@ -1623,6 +1661,10 @@ jobs check them. `EXPLICIT_TEST_OWNERS` binds inputs with a known test suite the
 selector cannot reach by imports or file names. These include non-module CLI
 parity fixtures and the managed pointer rows integration test. Selection falls
 back to the complete suite if a declared owner is missing.
+
+The read-only PR CI health reporter and its type declaration use their declared
+tests on fast pull requests. A change that also touches a shared CI input
+runs the full suite.
 
 The PR falls back to the complete fast suite when it cannot decide:
 

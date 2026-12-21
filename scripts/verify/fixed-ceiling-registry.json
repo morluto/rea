@@ -490,6 +490,19 @@
       "reason": "Bounds the serialized static facts one checkpoint may transfer from a JavaScript analysis worker. It is a resource policy awaiting a caller control."
     }
   },
+  "src/jvm/VineflowerFailure.ts": {
+    "\"The Vineflower diagnostic capture\"": {
+      "class": "pending",
+      "issue": 14237,
+      "reason": "The 4 MiB Vineflower command diagnostic capture is a producer budget without a per-call control. Java source files are published separately."
+    }
+  },
+  "src/jvm/VineflowerFiles.ts": {
+    "\"The JVM inventory metadata budget at REA startup\"": {
+      "class": "derived",
+      "reason": "The path inventory and manifest allowance is 1/32 of the Node.js heap limit at REA startup. It changes when REA starts with a different heap limit."
+    }
+  },
   "src/kuna/KunaCommand.ts": {
     "`The kuna ${subcommand} output buffer`": {
       "class": "pending",
@@ -585,13 +598,6 @@
     "ELF_NOTE_TEXT_ALLOWANCE": {
       "class": "derived",
       "reason": "The note text, hash and scan budget equals the admitted image length plus its decoded section names, so it grows with max_file_bytes and needs no control of its own."
-    }
-  },
-  "src/native/elf/ElfUnwindRangesProvider.ts": {
-    "\"The ELF unwind symbol-name text allowance\"": {
-      "class": "pending",
-      "issue": 14235,
-      "reason": "The 16 MiB symbol-name text decoded for one returned page is a resource policy; a smaller page (limit) stays within it."
     }
   },
   "src/native/parsers/lipo.ts": {

@@ -21,14 +21,22 @@ record in both text and structured content. Read
 `structuredContent.normalized_result` for the
 operation result and `structuredContent.evidence_id` for its identity.
 `raw_result` holds a provider representation distinct from that result, such
-as an upstream tool's original report, and is `null` when there is none. The same
-record is retained in the session bundle. `analysis_profile` is always present:
+as an upstream tool's original report, and is `null` when there is none.
+When REA retains the result, the session bundle contains the same record.
+`analysis_profile` is always present:
 a concrete profile object or `null`; either value participates in semantic
 identity. Records omitting this field are rejected. Pass the returned Evidence
 directly to a compatible comparison tool: complete `analyze_function` Evidence
 can be passed directly to `compare_functions`, and `inspect_artifact` Evidence
 to `compare_artifacts`. Use `get_evidence_bundle` when the task needs broader
 retained session history or an explicit bundle for transfer.
+
+To page through retained Evidence without adding page records to the bundle,
+call `inspect_analysis_view` with a `retained-evidence` source, an
+`evidence-json` view and `retain_page: false`. The reply carries the page's own
+Evidence ID. For the next request, keep the parent ID in `source.evidence_id`
+and copy `normalized_result.coverage.next_offset` into `view.offset`. A null
+offset ends the sequence.
 
 Every successful result an REA tool returns puts all of its facts in
 `structuredContent`, and its first text block is the serialization of that
@@ -37,6 +45,14 @@ content or only text. Failures omit `structuredContent` and carry their facts
 in text (see
 [error recovery and deadline ownership](#error-recovery-and-deadline-ownership)),
 and a forwarded provider tool can append upstream content after REA's value.
+
+An explicit JavaScript application summary can append a second text block
+with a [ready-to-use fact query](../guides/javascript/javascript-application-workflows.md#retained-file-and-native-facts).
+This optional example uses the retained parent ID and leaves the Evidence
+record and first text block unchanged. REA omits it if `inspect_analysis_view`
+is disabled or the example would exceed the MCP response limit. In the
+`hot-cold` profile, load the reader with `discover_tools` before requesting
+the summary to receive the example.
 
 When you omit `detail` on a budgeted tool, a session that retains Evidence
 and offers `inspect_analysis_view` can summarize an oversized result.
@@ -552,7 +568,12 @@ total; historical saved views remain valid.
 `procedure_address`, `procedure_callees`, `procedure_callers`,
 `resolve_containing_procedure`, `get_call_graph` and `xrefs` also accept
 `detail: "summary"`; an omitted `detail` follows the
-[agent result budget](limits-and-recovery.md#agent-result-budget). The summary includes up to the first 64 recorded
+[agent result budget](limits-and-recovery.md#agent-result-budget). The complete
+result is returned inline when it fits. For a larger result, a session that
+retains Evidence and offers `inspect_analysis_view` retains the complete result
+and returns a summary when the summary fits. If it withholds the summary, follow
+`details.reported_limits.agent_budget.next` to page the retained result. Sessions
+without retention return complete Evidence within the transport limit. The summary includes up to the first 64 recorded
 observations within the analysis-view page byte budget (continuing via
 `coverage.next_offset`), exact source parameters and provider/profile identity, relationship
 coverage where recorded, and the retained complete parent's ID. Continue from
@@ -954,6 +975,80 @@ dependency keeps its manifest key apart from its package name. Target-specific
 tables retain their declared condition unevaluated. See
 [offline Cargo manifests](../guides/data/cargo-manifests.md) for identities, source pointers
 and resource bounds.
+
+## Offline JVM field and method declarations
+
+After `open_binary` selects a standalone class, call `inspect_jvm_members`
+with `{"table":"methods","offset":0,"limit":8}` or select `"fields"`.
+Use a class extracted from a JAR when needed. DEX uses the Android tools.
+Each call checks the selected file against its admitted digest and reads
+the selected table without loading any Java code.
+
+Table order, constant-pool indexes, raw flags and original declaration byte
+ranges come from the class. Names and descriptors are decoded from JVM
+modified UTF-8. A decoding failure leaves the affected value null and
+preserves the other observations. Flag labels depend on the table and class
+version. The descriptor identifies overloads without inferring source types.
+
+Use `{"table":"interfaces","name":"java/lang/Runnable"}` to check for a
+direct interface by its exact internal name. Omit `name` to page through
+the interfaces in declaration order.
+Each two-byte entry points to a class constant at `class_index`, whose
+`name_index` points to the internal name. Inherited interfaces require
+inspecting the relevant parent classes or interfaces separately.
+
+Use `{"table":"class_constants","name":"[Ljava/lang/String;"}` to find
+class constants for an array of strings. Omit `name` to page through all
+`CONSTANT_Class` entries, including the class itself and repeated names.
+`index` counts those entries from zero in pool order. `class_index` is
+the original one-based pool slot. The three-byte range covers the tag
+and the two-byte `name_index`. Names can be internal names or array
+descriptors. An unused entry can still appear, and a type mentioned
+only in a descriptor can be absent. This table cannot establish the
+classpath or which classes were loaded.
+
+For fields, methods and references, supply `name` or `descriptor` for an
+exact, case-sensitive match, or both to select one signature, for example
+`{"table":"methods","name":"read","descriptor":"(I)V"}`. Offsets and
+`coverage.total` count confirmed matches. Each row keeps its original
+table index. With filters, `filter_coverage.table_total` counts all
+rows and `filter_coverage.unresolved` counts rows where undecodable
+text prevented a decision. Omit the filters to see those rows.
+
+For methods, set `include_bytecode` to true to inspect the original
+`Code` array. A `present` row has `bytecode.bytes_hex`, its class-file
+byte offset, byte length, SHA-256, stack and local limits, and counts of
+exception handlers and nested attributes. The digest covers only the code
+array. These bytes are observations. REA does not verify instructions or
+infer Java source. An `absent` result means no `Code` attribute was found.
+An `unavailable` result reports duplicate attributes, an unreadable
+attribute name, malformed body framing, or an invalid exception-table entry.
+Each entry must satisfy `start_pc < end_pc <= code_length` and
+`handler_pc < code_length`. A nonzero `catch_type` must name a
+`CONSTANT_Class` entry. Other declarations remain available. Omit this option
+for declarations alone.
+
+The default limit is 32. A page uses the analysis-view row byte budget and
+retains at least one remaining row. `byte_limited` reports an early page end.
+Continue at `coverage.next_offset` until null. Each request produces Evidence
+for that selection. The declaration range includes its attributes.
+
+### Symbolic JVM references
+
+Use `{"table":"references","name":"read","descriptor":"()I"}` to inspect
+symbolic field, method and interface method references in pool order.
+`index` counts only these references from zero. `constant_pool_index`
+is the original one-based slot. Each row preserves the five-byte range,
+the class and name-and-type indexes, and the indexes of the three UTF-8
+values. The `owner` is the class or interface the entry names. A reference
+can be unused or repeated. This table does not resolve a dependency or
+identify instructions, call sites or dynamic targets.
+
+On the references table, `owner` filters by the exact symbolic name.
+For example, `{"table":"references","owner":"java/lang/StringBuilder"}`
+selects references to that class. Combine it with `name` and `descriptor`
+for one member. The query compares decoded names exactly. It does not
+search supertypes, convert dotted names or load dependencies.
 
 ## Offline Windows event log records
 
@@ -1753,8 +1848,10 @@ initial target or loading optional providers. Shutdown cancels the initial open,
 waits for late startup handles, and closes them through the same retryable owner
 as a running server, retaining provider documents. Incoming stdio bytes during
 startup are staged without parsing, within the installed SDK's stdio buffer
-capacity, then handed unchanged to its single framing owner. Exceeding that
-startup capacity ends startup with a transport resource constraint; it has no
+capacity, then sent to its single framing owner before live input. An orderly
+EOF with buffered input lets the server finish startup and drain complete
+requests. EOF with no input to drain cancels startup. Exceeding the startup
+capacity ends startup with a transport resource constraint; it has no
 runtime override. HTTP startup never reads stdin.
 
 stdio is the default transport and the only one that client registrations,
@@ -1766,6 +1863,18 @@ than running beside it. Host and port come from the flags, then `MCP_HOST` and
 as one JSON log line on stderr (`"msg":"MCP transport listening"` with `url`)
 at every `REA_LOG_LEVEL`, because an ephemeral port is otherwise unreachable;
 stdout stays unused.
+
+For IPv6 loopback, pass the bare address to `--host` or `MCP_HOST`.
+
+```sh
+rea mcp --http --host ::1 --port 0
+```
+
+The announced URL includes brackets around the address, for example
+`http://[::1]:62892/mcp`. Give the client the full URL with the actual
+port from stderr. Copying `[::1]` or the entire URL back into `--host`
+fails validation before the listener starts. To request a specific port,
+pass it separately with `--port`.
 
 This endpoint uses plain HTTP without TLS or client authentication. Use it only
 within a trusted local or isolated environment; an explicit non-loopback bind
@@ -2335,14 +2444,23 @@ declared and observed hashes, trust, provenance, path, and unpacked state.
 Verified siblings continue. Comparisons classify the result as a contradiction
 and reconstruction cannot treat it as unchanged.
 
+A JAR manifest CRC32 failure stops inspection by default. With
+`integrity_policy=record-and-continue`, the manifest occurrence has
+`hash_status=unavailable` and no artifact ID. The JAR reports
+`status=unreadable` and `multi_release=null` for a single manifest in a
+complete directory. Use the same policy and an intact entry's occurrence ID
+with `extract_artifact`. The damaged manifest cannot be extracted. CRC32
+failures on other ZIP entries still stop inspection.
+
 `analyze_javascript_application` accepts the same policy in MCP and as
 `--integrity-policy` on both JavaScript CLI routes. Its result returns the
 canonical `integrity_contradictions` records and marks application graph
 coverage partial when any mismatch is continued. Contradicted nested ASARs
 remain opaque.
 
-`extract_artifact` accepts optional `output_root` and `occurrence_ids` inputs.
-The CLI equivalents are `--output-root` and repeatable `--occurrence-id`.
+`extract_artifact` accepts an optional `output_root` and one optional selector,
+`occurrence_ids` or `jar_class`. CLI uses `--output-root`, repeatable
+`--occurrence-id` and `--jar-class`, respectively.
 `output_root` is an absolute path on the REA host: its parent must exist and the
 root must not exist, even as an empty directory or a symbolic link. Omitting it
 keeps the fresh `rea-extracted-<uuid>` directory under Node's temporary directory
@@ -2351,7 +2469,22 @@ the caller owns its later removal. A failed extraction rolls back only its own
 output and reports any cleanup failure.
 An output root inside the source directory, including a symlink alias, is refused.
 
-Obtain exact IDs from the active artifact's inventory. Omitting `occurrence_ids`
+For one class in a complete JAR inventory, use
+`{"jar_class":{"internal_name":"app/Main","java_release":17}}`.
+Supply the case-sensitive slash-separated name without a `.class` suffix.
+For a set of classes at the same release, `internal_name` can be a nonempty
+array of distinct names such as `["app/Main","app/Main$Options"]`. Each name
+must resolve to a distinct regular file. REA resolves the entire selection
+before creating output and lists the files by relative path.
+Java 8 selects the base entry. With a multi-release manifest, later releases
+select the highest eligible stored version, falling back to the base entry
+when no version applies. An unresolved manifest decision, an ambiguous
+winning entry or a non-file winner prevents extraction. For WAR, EAR or
+embedded JAR files, select the exact occurrence and open the extracted
+archive before selecting a class. A selected path identifies stored bytes.
+Inspect the extracted file to establish its actual class identity.
+
+Obtain exact IDs from the active artifact's inventory. Omitting both selectors
 extracts all regular entries exposed by the active reader. An explicit selection
 must be nonempty and unique; unknown IDs, directories, links, the root and nested
 archive members are rejected before output creation. Open the containing archive
@@ -2414,9 +2547,11 @@ attachment. Native checksum verification failures still refuse traversal;
 contradictions.
 
 Occurrences use normalized logical paths for identity and lookup. Optional
-`source_path` retains the original path within the owning reader when Unicode
-NFC or reader admission changes its spelling; it is source evidence, not an
-output destination. New ASAR file occurrences explicitly record the boolean
+`source_path` retains the original path within the owning reader when
+normalization changes its spelling, including Unicode NFC, a leading `./` or a
+trailing slash. For example, a JAR directory named `app/Main.class/` cannot
+supply the stored file `app/Main.class`. Use `source_path` as source evidence
+and the logical path for extraction. New ASAR file occurrences explicitly record the boolean
 `unpacked`: `true` identifies a companion file and `false` identifies a packed
 entry. This field describes archive storage, independently of whether the bytes
 were available or passed integrity verification. Older occurrences may omit it;
@@ -2425,7 +2560,7 @@ omission remains unknown and must not be defaulted to `false`.
 known and differ. If only one value is known, storage comparison is unknown;
 when both are omitted, storage is not compared.
 
-`compare_artifacts` also compares the declarations in the `format_metadata` of <!-- BEGIN:compare-artifacts:compared-format-metadata-kinds -->UnityFS members (`unityfs-entry`), PyInstaller entries
+`compare_artifacts` also compares the declarations in the `format_metadata` of <!-- BEGIN:compare-artifacts:compared-format-metadata-kinds -->JAR entries (`jar-entry`), UnityFS members (`unityfs-entry`), PyInstaller entries
 (`pyinstaller-entry`), Node SEA members (`node-sea-entry`),
 UBI volumes (`ubi-volume`), ESP image segments (`esp-image-segment`), DfuSe elements (`dfuse-element`),
 ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
@@ -2433,7 +2568,12 @@ ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
 .NET resource set entries (`dotnet-resources-entry`), .NET assembly manifest resources (`dotnet-assembly-resource`),
 MetaTrader program resources (`mql-program-entry`), Lua bytecode prototypes
 (`lua-bytecode-entry`), Amiga Hunk entries (`amiga-hunk-entry`) and tar members (`tar-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;
-each format's guide names the compared fields. A changed declaration is a
+each format's guide names the compared fields. Two JARs compare the stored
+UTF-8 lookup name (`stored_name`), even if ZIP display names agree. An
+undecodable name stays unknown. The JAR root records
+`stored_name_overrides: "recorded"` when the reader checked stored names and
+retained differences. Without this marker, a missing override in saved
+Evidence leaves the stored name unknown. A changed declaration is a
 metadata change, including when content is unavailable. A declaration that
 only one side records, or that the other side records as another kind, is
 unknown and adds a limitation. A field that either side could not read is
@@ -2779,9 +2919,22 @@ Recovery instructions recommend runtime settings tools only when `application`
 is advertised; otherwise they explain launch settings and how to widen the scope.
 The server identity digest and
 `rea mcp doctor` tool and prompt inventory derive from the
-same selected scope, so a scoped server reports itself healthy; a scope
-without the `session` family cannot serve `binary_session`, and doctor says
-so explicitly instead of reporting a mismatch. Canonical server-side
+same selected scope. Matching inventory counts alone do not establish
+health. Doctor calls `binary_session` to check request flow and server
+identity. Compare these two checks in a POSIX shell.
+
+```sh
+REA_MCP_TOOL_FAMILIES=javascript-runtime rea mcp doctor --json
+REA_MCP_TOOL_FAMILIES=session,javascript-runtime rea mcp doctor --json
+```
+
+The first exits with status 1 and `healthy: false` even when
+`inventory.tools.expected` equals `inventory.tools.observed`. Look for
+`request-flow` and `server-identity` in `checks`. The second includes
+`session` so both checks can run. These commands test the current runtime
+without changing a client's saved registration.
+
+Canonical server-side
 validation and Evidence semantics are unchanged for
 the tools that remain advertised. The default (unset) advertises the complete
 catalog exactly as before. Saved registrations with an invalid selection
@@ -2887,6 +3040,47 @@ input block order do not change this comparison. The function entry must name a
 known block start in the same address space; an absent or unresolvable entry
 keeps `cfg` unknown, including an empty block inventory. Text from different
 provider identities remains unknown.
+
+`compare_functions` keeps its eight exact dimensions and summary statuses
+unchanged. Set `include_normalized_views: true` to add separate normalized
+pseudocode and assembly views. These views preserve literals and comments,
+replace recognized address-derived identifiers and evidence-supported address
+operands, and retain exact function-relative offsets. Constants, ambiguous
+operands, and names that the dossier reports with a named symbol origin stay
+visible. Every replacement is delimited by U+0000, so literal provider text
+never matches a replacement; text that already contains U+0000 is not
+normalized, and its views are `unknown`. An `unchanged` result means the masked
+text matches, with the same masking counts on both sides; it does not establish
+callee identity or call order. A view is `unknown` when the exact calls
+dimension is unknown and its text masks a listed caller or callee, when its
+text masks an incoming call source, or a call, tail-jump or thunk target, that
+the calls dimension does not compare, or when its line diff stops at
+`max_normalized_diff_edits` (default 10,000 line edits) or
+`normalized_diff_timeout_ms` (default 100 ms), which each view gets in full and
+which are accepted only with `include_normalized_views: true`;
+it then keeps both digests and its masking record, without a text delta, and its
+limitations name the allowance that stopped the diff, or both once the time
+allowance has passed, with effective value and source. The thunk target of a listed caller or callee, or of a referenced
+procedure, counts as uncompared even when it is also a listed endpoint, and a
+comparison of one Evidence record with itself skips both endpoint conditions
+because its two projections are identical. Recognizing named symbols written
+with a qualifier examines at most `max_named_symbol_code_units` code units per
+side (default 1,000,000, shared by its pseudocode and then its assembly
+projection, accepted only with `include_normalized_views: true`). Once either
+side has spent it, as a long chain of repeated qualifiers can, a view is
+`unknown` without projected facts; its limitations name the allowance, its
+effective value and source, and that the next call can raise it. The comparison
+Evidence records each of these allowances only when the caller sets it.
+Each view returns its applied masking rules, counts, limitations, and both
+source Evidence links. Reconstruction claims and static/runtime function
+selectors can name `pseudocode_normalized` or `assembly_normalized` only when
+the selected comparison was created with these views; otherwise the request is
+`invalid_request`.
+
+In the recorded Ghidra 12.1.4 control, four of twelve relocation-only
+comparisons reported `unchanged`. The other eight reported `unknown` because
+the call evidence could not establish whether the masked callees matched.
+[Recorded comparison results](https://github.com/morluto/rea/pull/6970)
 
 The `calls` and `references` dimensions share endpoint identity and name
 ambiguity rules. Calls retain procedure entry coordinates and direction;

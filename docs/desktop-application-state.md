@@ -352,3 +352,22 @@ each, with counts):
   the table has none.
 - `content` for binary files, and `unreadable` when either version has no
   view.
+
+`created`, `deleted`, `content`, `format` and `unreadable` changes do not
+enumerate added, removed or changed entries: their lists and counts are zero
+and `complete` is false, so the zero counts mean none were enumerated, not
+that nothing changed. Read the versions' views for what a created or deleted
+file held. An enumerated change is likewise incomplete when either view was
+truncated or held an unread table.
+
+For a `lines` change, all three counts can be zero even with
+`complete: true` and different file digests. For example, reversing the
+lines `milk` and `eggs` preserves the number of occurrences of each line.
+Check `versions[].sha256` for byte changes and `versions[].view.lines`
+for the retained order.
+
+With `--view-policy '{"text_lines":1}'`, the same reversal reports
+`milk` removed and `eggs` added, with `complete: false`. Only the first
+line of each version was compared. Raise `text_lines` to cover both
+versions before interpreting those counts as additions or removals
+from the file.

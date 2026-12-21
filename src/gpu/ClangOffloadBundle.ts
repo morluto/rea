@@ -30,7 +30,8 @@ import {
 } from "./AmdGpuTarget.js";
 export const CLANG_BUNDLE_MAGIC = Buffer.from("__CLANG_OFFLOAD_BUNDLE__");
 export const CCOB_MAGIC = Buffer.from("CCOB");
-const CLANG_BUNDLE_HEADER_BYTES = 32;
+export const CLANG_BUNDLE_HEADER_BYTES = 32;
+export const CCOB_MIN_HEADER_BYTES = 20;
 const CLANG_BUNDLE_ENTRY_BYTES = 24;
 const HIP_BUNDLE_FORMAT = "hip-bundle";
 export const readClangBundleDirectory = async (
@@ -178,7 +179,7 @@ export const readCcobHeader = (
       format: HIP_BUNDLE_FORMAT,
       offset,
       availableBytes: bytes.length,
-      requiredBytes: 20,
+      requiredBytes: CCOB_MIN_HEADER_BYTES,
     });
   const reader = new BinaryReader(bytes, true, "ccob");
   const version = reader.u16(4);

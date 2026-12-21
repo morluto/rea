@@ -8,6 +8,7 @@ import {
   MCP_HTTP_PORT_CONSTRAINT,
   mcpAllowedHostsTextSchema,
   mcpHttpListenerPortSchema,
+  mcpHttpHostSchema,
   mcpHttpPortSchema,
 } from "../config/mcpHttpEndpoint.js";
 
@@ -15,9 +16,7 @@ const MCP_HTTP_OPTIONS = z.object({
   http: z
     .boolean()
     .describe("Serve the MCP catalog over streamable HTTP at /mcp, not stdio"),
-  host: z
-    .string()
-    .min(1)
+  host: mcpHttpHostSchema
     .optional()
     .describe("Listener address; default MCP_HOST, else 127.0.0.1"),
   port: mcpHttpListenerPortSchema
@@ -66,8 +65,8 @@ export const validateMcpHttpCommand = (
 ): McpHttpArguments => {
   if (command.kind === "help") return { ok: false, help: true };
   if (command.kind === "invalid") return invalid(command.message);
-  const host = command.host?.trim();
-  if (host !== undefined && host.length === 0)
+  const host = MCP_HTTP_OPTIONS.shape.host.safeParse(command.host);
+  if (!host.success)
     return invalid("--host must be a non-empty host name or IP address");
   const portText = command.port;
   const port =
@@ -88,7 +87,7 @@ export const validateMcpHttpCommand = (
     );
   return {
     ok: true,
-    ...(host === undefined ? {} : { host }),
+    ...(host.data === undefined ? {} : { host: host.data }),
     ...(port === undefined ? {} : { port: port.data }),
     ...(allowedHosts === undefined ? {} : { allowedHosts: allowedHosts.data }),
   };

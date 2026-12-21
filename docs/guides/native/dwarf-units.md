@@ -45,15 +45,36 @@ sections decompress in turn, the refusal reports no `required_value`. Mach-O sec
 `omissions` gives one row per section name and reason, with a count when
 several sections share it.
 
-`units` lists the requested page. `offset` and `limit` select that page, and
-`page.next_offset` names the next page's `offset`, or is null when the page
-reaches `total_units`. `total_units` counts every framed unit in this file. Each unit
-row gives its offset inside decompressed `.debug_info`, DWARF version, unit
+The request `offset` counts units from zero. For example, in a file with
+three units, `--offset 1 --limit 1` selects the second. If that unit starts
+29 bytes into decompressed `.debug_info`, `units[0].offset` is 29. To read
+the third unit, pass `--offset 2` using `page.next_offset`. This works even
+when compression leaves `units[0].file_offset` null.
+
+`total_units` counts every framed unit in this file. `page.next_offset` is
+null when the page reaches that total. Each unit row gives its byte offset
+inside decompressed `.debug_info`, DWARF version, unit
 type when the header has one, address size, name, `comp_dir`, producer,
 language code and DWARF 5 language name, `dwo_name`, `stmt_list`, and whether
 `DW_AT_low_pc` is present. `file_offset` is null when `.debug_info` is
 compressed. Per-unit decode problems are `issues`. The walk continues when the
 unit length still frames the next unit.
+
+## Distinguish an empty unit name from a missing one
+
+Inspect `units[].name.state` before filtering compile units by source
+file. A blank name in a text listing can represent three different
+results from `inspect-dwarf-units --json`.
+
+| Root DIE observation                         | `name.state` | `name.value` |
+| -------------------------------------------- | ------------ | ------------ |
+| `DW_AT_name` contains an empty inline string | `present`    | `""`         |
+| The abbreviation declares no `DW_AT_name`    | `absent`     | `null`       |
+| The abbreviation code has no definition      | `unknown`    | `null`       |
+
+A single framed unit can give `complete` coverage in all three cases.
+In the last case, check the unit's `issues` for `unknown_abbrev_code`.
+The reader could not determine which attributes the DIE declares.
 
 ## Coverage and limits
 
@@ -70,8 +91,26 @@ is absent. For ELF and PE, the limitations then name
 whether `.gnu_debuglink` was observed. `.gnu_debuglink` contents and GNU build-id
 notes are not decoded here.
 
+For example, run `rea inspect-dwarf-units program --limit 1 --json` on an
+ELF file containing two DWARF 4 units. A problem in the first unit can
+affect whether the second is reachable.
+
+| First unit                                | `coverage.status` | `total_units` | `page.next_offset` |
+| ----------------------------------------- | ----------------- | ------------- | ------------------ |
+| Valid length, undefined abbreviation code | `complete`        | 2             | 1                  |
+| Declared length runs past the section end | `partial`         | 0             | `null`             |
+
+In the first case, `units[0].issues` reports `unknown_abbrev_code` and
+`units[0].name.state` is `unknown`. Use `--offset 1` to read the second
+unit. In the second case, `units` is empty and `coverage.reason` identifies
+the failed length at section offset zero. Check that reason before
+concluding the file contains no compile units.
+
 Child DIEs, types, functions, line tables, and location expressions are not
-read. An unknown DWARF form becomes a unit issue that names the form code.
+read. An attribute pair with only one of its name and form zero becomes a unit
+issue `abbrev_malformed`; an attribute list ends only with a pair whose name and
+form are both zero. An unknown nonzero DWARF form becomes a unit issue that
+names the form code.
 `DW_AT_str_offsets_base` is applied to `strx` indexes in the same DIE
 regardless of attribute order. `dwo_name` reads `DW_AT_dwo_name` and the GNU
 `DW_AT_GNU_dwo_name`.

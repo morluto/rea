@@ -41,10 +41,22 @@ registration, save it once with
 `rea config --set REA_KUNA_COMMAND=/absolute/path/to/kuna`. An environment value
 still wins over the saved one.
 
+In `rea doctor --provider kuna --json`, find Kuna in `providerInspections`.
+`configured: true` means the effective `REA_KUNA_COMMAND` is nonempty.
+If `available` is false, check the `installation` code before changing the path:
+
+- On Linux and macOS, `not_configured` means the command is unset or empty.
+  With `executable_missing`, check the configured path on the host running REA.
+- On native Windows, `unsupported_host` takes precedence even if the command is
+  empty. Doctor reports the same `configured` value in the check's
+  `details.configured` and skips the executable probe. Follow
+  [Windows with WSL2](#windows-with-wsl2) and run doctor there.
+
 Doctor and runtime share one readiness decision: valid Kuna settings and a
 `REA_KUNA_COMMAND` that is an executable regular file. Doctor reports it as the
-`installation` check, and the provider is available when it passes. Doctor also
-reports two health checks beside it that do not decide availability: `version`
+`installation` check. If it fails, doctor stops there. If it passes, the
+provider is available and doctor reports two additional health checks
+that do not decide availability. The `version` check
 runs `kuna --version` and fingerprints the executable, and `cache` inspects the
 cache root without creating it. Runtime does not run these probes when it
 reports availability; opening a target runs the version probe. `rea setup`
@@ -88,7 +100,7 @@ workflows. Early single-function results have their own source limitation.
 
 A single-function decompile, inventory, string, graph or xref run that exceeds its deadline fails as `provider_timeout`, naming the setting that owns the deadline. Change the reported budget for newly accepted operations with `update_analysis_settings` using `kuna.function_timeout_ms` or `kuna.project_timeout_ms`. A project export that exceeds `REA_KUNA_PROJECT_TIMEOUT_MS` is an export failure instead: requests that need the export report `capability_unavailable` with the export's own retry guidance.
 
-PE/COFF (x86-64) is admitted beside ELF and thin Mach-O executables for x86-64, AArch64 and ARM; universal Mach-O is still rejected with a typed reason. A PE opens at its own header image base and `.pdata` bounds are kuna's, not REA's. Kuna still runs only on Linux and macOS: a native Windows host is refused before any target is opened. See [Windows with WSL2](#windows-with-wsl2) for running REA and Kuna inside WSL2.
+ELF and thin Mach-O executables are admitted for x86-64, AArch64 and ARM. PE/COFF is admitted only for x86-64; a PE image for another architecture, including 32-bit x86, reports `architecture_unsupported` before a child starts. Universal Mach-O is still rejected with a typed reason. A PE opens at its own header image base and `.pdata` bounds are kuna's, not REA's. Kuna still runs only on Linux and macOS: a native Windows host is refused before any target is opened. See [Windows with WSL2](#windows-with-wsl2) for running REA and Kuna inside WSL2.
 
 ## What Kuna answers
 
