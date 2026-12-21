@@ -35,6 +35,16 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
     createElement: makeElement,
   };
   t.after(() => delete globalThis.document);
+  const numberedSteps = ["ar", "fa"].flatMap((lang) => {
+    const step = lang === "ar" ? "الخطوة" : "گام";
+    const format = new Intl.NumberFormat(lang === "ar" ? "ar-EG" : "fa-IR");
+    return Array.from({ length: 10 }, (_, digit) => ({
+      lang,
+      heading: `${step} ${format.format(digit)}`,
+      query: `${step} ${digit}`,
+      id: `${lang}-${digit}`,
+    }));
+  });
   let attempts = 0;
   t.mock.method(globalThis, "fetch", async (url) => {
     if (++attempts <= 2) return { ok: false, statusText: "Offline" };
@@ -61,6 +71,7 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
               "Que se passe-t-il quand vous cliquez sur Exporter ?",
               "browser-fr",
             ],
+            ...numberedSteps.map(({ heading, id }) => [heading, id]),
             ["3. REA را متصل کنید", "agent"],
             ["2. اسأل أين يُكتب ملف CSV", "csv-ar"],
             ["پیکربندی", "setup"],
@@ -120,6 +131,11 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
   assert.deepEqual(await lookup("2. কোডিং"), ["#choose-agent"]);
   assert.deepEqual(await lookup("২. CSV"), ["#ask", "#csv-ar"]);
   assert.deepEqual(await lookup("৩. CSV"), []);
+  for (const { lang, heading, query, id } of numberedSteps) {
+    document.documentElement.lang = lang;
+    assert.deepEqual(await lookup(query), ["#" + id]);
+    assert.ok(list.children[0].children[0].textContent.startsWith(heading));
+  }
   document.documentElement.lang = "ml";
   assert.deepEqual(await lookup("ഡെസ്ക്ടോപ്പ്"), ["#desktop"]);
   assert.deepEqual(await lookup("ഡെസ്\u200cക്\u200cടോപ്പ്"), ["#desktop"]);
