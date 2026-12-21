@@ -1,13 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fc, it as fcIt } from "@fast-check/vitest";
 
 import type { JsonValue } from "../domain/jsonValue.js";
+import * as jsonSerialization from "../domain/jsonSerialization.js";
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
   carriesTargetContentMarker,
   encodeToolResult,
   errorTextWireBytes,
+  measureMcpResultWithinBudget,
   mcpResultStringAllowance,
   MCP_RESULT_STRING_LIMIT,
   TARGET_CONTENT_RESULT_META,
@@ -16,6 +18,57 @@ import {
 const projectedResult = (candidate: JsonValue) => ({
   content: [{ type: "text", text: JSON.stringify(candidate) }],
   structuredContent: candidate,
+});
+
+describe("MCP result measurement", () => {
+  it.each([
+    ["plain", { rows: [{ label: "hello", count: 2 }] }],
+    ["unicode", ["中文", "😀", "\ud800", '"\\\n']],
+    ["long", ["x".repeat(8191) + "😀" + '中文\n"'.repeat(20000)]],
+    [
+      "wide",
+      Array.from({ length: 400 }, (_, i) => ({ i, text: `row "\u0000" ${i}` })),
+    ],
+  ] as const)("reports the exact bytes for %s values", (_name, value) => {
+    const exact = Buffer.byteLength(JSON.stringify(value));
+    expect(measureMcpResultWithinBudget(value, exact)).toEqual({
+      ok: true,
+      bytes: exact,
+    });
+    const over = measureMcpResultWithinBudget(value, exact - 1);
+    expect(over.ok).toBe(false);
+    if (over.ok) throw new Error("Expected an over-budget measurement");
+    expect(over.bytesAtLeast).toBeGreaterThan(exact - 1);
+    expect(over.bytesAtLeast).toBeLessThanOrEqual(exact);
+    expect(over.constraint).toBe("receive-buffer");
+  });
+
+  it("measures without materializing streamed JSON text", () => {
+    const value = {
+      rows: Array.from({ length: 200 }, (_, i) => ({
+        i,
+        text: `row ${i} "quoted" \\ 中文 😀`,
+      })),
+    };
+    const exact = jsonSerialization.jsonByteLength(value);
+    const parts = vi.spyOn(jsonSerialization, "jsonParts");
+    const buffered = vi.spyOn(jsonSerialization, "bufferedJsonParts");
+    try {
+      expect(measureMcpResultWithinBudget(value, exact)).toEqual({
+        ok: true,
+        bytes: exact,
+      });
+      expect(measureMcpResultWithinBudget(value, exact - 1)).toMatchObject({
+        ok: false,
+        constraint: "receive-buffer",
+      });
+      expect(parts).not.toHaveBeenCalled();
+      expect(buffered).not.toHaveBeenCalled();
+    } finally {
+      parts.mockRestore();
+      buffered.mockRestore();
+    }
+  });
 });
 
 describe("MCP result encoding budget", () => {
