@@ -38,6 +38,8 @@ function initializeGuideSearch() {
       .replaceAll(/[‘’]/g, "'")
       .replaceAll(/«\s?|\s?»|[“”„「」]/gu, '"')
       .toLocaleLowerCase(locale());
+    if (/^hi(?:-|$)/i.test(locale()))
+      return normalized.replaceAll(/([कखगजफ])\u093c/gu, "$1");
     return /^ru(?:-|$)/i.test(locale())
       ? normalized.replaceAll("ё", "е")
       : normalized;
