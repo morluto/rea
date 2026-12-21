@@ -564,8 +564,9 @@ witness stage; see [witnessing](desktop-build-witness.md#witness).
 ## Typed views
 
 The exported readers use the [state view](desktop-application-state.md)
-formats and effective `view_policy`. Check that policy for file size,
-SQLite table and row limits, parsed values, text, and archive bounds.
+formats and the effective limits from `--view-policy`. Check that policy
+for file size, SQLite table and row limits, parsed values, text, and archive
+bounds.
 The selected `file_bytes` also applies before admission of scrubbed seed
 task views, independently of how many bytes the export can copy.
 
