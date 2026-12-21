@@ -1,8 +1,9 @@
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import {
+  type JsonValue,
   countJsonValues,
   equalJsonValues,
   jsonObjectSchema,
@@ -400,4 +401,37 @@ describe("serialized JSON values", () => {
     ])
       expect(serializedJsonValueSchema.safeParse(rejected).success).toBe(false);
   });
+});
+
+it("compares shared JSON pairs without expanding every path", () => {
+  const make = (leaf: JsonValue): JsonValue => {
+    let value = leaf;
+    for (let i = 0; i < 12; i++) value = { branches: [value, value] };
+    return value;
+  };
+  const leaf = { id: 1 };
+  const left = make(leaf);
+  const right = make({ id: 1 });
+  const keys = vi.spyOn(Object, "keys");
+  let visits: number;
+  try {
+    const equal = equalJsonValues(left, right);
+    visits = keys.mock.calls.filter(([object]) => object === leaf).length;
+    expect(equal).toBe(true);
+  } finally {
+    keys.mockRestore();
+  }
+  expect(visits).toBe(1);
+});
+
+it("distinguishes different partners and does not reuse a previous comparison", () => {
+  const left = { id: 1 };
+  const right = { id: 1 };
+  const other = { id: 1 };
+  const shared = [left, left, left];
+  const split = [right, other, right];
+  expect(equalJsonValues(shared, split)).toBe(true);
+  other.id = 2;
+  expect(equalJsonValues(shared, split)).toBe(false);
+  expect(equalJsonValues(split, shared)).toBe(false);
 });

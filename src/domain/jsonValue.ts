@@ -7,16 +7,20 @@ import { setJsonProperty } from "../kernel/setJsonProperty.js";
 export const MAX_JSON_DEPTH = 1000;
 
 export type JsonValue =
-  | string
-  | number
-  | boolean
-  | null
-  | JsonValue[]
-  | { [key: string]: JsonValue };
+  string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 
 export const equalJsonValues = (
   left: JsonValue | undefined,
   right: JsonValue | undefined,
+): boolean => equalJsonPair(left, right, [], 0);
+
+type ComparedPair = { left: object; right: object };
+
+const equalJsonPair = (
+  left: JsonValue | undefined,
+  right: JsonValue | undefined,
+  previous: ComparedPair[],
+  depth: number,
 ): boolean => {
   if (left === right) return true;
   if (
@@ -26,10 +30,18 @@ export const equalJsonValues = (
     typeof right !== "object"
   )
     return false;
+  const pair = previous[depth];
+  if (pair === undefined) previous.push({ left, right });
+  else {
+    if (pair.left === left && pair.right === right) return true;
+    pair.left = left;
+    pair.right = right;
+  }
   if (Array.isArray(left)) {
     if (!Array.isArray(right) || left.length !== right.length) return false;
     for (let index = 0; index < left.length; index++)
-      if (!equalJsonValues(left[index], right[index])) return false;
+      if (!equalJsonPair(left[index], right[index], previous, depth + 1))
+        return false;
     return true;
   }
   if (Array.isArray(right)) return false;
@@ -38,7 +50,7 @@ export const equalJsonValues = (
   for (const key of keys)
     if (
       !Object.prototype.propertyIsEnumerable.call(right, key) ||
-      !equalJsonValues(left[key], right[key])
+      !equalJsonPair(left[key], right[key], previous, depth + 1)
     )
       return false;
   return true;
