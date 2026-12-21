@@ -59,6 +59,15 @@ and record a typed unsupported-compression refusal; Distribution, PackageInfo
 and Scripts inventory still appear. `Bom` is reported by presence and size
 only.
 
+For a cpio hard link, `format_metadata.extracted_size` can differ from
+the size in its own odc header. For example, take two regular files with
+device 7, inode 12 and link count 2. If `alias.txt` has no stored body
+and `original.txt` follows with eight bytes, both occurrences report
+eight bytes and extraction writes the same contents to both paths.
+Changing only the alias's device to 8 leaves it empty. Compare the
+device as well as the inode before attributing a size difference to
+missing data.
+
 When the TOC names a signature or x-signature, inventory reports the
 algorithm and the embedded certificate subject's and issuer's common names
 through `node:crypto` `X509Certificate`. Verification is always
