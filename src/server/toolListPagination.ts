@@ -159,6 +159,15 @@ export const paginateToolsList = (
   )
     return message;
   const tools = message.result.tools as readonly unknown[];
+  let parsedCursor: ToolListCursor | undefined;
+  if (cursor !== undefined) {
+    parsedCursor = decodeToolListCursor(cursor);
+    if (parsedCursor === undefined)
+      return toolsListCursorError(
+        message,
+        "Invalid tools/list cursor. Restart tools/list without a cursor.",
+      );
+  }
   if (
     cursor === undefined &&
     measureMcpResultWithinBudget(message, budget.bytes).ok
@@ -166,26 +175,20 @@ export const paginateToolsList = (
     return message;
   const digest = toolListDigest(tools);
   let offset = 0;
-  if (cursor !== undefined) {
-    const parsed = decodeToolListCursor(cursor);
-    if (parsed === undefined)
-      return toolsListCursorError(
-        message,
-        "Invalid tools/list cursor. Restart tools/list without a cursor.",
-      );
-    if (parsed.digest !== digest)
+  if (parsedCursor !== undefined) {
+    if (parsedCursor.digest !== digest)
       return toolsListCursorError(
         message,
         "The tool catalog changed while listing tools. Restart tools/list without a cursor.",
       );
-    if (parsed.offset >= tools.length)
+    if (parsedCursor.offset >= tools.length)
       return toolsListCursorError(
         message,
         "The tools/list cursor is past the end of the catalog. Restart tools/list without a cursor.",
       );
-    offset = parsed.offset;
+    offset = parsedCursor.offset;
   }
-  if (cursor !== undefined && offset === 0) {
+  if (parsedCursor !== undefined && offset === 0) {
     const fits = measureMcpResultWithinBudget(message, budget.bytes);
     if (fits.ok) return message;
   }

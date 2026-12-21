@@ -252,6 +252,32 @@ describe("tools/list refusal and recovery", () => {
     }
   });
 
+  it("rejects a malformed cursor without hashing the catalog", () => {
+    const tools = Array.from({ length: 4 }, (_, index) =>
+      listedTool(`malformed_cursor_${String(index)}`, "x".repeat(200)),
+    );
+    const message = toolsListMessage(tools);
+    const digest = vi.spyOn(canonicalDigest, "digestCanonicalValue");
+    try {
+      const refused = paginateToolsList(
+        message,
+        "rea-tools-list:malformed",
+        pageBudget(1024),
+      );
+      expect(refused).toMatchObject({
+        error: {
+          code: -32602,
+          message: expect.stringContaining("Invalid tools/list cursor"),
+        },
+      });
+      expect(
+        digest.mock.calls.filter(([, context]) => context === "tools/list"),
+      ).toHaveLength(0);
+    } finally {
+      digest.mockRestore();
+    }
+  });
+
   it("rejects a stale cursor after the catalog changes", async () => {
     const { server, registered } = createPagedCatalogServer();
     const { client, replies, close } = await connect(server);
