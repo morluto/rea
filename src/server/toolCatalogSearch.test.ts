@@ -113,6 +113,22 @@ describe("rankCatalogToolMatches", () => {
       "import_managed_reconstruction",
     ]);
   });
+
+  it("scores name matches case-insensitively", () => {
+    expect(
+      rankCatalogToolMatches(
+        [
+          createSearchableCatalogTool(
+            "alpha_helper",
+            "Inspect Decompile results.",
+          ),
+          createSearchableCatalogTool("GetDecompile", "Run target."),
+        ],
+        ["decompile"],
+        "all",
+      ),
+    ).toEqual(["GetDecompile", "alpha_helper"]);
+  });
 });
 
 describe("suggestAdvertisedTools", () => {
