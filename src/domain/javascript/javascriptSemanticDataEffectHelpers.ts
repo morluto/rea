@@ -260,6 +260,11 @@ const builtinDataEffectCallablePathWithAuthority = (
         );
   }
   const converted = convertedBuiltinOrigin(callee, state, allowCandidate);
+  if (
+    converted !== undefined &&
+    convertedModuleMayBeMarked(converted, callee, state)
+  )
+    return null;
   const required =
     converted ??
     (allowCandidate ? semanticRequireOriginCandidate : semanticRequireOrigin)(
@@ -271,20 +276,15 @@ const builtinDataEffectCallablePathWithAuthority = (
     return specifiers.some(
       (specifier) => specifier.replace(/^node:/u, "") === origin.specifier,
     ) &&
-      ![
+      !requiredModuleChanged(
+        required.specifier,
         required.importedPath,
-        ...(converted === undefined ? [] : [["__esModule"]]),
-      ].some((path) =>
-        requiredModuleChanged(
-          required.specifier,
-          path,
-          callee,
-          state,
-          true,
-          undefined,
-          allowCandidate,
-          allowCandidate && required.loaderAuthority !== "candidate",
-        ),
+        callee,
+        state,
+        true,
+        undefined,
+        allowCandidate,
+        allowCandidate && required.loaderAuthority !== "candidate",
       )
       ? origin.importedPath
       : null;
@@ -430,6 +430,21 @@ const convertedBuiltinOrigin = (
     ? origin
     : undefined;
 };
+
+const convertedModuleMayBeMarked = (
+  origin: JavaScriptModuleOrigin,
+  node: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+): boolean =>
+  requiredModuleChanged(
+    origin.specifier,
+    ["__esModule"],
+    node,
+    state,
+    true,
+    undefined,
+    origin.loaderAuthority === "candidate",
+  );
 
 const semanticBoundMemberPath = (
   node: t.Node,
@@ -1224,6 +1239,7 @@ export const semanticProcessObjectIdentity = (
     return builtinNamespaceOrigin(converted).specifier !== "process" ||
       converted.importedPath.length !== 1 ||
       converted.importedPath[0] !== family ||
+      convertedModuleMayBeMarked(converted, node, state) ||
       requiredModuleChanged(
         "process",
         selected,

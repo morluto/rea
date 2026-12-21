@@ -22,6 +22,13 @@ const moduleHelper = (source: string): ModuleHelperPattern => ({
   builtinOnly: false,
 });
 
+export const TYPESCRIPT_HELPER_NAMES: ReadonlySet<string> = new Set([
+  "__createBinding",
+  "__importDefault",
+  "__importStar",
+  "__setModuleDefault",
+]);
+
 const ARRAY_ITERATION = [["Array", "prototype", "Symbol.iterator"]];
 const TYPESCRIPT_READS = [
   ["Object", "defineProperty"],

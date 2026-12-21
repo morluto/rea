@@ -52,6 +52,7 @@ import { semanticConsumerMemo } from "./javascriptSemanticConsumer.js";
 import {
   MODULE_HELPER_PARTS,
   MODULE_WRAPPERS,
+  TYPESCRIPT_HELPER_NAMES,
   type ModuleHelperPattern,
 } from "./javascriptModuleInteropPatterns.js";
 
@@ -1055,7 +1056,9 @@ const helperImplementation = (
     !t.isLogicalExpression(left, { operator: "&&" }) ||
     !t.isThisExpression(left.left) ||
     !t.isMemberExpression(left.right, { computed: false }) ||
-    !t.isThisExpression(left.right.object)
+    !t.isThisExpression(left.right.object) ||
+    !t.isIdentifier(left.right.property) ||
+    !TYPESCRIPT_HELPER_NAMES.has(left.right.property.name)
   )
     return undefined;
   for (const statement of state.program.body) {
@@ -1280,17 +1283,13 @@ export const semanticConvertedModuleReferences = (
   | undefined => {
   const converted = moduleConversionsFor(state).conversion(node);
   if (converted === undefined) return undefined;
-  const { input, identity, defaultOnly } = converted;
+  const { input, identity } = converted;
   const [selected] = path;
   const dynamic = selected === null || typeof selected === "object";
   return [
     ...(!identity && (selected === "default" || dynamic)
       ? [{ node: input, path: path.slice(1) }]
       : []),
-    ...(selected === undefined ||
-    identity ||
-    (selected !== "default" && !defaultOnly)
-      ? [{ node: input, path }]
-      : []),
+    { node: input, path },
   ];
 };

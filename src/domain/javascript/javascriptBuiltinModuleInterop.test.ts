@@ -251,6 +251,10 @@ describe("Unproven builtin module interop", () => {
       `exports.__importDefault = other; ${TYPESCRIPT_IMPORT_DEFAULT} ${convert} ${read}`,
     ],
     [
+      "a helper hidden by an inherited property",
+      `${TYPESCRIPT_IMPORT_DEFAULT.replace("this.__importDefault", "this.toString")} ${convert} ${read}`,
+    ],
+    [
       "a helper defined after unknown code",
       `other(module.exports); ${TYPESCRIPT_IMPORT_DEFAULT} ${convert} ${read}`,
     ],
@@ -339,6 +343,28 @@ describe("Unproven builtin module interop", () => {
     expect(spawns(`${DEFAULT} ${direct}`)).toBe(1);
     expect(spawns(`${DEFAULT} cp.default.spawn = other; ${direct}`)).toBe(0);
     expect(spawns(`${DEFAULT} other(cp); ${direct}`)).toBe(0);
+    expect(
+      spawns(
+        `require("child_process").__esModule = true; ${DEFAULT} cp.spawn = other; ${direct}`,
+      ),
+    ).toBe(0);
+  });
+
+  it.each([
+    ["namespace read", "p.default.env.TOKEN"],
+    ["argument read", "p.default.argv[2]"],
+    ["alias read", "copy.env.TOKEN"],
+    ["direct read", '__importDefault(require("process")).default.env.TOKEN'],
+  ])("leaves a marked process unresolved: %s", (_name, value) => {
+    const reads = (change: string): number =>
+      analyzeCommonJsSemanticFixture(
+        `${TYPESCRIPT_IMPORT_DEFAULT} ${change}
+         const p = __importDefault(require("process")); const copy = p.default;
+         const value = ${value};`,
+      ).configurationOperations.length;
+    expect(reads("")).toBe(1);
+    expect(reads('require("process").__esModule = true;')).toBe(0);
+    expect(reads('require("fs").__esModule = true;')).toBe(1);
   });
 
   it.each([
