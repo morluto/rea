@@ -526,6 +526,11 @@ const remember = (discovered, path, name, node, force = false) => {
   if (current.read !== read) current.read = "unknown";
 };
 
+const mayContainNumericLimit = (source) =>
+  source.includes(LIMIT_NAME_PREFIX) ||
+  source.includes(ENVIRONMENT_PROPERTY) ||
+  source.includes("\\");
+
 export const discoverNumericLimitUses = (files) => {
   const discovered = new Map();
   const unresolved = [];
@@ -533,12 +538,7 @@ export const discoverNumericLimitUses = (files) => {
   for (const file of files) {
     const relativePath = file.path.split(sep).join("/");
     if (relativePath === NUMERIC_LIMIT_DECLARATION) continue;
-    if (
-      !file.source.includes(LIMIT_NAME_PREFIX) &&
-      !file.source.includes(ENVIRONMENT_PROPERTY) &&
-      !file.source.includes("\\")
-    )
-      continue;
+    if (!mayContainNumericLimit(file.source)) continue;
     const sourceFile = ts.createSourceFile(
       relativePath,
       file.source,
@@ -1356,10 +1356,14 @@ if (direct) {
   const discovered = discoverNumericLimitUses(
     await mapWithConcurrency(
       await listFiles(join(root, "src")),
-      async (path) => ({
-        path: relative(root, path),
-        source: await readFile(path, "utf8"),
-      }),
+      async (path) => {
+        const source = await readFile(path, "utf8");
+        // Release unrelated text before the remaining reads finish.
+        return {
+          path: relative(root, path),
+          source: mayContainNumericLimit(source) ? source : "",
+        };
+      },
     ),
   );
 
