@@ -12,7 +12,6 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 const LIMIT = 4 * 1024 * 1024;
 const OVERSIZED = "oversized.ldefs";
 
-// Count bytes delivered from the oversized definition, whichever read API is used.
 const { readBytes } = vi.hoisted(() => ({ readBytes: { value: 0 } }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
@@ -66,7 +65,6 @@ it("reads an exact-limit definition while skipping its oversized sibling with bo
   expect(
     await readGhidraLanguageCatalog(root, new ArtifactResourceScope()),
   ).toEqual({
-    // The digest covers every byte up to the limit, padding included.
     definitions: [
       catalogLanguage(
         "edge:LE:32:default",
@@ -94,7 +92,6 @@ it("follows a symlinked definition file", async () => {
     root,
     new ArtifactResourceScope(),
   );
-  // The entry names the link the installation lists, not its target.
   expect(catalog.definitions).toEqual([
     catalogLanguage(
       "link:LE:32:default",

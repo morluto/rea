@@ -37,27 +37,22 @@ import { DEBIAN_PACKAGE_NAME } from "./debianPackageFile.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import { PYTHON_BUILD_ARCHIVE } from "./appBuildArchive.js";
 
-/** The Node.js release the build layer runs REA with: the one REA pins. */
-export const BUILD_NODE_VERSION = "24.22.1";
-/** SHA-256 of each architecture's Node.js tarball, from the release's SHASUMS256.txt. */
+export const BUILD_NODE_VERSION = "24.24.0";
 const NODE_TARBALLS = [
   {
     arch: "amd64",
     platform: "linux-x64",
-    sha256: "6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa77095e6",
+    sha256: "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17",
   },
   {
     arch: "arm64",
     platform: "linux-arm64",
-    sha256: "dbabf7a1cbf947e6059ffad2c27b80041db97dea1e553b62afdee7f13fca336e",
+    sha256: "1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31",
   },
 ] as const;
-/** The package of `gtk-launch`, which opens the app from its desktop entry. */
 const LAUNCHER_PACKAGE = "libgtk-3-bin";
-/** The package of `dconf`, which the capture reads the app's dconf settings with. */
 const DCONF_PACKAGE = "dconf-cli";
 const REA_INSTALL_SCRIPT = "install-rea.sh";
-/** Where the build layer keeps a `.deb` the app came from, for the capture's `--package-file`. */
 export const BUILD_PACKAGE_FILE = "/opt/rea/package.deb";
 const ELECTRON_LAUNCH_SCRIPT = "prepare-electron-launch.sh";
 const REA_PAYLOAD = "rea-payload.tar";
@@ -66,7 +61,6 @@ const aptPackageSchema = z
   .string()
   .regex(DEBIAN_PACKAGE_NAME)
   .describe("A Debian package name.");
-/** How many packages an archive install may name beside the app. */
 const MAX_EXTRA_PACKAGES = 16;
 
 const extraPackagesSchema = z
@@ -77,7 +71,6 @@ const extraPackagesSchema = z
     "Archive packages installed beside the app, and by its export, such as a runtime piece it needs that its package does not install.",
   );
 
-/** Where the computer installs the app from, chosen before anything is captured. */
 export const buildInstallSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("archive"),
@@ -118,7 +111,6 @@ export const buildInstallSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-/** A request for a build computer, or an existing bundle folder to keep up as it is. */
 export const buildSourceSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("request"),
@@ -166,7 +158,6 @@ export const buildSourceSchema = z.discriminatedUnion("kind", [
 export type BuildSource = z.output<typeof buildSourceSchema>;
 export type BuildRequest = Extract<BuildSource, { kind: "request" }>;
 
-/** The packages a request names beside the app, which its export installs beside it too: an archive or download install's extra packages, or a package file's dependencies; none for a bundle. */
 export const extraPackagesOf = (source: BuildSource): readonly string[] => {
   if (source.kind === "bundle") return [];
   const { install } = source;
@@ -174,7 +165,6 @@ export const extraPackagesOf = (source: BuildSource): readonly string[] => {
   return install.kind === "apt_repository" ? [] : install.extra_packages;
 };
 
-/** The download a request installs the app from, with the desktop entry that launches it; none for an apt install. */
 export const downloadInstallOf = (
   request: BuildRequest,
 ): DownloadInstall | undefined => {
@@ -188,7 +178,6 @@ export const downloadInstallOf = (
   };
 };
 
-/** Where the build layer gets REA from: a tar archive with one top folder holding `scripts/rea.mjs`. */
 export type ReaPayload =
   | { readonly kind: "file"; readonly path: string }
   | {
@@ -197,7 +186,6 @@ export type ReaPayload =
       readonly sha256: string;
     };
 
-/** One file of the bundle: its text or bytes, or a host file copied as it is. */
 export interface BuildBundleFile {
   readonly path: string;
   readonly content: string | Uint8Array | { readonly copyFrom: string };
@@ -211,11 +199,6 @@ const downloadDeclaration = (
 ): string =>
   `Download(url=${py(url)}, sha256=${py(sha256)}, to=${py(to)}${arch === undefined ? "" : `, arch=${py(arch)}`})`;
 
-/**
- * The build-only step: unpack Node.js and REA into /opt/rea, as root and
- * offline, put both on PATH, and keep a copy of the app's `.deb`, which its
- * own install step removes, for the capture to record.
- */
 const renderReaInstallScript = (
   packageFile: string | undefined,
 ): string => `#!/bin/sh
@@ -258,7 +241,6 @@ chmod 755 /usr/local/bin/rea
 rm -f node-*.tar.xz ${REA_PAYLOAD}
 `;
 
-/** What the computer installs for a request: packages, sources, downloads and run scripts. */
 const buildInstall = (
   request: BuildRequest,
   name: string,
@@ -347,7 +329,6 @@ const buildInstall = (
     packageFile,
     download,
     downloads,
-    // REA's layer runs first, so it can keep the .deb the install removes; the Electron rewrite edits the entry the install wrote.
     scripts: [
       REA_INSTALL_SCRIPT,
       ...(packageFile === null ? [] : [INSTALL_SCRIPT]),
@@ -357,11 +338,6 @@ const buildInstall = (
   };
 };
 
-/**
- * The build step that rewrites an Electron app's installed desktop command
- * with REA's launch policy. It runs after Node.js and the REA payload are
- * unpacked, and before the Applications menu opens the entry with gtk-launch.
- */
 const renderElectronLaunchScript = (entry: string): string => `#!/bin/sh
 # Applications menu -> gtk-launch of this entry. Chromium's sandbox needs user
 # namespaces the container does not grant, so adjust the installed command first.
@@ -412,7 +388,6 @@ writeFileSync(desktop, adjusted.value);
 JS
 `;
 
-/** The class module: the decorators that install and launch the app, and a class with no hooks. */
 const renderBuildModule = (
   request: BuildRequest,
   entry: string,
@@ -447,13 +422,6 @@ class ${plan.className}(ComputerAppEnvironment):
 `;
 };
 
-/**
- * The bundle a build computer starts from: the requested app installed and
- * opened on demand, without a seed or data hooks, plus REA and Node.js in a
- * build-only layer. Node.js is downloaded per architecture at put; REA is
- * downloaded too, or shipped in the environment folder from a local archive.
- * An apt repository's key file is copied into the environment folder.
- */
 export const renderBuildBundle = (
   request: BuildRequest,
   payload: ReaPayload,
@@ -468,36 +436,25 @@ export const renderBuildBundle = (
     path: `${env}/${path}`,
     content,
   });
-  return {
-    name,
-    files: [
-      file("env.toml", renderEnvToml(plan)),
-      file(
-        appModuleFile(name),
-        renderBuildModule(request, entry, plan, install),
-      ),
-      file(
-        REA_INSTALL_SCRIPT,
-        renderReaInstallScript(install.packageFile?.path ?? undefined),
-      ),
-      ...(request.electron === true
-        ? [file(ELECTRON_LAUNCH_SCRIPT, renderElectronLaunchScript(entry))]
-        : []),
-      ...(install.packageFile === null
-        ? []
-        : [file(INSTALL_SCRIPT, renderInstallScript(install.packageFile))]),
-      ...(install.download === undefined
-        ? []
-        : downloadInstallFiles(install.download).map(({ path, content }) =>
-            file(path, content),
-          )),
-      ...(install.key === undefined
-        ? []
-        : [file(install.key.source.keyFile, install.key.bytes)]),
-      ...(payload.kind === "file"
-        ? [file(REA_PAYLOAD, { copyFrom: payload.path })]
-        : []),
-      { path: "tasks/smoke.json", content: renderSmokeTask(plan) },
-    ],
-  };
+  const files = [
+    file("env.toml", renderEnvToml(plan)),
+    file(appModuleFile(name), renderBuildModule(request, entry, plan, install)),
+    file(
+      REA_INSTALL_SCRIPT,
+      renderReaInstallScript(install.packageFile?.path ?? undefined),
+    ),
+  ];
+  if (request.electron === true)
+    files.push(file(ELECTRON_LAUNCH_SCRIPT, renderElectronLaunchScript(entry)));
+  if (install.packageFile !== null)
+    files.push(file(INSTALL_SCRIPT, renderInstallScript(install.packageFile)));
+  if (install.download !== undefined)
+    for (const { path, content } of downloadInstallFiles(install.download))
+      files.push(file(path, content));
+  if (install.key !== undefined)
+    files.push(file(install.key.source.keyFile, install.key.bytes));
+  if (payload.kind === "file")
+    files.push(file(REA_PAYLOAD, { copyFrom: payload.path }));
+  files.push({ path: "tasks/smoke.json", content: renderSmokeTask(plan) });
+  return { name, files };
 };

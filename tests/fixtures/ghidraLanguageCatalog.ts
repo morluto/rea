@@ -2,10 +2,6 @@ import { createHash } from "node:crypto";
 
 import type { GhidraCatalogLanguage } from "../../src/ghidra/GhidraLanguageCatalog.js";
 
-/**
- * The catalog entry for one `<language>` element that declares no size, SLEIGH
- * or processor files, read from the definition file at `ldefsPath`.
- */
 export const catalogLanguage = (
   id: string,
   ldefsPath: string,

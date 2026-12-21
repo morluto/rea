@@ -1,7 +1,8 @@
-import { lstat, open, realpath, type FileHandle } from "node:fs/promises";
+import { lstat, open, realpath } from "node:fs/promises";
 import { constants, type BigIntStats } from "node:fs";
 import { join } from "node:path";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
+import { writeFileHandleChunk } from "../filesystem/writeFileHandleChunk.js";
 import {
   ArtifactReaderFailure,
   type ArtifactResourceScope,
@@ -38,7 +39,6 @@ type CompletedSnapshotMember = {
   readonly bytes: number;
 };
 
-/** Individual source reads do not establish that the whole file set is consistent. */
 export class SqliteSnapshotAcquisitionFailure extends Error {
   readonly _tag = "SqliteSnapshotAcquisitionFailure";
   readonly completedMembers: readonly CompletedSnapshotMember[];
@@ -58,7 +58,6 @@ export class SqliteSnapshotAcquisitionFailure extends Error {
   }
 }
 
-/** Probe a generated sibling only after the caller-selected database is observed. */
 const optionalSidecarStat = async (
   path: string,
   databasePath: string,
@@ -171,7 +170,6 @@ const duringAcquisition = async <T>(
 
 const SQLITE_SNAPSHOT_CHUNK_BYTES = 1048576;
 
-/** Isolate destination errors so duringAcquisition only attributes source path changes. */
 class SnapshotDestinationWriteError extends Error {
   constructor(readonly destinationCause: unknown) {
     super("SQLite snapshot destination write failed", {
@@ -180,29 +178,6 @@ class SnapshotDestinationWriteError extends Error {
     this.name = "SnapshotDestinationWriteError";
   }
 }
-
-const writeSnapshotChunk = async (
-  handle: FileHandle,
-  chunk: Buffer,
-  destinationPath: string,
-  signal?: AbortSignal,
-): Promise<void> => {
-  let offset = 0;
-  while (offset < chunk.length) {
-    assertArtifactReadActive(signal);
-    const { bytesWritten } = await handle.write(
-      chunk,
-      offset,
-      chunk.length - offset,
-    );
-    if (bytesWritten === 0)
-      throw new ArtifactReaderFailure(
-        "unavailable",
-        `Output stopped accepting bytes: ${destinationPath}`,
-      );
-    offset += bytesWritten;
-  }
-};
 
 const openSnapshotDestination = async (
   destinationPath: string,
@@ -296,11 +271,15 @@ const copyObservedArtifact = async (options: {
               destinationPath,
               selectedFileSystem,
             );
-            await writeSnapshotChunk(
+            await writeFileHandleChunk(
               destination.handle,
               chunk,
-              destinationPath,
-              signal,
+              () =>
+                new ArtifactReaderFailure(
+                  "unavailable",
+                  `Output stopped accepting bytes: ${destinationPath}`,
+                ),
+              () => assertArtifactReadActive(signal),
             );
           } catch (cause: unknown) {
             if (cause instanceof SnapshotDestinationWriteError) throw cause;
@@ -395,8 +374,6 @@ const verifyInactiveJournal = async (
           `SQLite journal changed before open: ${path}`,
           { integrityCheck: "container-identity" },
         );
-      // TRUNCATE commits leave an empty file; PERSIST commits zero the complete
-      // 28-byte fixed header. A new active journal may zero only its magic bytes.
       const header = Buffer.alloc(28);
       let bytesRead = 0;
       if (before.size > 0n) {
@@ -443,7 +420,6 @@ const verifyInactiveJournal = async (
   );
 };
 
-// Absence is a caller value to correct, not malformed path or content.
 const missingDatabase = (path: string): AnalysisInputError =>
   new AnalysisInputError("inspect_sqlite_database", undefined, [
     {
@@ -453,14 +429,12 @@ const missingDatabase = (path: string): AnalysisInputError =>
     },
   ]);
 
-/** Freeze a stable offline file set without ever opening the source through SQLite. */
 export const captureSqliteDatabaseSnapshot = async (
   path: string,
   root: string,
   resourceScope: ArtifactResourceScope,
   signal?: AbortSignal,
   selectedFileSystem: StableArtifactFileSystem = fileSystem,
-  /** The selected producer_limits.input_bytes for the database and WAL together. */
   inputBytes: number = DEFAULT_SQLITE_INPUT_BYTES,
 ) => {
   const walPath = `${path}-wal`;
@@ -525,8 +499,6 @@ export const captureSqliteDatabaseSnapshot = async (
           observed_sqlite_snapshot_input_bytes: selectedSize.toString(),
         },
         {
-          // The database and WAL are the whole snapshot this budget admits,
-          // so their combined size is the complete need of an unchanged retry.
           limit: sqliteInputLimit(
             inputBytes,
             selectedSize > BigInt(Number.MAX_SAFE_INTEGER)
@@ -571,8 +543,6 @@ export const captureSqliteDatabaseSnapshot = async (
         bytes: capturedWal.bytes,
       };
     }
-    // Identity alone does not establish an inactive journal when timestamps are
-    // coarse. Re-read the header after copying, using the same validity owner.
     if (journal !== null)
       await verifyInactiveJournal(
         `${path}-journal`,

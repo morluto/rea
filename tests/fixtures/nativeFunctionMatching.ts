@@ -4,7 +4,6 @@ import { FUNCTION_COMPARISON_EXAMPLE } from "../../src/contracts/functionCompari
 import type { NativeSymbolMetadata } from "../../src/domain/native/nativeSymbol.js";
 import { functionDossierSchema } from "../../src/domain/native/functionDossier.js";
 
-/** Explicit synthetic producer facts; they do not qualify any real provider. */
 export const nativeMatchingProvider = {
   id: "matching-fixture",
   name: "Synthetic native matching facts",
@@ -27,16 +26,14 @@ export const nativeMatchingInventory = (
     result: entries,
     evidenceLinks: [...evidenceLinks],
   });
-/** Explicit imported-origin fixture for tests that select exact-symbol correspondence. */
 export const nativeMatchingNamedInventory = (
   side: "1" | "2",
   entries: readonly { address: string; value: string }[],
   evidenceLinks: readonly string[] = [],
 ) =>
-  createEvidence(nativeMatchingTarget(side), nativeMatchingProvider, {
-    operation: "list_procedures",
-    parameters: {},
-    result: entries.map((entry) => ({
+  nativeMatchingInventory(
+    side,
+    entries.map((entry) => ({
       ...entry,
       symbol: {
         primary: true,
@@ -46,8 +43,8 @@ export const nativeMatchingNamedInventory = (
         source: "imported",
       } satisfies NativeSymbolMetadata,
     })),
-    evidenceLinks: [...evidenceLinks],
-  });
+    evidenceLinks,
+  );
 export const nativeMatchingBody = (address: string, bytes: number) => ({
   available: true as const,
   provenance: "explicit synthetic body",

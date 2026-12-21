@@ -115,7 +115,6 @@ it("selects the language of HTTP map originals and retains exact URLs and depend
     names: [],
     sources: declarations.map(({ path }) => path),
     sourcesContent: declarations.map(({ content }) => content),
-    // One generated line per source, with the source index advancing each time.
     mappings: `AAAA${";ACAA".repeat(declarations.length - 1)}`,
   });
   const requests: string[] = [];

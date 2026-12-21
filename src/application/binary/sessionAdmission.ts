@@ -12,38 +12,27 @@ import {
 } from "../../domain/configurationErrors.js";
 import { isBundleResourceOperation } from "../../ports/BundleResourceOperations.js";
 
-/** The session tool a refusal sends the caller to, checked against the registry. */
 export type SessionRecoveryTool = Extract<
   (typeof TOOL_CONTRACTS)[number]["name"],
   "open_binary" | "close_binary"
 >;
 
-/** What the binary session currently holds, as admission reads it. */
 export type SessionLane =
   | {
       readonly kind: "none";
-      /** A retired target's cleanup that the next close retries. */
       readonly cleanupRetry: AnalysisCleanupRetry | undefined;
     }
   | { readonly kind: "bundle_resources" }
   | {
       readonly kind: "analysis";
-      /** The bound engine, when the route bound one. */
       readonly bindingId: string | undefined;
     };
 
-/**
- * Why the session cannot admit an operation now, and the one session tool
- * that changes that. Availability reporting and call-time refusal both
- * project this value, so they cannot disagree.
- */
 export interface SessionRefusal {
   readonly stage: "target" | "lane";
-  /** The `binary_session` availability reason this refusal reports. */
   readonly reason: "target_required" | "target_unsupported";
   readonly blocking: "no_target" | "bundle_resources" | "ephemeral_analysis";
   readonly nextTool: SessionRecoveryTool;
-  /** The session fact that refused the operation. */
   readonly cause: string;
   readonly remediation: string;
 }
@@ -65,10 +54,6 @@ const noTargetRefusal = (
       : `${cleanupRetryRemediation(cleanupRetry)} After cleanup succeeds, call ${OPEN_EXECUTABLE} with a supported local target.`,
 });
 
-/**
- * Admit an operation that acts on the open target. A resource-only session
- * serves only its app-resource reads; anything else needs an executable.
- */
 export const admitActiveTargetOperation = (
   operation: string,
   lane: SessionLane,
@@ -93,10 +78,6 @@ export const admitActiveTargetOperation = (
   }
 };
 
-/**
- * Admit one tool by its contract's declared prerequisite. Only a tool that
- * acts on the open target is refused for the session's state.
- */
 export const admitTool = (
   tool: string,
   availability: ToolAvailabilityDeclaration | undefined,
@@ -116,19 +97,12 @@ const DECLARED_AVAILABILITY: ReadonlyMap<
   ]),
 );
 
-/** Admit one named tool by the prerequisite its contract declares. */
 export const admitDeclaredTool = (
   tool: string,
   lane: SessionLane,
 ): SessionRefusal | undefined =>
   admitTool(tool, DECLARED_AVAILABILITY.get(tool), lane);
 
-/**
- * Admit a command that may change the bound artifact. It runs on its own
- * path, so it needs no target, but it retires the active analysis: a
- * resource-only session and a Ghidra binding, whose ephemeral edits would be
- * discarded, are closed explicitly first.
- */
 export const admitExternalMutation = (
   lane: SessionLane,
 ): SessionRefusal | undefined => {
@@ -160,7 +134,6 @@ export const admitExternalMutation = (
   }
 };
 
-/** The call-time error for a refusal; its remediation is the reported one. */
 export const sessionRefusalError = (
   operation: string,
   refusal: SessionRefusal,

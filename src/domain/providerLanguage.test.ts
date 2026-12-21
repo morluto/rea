@@ -67,7 +67,6 @@ describe("provider language pairing", () => {
     providerLanguage: sh4,
     entryPoint: "0x8c000010",
   } as const;
-  // One input for each rule, in the order the rules apply.
   const breaking = {
     architecture: { architecture: "arm" },
     architecture_variant: { architectureVariant: "armv7-m" },
@@ -166,8 +165,6 @@ describe("provider language persisted shapes", () => {
     ).toBe(false);
   });
 
-  // A snapshot target is its file identity: a raw load selects its entry and,
-  // beyond a legacy load, its raw_load.
   const snapshotTarget = (
     architecture: string | null,
     raw_load: Readonly<Record<string, unknown>>,
@@ -199,8 +196,6 @@ describe("provider language persisted shapes", () => {
   });
 
   it("versions raw load identity by its provider language", () => {
-    // Version 1 shipped without provider_language and keeps that shape.
-    // Version 2 is closed to a provider-language load: no family facts.
     for (const load of [
       { ...rawLoad, version: 1 },
       { ...rawLoad, version: 2, provider_language: undefined },
@@ -223,7 +218,6 @@ describe("provider language persisted shapes", () => {
   });
 
   it("persists only Ghidra's language fields in raw load identity", () => {
-    // Ghidra is the only provider with languages, so no other is persisted.
     for (const provider_language of [
       { ...providerLanguage, extra: true },
       { ...providerLanguage, provider: "ida" },

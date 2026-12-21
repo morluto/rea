@@ -1,6 +1,5 @@
 import type { JsonValue } from "../../domain/jsonValue.js";
 
-/** JSON Schema for a value inside a tool argument: a recorded value it must take, or a body's members and wrapping. */
 export interface EnvironmentToolSchema {
   readonly type?: "string" | "number" | "object" | "array";
   readonly items?: EnvironmentToolSchema;
@@ -11,7 +10,6 @@ export interface EnvironmentToolSchema {
   readonly description?: string;
 }
 
-/** The serialized size of what a property's schema adds to its type and description, charged against the catalog budget like text. */
 export const schemaBytes = (property: EnvironmentToolSchema): number => {
   const added = [
     property.items,

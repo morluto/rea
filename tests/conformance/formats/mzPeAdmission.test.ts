@@ -22,6 +22,7 @@ import { peResourceFixture } from "../../../src/domain/pe/peResources.fixture.js
 import { ElectronFuseService } from "../../../src/application/electron/ElectronFuseService.js";
 import { ElectronFuseProvider } from "../../../src/electron/ElectronFuseProvider.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { recordedByteSource } from "../../fixtures/recordedByteSource.js";
 import {
   nativeAotPeDigest,
   nativeAotPeFixture,
@@ -31,7 +32,6 @@ import {
   peHeaderFuseImage,
 } from "../../fixtures/electron/fuseImage.js";
 
-/** A valid DOS relocation owns dword60, even when those bytes point at planted PE data. */
 const relocationOwnedPointer = (bytes: Buffer): Buffer => {
   bytes.writeUInt16LE(bytes.length % 512, 2);
   bytes.writeUInt16LE(Math.ceil(bytes.length / 512), 4);
@@ -226,16 +226,8 @@ it("keeps a PE signature outside an inspected prefix unresolved until its requir
   ).rejects.toThrow("Truncated PE header range at 128.");
   const reads: { offset: number; length: number }[] = [];
   await expect(
-    readPeImageFromReader({
-      size: bytes.length,
-      prefix,
-      readRange: async (offset, length) => {
-        reads.push({ offset, length });
-        return bytes.subarray(offset, offset + length);
-      },
-    }),
+    readPeImageFromReader(recordedByteSource(bytes, prefix, reads)),
   ).resolves.toEqual(readPeImage(bytes));
-  // The shared PE owner reads the signature, then the fixed COFF record, once each.
   expect(reads.filter(({ offset }) => offset >= 128 && offset < 152)).toEqual([
     { offset: 128, length: 4 },
     { offset: 132, length: 20 },
@@ -247,14 +239,9 @@ it("recognizes a bounded non-PE Windows signature without requiring a COFF recor
   bytes.write("NE", 128, "ascii");
   const reads: { offset: number; length: number }[] = [];
   await expect(
-    readPeImageFromReader({
-      size: bytes.length,
-      prefix: bytes.subarray(0, 64),
-      readRange: async (offset, length) => {
-        reads.push({ offset, length });
-        return bytes.subarray(offset, offset + length);
-      },
-    }),
+    readPeImageFromReader(
+      recordedByteSource(bytes, bytes.subarray(0, 64), reads),
+    ),
   ).rejects.toMatchObject({ kind: "unsupported" });
   expect(reads).toEqual([{ offset: 128, length: 2 }]);
 });

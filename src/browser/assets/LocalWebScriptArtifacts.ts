@@ -23,12 +23,10 @@ import {
   type WebArtifactReadContext,
 } from "./WebArtifactReads.js";
 
-/** Read one digest-verified captured source under the manifest's current location. */
 export class LocalWebScriptArtifacts implements WebScriptArtifactPort {
   constructor(
     readonly operation: WebArtifactReadContext["operation"],
     readonly resources = new ArtifactResourceScope(),
-    // The host whose filesystem holds the selected manifest.
     readonly platform: NodeJS.Platform = HOST_PLATFORM.platform,
   ) {}
 
@@ -36,7 +34,6 @@ export class LocalWebScriptArtifacts implements WebScriptArtifactPort {
     return this.resources.close();
   }
 
-  /** Read the selected source; relocated exports retain their reported original root. */
   async load(input: SelectedWebScriptInput, options?: ExecutionOptions) {
     try {
       return await this.resources.run(() => this.#load(input, options));
@@ -59,29 +56,26 @@ export class LocalWebScriptArtifacts implements WebScriptArtifactPort {
   async #load(input: SelectedWebScriptInput, options?: ExecutionOptions) {
     const acquisition = new WebArtifactAcquisition();
     let field: readonly (string | number)[] = ["manifest_path"];
-    let targetPath = input.manifest_path;
+    const manifestPath = input.manifest_path;
+    let targetPath = manifestPath;
     let callerSelected = true;
     try {
       const manifestBytes = await acquisition.readJson(
         "manifest",
-        input.manifest_path,
+        manifestPath,
         32 * 1024 * 1024,
         options?.signal,
         this.resources,
       );
       const manifest = webScriptExportManifestSchema.parse(manifestBytes.value);
-      acquisition.record(
-        "manifest",
-        {
-          path: input.manifest_path,
-          sha256: manifestBytes.sha256,
-          bytes: manifestBytes.bytes.length,
-        },
-        "manifest-validated",
-      );
+      const manifestFile = {
+        path: manifestPath,
+        sha256: manifestBytes.sha256,
+        bytes: manifestBytes.bytes.length,
+      };
+      acquisition.record("manifest", manifestFile, "manifest-validated");
       field = ["script_index"];
       const selected = manifest.scripts[input.script_index];
-      // A valid manifest without this index is a caller selection fault.
       if (selected === undefined)
         return err(
           acquisition.retain(
@@ -115,8 +109,6 @@ export class LocalWebScriptArtifacts implements WebScriptArtifactPort {
             ),
           ),
         );
-      // The index has selected a script. Its source metadata belongs to the
-      // manifest, rather than to the caller's index or file selection.
       callerSelected = false;
       const portable = normalizeArtifactPath(selected.content.relative_path);
       if (portable !== selected.content.relative_path)
@@ -129,7 +121,7 @@ export class LocalWebScriptArtifacts implements WebScriptArtifactPort {
           "path",
           `Windows source path cannot contain backslashes as literal name characters: ${JSON.stringify(portable)}`,
         );
-      const selectedParent = dirname(input.manifest_path);
+      const selectedParent = dirname(manifestPath);
       targetPath = selectedParent;
       const root = await realpath(selectedParent);
       const sourcePath = join(root, "files", portable);
@@ -158,30 +150,14 @@ export class LocalWebScriptArtifacts implements WebScriptArtifactPort {
             unpacked: false,
           },
         );
-      acquisition.record(
-        "source",
-        {
-          path: sourcePath,
-          sha256: sourceBytes.sha256,
-          bytes: sourceBytes.bytes.length,
-        },
-        "source-verified",
-      );
+      const sourceFile = {
+        path: sourcePath,
+        sha256: sourceBytes.sha256,
+        bytes: sourceBytes.bytes.length,
+      };
+      acquisition.record("source", sourceFile, "source-verified");
       const source = decodeWebArtifact(sourceBytes.bytes);
-      return ok({
-        manifest,
-        manifestFile: {
-          path: input.manifest_path,
-          sha256: manifestBytes.sha256,
-          bytes: manifestBytes.bytes.length,
-        },
-        sourceFile: {
-          path: sourcePath,
-          sha256: sourceBytes.sha256,
-          bytes: sourceBytes.bytes.length,
-        },
-        source,
-      });
+      return ok({ manifest, manifestFile, sourceFile, source });
     } catch (cause: unknown) {
       return err(
         acquisition.retain(

@@ -3,7 +3,6 @@ import { uint64LE as u64 } from "../../native/BinaryInteger.fixture.js";
 import { elfNote, elfNoteFixture } from "../../native/elf/ElfNotes.fixture.js";
 import { peResourceFixture } from "../../domain/pe/peResources.fixture.js";
 
-/** Node 24 SEA blob magic: https://github.com/nodejs/node/blob/v24.12.0/src/node_sea.h */
 export const NODE_SEA_FIXTURE_MAGIC = 0x143da20;
 
 /** Official Node `NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2` hash. */
@@ -30,7 +29,6 @@ export interface NodeSeaBlobFixtureOptions {
 }
 
 export interface NodeSeaCarrierOptions extends NodeSeaBlobFixtureOptions {
-  /** Raw blob bytes. When set, the structured fields above are ignored. */
   readonly blob?: Buffer;
   readonly fuse?: NodeSeaFuseFixture;
   readonly extraBlobs?: readonly Buffer[];
@@ -44,7 +42,6 @@ const sized = (value: Buffer | string): Buffer => {
   return Buffer.concat([u64(body.length), body]);
 };
 
-/** Build a SEA blob with the optional main-format byte used by newer Node producers. */
 export const buildNodeSeaBlob = (
   options: NodeSeaBlobFixtureOptions = {},
 ): Buffer => {
@@ -100,7 +97,6 @@ export interface NodeSeaMachOOptions extends NodeSeaCarrierOptions {
   readonly littleEndian?: boolean;
 }
 
-/** Thin Mach-O whose SEA section file offset is relative to this image. */
 export const nodeSeaMachO = (options: NodeSeaMachOOptions = {}): Buffer => {
   const blobs = carrierBlobs(options);
   const little = options.littleEndian ?? true;
@@ -117,7 +113,6 @@ export const nodeSeaMachO = (options: NodeSeaMachOOptions = {}): Buffer => {
   return Buffer.concat([image, nodeSeaFuseBytes(options.fuse)]);
 };
 
-/** One FAT slice wrapping a thin Mach-O SEA image. */
 export const nodeSeaUniversal = (options: NodeSeaMachOOptions = {}): Buffer => {
   const slice = nodeSeaMachO(options);
   const offset = 4096;

@@ -18,7 +18,6 @@ import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
 
 interface FileControl {
   closeFails: boolean;
-  /** Hold close() until every synchronized handle has reached it. */
   synchronizedClose: boolean;
   invalidateOnFailure: boolean;
   readFails: boolean;
@@ -28,8 +27,6 @@ interface FileControl {
   opens: number;
 }
 
-// Per-file failure controls, keyed by definition file name, and a barrier
-// that releases synchronized closes only after all of them are pending.
 const { controls, directoryControls, barrier } = vi.hoisted(() => {
   const state = { expected: 0, arrived: 0, release: () => {} };
   let gate = new Promise<void>((resolve) => {
@@ -70,7 +67,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       const path = String(args[0]);
       const control = controls.get(basename(path));
       if (control?.openDenied) {
-        // Guarantee the other worker has reached its real descriptor close.
         await barrier.arrive();
         throw Object.assign(new Error("definition open denied"), {
           code: "EACCES",
@@ -142,7 +138,6 @@ const installation = async (name: string): Promise<string> => {
   return root;
 };
 
-/** The catalog entries that `installation(name)` wrote under `root`. */
 const catalogOf = (root: string, name: string) => [
   catalogLanguage(
     `${name}:LE:32:default`,
@@ -158,8 +153,6 @@ const scope = (): ArtifactResourceScope => {
   return value;
 };
 
-// Let every retained owner close through its own scope, except an invalidated
-// descriptor whose close can never be confirmed.
 afterEach(async () => {
   for (const value of controls.values())
     if (!value.invalidateOnFailure) value.closeFails = false;
@@ -311,7 +304,6 @@ it("attempts every retained close and reports the remaining failures together", 
     synchronizedClose: true,
   });
   barrier.reset(2);
-  // Concurrent resolutions can each retain an owner in the same scope.
   const roots = [await installation("first"), await installation("second")];
   const results = await Promise.allSettled(
     roots.map((root) => readGhidraLanguageCatalog(root, resources)),
@@ -362,7 +354,6 @@ it("retains an invalidated descriptor owner and keeps later reads blocked", asyn
   expect(later).toMatchObject({
     cleanup: { resources: [expect.stringContaining("broken.ldefs")] },
   });
-  // The owner refuses to re-close an invalidated descriptor it never confirmed.
   expect(broken.closeCalls).toBe(1);
   expect(resources.hasPending).toBe(true);
 });

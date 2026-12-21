@@ -39,11 +39,6 @@ import type {
 import { errorMessage } from "../../kernel/errorMessage.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
-/**
- * A host failure on one file the bundle writer was reading or writing.
- * Descriptor operations such as `read`, `write` and `fsync` fail without a
- * path, so this names the file and the direction of the failed operation.
- */
 export class BundleFileHostFailure extends Error {
   constructor(
     readonly path: string,
@@ -54,13 +49,11 @@ export class BundleFileHostFailure extends Error {
   }
 }
 
-/** An untyped host system failure, which carries an errno-style code. */
 const isHostSystemFailure = (cause: unknown): cause is Error =>
   cause instanceof Error &&
   !(cause instanceof ArtifactReaderFailure) &&
   typeof Reflect.get(cause, "code") === "string";
 
-/** Attribute a pathless host failure to the bundle file being written. */
 const writingBundleFile = async <Result>(
   directory: string,
   relative: string,
@@ -79,7 +72,6 @@ const writingBundleFile = async <Result>(
   }
 };
 
-/** Read the admitted tarball, attributing host failures to the source. */
 async function* tarballChunks(
   source: BundleTarball,
   signal?: AbortSignal,
@@ -112,14 +104,12 @@ const writeBytes = async (
   return { path: written.relativePath, bytes: written.bytesWritten };
 };
 
-/** The package tarball instance admitted once and retained until its owner closes it. */
 export interface BundleTarball {
   readonly path: string;
   readonly handle: FileHandle;
   readonly size: number;
 }
 
-/** Report a changed selected tarball with any already-published bundle. */
 export const changedArtifact = (
   cause: RegularFileChangedError,
   publication?: EnvironmentBundlePublication,
@@ -134,7 +124,6 @@ export const changedArtifact = (
     },
   );
 
-/** Read and hash the admitted instance, checking its complete length without retaining its contents. */
 export const bundleTarballDigest = async (
   source: BundleTarball,
   signal?: AbortSignal,
@@ -151,7 +140,6 @@ export const bundleTarballDigest = async (
   return hash.digest("hex");
 };
 
-/** Hash and copy only the instance retained before destination admission. */
 const writeTarball = async (
   tree: SafeOutputTree,
   directory: string,
@@ -168,7 +156,6 @@ const writeTarball = async (
   return { path: written.relativePath, bytes: written.bytesWritten };
 };
 
-/** The output owner anchors every create and verifies the complete tree before publication. */
 const writeBundleFiles = async (
   input: EnvironmentExportInput,
   plan: EnvironmentBundlePlan,
@@ -234,15 +221,15 @@ const writeBundleFiles = async (
   }
   const owner = tree;
   if (owner !== undefined) {
-    const closed = await resources.release({
-      kind: "lease",
+    const cleanup = await resources.release({
+      kind: "output-tree",
       resource: input.directory,
-      lease: { release: () => owner.closeHandles() },
+      tree: owner,
     });
-    if (closed.kind === "failed")
+    if (cleanup.kind === "failed")
       throw resources.cleanupFailure(
         outcome,
-        [closed],
+        [cleanup],
         owner.published && written !== undefined
           ? {
               kind: "environment-bundle-publication",
@@ -254,7 +241,6 @@ const writeBundleFiles = async (
   }
   if (outcome.kind === "failed") {
     if (owner?.published === true && written !== undefined) return written;
-    // Only a destination refusal can blame the selected directory.
     throw outputDirectoryAdmissionRefusal(
       ENVIRONMENT_EXPORT_OPERATION,
       "directory",
@@ -264,7 +250,6 @@ const writeBundleFiles = async (
   return outcome.files;
 };
 
-/** A package tarball path that names no readable regular file. */
 export const packageTarballRefusal = (
   path: string,
   cause: unknown,
@@ -284,7 +269,6 @@ export const packageTarballRefusal = (
     ],
   );
 
-/** Admit the package tarball once and retain it through `use`; a close it cannot confirm stays bound to its owner. */
 export const withBundleTarball = async <Value>(
   path: string,
   use: (tarball: BundleTarball) => Promise<Value>,
@@ -327,7 +311,6 @@ export const withBundleTarball = async <Value>(
   }
 };
 
-/** Retain one tarball instance across planning output writes and final stability verification. */
 export const writeEnvironmentBundle = async (
   input: EnvironmentExportInput,
   plan: EnvironmentBundlePlan,

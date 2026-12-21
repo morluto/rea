@@ -1,6 +1,9 @@
+import { isTruncatedInesSelection } from "./inesContainer.js";
 import { zipPackageFormatForPath } from "./zipPackageFormat.js";
 
-/** Name-selected root formats; callers establish byte-signature precedence first. */
+export const hasRiffXma2Filename = (path: string): boolean =>
+  /\.(?:xma|xma2)$/iu.test(path);
+
 export const namedArtifactFormat = (
   path: string,
 ): "asar" | "plist" | "source-map" | "javascript" | undefined => {
@@ -11,16 +14,24 @@ export const namedArtifactFormat = (
   return /\.(?:m?js|cjs)$/u.test(lower) ? "javascript" : undefined;
 };
 
-/**
- * A recognized selected artifact name supplies format hints. Unknown aliases
- * retain the canonical name's hints; neither spelling changes packed I/O.
- */
+export const hasQualcommMbnFilename = (path: string): boolean =>
+  /\.mbn$/iu.test(path);
+
 export const artifactNameForClassification = (
   selectedPath: string,
   canonicalPath: string,
+  evidence?: { readonly prefix: Buffer; readonly fileSize: number },
 ): string =>
+  hasRiffXma2Filename(selectedPath) ||
   namedArtifactFormat(selectedPath) !== undefined ||
   zipPackageFormatForPath(selectedPath) !== undefined ||
+  hasQualcommMbnFilename(selectedPath) ||
+  (evidence !== undefined &&
+    isTruncatedInesSelection(
+      selectedPath,
+      evidence.prefix,
+      evidence.fileSize,
+    )) ||
   /\.(?:app|pkg|dmg)$/iu.test(selectedPath)
     ? selectedPath
     : canonicalPath;

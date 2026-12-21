@@ -31,7 +31,6 @@ import {
 import { appStateViews } from "../../../src/domain/desktop/appStateViews.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-/** The protocol client calls the verifier makes, replaced so it reads the given views. */
 const STUB_CLIENT = `
 def find_child(card, name):
     return next((child for child in card.get("children_environments") or [] if child.get("name") == name), None)
@@ -41,11 +40,6 @@ def find_extension(card, uri):
     return next((ext for ext in (card.get("capabilities") or {}).get("extensions") or [] if ext.get("uri") == uri), None)
 `;
 
-/**
- * Runs the verifier against an app whose files the stdin's `saves` set, each `[at, views]` from the virtual second it
- * lands on: a clock only the verifier's sleeps and reads move, so its timing is exact. Read n takes `durations[n]`
- * seconds, or `READ_S`, and returns the files as they are when it completes; a timeout past its limit ends it there.
- */
 const DRIVER = String.raw`
 import asyncio, base64, importlib.util, json, sys, types
 folder, verifier = sys.argv[1], sys.argv[2]
@@ -197,7 +191,6 @@ type VerifierOutput = {
   }[];
 };
 
-/** The exported verifier's results on an app whose files change at the given virtual seconds. */
 const runVerifier = async (
   checks: readonly DesktopTaskCheck[],
   saves: readonly (readonly [number, Record<string, unknown>])[],
@@ -241,8 +234,6 @@ const runVerifier = async (
       "notes",
     ),
   );
-  // Node writes the JSON input as UTF-8; isolated Python must decode it the
-  // same way even when the host's default pipe encoding differs.
   return JSON.parse(
     execFileSync(
       "python3",
@@ -505,7 +496,6 @@ it("decodes JSON pointer escapes once in the exported verifier", async () => {
 });
 
 it("grades an app that saves seconds after the agent stops on what it saved", async () => {
-  // Gnote saved 2.2 s after the verifier's first read in the run this missed.
   const saved = 2.2;
   const output = await runVerifier(
     [linesPresent("milk", "olive oil")],
@@ -515,7 +505,6 @@ it("grades an app that saves seconds after the agent stops on what it saved", as
     ],
   );
   expect(graded(output)).toEqual([[true, true, false]]);
-  // The views graded had held a whole window after the save landed.
   expect(output.reads.at(-1)).toBeGreaterThanOrEqual(saved + WINDOW_S);
   expect(output.reads.at(-1)).toBeLessThanOrEqual(
     saved + WINDOW_S + INTERVAL_S,
@@ -527,7 +516,6 @@ it("grades files that never stop changing at the bound, on the last read, and re
     { length: 2 * BOUND_S + 10 },
     (_, index) => [index * INTERVAL_S, today(`save ${String(index)}`)] as const,
   );
-  // The last read starts an interval before the bound and returns the save that landed as it ran.
   const last = `save ${String(BOUND_S / INTERVAL_S - 1)}`;
   const output = await runVerifier([linesPresent(last)], saves);
   expect(output.reads.at(-1)).toBe(BOUND_S - INTERVAL_S);
@@ -536,7 +524,6 @@ it("grades files that never stop changing at the bound, on the last read, and re
 });
 
 it("counts a slow read's changed files as quiet only from when it returned them", async () => {
-  // The second read starts at 0.5 s and returns a save from 2.75 s at 2.875 s; another save follows at 4.125 s.
   const output = await runVerifier(
     [linesPresent("milk", "olive oil", "flour")],
     [
@@ -601,7 +588,6 @@ const READERS: readonly DesktopTaskReader[] = [
     output: "lines",
   },
 ];
-/** What REA's reader runner answers for each reader, as its last line. */
 const ANSWERS: Readonly<Record<string, unknown>> = {
   layers: {
     view: {
@@ -732,7 +718,6 @@ it("reads each reader's view through the computer's computer-exec and grades it 
       timeout_s: (reader.timeout_s ?? 60) + 30,
     })),
   );
-  // computer-exec answers a repeated request id with its first result, so each reader's is new.
   expect(new Set(output.execs.map(({ request_id }) => request_id)).size).toBe(
     READERS.length * 2,
   );

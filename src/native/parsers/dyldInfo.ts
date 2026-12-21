@@ -7,7 +7,6 @@ interface ParsedDyldSymbolFields {
 
 interface ParsedDyldImport extends ParsedDyldSymbolFields {
   readonly name: string | null;
-  /** Producer text when name, flags, library, or addend boundaries are unknown. */
   readonly raw_name: string | null;
   readonly name_status: "exact" | "ambiguous";
   readonly addend: string | null;
@@ -15,7 +14,6 @@ interface ParsedDyldImport extends ParsedDyldSymbolFields {
 
 interface ParsedDyldExport extends ParsedDyldSymbolFields {
   readonly name: string;
-  /** The source library's name for a symbol it re-exports under another name. */
   readonly sourceSymbol?: string;
 }
 
@@ -26,10 +24,6 @@ interface ImportReading {
   readonly addend?: string | null;
 }
 
-/**
- * Each split of one row's text at Apple's flag and library framing. A chained
- * row's leading space is read both as framing and as part of the name.
- */
 const importReadings = (row: string, chained: boolean): ImportReading[] => {
   const starts = chained && row.startsWith(" ") ? [row, row.slice(1)] : [row];
   const readings: ImportReading[] = [];
@@ -48,14 +42,8 @@ const importReadings = (row: string, chained: boolean): ImportReading[] => {
   return readings;
 };
 
-/** dyld_info appends a nonzero bind-target addend to the name as `+0x` hex. */
 const ADDEND_SUFFIX = /\+0x[\da-f]+$/iu;
 
-/**
- * The addend a chained row prints after the exact import-table name: null when
- * the row is that name alone, undefined when the row is not that name. Only
- * dyld_info's lowercase `0x` prefix is an addend, which keeps it a hex address.
- */
 const tableNameAddend = (
   text: string,
   tableName: string,
@@ -66,12 +54,6 @@ const tableNameAddend = (
       ? /^\+(0x[\dA-Fa-f]+)$/u.exec(text.slice(tableName.length))?.[1]
       : undefined;
 
-/**
- * The readings that agree with a row's exact import-table name, each with any
- * printed addend separated, or undefined when the table does not settle it.
- * The table holds the exact name, so a row that is that name plus a `+0x`
- * suffix prints a bind addend rather than a longer literal name.
- */
 const tableReadings = (
   readings: readonly ImportReading[],
   tableName: string | null | undefined,
@@ -86,12 +68,6 @@ const tableReadings = (
       })
     : undefined;
 
-/**
- * Decode Apple's literal import framing. Competing readings of a chained row
- * are settled by the import-table name at the row's ordinal when the caller
- * supplies the table, otherwise by symbol-table names, requested when needed.
- * The table name also separates a printed addend suffix from a literal name.
- */
 export const parseDyldImports = (
   output: string,
   hasChainedFixups: boolean,
@@ -100,7 +76,6 @@ export const parseDyldImports = (
 ): {
   readonly items: ParsedDyldImport[];
   readonly needsNameInventory: boolean;
-  /** A chained row ends in an addend-like suffix that only the table settles. */
   readonly needsImportTable: boolean;
 } => {
   let needsNameInventory = false;
@@ -116,14 +91,9 @@ export const parseDyldImports = (
         (index === 0 && line.endsWith(":"))
       )
         return [];
-      // Apple prints "%s %s (from %s)": even an empty weak flag has its
-      // own separating spaces. Whitespace inside the name remains payload.
-      // Chained rows have one space after the ordinal in current Apple source,
-      // but two in installed-tool captures. nm names establish that boundary.
       const ordinal = hasChainedFixups ? /^0x[\da-f]+ /iu.exec(line) : null;
       const row = ordinal === null ? line : line.slice(ordinal[0].length);
       const readings = importReadings(row, ordinal !== null);
-      // A chained row's ordinal indexes the slice's own import table.
       const tableName =
         ordinal === null || chainedImportTable === undefined
           ? undefined
@@ -159,7 +129,6 @@ export const parseDyldImports = (
         !framed ||
         (hasChainedFixups && ordinal === null) ||
         reading === undefined;
-      // Prefix uncertainty need not erase a separately established flag/library.
       const common = readings.every(
         (candidate) =>
           candidate.weak === readings[0]?.weak &&
@@ -183,7 +152,6 @@ export const parseDyldImports = (
   return { items, needsNameInventory, needsImportTable };
 };
 
-/** Apple prints two spaces after the address; one-space captures remain readable. */
 export const parseDyldExportAddressRow = (
   line: string,
 ): { readonly address: string; readonly text: string } | null => {
@@ -193,18 +161,12 @@ export const parseDyldExportAddressRow = (
     : { address: match[1], text: match[2] };
 };
 
-/** Decode one already-trimmed Apple dyld export row without re-splitting lines. */
 export const parseDyldExportLine = (
   line: string,
   offsets: boolean,
   imageBase: string | null,
   knownExportNames: ReadonlySet<string>,
 ): ParsedDyldExport | null => {
-  // dyld_info prints `_sym (from lib)`, or `_new (_old from lib)` when the
-  // source library names the symbol differently. Split the trailing
-  // parenthesized suffix with string scans so a library path containing
-  // " from ", or a source symbol containing parentheses such as
-  // `operator()`, cannot pull the match into nested lazy quantifiers.
   const reexport = parseReexportRow(line, knownExportNames);
   if (reexport !== null)
     return {
@@ -223,8 +185,6 @@ export const parseDyldExportLine = (
   if (exported?.[1] === undefined) return null;
   const rawName = row.text;
   const literalName = knownExportNames.has(rawName);
-  // If nm establishes both interpretations, the textual row cannot bind an address or flags.
-  // Let the caller retain the exact nm names without guessing which one owns this row.
   if (
     literalName &&
     exported[2] !== undefined &&
@@ -248,15 +208,12 @@ export const parseDyldExportLine = (
   };
 };
 
-/** Decode Apple dyld export rows, projecting export offsets to VM addresses. */
 export const parseDyldExports = (
   output: string,
   imageBase: string | null,
   knownExportNames: ReadonlySet<string>,
 ): ParsedDyldExport[] => {
   const offsets = /^\s*offset\s+symbol\s*$/mu.test(output);
-  // dyld_info ends rows with LF. A carriage return before it belongs to the
-  // symbol name, so export rows keep their trailing text.
   const exports: ParsedDyldExport[] = [];
   for (const rawLine of output.split("\n")) {
     const parsed = parseDyldExportLine(
@@ -305,8 +262,6 @@ const parseReexportRow = (
     );
     if (parsed !== null) candidates.push(parsed);
   }
-  // Exact nm identities establish a boundary even when names contain parentheses.
-  // Competing known interpretations remain unknown rather than creating a new name.
   if (candidates.length > 0)
     return candidates.length === 1 ? candidates[0]! : null;
   if (knownNames.has(rest)) return { name: rest, source: null };

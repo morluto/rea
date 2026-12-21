@@ -23,6 +23,7 @@ import {
   type ExportWebScriptsInput,
   type ExportedWebScript,
   type WebScriptExportResult,
+  type WebScriptExportPartialObservation,
 } from "../domain/webScriptExport.js";
 import {
   isolatedWebScriptPath,
@@ -48,7 +49,6 @@ interface PublishWebScriptsOptions {
   readonly signal?: AbortSignal;
 }
 
-/** Exclusively publish verified bytes and a manifest, rolling back partial work. */
 export const publishWebScripts = async (
   input: ExportWebScriptsInput,
   capture: SelectedScriptCapture & { readonly sourceEvidenceId: string | null },
@@ -153,7 +153,10 @@ export const publishWebScripts = async (
             : `Publication failed (${message(cause)}); rollback failed (${message(cleanupCause)}). Remove the residual output directory before retrying.`;
           const partialObservation =
             tree.published && result !== undefined
-              ? ({ kind: "web-script-export", result } as const)
+              ? ({
+                  kind: "web-script-export",
+                  result,
+                } satisfies WebScriptExportPartialObservation)
               : undefined;
           if (cancellation !== undefined) {
             const cancelled = cancelledBy(
@@ -170,8 +173,6 @@ export const publishWebScripts = async (
             throw cancelled;
           }
           const error = new WebScriptExportError(
-            // The output tree raises no format refusals; any other reader
-            // fault is reported as the publication's I/O, with its cause.
             cause instanceof ArtifactReaderFailure &&
               cause.parseFailure === undefined
               ? artifactOperationReason(cause)
@@ -189,7 +190,6 @@ export const publishWebScripts = async (
         if (tree.published && result !== undefined) return result;
       }
       if (cancellation !== undefined) throw cancellation;
-      // Only a destination refusal can blame the selected output directory.
       throw outputDirectoryAdmissionRefusal(
         OPERATION,
         "output_directory",

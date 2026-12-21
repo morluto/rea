@@ -1,11 +1,6 @@
 import { ConfigurationError } from "../configurationErrors.js";
 import { err, ok, type Result } from "../result.js";
 
-/**
- * The `REA_GHIDRA_SEED_FILE` text format: `address<TAB>kind[<TAB>name]`
- * lines that Ghidra applies before analysis. il2cpp writes these files and
- * the Ghidra provider reads them, so the format and its limits live here.
- */
 export const MAX_GHIDRA_SEED_BYTES = 32 * 1024 * 1024;
 export const MAX_GHIDRA_SEED_ENTRIES = 1_000_000;
 export const MAX_GHIDRA_SEED_NAME_LENGTH = 2000;
@@ -17,7 +12,6 @@ export interface GhidraSeedEntry {
   readonly name?: string;
 }
 
-/** A configuration error naming one seed file line. */
 export const ghidraSeedLineError = (line: number, constraint: string) =>
   new ConfigurationError("Invalid REA environment configuration", {
     settings: [
@@ -28,10 +22,6 @@ export const ghidraSeedLineError = (line: number, constraint: string) =>
     ],
   });
 
-/**
- * Parse `address<TAB>kind[<TAB>name]` lines. Blank lines and `#` comments are
- * ignored. Addresses are hexadecimal offsets in the default address space.
- */
 export const parseGhidraSeeds = (
   text: string,
 ): Result<readonly GhidraSeedEntry[], ConfigurationError> => {
@@ -103,7 +93,6 @@ export const parseGhidraSeeds = (
   return ok(entries);
 };
 
-/** Canonical script input: lowercase addresses, fixed field order, LF endings. */
 export const normalizedGhidraSeeds = (
   entries: readonly GhidraSeedEntry[],
 ): string =>

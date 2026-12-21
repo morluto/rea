@@ -7,7 +7,6 @@ import { registerContractCommand } from "./contractCommand.js";
 import { inspectWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
-/** Inspect operator-selected POM or module metadata through the same shared workflow as MCP. */
 export const registerMavenGradleMetadataCommands = (
   cli: CliInstance,
   logger: Logger,

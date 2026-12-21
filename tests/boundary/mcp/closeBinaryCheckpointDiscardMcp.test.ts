@@ -32,8 +32,9 @@ const discarded: EngineCloseReport = {
   },
 };
 
-/** An engine whose next close releases edits a superseded save refused. */
-const discardingProvider = (): AnalysisProvider => {
+const discardingProvider = (
+  refusal?: ProviderCleanupError,
+): AnalysisProvider => {
   const provider = createCacheProvider([]);
   return {
     ...provider,
@@ -44,6 +45,11 @@ const discardingProvider = (): AnalysisProvider => {
         ...client,
         unsavedCloseReport: () => (reported ? null : discarded),
         close: () => {
+          if (refusal !== undefined) {
+            const failure = refusal;
+            refusal = undefined;
+            return Promise.resolve(err(failure));
+          }
           const report = reported ? null : discarded;
           reported = true;
           return Promise.resolve(ok(report));
@@ -70,12 +76,10 @@ it("reports a close that released refused checkpoint edits, with and without a s
   try {
     await server.connect(serverTransport);
     await client.connect(clientTransport);
-    // The engine starts with the first analysis, not at open.
     await call("open_binary", { path: target });
     await call("address_name", { address: "0x1000" });
     expect(closeResult(await call("close_binary", {}))).toEqual(discarded);
 
-    // A snapshot saved before the close keeps its receipt beside the report.
     await call("open_binary", { path: target });
     await call("address_name", { address: "0x1000" });
     const snapshot = join(dirname(target), "snapshot.json");
@@ -100,7 +104,6 @@ it("keeps an ordinary close result null", async () => {
   try {
     await server.connect(serverTransport);
     await client.connect(clientTransport);
-    // Closing with nothing open also returns null, so the open must succeed.
     await callOk(client, "open_binary", { path: target });
     expect(
       (await callOk(client, "binary_session")).structuredContent,
@@ -140,6 +143,37 @@ const connected = async (provider: AnalysisProvider) => {
   };
 };
 
+it("does not offer a cleanup retry that would discard unsaved edits", async () => {
+  const { targets, call, dispose } = await connected(
+    discardingProvider(
+      new ProviderCleanupError("ghidra", ["/runtime/root"], {
+        reason: "checkpoint superseded",
+      }),
+    ),
+  );
+  try {
+    await call("open_binary", { path: targets[0] });
+    await call("address_name", { address: "0x1000" });
+    const failed = await call("close_binary", {});
+    const { error } = parseMcpToolError(failed);
+    expect(error.code).toBe("cleanup_incomplete");
+    expect(error.recovery).toBeUndefined();
+    const status = await call("binary_session", {});
+    expect(status.structuredContent).toMatchObject({
+      result: { cleanup_pending: true },
+    });
+    expect(status.structuredContent).not.toHaveProperty("result.cleanup_retry");
+    const released = await call("close_binary", {});
+    expect(
+      toolContract("close_binary").outputSchema.parse(
+        released.structuredContent,
+      ).result,
+    ).toEqual(discarded);
+  } finally {
+    await dispose();
+  }
+});
+
 it("refuses to replace a session whose edits would be released unsaved, until close_binary reports it", async () => {
   const { targets, call, dispose } = await connected(discardingProvider());
   const [first, second] = targets;
@@ -156,7 +190,6 @@ it("refuses to replace a session whose edits would be released unsaved, until cl
         action: expect.stringMatching(/^Call close_binary first/),
       },
     });
-    // The refused open kept the session and its engine.
     expect(
       (await call("address_name", { address: "0x1000" })).isError,
     ).not.toBe(true);
@@ -197,7 +230,6 @@ it("reports released edits on a close whose process-capture cleanup fails", asyn
 
 it("reports a GhidraProvider close's discard through its deferred client, on success and on a cleanup failure", async () => {
   const closes = [
-    // The JVM stopped and released the edits, then a runtime root remained.
     err(
       retainCloseOutcome(
         new ProviderCleanupError("ghidra", ["/runtime/root"], {
@@ -222,7 +254,6 @@ it("reports a GhidraProvider close's discard through its deferred client, on suc
       arguments: arguments_,
     }) as Promise<CallToolResult>;
   try {
-    // The engine starts with the first analysis, not at open.
     expect(
       (await call("address_name", { address: "0x401000" })).isError,
     ).not.toBe(true);
@@ -231,7 +262,6 @@ it("reports a GhidraProvider close's discard through its deferred client, on suc
     expect(
       parseMcpToolError(failed).error.details?.partial_observation,
     ).toEqual(discarded);
-    // The retry releases the rest and does not report the discard again.
     expect((await call("close_binary", {})).structuredContent).toEqual({
       result: null,
     });

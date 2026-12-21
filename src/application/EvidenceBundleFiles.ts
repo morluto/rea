@@ -7,8 +7,8 @@ import { absoluteCallerPath } from "../filesystem/callerPath.js";
 
 import { describeValidationFailure } from "../domain/validationFailure.js";
 import {
-  safeParseImmutableEvidenceBundle,
   safeParseEvidenceBundle,
+  safeParseOwnedEvidenceBundle,
   isImmutableEvidenceBundle,
   type EvidenceBundle,
 } from "../domain/evidenceBundle.js";
@@ -16,6 +16,7 @@ import {
   EvidenceFileError,
   EvidenceIntegrityError,
   type PublishedEvidenceFile,
+  type EvidencePublicationRecovery,
 } from "../domain/evidenceErrors.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
@@ -45,7 +46,6 @@ type EvidenceBundleFileFailure =
   | AnalysisResourceConstraintError
   | AnalysisCancelledError;
 
-/** Project a published bundle with record and residual-unknown revision counts. */
 export const evidenceBundleExportReceipt = (
   bundle: EvidenceBundle,
   published: PublishedEvidenceFile,
@@ -56,7 +56,12 @@ export const evidenceBundleExportReceipt = (
   unknowns: bundle.unknowns.length,
 });
 
-/** Read and validate an evidence bundle at the caller-supplied path. */
+export const evidenceBundleExportResult = <Failure>(
+  bundle: EvidenceBundle,
+  written: Result<PublishedEvidenceFile, Failure>,
+): Result<EvidenceBundleExportReceipt, Failure> =>
+  written.ok ? ok(evidenceBundleExportReceipt(bundle, written.value)) : written;
+
 export const readEvidenceBundle = (
   path: string,
   signal?: AbortSignal,
@@ -65,7 +70,6 @@ export const readEvidenceBundle = (
 ): Promise<Result<EvidenceBundle, EvidenceBundleFileFailure>> =>
   readBundle(path, false, signal, resources, operation);
 
-/** Read an authenticated immutable snapshot for a subsequent session import. */
 export const readImmutableEvidenceBundle = (
   path: string,
   signal?: AbortSignal,
@@ -74,7 +78,6 @@ export const readImmutableEvidenceBundle = (
 ): Promise<Result<EvidenceBundle, EvidenceBundleFileFailure>> =>
   readBundle(path, true, signal, resources, operation);
 
-/** Join both comparison reads and preserve cleanup owned by either failed input. */
 export const readComparisonEvidenceBundles = async (
   leftPath: string,
   rightPath: string,
@@ -119,17 +122,19 @@ const readBundle = async (
   if (signal?.aborted) return err(cancelledBy(operation, signal));
   if (evidenceFileEnvelopeKind(loaded.value) === "analysis-snapshot")
     return err(snapshotWrongEvidenceKind(path, operation, "bundle"));
-  return authenticateEvidenceBundleValue(loaded.value, path, {
+  return authenticateOwnedEvidenceBundleValue(loaded.value, path, {
     operation,
     immutable,
   });
 };
 
-/** Authenticate a loaded bundle once, preserving file-reader failure and process-capture semantics. */
-export const authenticateEvidenceBundleValue = (
+export const authenticateOwnedEvidenceBundleValue = (
   value: unknown,
   path: string,
-  options: { readonly operation: string; readonly immutable?: boolean },
+  options: {
+    readonly operation: string;
+    readonly immutable?: boolean;
+  },
 ): Result<EvidenceBundle, EvidenceBundleFileFailure> => {
   const { operation } = options;
   const headroom = requireAuthenticationHeadroom(value, {
@@ -139,10 +144,10 @@ export const authenticateEvidenceBundleValue = (
       "Insufficient heap headroom to authenticate the Evidence bundle",
   });
   if (!headroom.ok) return headroom;
-  const parsed =
-    options.immutable === true
-      ? safeParseImmutableEvidenceBundle(value)
-      : safeParseEvidenceBundle(value);
+  const parsed = safeParseOwnedEvidenceBundle(
+    value,
+    options.immutable === true,
+  );
   if (!parsed.ok) {
     const failure = parsed.error;
     if (failure.kind === "single-record")
@@ -164,7 +169,6 @@ export const authenticateEvidenceBundleValue = (
   return validateBundlePayloads(parsed.value, path, operation);
 };
 
-/** Validate typed payloads without restricting historical workflow or provider identities. */
 const validateBundlePayloads = (
   bundle: EvidenceBundle,
   path: string,
@@ -175,8 +179,6 @@ const validateBundlePayloads = (
 > => {
   for (const record of bundle.records) {
     if (record.predicate_type !== "rea.process-capture") continue;
-    // A sealed bundle borrows records, but this typed parser still allocates a
-    // capture copy. Admit its actual working set against current headroom.
     const headroom = requireAuthenticationHeadroom(record.normalized_result, {
       operation,
       path: absoluteCallerPath(path),
@@ -196,7 +198,6 @@ const validateBundlePayloads = (
   return ok(bundle);
 };
 
-/** Atomically write deterministic evidence JSON at the caller-supplied path. */
 export const writeEvidenceBundle = async (
   bundle: EvidenceBundle,
   path: string,
@@ -204,6 +205,7 @@ export const writeEvidenceBundle = async (
   resources: ArtifactResourceScope,
   signal?: AbortSignal,
   operation = "export_evidence_bundle",
+  recovery?: EvidencePublicationRecovery,
 ): Promise<
   Result<
     { readonly path: string; readonly bytes: number },
@@ -243,5 +245,6 @@ export const writeEvidenceBundle = async (
     overwrite,
     resources,
     signal === undefined ? undefined : { signal, operation },
+    recovery,
   );
 };

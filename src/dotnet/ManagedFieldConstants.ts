@@ -27,7 +27,6 @@ import {
 
 type Declaration = ManagedFieldConstant["declarations"][number];
 
-/** Index physical declarations once; only selected fields decode their blobs. */
 const fieldConstantDeclarations = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -73,7 +72,6 @@ const fieldConstantDeclarations = (
   return result;
 };
 
-/** The shared metadata budget owns both decoding allocations and retained values. */
 export const createManagedFieldConstantReader = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,

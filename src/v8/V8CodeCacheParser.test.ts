@@ -91,8 +91,6 @@ it.each([
 ] as const)(
   "interprets producer flags %i without changing source length",
   async (flags, producer) => {
-    // Older V8 uses bit 31 for modules. A synthetic word with both bits set
-    // checks that the module marker wins over the function marker.
     const sourceLength = 19;
     const cache = withHeaderWord(real, 2, flags | sourceLength);
     expect((await parse(cache)).header).toMatchObject({
@@ -107,44 +105,54 @@ it("separates the compileFunction producer bit from the source length", async ()
   const cache = v8FunctionCodeCacheFixture(source);
   const word = cache.readUInt32LE(8);
   const report = await parse(cache);
-  // Whether `vm.compileFunction` sets bit 29 in the source-length word is a V8 build
-  // detail, not a contract: Node 24.22.1 writes `0x20000009` for this source while Node
-  // 22.23.4 does not set the bit at all. Assert against the word the runtime produced
-  // rather than against one build's spelling, so the check is about the parser reading
-  // that word correctly; the flag meanings themselves are pinned by the synthetic
-  // `withHeaderWord` cases above.
   expect(report.header.producer).toBe(
     (word & 0x20000000) === 0 ? "unknown" : "compile_function",
   );
-  // The source length is the low bits either way, so it is the part that must hold.
   expect(report.header.source_length).toBe(source.length);
 });
 
-it("fails closed on a foreign magic", async () => {
-  const foreign = withHeaderWord(real, 0, 0xdeadbeef);
-  await expect(parse(foreign)).rejects.toThrow(
-    expect.objectContaining({
-      failure: expect.objectContaining({
-        kind: "unsupported",
-        format: "v8-code-cache",
+it.each([8, real.length])(
+  "fails closed on a foreign magic in %i bytes",
+  async (length) => {
+    const foreign = withHeaderWord(real, 0, 0xdeadbeef).subarray(0, length);
+    await expect(parse(foreign)).rejects.toThrow(
+      expect.objectContaining({
+        failure: expect.objectContaining({
+          kind: "unsupported",
+          format: "v8-code-cache",
+        }),
+        message: expect.stringContaining("not a V8 code cache"),
       }),
-      message: expect.stringContaining("not a V8 code cache"),
-    }),
-  );
-});
+    );
+  },
+);
 
-it.each([
-  V8_CODE_CACHE_LEGACY_HEADER_BYTES - 1,
-  V8_CODE_CACHE_NARROW_HEADER_BYTES - 1,
-])("fails closed on a header truncated to %i bytes", async (length) => {
+it("refuses a short narrow-layout header with an inconsistent extent", async () => {
+  const length = V8_CODE_CACHE_NARROW_HEADER_BYTES - 1;
   await expect(parse(real.subarray(0, length))).rejects.toThrow(
     expect.objectContaining({ kind: "malformed" }),
   );
 });
 
+it.each([0, 2, 4, 8, 16, 20, 23])(
+  "reports a file cut to %i bytes as a truncated V8 code cache header",
+  async (length) => {
+    await expect(parse(real.subarray(0, length))).rejects.toThrow(
+      expect.objectContaining({
+        kind: "truncated",
+        failure: expect.objectContaining({
+          kind: "truncated",
+          format: "v8-code-cache",
+          offset: 0,
+          field: "header",
+          extent: { availableBytes: length, requiredBytes: 24 },
+        }),
+      }),
+    );
+  },
+);
+
 it("treats the observed header as version-dependent rather than a fixed ABI", async () => {
-  // A producer with a different build constant and version hash is still admitted: only
-  // the magic high half and the payload-length relation gate admission.
   const otherBuild = withHeaderWord(
     withHeaderWord(real, 4, 0x4be86e94),
     1,
@@ -167,9 +175,6 @@ it("fails closed when the declared payload leaves no admitted header size", asyn
 });
 
 it("refuses a wide container that is only four bytes short", async () => {
-  // Truncating a 32-byte-header cache by four bytes makes `bytes.length - declaredPayload`
-  // equal 28. The padding then occupies the same position as a zero first
-  // payload word in a narrow container, so the reader refuses the ambiguity.
   const short = real.subarray(0, real.length - 4);
   expect(short.readUInt32LE(28)).toBe(0);
   await expect(parse(short)).rejects.toThrow(
@@ -178,7 +183,6 @@ it("refuses a wide container that is only four bytes short", async () => {
       message: expect.stringContaining("ambiguous"),
     }),
   );
-  // A synthetic narrow fixture has payload at the same byte offset.
   const narrow = withSyntheticNarrowHeader(real);
   expect(narrow.readUInt32LE(V8_CODE_CACHE_NARROW_HEADER_BYTES)).not.toBe(0);
   expect((await parse(narrow)).header.header_bytes).toBe(
@@ -219,9 +223,6 @@ it("refuses a six-word container that lost its last payload word", async () => {
 });
 
 it("refuses a container whose payload length fits both layouts", async () => {
-  // The six-word layout does not constrain the word after its payload length,
-  // so that word can also reach the end of the file from a 28-byte header.
-  // Nothing in the header separates the two readings.
   const legacy = withSyntheticLegacyHeader(real);
   const both = withHeaderWord(
     legacy,

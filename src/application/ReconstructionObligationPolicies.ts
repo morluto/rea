@@ -26,7 +26,6 @@ const APPLICATION_NODE_POLICIES: Readonly<
   "context-bridge-api": policy("electron", "context-bridge", "renderer"),
   "ipc-channel": policy("electron", "ipc", "renderer"),
   "ipc-handler": policy("electron", "ipc", "renderer"),
-  // Scheme links reach the running application through the OS or a session.
   "url-scheme": policy("electron", "url-scheme", "packaged-process"),
   endpoint: policy("protocol", "endpoint", "protocol"),
   storage: policy("persistence", "persistence", "integration"),

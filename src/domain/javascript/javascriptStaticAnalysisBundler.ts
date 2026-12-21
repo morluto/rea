@@ -2,9 +2,15 @@ import { isIntrinsicGlobalReference } from "./javascriptSemanticGlobalReference.
 import { intrinsicPrototypeMemberMayHaveChanged } from "./javascriptSemanticIntrinsicInstances.js";
 import * as t from "@babel/types";
 import { runtimeFunctionParameters } from "./javascriptAstValues.js";
-import { javascriptBootstrapAt } from "./javascriptBootstrap.js";
 import {
-  resolveSemanticBindingState,
+  javascriptBootstrapAt,
+  runsAtBootstrapStartup,
+  type WebpackLoaderMemberWrites,
+  type WebpackStartupLoader,
+} from "./javascriptBootstrap.js";
+import { webpackLoaderMemberWrites } from "./javascriptBundledRequireOrigin.js";
+import {
+  identifierBindingId,
   type JavaScriptSemanticAnalysisState,
   type JavaScriptBindingIndex,
 } from "./javascriptSemanticState.js";
@@ -17,6 +23,7 @@ import {
   collectJavaScriptExports,
   fingerprintJavaScriptAst,
 } from "./javascriptAstFingerprint.js";
+import { uniqueSorted } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { addFindingOnce } from "./javascriptStaticAnalysisFindings.js";
 import {
@@ -58,7 +65,6 @@ const retainRegistration = (
   );
 };
 
-/** Inspect a bundler registration call and recover its module table. */
 export const inspectBundlerRegistration = (
   source: string,
   call: t.CallExpression,
@@ -81,7 +87,6 @@ export const inspectBundlerRegistration = (
         "Array",
         member.object,
       ) &&
-      // Concat materializes inherited slots, including the leading holes.
       !bindings.arrayIterationUnknown &&
       !intrinsicPrototypeMemberMayHaveChanged(
         bindings,
@@ -119,9 +124,6 @@ export const inspectBundlerRegistration = (
     chunk_keys: chunkKeys.values,
     unknown_chunk_keys: chunkKeys.unknown,
     runtime_require_name: runtimeValue.requireName,
-    // A name appearing in the source does not establish cache behavior or
-    // associate it with this registration. Until the analyzed runtime body
-    // proves cache reads and writes, preserve the honest unknown state.
     runtime_module_cache_status: "not-observed",
     entry_module_keys: runtimeValue.entryModuleKeys,
     unknown_entry_module_keys: runtimeValue.unknownEntryModuleKeys,
@@ -131,7 +133,6 @@ export const inspectBundlerRegistration = (
   });
 };
 
-/** Recover standalone Webpack tables whose factories are called by a local loader. */
 export const inspectBundlerBootstrap = (
   source: string,
   call: t.CallExpression,
@@ -149,14 +150,19 @@ export const inspectBundlerBootstrap = (
   );
   const entries: string[] = [];
   let unknownEntries = 0;
+  let writes: WebpackLoaderMemberWrites | undefined;
+  const loader: WebpackStartupLoader = {
+    bindingIds: new Set([bootstrap.loaderBindingId]),
+    selectingWrites: () =>
+      (writes ??= webpackLoaderMemberWrites(loader.bindingIds, bindings)),
+  };
   traverseJavaScriptAst(bootstrap.body, {
     enter: (node, _parent, ancestors) => {
       if (
         !t.isCallExpression(node) ||
-        ancestors().some((node) => t.isFunction(node)) ||
+        !runsAtBootstrapStartup(ancestors(), loader, bindings) ||
         !t.isIdentifier(node.callee) ||
-        resolveSemanticBindingState(bindings, node.callee, node.callee.name)
-          ?.bindingId !== bootstrap.loaderBindingId
+        identifierBindingId(bindings, node.callee) !== bootstrap.loaderBindingId
       )
         return;
       const value = argumentValue(node.arguments[0]);
@@ -180,7 +186,6 @@ export const inspectBundlerBootstrap = (
   });
 };
 
-/** Inspect esbuild helper wrappers and recover their literal module tables. */
 export const inspectEsbuildWrapper = (
   source: string,
   call: t.CallExpression,
@@ -269,10 +274,7 @@ const recoverBundlerModule = (
     accumulator.unknownFindings += 1;
   const fingerprint = fingerprintJavaScriptAst(factory);
   const roles = javascriptBundlerFactoryRoles(factory, runtime);
-  // An inexact role pattern leaves this module's export list incomplete.
   if (!roles.exact) accumulator.unknownFindings += 1;
-  // Registration is inspected before its factories, so the source traversal
-  // skips these never-run defaults when it reaches them.
   for (const unused of roles.unusedDefaults)
     accumulator.unusedFactoryDefaults.add(unused);
   const exports: string[] = [];
@@ -282,14 +284,14 @@ const recoverBundlerModule = (
   const requireBindingId =
     loader === undefined
       ? null
-      : (resolveSemanticBindingState(bindings, loader, loader.name)
-          ?.bindingId ?? null);
+      : (identifierBindingId(bindings, loader) ?? null);
   if (requireBindingId !== null)
     accumulator.factoryRequireBindingIds.add(requireBindingId);
-  const asyncChunks = collectBundlerAsyncChunkKeys(
+  const asyncChunks = collectBundlerCallArgumentValues(
     factory,
     requireBindingId,
     bindings,
+    "e",
     roles.unusedDefaults,
   );
   if (typeof factory.start === "number" && typeof factory.end === "number") {
@@ -351,8 +353,7 @@ const runtimeMetadata = (
   const parameter = runtimeFunctionParameters(node)[0];
   const requireName = t.isIdentifier(parameter) ? parameter.name : null;
   const requireBindingId = t.isIdentifier(parameter)
-    ? (resolveSemanticBindingState(bindings, parameter, parameter.name)
-        ?.bindingId ?? null)
+    ? (identifierBindingId(bindings, parameter) ?? null)
     : null;
   if (requireBindingId !== null)
     accumulator.factoryRequireBindingIds.add(requireBindingId);
@@ -384,22 +385,6 @@ const runtimeMetadata = (
     unknownAsyncChunkKeys: asyncChunks.unknown,
   };
 };
-
-const collectBundlerAsyncChunkKeys = (
-  factory: BundlerFunction,
-  requireBindingId: string | null,
-  bindings: JavaScriptSemanticAnalysisState,
-  unusedDefaults: ReadonlySet<t.Node>,
-): StaticValues =>
-  requireBindingId === null
-    ? { values: [], unknown: 0 }
-    : collectBundlerCallArgumentValues(
-        factory,
-        requireBindingId,
-        bindings,
-        "e",
-        unusedDefaults,
-      );
 
 const collectBundlerCallArgumentValues = (
   factory: BundlerFunction,
@@ -444,15 +429,14 @@ const isBundlerFunction = (
   t.isArrowFunctionExpression(node) ||
   t.isObjectMethod(node);
 
-const uniqueValues = (values: readonly string[], unknown = 0): StaticValues => {
-  const unique = [...new Set(values)].sort(compareUnicodeCodePoints);
-  return {
-    values: unique,
-    unknown,
-  };
-};
+const uniqueValues = (
+  values: readonly string[],
+  unknown = 0,
+): StaticValues => ({
+  values: uniqueSorted(values),
+  unknown,
+});
 
-/** Complete factory exports once the shared alias-aware write index is ready. */
 export const finishBundlerExports = (
   accumulator: AnalysisAccumulator,
   index: JavaScriptBindingIndex,
@@ -463,7 +447,6 @@ export const finishBundlerExports = (
       index,
     });
     for (const value of collected.values) pending.exports.push(value);
-    // An unordered receiver read leaves the export list incomplete.
     accumulator.unknownFindings += collected.unknown;
   }
 };

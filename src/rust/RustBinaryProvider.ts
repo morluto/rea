@@ -2,10 +2,8 @@ import { basename } from "node:path";
 import { producerLimitControl } from "../domain/producerResourceLimits.js";
 import { RUST_BINARY_PROVIDER_IDENTITY } from "./RustBinaryProviderIdentity.js";
 import {
-  projectStableArtifactFailure,
-  closeArtifactResources,
+  closeArtifactScope,
   withStableArtifactHandle,
-  artifactFilePrimaryFacts,
   assertArtifactReadActive,
   yieldArtifactRead,
   ArtifactResourceScope,
@@ -18,8 +16,7 @@ import {
   AnalysisOutputError,
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
-import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../providers/classifyProviderFailure.js";
 import {
   RUST_AUDITABLE_FORMAT_VERSIONS,
   rustBinarySchema,
@@ -43,7 +40,6 @@ import {
   RUST_AUDITABLE_FORMAT,
   RUST_AUDITABLE_GRAPH_LIMIT,
 } from "./RustAuditableReader.js";
-import { isNativeStructureFailure } from "../domain/binaryContainer.js";
 import { nativeStructureConstraint } from "../domain/native/nativeStructureBudget.js";
 import { WASM_FORMAT } from "./RustWasmImage.js";
 import {
@@ -62,20 +58,18 @@ import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js"
 const OPERATION = "inspect_rust_binary";
 const HEADER_PREFIX_BYTES = 4096;
 
-/** Stable in-process dependency inspection without subprocesses, temporary files, or a Rust toolchain. */
 export class RustBinaryProvider implements RustBinaryPort {
   readonly identity = RUST_BINARY_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       RUST_BINARY_PROVIDER_IDENTITY,
       OPERATION,
     );
   }
 
-  /** Read one dependency section and any inferred rustc commit from the selected file. */
   async inspect(
     input: InspectRustBinaryInput,
     options?: ExecutionOptions,
@@ -190,7 +184,6 @@ export class RustBinaryProvider implements RustBinaryPort {
   }
 }
 
-/** Locate image-relative section and rustc-path offsets in the selected file. */
 const inFile = (image: RustBinaryImage, fileOffset: number): RustBinaryImage =>
   fileOffset === 0
     ? image
@@ -223,7 +216,6 @@ const outputLimit = (path: string, maxOutputBytes: number) =>
     { maximum_output_bytes: maxOutputBytes },
     {
       retryable: false,
-      remediationAction: `Increase producer_limits.output_bytes above ${String(maxOutputBytes)} bytes on the next inspect_rust_binary call; no restart is required. Input, dependency parser and transport limits remain independent. Repeating the unchanged request does not raise admission.`,
       limit: producerLimitControl(
         "output_bytes",
         maxOutputBytes,
@@ -232,7 +224,6 @@ const outputLimit = (path: string, maxOutputBytes: number) =>
     },
   );
 
-/** Resource-guard guidance delivered with every Rust inspection report. */
 const resourceGuardLimitation = (
   budgets: ReturnType<typeof resolveRustDependencyBudgets>,
 ): string =>
@@ -254,16 +245,11 @@ const limitationsFor = (
   ...(image.section_names_limitation === undefined
     ? []
     : [image.section_names_limitation]),
-  ...(image.auditable_metadata === null &&
-  image.section_names_limitation === undefined
+  ...(image.auditable_metadata === null
     ? [
-        "No .dep-v0 section was found. Absence of .dep-v0 does not mean the binary has no dependencies.",
-      ]
-    : []),
-  ...(image.auditable_metadata === null &&
-  image.section_names_limitation !== undefined
-    ? [
-        "The presence of .dep-v0 could not be determined because ELF section names are unavailable.",
+        image.section_names_limitation === undefined
+          ? "No .dep-v0 section was found. Absence of .dep-v0 does not mean the binary has no dependencies."
+          : "The presence of .dep-v0 could not be determined because ELF section names are unavailable.",
       ]
     : []),
   ...unknownFormatLimitation(image.auditable_metadata?.format_version),
@@ -294,7 +280,6 @@ const unknownFormatLimitation = (
   ];
 };
 
-/** rustc keeps constant path strings in native read-only data or WebAssembly data segments. */
 const compilerPathSource = (format: RustBinary["format"]): string =>
   format === "wasm" ? "the WebAssembly data section" : "read-only data";
 
@@ -324,15 +309,6 @@ const rustcLimitation = (
   ];
 };
 
-/**
- * Optional inferred paths never displace independently observed dependency
- * facts. The compiler guidance describes the retained result: the reader's
- * guidance when it fits; the reader's record and control without that
- * guidance (which restates rustc_commit.coverage) when only the guidance
- * does not fit; otherwise the trimming guidance, which names its control
- * directly because no compiler record may survive. Byte trimming is reported
- * only when it removes a path.
- */
 const fitCompilerPathsWithinReport = (
   report: RustBinary,
   maxOutputBytes: number,
@@ -363,8 +339,6 @@ const fitCompilerPathsWithinReport = (
     Buffer.byteLength(JSON.stringify({ ...baseline, rustc_commit: empty }));
   let retainedBytes = 0;
   let count = 0;
-  // The complete record does not fit, so trimming removes at least one path
-  // and the byte coverage it records stays true.
   for (const hash of commit.hashes.slice(0, -1)) {
     const bytes =
       Buffer.byteLength(JSON.stringify(hash)) + (count === 0 ? 0 : 1);
@@ -373,7 +347,6 @@ const fitCompilerPathsWithinReport = (
     count++;
   }
   if (count === 0) {
-    // The control stays recorded although no compiler record survives.
     report.rustc_commit = null;
     if (empty.coverage.limit !== undefined)
       report.rustc_commit_omission = {
@@ -393,17 +366,16 @@ const failureFor = (
   snapshot: { readonly sha256: string; readonly bytes: number } | undefined,
   completed: RustBinary | undefined,
 ): AnalysisError => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: RUST_BINARY_PROVIDER_IDENTITY.id,
       operation: OPERATION,
       path,
       description: "artifact",
       recognise: (failure, origin) => {
-        if (isNativeStructureFailure(failure))
-          return nativeStructureConstraint(OPERATION, failure, path);
+        const structure = nativeStructureConstraint(OPERATION, failure, path);
+        if (structure !== undefined) return structure;
         if (isParseLimit(failure, RUST_AUDITABLE_FORMAT)) {
           const { name, maximum } = failure.failure.limit;
           if (name === RUST_AUDITABLE_GRAPH_LIMIT)
@@ -411,7 +383,6 @@ const failureFor = (
               path,
               legacyMaximumKey: "maximum_output_bytes",
               retryable: false,
-              remediationAction: `Increase producer_limits.output_bytes above ${String(maximum)} bytes on the next call; no restart is required. Compressed/inflated dependency parser and transport limits remain independent.`,
               limit: producerLimitControl(
                 "output_bytes",
                 maximum,
@@ -449,7 +420,6 @@ const failureFor = (
             {
               cause: failure,
               retryable: false,
-              remediationAction: `Increase producer_limits.input_bytes above ${String(limits.input_bytes)} bytes on the next inspect_rust_binary call; no restart is required. Select the same complete artifact, without truncating its bytes. Report, dependency parser and host memory limits remain independent.`,
               limit: producerLimitControl(
                 "input_bytes",
                 limits.input_bytes,
@@ -459,15 +429,8 @@ const failureFor = (
           );
         return undefined;
       },
-    }),
-  );
-  if (completed !== undefined) primary.retainPartialObservation(completed);
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    path,
-    RUST_BINARY_PROVIDER_IDENTITY.id,
-    OPERATION,
+    },
     snapshot,
+    completed,
   );
 };

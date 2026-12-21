@@ -3,7 +3,6 @@ import { OwnedCommandFailure } from "../process/OwnedCommand.js";
 import { DarwinProcessOwnershipInspectionError } from "../process/DarwinProcessRunTokenReader.js";
 import type { AnalysisCapturedOutput } from "../domain/analysisErrorBase.js";
 
-/** The command owner selects command output or preparation output, once. */
 export const capturedApktoolFailureOutput = (
   cause: unknown,
 ): AnalysisCapturedOutput | undefined => {

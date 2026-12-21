@@ -5,11 +5,8 @@ import {
 import { redactExplicitText } from "../domain/explicitSensitiveValues.js";
 import type { CallToAction } from "./outputEnvelope.js";
 
-// Joined tokens replay only as plain words in every supported shell. Quoting
-// is shell-specific, and a redacted command cannot be replayed faithfully.
 const PLAIN_SHELL_WORD = /^(?!=)[\w./+=:,-]+$/u;
 
-/** One owner for unknown-command text and safe, declaration-aware guidance. */
 export const unknownCommandReply = ({
   name,
   scope = [],

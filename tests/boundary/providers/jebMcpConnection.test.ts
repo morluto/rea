@@ -57,7 +57,6 @@ const fixtureResult = (
   }
 };
 
-/** Real HTTP/SDK transport with controllable MCP session expiry. */
 const startEndpoint = async (
   expiredStatus = 200,
   timeouts?: JebMcpConnectionTimeouts,

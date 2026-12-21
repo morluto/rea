@@ -36,10 +36,14 @@ import {
   AnalysisArtifactChangedError,
   AnalysisInputError,
   AnalysisTargetFailureError,
+  isAborted,
   unrecognizedTarget,
 } from "../../domain/analysisErrorCore.js";
 import { projectedScalarLimitations } from "../../domain/apple/plistValue.js";
-import { createPlistNumberProjection } from "../../domain/apple/plistNumbers.js";
+import {
+  createPlistNumberProjection,
+  withoutDecodedPlistIntegers,
+} from "../../domain/apple/plistNumbers.js";
 import {
   scanBinaryPlistScalars,
   UnsupportedBinaryPlistUidError,
@@ -67,11 +71,12 @@ import { errorMessage } from "../../kernel/errorMessage.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 const MAX_BYTES = 64 * 1024 * 1024;
-/** Decoded representation budget, the same 8:1 ratio Interface Builder uses. */
 const MAX_DECODE_BYTES = 8 * MAX_BYTES;
 
-/** Share typed selector validation across bundle and standalone reads. */
-const parseKeyedArchiveInput = (parameters: unknown) => {
+const parseKeyedArchiveInput = (
+  parameters: unknown,
+  target: "standalone" | "bundle",
+) => {
   const parsed = keyedArchiveInputSchema.safeParse(parameters);
   if (!parsed.success)
     throw analysisInputErrorFromIssues(
@@ -80,10 +85,14 @@ const parseKeyedArchiveInput = (parameters: unknown) => {
       parameters,
       { cause: parsed.error },
     );
-  return parsed.data;
+  if (parsed.data.path === undefined && target === "bundle")
+    throw archivePathError(
+      "missing_argument",
+      "Select a keyed archive path relative to the active app bundle.",
+    );
+  return { ...parsed.data, path: parsed.data.path ?? "." };
 };
 
-/** Parse inert plist bytes, preserving data and dates with explicit typed values. */
 export const decodeKeyedArchiveBytes = (
   bytes: Buffer,
   selection: { root?: string | undefined; offset: number; limit: number },
@@ -100,9 +109,6 @@ export const decodeKeyedArchiveBytes = (
     );
   const binary = hasBinaryPlistSignature(bytes);
   const xmlText = binary ? undefined : decodeXmlPlistText(bytes);
-  // Scalar decoding and source container materialization expand shared references,
-  // so a few hundred bytes can exhaust memory or the stack without preflight.
-  // A budget is a `limit` parse failure; a reference cycle is malformed.
   const binaryExpansion = binary
     ? estimateBinaryPlistExpansion(bytes, MAX_DECODE_BYTES, {
         budget: "the keyed archive decode budget",
@@ -114,11 +120,6 @@ export const decodeKeyedArchiveBytes = (
   const binaryScalarMetadata = binary
     ? scanBinaryPlistScalars(bytes, binaryExpansion)
     : undefined;
-  // Empty XML elements charge the DOM model far above the input cap. The
-  // binary branch already preflights. Number projection matches the literals
-  // this decoder retains. UID projection does not change the XML estimate.
-  // OpenStep is selected by the same check the shared parser uses. Quoted
-  // markup in that form is string data, so it is not an XML budget.
   if (!binary && !startsOpenStepPropertyList(xmlText ?? ""))
     preflightPropertyListDecode(bytes, MAX_DECODE_BYTES, xmlText, {
       numberProjection: true,
@@ -127,18 +128,27 @@ export const decodeKeyedArchiveBytes = (
     });
   const parsed =
     binaryExpansion !== undefined
-      ? decodeBinaryPropertyList(bytes, binaryExpansion, binaryScalarMetadata)
+      ? decodeBinaryPropertyList(bytes, binaryExpansion, binaryScalarMetadata, {
+          exactIntegers: true,
+        })
       : parseXmlPropertyList(xmlText ?? "");
   const {
     nonFiniteRealCount,
     negativeZeroRealCount,
     unknownDateCount,
     unknownScalarCount,
+    decodedIntegerDecimals,
+    emittedDecodedIntegerCount,
     ...graph
   } = projectKeyedArchive(parsed.value, selection);
-  const numbers = createPlistNumberProjection(parsed.numberLiterals);
-  // Classify the serialized graph before projecting values to typed decimals.
-  // Numeric IDs, node kinds, references and pagination retain their original meaning.
+  const numbers = createPlistNumberProjection(
+    binary
+      ? withoutDecodedPlistIntegers(
+          parsed.numberLiterals,
+          decodedIntegerDecimals,
+        )
+      : parsed.numberLiterals,
+  );
   const roots = Object.fromEntries(
     Object.entries(graph.roots).map(([name, value]) => [
       name,
@@ -156,7 +166,7 @@ export const decodeKeyedArchiveBytes = (
     objects,
     limitations: [
       ...graph.limitations,
-      ...numbers.limitations(),
+      ...numbers.limitations(binary ? emittedDecodedIntegerCount : 0),
       ...plistDuplicateKeyLimitations(parsed.duplicateKeys),
       ...projectedScalarLimitations(
         {
@@ -171,14 +181,6 @@ export const decodeKeyedArchiveBytes = (
   };
 };
 
-/**
- * Point to the workflow that reads the selected kind of file on this host.
- * decode_interface_builder is portable; inspect_plist requires macOS.
- */
-/**
- * The refusal's description. A NIB archive is decoded on its app bundle, and
- * an ordinary property list needs a macOS host for the plist reader.
- */
 const keyedArchiveKindDetail = (
   cause: KeyedArchiveKindError,
   platform: NodeJS.Platform,
@@ -195,25 +197,23 @@ interface BundleKeyedArchiveInput {
   resourceRoot?: import("../../domain/apple/bundleResourceRoot.js").BundleResourceRoot;
   parameters: unknown;
   signal?: AbortSignal;
-  /** Host whose available workflows the remediation names. */
   platform?: NodeJS.Platform;
   resources?: ArtifactResourceScope;
 }
 
-/** Keep the selected archive and its reader under the caller's cleanup owner. */
 export const inspectBundleKeyedArchive = (input: BundleKeyedArchiveInput) => {
   const resources = input.resources ?? new ArtifactResourceScope();
   return resources.run(async () => {
+    const selected = parseKeyedArchiveInput(input.parameters, "bundle");
     return withBundleReader(
       "inspect_keyed_archive",
       resources,
       input.bundlePath,
-      (reader) => readSelectedKeyedArchive(input, reader),
+      (reader) => readSelectedKeyedArchive(input, reader, selected),
     );
   });
 };
 
-/** Inspect the admitted physical file while retaining its caller-selected identity. */
 export const inspectStandaloneKeyedArchive = (input: {
   readonly path: string;
   readonly selectedPath: string;
@@ -224,7 +224,7 @@ export const inspectStandaloneKeyedArchive = (input: {
   readonly signal?: AbortSignal;
 }) =>
   input.resources.run(async () => {
-    const selected = parseKeyedArchiveInput(input.parameters);
+    const selected = parseKeyedArchiveInput(input.parameters, "standalone");
     const selectedBasename = basename(input.selectedPath);
     const physicalBasename = basename(input.path);
     const basenames = [...new Set([selectedBasename, physicalBasename])];
@@ -291,7 +291,6 @@ export const inspectStandaloneKeyedArchive = (input: {
     });
   });
 
-/** Selected aliases must continue naming the admitted physical archive. */
 const assertStandaloneArchiveSelection = async (
   path: string,
   selectedPath: string,
@@ -327,12 +326,11 @@ const assertStandaloneArchiveSelection = async (
   if (current !== path) throw changed();
 };
 
-/** Read exactly one regular, contained bundle entry without following symlinks. */
 const readSelectedKeyedArchive = async (
   input: BundleKeyedArchiveInput,
   reader: DirectoryArtifactReader,
+  selected: ReturnType<typeof parseKeyedArchiveInput>,
 ) => {
-  const selected = parseKeyedArchiveInput(input.parameters);
   if (
     selected.path.startsWith("/") ||
     selected.path
@@ -345,7 +343,6 @@ const readSelectedKeyedArchive = async (
         ? "Select a keyed archive path relative to the active app bundle."
         : `Archive path must be a canonical relative bundle path without empty, '.', or '..' segments: ${selected.path}`,
     );
-  // Match inventory spelling while retaining the raw path for I/O and evidence.
   const wanted = selected.path.normalize("NFC");
   let entry: ArtifactEntry | undefined;
   for await (const candidate of reader.entries(input.signal, (directory) =>
@@ -379,7 +376,7 @@ const readSelectedKeyedArchive = async (
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of stream) {
-    if (input.signal?.aborted) {
+    if (isAborted(input.signal)) {
       stream.destroy();
       throw new ArtifactReaderFailure(
         "cancelled",
@@ -389,8 +386,6 @@ const readSelectedKeyedArchive = async (
     }
     if (!Buffer.isBuffer(chunk)) {
       stream.destroy();
-      // The member stream contract yields Buffers; anything else is a REA
-      // defect, not evidence about the archive's bytes.
       throw invariantViolation(
         "Expected Buffer chunk from keyed archive stream",
       );
@@ -415,14 +410,13 @@ const readSelectedKeyedArchive = async (
   });
 };
 
-/** Decode and bind one archive at its owning read boundary. */
 const decodeSelectedArchive = (
   bytes: Buffer,
   input: {
     readonly targetSha256: BundleKeyedArchiveInput["targetSha256"];
     readonly archiveSha256: string;
     readonly resourceRoot?: BundleKeyedArchiveInput["resourceRoot"];
-    readonly parameters: ReturnType<typeof keyedArchiveInputSchema.parse>;
+    readonly parameters: ReturnType<typeof parseKeyedArchiveInput>;
     readonly platform?: NodeJS.Platform | undefined;
     readonly archivePath: string;
     readonly artifactPath: string;
@@ -439,7 +433,6 @@ const decodeSelectedArchive = (
       ...decodeKeyedArchiveBytes(bytes, input.parameters),
     });
   } catch (cause) {
-    // A broken internal assumption is a REA defect, not a damaged archive.
     if (
       cause instanceof AnalysisInputError ||
       cause instanceof InternalInvariantError
@@ -452,7 +445,6 @@ const decodeSelectedArchive = (
         cause.failure,
         { cause },
       );
-    // An intact file of another kind is not a damaged archive.
     if (cause instanceof KeyedArchiveKindError)
       throw unrecognizedTarget(
         "inspect_keyed_archive",
@@ -486,20 +478,14 @@ const decodeSelectedArchive = (
   }
 };
 
-/** A caller-selected archive path, not the artifact, failed its constraint. */
 const archivePathError = (
-  reason: "invalid_format" | "invalid_value",
+  reason: "missing_argument" | "invalid_format" | "invalid_value",
   message: string,
 ) =>
   new AnalysisInputError("inspect_keyed_archive", undefined, [
     { path: ["path"], reason, message },
   ]);
 
-/**
- * The caller selected this entry, so a refused open is a selection outcome:
- * preserve the host's read-access denial and its system code instead of
- * reporting a generic artifact execution failure.
- */
 const selectedArchiveReadFailure = (
   bundlePath: string,
   entry: ArtifactEntry,
@@ -512,9 +498,6 @@ const selectedArchiveReadFailure = (
     cause.systemCode,
     {
       cause,
-      // The cleanup observation, not just the leases, makes the projection
-      // report an unresolved resource; binding leases alone would claim the
-      // denied open left nothing owned.
       ...(cause.cleanup === undefined ? {} : { cleanup: cause.cleanup }),
       ...(cause.partialObservation === undefined
         ? {}

@@ -1,16 +1,11 @@
-import { Budget } from "../budget.js";
-import { decodeLimit, type ParseFailureError } from "../parseFailure.js";
+import type { ParseFailureError } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
+import { xmlChildrenNamed, xmlFirstChildTrimmedText } from "../xmlDocument.js";
 import {
-  xmlChildrenNamed,
-  xmlFirstChildNamed,
-  xmlFirstChildTrimmedText,
-} from "../xmlDocument.js";
-import { readSvdDeviceElement } from "./firmwareSvdXml.js";
-import {
-  DEFAULT_SVD_EXPANDED_CHARS,
-  DEFAULT_SVD_XML_NODES,
-} from "./firmwareVectorTable.js";
+  createSvdExpansionCharge,
+  readSvdPeripherals,
+  type SvdParseOptions,
+} from "./firmwareSvdXml.js";
 
 export interface SvdInterruptCandidate {
   readonly irqNumber: number;
@@ -25,16 +20,9 @@ export interface SvdIrqLookupEntry {
   readonly ambiguousNames: readonly string[];
 }
 
-/** IRQ bindings declared by a CMSIS-SVD document, and the declarations that could not be bound. */
 export interface SvdInterruptMap {
   readonly byIrq: ReadonlyMap<number, SvdIrqLookupEntry>;
-  /** One message per `<interrupt>` or `<peripheral>` skipped for a missing or invalid field. */
   readonly skipped: readonly string[];
-}
-
-export interface ParseSvdInterruptOptions {
-  readonly maxXmlNodes?: number;
-  readonly maxExpandedChars?: number;
 }
 
 export type SvdInterruptParseError =
@@ -42,11 +30,6 @@ export type SvdInterruptParseError =
   | ParseFailureError<"unsupported">
   | ParseFailureError<"limit">;
 
-/**
- * An `<interrupt><value>`: CMSIS-SVD declares it `xs:integer`, so decimal with
- * an optional `+`. Hexadecimal `0x`/`0X` is also accepted because vendor files
- * use it. A negative or other value is not an IRQ number.
- */
 const HEX_IRQ_VALUE = /^0[xX][0-9a-fA-F]+$/u;
 const DECIMAL_IRQ_VALUE = /^\+?[0-9]+$/u;
 
@@ -64,48 +47,25 @@ interface IrqCandidateAccumulator {
   readonly items: SvdInterruptCandidate[];
 }
 
-/** Parse CMSIS-SVD `<peripheral><interrupt>` bindings without external DTDs. */
 export const parseSvdInterruptMap = (
   svdXml: string,
-  options?: ParseSvdInterruptOptions,
+  options?: SvdParseOptions,
 ): Result<SvdInterruptMap, SvdInterruptParseError> => {
-  const maxXmlNodes = options?.maxXmlNodes ?? DEFAULT_SVD_XML_NODES;
-  const maxExpandedChars =
-    options?.maxExpandedChars ?? DEFAULT_SVD_EXPANDED_CHARS;
-
-  const root = readSvdDeviceElement(svdXml, maxXmlNodes);
-  if (!root.ok) return root;
-  const peripheralsEl = xmlFirstChildNamed(root.value, "peripherals");
+  const parsed = readSvdPeripherals(svdXml, options);
+  if (!parsed.ok) return parsed;
+  const { peripheralsEl, maxExpandedChars } = parsed.value;
   const skipped: string[] = [];
   if (peripheralsEl === undefined) {
     return ok({ byIrq: new Map(), skipped });
   }
 
   const rawByIrq = new Map<number, IrqCandidateAccumulator>();
-  // Interrupt names already bound, per peripheral name and IRQ. A peripheral
-  // name is looked up once per <peripheral>, not once per <interrupt>, so a
-  // long name repeated by many duplicate declarations costs work linear in
-  // the document rather than name length times declaration count.
   const boundByPeripheral = new Map<string, Map<number, Set<string>>>();
-  const expandedBudget = new Budget(maxExpandedChars);
-
-  const chargeExpandedChars = (
-    chars: number,
-  ): SvdInterruptParseError | null => {
-    const required = expandedBudget.used + chars;
-    if (!expandedBudget.tryCharge(chars)) {
-      return decodeLimit(
-        "cmsis-svd",
-        `CMSIS-SVD interrupt metadata expands beyond ${String(maxExpandedChars)} characters`,
-        {
-          name: "max_svd_expanded_chars",
-          maximum: maxExpandedChars,
-          required,
-        },
-      );
-    }
-    return null;
-  };
+  const chargeExpandedChars = createSvdExpansionCharge(
+    maxExpandedChars,
+    () =>
+      `CMSIS-SVD interrupt metadata expands beyond ${String(maxExpandedChars)} characters`,
+  );
 
   const appendSkipped = (
     parts: readonly string[],
@@ -198,8 +158,6 @@ export const parseSvdInterruptMap = (
       let boundNames = boundByIrq.get(irqNumber);
       if (boundNames?.has(intName) === true) continue;
 
-      // The `peripheral:interrupt` text an ambiguous binding reports; a
-      // single binding reports less, so this bounds every emitted name.
       const entryChars = periphName.length + 1 + intName.length;
       const limitError = chargeExpandedChars(entryChars);
       if (limitError !== null) return err(limitError);

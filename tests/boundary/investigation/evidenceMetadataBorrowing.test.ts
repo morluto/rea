@@ -27,8 +27,6 @@ it("borrows authenticated same-ID metadata variants without serializing their se
   expect(ledger.record(original)).toEqual({ ok: true, value: "added" });
   const before = ledger.statistics();
 
-  // Ingestion already authenticated and sealed both semantic identities. Any
-  // canonicalization here recreates the removed payload-sized working strings.
   const serialization = vi
     .spyOn(canonicalDigest, "serializeCanonicalValue")
     .mockImplementation(() => {

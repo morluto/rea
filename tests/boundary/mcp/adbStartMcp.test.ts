@@ -300,7 +300,6 @@ const assertAdvertisedActivityExtras = async (
       ],
     }),
   ).toBe(true);
-  // Canonical validation rejects malformed extras before starting ADB.
   const callsBeforeInvalidExtra = await calls();
   const invalidExtra = await artifactMcpCall(client, {
     name: "start_adb_activity",

@@ -4,6 +4,7 @@ import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js"
 import type { AndroidAnalysisPort } from "../../../src/ports/android/AndroidAnalysisPort.js";
 import { androidClassPageViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/androidSummarySchemas.js";
 import { ok } from "../../../src/domain/result.js";
+import { availableFixtureProvider } from "../../fixtures/analysisExecution.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
@@ -21,7 +22,6 @@ const engine = {
   heap_limit_mib: null,
 };
 
-/** A class with `count` methods: two constructors, a seek overload set, and one-offs. */
 const inspected = (count: number) => {
   const methods = Array.from({ length: count }, (_, index) => {
     const name =
@@ -32,6 +32,7 @@ const inspected = (count: number) => {
       reported_signature: `${name}(): void`,
       overload_index: index < 2 ? index : index < 6 ? index - 2 : 0,
       is_constructor: index < 2,
+      access_flags: [],
       dex_descriptor: descriptor,
     };
   });
@@ -56,9 +57,7 @@ const connect = async (count: number) => {
   const path = join(root, "probe.apk");
   await writeOrderedZip(path, ["AndroidManifest.xml", "classes.dex"]);
   const provider: AndroidAnalysisPort = {
-    async inspectAvailability() {
-      return { status: "available", code: null, reason: null, diagnostics: {} };
-    },
+    inspectAvailability: async () => availableFixtureProvider(),
     async close() {},
     async execute(_target, request) {
       if (request.operation !== "inspect_android_class")
@@ -68,7 +67,6 @@ const connect = async (count: number) => {
   };
   const { client } = await createApplicationMcpHarness({
     serverOptions: { androidAnalysis: provider },
-    // These cases cover the budget's choice for an omitted detail.
     testDelivery: "budgeted",
   });
   const { call } = await listedEvidenceCaller(client);

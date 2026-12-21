@@ -29,6 +29,22 @@ it("returns the preferred overlapping interval and nothing in gaps", () => {
   expect(lookup(-1n)).toBeUndefined();
 });
 
+it("preserves ties and shared half-open endpoints above the safe integer range", () => {
+  const address = 0x8000_0000_0000_0000n;
+  const lookup = buildIntervalIndex(
+    [
+      { low: address, high: address + 8n, value: "first" },
+      { low: address + 4n, high: address + 12n, value: "second" },
+      { low: address + 12n, high: address + 16n, value: "next" },
+    ],
+    () => 0,
+  );
+  expect(lookup(address + 4n)).toBe("first");
+  expect(lookup(address + 8n)).toBe("second");
+  expect(lookup(address + 12n)).toBe("next");
+  expect(lookup(address + 16n)).toBeUndefined();
+});
+
 it("answers many lookups over many overlapping intervals", () => {
   const intervals = Array.from({ length: 65535 }, (_, index) => ({
     low: BigInt(index * 16),

@@ -1,11 +1,3 @@
-/**
- * Cross-platform pcap provider tests.
- *
- * POSIX hosts run the #!/bin/sh fixtures;
- * Windows runs the .cmd stubs from tests/fixtures/pcap/. Both validate
- * the same provider contract surface: tool probing, capture inspection,
- * refusal paths, and cancellation before spawn.
- */
 import { createHash } from "node:crypto";
 import {
   chmod,
@@ -25,10 +17,7 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 import { PcapProvider } from "../../../src/pcap/PcapProvider.js";
 import { createPcapAnalysisService } from "../../../src/application/ProviderOperationServices.js";
-import {
-  CAPINFOS_COMMAND_ENV,
-  TSHARK_COMMAND_ENV,
-} from "../../../src/pcap/PcapConfiguration.js";
+import { PCAP_TOOL_REMEDIATION } from "../../../src/pcap/PcapConfiguration.js";
 import { PcapSnapshot } from "../../../src/pcap/PcapSnapshot.js";
 import {
   AnalysisCleanupLease,
@@ -206,7 +195,6 @@ const evidenceResult = async (
   return result.value.result as Record<string, unknown>;
 };
 
-// This integration fixture uses POSIX symlinks and executable scripts.
 it.skipIf(isWindows)(
   "runs and reports the tools located on PATH rather than bare names",
   async () => {
@@ -283,12 +271,7 @@ it("projects a missing configured tool as a capability gap", async () => {
     code: "capability_unavailable",
     details: { provider_id: "pcap", operation: "inspect_pcap_client" },
   });
-  expect(projected.message).toContain(TSHARK_COMMAND_ENV);
-  expect(projected.message).toContain(CAPINFOS_COMMAND_ENV);
-  expect(projected.message).toContain("Wireshark 4.x");
-  expect(projected.message).toContain("PATH");
-  expect(projected.message).toContain("absolute");
-  expect(projected.message).toContain("does not install");
+  expect(projected.remediation.action).toBe(PCAP_TOOL_REMEDIATION);
 });
 
 it.skipIf(isWindows)(
@@ -452,8 +435,6 @@ it.runIf(hasNativeBound)(
   },
 );
 
-// Hosts without a native bound refuse before touching the path; that order
-// is pinned by the unsupported-boundary test below.
 it.runIf(hasNativeBound)(
   "rejects a path that is not a readable file",
   async () => {
@@ -471,7 +452,6 @@ it.runIf(hasNativeBound)(
 
 it("reports a missing binary as a capability gap", async () => {
   const provider = new PcapProvider({
-    // A supported host, so the selected tool is the reported gap.
     platform: "linux",
     environment: { REA_TSHARK_COMMAND: "/nonexistent/tshark" },
   });
@@ -518,7 +498,6 @@ it.runIf(!hasNativeBound)(
       code: "capability_unavailable",
       details: { provider_id: "pcap", operation: "inspect_pcap_capture" },
     });
-    // The refusal concerns this host, so it must not suggest another target.
     const reason =
       projected.details &&
       "reason" in projected.details &&
@@ -536,7 +515,6 @@ it.runIf(!hasNativeBound)(
 );
 
 it("refuses an unsupported host before resolving TShark, in availability and execution alike", async () => {
-  // Installing TShark cannot help on this host, so its absence is not reported.
   const provider = new PcapProvider({
     platform: "darwin",
     environment: { REA_TSHARK_COMMAND: "/nonexistent/tshark" },
@@ -616,8 +594,8 @@ it.each(["tshark", "capinfos"] as const)(
       message: expect.stringContaining(root),
       details: { provider_id: "pcap", operation: "inspect_pcap_client" },
     });
-    expect(projectAnalysisError(result.error).message).toContain(
-      "Wireshark 4.x",
+    expect(projectAnalysisError(result.error).remediation.action).toBe(
+      PCAP_TOOL_REMEDIATION,
     );
   },
 );
@@ -629,7 +607,6 @@ it.skipIf(isWindows).each([
   "decides capture-host support from the selected %s host, not the running one",
   async (platform, expected) => {
     const provider = new PcapProvider({
-      // A double leading slash gives Win32 a UNC root and still opens the POSIX fixtures.
       environment: {
         REA_TSHARK_COMMAND: `/${tsharkStub}`,
         REA_CAPINFOS_COMMAND: `/${capinfosStub}`,
@@ -652,7 +629,6 @@ it.each(["availability", "execution"] as const)(
       if (!allowClose) throw new Error("controlled capinfos close denial");
     });
     const provider = new PcapProvider({
-      // A supported host, so availability resolves the selected tools.
       platform: "linux",
       environment: {
         REA_TSHARK_COMMAND: missing,
@@ -786,7 +762,6 @@ it.skipIf(!hasNativeBound)(
       expect(result.error.cleanupResources).toEqual([resolvedCapinfos]);
       expect(result.error.cleanupIncomplete).toBe(true);
 
-      // Once the primary read lease also releases, cleanup becomes complete.
       blockPrimaryRelease = false;
       await expect(provider.close()).resolves.toBeUndefined();
       expect(result.error.cleanupIncomplete).toBe(false);

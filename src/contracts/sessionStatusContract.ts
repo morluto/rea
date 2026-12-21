@@ -1,14 +1,9 @@
 import { z } from "zod";
 import { absoluteLocalPathStringSchema } from "../domain/localPath.js";
 
-/** Caller-selected binary_session projections. */
 export const BINARY_SESSION_DETAILS = ["summary", "complete"] as const;
 export type BinarySessionDetail = (typeof BINARY_SESSION_DETAILS)[number];
 
-/**
- * Fields a summary leaves out, as dotted paths through arrays. Each stays
- * available from the same session with detail: "complete".
- */
 export const BINARY_SESSION_SUMMARY_OMITTED_FIELDS = [
   "analysis_provider_candidates.availability.remediation",
   "analysis_provider_candidates.availability.diagnostics",
@@ -21,7 +16,6 @@ export const BINARY_SESSION_SUMMARY_OMITTED_FIELDS = [
   "tool_availability.groups.annotations",
 ] as const;
 
-/** Optional expectations used to compare the live session with its caller. */
 export const binarySessionInputSchema = z.strictObject({
   detail: z
     .enum(BINARY_SESSION_DETAILS)

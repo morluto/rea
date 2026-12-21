@@ -1,3 +1,4 @@
+import { admittedTarget } from "../../../fixtures/binaryTargetAdmission.js";
 import { createOwnedArtifactClient } from "../../../support/artifactClientScope.js";
 import { projectCliAnalysisResult } from "../../../../src/cli/projectCliAnalysisResult.js";
 import { appendFile, mkdir, writeFile } from "node:fs/promises";
@@ -66,13 +67,11 @@ describe("artifact archive inventory", () => {
     expect(inspectionEvidence.evidence_links).toEqual(
       inspection.evidence_links,
     );
-    // The graph is delivered once, in the nested inventory Evidence.
     expect(
       artifactInventoryResultSchema.parse(
         inspection.substeps[0]?.evidence.normalized_result,
       ).occurrences,
     ).toHaveLength(3);
-    // Occurrences name every logical path; neither Evidence repeats them.
     expect(inspectionEvidence.locations).toEqual([]);
     expect(inspection.substeps[0]?.evidence.locations).toEqual([]);
     expect(inspection.observations.map(({ kind }) => kind)).toEqual([
@@ -104,7 +103,7 @@ describe("artifact archive inventory", () => {
     await writeFile(join(source, "main.js"), "console.log('ok');\n");
     const asarPath = join(root, "app.asar");
     await createPackage(source, asarPath);
-    const asarResult = await inventory(await target(asarPath));
+    const asarResult = await inventory(await admittedTarget(asarPath));
     expect(asarResult.occurrences).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ logical_path: "main.js" }),
@@ -113,7 +112,7 @@ describe("artifact archive inventory", () => {
 
     const unpackedPath = join(root, "unpacked.asar");
     await createPackageWithOptions(source, unpackedPath, { unpack: "*.js" });
-    const unpackedResult = await inventory(await target(unpackedPath));
+    const unpackedResult = await inventory(await admittedTarget(unpackedPath));
     expect(unpackedResult.occurrences).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -127,7 +126,7 @@ describe("artifact archive inventory", () => {
       "changed();\n",
     );
     const corrupted = await createOwnedArtifactClient(
-      await target(unpackedPath),
+      await admittedTarget(unpackedPath),
     ).execute("inventory_artifact", {});
     expect(corrupted).toMatchObject({
       ok: false,
@@ -141,7 +140,7 @@ describe("artifact archive inventory", () => {
       },
     });
     const failedInspection = await createOwnedArtifactClient(
-      await target(unpackedPath),
+      await admittedTarget(unpackedPath),
     ).execute("inspect_artifact", {});
     expect(failedInspection).toMatchObject({
       ok: false,
@@ -151,10 +150,6 @@ describe("artifact archive inventory", () => {
 });
 
 describe("ASAR inventory coverage", () => {
-  /**
-   * Electron packs members back to back after the header, so bytes no packed
-   * member covers are not exposed and leave coverage unknown.
-   */
   it("accounts for every ASAR byte after the header", async () => {
     const root = await createTestTempDirectory("rea-asar-coverage-");
     const source = join(root, "source");
@@ -186,14 +181,14 @@ describe("ASAR inventory coverage", () => {
     );
 
     for (const path of [official, unpacked, overlapping.path]) {
-      const result = await inventory(await target(path));
+      const result = await inventory(await admittedTarget(path));
       expect(result.coverage, path).toEqual({
         scope: "container-entries",
         status: "complete",
       });
     }
 
-    const appendedResult = await inventory(await target(appended));
+    const appendedResult = await inventory(await admittedTarget(appended));
     expect(appendedResult.coverage.status).toBe("unknown");
     expect(appendedResult.limitations).toContainEqual(
       expect.stringMatching(
@@ -207,7 +202,7 @@ describe("ASAR inventory coverage", () => {
       ]),
     );
 
-    const gapResult = await inventory(await target(gap.path));
+    const gapResult = await inventory(await admittedTarget(gap.path));
     expect(gapResult.coverage.status).toBe("unknown");
     expect(gapResult.limitations).toContainEqual(
       expect.stringContaining(
@@ -223,10 +218,4 @@ const inventory = async (targetValue: BinaryTarget) => {
   );
   if (!result.ok) throw result.error;
   return artifactInventoryResultSchema.parse(result.value.result);
-};
-
-const target = async (path: string): Promise<BinaryTarget> => {
-  const parsed = await parseBinaryTarget(path);
-  if (!parsed.ok) throw parsed.error;
-  return parsed.value;
 };

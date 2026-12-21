@@ -52,8 +52,6 @@ const ghidraProfile = async (target: BinaryTarget) => {
   return resolved.value.profile;
 };
 
-// One image holds the vector table and the Thumb code its Reset word names;
-// the load is admitted from these bytes.
 const segmentsImage = () => {
   const bytes = cortexM0Fixture(0x08000000);
   const rawLoad = admittedRawLoad(
@@ -95,7 +93,6 @@ describe("raw-binary loads without the M-profile inputs", () => {
         fileBytes: bytes.length,
       }),
     );
-    // A legacy load selects its entry only, as before these inputs.
     expect(snapshotTarget(target).identity.selection).toStrictEqual({
       kind: "entry-point",
       entry_point: "0x8000000",
@@ -135,12 +132,9 @@ describe("raw-binary loads without the M-profile inputs", () => {
 
 describe("raw-binary load-image Evidence shapes", () => {
   it("keeps the earlier raw-binary shape closed to segments images", () => {
-    // Readers that predate segments parse load images with this schema; they
-    // refuse the new shape instead of misreading it as a raw-binary image.
     const { image } = segmentsImage();
     expect(nativeLoadImageSchema.safeParse(image).success).toBe(true);
     expect(nativeRawLoadImageSchema.safeParse(image).success).toBe(false);
-    // A family image cannot claim version 2, and no later version exists yet.
     for (const version of [2, 3])
       expect(
         nativeLoadImageSchema.safeParse({ ...image, version }).success,
@@ -239,7 +233,6 @@ describe("open_binary inputs from before base_address", () => {
   );
 });
 
-// One 6809 image at a separate base; the load is admitted for these bytes.
 const providerLanguageImage = () => {
   const bytes = m6809Image();
   const f = fixtureRawBinaryLoadImage(
@@ -264,9 +257,6 @@ const providerLanguageImage = () => {
 
 describe("provider-language shapes beside earlier readers", () => {
   it("are refused by the segments and raw_load readers that predate them", () => {
-    // Version 1 of each shape is the released reader: it requires a family in
-    // segments images and admits no other raw_load key. It refuses version 2
-    // instead of misreading it, even relabeled as version 1.
     const { target, image } = providerLanguageImage();
     expect(image).toMatchObject({ version: 2, architecture: null });
     expect(nativeLoadImageSchema.safeParse(image).success).toBe(true);
@@ -367,7 +357,6 @@ describe("provider-language shapes beside earlier readers", () => {
           ),
         ),
       ).toBe(true);
-      // The advertised output keeps each version's architecture rule.
       for (const change of [{ version: 1 }, { architecture: "arm" }])
         expect(
           output(

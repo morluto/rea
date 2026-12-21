@@ -22,7 +22,6 @@ import { GhidraProvider } from "./GhidraProvider.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { rawLoadAtEntry } from "../domain/rawBinary.fixture.js";
 
-// Abbreviated from Ghidra 12.1.4 Processors/x86/data/languages/x86.ldefs.
 const X86_LDEFS = `<?xml version="1.0" encoding="UTF-8"?>
 <language_definitions>
   <language processor="x86"
@@ -219,7 +218,6 @@ describe("Ghidra language catalog", () => {
       installDir,
       new ArtifactResourceScope(),
     );
-    // Both entries come from one file and carry its path and digest.
     const source = {
       ldefsPath: join(
         installDir,
@@ -310,7 +308,6 @@ describe("Ghidra language catalog", () => {
     const extensionsDir = join(installDir, "Ghidra", "Extensions");
     expect(projectAnalysisError(absent.error)).toMatchObject({
       code: "configuration_invalid",
-      // The fix may be the installation, not the setting.
       remediation: {
         action: `Set REA_GHIDRA_LANGUAGE_ID, in the environment that starts REA, to a language the installation defines, or copy the module folder that defines ${languageId}, with its Module.manifest, into ${extensionsDir}; then rerun. REA reads the modules installed under the installation's Ghidra folder (such as Ghidra/Processors and Ghidra/Extensions) and GPL folder, not modules in Ghidra's user settings Extensions folder, where Ghidra's GUI installs extensions.`,
       },

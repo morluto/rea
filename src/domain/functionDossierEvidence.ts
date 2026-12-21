@@ -17,7 +17,7 @@ import {
 } from "./evidenceValidation.js";
 import type { JsonValue } from "./jsonValue.js";
 import { err, ok, type Result } from "./result.js";
-import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
+import { uniqueSorted } from "./canonicalOrdering.js";
 import {
   functionDossierSchema,
   type FunctionDossier,
@@ -25,10 +25,8 @@ import {
 import { assessFunctionCallCoverage } from "./functionCallCoverage.js";
 import { functionCoordinateContextsEqual } from "./native/functionCoordinateContext.js";
 
-/** Complete function observation parsed from one analyze_function Evidence record. */
 export interface FunctionSnapshot {
   readonly evidence: Evidence;
-  /** The file the function was analysed in, selection included. */
   readonly target: FileTargetIdentity;
   readonly dossier: FunctionDossier;
   readonly limitations: readonly string[];
@@ -39,7 +37,6 @@ export interface FunctionSnapshot {
   readonly callDiscoveryStatus: "complete" | "partial" | "unknown";
 }
 
-/** Artifact identity and provider-owned mapping jointly establish coordinate applicability. */
 export type FunctionSnapshotCoordinateContext =
   | "common"
   | "cross-artifact"
@@ -50,10 +47,6 @@ export const functionSnapshotCoordinateContext = (
   right: FunctionSnapshot,
 ): FunctionSnapshotCoordinateContext => {
   if (left.target.sha256 !== right.target.sha256) return "cross-artifact";
-  // The same bytes share coordinates only when opened at the same addresses
-  // by a known decoder: format, architecture or the provider language in its
-  // place, and the selection that places them (a raw entry point or base, or a
-  // flash offset), however a raw load chose its entry.
   return (left.target.architecture !== null ||
     selectionProviderLanguage(left.target.selection) !== undefined) &&
     sameTargetCoordinates(left.target, right.target) &&
@@ -65,7 +58,6 @@ export const functionSnapshotCoordinateContext = (
     : "unknown";
 };
 
-/** Parse one complete analyze_function Evidence record for comparison workflows. */
 export const parseFunctionEvidence = (
   input: unknown,
   selection: {
@@ -131,17 +123,16 @@ export const parseFunctionEvidence = (
     { ...side, within: ["normalized_result"] },
   );
   if (!dossier.ok) return dossier;
+  const { value } = dossier;
   const callCoverage = assessFunctionCallCoverage(
     evidence.relationship_coverage,
-    dossier.value,
+    value,
   );
   return ok({
     evidence,
     target,
-    dossier: dossier.value,
-    limitations: [
-      ...new Set([...evidence.limitations, ...dossier.value.limitations]),
-    ].sort((left, right) => compareUnicodeCodePoints(left, right)),
+    dossier: value,
+    limitations: uniqueSorted([...evidence.limitations, ...value.limitations]),
     callCoverageBlockers: callCoverage.blockers,
     unresolvedCallCaveats: callCoverage.unresolvedCallCaveats,
     callCoverageDiagnostics: callCoverage.diagnostics,

@@ -128,6 +128,9 @@ it.each(["failure", "abort", "cleanup", "abort-error"] as const)(
     fixture.configure(mode);
     const reader = createFixtureReader();
     const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const first = reader.prepare(controller.signal);
     let second: Promise<string> | undefined;
     onTestFinished(async () => {

@@ -92,7 +92,6 @@ describe("managedInspectionTargetFailure", () => {
         PATH,
         managedFailure(code, "metadata.tables", "detail"),
       );
-      // Only a broken rule is malformed in both the inventory and a refusal.
       expect(refusal?.failure.kind === "malformed").toBe(
         status === "malformed",
       );

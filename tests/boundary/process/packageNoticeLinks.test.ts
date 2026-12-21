@@ -9,7 +9,6 @@ import { processTest as test } from "../../support/process/processFixture.js";
 test("packs the local license texts linked from the shipped notices", async ({
   processes,
 }) => {
-  // Inspect npm's actual selection without running prepack or creating a tarball.
   const npm = npmInvocation(
     ["pack", "--dry-run", "--ignore-scripts", "--json"],
     process.env,

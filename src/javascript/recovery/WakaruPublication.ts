@@ -43,7 +43,6 @@ type PublicationContext = {
 type PublishedFile = JavaScriptRecoveryResult["manifest"];
 type RecoveryWriter = (path: string, bytes: Buffer) => Promise<PublishedFile>;
 
-/** Write validated artifacts to one exclusively owned, rollback-capable tree. */
 export const publishWakaruArtifacts = async (
   context: PublicationContext,
 ): Promise<JavaScriptRecoveryResult> => {

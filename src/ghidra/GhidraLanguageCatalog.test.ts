@@ -11,8 +11,6 @@ import {
 const ldefs = (name: string): string =>
   `<language_definitions><language id="${name}:LE:32:default"><compiler id="default"/></language></language_definitions>`;
 
-// The header macOS writes for a file's extended attributes on a foreign
-// volume or in a tar archive: not XML.
 const APPLE_DOUBLE = Buffer.concat([
   Buffer.from("0005160700020000", "hex"),
   Buffer.from("Mac OS X        "),
@@ -54,7 +52,6 @@ describe("Ghidra language catalog discovery", () => {
       expect(catalog.definitions.map(({ ldefsPath }) => ldefsPath)).toEqual([
         join(root, "Ghidra/Processors/A/data/languages/a.ldefs"),
       ]);
-      // REA_GHIDRA_LANGUAGE_ID reads the same catalog.
       expect(
         admitGhidraLanguageOverride(
           { languageId: "A:LE:32:default" },
@@ -74,7 +71,6 @@ describe("Ghidra language catalog discovery", () => {
       write(root, `${path}/Module.manifest`, manifest);
     await module("GPL/G");
     await write(root, "GPL/G/data/languages/g.ldefs", ldefs("Gpl"));
-    // A module three levels below Ghidra; four is too deep.
     await module("Ghidra/Extensions/Group/Deep");
     await write(
       root,
@@ -83,7 +79,6 @@ describe("Ghidra language catalog discovery", () => {
     );
     await module("Ghidra/a/b/c/TooDeep");
     await write(root, "Ghidra/a/b/c/TooDeep/data/t.ldefs", ldefs("TooDeep"));
-    // The module search skips build folders and folders without a manifest.
     await module("Ghidra/build/Built");
     await write(root, "Ghidra/build/Built/data/b.ldefs", ldefs("BuildFolder"));
     await write(
@@ -91,7 +86,6 @@ describe("Ghidra language catalog discovery", () => {
       "Ghidra/Processors/None/data/languages/n.ldefs",
       ldefs("NoManifest"),
     );
-    // Data and build/data are searched at any depth, without excluded names.
     await module("Ghidra/Processors/A");
     await write(root, "Ghidra/Processors/A/data/languages/a.ldefs", ldefs("A"));
     await write(
@@ -122,8 +116,6 @@ describe("Ghidra language catalog discovery", () => {
 
   it("reads a manifest's ignored folders as Ghidra's ModuleManifestFile does", async () => {
     const root = await createTestTempDirectory("rea-ghidra-catalog-manifest-");
-    // Java trims code units up to U+0020 and splits lines on CR, LF or CRLF;
-    // a BOM is kept, so the first line names no folder.
     await write(
       root,
       "Ghidra/Processors/T/Module.manifest",
@@ -135,7 +127,6 @@ describe("Ghidra language catalog discovery", () => {
         `Ghidra/Processors/T/data/${name}/${name}.ldefs`,
         ldefs(name),
       );
-    // A license line without a space-separated value discards the manifest.
     await write(
       root,
       "Ghidra/Processors/U/Module.manifest",

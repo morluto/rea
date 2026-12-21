@@ -1,3 +1,4 @@
+import { processCaptureHostRefusal } from "../process/capture/ProcessCaptureCapability.js";
 import type { AvailabilityPolicy } from "../application/CapabilityInventory.js";
 import {
   HOST_RESTRICTED_FEATURES,
@@ -5,7 +6,6 @@ import {
 } from "../contracts/toolAvailability.js";
 import type { CapabilityAvailabilityFacts } from "../application/CapabilityAvailability.js";
 
-/** Either the caller or the observed host can mark an integration unsupported. */
 const combineHostUnsupported = (
   configured: AvailabilityPolicy["hostUnsupported"],
   observed: NonNullable<AvailabilityPolicy["hostUnsupported"]>,
@@ -17,13 +17,12 @@ const combineHostUnsupported = (
   return combined;
 };
 
-/** Select configured availability reporting or the target-free defaults. */
 export const sessionAvailabilityPolicy = (
   configured: (() => AvailabilityPolicy) | undefined,
   defaults: CapabilityAvailabilityFacts,
-  /** The host process capture plans for and runs on. */
   platform: NodeJS.Platform,
 ): (() => AvailabilityPolicy) => {
+  const captureRefusal = processCaptureHostRefusal(platform);
   const policy =
     configured ??
     (() => {
@@ -36,7 +35,7 @@ export const sessionAvailabilityPolicy = (
         signalRecordingEnabled: features.signalRecordingEnabled ?? false,
         wasmArtifactEnabled: features.wasmArtifactEnabled ?? false,
         evmInterfaceEnabled: features.evmInterfaceEnabled ?? false,
-        processCaptureEnabled: platform !== "win32",
+        processCaptureEnabled: true,
         recordedCrashEnabled: features.recordedCrashEnabled ?? false,
         binaryLayoutEnabled: features.binaryLayoutEnabled ?? false,
         firmwareInspectionEnabled: features.firmwareInspectionEnabled ?? false,
@@ -53,12 +52,18 @@ export const sessionAvailabilityPolicy = (
           features.v8InspectorObservationEnabled ?? false,
       };
     });
-  // Observed host support also bounds a configured policy: no policy lets the
-  // default providers pass their execution host checks.
   return () => {
     const value: AvailabilityPolicy = policy();
     return {
       ...value,
+      processCaptureEnabled:
+        captureRefusal === undefined && value.processCaptureEnabled,
+      ...(captureRefusal === undefined
+        ? {}
+        : {
+            processCaptureHostRemediation:
+              captureRefusal.remediationAction ?? captureRefusal.reason,
+          }),
       ...(defaults.optionalProviderLoadFailures === undefined
         ? {}
         : {

@@ -10,15 +10,17 @@ import type {
 import { rawLoadAtEntry } from "../domain/rawBinary.fixture.js";
 import { ghidraRawBinaryLanguage } from "./GhidraRawBinaryLanguage.js";
 
-/** An ARM image of one `bx lr`, the default raw-binary file. */
 export const armBxLrImage = (): Buffer => Buffer.from("1eff2fe1", "hex");
 
-/**
- * A raw-binary target, its snapshot facts and the import Ghidra reports for
- * it, all derived from `bytes` mapped at the load's base. A load with a
- * provider language names no family; any other load is an ARM-family target.
- * The default is a legacy load of an ARM `bx lr` at its entry.
- */
+export type FixtureRawBinaryArchitecture = "arm" | "arm64" | "x86" | "x86_64";
+
+const DEFAULT_ENTRY_POINTS: Record<FixtureRawBinaryArchitecture, string> = {
+  arm: "0x8000000",
+  arm64: "0x40080000",
+  x86: "0x100000",
+  x86_64: "0x100000000",
+};
+
 export const fixtureRawBinaryLoadImage = (
   bytes: Buffer = armBxLrImage(),
   rawLoad: RawBinaryLoad = rawLoadAtEntry("0x8000000"),
@@ -26,11 +28,38 @@ export const fixtureRawBinaryLoadImage = (
   snapshot: { sha256: string; bytes: number };
   target: RawBinaryTarget;
   observation: NativeLoadImageObservation;
+} => buildRawBinaryLoadImageFixture("arm", bytes, rawLoad);
+
+export const fixtureRawBinaryLoadImageForArch = (
+  architecture: FixtureRawBinaryArchitecture,
+  entryPoint = DEFAULT_ENTRY_POINTS[architecture],
+  bytes: Buffer = armBxLrImage(),
+): {
+  snapshot: { sha256: string; bytes: number };
+  target: RawBinaryTarget;
+  observation: NativeLoadImageObservation;
+} =>
+  buildRawBinaryLoadImageFixture(
+    architecture,
+    bytes,
+    rawLoadAtEntry(entryPoint),
+  );
+
+const buildRawBinaryLoadImageFixture = (
+  architecture: FixtureRawBinaryArchitecture,
+  bytes: Buffer,
+  rawLoad: RawBinaryLoad,
+): {
+  snapshot: { sha256: string; bytes: number };
+  target: RawBinaryTarget;
+  observation: NativeLoadImageObservation;
 } => {
   const digest = hash(bytes);
   const last = BigInt(rawLoad.baseAddress) + BigInt(bytes.length) - 1n;
+  const fileName =
+    architecture === "arm" ? "ecu.bin" : `firmware-${architecture}.bin`;
   const identity = {
-    path: "/tmp/ecu.bin",
+    path: `/tmp/${fileName}`,
     sha256: digest,
     kind: "executable",
     format: "raw-binary",
@@ -39,13 +68,12 @@ export const fixtureRawBinaryLoadImage = (
     rawLoad.providerLanguage === undefined
       ? {
           ...identity,
-          architecture: "arm",
-          availableArchitectures: ["arm"],
+          architecture,
+          availableArchitectures: [architecture],
           rawLoad,
         }
       : { ...identity, availableArchitectures: [], rawLoad };
   const language = ghidraRawBinaryLanguage(target);
-  // A family pins its default space; a caller-selected language does not.
   const space = language.defaultAddressSpace ?? "ram";
   return {
     snapshot: { sha256: digest, bytes: bytes.length },
@@ -58,7 +86,7 @@ export const fixtureRawBinaryLoadImage = (
       default_address_space: space,
       source_files: [
         {
-          name: "ecu.bin",
+          name: fileName,
           size: bytes.length,
           original_sha256: digest,
           modified_sha256: digest,
@@ -89,10 +117,8 @@ export const fixtureRawBinaryLoadImage = (
   };
 };
 
-/** A 6809 image for caller-selected-language loads: nop; nop; bra . */
 export const m6809Image = (): Buffer => Buffer.from("121220fe", "hex");
 
-/** A family raw target at 0x0, for bindings that read only the family and variant. */
 export const familyRawTarget = (
   architecture: FamilyRawBinaryTarget["architecture"],
   architectureVariant?: ArchitectureVariant,

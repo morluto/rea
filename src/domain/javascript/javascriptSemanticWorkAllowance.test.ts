@@ -1,3 +1,4 @@
+import { projectAnalysisError } from "../analysisErrorProjection.js";
 import { expect, it } from "vitest";
 import { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
 import {
@@ -11,11 +12,6 @@ import {
   javaScriptMemberMutationRefusal,
 } from "./javascriptSemanticWorkAllowance.js";
 
-/**
- * Conditional self-selections before one member write (#8294). Each selection
- * multiplies the alias histories the write must follow: 8 selections exhausted
- * a 1 GiB heap before the phase had a work allowance.
- */
 const selections = (count: number): string =>
   [
     "function probe(input, env) { var m; if (env.first) m = env.first.info;",
@@ -66,8 +62,6 @@ it("charges module-acquisition aliases to the selected phase allowance", () => {
 it.each([8, 32])(
   "answers %i self-selections conservatively instead of refusing the source",
   (count) => {
-    // One write's alias histories outgrow its query budget; that query is
-    // answered by escaping whole objects and the source's facts remain.
     const ir = analyzeJavaScriptSemantics(selections(count));
     expect(ir.coverage).toMatchObject({
       status: "partial",
@@ -135,13 +129,16 @@ it("does not advise raising an allowance already at its maximum", () => {
       source: "runtime",
     },
   );
-  // Only an allowance below the maximum names the tools that raise it.
-  for (const tool of [
+  expect(projectAnalysisError(below).remediation.action).toContain(
     "update_analysis_settings",
-    "REA_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES",
-  ]) {
-    expect(below.remediationAction).toContain(tool);
-    expect(capped.remediationAction).not.toContain(tool);
+  );
+  expect(
+    projectAnalysisError(below, "invocation").remediation.action,
+  ).toContain("REA_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES");
+  for (const lifetime of ["continuing", "invocation"] as const) {
+    const action = projectAnalysisError(capped, lifetime).remediation.action;
+    expect(action).not.toContain("update_analysis_settings");
+    expect(action).not.toContain("REA_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES");
   }
   expect(capped.limit).toMatchObject({
     effective_value: MAXIMUM_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES,

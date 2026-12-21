@@ -3,18 +3,20 @@ import type { Writable } from "node:stream";
 import { estimateTokenCount } from "tokenx";
 
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import {
   projectAnalysisError,
   type AnalysisErrorProjection,
 } from "../domain/analysisErrorProjection.js";
 import {
-  jsonLineParts,
   jsonLinesErrorRecord,
   jsonLinesParts,
   jsonLinesRecords,
   prepareJsonLines,
 } from "./jsonLines.js";
 import {
+  jsonLineParts,
+  jsonTextForTokenCount,
   writeJsonOutput,
   writeOutputParts,
   writeOutputText,
@@ -29,7 +31,6 @@ interface CliJsonLinesInput {
   readonly operationFailure: unknown;
   readonly command: string;
   readonly duration: string;
-  /** Flags of the per-call controls the result records, by contract field. */
   readonly cliControls?: CliResultControls;
   readonly fullOutput: boolean;
   readonly tokenCount: boolean;
@@ -37,7 +38,6 @@ interface CliJsonLinesInput {
   readonly filterPaths: readonly OutputFilterPath[] | undefined;
 }
 
-/** Render one already classified result, sharing a plan for output and counting. */
 export const writeCliJsonLines = async (
   options: CliJsonLinesInput,
   destination: Writable,
@@ -87,9 +87,8 @@ export const writeCliJsonLines = async (
 
   let count = 0;
   for (const record of jsonLinesRecords(plan.value)) {
-    let characters = 0;
-    for (const part of jsonLineParts(record)) characters += part.length;
-    if (characters > constants.MAX_STRING_LENGTH) {
+    const formatted = jsonTextForTokenCount(() => jsonLineParts(record));
+    if (!formatted.ok) {
       const error = projectAnalysisError(
         retainCliPublicationOnError(
           new AnalysisResourceConstraintError(
@@ -97,22 +96,26 @@ export const writeCliJsonLines = async (
             "memory",
             "A JSON Lines record exceeds the token estimator's runtime string limit.",
             {
-              formatted_characters: characters,
+              formatted_characters: formatted.error,
               max_string_characters: constants.MAX_STRING_LENGTH,
             },
-            {
-              remediationAction:
-                "Remove --token-count to stream the records, or select smaller fields with --filter-output.",
-            },
+            fixedAllowanceOptions(
+              "The JavaScript runtime single-string length limit",
+              "output",
+              {
+                limit: constants.MAX_STRING_LENGTH,
+                unit: "code_units",
+                narrowing:
+                  "Remove --token-count to stream the records, or select smaller fields with --filter-output.",
+              },
+            ),
           ),
         ),
       );
       await writeFailure(error);
       return error;
     }
-    // Newlines split tokenx segments, so summing complete lines is
-    // identical to estimating the emitted stream, with one-line memory.
-    count += estimateTokenCount([...jsonLineParts(record)].join(""));
+    count += estimateTokenCount(formatted.value);
   }
   await writeOutputText(destination, `${count}\n`);
   return undefined;

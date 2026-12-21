@@ -121,8 +121,6 @@ console.log(JSON.stringify({
 }));
 `;
 
-// A cold macOS Swift toolchain may spend up to 120 seconds building the
-// ownership reader before any child launch reaches its assertion.
 // @module-tag long-running
 
 type Outcome = {

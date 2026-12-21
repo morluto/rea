@@ -1,3 +1,4 @@
+import { normalizedResult } from "../../support/cli/cliResult.js";
 import { afterEach, describe, expect } from "vitest";
 import { z } from "zod";
 
@@ -6,6 +7,7 @@ import { join } from "node:path";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { DEFAULT_BROWSER_SCENARIO_CAPTURE_LIMITS } from "../../../src/domain/browserScenarioCaptureLimits.js";
+import { isRecord } from "../../../src/kernel/isRecord.js";
 import { BROWSER_STORAGE_FINGERPRINT_VERSION } from "../../../src/domain/browserScenarioCaptureValues.js";
 import { browserScenarioDiffSchema } from "../../../src/domain/browserScenarioDiffValues.js";
 import {
@@ -14,6 +16,7 @@ import {
   type FakeOptions,
 } from "../../fixtures/fakeCdpBrowser.js";
 import { startRuntimeBrowser } from "../../fixtures/webRuntime.js";
+// distinct-adapter: CLI checks one-shot Evidence bundle gating for inspect-web-page and observe-web-execution, unresolved retained capture refusal, source-map declaration omission comparison, redirect metadata uncertainty, socket attach redaction and malformed scenario diagnostics. MCP boundary checks response header facts and Link context advertisement, close and failed cleanup retries, CLI-equivalent discovery/inspection contracts and redacted socket endpoint reconciliation.
 
 const browsers: FakeCdpBrowser[] = [];
 
@@ -380,8 +383,6 @@ cliTest(
         dimensions: { network: { status: "unknown", total_changes: 0 } },
       },
     });
-    // A closed imported request inventory supplies the missing directional
-    // proof; two attachment-limited samples cannot pair repeated requests.
     const closed = redirectCapture(inspection, browser.allowedOrigin, 302);
     if (!isRecord(closed.inspection.completeness))
       throw new Error("Missing capture completeness");
@@ -843,12 +844,6 @@ const screenshotArtifact = (value: unknown): Record<string, unknown> => {
   return value.normalized_result.artifact;
 };
 
-const normalizedResult = (value: unknown): Record<string, unknown> => {
-  if (!isRecord(value) || !isRecord(value.normalized_result))
-    throw new TypeError("Missing CLI normalized result");
-  return value.normalized_result;
-};
-
 const redirectCapture = (
   inspection: Record<string, unknown>,
   origin: string,
@@ -957,7 +952,6 @@ const assertScenarioComparisonPolicy = async (cli: TestCli): Promise<void> => {
       operation: "compare_web_captures",
       issues: [
         {
-          // The issue names the CLI key that took the text.
           path: ["normalizationJson"],
           reason: "invalid_format",
           expected: "JSON",
@@ -1150,6 +1144,3 @@ const scenarioCaptureWithConsole = (
     },
   };
 };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);

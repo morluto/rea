@@ -7,13 +7,11 @@ const OCI_MANIFEST = "application/vnd.oci.image.manifest.v1+json";
 const OCI_CONFIG = "application/vnd.oci.image.config.v1+json";
 const OCI_LAYER = "application/vnd.oci.image.layer.v1.tar+gzip";
 
-/** SHA-256 digest of bytes as an OCI descriptor digest. */
 export const ociSha256Digest = (bytes: Uint8Array | string): string => {
   const body = typeof bytes === "string" ? Buffer.from(bytes, "utf8") : bytes;
   return `sha256:${createHash("sha256").update(body).digest("hex")}`;
 };
 
-/** Write `bytes` under `blobs/<alg>/<hex>` and return the descriptor digest. */
 export const putOciBlob = async (
   root: string,
   bytes: Uint8Array | string,
@@ -26,6 +24,12 @@ export const putOciBlob = async (
   await writeFile(join(directory, hex), body);
   return `${algorithm}:${hex}`;
 };
+
+export const putOciIndex = async (root: string, body: string) => ({
+  mediaType: OCI_INDEX,
+  digest: await putOciBlob(root, body),
+  size: Buffer.byteLength(body),
+});
 
 const writeJson = (value: unknown): string => `${JSON.stringify(value)}\n`;
 
@@ -99,7 +103,7 @@ const defaultConfig = (
   ],
 });
 
-const serializeIndex = (manifests: readonly object[]): string =>
+export const serializeIndex = (manifests: readonly object[]): string =>
   writeJson({ schemaVersion: 2, mediaType: OCI_INDEX, manifests });
 
 const writeFixtureManifest = async (
@@ -134,7 +138,6 @@ const writeFixtureManifest = async (
   };
 };
 
-/** Write a valid single-platform OCI image layout under `root`. */
 export const writeOciImageLayoutFixture = async (
   root: string,
   options: OciImageLayoutFixtureOptions = {},
@@ -189,7 +192,6 @@ export const writeOciImageLayoutFixture = async (
   };
 };
 
-/** Write a multi-platform index that points at two image manifests. */
 export const writeMultiPlatformOciImageLayoutFixture = async (
   root: string,
 ): Promise<{
@@ -225,7 +227,6 @@ export const writeMultiPlatformOciImageLayoutFixture = async (
   return { amd64: amd64.digest, arm64: arm64.digest };
 };
 
-/** Write nested indexes of `depth` wrapping one image manifest. */
 export const writeNestedOciIndexFixture = async (
   root: string,
   depth: number,
@@ -237,13 +238,7 @@ export const writeNestedOciIndexFixture = async (
     size: inner.manifestSize,
   };
   for (let level = 0; level < depth; level += 1) {
-    const nested = serializeIndex([current]);
-    const digest = await putOciBlob(root, nested);
-    current = {
-      mediaType: OCI_INDEX,
-      digest,
-      size: Buffer.byteLength(nested),
-    };
+    current = await putOciIndex(root, serializeIndex([current]));
   }
   await writeFile(join(root, "index.json"), serializeIndex([current]));
 };

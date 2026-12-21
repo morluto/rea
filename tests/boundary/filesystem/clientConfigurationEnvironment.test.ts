@@ -28,7 +28,10 @@ import { snapshotEnvironment } from "../../../src/process/snapshotEnvironment.js
 
 import { ok } from "../../../src/domain/result.js";
 import { MCP_STARTUP_POLICY } from "../../../src/config/mcpStartupPolicy.js";
-import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
+import {
+  cursorJsonClient,
+  supportedClientRegistrationProfile,
+} from "../../fixtures/clientRegistrationProfile.js";
 
 const staleOwnedCommand = ["npx", "-y", "rea-agents@6.6.0", "mcp"] as const;
 
@@ -162,8 +165,6 @@ it("preserves owner-parsed registration facts and revalidates later inspections"
     ),
   ).toEqual({ status: "already_current" });
   providerTimeoutMs = 1_000_000;
-  // A later inspection revalidates the budget: the configured 450000 ms no
-  // longer covers it, so setup would raise toolTimeoutMs.
   expect(
     await inspectClientConfiguration(
       client,
@@ -430,12 +431,7 @@ it.skipIf(process.platform !== "win32")(
     });
     await writeFile(configPath, original);
     const result = await configureClientConfiguration(
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        format: "json",
-        configPath,
-      },
+      cursorJsonClient(configPath),
       {},
       staleOwnedCommand,
     );
@@ -1055,12 +1051,7 @@ it.each([
     await mkdir(directory);
     const original = registrationWithEnvironment(env);
     await writeFile(configPath, original);
-    const client = {
-      name: "cursor",
-      registrationProfile: supportedClientRegistrationProfile("cursor"),
-      format: "json",
-      configPath,
-    } as const;
+    const client = cursorJsonClient(configPath);
     expect(
       await inspectClientConfiguration(client, {}, staleOwnedCommand),
     ).toMatchObject({
@@ -1134,12 +1125,9 @@ it("treats a variable-expanding client's recorded expression as unresolved", () 
     HOST_PLATFORM.platform,
   );
   if (!qwen.ok) throw qwen.error;
-  // Qwen expands the expression from its own environment, so REA records the
-  // name as unresolved rather than treating the literal text as the value.
   expect(qwen.value.unresolvedSettings).toEqual(new Set(["PATH"]));
   expect(qwen.value.values.PATH).toBe("${PATH}:/opt/jdk/bin");
 
-  // A client that does not expand expressions keeps the same text as a value.
   const cursor = clientRegistrationEnvironmentDetails(
     parsed,
     {

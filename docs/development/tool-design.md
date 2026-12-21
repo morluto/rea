@@ -207,6 +207,13 @@ them through provider readiness, capability discovery, doctor and CLI/MCP output
 An error description is not a repair instruction. Do not make each consumer
 guess the fix from diagnostic text or invent another list of prerequisites.
 
+When the repair is the person's decision, such as installing software,
+accepting a license or changing something outside REA, the recovery gives the
+agent what it needs to explain the choice in plain words: what the tool is,
+what setting it up installs, and the step to take. It tells the agent to ask
+the person before acting. The owning contract supplies that description, so it
+stays accurate. When no tool can run, also say what REA can still do without it.
+
 Make the producer state recovery and retry semantics, and make the error type
 require them. Each refusal carries its remediation and whether the unchanged
 request, a changed request or no retry can succeed; shared projection formats
@@ -601,10 +608,15 @@ an uncheckpointed process exit or parent-directory loss after a host crash.
 
 `SafeOutputTree` publishes only after file readback, nested-directory fsync
 from children to parents, and root-parent fsync on hosts that support directory
-syncing. Windows skips directory fsync. Failed writes retain a separate pending
-identity admission only until identity is captured; rollback retries retain
-unremoved file/directory identities and open handles independently, so confirmed
-unlink progress cannot be re-admitted through a closed descriptor.
+syncing. Windows skips directory fsync. `commit` refuses a tree while any write
+is still in flight, and refuses one whose materialized write failed even when
+that write's caller already observed the error; both refusals report an
+`integrity` failure with `integrity_check: "output-lifecycle"` and publish
+nothing. Rollback waits for in-flight writes before removing the tree. Failed
+writes retain a separate pending identity admission only until identity is
+captured; rollback retries retain unremoved file/directory identities and open
+handles independently, so confirmed unlink progress cannot be re-admitted
+through a closed descriptor.
 
 For tools that acquire resources, identify the owner and the observations that
 establish each transition. Include temporary files and one-shot commands, as

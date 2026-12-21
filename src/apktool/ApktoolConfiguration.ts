@@ -2,6 +2,7 @@ import {
   processInspectionCancellationError,
   processInspectionFailure,
 } from "../providers/OwnedCommandCleanup.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { capturedApktoolFailureOutput } from "./ApktoolCommandOutput.js";
 import { ok, err, type Result } from "../domain/result.js";
@@ -16,6 +17,7 @@ import {
   AnalysisTimeoutError,
   cancelledBy,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { isQualifiedCallerPath } from "../filesystem/callerPath.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
@@ -39,7 +41,6 @@ import {
   WindowsBatchCommandError,
 } from "../process/WindowsBatchCommand.js";
 
-/** Environment key selecting the caller's apktool launcher. */
 export const APKTOOL_COMMAND_ENV = "REA_APKTOOL_COMMAND";
 
 const VERSION_TIMEOUT_MS = 20_000;
@@ -54,29 +55,23 @@ const apktoolVersionProbeTimeoutGuidance = (): {
 });
 
 const APKTOOL_VERSION_REMEDIATION = `Set ${APKTOOL_COMMAND_ENV} to an Apktool 2.7.0 or newer launcher whose --version prints its version, or put one on PATH.`;
-/** Repair when the selected apktool launcher does not exist. */
-const APKTOOL_MISSING_REMEDIATION = `Set ${APKTOOL_COMMAND_ENV} to an absolute apktool launcher (the upstream wrapper or a java -jar script).`;
-/** Repair when execution of the selected apktool launcher is denied. */
+const APKTOOL_MISSING_REMEDIATION = toolSetupRemediation(
+  "apktool",
+  `Set ${APKTOOL_COMMAND_ENV} to an absolute apktool launcher (the upstream wrapper or a java -jar script).`,
+);
 const APKTOOL_NOT_EXECUTABLE_REMEDIATION = `Check file type and execute permission for ${APKTOOL_COMMAND_ENV} or select an executable apktool launcher.`;
 
-/** How the apktool launcher was selected for this provider instance. */
 export interface ApktoolCommandSelection {
   readonly command: string;
   readonly commandSource: "environment" | "path";
 }
 
-/**
- * Preserve an explicit launcher, or resolve the default Windows command before
- * choosing native versus batch process creation. POSIX keeps execFile's PATH
- * lookup. The resolved selection is reused for the version and decode runs.
- */
 export const resolveApktoolCommand = async (
   environment: Readonly<Record<string, string | undefined>>,
   platform: NodeJS.Platform,
   signal?: AbortSignal,
 ): Promise<ApktoolCommandSelection> => {
-  if (signal?.aborted === true)
-    throw cancelledBy("inspect_apktool_client", signal);
+  if (isAborted(signal)) throw cancelledBy("inspect_apktool_client", signal);
   const selectedEnvironment = snapshotEnvironment(environment, platform);
   const configured = selectedEnvironment[APKTOOL_COMMAND_ENV];
   if (configured !== undefined && configured.trim() !== "") {
@@ -91,7 +86,6 @@ export const resolveApktoolCommand = async (
   }
   if (platform !== "win32")
     return { command: "apktool", commandSource: "path" };
-  // A single deadline owns the whole PATH search, including filesystem waits.
   const deadline = new ProviderStartupDeadline(VERSION_TIMEOUT_MS, signal);
   const lookupInterruption = () =>
     deadline.interruption === "cancelled"
@@ -156,7 +150,6 @@ export type ApktoolConfigurationFailureCode =
   | "version_unresolved"
   | "unsupported_version";
 
-/** Why the selected apktool launcher is unusable, with the owner's repair instruction. */
 export class ApktoolConfigurationFailure extends Error {
   constructor(
     readonly code: ApktoolConfigurationFailureCode,
@@ -175,19 +168,12 @@ export interface ApktoolClientIdentity {
   readonly limitations: readonly string[];
 }
 
-/** Process creation for one apktool run on the selected host. */
 export interface ApktoolInvocation {
   readonly command: string;
   readonly arguments: readonly string[];
   readonly windowsVerbatimArguments: boolean;
 }
 
-/**
- * Run the selected launcher directly, or through cmd.exe when Windows can
- * only execute it there (the Chocolatey `apktool.bat` and `java -jar`
- * wrapper scripts). Throws WindowsBatchCommandError when a token cannot be
- * passed to cmd.exe safely.
- */
 export const apktoolInvocation = (
   selection: ApktoolCommandSelection,
   arguments_: readonly string[],
@@ -209,7 +195,6 @@ export const apktoolInvocation = (
         windowsVerbatimArguments: false,
       };
 
-/** Read the version from Apktool's single-line `--version` response. */
 export const parseApktoolVersionOutput = (
   stdout: string,
   platform: NodeJS.Platform,
@@ -223,8 +208,6 @@ export const parseApktoolVersionOutput = (
   const parsed = line === undefined ? null : parse(line);
   if (line === undefined || parsed === null)
     return { version: null, reportedVersion: line ?? null };
-  // Debian's exact -dirty marker denotes a downstream release build. Preserve
-  // the reported spelling; other prereleases remain earlier than their release.
   const downstreamRelease =
     parsed.prerelease.length === 1 &&
     parsed.prerelease[0] === "dirty" &&
@@ -252,8 +235,6 @@ export const parseApktoolVersionOutput = (
         "GHSA-vgwr-4w3p-xmjv",
       ),
     );
-  // Upstream 65dd848 validates ResTypeSpec names in 3.0.2. The tagged 3.0.0
-  // producer also lacks that check, although the advisory names only 3.0.1.
   if (parsed.major === 3 && parsed.minor === 0 && !atLeast("3.0.2"))
     limitations.push(
       discloseAdvisory("3.0.2", "CVE-2026-39973", "GHSA-m8mh-x359-vm8m") +
@@ -268,7 +249,6 @@ export const parseApktoolVersionOutput = (
   };
 };
 
-/** Probe within the caller-admitted command scope; decodes nothing. */
 export const inspectApktoolClient = async (
   selection: ApktoolCommandSelection,
   cleanup: ApktoolCommandCleanup,
@@ -305,16 +285,12 @@ export const inspectApktoolClient = async (
     | Result<ApktoolClientIdentity, ApktoolConfigurationFailure>
     | undefined;
   try {
-    // The owned process group stops a shell launcher's children with it; a
-    // child holding inherited output pipes cannot outlive the deadline.
     await prepareOwnedCommand(signal);
     await runOwnedCommand(
       {
         command: invocation.command,
         arguments: invocation.arguments,
         windowsVerbatimArguments: invocation.windowsVerbatimArguments,
-        // Apktool launchers are commonly interpreter scripts, so ownership is
-        // proved by the run token rather than the launcher's argv prefix.
         expectedCommand: null,
         runId: randomUUID(),
         hostEnvironment,
@@ -426,7 +402,6 @@ const interpretApktoolVersion = (
   return identity;
 };
 
-/** Availability in the shape shared by every provider. */
 const rejectionCodeOf = (
   code: ApktoolConfigurationFailureCode,
 ): ProviderRejectionCode =>
@@ -451,7 +426,6 @@ export const apktoolConfigurationAvailability = (
   diagnostics: { ...cause.diagnostics },
 });
 
-/** Interpret the command owner's outcome, without inferring a new failure from a late signal. */
 const versionProbeFailure = (
   cause: unknown,
   selection: ApktoolCommandSelection,
@@ -496,7 +470,6 @@ const versionProbeFailure = (
     );
   const launch =
     preparationHostCapacityFailure(cause) ?? launcherFailureOf(cause);
-  // The host, not the selected launcher, refused this launch.
   if (launch?.kind === "host-exhausted" || launch?.kind === "argument-list")
     return classifyLaunchFailure(launch, {
       providerId: "apktool",

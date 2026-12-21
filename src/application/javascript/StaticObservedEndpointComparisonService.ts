@@ -1,3 +1,4 @@
+import { inferredWorkflowObservation } from "../InferredWorkflowObservation.js";
 import { unknownTarget } from "../../domain/targetIdentity.js";
 import type { WebNetworkCapture } from "../../domain/webNetworkCapture.js";
 import { setImmediate } from "node:timers/promises";
@@ -22,6 +23,7 @@ import {
   type EvidenceLookup,
 } from "../EvidenceInputResolver.js";
 import {
+  applicationGraphSummaryProducers,
   readApplicationGraph,
   type ApplicationGraphEvidenceSource,
 } from "./JavaScriptApplicationEvidenceGraph.js";
@@ -56,6 +58,7 @@ const readSources = (
     lookup,
     {
       ...options,
+      completeProducers: applicationGraphSummaryProducers,
       readEvidence: (value) => {
         const admitted = accumulator.admitInlineEvidence(value);
         return admitted.ok ? readImmutableEvidence(value) : admitted;
@@ -181,13 +184,9 @@ const createComparison = (
       predicateType: "rea.static-observed-endpoint-comparison",
       operation: OPERATION,
       parameters,
-      result,
+      ...inferredWorkflowObservation(result),
       rawResult: null,
-      confidence: "inferred",
-      authority: "analyst-inference",
       environment: null,
-      limitations,
-      evidenceLinks,
     },
   );
   return ok({
@@ -197,7 +196,6 @@ const createComparison = (
   });
 };
 
-/** Authenticate sources once, group cooperatively, then publish the completed comparison. */
 export const compareStaticAndObservedEndpointsEvidence = async (
   rawInput: unknown,
   lookup?: EvidenceLookup,

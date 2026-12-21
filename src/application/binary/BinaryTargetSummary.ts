@@ -10,14 +10,12 @@ import {
   rawLoadAddressFields,
 } from "../../domain/rawBinary.js";
 
-/** A legacy-equivalent load reports only its entry, exactly as before. */
 const rawLoadSummary = (load: RawBinaryLoad) => ({
   entry_point: load.entryPoint,
   ...(isLegacyRawLoad(load)
     ? {}
     : {
         ...rawLoadAddressFields(load),
-        // REA checks a provider language against its catalog, not its decoding.
         ...(load.providerLanguage === undefined
           ? {}
           : {
@@ -29,7 +27,6 @@ const rawLoadSummary = (load: RawBinaryLoad) => ({
       }),
 });
 
-/** Preserve the admitted target interpretation in public lifecycle results. */
 export const binaryTargetSummary = (target: BinaryTarget) =>
   liveBinaryTargetSummarySchema.parse({
     path: target.path,

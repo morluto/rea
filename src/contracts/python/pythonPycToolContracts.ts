@@ -16,7 +16,6 @@ import {
 } from "../../domain/analysisView/pythonPycView.js";
 import { presentRootDiscriminator } from "../../domain/schemaAnnotations.js";
 
-/** Delivery selection does not change provider inputs or complete Evidence identity. */
 export const inspectPythonPycRequestSchema = presentRootDiscriminator(
   z.discriminatedUnion("detail", [
     inspectPythonPycInputSchema.extend(pythonPycCompleteDeliveryShape),
@@ -25,7 +24,6 @@ export const inspectPythonPycRequestSchema = presentRootDiscriminator(
   "detail",
 );
 
-/** Static CPython pyc inspection is independent of active native-analysis providers. */
 export const PYTHON_PYC_TOOL_CONTRACTS = [
   {
     name: "inspect_python_pyc",

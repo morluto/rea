@@ -44,7 +44,6 @@ it("reads independent unsigned, UTF-8 BOM and UTF-16 BOM definitions together", 
   };
   for (const [name, bytes] of Object.entries(files))
     await writeFile(join(directory, name), bytes);
-  // Each digest covers its file's bytes, byte-order mark included.
   const entry = (id: string, name: keyof typeof files) =>
     catalogLanguage(`${id}:LE:32:default`, join(directory, name), files[name], [
       { id: "default", spec: null },

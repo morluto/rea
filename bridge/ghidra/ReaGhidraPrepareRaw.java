@@ -20,7 +20,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Seed the caller-supplied raw-binary entry before default auto-analysis. */
 public final class ReaGhidraPrepareRaw extends GhidraScript {
     @Override
     public void run() throws Exception {
@@ -49,7 +48,6 @@ public final class ReaGhidraPrepareRaw extends GhidraScript {
         MemoryBlock block = base == null ? null : currentProgram.getMemory().getBlock(base);
         boolean fileStart = false;
         if (block != null) {
-            // Processor-defined zero page/stack blocks can precede the imported file.
             for (MemoryBlockSourceInfo source : block.getSourceInfos()) {
                 if (source.getFileBytes().isPresent() && source.getFileBytesOffset() == 0 &&
                     base.equals(source.getMinAddress())) {
@@ -67,7 +65,6 @@ public final class ReaGhidraPrepareRaw extends GhidraScript {
             throw new IllegalArgumentException("Raw binary entry must lie inside the source-backed load block");
         }
         if (!entryContext.equals("language-default")) {
-            // The committed language selects this context; refuse to analyze if it does not.
             String[] assignment = entryContext.split("=", 2);
             if (assignment.length != 2 || !assignment[1].startsWith("0x")) {
                 throw new IllegalArgumentException("Raw binary entry context must be language-default or REGISTER=0xVALUE");
@@ -80,21 +77,12 @@ public final class ReaGhidraPrepareRaw extends GhidraScript {
             }
         }
         addEntryPoint(entry);
-        // Named as Ghidra's loaders name a program entry, whatever its role. The
-        // load image reports the role; a handler name such as Reset_Handler
-        // would claim a symbol the image does not carry.
         if (!disassemble(entry) || createFunction(entry, "entry") == null) {
             throw new IllegalStateException("Raw binary entry cannot be decoded as a function");
         }
         currentProgram.getOptions(Program.PROGRAM_INFO).setBoolean("REA raw binary prepared", true);
     }
 
-    /**
-     * A caller-selected language must be the definition REA committed, and one
-     * whose default space is byte-addressed, as wide as declared, and the only
-     * loaded memory space. Ghidra recompiles a stale .sla it can write while
-     * loading the language, which changes the digest REA committed.
-     */
     private void requireCommittedDefinition(String language, String committed) throws Exception {
         Map<String, String> values = new LinkedHashMap<>();
         for (String item : committed.split(";")) {
@@ -113,7 +101,6 @@ public final class ReaGhidraPrepareRaw extends GhidraScript {
             throw new IllegalStateException("Raw binary language " + language + " is not a SLEIGH language definition");
         }
         requireDigest(language, "ldefs", sleigh.getDefsFile(), values.get("ldefs"));
-        // Ghidra 12.2 locates the .sla through its language file, beside the .slaspec.
         requireDigest(language, "sla", sleigh.getLanguageFile().getSlaFile(), values.get("sla"));
         requireDigest(language, "pspec", sleigh.getSpecFile(), values.get("pspec"));
         requireDigest(language, "cspec", cspec.getFile(), values.get("cspec"));

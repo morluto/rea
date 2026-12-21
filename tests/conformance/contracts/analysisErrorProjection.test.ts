@@ -64,10 +64,8 @@ it("rejects the removed target-failure retry field in every reader", () => {
   const validate = new Ajv2020({ strict: false }).compile(
     analysisErrorJsonSchema,
   );
-  // The projection itself is valid in both readers.
   expect(analysisErrorProjectionSchema.safeParse(projected).success).toBe(true);
   expect(validate(projected), JSON.stringify(validate.errors)).toBe(true);
-  // retry_class owns retry semantics; the old field is not accepted back.
   const withRetry = { ...projected, retry: "none" };
   expect(analysisErrorProjectionSchema.safeParse(withRetry).success).toBe(
     false,
@@ -178,7 +176,6 @@ describe("analysis error projection contract", () => {
           "revision-conflict",
           "invalid-transition",
           "integrity",
-          "limit",
         ] as const
       ).map((reason) => new UnknownRegistryError(reason)),
       ...(["capture_failed", "cleanup_incomplete", "cancelled"] as const).map(

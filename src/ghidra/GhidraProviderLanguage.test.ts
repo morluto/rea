@@ -19,7 +19,6 @@ import { resolveGhidraLanguageDefinition } from "./GhidraLanguageCatalog.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { GhidraProvider } from "./GhidraProvider.js";
 
-// A community-style module: one .ldefs with several entries over shared files.
 const COMMUNITY_LDEFS = `<?xml version="1.0" encoding="UTF-8"?>
 <language_definitions>
   <language processor="F5SH" endian="little" size="32" variant="community"
@@ -92,7 +91,6 @@ const FILES = {
   "f5.pspec": "<processor_spec/>",
   "f5.cspec": "<compiler_spec/>",
 } as const;
-// Ghidra would compile this into uncompiled.sla on first load.
 const UNCOMPILED_SLASPEC = "define endian=little;";
 
 const sha256 = (text: string): string =>
@@ -119,7 +117,6 @@ beforeAll(async () => {
   await writeFile(join(duplicate, "dup.ldefs"), DUPLICATE_LDEFS);
 });
 
-// What an unknown ID's refusal says REA reads, and does not read.
 const SCOPE =
   "REA reads the modules installed under the installation's Ghidra folder (such as Ghidra/Processors and Ghidra/Extensions) and GPL folder, not modules in Ghidra's user settings Extensions folder, where Ghidra's GUI installs extensions";
 afterAll(async () => {
@@ -161,8 +158,6 @@ describe("Ghidra provider language catalog resolution", () => {
     });
   });
 
-  // A refusal names its own recovery where correcting the selection is not
-  // the only fix; the rest keep the generic one.
   const unknown = (languageId: string) => ({
     reason: `${languageId} is not a language defined by Ghidra 12.1.4. ${SCOPE}`,
     recovery: {
@@ -303,8 +298,6 @@ describe("Ghidra provider language catalog bounds", () => {
   const LDEFS_LIMIT = 4 * 1024 * 1024;
   const SLA_LIMIT = 16 * 1024 * 1024;
   const definitionAllowance = "The Ghidra language-definition read allowance";
-  // An installed file over its fixed read allowance is a typed refusal that
-  // reports the limit and its recovery, not a load selection to correct.
   it.each([
     {
       name: "an unexamined module manifest",
@@ -312,8 +305,6 @@ describe("Ghidra provider language catalog bounds", () => {
       limit: LDEFS_LIMIT,
       boundary: "language_definition_bytes",
       allowance: definitionAllowance,
-      // The module's ignored folders are unknown, so its .ldefs files are
-      // unexamined too.
       languages: ["F5SH:LE:32:community", "Absent:LE:32:default"],
       diagnostics: { oversized_definition_count: 1 },
     },
@@ -323,8 +314,6 @@ describe("Ghidra provider language catalog bounds", () => {
       limit: LDEFS_LIMIT,
       boundary: "language_definition_bytes",
       allowance: definitionAllowance,
-      // An unexamined file could define the same ID, so neither a single
-      // definition nor absence is confirmed.
       languages: ["F5SH:LE:32:community", "Absent:LE:32:default"],
       diagnostics: { oversized_definition_count: 1 },
     },
@@ -424,7 +413,6 @@ describe("Ghidra provider language profile", () => {
       processor_labels: "not-applied",
     });
     expect(committed.parameters).not.toHaveProperty("entry_context");
-    // raw_load holds the base and entry; flat copies would only repeat it.
     expect(committed.parameters).not.toHaveProperty("entry_point");
     expect(committed.parameters).not.toHaveProperty("base_address");
   });
@@ -528,7 +516,6 @@ describe("Ghidra provider language coordinates", () => {
     const first = await at("0x8c000010");
     const coordinates = (committed: typeof first) =>
       committed.parameters.function_coordinate_context;
-    // Session identity covers the entry; coordinates do not.
     const other = await at("0x8c000014");
     expect(other.digest).not.toBe(first.digest);
     expect(coordinates(other)).toEqual(coordinates(first));

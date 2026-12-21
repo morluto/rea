@@ -16,7 +16,6 @@ import {
   webArtifactReadError,
 } from "./WebArtifactReads.js";
 
-/** Read one verified capture source and the caller-selected map, without fetching. */
 export class LocalWebSourceLocationArtifacts implements WebSourceLocationArtifactPort {
   readonly scripts: WebScriptArtifactPort;
   readonly #cleanup: WebArtifactCleanup;
@@ -37,7 +36,6 @@ export class LocalWebSourceLocationArtifacts implements WebSourceLocationArtifac
     return this.#cleanup.close();
   }
 
-  /** Preserve actual map identity separately from the selected deployment URL. */
   async load(input: WebSourceLocationInput, options?: ExecutionOptions) {
     const acquisition = new WebArtifactAcquisition();
     try {
@@ -45,6 +43,7 @@ export class LocalWebSourceLocationArtifacts implements WebSourceLocationArtifac
         this.#load(input, acquisition, options),
       );
     } catch (cause: unknown) {
+      const { mapBytes } = selectedSourceMapLimits(input.source_map_limits);
       return err(
         acquisition.retain(
           webArtifactReadError(
@@ -54,15 +53,12 @@ export class LocalWebSourceLocationArtifacts implements WebSourceLocationArtifac
               field: ["source_map", "path"],
               targetPath: input.source_map.path,
               callerSelected: true,
-              limitRecovery: sourceMapLimitRecovery(
-                "map_bytes",
-                selectedSourceMapLimits(input.source_map_limits).mapBytes,
-              ),
+              limitRecovery: sourceMapLimitRecovery("map_bytes", mapBytes),
               limit: (failure) =>
                 failure.boundary === "file-size"
                   ? sourceMapBudgetLimit(
                       "map_bytes",
-                      selectedSourceMapLimits(input.source_map_limits).mapBytes,
+                      mapBytes,
                       failure.observedBytes !== undefined &&
                         failure.observedBytes <= BigInt(Number.MAX_SAFE_INTEGER)
                         ? Number(failure.observedBytes)

@@ -1,6 +1,6 @@
 # Electron file-page observation
 
-REA can attach to an Electron/Chromium CDP endpoint and inspect existing `file://` renderer pages without evaluating JavaScript or invoking Electron APIs. The request supplies the endpoint directly; REA accepts only literal-port loopback HTTP endpoints. Selecting an endpoint exposes every Electron target it serves, including local file paths and page metadata.
+REA can attach to an Electron/Chromium CDP endpoint and inspect existing `file://` renderer pages without evaluating JavaScript or invoking Electron APIs. The request supplies the endpoint directly: a literal-port loopback HTTP endpoint such as `http://127.0.0.1:9223`, or a browser socket such as `ws://127.0.0.1:9223/devtools/browser/<id>`. Evidence records a browser socket with its `<id>` redacted. Selecting an endpoint exposes every Electron target it serves, including local file paths and page metadata.
 
 Disconnecting the inspection's page session can clear caller-owned
 `navigator.platform` emulation inside Chromium. REA cannot restore another
@@ -117,7 +117,9 @@ and reports counted `resource_budget_exhausted` script omissions; a later
 smaller record may still fit. This allowance adds no script-count cap and is
 separate from script-source bytes.
 Script-source collection retains at most 32 MiB of UTF-8 text across scripts
-and shares a 20-second collection deadline. Omitted sources retain their script
+and shares one collection deadline set by the request's `command_timeout_ms`
+(default 20000 ms). Raising it does not raise the 32 MiB source budget, which
+has no runtime override. Omitted sources retain their script
 metadata and an explicit reason; later smaller sources may still fit after an
 oversized source is omitted. The separate 64 MiB CDP response limit bounds one
 wire message before retention admission, rather than total transient memory.
@@ -350,3 +352,26 @@ An oversized header is
 not parsed; selecting a member path does not bypass admission, and the page
 stays unauthorized. The header cache separately retains at most that many bytes
 of already-admitted encoded headers across eight archives. Evicting that cache does not raise admission.
+
+ASAR inventory coverage is unknown when archive bytes are not explained. That
+includes header bytes after the JSON header and its padding to a 4-byte
+boundary, and data bytes outside every readable packed member. A limitation
+gives the byte count and first offset. The listed members are unchanged.
+
+In a complete `inspect-artifact` reply, look for this `unknown` status
+inside the `inventory_artifact` substep. For example, appending four bytes
+after the only packed file, `main.js`, leaves that file listed but makes
+the outer `normalized_result.coverage.status` report `partial`. To read
+the inventory coverage and locate the extra bytes, use this filter.
+
+```sh
+rea inspect-artifact app.asar --detail complete --json |
+  jq '.normalized_result.substeps[].evidence
+      | select(.operation == "inventory_artifact")
+      | .normalized_result | {coverage, limitations}'
+```
+
+For the same archive, `analyze-javascript-application` can report
+`normalized_result.graph.coverage.status: "partial"` with an empty
+`integrity_contradictions` list. Bytes outside the member can leave its
+declared digest intact.

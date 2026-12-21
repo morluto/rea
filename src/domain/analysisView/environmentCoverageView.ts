@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { ok } from "../result.js";
+import { incrementCount } from "../valueCounts.js";
+import { sortedCountEntries } from "./analysisViewCounts.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { templateRulesSchema } from "./environmentManifestView.js";
 import type { StateView } from "./environmentStateRules.js";
@@ -21,7 +23,6 @@ export const environmentCoverageViewRequestSchema = z.strictObject({
   ),
 });
 
-/** What to record next for each reason a write tool is withheld; advice only, it never changes what is served. */
 export const WITHHELD_WRITE_HINTS = {
   "no-state-target":
     "The write could not be linked to a modelled state target. Check its path template and the recorded collection or item views; if the relevant reads are missing, record them. Some route forms may not be supported as mutation targets.",
@@ -52,7 +53,6 @@ const writeReasons = Object.keys(WITHHELD_WRITE_HINTS) as [
 const effectSchema = z.enum(["create", "update", "delete", "document", "none"]);
 const ordinalSchema = z.number().int().nonnegative();
 
-/** Which tools an environment answers from its state, which replay their recordings, and why each write is withheld. */
 export const environmentCoverageSchema = z.strictObject({
   reads: z.strictObject({
     state: z
@@ -83,6 +83,12 @@ export const environmentCoverageSchema = z.strictObject({
           .describe(
             "What to record next; advice that never changes what is served.",
           ),
+        detail: z
+          .string()
+          .exactOptional()
+          .describe(
+            "Specific evidence-based explanation when available for why this write could not be linked or served.",
+          ),
         exemplar_ordinal: ordinalSchema
           .nullable()
           .describe(
@@ -105,18 +111,17 @@ export const environmentCoverageFields = {
   unknowns: environmentStateFields.unknowns,
 };
 
-/** Summarize a state's read views and write plans as served, replayed and withheld tools. */
 export const summarizeEnvironmentCoverage = (state: {
   readonly views: Iterable<StateView>;
   readonly writes: Iterable<StateWritePlan>;
 }): EnvironmentCoverage => {
   let answered = 0;
   let recorded = 0;
-  const reasons: Record<string, number> = {};
+  const reasons = new Map<string, number>();
   for (const view of state.views)
     if (view.shape === "recorded") {
       recorded++;
-      reasons[view.reason] = (reasons[view.reason] ?? 0) + 1;
+      incrementCount(reasons, view.reason);
     } else answered++;
   const served: { tool: string; effect: WriteEffect }[] = [];
   const withheld: EnvironmentCoverage["writes"]["withheld"] = [];
@@ -129,6 +134,9 @@ export const summarizeEnvironmentCoverage = (state: {
         effect: plan.effect,
         reason: plan.reason,
         hint: WITHHELD_WRITE_HINTS[plan.reason],
+        ...(plan.reason_detail === undefined
+          ? {}
+          : { detail: plan.reason_detail }),
         exemplar_ordinal: plan.exemplar_ordinal,
         contradicted_by: plan.contradicted_by,
       });
@@ -136,17 +144,12 @@ export const summarizeEnvironmentCoverage = (state: {
     reads: {
       state: answered,
       recorded,
-      recorded_reasons: Object.fromEntries(
-        Object.entries(reasons).sort(([left], [right]) =>
-          left < right ? -1 : left > right ? 1 : 0,
-        ),
-      ),
+      recorded_reasons: Object.fromEntries(sortedCountEntries(reasons)),
     },
     writes: { served, withheld },
   };
 };
 
-/** Project the state an environment would serve and summarize which tools it answers from that state. */
 export const projectEnvironmentCoverageView = (
   parent: AnalysisViewParent,
   view: z.output<typeof environmentCoverageViewRequestSchema>,

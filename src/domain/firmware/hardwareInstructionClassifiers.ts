@@ -4,15 +4,16 @@ import {
 } from "../native/nativeAddress.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import type {
-  HardwareChannelCategory,
   HardwareInstructionArchitecture,
   HardwareInstructionChannel,
   HardwareInstructionChannelsResult,
 } from "./hardwareInstructionChannels.js";
 import {
-  classifyRiscvInstruction,
+  untargetedControl,
   type ClassifiedInstruction,
-} from "./hardwareInstructionRiscv.js";
+  type FixedInstructionTable,
+} from "./hardwareInstructionClassification.js";
+import { classifyRiscvInstruction } from "./hardwareInstructionRiscv.js";
 import { classifyX86Instruction } from "./hardwareInstructionX86.js";
 
 const ARM_SYSREG_DESCRIPTIONS: Readonly<Record<string, string>> = {
@@ -83,12 +84,7 @@ const describeArmSystemReg = (
   return { target: fullUpper, description: null, basis: "architecture_manual" };
 };
 
-const ARM_SHARED_CONTROL_OPS: Readonly<
-  Record<
-    string,
-    { readonly category: HardwareChannelCategory; readonly description: string }
-  >
-> = {
+const ARM_SHARED_CONTROL_OPS: FixedInstructionTable = {
   dsb: {
     category: "memory_barrier",
     description: "Data Synchronization Barrier",
@@ -108,12 +104,7 @@ const ARM_SHARED_CONTROL_OPS: Readonly<
   eret: { category: "privilege_or_trap", description: "Exception Return" },
 };
 
-const ARM32_ONLY_CONTROL_OPS: Readonly<
-  Record<
-    string,
-    { readonly category: HardwareChannelCategory; readonly description: string }
-  >
-> = {
+const ARM32_ONLY_CONTROL_OPS: FixedInstructionTable = {
   swi: { category: "privilege_or_trap", description: "Supervisor Call" },
   bkpt: { category: "privilege_or_trap", description: "Software Breakpoint" },
 };
@@ -220,16 +211,8 @@ const classifyArmOrArm64 = (
         }
       : ARM_SHARED_CONTROL_OPS[baseMnem]
     : (ARM_SHARED_CONTROL_OPS[baseMnem] ?? ARM32_ONLY_CONTROL_OPS[baseMnem]);
-  if (fixed !== undefined) {
-    return {
-      mnemonic,
-      category: fixed.category,
-      direction: "control",
-      target: null,
-      target_description: fixed.description,
-      target_basis: "not_applicable",
-    };
-  }
+  if (fixed !== undefined)
+    return untargetedControl(mnemonic, fixed.category, fixed.description);
 
   if ((baseMnem === "mrs" || baseMnem === "msr") && operands.length >= 2) {
     const isRead = baseMnem === "mrs";
@@ -339,16 +322,11 @@ const classifyXtensa = (
     };
   }
   if (XTENSA_BARRIERS.has(mnemonic) || XTENSA_TRAPS.has(mnemonic)) {
-    return {
+    return untargetedControl(
       mnemonic,
-      category: XTENSA_BARRIERS.has(mnemonic)
-        ? "memory_barrier"
-        : "privilege_or_trap",
-      direction: "control",
-      target: null,
-      target_description: `Xtensa ${mnemonic.toUpperCase()}`,
-      target_basis: "not_applicable",
-    };
+      XTENSA_BARRIERS.has(mnemonic) ? "memory_barrier" : "privilege_or_trap",
+      `Xtensa ${mnemonic.toUpperCase()}`,
+    );
   }
   return null;
 };
@@ -360,12 +338,7 @@ const MIPS_CP0_MOVES: ReadonlySet<string> = new Set([
   "dmtc0",
 ]);
 
-const MIPS_FIXED_OPS: Readonly<
-  Record<
-    string,
-    { readonly category: HardwareChannelCategory; readonly description: string }
-  >
-> = {
+const MIPS_FIXED_OPS: FixedInstructionTable = {
   eret: { category: "privilege_or_trap", description: "MIPS ERET" },
   deret: { category: "privilege_or_trap", description: "MIPS DERET" },
   syscall: { category: "privilege_or_trap", description: "MIPS SYSCALL" },
@@ -410,16 +383,8 @@ const classifyMips = (
     };
   }
   const fixed = MIPS_FIXED_OPS[mnemonic];
-  if (fixed !== undefined) {
-    return {
-      mnemonic,
-      category: fixed.category,
-      direction: "control",
-      target: null,
-      target_description: fixed.description,
-      target_basis: "not_applicable",
-    };
-  }
+  if (fixed !== undefined)
+    return untargetedControl(mnemonic, fixed.category, fixed.description);
   return null;
 };
 
@@ -506,7 +471,6 @@ const classifyByArch = (
   }
 };
 
-/** Extract non-MMIO architectural hardware channels from disassembled instructions. */
 export const analyzeProcedureHardwareInstructions = (options: {
   readonly procedure: HardwareInstructionChannelsResult["procedure"];
   readonly architecture: HardwareInstructionArchitecture;

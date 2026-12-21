@@ -18,14 +18,6 @@ import {
 } from "../domain/managed/managedMetadataHeaps.js";
 import { readManagedValue } from "../domain/managed/managedReaderFailure.js";
 
-/**
- * Name the type a TypeDef, TypeRef, or generic-instantiation TypeSpec token
- * denotes, in the namespace-qualified form TypeDef `full_name` uses, once per
- * token. Other decoded TypeSpecs retain a null display name while a resolved
- * signature can still establish a local row. Malformed or
- * unsupported rows and blobs are reported to `issues` and also stay null,
- * except that a TypeRef with an invalid ResolutionScope keeps its readable name.
- */
 export const typeNameLookup = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,

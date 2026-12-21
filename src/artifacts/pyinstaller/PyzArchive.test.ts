@@ -3,13 +3,12 @@ import { pythonPycFixture } from "../../python/PythonPyc.fixture.js";
 import { parsePythonPyc } from "../../python/PythonPycParser.js";
 import { pythonPycLimitsSchema } from "../../domain/python/pythonPyc.js";
 import { createHash } from "node:crypto";
-import { open, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { open } from "node:fs/promises";
 import { expect, it } from "vitest";
 
 import { readPyzArchive } from "./PyzArchive.js";
 import { observePyInstallerCookie, readCArchiveToc } from "./CArchiveLayout.js";
-import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
 import {
   cArchiveExecutable,
   PYTHON_39_MAGIC,
@@ -82,13 +81,15 @@ it.each([
 ] as const)(
   "charges the table budget only after PYZ signature admission (%j)",
   async (signature, reason, message) => {
-    const root = await createTestTempDirectory("rea-pyz-table-budget-");
-    const path = join(root, "image.pyz");
     const header = Buffer.alloc(12);
     header.write(signature);
     PYTHON_39_MAGIC.copy(header, 4);
     header.writeUInt32BE(12, 8);
-    await writeFile(path, header);
+    const path = await createTestTempFile(
+      "rea-pyz-table-budget-",
+      "image.pyz",
+      header,
+    );
     const handle = await open(path, "r+");
     try {
       const size = 12 + 16 * 1024 * 1024 + 1;
@@ -106,9 +107,6 @@ it.each([
 it.each([0x61, 0xe9])(
   "rejects a PYZ table whose back-references repeat one long row (byte %i)",
   async (byte) => {
-    // One namespace row with a 16 KiB name, flagged for reference, then 999
-    // back-references to it. The table is about 21 KiB but would expand to
-    // 16 or 32 MiB of UTF-8 entry names.
     const name = Buffer.alloc(16 * 1024, byte);
     const refs = 1_000;
     const row = Buffer.concat([
@@ -182,9 +180,7 @@ it.each([0x61, 0x41, 0x7a, 0x5a, 0x75])(
 );
 
 const readImage = async (bytes: Buffer, declaredSize = bytes.length) => {
-  const root = await createTestTempDirectory("rea-pyz-file-");
-  const path = join(root, "image.pyz");
-  await writeFile(path, bytes);
+  const path = await createTestTempFile("rea-pyz-file-", "image.pyz", bytes);
   const handle = await open(path, "r");
   try {
     return await readPyzArchive(handle, 0, declaredSize);
@@ -210,6 +206,42 @@ it.each([0, 0xffffffff])(
     });
   },
 );
+
+it.each([4, 8, 11])(
+  "reports a PYZ header cut to %i bytes after its magic as truncated",
+  async (size) => {
+    const header = Buffer.alloc(size);
+    header.write("PYZ\0", 0, "latin1");
+    PYTHON_39_MAGIC.copy(header, 4, 0, Math.max(0, Math.min(4, size - 4)));
+    expect(await readImage(header)).toMatchObject({
+      ok: false,
+      error: {
+        reason: "truncated",
+        message: `PYZ header needs 12 bytes; the archive has ${String(size)} bytes`,
+      },
+    });
+  },
+);
+
+it.each([0, 3])(
+  "keeps a %i-byte PYZ signature too short to be present malformed",
+  async (size) => {
+    expect(await readImage(Buffer.alloc(size))).toMatchObject({
+      ok: false,
+      error: {
+        reason: "malformed",
+        message: "PYZ archive magic does not match",
+      },
+    });
+  },
+);
+
+it("keeps a short foreign PYZ magic malformed", async () => {
+  expect(await readImage(Buffer.from("BAD\0", "latin1"))).toMatchObject({
+    ok: false,
+    error: { reason: "malformed", message: "PYZ archive magic does not match" },
+  });
+});
 
 it.each([
   ["PYZ\0", "truncated", /table.*truncated/iu],
@@ -279,9 +311,11 @@ it("reports read-coverage integrity instead of truncation when a CArchive shrink
       },
     ],
   });
-  const root = await createTestTempDirectory("rea-pyinstaller-toc-shrink-");
-  const path = join(root, "app");
-  await writeFile(path, bytes);
+  const path = await createTestTempFile(
+    "rea-pyinstaller-toc-shrink-",
+    "app",
+    bytes,
+  );
   const handle = await open(path, "r+");
   try {
     const observed = await observePyInstallerCookie(handle, bytes.length);
@@ -311,9 +345,11 @@ it.each([
       magic: PYTHON_39_MAGIC,
       modules: [{ name: "app", typeCode: 0, body: Buffer.from("module body") }],
     });
-    const root = await createTestTempDirectory("rea-pyz-shrink-");
-    const path = join(root, "image.pyz");
-    await writeFile(path, image);
+    const path = await createTestTempFile(
+      "rea-pyz-shrink-",
+      "image.pyz",
+      image,
+    );
     const handle = await open(path, "r+");
     try {
       await handle.truncate(shrunkBytes);

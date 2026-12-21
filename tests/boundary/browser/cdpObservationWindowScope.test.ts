@@ -6,17 +6,18 @@ import {
   startFakeCdpBrowser,
   type FakeOptions,
 } from "../../fixtures/fakeCdpBrowser.js";
-import { frameNavigated, trackBrowser } from "./cdpBrowserProvider.support.js";
+import {
+  clockReply,
+  frameNavigated,
+  trackBrowser,
+} from "./cdpBrowserProvider.support.js";
 
 const observeDuringPreparation = async (
   commandEvents: NonNullable<FakeOptions["commandEvents"]>,
 ) => {
   return observeWithFake({
     eventsBeforeReply: ["Network.enable", "Performance.getMetrics"],
-    commandResult: (command) =>
-      command.method === "Performance.getMetrics"
-        ? { metrics: [{ name: "Timestamp", value: 20 }] }
-        : undefined,
+    commandResult: clockReply,
     commandEvents,
   });
 };
@@ -189,7 +190,6 @@ it("updates the main frame from a pre-arm root replacement without inventing a n
               timestamp: 21,
             },
           },
-          // The replaced root no longer scopes main-frame lifecycle rows.
           {
             method: "Page.lifecycleEvent",
             sessionId: command.sessionId,
@@ -254,10 +254,7 @@ it.each([
   async (_method, endReason, eventType, terminalEvent) => {
     const { observation } = await observeWithFake({
       eventsBeforeReply: ["Performance.getMetrics"],
-      commandResult: (command) =>
-        command.method === "Performance.getMetrics"
-          ? { metrics: [{ name: "Timestamp", value: 20 }] }
-          : undefined,
+      commandResult: clockReply,
       commandEvents: (command, origin) => {
         if (command.method !== "Performance.getMetrics") return undefined;
         return [
@@ -357,8 +354,6 @@ it("ends an armed observation at a fatal protocol failure without waiting out it
     malformedEventOnMethod: "Page.setLifecycleEventsEnabled",
   });
   trackBrowser(browser);
-  // The window outlasts every test deadline, so returning at all shows the
-  // fatal failure ended it; waiting it out turns into a deadline failure.
   const result = await new CdpBrowserProvider().observeSession(
     observeWebSessionInputSchema.parse({
       cdp_endpoint: browser.endpoint,

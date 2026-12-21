@@ -7,14 +7,19 @@ import { MAVEN_GRADLE_METADATA_TOOL_CONTRACTS } from "../../src/contracts/java/m
 import { parseMcpEvidenceBundle } from "../fixtures/mcpEvidenceBundle.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import {
+  gradleArtifactSelectorFixtures,
   gradleModuleFixture,
   mavenPomFixture,
   mavenPropertyValuesFixture,
   qualifiedMavenPropertiesFixture,
 } from "../../src/java/MavenGradleMetadata.fixture.js";
-import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import {
+  createTestTempDirectory,
+  createTestTempFile as tempFile,
+} from "../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../support/cli/cliFixture.js";
 
+// distinct-adapter: CLI checks relative paths and exit codes. MCP checks tool hints and the advertised output schema.
 const inspectMetadataJson = (cli: TestCli, path: string) =>
   cli.run({ arguments: ["inspect-maven-gradle-metadata", path, "--json"] });
 
@@ -47,9 +52,11 @@ const checkRetainedMavenEvidence = async (
 cliTest(
   "refuses a POM at report_limits.xml_nodes and reports it when raised through CLI and MCP",
   async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-maven-report-limits-");
-    const path = join(root, "pom.xml");
-    await writeFile(path, mavenPomFixture);
+    const path = await tempFile(
+      "rea-maven-report-limits-",
+      "pom.xml",
+      mavenPomFixture,
+    );
     const command = ["inspect-maven-gradle-metadata", path, "--json"];
     const limit = {
       control_kind: "parameter",
@@ -100,10 +107,8 @@ cliTest(
 cliTest(
   "preserves Maven property value characters through CLI, MCP and retained Evidence",
   async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-maven-property-values-");
-    const path = join(root, "pom.xml");
     const bytes = Buffer.from(mavenPropertyValuesFixture);
-    await writeFile(path, bytes);
+    const path = await tempFile("rea-maven-property-values-", "pom.xml", bytes);
     const result = await inspectMetadataJson(cli, path);
     expect(result.exitCode, result.stdout + result.stderr).toBe(0);
     const cliEvidence = outputSchema.parse(result.json);
@@ -231,10 +236,8 @@ cliTest(
 cliTest(
   "reports a missing child artifact independently of parent group and version through CLI and MCP",
   async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-maven-parent-gap-");
-    const path = join(root, "pom.xml");
     const source = `<project><modelVersion>4.0.0</modelVersion><parent><groupId>example</groupId><artifactId>parent</artifactId><version>1</version></parent></project>`;
-    await writeFile(path, source);
+    const path = await tempFile("rea-maven-parent-gap-", "pom.xml", source);
     const result = await inspectMetadataJson(cli, path);
     expect(result.exitCode, result.stderr).toBe(0);
     const expected = [
@@ -282,6 +285,10 @@ const recordedGradleDeclarations = {
   coordinates: { group_id: " g", artifact_id: "m ", version: " 1 " },
   gradle: {
     format_version: " 1.1 ",
+    component_metadata: {
+      url: "HTTPS://Example.invalid/owner/../root.module",
+      url_credentials_redacted: true,
+    },
     created_by_gradle: "8.0 ",
     variants: [
       { name: "api", category: " platform ", usage: " api " },
@@ -335,7 +342,12 @@ cliTest(
         "demo.module",
         JSON.stringify({
           formatVersion: " 1.1 ",
-          component: { group: " g", module: "m ", version: " 1 " },
+          component: {
+            group: " g",
+            module: "m ",
+            version: " 1 ",
+            url: "HTTPS://user:password@Example.invalid/owner/../root.module",
+          },
           createdBy: { gradle: { version: "8.0 " } },
           variants: [
             {
@@ -517,6 +529,46 @@ cliTest(
 );
 
 cliTest(
+  "reports the artifact a Gradle dependency selects, as its POM does",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-gradle-selector-cli-");
+    const rows = async (name: string, source: string) => {
+      const path = join(root, name);
+      await writeFile(path, source);
+      const result = await inspectMetadataJson(cli, path);
+      expect(result.exitCode, result.stderr).toBe(0);
+      const report = outputSchema.parse(result.json).normalized_result;
+      return report.dependencies.map(
+        ({ artifact_id, classifier, type }) =>
+          [artifact_id, classifier, type] as const,
+      );
+    };
+    const module = await rows(
+      "demo-1.0.module",
+      gradleArtifactSelectorFixtures.module,
+    );
+    const pom = await rows("demo-1.0.pom", gradleArtifactSelectorFixtures.pom);
+    expect(module).toEqual([
+      ["netty-transport-native-epoll", "linux-x86_64", "jar"],
+      ["netty-transport-native-epoll", "linux-aarch_64", "jar"],
+      ["ext-only", null, "aar"],
+      ["plain", null, null],
+      ["natives", "natives-linux", "zip"],
+    ]);
+    expect(pom).toHaveLength(module.length);
+    expect(pom).toEqual(
+      expect.arrayContaining(
+        module.map(([artifact, classifier, type]) => [
+          artifact,
+          classifier,
+          type === "jar" ? null : type,
+        ]),
+      ),
+    );
+  },
+);
+
+cliTest(
   "resolves a relative POM path against the working directory",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-maven-cli-rel-");
@@ -587,9 +639,7 @@ cliTest.for([
     ]),
   },
 ])("reads a POM in $label", async ({ bytes }, { cli }) => {
-  const root = await createTestTempDirectory("rea-maven-cli-encoding-");
-  const path = join(root, "pom.xml");
-  await writeFile(path, bytes);
+  const path = await tempFile("rea-maven-cli-encoding-", "pom.xml", bytes);
   const result = await inspectMetadataJson(cli, path);
   expect(result.exitCode, result.stdout + result.stderr).toBe(0);
   const report = outputSchema.parse(result.json).normalized_result;
@@ -628,15 +678,11 @@ cliTest(
 );
 
 cliTest(
-  "fails closed on a file that is not Maven POM or Gradle module metadata",
+  "preserves the foreign file identity in CLI and MCP refusals",
   async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-maven-cli-foreign-");
-    const path = join(root, "notes.txt");
     const foreign = Buffer.from("hello world\n", "utf8");
-    await writeFile(path, foreign);
-    const result = await inspectMetadataJson(cli, path);
-    expect(result.exitCode).toBe(1);
-    expect(result.json).toMatchObject({
+    const path = await tempFile("rea-maven-cli-foreign-", "notes.txt", foreign);
+    const expected = {
       code: "unsupported_target",
       details: {
         operation: "inspect_maven_gradle_metadata",
@@ -647,7 +693,14 @@ cliTest(
           sha256: createHash("sha256").update(foreign).digest("hex"),
         },
       },
-    });
+    };
+    const result = await inspectMetadataJson(cli, path);
+    expect(result.exitCode).toBe(1);
+    expect(result.json).toMatchObject(expected);
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
+    const response = await call("inspect_maven_gradle_metadata", { path });
+    expect(parseMcpToolError(response).error).toMatchObject(expected);
   },
 );
 
@@ -697,5 +750,154 @@ cliTest.for([
     if (call === undefined) throw new Error("Expected a stdio MCP session");
     const response = await call("inspect_maven_gradle_metadata", { path });
     expect(parseMcpToolError(response).error).toMatchObject(expected);
+  },
+);
+
+cliTest(
+  "preserves Gradle rejection limits and malformed-input identity through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-gradle-rejections-");
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
+    const cases = [
+      {
+        name: "valid",
+        rejects: ["1", "2"],
+        constraint: true,
+        limit: 2,
+        code: "resource_constraint",
+      },
+      {
+        name: "valid",
+        rejects: ["1", "2"],
+        constraint: true,
+        limit: 3,
+        code: null,
+      },
+      {
+        name: "string",
+        rejects: "1",
+        constraint: false,
+        limit: 3,
+        code: "unsupported_target",
+      },
+      {
+        name: "number",
+        rejects: [1],
+        constraint: false,
+        limit: 3,
+        code: "unsupported_target",
+      },
+    ];
+    for (const test of cases) {
+      const path = join(root, test.name + ".module");
+      const bytes = Buffer.from(
+        JSON.stringify({
+          formatVersion: "1.1",
+          component: { group: "example", module: "demo", version: "1" },
+          variants: [
+            {
+              name: "api",
+              dependencies: [
+                {
+                  group: "example",
+                  module: "lib",
+                  version: { rejects: test.rejects },
+                },
+              ],
+              dependencyConstraints: test.constraint
+                ? [
+                    {
+                      group: "example",
+                      module: "constraint",
+                      version: { rejects: ["3"] },
+                    },
+                  ]
+                : [],
+            },
+          ],
+        }),
+      );
+      await writeFile(path, bytes);
+      const report_limits = { rejected_versions: test.limit };
+      const result = await cli.run({
+        arguments: [
+          "inspect-maven-gradle-metadata",
+          path,
+          "--report-limits",
+          JSON.stringify(report_limits),
+          "--json",
+        ],
+      });
+      const response = await call("inspect_maven_gradle_metadata", {
+        path,
+        report_limits,
+      });
+      const artifact = {
+        path,
+        bytes: bytes.length,
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+      };
+      if (test.code === null) {
+        expect(result.exitCode, result.stderr).toBe(0);
+        expect(response.isError).not.toBe(true);
+        const evidence = outputSchema.parse(result.json);
+        expect(
+          outputSchema.parse(response.structuredContent).normalized_result,
+        ).toEqual(evidence.normalized_result);
+        expect(evidence.parameters).toMatchObject({ path, report_limits });
+        expect(evidence.normalized_result.artifact).toEqual(artifact);
+        expect(evidence.normalized_result.dependencies).toMatchObject([
+          {
+            version: null,
+            gradle_version: {
+              requires: null,
+              prefers: null,
+              strictly: null,
+              rejects: ["1", "2"],
+            },
+          },
+        ]);
+        expect(evidence.normalized_result.dependency_management).toMatchObject([
+          {
+            version: null,
+            gradle_version: { rejects: ["3"] },
+          },
+        ]);
+      } else {
+        expect(result.exitCode).toBe(1);
+        const error = parseMcpToolError(response).error;
+        for (const failure of [result.json, error]) {
+          expect(failure).toMatchObject({
+            code: test.code,
+            details: {
+              partial_observation: { kind: "file-snapshot-hash", ...artifact },
+            },
+          });
+          if (test.code === "resource_constraint") {
+            expect(failure).toMatchObject({
+              details: {
+                reported_limits: {
+                  boundary: "rejected_versions",
+                  maximum: 2,
+                  required: 3,
+                },
+                limit: {
+                  parameter: "report_limits.rejected_versions",
+                  effective_value: 2,
+                  applies_at: "next_call",
+                },
+              },
+              remediation: { action: expect.stringContaining("at least 3") },
+            });
+          } else {
+            expect(failure).toMatchObject({
+              details: { failure_kind: "malformed" },
+            });
+          }
+        }
+      }
+      expect((await readFile(path)).equals(bytes)).toBe(true);
+    }
   },
 );

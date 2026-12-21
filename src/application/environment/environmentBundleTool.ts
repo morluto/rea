@@ -22,10 +22,8 @@ import {
   type EnvironmentExportFile,
 } from "./environmentExport.js";
 
-/** MCP tool and operation name of the bundle export. */
 export const EXPORT_ENVIRONMENT_BUNDLE_OPERATION = "export_environment_bundle";
 
-/** The capture's bytes as the bundle ships them: a file's own bytes, or retained Evidence as `--format json` writes it. */
 const captureFile = async (
   source: ExportEnvironmentBundleInput["source"],
   lookup: EvidenceLookup | undefined,
@@ -47,11 +45,6 @@ const captureFile = async (
   );
 };
 
-/**
- * Build an environment bundle from capture Evidence into an absent output
- * directory whose parent exists, as environment-build does, and return the
- * same report. A dry run checks the directory and writes nothing.
- */
 export const exportEnvironmentBundleTool = async (
   input: ExportEnvironmentBundleInput,
   lookup: EvidenceLookup | undefined,

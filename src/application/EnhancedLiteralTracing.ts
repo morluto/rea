@@ -45,7 +45,6 @@ export interface LiteralTraceInput {
   readonly case_sensitive: boolean;
 }
 
-/** Trace matching strings and procedures through provider xrefs. */
 export const traceLiteralFeature = async (
   analysis: AnalysisOperationPort,
   input: LiteralTraceInput,
@@ -130,9 +129,7 @@ const traceReferences = async (
   const references: TraceReference[] = [];
   const residual: string[] = [];
   let truncated = false;
-  // References identify targets by address, independently of search alternatives.
   const tracedTargets = new Set<string>();
-  // A source address is resolved once however many matches reference it.
   const containing = new Map<string, TraceContainingProcedure>();
   const imageCoverageGaps = new Set<string>();
   for (const match of request.matches) {
@@ -144,8 +141,6 @@ const traceReferences = async (
       request.signal,
     );
     if (!observed.ok) return observed;
-    // Only an explicit producer report of truncation is a coverage gap; a
-    // provider that reports nothing keeps its previous, unqualified result.
     if (observed.value.referencesTruncated === true) {
       truncated = true;
       residual.push(

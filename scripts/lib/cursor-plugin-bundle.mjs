@@ -3,10 +3,6 @@ import { dirname, join } from "node:path";
 
 import { ensureGeneratedFile, readNormalizedText } from "./generated-file.mjs";
 
-// Identity fields follow the shared plugin manifest checked for local Cursor
-// publication (name, release version, repository, skill, and icon). The
-// Marketplace checkout has no dist/, so the server is the pinned npm command
-// instead of the bundled launcher.
 const CURSOR_PLUGIN_MANIFEST = ".cursor-plugin/plugin.json";
 const CURSOR_PLUGIN_MCP = "mcp.json";
 const AUTHORED_SKILL_DIRECTORY = ".agents/skills/reverse-engineer-anything";
@@ -25,7 +21,6 @@ const failure = (code, detail) => {
 
 const cursorServerArgs = (version) => ["-y", `rea-agents@${version}`, "mcp"];
 
-/** Relative file inventory for one skill directory, in stable order. */
 const cursorPluginSkillPaths = async (directory, prefix = "") => {
   const paths = [];
   let entries;
@@ -73,11 +68,6 @@ const skillFrontmatter = (content) => {
 
 const isNonemptyString = (value) => typeof value === "string" && value !== "";
 
-/**
- * Structured differences between the Cursor plugin declaration and the
- * package version it must launch. Empty means the manifest, server pin,
- * logo, and skill frontmatter agree.
- */
 export const cursorPluginBundleIssues = ({
   manifest,
   mcp,
@@ -85,6 +75,7 @@ export const cursorPluginBundleIssues = ({
   logoExists,
   skillNames,
   skillFrontmatter: frontmatter,
+  skillContent,
 }) => {
   const issues = [];
   const add = (field) => issues.push({ field });
@@ -119,13 +110,35 @@ export const cursorPluginBundleIssues = ({
     add("skills.entries");
   if (frontmatter?.name !== CURSOR_PLUGIN_SKILL) add("skill.name");
   if (!isNonemptyString(frontmatter?.description)) add("skill.description");
+  if (
+    typeof skillContent === "string" &&
+    pinnedSkillText(skillContent, "rea-agents", packageVersion) !== skillContent
+  )
+    add("skill.specifier");
   return issues;
 };
 
-/** Copy the authored skill into the Marketplace plugin tree, or fail when it drifted. */
+const SETUP_ARGUMENT = /^[ \t]+setup(?=[ \t\r\n`"';&|()]|$)/u;
+const PACKAGE_NAME_CHARACTER = /[A-Za-z0-9_@./-]/u;
+const pinnedSkillText = (content, packageName, packageVersion) => {
+  const latest = packageName + "@latest";
+  const pinned = packageName + "@" + packageVersion;
+  return content.replaceAll(latest, (specifier, offset, source) => {
+    if (
+      (offset > 0 && PACKAGE_NAME_CHARACTER.test(source[offset - 1])) ||
+      SETUP_ARGUMENT.test(source.slice(offset + specifier.length))
+    )
+      return specifier;
+    return pinned;
+  });
+};
+
 export const syncCursorPluginSkill = async ({ root, check }) => {
   const sourceRoot = join(root, AUTHORED_SKILL_DIRECTORY);
   const outputRoot = join(root, CURSOR_PLUGIN_SKILLS, CURSOR_PLUGIN_SKILL);
+  const packageJson = JSON.parse(
+    await readFile(join(root, "package.json"), "utf8"),
+  );
   const sourcePaths = await cursorPluginSkillPaths(sourceRoot);
   if (sourcePaths === null)
     throw failure(
@@ -134,7 +147,11 @@ export const syncCursorPluginSkill = async ({ root, check }) => {
     );
   if (!check) await rm(outputRoot, { recursive: true, force: true });
   for (const relativePath of sourcePaths) {
-    const source = await readNormalizedText(join(sourceRoot, relativePath));
+    const authored = await readNormalizedText(join(sourceRoot, relativePath));
+    const source =
+      relativePath === "SKILL.md"
+        ? pinnedSkillText(authored, packageJson.name, packageJson.version)
+        : authored;
     if (!check)
       await mkdir(dirname(join(outputRoot, relativePath)), { recursive: true });
     try {
@@ -162,7 +179,6 @@ export const syncCursorPluginSkill = async ({ root, check }) => {
     );
 };
 
-/** Read the committed plugin and report structured contract issues. */
 export const inspectCursorPluginBundle = async (root) => {
   const readJson = async (relativePath) =>
     JSON.parse(await readFile(join(root, relativePath), "utf8"));
@@ -191,6 +207,7 @@ export const inspectCursorPluginBundle = async (root) => {
       logoExists,
       skillNames,
       skillFrontmatter: skillFrontmatter(skillContent),
+      skillContent,
     }),
   };
 };

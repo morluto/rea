@@ -11,7 +11,6 @@ const REPOSITORY = fileURLToPath(new URL("../../", import.meta.url));
 
 const PARSED = /\.(?:[cm]?js|[cm]?ts)$/u;
 
-/** The package manifest, build output and installed packages belong to the copy's own setup. */
 const NOT_SOURCE = /^(?:(?:dist|node_modules)\/|package\.json$)/u;
 
 const repositoryFile = (root: string, path: string): string => {
@@ -26,7 +25,6 @@ const repositoryFile = (root: string, path: string): string => {
   return selected.split(sep).join("/");
 };
 
-/** The path one specifier names as Node loads it; `undefined` for a bare package. */
 const loadTarget = (
   root: string,
   importer: URL,
@@ -40,7 +38,6 @@ const loadTarget = (
   return undefined;
 };
 
-/** The file Node, or the verifier source loader, loads for one import target. */
 const loadedFile = (root: string, target: string, importer: string): string => {
   const path = resolve(root, target);
   const file = repositoryFile(root, path);
@@ -51,14 +48,6 @@ const loadedFile = (root: string, target: string, importer: string): string => {
   throw new Error(`${importer} imports ${target}, which does not exist`);
 };
 
-/**
- * Repository files an isolated copy of `entries` needs at runtime, in visit
- * order: the entries and every own-source module reachable through static or
- * literal dynamic imports and literal `importVerifierSource` loads. Type-only
- * edges are erased at runtime and are not followed. Bare package specifiers,
- * `node_modules/`, build output under `dist/` and the root `package.json` are
- * left to the copy's own setup. Non-literal loads are invisible; pass their targets as entries.
- */
 export const scriptImportClosure = async (
   entries: readonly string[],
   root = REPOSITORY,
@@ -89,7 +78,6 @@ export const scriptImportClosure = async (
   return [...visited];
 };
 
-/** Copy `entries` and their runtime import closure to the same paths under `destination`. */
 export const copyScriptsWithImports = async (
   entries: readonly string[],
   destination: string,

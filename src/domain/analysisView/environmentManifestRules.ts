@@ -1,4 +1,5 @@
 import { appendToMapList } from "../appendToMapList.js";
+import type { jsonValueType } from "../jsonShape.js";
 import { compositeKey } from "../unicodeCodePointOrder.js";
 import {
   spelledLikeObserved,
@@ -6,9 +7,9 @@ import {
   type SpellingSummary,
 } from "./environmentManifestSpelling.js";
 import type { RouteRule } from "./webNetworkRouteTemplates.js";
+import { isPostgrestNamedSegment } from "./postgrestQuery.js";
 import { appendAll } from "../appendAll.js";
 
-/** Opt-in template rules applied after the four exact format rules. */
 export const TEMPLATE_RULES = [
   "after-uid-literal",
   "opaque-token",
@@ -17,18 +18,10 @@ export const TEMPLATE_RULES = [
   "prefix-variance",
 ] as const;
 export type TemplateRule = (typeof TEMPLATE_RULES)[number];
-/** The opt-in rules whose parameters a prefix-variance parameter can share; never itself, so shared evidence does not chain. */
 type SharedRule = Exclude<TemplateRule, "prefix-variance">;
 
-export type JsonTypeName =
-  | "string"
-  | "number"
-  | "boolean"
-  | "object"
-  | "array"
-  | "null";
+export type JsonTypeName = ReturnType<typeof jsonValueType>;
 
-/** Value-free top-level JSON key types of one recorded request body. */
 export interface BodyShape {
   readonly type: "object";
   readonly properties: Readonly<Record<string, JsonTypeName>>;
@@ -41,25 +34,21 @@ export interface LiteralPart {
 interface ParamFields {
   readonly kind: "param";
   readonly values: ReadonlySet<string>;
-  /** Which half of a sibling-pair-variance pair; fixed when the pair forms so later merges cannot change it. */
   readonly pairRole?: "namespace" | "name";
 }
 export type ParamPart =
   | (ParamFields & { readonly rule: RouteRule | SharedRule })
   | (ParamFields & {
       readonly rule: "prefix-variance";
-      /** The rule of the parameter this one shares a position with, which also names it. */
       readonly sharedRule: SharedRule;
     });
 export type RoutePart = LiteralPart | ParamPart;
 
-/** One candidate tool: a merged request-line group on the primary origin. */
 export interface ToolGroup {
   readonly method: string;
   readonly origin: string;
   readonly api_surface_template: string;
   readonly parts: readonly RoutePart[];
-  /** Record positions in admission order; the first is the earliest record. */
   readonly positions: readonly number[];
   readonly statuses: ReadonlySet<number>;
   readonly contentTypes: ReadonlySet<string>;
@@ -83,9 +72,7 @@ const STOP_WORDS = new Set([
   "dto",
   "markdown",
 ]);
-/** Longest route sibling-variance compares; every position rebuilds a key over the whole route. */
 export const SIBLING_VARIANCE_SEGMENT_LIMIT = 32;
-/** The rules that compare routes and so skip those beyond the segment limit. */
 export const SEGMENT_LIMITED_RULES = [
   "sibling-variance",
   "sibling-pair-variance",
@@ -117,7 +104,6 @@ const earliest = (groups: readonly ToolGroup[]): ToolGroup =>
       : best,
   );
 
-/** Merge groups around `shape`; literal siblings of its templated positions become observed values. */
 const mergeGroups = (
   groups: readonly ToolGroup[],
   shape: ToolGroup,
@@ -184,27 +170,38 @@ const templateAfterUidLiteral = (parts: readonly RoutePart[]): RoutePart[] =>
       : part;
   });
 
-const templateOpaqueTokens = (parts: readonly RoutePart[]): RoutePart[] =>
-  parts.map((part) =>
+const literalNames = (parts: readonly RoutePart[]): (string | undefined)[] =>
+  parts.map((part) => (part.kind === "literal" ? part.value : undefined));
+
+const templateOpaqueTokens = (parts: readonly RoutePart[]): RoutePart[] => {
+  const literals = literalNames(parts);
+  return parts.map((part, index) =>
     part.kind === "literal" &&
     OPAQUE_TOKEN.test(part.value) &&
-    !VERSION_TOKEN.test(part.value)
+    !VERSION_TOKEN.test(part.value) &&
+    !isPostgrestNamedSegment(literals, index)
       ? param("opaque-token", [part.value])
       : part,
   );
+};
 
 const literalAt = (group: ToolGroup, position: number): string => {
   const part = group.parts[position];
   return part?.kind === "literal" ? part.value : "";
 };
 
-/** The siblings whose literal looks like an identifier: each carries a digit or colon, or three or more are hyphenated names under a plural literal. Stop words never qualify. */
 const identifierLikeSiblings = (
   literal: readonly ToolGroup[],
   position: number,
 ): ReadonlySet<ToolGroup> => {
   const eligible = new Set<ToolGroup>();
-  const previous = literal[0]?.parts[position - 1];
+  const sampleParts = literal[0]?.parts;
+  if (
+    sampleParts !== undefined &&
+    isPostgrestNamedSegment(literalNames(sampleParts), position)
+  )
+    return eligible;
+  const previous = sampleParts?.[position - 1];
   const plural = previous?.kind === "literal" && previous.value.endsWith("s");
   const hyphenated: ToolGroup[] = [];
   for (const group of literal) {
@@ -223,7 +220,6 @@ const optInParamAt = (group: ToolGroup, position: number): boolean => {
   return part?.kind === "param" && OPT_IN_RULES.has(part.rule);
 };
 
-/** Merge the identifier-like literal siblings into one sibling-variance parameter; other literals stay their own tools. */
 const mergeLiteralSiblings = (
   literal: readonly ToolGroup[],
   position: number,
@@ -235,21 +231,15 @@ const mergeLiteralSiblings = (
   const shape = withParts(
     first,
     first.parts.map((part, index) =>
-      index === position
-        ? param("sibling-variance", [literalAt(first, position)])
-        : part,
+      index === position ? param("sibling-variance", []) : part,
     ),
   );
   return [
-    mergeGroups(
-      groups.map((group) => (group === first ? shape : group)),
-      shape,
-    ),
+    mergeGroups(groups, shape),
     ...literal.filter((group) => !eligible.has(group)),
   ];
 };
 
-/** Fold literal siblings into an opt-in parameter only; format-rule parameters absorb no literal. */
 const mergeSiblings = (
   bucket: readonly ToolGroup[],
   position: number,
@@ -309,17 +299,11 @@ const mergeSiblingPositions = (
   return current;
 };
 
-/** Merge groups that differ in exactly one identifier-like segment at index two or later. */
 const mergeSiblingVariance = (groups: readonly ToolGroup[]): ToolGroup[] =>
   mergeSiblingPositions(groups, 1, mergeSiblings);
 
-/** Fewest distinct literal pairs that make two adjacent positions one templated pair. */
 export const SIBLING_PAIR_MINIMUM = 3;
 
-/**
- * Both positions are literals that are neither stop words nor versions, right after a plural literal
- * and before another literal: a trailing pair such as `/users/alice/followers` names a sub-resource.
- */
 const pairCandidate = (group: ToolGroup, position: number): boolean => {
   const previous = group.parts[position - 1];
   const first = group.parts[position];
@@ -337,7 +321,6 @@ const pairCandidate = (group: ToolGroup, position: number): boolean => {
   );
 };
 
-/** Merge one bucket when its pairs are distinct enough and both positions vary; otherwise keep its tools. */
 const mergePairBucket = (
   bucket: readonly ToolGroup[],
   position: number,
@@ -362,25 +345,18 @@ const mergePairBucket = (
     first.parts.map((part, index) =>
       index === position || index === position + 1
         ? {
-            ...param("sibling-pair-variance", [literalAt(first, index)]),
+            ...param("sibling-pair-variance", []),
             pairRole: index === position ? "namespace" : "name",
           }
         : part,
     ),
   );
-  return [
-    mergeGroups(
-      bucket.map((group) => (group === first ? shape : group)),
-      shape,
-    ),
-  ];
+  return [mergeGroups(bucket, shape)];
 };
 
-/** Merge groups that differ in two adjacent literals after a plural literal, such as `/repos/{owner}/{repo}/…`. */
 const mergeSiblingPairs = (groups: readonly ToolGroup[]): ToolGroup[] =>
   mergeSiblingPositions(groups, 2, mergePairBucket, pairCandidate);
 
-/** A part by the rule that names it: a prefix-variance parameter keys as the parameter it shares. */
 const nameKey = (part: RoutePart): unknown =>
   part.kind === "literal"
     ? part.value
@@ -393,7 +369,6 @@ const nameKey = (part: RoutePart): unknown =>
 const prefixKey = (group: ToolGroup, position: number): string =>
   compositeKey([group.origin, ...group.parts.slice(0, position).map(nameKey)]);
 
-/** A parameter a position can share: the earliest tool's parameter of one naming rule, and every value tools named by that rule observed there. */
 interface SharedDonor {
   readonly part: ParamPart & { readonly rule: SharedRule };
   readonly values: Set<string>;
@@ -406,12 +381,10 @@ const isShared = (
   part.rule !== "prefix-variance" &&
   OPT_IN_RULES.has(part.rule);
 
-/** A position's donors, earliest first, with each one's spelling summarised once for every literal it is compared with. */
 type SharedPosition = readonly (SharedDonor & {
   readonly spelling: SpellingSummary;
 })[];
 
-/** Opt-in parameters at one position by their preceding parts, one donor per naming rule, so a value stays with the parameter that observed it. */
 const sharedPositions = (
   groups: readonly ToolGroup[],
   position: number,
@@ -442,7 +415,6 @@ const sharedPositions = (
   );
 };
 
-/** The donor a literal shares a position with: one that observed it, else one it is spelled like, earliest first; never for an empty literal, a stop word or a version. */
 const donorFor = (
   value: string,
   donors: SharedPosition,
@@ -452,7 +424,6 @@ const donorFor = (
     : (donors.find((donor) => donor.values.has(value)) ??
       donors.find((donor) => spelledLikeObserved(value, donor.spelling)));
 
-/** The bucket's earliest group, with each position's parameter taken from a group that templated it by its own rule when one did. */
 const sharedShape = (bucket: readonly ToolGroup[]): ToolGroup => {
   const first = earliest(bucket);
   return withParts(
@@ -465,11 +436,8 @@ const sharedShape = (bucket: readonly ToolGroup[]): ToolGroup => {
   );
 };
 
-/** Template literals at positions another tool templates by an opt-in rule after the same preceding parts, at any method, on routes within the segment limit. */
 const mergePrefixVariance = (groups: readonly ToolGroup[]): ToolGroup[] => {
   let current = [...groups];
-  // Every pass keeps the groups in their original sequence. Keep the donor
-  // priority by first record without changing the order of output groups.
   const inRecordOrder = groups
     .map((_, index) => index)
     .sort(
@@ -494,7 +462,6 @@ const mergePrefixVariance = (groups: readonly ToolGroup[]): ToolGroup[] => {
           ? donorFor(part.value, donors)
           : undefined;
       if (part?.kind !== "literal" || known === undefined) return group;
-      // Copies the shared parameter's pair role; the values are this literal only.
       const templated: ParamPart = {
         ...known.part,
         rule: "prefix-variance",
@@ -512,7 +479,6 @@ const mergePrefixVariance = (groups: readonly ToolGroup[]): ToolGroup[] => {
   return rebucket(current, nameKey, sharedShape);
 };
 
-/** Run a comparing pass over routes within the segment limit; longer routes keep their groups. */
 const withinSegmentLimit = (
   groups: readonly ToolGroup[],
   pass: (groups: readonly ToolGroup[]) => ToolGroup[],
@@ -527,7 +493,6 @@ const withinSegmentLimit = (
   ),
 ];
 
-/** Apply the selected opt-in rules in fixed order; every merge is an inference. */
 export const applyTemplateRules = (
   groups: readonly ToolGroup[],
   rules: ReadonlySet<TemplateRule>,
@@ -542,13 +507,10 @@ export const applyTemplateRules = (
       withParts(group, templateOpaqueTokens(group.parts)),
     );
   current = rebucket(current);
-  // Pairs merge first: a single-position merge could otherwise template one
-  // half of a pair and leave too few literal pairs to recognize.
   if (rules.has("sibling-pair-variance"))
     current = withinSegmentLimit(current, mergeSiblingPairs);
   if (rules.has("sibling-variance"))
     current = withinSegmentLimit(current, mergeSiblingVariance);
-  // Last, so it can share the parameters every other rule produced.
   if (rules.has("prefix-variance"))
     current = withinSegmentLimit(current, mergePrefixVariance);
   return current;

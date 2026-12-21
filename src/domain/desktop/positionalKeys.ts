@@ -3,10 +3,8 @@ import type { JsonValue } from "../jsonValue.js";
 import { isIdentifyingAttribute } from "./attributeRank.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
-/** An identifier of the members with one tag, as `tag` NUL `key`. */
 const tagKey = (tag: string, key: string) => `${tag}\u0000${key}`;
 
-/** Members of an array by tag, each with its string attributes, in document order. */
 const attributesByTag = (items: readonly JsonValue[]) => {
   const byTag = new Map<string, Record<string, string>[]>();
   for (const item of items) {
@@ -36,32 +34,17 @@ const sequenceStarts = (members: readonly Record<string, string>[]) => {
   return starts;
 };
 
-/** Each member another attribute's value names alone among `members`, by that attribute and value. */
 const aloneBy = (members: readonly Record<string, string>[], other: string) => {
-  const counts = new Map<string, number>();
-  for (const member of members) {
+  const indexes = new Map<string, number>();
+  for (const [index, member] of members.entries()) {
     const value = member[other];
-    if (value !== undefined) counts.set(value, (counts.get(value) ?? 0) + 1);
+    if (value !== undefined)
+      indexes.set(value, indexes.has(value) ? -1 : index);
   }
-  return new Map(
-    members.flatMap((member, index) => {
-      const value = member[other];
-      return value !== undefined && counts.get(value) === 1
-        ? [[value, index] as const]
-        : [];
-    }),
-  );
+  for (const [value, index] of indexes) if (index === -1) indexes.delete(value);
+  return indexes;
 };
 
-/**
- * Whether `key` shifted as inserting or removing members shifts a numbering
- * by position: the count of members changed, and every member an attribute
- * other than `key` names alone at both ends kept its number or moved it the
- * way the count did, by no more than the count did and no less than a member
- * before it moved; and one moved. A value that only moved between members,
- * as two items swapping colours, is an edit, not a shift; so is one that
- * pairs a member with two others.
- */
 const shifted = (
   newer: readonly Record<string, string>[],
   older: readonly Record<string, string>[],
@@ -80,7 +63,6 @@ const shifted = (
       const old = before.get(value);
       if (old === undefined) continue;
       const move = Number(newer[index]?.[key]) - Number(older[old]?.[key]);
-      // Two attributes pairing one member with two others is no shift.
       if ((moves.get(old) ?? move) !== move) return false;
       moves.set(old, move);
     }
@@ -96,11 +78,6 @@ const shifted = (
   return reached > 0;
 };
 
-/**
- * Classify consecutive identifiers once for a pair of member lists.
- * Positional identifiers must shift when members are added or removed.
- * Saved positions require zero-based numbering in both versions.
- */
 export const memberPositionKeys = (
   newer: readonly JsonValue[],
   older: readonly JsonValue[],
@@ -122,34 +99,47 @@ export const memberPositionKeys = (
   return { positional, saved };
 };
 
-/** Whether the set holds an identifier of members with a tag. */
 export const isPositionalKey = (
   keys: ReadonlySet<string>,
   tag: string,
   key: string,
 ) => keys.has(tagKey(tag, key));
 
-/**
- * Whether an attribute's values on the members with a tag end in numbers that
- * count up or down by one in document order, as MyPaint names each layer's
- * `src` `data/layer-00.png`, `data/layer-01.png` and on along the stack on
- * every save: they say where a member sits, not which it is.
- */
-export const numberedInOrder = (
-  members: readonly JsonValue[],
-  tag: string,
-  key: string,
-): boolean => {
-  const numbers = (attributesByTag(members).get(tag) ?? []).map((attributes) =>
-    Number(
-      /(?<n>\d+)\D*$/u.exec(attributes[key] ?? "")?.groups?.n ?? Number.NaN,
-    ),
-  );
+const trailingNumber = (value: string | undefined): number =>
+  Number(/(?<n>\d+)\D*$/u.exec(value ?? "")?.groups?.n ?? Number.NaN);
+
+const numbersInOrder = (numbers: readonly number[]): boolean => {
   const [first, second] = numbers;
   if (first === undefined || second === undefined) return false;
   const step = second - first;
   return (
     Math.abs(step) === 1 &&
     numbers.every((number, index) => number === first + step * index)
+  );
+};
+
+export const numberedInOrder = (
+  members: readonly JsonValue[],
+  tag: string,
+  key: string,
+): boolean =>
+  numbersInOrder(
+    (attributesByTag(members).get(tag) ?? []).map((attributes) =>
+      trailingNumber(attributes[key]),
+    ),
+  );
+
+export const numberedAttributes = (
+  members: readonly JsonValue[],
+  tag: string,
+): ReadonlySet<string> => {
+  const attributes = attributesByTag(members).get(tag) ?? [];
+  const keys = Object.keys(attributes[0] ?? {});
+  return new Set(
+    keys.filter(
+      (key) =>
+        attributes.every((member) => Object.hasOwn(member, key)) &&
+        numbersInOrder(attributes.map((member) => trailingNumber(member[key]))),
+    ),
   );
 };

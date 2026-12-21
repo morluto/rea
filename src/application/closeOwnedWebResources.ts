@@ -4,7 +4,6 @@ import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Attempt every web workflow cleanup owner and report all failures. */
 export const closeOwnedWebResources = async (
   close: readonly ((() => Promise<void>) | undefined)[],
   message: string,
@@ -30,7 +29,6 @@ export const closeOwnedWebResources = async (
   if (failures.length > 1) {
     const normalized = failures.map((cause) => ({
       cause,
-      // A resolved error without an owner does not establish that this close settled.
       cleanupOwner:
         cause instanceof AnalysisError &&
         (cause.cleanupIncomplete || cause.hasCleanupOwner)

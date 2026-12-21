@@ -18,19 +18,16 @@ import {
   type ReaderCommandResult,
 } from "../../domain/desktop/appTaskReaders.js";
 
-/** How a reader's runner command runs: in a computer through computer-exec, or on this host. */
 export type ReaderCommandRun = (
   argv: readonly string[],
   timeoutS: number,
 ) => Promise<ReaderCommandResult>;
 
-/** A reader's file at one end of a capture: absent, unreadable and why, or its bytes. */
 export type ReaderFileBytes =
   | { readonly kind: "absent" }
   | { readonly kind: "error"; readonly error: string }
   | { readonly kind: "bytes"; readonly bytes: Buffer };
 
-/** Each reader's view of the bytes `bytesOf` gives for its file, each written to a private folder the runner reads. */
 export const readerViewsOfBytes = async (
   readers: readonly DesktopTaskReader[],
   bytesOf: (reader: DesktopTaskReader) => Promise<ReaderFileBytes>,
@@ -54,8 +51,6 @@ export const readerViewsOfBytes = async (
       views.set(reader.id, { format: null, view: null, error: file.error });
       continue;
     }
-    // The runner works in this owner directly; a short name leaves room for
-    // the command's temporary Unix sockets.
     const folder = await mkdtemp(join(tmpdir(), "rea-")).catch(
       (cause: unknown) => {
         throw readerFailure(cause, { views, absent });
@@ -63,10 +58,8 @@ export const readerViewsOfBytes = async (
     );
     let failure: { readonly cause: unknown } | undefined;
     try {
-      // A fixed name stays clear of the runner's file, home and t folders.
       const path = join(folder, "source");
       await writeFile(path, file.bytes);
-      // The runner works inside this folder, so removing it cleans up after a runner that was killed.
       const result = await run(
         readerCommand(reader, path, folder),
         readerTimeout(reader) + READER_RUNNER_SLACK_S,

@@ -19,10 +19,8 @@ const diagnostics = z.strictObject({
   stderr: z.string(),
   truncated: z.boolean(),
 });
-// Exact b"CORE\0"; a lossy display label cannot establish the Linux note ABI.
 const LINUX_CORE_OWNER_BASE64 = "Q09SRQA=";
 
-/** Source identity controls interpretation; decoder labels are display facts. */
 export const isLinuxCoreNote = (
   note:
     | { readonly owner_bytes_base64: string; readonly type_id: number }
@@ -31,7 +29,6 @@ export const isLinuxCoreNote = (
 ): boolean =>
   note?.owner_bytes_base64 === LINUX_CORE_OWNER_BASE64 && note.type_id === type;
 
-/** Complete register identities in the supported Linux amd64 PRSTATUS ABI order. */
 const RECORDED_LINUX_AMD64_REGISTERS: readonly string[] = [
   "r15",
   "r14",
@@ -98,7 +95,6 @@ const RECORDED_LINUX_AARCH64_REGISTERS: readonly string[] = [
   "pstate",
 ];
 
-/** Recorded-core architectures whose Linux note ABI is interpreted. */
 export const RECORDED_LINUX_CORE_ARCHITECTURES = [
   "x86_64-little-endian",
   "aarch64-little-endian",
@@ -107,13 +103,6 @@ export const RECORDED_LINUX_CORE_ARCHITECTURES = [
 export type RecordedCrashArchitecture =
   (typeof RECORDED_LINUX_CORE_ARCHITECTURES)[number];
 
-/**
- * ABI facts for one recorded-core architecture, measured from unchanged pwntools
- * 4.15.0 `elf_prstatus_*` and `user_regs_struct_*` structures and mirrored by
- * `bridge/pwntools/recorded_crash_impl.py`. Both profiles place `pr_cursig` at
- * 12, `pr_pid` at 32 and the register window at 112; the ELF machine, the window
- * contents and the Evidence CPU family differ per profile.
- */
 export const RECORDED_LINUX_CORE_PROFILES: Record<
   RecordedCrashArchitecture,
   {
@@ -155,7 +144,6 @@ const recordedCoreRegisterIndices: Record<
   ),
 };
 
-/** Select an explicit recording and optionally request debugger-derived mapping context. */
 export const inspectRecordedCrashInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to a supplied Linux ELF core",
@@ -170,7 +158,6 @@ export const inspectRecordedCrashInputSchema = z.strictObject({
   producer_limits: pwntoolsProducerLimitsField,
 });
 
-/** Debugger map candidates preserve reported flags; zero does not establish absent permissions. */
 export const recordedCrashDebuggerSchema = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("not-requested") }),
   z.strictObject({
@@ -208,7 +195,6 @@ export const recordedCrashDebuggerSchema = z.discriminatedUnion("status", [
   }),
 ]);
 
-/** Portable recorded observations; registers and source coordinates remain lossless. */
 const recordedCrashObjectSchema = z.strictObject({
   artifact: z.strictObject({
     path: z.string().min(1),
@@ -288,7 +274,6 @@ const recordedCrashObjectSchema = z.strictObject({
   limitations: z.array(z.string()),
 });
 
-/** Provider payload excludes identity and diagnostics bound by the owned snapshot boundary. */
 export const recordedCrashPayloadSchema = recordedCrashObjectSchema.omit({
   artifact: true,
   diagnostics: true,
@@ -420,9 +405,10 @@ const validateRecordedCrashSegmentsAndNotes = (
       fail("Invalid original note identity or segment reference.");
       continue;
     }
+    const coreOwner = note.owner_bytes_base64 === LINUX_CORE_OWNER_BASE64;
     let ownerLen: number;
     let ownerDisplay: string | null;
-    if (note.owner_bytes_base64 === LINUX_CORE_OWNER_BASE64) {
+    if (coreOwner) {
       ownerLen = 5;
       ownerDisplay = "CORE";
       if (note.type_id === 1) threadNotes += 1;
@@ -442,10 +428,7 @@ const validateRecordedCrashSegmentsAndNotes = (
       fail("Note owner display differs from its retained bytes.");
     if (typeof note.type === "number" && note.type !== note.type_id)
       fail("Numeric note type differs from its source identity.");
-    if (
-      note.owner_bytes_base64 !== LINUX_CORE_OWNER_BASE64 &&
-      note.type !== note.type_id
-    )
+    if (!coreOwner && note.type !== note.type_id)
       fail(
         "Uninterpreted note owners must retain their numeric type identity.",
       );
@@ -546,7 +529,6 @@ const validateRecordedCrashInvariants = (
   validateRecordedCrashDebuggerMaps(value.debugger, fail);
 };
 
-/** Validate the next consumer's file ranges, note links and register representations. */
 export const recordedCrashSchema = recordedCrashObjectSchema.superRefine(
   (value, context) => {
     validateRecordedCrashInvariants(value, (message) =>
@@ -564,7 +546,6 @@ export type ProjectedRecordedCrashResult =
   | { readonly success: true; readonly data: RecordedCrash }
   | { readonly success: false; readonly error: z.ZodError };
 
-/** Validate envelope fields + cross-field invariants for an already-parsed payload. */
 export const safeParseProjectedRecordedCrash = (
   payload: z.output<typeof recordedCrashPayloadSchema>,
   metadata: {
@@ -586,7 +567,6 @@ export const safeParseProjectedRecordedCrash = (
   return { success: true, data: combined };
 };
 
-/** Validate only debugger enrichment + diagnostics on an already-validated RecordedCrash. */
 export const safeParseRecordedCrashDebuggerEnrichment = (
   base: RecordedCrash,
   debuggerContext: unknown,
@@ -616,7 +596,6 @@ export const safeParseRecordedCrashDebuggerEnrichment = (
   };
 };
 
-/** Validated basic core evidence retained when requested debugger enrichment fails. */
 export type RecordedCrashPartialObservation = Omit<
   RecordedCrash,
   "debugger"

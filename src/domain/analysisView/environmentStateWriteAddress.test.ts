@@ -19,7 +19,6 @@ import {
 
 const RENAMED_AT_3 = renamedBook(FIRST_BOOK, "Renamed Book", 3);
 
-/** A book with an `archived` flag, which an item action sets. */
 const shelved = (entity: Book, archived: boolean) => ({ ...entity, archived });
 
 const SHELVED_INIT_ROWS: readonly TimedCaptureRow[] = [
@@ -66,8 +65,25 @@ describe("bulk writes at a collection", () => {
       ),
     ).toMatchObject({ served: false, reason: "body-unusable" });
   });
+
+  it.each([
+    { reply: { "1": "deleted", "2": "deleted" } },
+    { reply: { results: [{ "2": true }] } },
+  ])("rejects a recorded reply keyed by a target id: $reply", ({ reply }) => {
+    expect(planOf(bothBooksDeleted(reply), "delete_books")).toMatchObject({
+      served: false,
+      reason: "body-unusable",
+    });
+  });
+
+  it("does not treat array indexes as target ids in a recorded reply", () => {
+    const reply = { results: ["accepted", "queued"] };
+    expect(planOf(bothBooksDeleted(reply), "delete_books")).toMatchObject({
+      served: true,
+    });
+  });
+
   it("models no bulk call sent with another query than the exemplar's, which may do something else", () => {
-    // A delete sent with force=false kept book 1, which a modelled delete would have removed.
     expect(
       planOf(
         [
@@ -165,7 +181,6 @@ describe("item actions", () => {
       served: true,
       address: { by: "action", segment: "archive" },
       rules: [{ field: "archived", rule: "set", value: true }],
-      // The second call finds the book archived already, so the read after it shows nothing of it.
       checked_record_ordinals: [4],
     });
   });

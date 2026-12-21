@@ -2,13 +2,13 @@ import type { BigIntStats } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import { basename, dirname } from "node:path";
 import type { FileHandle } from "node:fs/promises";
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 
 import { ArtifactReaderFailure } from "./ArtifactReader.js";
 
 export type DirectoryIdentity = Pick<BigIntStats, "dev" | "ino">;
 export type FileIdentity = DirectoryIdentity;
 
-/** Reject unowned, missing or replaced entries before an output tree is published. */
 export const assertExactTreeEntries = async (
   root: string,
   directories: ReadonlyMap<string, DirectoryIdentity>,
@@ -36,8 +36,6 @@ export const assertExactTreeEntries = async (
       if (count === 0) unexpected = true;
       else remaining.set(key, count - 1);
     }
-    // HFS+ can return an equivalent decomposed spelling. Counts avoid merging
-    // distinct Linux names; the original paths must still resolve to owned IDs.
     if (unexpected)
       throw new ArtifactReaderFailure(
         "path",
@@ -120,7 +118,7 @@ export const isAbsent = async (path: string): Promise<boolean> =>
   lstat(path).then(
     () => false,
     (cause: unknown) => {
-      if (isNotFound(cause)) return true;
+      if (systemCodeFromError(cause) === "ENOENT") return true;
       throw cause;
     },
   );
@@ -130,6 +128,3 @@ export const replacedDirectory = (path: string): ArtifactReaderFailure =>
     "path",
     `Extraction directory identity changed: ${path}`,
   );
-
-const isNotFound = (cause: unknown): boolean =>
-  cause instanceof Error && "code" in cause && cause.code === "ENOENT";

@@ -9,7 +9,12 @@ import { adbDisplayPartialObservationSchema } from "../../../src/domain/adb/adbD
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
+import {
+  cliTest,
+  type CliInvocation,
+  type SharedMcpCall,
+  type TestCli,
+} from "../../support/cli/cliFixture.js";
 
 const SERIAL = "numeric-declarations-device";
 const PACKAGE = "com.example.numeric";
@@ -51,6 +56,23 @@ process.stdout.write(require('node:fs').readFileSync(path));
   };
   const { call } = await connectLocalToolsMcp(environment);
   return { environment, size, density, packageDetails, call };
+};
+
+const inspectThroughBoth = async (
+  cli: TestCli,
+  invocation: CliInvocation,
+  call: () => ReturnType<SharedMcpCall>,
+) => {
+  const results = await Promise.allSettled([cli.run(invocation), call()]);
+  const [output, reply] = results;
+  if (output.status === "rejected" || reply.status === "rejected")
+    throw new AggregateError(
+      results.flatMap((result) =>
+        result.status === "rejected" ? [result.reason] : [],
+      ),
+      "ADB numeric parity probes did not complete",
+    );
+  return [output.value, reply.value] as const;
 };
 
 const invalidPhysical = " \tPhysical size: portrait  \t";
@@ -225,10 +247,11 @@ cliTest.skipIf(process.platform === "win32")(
         arguments: ["inspect-adb-display", SERIAL, "--json"],
         environment: fixture.environment,
       };
-      const output = await cli.run({
-        ...invocation,
-        freshProcess: scenario === displayScenarios[0],
-      });
+      const [output, reply] = await inspectThroughBoth(
+        cli,
+        { ...invocation, freshProcess: scenario === displayScenarios[0] },
+        () => fixture.call("inspect_adb_display", { serial: SERIAL }),
+      );
       expect(output.exitCode, `${scenario.name}: ${output.stderr}`).toBe(0);
       const evidence = contract.outputSchema.parse(output.json);
       expect(evidence.parameters).toEqual({ serial: SERIAL });
@@ -243,9 +266,6 @@ cliTest.skipIf(process.platform === "win32")(
           total: scenario.issues.length,
         },
         coverage: scenario.coverage,
-      });
-      const reply = await fixture.call("inspect_adb_display", {
-        serial: SERIAL,
       });
       expect(reply.isError).not.toBe(true);
       const structured = contract.outputSchema.parse(reply.structuredContent);
@@ -283,10 +303,11 @@ cliTest.skipIf(process.platform === "win32")(
         arguments: ["inspect-adb-display", SERIAL, "--json"],
         environment: fixture.environment,
       };
-      const output = await cli.run({
-        ...invocation,
-        freshProcess: value === null,
-      });
+      const [output, reply] = await inspectThroughBoth(
+        cli,
+        { ...invocation, freshProcess: value === null },
+        () => fixture.call("inspect_adb_display", { serial: SERIAL }),
+      );
       expect(output.exitCode, output.stderr).toBe(1);
       const projected = analysisErrorProjectionSchema.parse(output.json);
       expect(projected.code).toBe("unreadable_output");
@@ -321,9 +342,6 @@ cliTest.skipIf(process.platform === "win32")(
           coverage: "partial",
         },
       });
-      const reply = await fixture.call("inspect_adb_display", {
-        serial: SERIAL,
-      });
       const mcpError = parseMcpToolError(reply).error;
       expect(mcpError).toEqual(projected);
       expect(
@@ -341,12 +359,22 @@ const overflowUser = ` \tuserId=${OVERFLOW}  \t`;
 const malformedApp = " \tappId=-1  \t";
 const attachedUser = "  userId=10123abc";
 const attachedApp = "  appId=20002abc";
-const cappedPackageIssues = Array.from({ length: 12 }, (_, index) => ({
+const packageUserIdIssue = (
+  reason: "invalid_format" | "unsafe_integer",
+  rawLine: string,
+) => ({
   command: "dumpsys package",
   field: "user_id",
-  reason: "invalid_format",
-  raw_line: ` \t${index % 2 === 0 ? "userId" : "appId"}=bad-${String(index)}  \t`,
-}));
+  reason,
+  raw_line: rawLine,
+});
+
+const cappedPackageIssues = Array.from({ length: 12 }, (_, index) =>
+  packageUserIdIssue(
+    "invalid_format",
+    ` \t${index % 2 === 0 ? "userId" : "appId"}=bad-${String(index)}  \t`,
+  ),
+);
 const packageScenarios = [
   {
     name: "absent user id before a hidden package",
@@ -378,30 +406,10 @@ const packageScenarios = [
     ],
     userId: 10001,
     issues: [
-      {
-        command: "dumpsys package",
-        field: "user_id",
-        reason: "invalid_format",
-        raw_line: malformedUser,
-      },
-      {
-        command: "dumpsys package",
-        field: "user_id",
-        reason: "unsafe_integer",
-        raw_line: unsafeApp,
-      },
-      {
-        command: "dumpsys package",
-        field: "user_id",
-        reason: "unsafe_integer",
-        raw_line: overflowUser,
-      },
-      {
-        command: "dumpsys package",
-        field: "user_id",
-        reason: "invalid_format",
-        raw_line: malformedApp,
-      },
+      packageUserIdIssue("invalid_format", malformedUser),
+      packageUserIdIssue("unsafe_integer", unsafeApp),
+      packageUserIdIssue("unsafe_integer", overflowUser),
+      packageUserIdIssue("invalid_format", malformedApp),
     ],
   },
   {
@@ -409,18 +417,8 @@ const packageScenarios = [
     lines: [unsafeApp, overflowUser],
     userId: null,
     issues: [
-      {
-        command: "dumpsys package",
-        field: "user_id",
-        reason: "unsafe_integer",
-        raw_line: unsafeApp,
-      },
-      {
-        command: "dumpsys package",
-        field: "user_id",
-        reason: "unsafe_integer",
-        raw_line: overflowUser,
-      },
+      packageUserIdIssue("unsafe_integer", unsafeApp),
+      packageUserIdIssue("unsafe_integer", overflowUser),
     ],
   },
   {
@@ -436,25 +434,15 @@ const packageScenarios = [
     name: "attached text leaves the only declaration unknown",
     lines: [attachedUser],
     userId: null,
-    issues: [
-      {
-        command: "dumpsys package",
-        field: "user_id",
-        reason: "invalid_format",
-        raw_line: attachedUser,
-      },
-    ],
+    issues: [packageUserIdIssue("invalid_format", attachedUser)],
   },
   {
     name: "attached text before and after a valid declaration",
     lines: [attachedUser, "  userId=10456", attachedApp],
     userId: 10456,
-    issues: [attachedUser, attachedApp].map((raw_line) => ({
-      command: "dumpsys package",
-      field: "user_id",
-      reason: "invalid_format",
-      raw_line,
-    })),
+    issues: [attachedUser, attachedApp].map((raw_line) =>
+      packageUserIdIssue("invalid_format", raw_line),
+    ),
   },
 ];
 
@@ -483,10 +471,15 @@ cliTest.skipIf(process.platform === "win32")(
         arguments: ["inspect-adb-package", SERIAL, PACKAGE, "--json"],
         environment: fixture.environment,
       };
-      const output = await cli.run({
-        ...invocation,
-        freshProcess: scenario === packageScenarios[0],
-      });
+      const [output, reply] = await inspectThroughBoth(
+        cli,
+        { ...invocation, freshProcess: scenario === packageScenarios[0] },
+        () =>
+          fixture.call("inspect_adb_package", {
+            serial: SERIAL,
+            package: PACKAGE,
+          }),
+      );
       expect(output.exitCode, `${scenario.name}: ${output.stderr}`).toBe(0);
       const evidence = contract.outputSchema.parse(output.json);
       expect(evidence.parameters).toEqual({ serial: SERIAL, package: PACKAGE });
@@ -502,10 +495,6 @@ cliTest.skipIf(process.platform === "win32")(
           total: scenario.issues.length,
         },
         coverage: scenario.issues.length === 0 ? "complete" : "partial",
-      });
-      const reply = await fixture.call("inspect_adb_package", {
-        serial: SERIAL,
-        package: PACKAGE,
       });
       expect(reply.isError).not.toBe(true);
       const structured = contract.outputSchema.parse(reply.structuredContent);
@@ -530,10 +519,18 @@ cliTest.skipIf(process.platform === "win32")(
         "",
       ].join("\n"),
     );
-    const result = await cli.run({
-      arguments: ["inspect-adb-package", SERIAL, PACKAGE, "--json"],
-      environment: fixture.environment,
-    });
+    const [result, reply] = await inspectThroughBoth(
+      cli,
+      {
+        arguments: ["inspect-adb-package", SERIAL, PACKAGE, "--json"],
+        environment: fixture.environment,
+      },
+      () =>
+        fixture.call("inspect_adb_package", {
+          serial: SERIAL,
+          package: PACKAGE,
+        }),
+    );
     expect(result.exitCode, result.stderr).toBe(0);
     const schema = toolContract("inspect_adb_package").outputSchema;
     const evidence = schema.parse(result.json);
@@ -555,10 +552,6 @@ cliTest.skipIf(process.platform === "win32")(
           },
         ],
       },
-    });
-    const reply = await fixture.call("inspect_adb_package", {
-      serial: SERIAL,
-      package: PACKAGE,
     });
     expect(reply.isError).not.toBe(true);
     expect(schema.parse(reply.structuredContent).normalized_result).toEqual(

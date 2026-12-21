@@ -15,7 +15,7 @@ upstream texts; they do not change [REA's MIT license](../LICENSE).
 | `ghidra-12.2-{LICENSE,NOTICE,DISCLAIMER}.txt`          | Unchanged top-level documents from `Ghidra_12.2_build`. The public zip omits NOTICE and DISCLAIMER; those two copies come from the tag. Ghidra is not bundled; these reference copies do not replace its component and GPL support-program notices. The US-government-specific disclaimer applies to Ghidra, not to REA. |
 | `cfworker-MIT.txt`, `xterm-MIT.txt`, `napi-rs-MIT.txt` | Original notices missing from their published runtime npm archives, recovered from upstream Git revisions. They are included in the corresponding runtime entries.                                                                                                                                                       |
 | `Apache-2.0.txt`, `MIT-template.txt`                   | Standard license texts for explicitly documented upstream notice gaps. The MIT placeholders are not an attribution to an inferred author or year.                                                                                                                                                                        |
-| `frida-17.23.2-COPYING.txt`, `LGPL-2.0.txt`            | Unchanged licensing supplements for the optional Frida dependency: tagged Frida wxWindows notice and GNU Library GPL v2 text. The npm archive and tagged Node binding omit a standalone license/copyright document; these texts do not recover binding or prebuild-component attribution.                                |
+| `frida-17.31.1-COPYING.txt`, `LGPL-2.0.txt`            | Unchanged licensing supplements for the optional Frida dependency: tagged Frida wxWindows notice and GNU Library GPL v2 text. The npm archive and tagged Node binding omit a standalone license/copyright document; these texts do not recover binding or prebuild-component attribution.                                |
 | `MinGW-w64-runtime.txt`                                | Upstream's combined runtime copyright and license notices, snapshot from v12.0.0, for the statically linked Windows addon. This is a notice snapshot, not a pin of the compiler used in release CI.                                                                                                                      |
 | `GPL-3.0.txt`, `GCC-Runtime-Library-Exception-3.1.txt` | Unchanged GPLv3 and GCC runtime exception texts from GCC 14.2.0. The exception permits eligible compiled combinations under its conditions; the runtime keeps its own license. This snapshot does not assert that every release uses GCC 14.2.0.                                                                         |
 | `Node-22.19.0-LICENSE.txt`                             | The original Node 22.19.0 license and third-party notices. The Windows addon uses Node-API headers from that release; the complete Node runtime and all components listed in this reference document are not bundled.                                                                                                    |
@@ -40,6 +40,13 @@ even though Incur is no longer an npm dependency. Its preserved MIT text and
 the copyright headers in the derived source remain unchanged. Other remaining
 runtime archive identities and notices are unchanged by this removal.
 
+When retaining code from a removed dependency, add its exact identity to
+`retainedSourceNotices` in `scripts/generate-third-party-inventory.mjs`.
+Write the same `name@version` in backticks here and explain what still ships.
+`npm run licenses:check` requires that identifier here and the corresponding
+notice in `npm-runtime-notices.txt`. It rejects sections outside the runtime,
+build helper and retained source sets.
+
 For releases that omit original documents, the collection uses pinned upstream
 texts, embedded source/README license sections, or the same release's parent
 notice for the `@lydell/node-pty` prebuilt family. `clean-git-ref@2.0.1`,
@@ -48,7 +55,7 @@ prebuilt family) omit original copyright documents. These gaps
 remain explicitly identified in the runtime texts. Do not describe those
 entries as complete recovered attribution.
 
-`frida@17.23.2` also lacks an original standalone notice in its npm archive and
+`frida@17.31.1` also lacks an original standalone notice in its npm archive and
 tagged Node source. Its declared license and the preserved licensing supplements
 are recorded explicitly without inferring a copyright holder or year.
 

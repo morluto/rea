@@ -7,7 +7,6 @@ import {
   AnalysisArtifactChangedError,
   AnalysisCancelledError,
   AnalysisInputError,
-  AnalysisResourceConstraintError,
   AnalysisTargetFailureError,
 } from "../../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
@@ -16,24 +15,13 @@ import { XML_ELEMENT_DEPTH_LIMIT } from "../../domain/xmlDocument.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { expectXmlElementDepthRefusal } from "../../../tests/support/expectXmlElementDepthRefusal.js";
 import { FirmwareMmioProvider } from "./FirmwareMmioProvider.js";
-import {
-  analysisRefusalRemediation,
-  type AdjustableBudget,
-} from "../../domain/analysisRefusal.js";
-
-const formattedRecovery = (projected: { readonly details?: unknown }): string =>
-  analysisRefusalRemediation({
-    kind: "adjustable_budget",
-    operation: "inspect_firmware_mmio",
-    budget: (projected.details as { readonly limit: AdjustableBudget }).limit,
-  });
+import { expectAdjustableBudgetRefusal } from "../../../tests/support/expectAdjustableBudgetRefusal.js";
 
 describe("FirmwareMmioProvider", () => {
   it("covers a whole application image past 256 KiB and 512 accesses with default controls", async () => {
     const dir = await createTestTempDirectory("rea-fw-mmio-defaults-");
     const fwPath = join(dir, "app.bin");
     const image = Buffer.alloc(320 * 1024, 0);
-    // 600 LUI a5,0x40013 + LW a4,4(a5) pairs spread across the image.
     for (let i = 0; i < 600; i += 1) {
       const at = i * 544;
       image.writeUInt32LE(0x400137b7, at);
@@ -64,7 +52,6 @@ describe("FirmwareMmioProvider", () => {
     const fwPath = join(dir, "large.bin");
     const image = Buffer.alloc(128 * 1024, 0);
     const offset = 0x10040;
-    // RISC-V: LUI a5 (x15), 0x40013 (0x400137b7); LW a4 (x14), 4(a5) (0x0047a703)
     image.writeUInt32LE(0x400137b7, offset);
     image.writeUInt32LE(0x0047a703, offset + 4);
     await writeFile(fwPath, image);
@@ -138,14 +125,10 @@ describe("FirmwareMmioProvider", () => {
         max_file_bytes: 32,
       }),
     );
-    if (
-      tooSmall.ok ||
-      !(tooSmall.error instanceof AnalysisResourceConstraintError)
-    )
-      throw new Error("Expected file-size refusal");
-    const projectedTooSmall = projectAnalysisError(tooSmall.error);
-    expect(projectedTooSmall.remediation.action).toBe(
-      formattedRecovery(projectedTooSmall),
+    expectAdjustableBudgetRefusal(
+      tooSmall,
+      "inspect_firmware_mmio",
+      "file-size",
     );
 
     const tooManyNodes = await provider.inspect(
@@ -158,13 +141,10 @@ describe("FirmwareMmioProvider", () => {
         max_svd_xml_nodes: 3,
       }),
     );
-    if (
-      tooManyNodes.ok ||
-      !(tooManyNodes.error instanceof AnalysisResourceConstraintError)
-    )
-      throw new Error("Expected max_svd_xml_nodes refusal");
-    expect(projectAnalysisError(tooManyNodes.error).remediation.action).toBe(
-      formattedRecovery(projectAnalysisError(tooManyNodes.error)),
+    expectAdjustableBudgetRefusal(
+      tooManyNodes,
+      "inspect_firmware_mmio",
+      "max_svd_xml_nodes",
     );
 
     const longName = "P".repeat(128);
@@ -177,13 +157,10 @@ describe("FirmwareMmioProvider", () => {
         max_svd_expanded_chars: 64,
       }),
     );
-    if (
-      expandedRefusal.ok ||
-      !(expandedRefusal.error instanceof AnalysisResourceConstraintError)
-    )
-      throw new Error("Expected max_svd_expanded_chars refusal");
-    expect(projectAnalysisError(expandedRefusal.error).remediation.action).toBe(
-      formattedRecovery(projectAnalysisError(expandedRefusal.error)),
+    expectAdjustableBudgetRefusal(
+      expandedRefusal,
+      "inspect_firmware_mmio",
+      "max_svd_expanded_chars",
     );
 
     const deepSvd = `${"<device>".repeat(XML_ELEMENT_DEPTH_LIMIT + 1)}${"</device>".repeat(XML_ELEMENT_DEPTH_LIMIT + 1)}`;
@@ -238,7 +215,6 @@ describe("FirmwareMmioProvider", () => {
 
     const provider = new FirmwareMmioProvider();
 
-    // Misaligned 2-byte offset on 4-byte MIPS32
     const alignRes = await provider.inspect(
       inspectFirmwareMmioInputSchema.parse({
         path: fwPath,
@@ -251,7 +227,6 @@ describe("FirmwareMmioProvider", () => {
       throw new Error("Expected scan_offset alignment error");
     expect(projectAnalysisError(alignRes.error).code).toBe("invalid_request");
 
-    // 64-bit base_address on 32-bit riscv32
     const overflowRes = await provider.inspect(
       inspectFirmwareMmioInputSchema.parse({
         path: fwPath,
@@ -265,7 +240,6 @@ describe("FirmwareMmioProvider", () => {
       issues: [{ path: ["base_address"], reason: "out_of_range" }],
     });
 
-    // Too-short 1-byte file at offset 0
     const tinyRes = await provider.inspect(
       inspectFirmwareMmioInputSchema.parse({
         path: tinyPath,

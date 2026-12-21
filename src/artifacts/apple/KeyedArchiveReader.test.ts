@@ -19,11 +19,15 @@ import {
 import { PlistNestingLimitError } from "../../domain/apple/plistValue.js";
 import { ParseFailureError } from "../../domain/parseFailure.js";
 import { XML_ELEMENT_DEPTH_LIMIT } from "../../domain/xmlDocument.js";
-import { deeplyNestedXmlPlist } from "../../../tests/fixtures/keyedArchiveXmlNesting.js";
+import {
+  deepestDictionaryValue,
+  deeplyNestedXmlPlist,
+} from "../../../tests/fixtures/keyedArchiveXmlNesting.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { embedSubmillisecondDateInWideIntegerPayload } from "../../../tests/fixtures/binaryPlistScalarAlias.js";
 import {
-  binaryPlistObjectTable,
+  binaryPlistFromObjects,
+  binaryPlistUid,
   readBinaryPlistObjectOffset,
   readBinaryPlistObjectTableLayout,
   writeBinaryPlistObjectOffset,
@@ -58,7 +62,6 @@ const binaryArchiveWithDate = (): Buffer =>
     }),
   );
 
-// Locate the known binary date independently of the scanner under test.
 const fixtureDateOffset = (bytes: Buffer, seconds: number): number => {
   const encoded = Buffer.alloc(9);
   encoded[0] = 0x33;
@@ -340,7 +343,6 @@ describe("inert keyed archive decoding", () => {
   });
 });
 
-/** Encode a bplist00 whose objects reference each other by index. */
 const binaryPlist = (objects: readonly Buffer[]): Buffer => {
   const header = Buffer.from("bplist00");
   const offsets: number[] = [];
@@ -383,7 +385,6 @@ const plistExtendedUtf16String = (value: string): Buffer => {
     bytes.writeUInt16BE(value.charCodeAt(index), 3 + index * 2);
   return bytes;
 };
-// {"$archiver": "NSKeyedArchiver", "$top": {"root": UID 1}, "$objects": object 8}
 const keyedRoot = (payload: readonly Buffer[]): Buffer =>
   binaryPlist([
     Buffer.from([0xd3, 0, 1, 0, 3, 0, 4, 0, 2, 0, 8, 0, 5]),
@@ -449,7 +450,6 @@ describe("binary plist reference preflight", () => {
   });
 
   it("rejects exponential shared-container expansion before decoding", () => {
-    // Forty levels of [next, next] expand to 2^40 leaves in a few hundred bytes.
     const levels = Array.from({ length: 40 }, (_, index) =>
       plistArray([9 + index, 9 + index]),
     );
@@ -580,11 +580,6 @@ describe("binary plist dictionary materialization", () => {
   });
 });
 
-/**
- * Python `plistlib` binary NSKeyedArchiver with `$objects = ["$null", date]`
- * and `$top.root` as UID 1. The date is marker `0x33` and float64 `0.1`
- * seconds after the 2001 epoch (`2001-01-01T00:00:00.100Z`).
- */
 const pythonBinaryDateControl = Buffer.from(
   "62706c6973743030d4010203040506090c5924617263686976657258246f626a656374735424746f70582476657273696f6e5f100f4e534b657965644172636869766572a2070855246e756c6c333fb999999999999ad10a0b54726f6f74800112000186a008111b24293244474d56595e600000000000000101000000000000000d00000000000000000000000000000065",
   "hex",
@@ -593,7 +588,6 @@ const canonicalDateMarker = Buffer.alloc(9);
 canonicalDateMarker[0] = 0x33;
 canonicalDateMarker.writeDoubleBE(0.1, 1);
 
-/** Copy the control and mutate its single canonical date marker. */
 const mutateCanonicalDate = (
   mutate: (markerOffset: number, bytes: Buffer) => void,
 ): Buffer => {
@@ -605,7 +599,6 @@ const mutateCanonicalDate = (
   return bytes;
 };
 
-/** Move the last offset-table entry into the trailer's unused first byte. */
 const runOffsetTableIntoTrailer = (bytes: Buffer): Buffer => {
   const trailer = bytes.length - 32;
   const shifted = Buffer.concat([
@@ -626,25 +619,11 @@ const dateScalar = (iso8601: string | null) => ({
 const oneUnknownDate = /\b1 date value.*could not represent.*timestamps/iu;
 const twoUnknownDates = /\b2 date value.*could not represent.*timestamps/iu;
 
-/** One binary-plist UID wider than an exact JavaScript integer. */
-const binaryPlistWithOversizedUid = (): Buffer => {
-  const width = 8;
-  let value = BigInt(Number.MAX_SAFE_INTEGER) + 1n;
-  const record = Buffer.alloc(width + 1);
-  record[0] = 0x80 | (width - 1);
-  for (let byte = width - 1; byte >= 0; byte -= 1) {
-    record[byte + 1] = Number(value & 0xffn);
-    value >>= 8n;
-  }
-  const offsetTable = 8 + record.length;
-  const bytes = Buffer.alloc(offsetTable + 1 + 32);
-  record.copy(bytes, 8);
-  return binaryPlistObjectTable(bytes, [8], offsetTable);
-};
-
 describe("binary keyed archive UID facts", () => {
   it("keeps the reader's binary-plist UID facts on the target failure", async () => {
-    const bytes = binaryPlistWithOversizedUid();
+    const bytes = binaryPlistFromObjects([
+      binaryPlistUid(8, BigInt(Number.MAX_SAFE_INTEGER) + 1n),
+    ]);
     const root = await createTestTempDirectory("rea-keyed-oversized-uid-");
     await writeFile(join(root, "archive.plist"), bytes);
     const rejected = await inspectBundleKeyedArchive({
@@ -819,7 +798,6 @@ describe("binary keyed archive invalid dates", () => {
     )
       offsets.push(offset);
     expect(offsets).toHaveLength(3);
-    // 0.1004 and 0.1005 both round to the same millisecond as the control.
     mixed.writeDoubleBE(0.1004, (offsets[1] ?? 0) + 1);
     mixed.writeDoubleBE(0.1005, (offsets[2] ?? 0) + 1);
     const mixedOriginal = Buffer.from(mixed);
@@ -852,7 +830,6 @@ describe("binary keyed archive post-table objects", () => {
     );
     const intMarkerOffset = original.indexOf(0x13);
     expect(intMarkerOffset).toBeGreaterThan(0);
-    // Overwrite the 8-byte integer payload with exact 9007199254740993n
     original.writeBigInt64BE(9007199254740993n, intMarkerOffset + 1);
 
     const stringBytes = Buffer.from("\x55hello", "latin1");
@@ -891,10 +868,93 @@ describe("binary keyed archive post-table objects", () => {
   });
 });
 
+describe("keyed archive exact integers", () => {
+  it("keeps distinct binary integers exact when they round to the same number", () => {
+    const first = 3458783209544750624n;
+    const second = 3458783209544750632n;
+    expect(Number(first)).toBe(Number(second));
+    const bytes = Buffer.from(
+      buildBinary({
+        $archiver: "NSKeyedArchiver",
+        $version: 100000,
+        $top: { root: { UID: 1 } },
+        $objects: ["$null", 1.5, 2.5, 3.5],
+      }),
+    );
+    for (const [placeholder, value] of [
+      [1.5, first],
+      [2.5, second],
+      [3.5, Number(first)],
+    ] as const) {
+      const real = Buffer.alloc(9);
+      real[0] = 0x23;
+      real.writeDoubleBE(placeholder, 1);
+      const offset = bytes.indexOf(real);
+      expect(offset).toBeGreaterThan(0);
+      if (typeof value === "number") bytes.writeDoubleBE(value, offset + 1);
+      else {
+        bytes[offset] = 0x13;
+        bytes.writeBigInt64BE(value, offset + 1);
+      }
+    }
+
+    const graph = decodeKeyedArchiveBytes(bytes, { offset: 0, limit: 10 });
+
+    expect(graph.objects.map(({ kind, value }) => ({ kind, value }))).toEqual([
+      { kind: "nil", value: "$null" },
+      {
+        kind: "scalar",
+        value: { $plist_type: "integer", decimal: "3458783209544750624" },
+      },
+      {
+        kind: "scalar",
+        value: { $plist_type: "integer", decimal: "3458783209544750632" },
+      },
+      { kind: "scalar", value: Number(first) },
+    ]);
+    expect(graph.limitations).toContainEqual(
+      expect.stringContaining("2 unambiguous integer value(s)"),
+    );
+    expect(graph.limitations).not.toContainEqual(
+      expect.stringContaining("cannot be associated unambiguously"),
+    );
+    expect(
+      decodeKeyedArchiveBytes(bytes, { offset: 2, limit: 1 }).limitations,
+    ).toContainEqual(expect.stringContaining("1 unambiguous integer value(s)"));
+  });
+
+  it("leaves XML integer counts to literal matching", () => {
+    const digits = "9".repeat(400);
+    const xml = build({
+      $archiver: "NSKeyedArchiver",
+      $version: 100000,
+      $top: { root: { CF$UID: 1 } },
+      $objects: ["$null", "__POSITIVE__", "__NEGATIVE__"],
+    })
+      .replace("<string>__POSITIVE__</string>", `<integer>${digits}</integer>`)
+      .replace(
+        "<string>__NEGATIVE__</string>",
+        `<integer>-${digits}</integer>`,
+      );
+
+    const graph = decodeKeyedArchiveBytes(Buffer.from(xml), {
+      offset: 0,
+      limit: 10,
+    });
+
+    expect(graph.objects.map(({ value }) => value)).toEqual([
+      "$null",
+      { $plist_type: "integer", decimal: digits },
+      { $plist_type: "integer", decimal: `-${digits}` },
+    ]);
+    expect(
+      graph.limitations.filter((note) => note.includes("integer")),
+    ).toEqual([expect.stringMatching(/^2 observed integer literal\(s\)/u)]);
+  });
+});
+
 describe("binary plist date object region", () => {
   it("refuses a binary date that extends past the object region", () => {
-    // Strict bounds end objects at the offset table. Four payload bytes
-    // remain before that table, short of the required eight.
     const bytes = Buffer.alloc(8 + 5 + 1 + 32);
     bytes.write("bplist00");
     bytes[8] = 0x33;
@@ -909,9 +969,6 @@ describe("binary plist date object region", () => {
     expect(() =>
       estimateBinaryPlistExpansion(bytes, 1024 * 1024, { bounds: "strict" }),
     ).toThrow(/date.*truncated/iu);
-    // Decoder bounds extend other objects to the end of the file. The date
-    // payload still has to end at the offset table. The keyed-archive reader
-    // uses those bounds and must refuse the same payload.
     expect(() =>
       estimateBinaryPlistExpansion(bytes, 1024 * 1024, { bounds: "decoder" }),
     ).toThrow(/date.*truncated/iu);
@@ -921,9 +978,6 @@ describe("binary plist date object region", () => {
   });
 
   it("refuses a decoder-bounds date whose marker sits past the offset table", () => {
-    // The one-byte offset table at byte 8 names an object at byte 9. That
-    // 0x33 marker and its eight payload bytes fit in the file, which decoder
-    // bounds would otherwise accept, but they are outside the object region.
     const bytes = Buffer.alloc(64);
     bytes.write("bplist00");
     bytes[8] = 9;
@@ -946,7 +1000,6 @@ describe("binary plist date object region", () => {
     const submillisecond = mutateCanonicalDate((offset, copy) => {
       copy.writeDoubleBE(0.1005, offset + 1);
     });
-    // Decoder bounds admit this table.
     const overlapping = runOffsetTableIntoTrailer(submillisecond);
     const original = Buffer.from(overlapping);
 
@@ -966,8 +1019,6 @@ describe("binary plist date object region", () => {
   });
 
   it("rebuilds a complete trailer when isolating an overlapping date whose table runs into the trailer", () => {
-    // Isolating the sub-millisecond date clones it and rebuilds the offset
-    // table; only the old table's bytes before the trailer are replaced.
     const bytes = runOffsetTableIntoTrailer(binaryArchiveWithOverlappingDate());
     const original = Buffer.from(bytes);
 
@@ -994,7 +1045,6 @@ describe("binary plist date object region", () => {
 });
 
 describe("binary plist clone rewrite", () => {
-  /** A sub-millisecond date overlapped by an empty data object, plus data <07>. */
   const overlappingDateWithSpareObject = () => {
     const bytes = Buffer.from(
       buildBinary({
@@ -1010,7 +1060,6 @@ describe("binary plist clone rewrite", () => {
     );
     const date = scanBinaryPlistScalars(bytes).dates[0];
     if (date === undefined) throw new Error("fixture lost its date");
-    // 0.0005 s encodes 0x40 as its second payload byte: an empty data record.
     bytes.writeDoubleBE(0.0005, date.payloadOffset);
     const table = readBinaryPlistObjectTableLayout(bytes);
     const objectWith = (record: readonly number[]) => {
@@ -1029,8 +1078,6 @@ describe("binary plist clone rewrite", () => {
 
   it("keeps an object stored in the trailer's spare bytes when isolating an overlapping date", () => {
     const fixture = overlappingDateWithSpareObject();
-    // Run the table into the trailer, then move data <07> into the trailer's
-    // spare bytes after the table. Decoder bounds admit both placements.
     const bytes = runOffsetTableIntoTrailer(fixture.bytes);
     const trailer = bytes.length - 32;
     bytes.set([0x41, 7], trailer + 1);
@@ -1058,10 +1105,6 @@ describe("binary plist clone rewrite", () => {
   });
 
   it("leaves the trailer intact when a reachable date's payload runs into it", () => {
-    // Root array <0x200> at 0x100. The date at trailer - 1 stores its
-    // payload in the trailer, ending with the offset and reference widths.
-    // The 8-byte offset table at trailer + 9 reads the object count and top
-    // object fields, each shifted by one byte: 0x200 and 0x100.
     const bytes = Buffer.alloc(545);
     bytes.write("bplist00", 0, "latin1");
     const trailer = bytes.length - 32;
@@ -1083,7 +1126,6 @@ describe("binary plist clone rewrite", () => {
 describe("XML plist nesting preflight", () => {
   const selection = { offset: 0, limit: 1 };
 
-  /** A valid XML NSKeyedArchiver envelope whose object 1 nests `depth` dictionaries. */
   const deeplyNestedArchive = (depth: number) => {
     let payload: PlistValue = "leaf";
     for (let level = 0; level < depth; level += 1) payload = { k: payload };
@@ -1097,27 +1139,9 @@ describe("XML plist nesting preflight", () => {
     );
   };
 
-  /** Follow the single-member chain of a decoded object to its deepest value. */
-  const deepestValue = (value: unknown): unknown => {
-    let cursor = value;
-    while (
-      cursor !== null &&
-      typeof cursor === "object" &&
-      !Array.isArray(cursor) &&
-      "k" in cursor
-    ) {
-      cursor = (cursor as Record<string, unknown>).k;
-    }
-    return cursor;
-  };
-
-  // XML_ELEMENT_DEPTH_LIMIT - 2 leaves room for the plist envelope and the string.
   it.each([129, XML_ELEMENT_DEPTH_LIMIT - 2])(
     "rejects %i-level XML nesting as the documented resource limit",
     (depth) => {
-      // Recursive decoding exceeds the call stack before the projection limit
-      // can report it, so the decoder must reject the nesting up front with
-      // the same bounded-resource error an in-reach document would produce.
       expect(() =>
         decodeKeyedArchiveBytes(
           Buffer.from(deeplyNestedXmlPlist(depth)),
@@ -1156,7 +1180,7 @@ describe("XML plist nesting preflight", () => {
       limit: 1,
     });
     expect(graph.objects).toHaveLength(1);
-    expect(deepestValue(graph.objects[0]?.value)).toBe("leaf");
+    expect(deepestDictionaryValue(graph.objects[0]?.value)).toBe("leaf");
   });
 
   it("rejects one nesting level past the limit before decoding", () => {
@@ -1168,9 +1192,6 @@ describe("XML plist nesting preflight", () => {
 
 describe("XML plist decode budget", () => {
   it("refuses an XML document whose decoded representation exceeds the budget", () => {
-    // `<e/>` is 4 bytes. With number projection the preflight charges 4
-    // bytes of text per source byte plus 1,536 bytes per element. 346_000
-    // elements pass the 512 MiB budget, eight times the 64 MiB input cap.
     const xml = Buffer.from("<e/>".repeat(346_000));
     let failure: unknown;
     try {

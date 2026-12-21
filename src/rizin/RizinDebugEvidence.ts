@@ -34,7 +34,6 @@ export interface RizinCommandCapture {
   readonly output: string;
   readonly outputTruncated: boolean;
   readonly outputInvalidUtf8: boolean;
-  /** Cap that first stopped this capture. Absent when output is complete. */
   readonly outputLimit?: RizinOutputLimit;
 }
 

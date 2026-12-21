@@ -2,9 +2,22 @@ import { access, chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 
 import { expect } from "vitest";
+import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+
+const unbundledLauncherChecks =
+  process.platform === "darwin"
+    ? [
+        expect.objectContaining({
+          name: "hopper-python",
+          ok: false,
+          classification: "unknown",
+          detail: expect.stringContaining("not inside an application bundle"),
+        }),
+      ]
+    : [];
 
 cliTest.skipIf(!["darwin", "linux"].includes(process.platform))(
   "reports invalid Hopper startup timeouts without launching the discovered engine",
@@ -15,15 +28,13 @@ cliTest.skipIf(!["darwin", "linux"].includes(process.platform))(
     await writeFile(launcher, `#!/bin/sh\nprintf launched > '${marker}'\n`);
     await chmod(launcher, 0o700);
 
-    for (const [timeout, expectedExit] of [
-      ["0", 1],
-      ["120000", 0],
+    for (const [timeout, accepted] of [
+      ["0", false],
+      ["120000", true],
     ] as const) {
       const environment = {
         ...(process.platform === "linux"
           ? {
-              // Keep the foreign launcher unsupported without reaching the
-              // release network. This qualifies timeout diagnostics only.
               NODE_OPTIONS: `--import=${new URL("../../fixtures/hopperRejectionFeed.mjs", import.meta.url).href}`,
             }
           : {}),
@@ -36,24 +47,22 @@ cliTest.skipIf(!["darwin", "linux"].includes(process.platform))(
         arguments: ["providers", "--json"],
         environment,
       });
-      // Listing providers does not start native analysis or consume its timeout.
       expect(providers.exitCode).toBe(0);
       const doctor = await cli.run({
         arguments: ["doctor", "--provider", "hopper", "--json"],
         environment,
       });
-      // Linux independently rejects this shell fixture as a Hopper build.
-      const healthy = process.platform === "darwin" && expectedExit === 0;
-      expect(doctor.exitCode).toBe(healthy ? 0 : 1);
+      expect(doctor.exitCode).toBe(1);
       expect(doctor.json).toMatchObject({
-        healthy,
+        healthy: false,
         scope_checks: expect.arrayContaining([
           expect.objectContaining({
             name: "hopper-startup-timeout",
-            ok: expectedExit === 0,
-            classification: expectedExit === 0 ? "healthy" : "config_drift",
+            ok: accepted,
+            classification: accepted ? "healthy" : "config_drift",
             detail: expect.stringContaining("REA_HOPPER_STARTUP_TIMEOUT_MS"),
           }),
+          ...unbundledLauncherChecks,
         ]),
       });
     }
@@ -144,8 +153,6 @@ cliTest.skipIf(!["darwin", "linux"].includes(process.platform))(
     await chmod(launcher, 0o700);
     const loaderMarker = join(home, "loader-checked-launcher");
     if (process.platform === "linux") {
-      // A shell fixture needs controlled loader diagnostics on Linux. This
-      // checks discovery and path preservation, not actual Hopper compatibility.
       const loader = join(home, "bin", "ldd");
       await writeFile(
         loader,
@@ -161,30 +168,30 @@ cliTest.skipIf(!["darwin", "linux"].includes(process.platform))(
       await chmod(loader, 0o700);
     }
 
+    const environment = {
+      ...(process.platform === "linux"
+        ? {
+            PATH: [join(home, "bin"), process.env.PATH ?? ""].join(delimiter),
+            REA_HOPPER_LDD_TEST_MARKER: loaderMarker,
+            NODE_OPTIONS: `--import=${new URL("../../fixtures/hopperRejectionFeed.mjs", import.meta.url).href}`,
+          }
+        : {}),
+      HOME: home,
+      USERPROFILE: home,
+      HOPPER_LAUNCHER_PATH: launcher,
+      REA_HOPPER_TEST_MARKER: launchMarker,
+      GHIDRA_INSTALL_DIR: join(home, "missing-ghidra"),
+    };
     const result = await cli.run({
       arguments: ["doctor", "--provider", "hopper", "--json"],
       cwd: home,
-      environment: {
-        ...(process.platform === "linux"
-          ? {
-              PATH: [join(home, "bin"), process.env.PATH ?? ""].join(delimiter),
-              REA_HOPPER_LDD_TEST_MARKER: loaderMarker,
-              NODE_OPTIONS: `--import=${new URL("../../fixtures/hopperRejectionFeed.mjs", import.meta.url).href}`,
-            }
-          : {}),
-        HOME: home,
-        USERPROFILE: home,
-        HOPPER_LAUNCHER_PATH: launcher,
-        REA_HOPPER_TEST_MARKER: launchMarker,
-        GHIDRA_INSTALL_DIR: join(home, "missing-ghidra"),
-      },
+      environment,
     });
 
-    const hopperReady = process.platform === "darwin";
     expect(result.signal).toBeNull();
-    expect(result.exitCode).toBe(hopperReady ? 0 : 1);
+    expect(result.exitCode).toBe(1);
     expect(result.json).toMatchObject({
-      healthy: hopperReady,
+      healthy: false,
       environment_healthy: false,
       hopperPath: launcher,
       checks: expect.arrayContaining([
@@ -205,8 +212,49 @@ cliTest.skipIf(!["darwin", "linux"].includes(process.platform))(
               }),
             ]
           : []),
+        ...unbundledLauncherChecks,
       ]),
     });
+    const audit = await cli.run({
+      arguments: ["doctor", "--json"],
+      cwd: home,
+      environment,
+    });
+    const configured = z
+      .object({
+        configured_scope: z.object({
+          providers: z.array(z.string()),
+          healthy: z.boolean(),
+          argv: z.array(z.string()),
+          failing_checks: z.array(z.object({ name: z.string() })),
+        }),
+      })
+      .parse(audit.json).configured_scope;
+    expect(configured.providers).toEqual(
+      expect.arrayContaining(["ghidra", "hopper"]),
+    );
+    expect(configured.healthy).toBe(false);
+    const commandIndex = configured.argv.indexOf("doctor");
+    expect(commandIndex).toBeGreaterThanOrEqual(0);
+    const scoped = await cli.run({
+      arguments: [...configured.argv.slice(commandIndex), "--json"],
+      cwd: home,
+      environment,
+    });
+    expect(scoped.exitCode).toBe(1);
+    const explicit = z
+      .object({
+        healthy: z.boolean(),
+        scope_checks: z.array(z.object({ name: z.string(), ok: z.boolean() })),
+      })
+      .parse(scoped.json);
+    expect(explicit.healthy).toBe(configured.healthy);
+    expect(
+      explicit.scope_checks
+        .filter((check) => !check.ok)
+        .map((check) => check.name)
+        .sort(),
+    ).toEqual(configured.failing_checks.map((check) => check.name).sort());
     await expect(access(launchMarker)).rejects.toMatchObject({
       code: "ENOENT",
     });

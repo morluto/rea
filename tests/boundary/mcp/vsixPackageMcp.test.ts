@@ -1,3 +1,4 @@
+import { expectInspectionHints } from "../../support/mcp/fileInspection.js";
 import { vsixPackageSchema } from "../../../src/domain/vsix/vsixPackage.js";
 import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
 import { writeFile } from "node:fs/promises";
@@ -8,7 +9,10 @@ import { contractNamed } from "../../../src/cli/contractCliDescription.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { vsixPackageFixture } from "../../../src/vsix/VsixPackage.fixture.js";
+import {
+  defaultPackageJson,
+  vsixPackageFixture,
+} from "../../../src/vsix/VsixPackage.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { zstandardZipRefusalFixture } from "../../fixtures/zipZstandard.js";
 import { mcpTest, type TestMcp } from "../../support/mcp/mcpFixture.js";
@@ -42,21 +46,33 @@ const connect = async (
   return { client, session };
 };
 
-mcpTest(
-  "advertises inspect_vsix_package and reads package identity",
-  async ({ mcp }) => {
+mcpTest.for([
+  "Run Demo",
+  { message: "Run Demo", comment: ["Command Palette label"] },
+])(
+  "advertises inspect_vsix_package and reads package identity (%j)",
+  async (translation, { mcp }) => {
     const { client, session } = await connect(mcp, "budgeted");
     try {
-      const advertised = (await client.listTools()).tools.find(
-        (tool) => tool.name === "inspect_vsix_package",
-      );
-      expect(advertised?.annotations).toMatchObject({
-        readOnlyHint: false,
-        idempotentHint: true,
-      });
+      await expectInspectionHints(client, "inspect_vsix_package");
       const root = await createTestTempDirectory("rea-vsix-mcp-");
       const path = join(root, "demo.hello.vsix");
-      await writeFile(path, await vsixPackageFixture());
+      await writeFile(
+        path,
+        await vsixPackageFixture({
+          packageJson: JSON.stringify({
+            ...JSON.parse(defaultPackageJson),
+            contributes: {
+              commands: [{ command: "demo.local", title: "%demo.title%" }],
+            },
+          }),
+          extraMembers: {
+            "extension/package.nls.json": JSON.stringify({
+              "demo.title": translation,
+            }),
+          },
+        }),
+      );
       const response = await client.callTool({
         name: "inspect_vsix_package",
         arguments: { path },
@@ -68,6 +84,13 @@ mcpTest(
       expect(evidence.normalized_result.vsix_identity?.id).toBe("demo.hello");
       expect(evidence.normalized_result.vsix_identity?.version).toBe("1.2.3");
       expect(evidence.normalized_result.package_identity?.name).toBe("hello");
+      expect(evidence.normalized_result.contributes.commands).toEqual([
+        {
+          command: "demo.local",
+          title: "%demo.title%",
+          default_title: "Run Demo",
+        },
+      ]);
     } finally {
       await session.close();
     }
@@ -228,7 +251,6 @@ mcpTest(
       const path = join(root, "demo.hello.vsix");
       const bytes = Buffer.from(await vsixPackageFixture());
       await writeFile(path, bytes);
-      // The end-of-central-directory record declares the archive's entry total.
       const declared = bytes.readUInt16LE(
         bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])) + 10,
       );
@@ -262,7 +284,6 @@ mcpTest(
           refusal: { control: "max_entries", required_value: declared },
         },
       });
-      // Retrying with the reported requirement admits the package.
       const retried = await client.callTool({
         name: "inspect_vsix_package",
         arguments: { path, max_entries: declared },

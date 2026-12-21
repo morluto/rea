@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 import { err, ok } from "../domain/result.js";
 import {
@@ -15,7 +16,6 @@ import type {
   ReferenceSourceResult,
 } from "./ReferenceSourceReaderTypes.js";
 import {
-  isAborted,
   noFollowOpenSupported,
   prepareRoot,
 } from "./ReferenceSourceReaderValidate.js";
@@ -27,7 +27,6 @@ import { reconcileUnobservedSymlinkTargets } from "./ReferenceSourceSymlinkTarge
 const PATH_RACE_LIMITATION =
   "Path identity is revalidated around operations; Node lacks portable descriptor-relative openat traversal, so a syscall-boundary pathname race remains.";
 
-/** Read a source tree without intentionally following symbolic links. */
 export const readReferenceSource = async (
   root: string,
   resources: ArtifactResourceScope,
@@ -143,7 +142,6 @@ const traverse = async (
       ? err(cancelled(state.signal))
       : ok(undefined);
   } finally {
-    // No observation started ahead of its turn outlives the read.
     await Promise.allSettled([
       ...state.settling,
       ...state.pending.flatMap(({ validation }) => validation ?? []),

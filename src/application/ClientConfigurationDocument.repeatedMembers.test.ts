@@ -154,3 +154,13 @@ describe("JSON client configuration repeated-member edits", () => {
     });
   });
 });
+
+it("removes thousands of authorized duplicate registrations without changing peer tokens", () => {
+  const peers = '"peer":{"timeout":1e+03}';
+  const entries = ('"rea":' + JSON.stringify(owned) + ",").repeat(4096);
+  const text = '{"mcpServers":{' + entries + peers + "}}";
+  const result = removeRea(text, "claude_code", {
+    removeShadowedMembersAt: [["mcpServers", "rea"]],
+  });
+  expect(expectResultValue(result)).toBe('{"mcpServers":{' + peers + "}}");
+});

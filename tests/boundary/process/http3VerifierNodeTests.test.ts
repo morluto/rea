@@ -2,8 +2,6 @@ import { randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
 import { runOwnedCommand } from "../../../src/process/OwnedCommand.js";
 
-// These verifier tests use Node's test runner and exercise the actual script
-// modules. Run them in the built lane because the lifecycle module imports dist.
 const runNodeTests = async (file: string): Promise<void> => {
   const result = await runOwnedCommand(
     {

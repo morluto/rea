@@ -1,4 +1,3 @@
-/** A partial dpkg reply with a diversion, one exact owner, and a path that decodes lossily. */
 export const mixedDpkgOwnershipStdout = (
   ownedPath: string,
   damagedPath: string,

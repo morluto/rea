@@ -1,40 +1,24 @@
 import { constants as bufferConstants } from "node:buffer";
 import { timerDurationMsSchema } from "../analysisResourceLimits.js";
-import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import { z } from "zod";
-import { knownCoverageStatusSchema } from "../coverage.js";
+import {
+  coverageStatusSchema,
+  knownCoverageStatusSchema,
+} from "../coverage.js";
 import { localPathStringSchema } from "../localPath.js";
 import { digestSchema } from "../digests.js";
 
 export const DEFAULT_APKTOOL_STRING_LIMIT = 2_000;
+export const DEFAULT_APKTOOL_RESOURCE_ID_TABLE_BYTES = 512 * 1024;
 export const MAX_SELECTED_LOCALES = 20;
 export const DEFAULT_APKTOOL_TOTAL_STRINGS = 10_000;
 export const DEFAULT_APKTOOL_STRING_TABLE_BYTES = 8 * 1024 * 1024;
 export const DEFAULT_APKTOOL_TOTAL_STRING_TABLE_BYTES = 32 * 1024 * 1024;
-/** Decode wall clock used when decode_timeout_ms is omitted. */
 export const DEFAULT_APKTOOL_DECODE_TIMEOUT_MS = 600_000;
-/** Retained `apktool d` stdout and stderr when producer_limits.output_bytes is omitted. */
 export const DEFAULT_APKTOOL_DECODE_OUTPUT_BYTES = 4 * 1024 * 1024;
-/**
- * The largest accepted producer_limits.output_bytes: retained output is
- * decoded into one JavaScript string, which V8 caps at this many code units.
- */
 export const MAX_APKTOOL_DECODE_OUTPUT_BYTES =
   bufferConstants.MAX_STRING_LENGTH;
 
-/** The decode output capture control, as the per-call parameter that raises it. */
-export const apktoolDecodeOutputLimit = (
-  effectiveValue: number,
-): AnalysisParameterLimit => ({
-  control_kind: "parameter",
-  parameter: "producer_limits.output_bytes",
-  effective_value: effectiveValue,
-  unit: "bytes",
-  minimum: 1,
-  maximum: MAX_APKTOOL_DECODE_OUTPUT_BYTES,
-  default_value: DEFAULT_APKTOOL_DECODE_OUTPUT_BYTES,
-  applies_at: "next_call",
-});
 const ANDROID_NON_LOCALE_QUALIFIERS = new Set([
   "car",
   "desk",
@@ -46,17 +30,12 @@ const ANDROID_NON_LOCALE_QUALIFIERS = new Set([
   "notnight",
 ]);
 
-// Apktool emits b+language[+script][+region][+variant] from ARSC fields:
-// language/region expand to at most 3 ASCII characters, script has 4 bytes,
-// and variant has 8 bytes (BinaryResourceParser / ResConfig).
 const MAX_ANDROID_LOCALE_SUFFIX = 2 + 3 + (1 + 4) + (1 + 3) + (1 + 8);
 
-/** Locale language tags admitted by Android resource table selection. */
 const androidLocaleQualifierSchema = z
   .string()
   .min(2)
   .max(MAX_ANDROID_LOCALE_SUFFIX)
-  // Legacy -r regions use two letters; numeric aliases select b+ tables.
   .regex(
     /^(?:[a-z]{2,3}(?:-(?:r?[A-Z]{2}|[0-9]{3}))?|b\+[a-z]{2,3}(?:\+[A-Za-z0-9]{2,8})*)$/u,
     "Locale must look like de, pt-BR, pt-rBR, es-419, or b+zh+Hans+CN",
@@ -66,13 +45,11 @@ const androidLocaleQualifierSchema = z
     "Android resource configuration qualifiers are not locales",
   );
 
-/** Normalize an admitted request alias at the locale-selection owner. */
 export const androidLocaleDirectorySuffix = (locale: string): string =>
   locale
     .replace(/^([a-z]{2,3})-([A-Z]{2})$/u, "$1-r$2")
     .replace(/^([a-z]{2,3})-([0-9]{3})$/u, "b+$1+$2");
 
-/** Exact selectable table names are distinct from whole resource configurations. */
 export const classifyAndroidStringsTable = (
   suffix: string,
 ):
@@ -84,11 +61,6 @@ export const classifyAndroidStringsTable = (
     : { kind: "other", suffix };
 };
 
-/**
- * Caller intent for Apktool-backed resource decoding. Apktool is
- * bring-your-own: REA never installs it, and decoding happens in a
- * provider-owned workspace that is removed after the facts are projected.
- */
 export const apktoolInputSchemas = {
   inspect_apktool_client: z.strictObject({}),
   decode_android_resources: z.strictObject({
@@ -98,6 +70,20 @@ export const apktoolInputSchemas = {
       .default(true)
       .describe(
         "Project res/values/strings.xml entries using the selected string page and read budgets",
+      ),
+    include_resource_ids: z
+      .boolean()
+      .optional()
+      .describe(
+        "Include the ID declarations from Apktool's decoded res/values/public.xml",
+      ),
+    max_resource_id_table_bytes: z
+      .int()
+      .positive()
+      .max(bufferConstants.MAX_STRING_LENGTH)
+      .optional()
+      .describe(
+        `UTF-8 source byte budget for res/values/public.xml when include_resource_ids is true, default ${String(DEFAULT_APKTOOL_RESOURCE_ID_TABLE_BYTES)}. Raise it to retry a truncated table. Applies on the next decode.`,
       ),
     string_offset: z
       .int()
@@ -173,9 +159,7 @@ export const apktoolInputSchemas = {
   }),
 } as const;
 
-/** Supported Apktool-backed operations. */
 export type ApktoolOperation = keyof typeof apktoolInputSchemas;
-/** Validated Apktool requests carry their selected operation. */
 export type ApktoolRequest = {
   [Name in ApktoolOperation]: {
     operation: Name;
@@ -183,7 +167,6 @@ export type ApktoolRequest = {
   };
 }[ApktoolOperation];
 
-/** Explicit page/budget callers need the examined table's counts and continuation. */
 export const apktoolStringTablesRequested = (
   input: Pick<
     Extract<ApktoolRequest, { operation: "decode_android_resources" }>["input"],
@@ -204,7 +187,6 @@ export const apktoolStringTablesRequested = (
   input.max_string_table_bytes !== undefined ||
   input.max_total_string_table_bytes !== undefined;
 
-/** Validate operation and input together so their types remain correlated. */
 export const apktoolRequestSchema = z.discriminatedUnion("operation", [
   z.strictObject({
     operation: z.literal("inspect_apktool_client"),
@@ -222,7 +204,6 @@ const client = z.strictObject({
   apktool_version: z.string().min(1).nullable(),
 });
 
-/** An individual projected Android string table from an Apktool decode. */
 export const stringTableSchema = z.strictObject({
   locale: z
     .string()
@@ -271,7 +252,28 @@ export const stringTableSchema = z.strictObject({
 
 export type StringTable = z.infer<typeof stringTableSchema>;
 
-/** Portable Apktool observations with explicit coverage limitations. */
+export const APKTOOL_PUBLIC_RESOURCES_PATH = "res/values/public.xml";
+
+export const apktoolResourceIdSchema = z.strictObject({
+  type: z.string().min(1),
+  name: z.string().min(1),
+  id: z.string().regex(/^0[xX][0-9A-Fa-f]{8}$/u),
+});
+
+export type ApktoolResourceId = z.infer<typeof apktoolResourceIdSchema>;
+
+export const apktoolResourceIdTableSchema = z.strictObject({
+  source_path: z.literal(APKTOOL_PUBLIC_RESOURCES_PATH),
+  status: z.enum(["present", "missing", "truncated", "malformed"]),
+  coverage: coverageStatusSchema,
+  unparsed_count: z.int().nonnegative().nullable(),
+  entries: z.array(apktoolResourceIdSchema),
+});
+
+export type ApktoolResourceIdTable = z.infer<
+  typeof apktoolResourceIdTableSchema
+>;
+
 export const apktoolResultSchemas = {
   inspect_apktool_client: z.strictObject({
     client,
@@ -296,6 +298,7 @@ export const apktoolResultSchemas = {
       package_name: z.string().nullable(),
     }),
     manifest: z.string().nullable(),
+    resource_ids: apktoolResourceIdTableSchema.optional(),
     strings: z
       .array(
         z.strictObject({

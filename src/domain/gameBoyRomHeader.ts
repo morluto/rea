@@ -1,3 +1,7 @@
+import {
+  nulTerminatedPrintableAscii,
+  printableAscii,
+} from "./printableAscii.js";
 import { hexBytes } from "../kernel/byteToHex.js";
 import { BinaryReader } from "./binaryContainer.js";
 import { sha256Hex as sha256 } from "../kernel/sha256Hex.js";
@@ -9,25 +13,13 @@ import { malformedInput, truncatedInput } from "./parseFailure.js";
 
 export type { GameBoyRomMetadata };
 
-/**
- * Game Boy and Game Boy Color cartridge image. The header occupies
- * 0x100..0x150: entry code at 0x100, the boot logo at 0x104, title at 0x134,
- * CGB flag at 0x143, new licensee code at 0x144, SGB flag at 0x146, cartridge
- * type at 0x147, ROM and RAM size codes at 0x148 and 0x149, destination at
- * 0x14A, old licensee code at 0x14B, version at 0x14C, header checksum at
- * 0x14D and the big-endian global checksum at 0x14E (Pan Docs, "The
- * Cartridge Header"). Nothing here is executed, decompressed or patched.
- */
 export const GAME_BOY_FORMAT = "game-boy-rom";
 
 export const GAME_BOY_HEADER_OFFSET = 0x100;
-/** First byte after the cartridge header. */
 export const GAME_BOY_HEADER_END = 0x150;
 export const GAME_BOY_LOGO_OFFSET = 0x104;
 export const GAME_BOY_LOGO_BYTES = 48;
-/** The Game Boy Color boot ROM compares only this many logo bytes. */
 export const GAME_BOY_LOGO_TOP_HALF_BYTES = 24;
-/** Bytes a prefix needs before the logo can claim the format. */
 export const GAME_BOY_RECOGNITION_BYTES =
   GAME_BOY_LOGO_OFFSET + GAME_BOY_LOGO_TOP_HALF_BYTES;
 
@@ -47,11 +39,6 @@ export const GAME_BOY_FIELD = {
   globalChecksum: 0x14e,
 } as const;
 
-/**
- * SHA-256 of the 48-byte boot logo the DMG boot ROM compares, and of its
- * first 24 bytes, which the CGB boot ROM compares. Digests keep the logo
- * itself out of the source.
- */
 const LOGO_SHA256 =
   "daf4cabdc852baa0291849203f0b41fd0b4ecd58e0d7aff4a509f5de4d7f9a2e";
 const LOGO_TOP_HALF_SHA256 =
@@ -63,7 +50,6 @@ export const GAME_BOY_PROGRAM_ENTRY = "program.bin";
 type Mapper = NonNullable<GameBoyRomMetadata["mapper"]>;
 type Feature = GameBoyRomMetadata["features"][number];
 
-/** Cartridge type byte at 0x147 (Pan Docs table). */
 const CARTRIDGE_TYPES: Readonly<
   Record<number, readonly [Mapper, ...Feature[]]>
 > = {
@@ -100,7 +86,6 @@ const CARTRIDGE_TYPES: Readonly<
   0xff: ["huc1", "ram", "battery"],
 };
 
-/** RAM size byte at 0x149 (Pan Docs table). */
 const RAM_BYTES: Readonly<Record<number, number>> = {
   0x00: 0,
   0x01: 2 * 1024,
@@ -110,10 +95,8 @@ const RAM_BYTES: Readonly<Record<number, number>> = {
   0x05: 64 * 1024,
 };
 
-/** ROM size byte 0x00..0x08 declares 32 KiB << code. */
 const MAX_ROM_SIZE_CODE = 0x08;
 
-/** Documented special ROM size codes: 72, 80 and 96 banks of 16 KiB. */
 const SPECIAL_ROM_BYTES: Readonly<Record<number, number>> = {
   0x52: 72 * 16 * 1024,
   0x53: 80 * 16 * 1024,
@@ -139,18 +122,8 @@ export const registerGameBoyTestLogo = (logo: Uint8Array): void => {
   testTopHalves.add(top);
 };
 
-const hex = (value: number, digits: number): string =>
+export const hex = (value: number, digits: number): string =>
   `0x${value.toString(16).padStart(digits, "0")}`;
-
-/** Printable ASCII before the first NUL; any other byte renders as `?`. */
-export const handheldText = (bytes: Uint8Array): string => {
-  let text = "";
-  for (const byte of bytes) {
-    if (byte === 0) break;
-    text += byte >= 0x20 && byte <= 0x7e ? String.fromCharCode(byte) : "?";
-  }
-  return text;
-};
 
 const logoStatus = (
   prefix: Uint8Array,
@@ -183,30 +156,10 @@ const truncatedHeader = (fileSize: number) =>
     },
   );
 
-export type GameBoyRomClaim =
-  | { readonly state: "recognized" }
-  | { readonly state: "refused"; readonly reason: string };
+export const hasGameBoyRomSignature = (prefix: Uint8Array): boolean =>
+  prefix.length >= GAME_BOY_RECOGNITION_BYTES &&
+  logoStatus(prefix) !== "mismatch";
 
-/**
- * Claim a Game Boy image when at least the first 24 logo bytes, the half every
- * boot ROM compares, match. A file that ends before the header does is
- * refused with the offset where it ends.
- */
-export const gameBoyRomRecognition = (
-  prefix: Uint8Array,
-  fileSize: number,
-): GameBoyRomClaim | undefined => {
-  if (prefix.length < GAME_BOY_RECOGNITION_BYTES) return undefined;
-  if (logoStatus(prefix) === "mismatch") return undefined;
-  if (fileSize < GAME_BOY_HEADER_END)
-    return {
-      state: "refused",
-      reason: truncatedHeader(fileSize).message.replace(/\.$/u, ""),
-    };
-  return { state: "recognized" };
-};
-
-/** Header checksum over 0x134..0x14C: `x = x - byte - 1`, low eight bits. */
 export const gameBoyHeaderChecksum = (header: Uint8Array): number => {
   let sum = 0;
   for (let offset = 0x134; offset <= 0x14c; offset++)
@@ -214,10 +167,6 @@ export const gameBoyHeaderChecksum = (header: Uint8Array): number => {
   return sum;
 };
 
-/**
- * Add one chunk at `chunkOffset` to the running global checksum: the 16-bit
- * sum of every byte except the two checksum bytes at 0x14E and 0x14F.
- */
 export const addGameBoyGlobalChecksum = (
   sum: number,
   chunk: Uint8Array,
@@ -237,7 +186,6 @@ export const addGameBoyGlobalChecksum = (
 };
 
 const entryJumpTarget = (reader: BinaryReader): number | null => {
-  // JP a16 is C3 lo hi; headers usually put a NOP (00) first.
   const first = reader.u8(GAME_BOY_HEADER_OFFSET);
   const at =
     first === 0xc3
@@ -265,7 +213,6 @@ const manufacturerCode = (
   return /^[0-9A-Z]{4}$/u.test(code) ? code : null;
 };
 
-/** A listed stored range. */
 export interface GameBoyRomRegion {
   readonly path: string;
   readonly offset: number;
@@ -279,7 +226,6 @@ export interface GameBoyRomImage {
   readonly entries: readonly GameBoyRomRegion[];
 }
 
-/** The members of a ROM of `fileSize` bytes; the layout depends only on it. */
 export const gameBoyRomRegions = (
   fileSize: number,
 ): readonly GameBoyRomRegion[] => [
@@ -297,12 +243,6 @@ export const gameBoyRomRegions = (
   },
 ];
 
-/**
- * Interpret a cartridge header. `header` holds at least the first 0x150 bytes;
- * `globalSum` is {@link addGameBoyGlobalChecksum} over the whole file.
- * Checksum, logo and size disagreements are reported as limitations, not
- * refusals.
- */
 export const parseGameBoyRom = (
   header: Uint8Array,
   fileSize: number,
@@ -316,12 +256,7 @@ export const parseGameBoyRom = (
       { offset: 0, field: "header" },
     );
   const limitations: string[] = [];
-  // The length was checked above, so every header read stays in range.
-  const reader = new BinaryReader(
-    Buffer.from(header.buffer, header.byteOffset, header.byteLength),
-    true,
-    GAME_BOY_FORMAT,
-  );
+  const reader = BinaryReader.fromView(header, true, GAME_BOY_FORMAT);
   const byte = (offset: number): number => reader.u8(offset);
 
   const nintendoLogo = logoStatus(header);
@@ -405,7 +340,9 @@ export const parseGameBoyRom = (
     entry_jump_target: entryJumpTarget(reader),
     nintendo_logo: nintendoLogo,
     title_raw_hex: hexBytes(header.subarray(titleStart, titleEnd)),
-    title: handheldText(header.subarray(titleStart, titleSpanEnd)),
+    title: nulTerminatedPrintableAscii(
+      header.subarray(titleStart, titleSpanEnd),
+    ),
     manufacturer_code: manufacturer,
     cgb_flag: cgbFlag,
     cgb: cgbMode(cgbFlag),
@@ -426,11 +363,9 @@ export const parseGameBoyRom = (
           ? "overseas"
           : null,
     old_licensee_code: oldLicensee,
-    new_licensee_code: Array.from(
+    new_licensee_code: printableAscii(
       header.subarray(licenseeStart, licenseeEnd),
-      (value) =>
-        value >= 0x20 && value <= 0x7e ? String.fromCharCode(value) : "?",
-    ).join(""),
+    ),
     version: byte(GAME_BOY_FIELD.version),
     header_checksum: {
       status: declaredHeader === computedHeader ? "match" : "mismatch",

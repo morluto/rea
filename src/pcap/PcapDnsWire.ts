@@ -1,8 +1,14 @@
+import { appendAll } from "../domain/appendAll.js";
 import { isIPv4, isIPv6 } from "node:net";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { byteToHex } from "../kernel/byteToHex.js";
 import { isRecord as object } from "../kernel/isRecord.js";
+
+const INVALID_NAME_ENCODING =
+  "DNS name encoding or compression pointer is invalid";
+const INVALID_MESSAGE_FRAMING =
+  "DNS raw bytes, message framing or header coordinates are unavailable or invalid";
 
 interface DnsWireFailure {
   readonly kind: "invalid_dns_wire";
@@ -11,7 +17,6 @@ interface DnsWireFailure {
 const invalidWire = (reason: string): Result<never, DnsWireFailure> =>
   err({ kind: "invalid_dns_wire", reason });
 
-/** DNS wire identities stay separate from Wireshark's potentially lossy labels. */
 export interface DnsWireQuestion {
   readonly query: string;
   readonly labels_hex: readonly string[] | null;
@@ -31,7 +36,6 @@ const DNS_FIELD_KEYS = new Set([
   "dns.id_raw",
 ]);
 
-/** Read named producer fields, retaining occurrence order within one PDU. */
 const fields = (source: unknown): Map<string, unknown[]> => {
   const result = new Map<string, unknown[]>();
   const pending = [source];
@@ -54,7 +58,7 @@ const fields = (source: unknown): Map<string, unknown[]> => {
           result.set(key, values);
         }
         if (key === "dns.id_raw") values.push(field);
-        else if (Array.isArray(field)) values.push(...field);
+        else if (Array.isArray(field)) appendAll(values, field);
         else values.push(field);
       }
       for (let index = keys.length - 1; index >= 0; index -= 1) {
@@ -110,33 +114,20 @@ const decodeName = (
     const length = message[at]!;
     if ((length & 0xc0) === 0xc0) {
       if (at + 2 > (end === null ? boundary : message.length))
-        return invalidWire(
-          "DNS name encoding or compression pointer is invalid",
-        );
+        return invalidWire(INVALID_NAME_ENCODING);
       const pointer = ((length & 0x3f) << 8) | message[at + 1]!;
-      if (pointer >= at)
-        return invalidWire(
-          "DNS name encoding or compression pointer is invalid",
-        );
+      if (pointer >= at) return invalidWire(INVALID_NAME_ENCODING);
       end ??= at + 2;
       at = pointer;
     } else {
-      if ((length & 0xc0) !== 0)
-        return invalidWire(
-          "DNS name encoding or compression pointer is invalid",
-        );
+      if ((length & 0xc0) !== 0) return invalidWire(INVALID_NAME_ENCODING);
       if (at + 1 + length > (end === null ? boundary : message.length))
-        return invalidWire(
-          "DNS name encoding or compression pointer is invalid",
-        );
+        return invalidWire(INVALID_NAME_ENCODING);
       at += 1;
       if (length === 0)
         return ok({ labels, key: folded.join("."), end: end ?? at });
       expanded += length + 1;
-      if (expanded > 255)
-        return invalidWire(
-          "DNS name encoding or compression pointer is invalid",
-        );
+      if (expanded > 255) return invalidWire(INVALID_NAME_ENCODING);
       const label = message.subarray(at, at + length);
       const hex = label.toString("hex");
       labels.push(hex);
@@ -189,24 +180,14 @@ const decodeMessage = (
     !Array.isArray(ids[0]) ||
     !Number.isSafeInteger(ids[0][1])
   )
-    return invalidWire(
-      "DNS raw bytes, message framing or header coordinates are unavailable or invalid",
-    );
+    return invalidWire(INVALID_MESSAGE_FRAMING);
   const header = (ids[0][1] as number) - (raw[1] as number);
-  if (header !== 0 && header !== 2)
-    return invalidWire(
-      "DNS raw bytes, message framing or header coordinates are unavailable or invalid",
-    );
+  if (header !== 0 && header !== 2) return invalidWire(INVALID_MESSAGE_FRAMING);
   const bytes = Buffer.from(raw[0], "hex");
-  if (bytes.length < header + 12)
-    return invalidWire(
-      "DNS raw bytes, message framing or header coordinates are unavailable or invalid",
-    );
+  if (bytes.length < header + 12) return invalidWire(INVALID_MESSAGE_FRAMING);
   const wire = new BinaryReader(bytes, false, "dns");
   if (header === 2 && wire.u16(0) !== bytes.length - 2)
-    return invalidWire(
-      "DNS raw bytes, message framing or header coordinates are unavailable or invalid",
-    );
+    return invalidWire(INVALID_MESSAGE_FRAMING);
   const reader =
     header === 0
       ? wire
@@ -259,8 +240,6 @@ const decodeRecords = (
       const end = at + size;
       if (end > message.length)
         return invalidWire("DNS record data is truncated");
-      // EDNS: an OPT pseudo-RR in the additional section carries the
-      // upper eight bits of the extended RCODE in its TTL field.
       if (section === 2 && type === 41) {
         // RFC 6891 6.1.1: more than one OPT record is a format error, so no
         // later record may choose or clear the extended RCODE.
@@ -320,17 +299,13 @@ const eligibleQuestion = (
   rcode: number = flags & 0x000f,
 ): { question: WireQuestion | null; reason: string | null } => {
   const question = decodedQuestions[0];
-  // QR bit must be set (response, not query).
   if ((flags & 0x8000) === 0)
     return { question: null, reason: "DNS response flag (QR) is not set" };
-  // RCODE must be zero (no error response such as NXDOMAIN or BADVERS).
   if (rcode !== 0)
     return {
       question: null,
       reason: `DNS response RCODE is nonzero (${rcode}); error response such as NXDOMAIN`,
     };
-  // OPCODE must be QUERY (0); unsupported opcodes (STATUS, IQUERY, NOTIFY, ...)
-  // do not establish ordinary successful-query address ownership.
   if ((flags & 0x7800) !== 0)
     return {
       question: null,
@@ -427,11 +402,6 @@ const attributeAddresses = (
   };
 };
 
-/**
- * Parse one complete dns_raw tuple and its matching DNS protocol tree. Offsets
- * may name a reassembled buffer; all compression pointers use message bytes.
- * Expected malformed or unsupported wire data preserves producer observations.
- */
 export const parseDnsMessageRaw = (
   raw: unknown,
   source: unknown,
@@ -467,7 +437,6 @@ export const parseDnsMessageRaw = (
     incomplete: true,
     incomplete_reasons: [reason, ...wireLimitations],
   });
-  // The high class bit has QU/cache-flush semantics only for mDNS.
   const classValue = (value: number): number =>
     family === "mdns" ? value & 0x7fff : value;
   if (!messageResult.ok) return unknown(messageResult.error.reason);

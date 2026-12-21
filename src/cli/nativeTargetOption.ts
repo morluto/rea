@@ -1,7 +1,6 @@
 import { OPEN_BINARY_TOOL_CONTRACT } from "../contracts/openBinaryToolContract.js";
 import type { CliSessionTarget } from "./contractCliDescriptionTypes.js";
 
-/** Help of the flags that bind a native target interpretation. */
 const NATIVE_OPEN_HELP = {
   format:
     "Explicit interpretation: dos-com or raw-binary (headerless), or gamecube-dol (GameCube/Wii DOL, never auto-detected); omission preserves header-based detection",
@@ -24,12 +23,6 @@ const NATIVE_OPEN_HELP = {
   snapshot: "Load and update a local analysis snapshot",
 } as const;
 
-/**
- * A native executable opened as an MCP client opens it, with `open_binary`'s
- * format, architecture, entry point, raw load and provider fields. An operation that
- * loads and updates an analysis snapshot also takes `snapshot_path`, with
- * `snapshot` as its help when it differs from the shared one.
- */
 export const nativeTarget = (
   description: string,
   snapshot?: true | string,
@@ -70,8 +63,6 @@ export const nativeTarget = (
         name: "vector-table-address",
         description: NATIVE_OPEN_HELP.vectorTableAddress,
       },
-      // The Ghidra member of MCP's provider_language: the flag names carry the
-      // provider, and --provider must still select it.
       provider_language: {
         members: {
           options: {

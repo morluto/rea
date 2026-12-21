@@ -33,6 +33,7 @@ const method = {
   reported_signature: "chooseAlias(int): int",
   overload_index: 1,
   is_constructor: false,
+  access_flags: [],
   dex_descriptor: "(I)I",
 };
 const mapping = {
@@ -197,7 +198,6 @@ it.each(["inspect_android_class", "inspect_android_method"] as const)(
     if (operation === "inspect_android_method")
       expect(view.summary).toEqual(facts);
     else {
-      // A class summary counts members; their rows page separately.
       const report = facts as ReturnType<typeof classReport>;
       const { symbols, ...mapping } = report.mapping;
       expect(view.summary).toMatchObject({
@@ -230,6 +230,32 @@ it.each(["inspect_android_class", "inspect_android_method"] as const)(
     expect(JSON.stringify(evidence)).toBe(before);
     if (operation === "inspect_android_method")
       expect(view.unknowns.join(" ")).toContain("source is partial");
+  },
+);
+
+it.each(["inspect_android_class", "inspect_android_method"] as const)(
+  "preserves historical %s omission of access_flags as unknown",
+  (operation) => {
+    const { access_flags: _flags, ...historicalMethod } = method;
+    const facts =
+      operation === "inspect_android_class"
+        ? {
+            ...classReport(),
+            methods: classReport().methods.map(
+              ({ access_flags: _methodFlags, ...entry }) => entry,
+            ),
+          }
+        : { ...methodReport(), method: historicalMethod };
+    const { parent } = fixture(operation, facts);
+    const result = projectAnalysisView(parent, { kind: "summary" });
+    if (!result.ok) throw result.error;
+    const view =
+      operation === "inspect_android_class"
+        ? androidClassSummaryViewResultSchema.parse(result.value)
+        : androidMethodSummaryViewResultSchema.parse(result.value);
+    expect(JSON.stringify(view.summary)).not.toContain("access_flags");
+    if ("method" in view.summary)
+      expect(Object.hasOwn(view.summary.method, "access_flags")).toBe(false);
   },
 );
 

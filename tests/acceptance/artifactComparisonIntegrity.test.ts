@@ -1,3 +1,4 @@
+import { observedFileInventoryEvidence } from "../fixtures/artifactComparisonInventory.js";
 import { expect, it } from "vitest";
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../../src/contracts/artifactComparisonExample.js";
 import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
@@ -7,11 +8,9 @@ import {
   artifactManifestId,
   occurrenceIdForLocation,
 } from "../../src/domain/artifactIdentity.js";
-import { createEvidence } from "../../src/domain/evidence.js";
 import { connectArtifactComparisonMcp } from "../fixtures/artifactComparisonMcp.js";
 
 const duplicateInventory = (mismatched: boolean) => {
-  // Recommit a synthetic imported inventory; this does not claim that a real archive produced these members.
   const inventory = artifactInventoryResultSchema.parse(
     ARTIFACT_COMPARISON_EXAMPLE.left.normalized_result,
   );
@@ -75,21 +74,7 @@ const duplicateInventory = (mismatched: boolean) => {
     inventory.manifest.root_artifact_id,
     inventory.manifest.graph_sha256,
   );
-  return createEvidence(
-    {
-      path: "synthetic",
-      sha256: inventory.manifest.root_sha256,
-      format: inventory.manifest.root_format,
-    },
-    ARTIFACT_COMPARISON_EXAMPLE.left.provider,
-    {
-      operation: "inventory_artifact",
-      parameters: {},
-      result: inventory,
-      confidence: "observed",
-      authority: "shipped-artifact",
-    },
-  );
+  return observedFileInventoryEvidence(inventory, "synthetic");
 };
 
 it("retains an integrity contradiction when duplicate paths cannot be paired", async () => {

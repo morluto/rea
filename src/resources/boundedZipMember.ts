@@ -10,15 +10,8 @@ export const zipMemberSize = (value: number | undefined): number | null =>
 export const isZipFileEntry = (entry: Entry): entry is FileEntry =>
   !entry.directory && "getData" in entry;
 
-/**
- * Refuses a member whose declared size exceeds the budget with that size as
- * its requirement. A member without a usable declared size is stopped at the
- * first chunk past the budget; its total is unknown, so no requirement is
- * passed.
- */
 export type ZipMemberBudgetExceeded = (required?: number) => Error;
 
-/** Refuse expansion past the metadata budget before buffering more output. */
 class BoundedUint8ArrayWriter extends Uint8ArrayWriter {
   readonly #budget: Budget;
 
@@ -42,7 +35,6 @@ class BoundedUint8ArrayWriter extends Uint8ArrayWriter {
   }
 }
 
-/** Bound the declared and emitted bytes of one buffered member. */
 export const readBoundedZipMember = (
   entry: FileEntry,
   signal: AbortSignal | undefined,

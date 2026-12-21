@@ -34,7 +34,6 @@ if (process.argv.length !== 2)
   throw new Error(
     "Usage: node scripts/verify-real-ghidra-provider-language.mjs",
   );
-// Windows Ghidra P0 does not admit provider languages.
 if (!["linux", "darwin"].includes(process.platform))
   throw new Error(
     "Provider-language verification requires a Linux or macOS Ghidra host.",
@@ -48,18 +47,6 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const ghidra = await realpath(process.env.GHIDRA_INSTALL_DIR);
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-// Source-owned SuperH-4 little-endian image, loaded at 0x8c000000. A 16-byte
-// header precedes the entry, so the base and the entry differ:
-//   0x8c000000 "REA-F5 SH4 IMAGE"   header, never reached
-//   0x8c000010 224f   sts.l  pr,@-r15
-//   0x8c000012 03b0   bsr    sub (0x8c000012 + 4 + 3*2 = 0x8c00001c)
-//   0x8c000014 0900   nop    (delay slot)
-//   0x8c000016 264f   lds.l  @r15+,pr
-//   0x8c000018 0b00   rts
-//   0x8c00001a 0900   nop    (delay slot)
-//   0x8c00001c 01e0   sub: mov #1,r0
-//   0x8c00001e 0b00   rts
-//   0x8c000020 0270   add    #2,r0 (delay slot), so sub returns 3
 const sh4 = Buffer.concat([
   Buffer.from("REA-F5 SH4 IMAGE", "ascii"),
   Buffer.from("224f03b00900264f0b00090001e00b000270", "hex"),
@@ -69,12 +56,6 @@ const SH4 = {
   language_id: "SuperH4:LE:32:default",
   compiler_spec_id: "default",
 };
-// Source-owned 6809 image, big-endian, loaded at 0xe000:
-//   0xe000 8601  lda  #$01
-//   0xe002 8d01  bsr  sub (0xe004 + 1 = 0xe005)
-//   0xe004 39    rts
-//   0xe005 4c    sub: inca
-//   0xe006 39    rts
 const m6809 = Buffer.from("86018d01394c39", "hex");
 const M6809 = {
   provider: "ghidra",
@@ -111,7 +92,6 @@ const report = {
   host: process.platform,
 };
 
-// Stock languages that no architecture describes.
 await withServer(ghidra, async ({ call, refuse, fail }) => {
   const opened = await call("open_binary", {
     path: sh4Path,
@@ -132,7 +112,6 @@ await withServer(ghidra, async ({ call, refuse, fail }) => {
   const loaded = image.normalized_result;
   assert.equal(loaded.status, "verified", JSON.stringify(loaded));
   assert.equal(loaded.layout, "segments");
-  // Version 2 is the provider-language shape: no family, variant or table.
   assert.equal(loaded.version, 2);
   assert.equal(loaded.architecture, null);
   for (const key of ["architecture_variant", "vector_table"])
@@ -176,8 +155,6 @@ await withServer(ghidra, async ({ call, refuse, fail }) => {
       sha256(await readFile(join(ghidra, languages, name))),
     );
   }
-  // An MCP session states its shared limitations once, in a retained record
-  // that each result links.
   const linked = [];
   for (const evidence_id of image.evidence_links)
     linked.push(
@@ -202,7 +179,6 @@ await withServer(ghidra, async ({ call, refuse, fail }) => {
     procedures.normalized_result.map((procedure) => procedure.address).sort(),
     ["0x8c000010", "0x8c00001c"],
   );
-  // Ghidra prefixes an instruction in a delay slot with "_".
   const sh4Mnemonics = {
     "0x8c000010": "sts.l",
     "0x8c000012": "bsr",
@@ -244,8 +220,6 @@ await withServer(ghidra, async ({ call, refuse, fail }) => {
     decompiled_return: "3",
   };
   await call("close_binary");
-  // The command owner confirms cleanup of the CLI's Ghidra children; it closes
-  // here on success and failure, before the run's process lineage is checked.
   const commands = await createVerifierCommands();
   const { stdout } = await withVerifierCleanup(
     () =>
@@ -280,7 +254,6 @@ await withServer(ghidra, async ({ call, refuse, fail }) => {
   const cli = evidence(JSON.parse(stdout), sh4);
   assert.deepEqual(cli.normalized_result, loaded);
   assert.equal(cli.analysis_profile.digest, image.analysis_profile.digest);
-  // A one-shot CLI call keeps the session's limitations inline.
   assert.ok(cli.limitations.some(unverifiedLanguage));
   report.cli_mcp_load_image_parity = true;
 
@@ -334,7 +307,6 @@ await withServer(ghidra, async ({ call, refuse, fail }) => {
   };
   const session = await call("binary_session");
 
-  // Refused before Ghidra starts; the live session stays.
   const refusals = [
     [
       {
@@ -411,8 +383,6 @@ await withServer(ghidra, async ({ call, refuse, fail }) => {
   report.refused_before_launch = refusals.length + 1;
   await call("close_binary");
 
-  // Refused at import: the definition loads, but its spaces do not qualify.
-  // Ghidra starts with the first analysis call, so that call fails.
   for (const [language, compilerSpec, reason] of [
     ["z80:LE:16:default", "default", /loaded memory spaces \[ram, io\]/u],
     [
@@ -438,8 +408,6 @@ await withServer(ghidra, async ({ call, refuse, fail }) => {
   report.refused_at_import = ["z80:LE:16:default", "avr8:LE:16:default"];
 });
 
-// A community module changed in place under the same ID, in a disposable
-// copy of the installation; GHIDRA_INSTALL_DIR itself is only read.
 const copy = join(workspace, "Ghidra test copy");
 await cp(ghidra, copy, {
   recursive: true,
@@ -452,7 +420,6 @@ const module = join(copy, "Ghidra/Processors/ReaF5Community");
 const community = join(module, "data/languages");
 await mkdir(community, { recursive: true });
 await writeFile(join(module, "Module.manifest"), "");
-// Timestamps are kept, so Ghidra finds the compiled .sla current.
 for (const name of [
   "SuperH4_le.sla",
   "SuperH4_le.slaspec",
@@ -476,8 +443,6 @@ await writeFile(
 </language_definitions>
 `,
 );
-// The AppleDouble file macOS adds beside a file it archives or copies to a
-// foreign volume. Ghidra skips ._ files, so REA must too.
 await writeFile(
   join(community, "._ReaF5Community.ldefs"),
   Buffer.concat([
@@ -516,7 +481,6 @@ await withServer(copy, async ({ call, refuse }) => {
     ["0x8c000010", "0x8c00001c"],
   );
   await call("close_binary", { snapshot_path: snapshot });
-  // The same definition replays its snapshot.
   await open({ snapshot_path: snapshot });
   assert.equal((await profile()).digest, before.digest);
   await call("close_binary");
@@ -533,7 +497,6 @@ await withServer(copy, async ({ call, refuse }) => {
       provider_id: "ghidra",
       snapshot_path: snapshot,
     },
-    // The changed definition changes the committed profile digest.
     /binding_mismatch[^}]*profile_digest/u,
   );
   await open();
@@ -575,13 +538,11 @@ report.runtime_cleanup = "complete";
 report.ok = true;
 const verifierRun = await completeVerifierRun(run);
 assertVerifierCleanupComplete(verifierRun.process_lineage);
-// Keep the workspace for diagnosis unless verification and cleanup both pass.
 await workspaceFixture.release();
 process.stdout.write(
   JSON.stringify({ verifier_run: verifierRun, ...report }) + "\n",
 );
 
-/** Run one MCP server against an installation and close it afterwards. */
 async function withServer(installDir, body) {
   const transport = new StdioClientTransport({
     command: process.execPath,
@@ -640,7 +601,6 @@ function unverifiedLanguage(limitation) {
 function evidence(value, bytes) {
   const result = parseEvidence(value);
   assert.equal(result.subject.identity.sha256, sha256(bytes));
-  // A provider language names no family.
   assert.equal(result.subject.identity.architecture, null);
   assert.equal(result.subject.identity.format, "raw-binary");
   return result;

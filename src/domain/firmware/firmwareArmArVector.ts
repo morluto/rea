@@ -1,7 +1,6 @@
 import { readUint32At } from "../binaryContainer.js";
 import { hex32, type ArmArVectorSlot } from "./firmwareVectorTable.js";
 
-/** Architectural exception slots of the 32-byte ARM A/R-profile vector table. */
 export const ARM_AR_EXCEPTION_NAMES: readonly string[] = [
   "Reset",
   "UndefinedInstruction",
@@ -15,7 +14,6 @@ export const ARM_AR_EXCEPTION_NAMES: readonly string[] = [
 
 export const ARM_AR_VECTOR_SLOT_COUNT = ARM_AR_EXCEPTION_NAMES.length;
 export const ARM_AR_VBAR_ALIGNMENT_BYTES = 32;
-/** Furthest aligned literal word reachable from FIQ (+0x1c) with +8 PC bias and +0xffc imm12, plus 4-byte word size (0x1024). */
 export const ARM_AR_MAX_SLICE_BYTES =
   (ARM_AR_VECTOR_SLOT_COUNT - 1) * 4 + 8 + 0xffc + 4;
 
@@ -57,14 +55,17 @@ export const decodeArmArVectorSlots = (options: {
     const word = readUint32At(tableBytes, rel, true);
     const isReserved = i === 5;
     const name = isReserved ? null : (ARM_AR_EXCEPTION_NAMES[i] ?? null);
+    const slotMetadata = {
+      slot_index: i,
+      file_offset: vectorTableOffset + rel,
+      slot_address: hex32(slotAddress),
+      name,
+      name_basis: "architecture_manual",
+    } as const;
 
     if (word === 0 || word === 0xffff_ffff) {
       slots.push({
-        slot_index: i,
-        file_offset: vectorTableOffset + rel,
-        slot_address: hex32(slotAddress),
-        name,
-        name_basis: "architecture_manual",
+        ...slotMetadata,
         encoding: "zero_or_erased",
         raw_word: hex32(word),
         decoded_mnemonic: null,
@@ -83,7 +84,6 @@ export const decodeArmArVectorSlots = (options: {
       );
     }
 
-    // Unconditional A32 branch: 1110 1010 imm24
     if (word >>> 24 === 0xea) {
       const disp = signExtend24(word & 0x00ff_ffff);
       const target = (slotAddress + 8 + disp) >>> 0;
@@ -96,11 +96,7 @@ export const decodeArmArVectorSlots = (options: {
       const targetHex = hex32(target);
       activeTargets.push({ slotIndex: i, address: targetHex });
       slots.push({
-        slot_index: i,
-        file_offset: vectorTableOffset + rel,
-        slot_address: hex32(slotAddress),
-        name,
-        name_basis: "architecture_manual",
+        ...slotMetadata,
         encoding: "b",
         raw_word: hex32(word),
         decoded_mnemonic: `b ${targetHex}`,
@@ -113,8 +109,6 @@ export const decodeArmArVectorSlots = (options: {
       continue;
     }
 
-    // Unconditional A32 PC-relative literal load: LDR pc, [pc, #+/-imm12]
-    // Encoding: 1110 0101 U001 1111 1111 imm12 -> mask 0xff7ff000 === 0xe51ff000
     if ((word & 0xff7f_f000) >>> 0 === 0xe51f_f000) {
       const uAdd = (word & 0x0080_0000) !== 0;
       const imm12 = word & 0x0fff;
@@ -141,11 +135,7 @@ export const decodeArmArVectorSlots = (options: {
           `Slot ${String(i)} (${name ?? "Reserved"}) loads PC from ${poolHex ?? "an out-of-range address"}, outside the readable image slice.`,
         );
         slots.push({
-          slot_index: i,
-          file_offset: vectorTableOffset + rel,
-          slot_address: hex32(slotAddress),
-          name,
-          name_basis: "architecture_manual",
+          ...slotMetadata,
           encoding: "ldr_pc_literal",
           raw_word: hex32(word),
           decoded_mnemonic: mnemonic,
@@ -162,86 +152,34 @@ export const decodeArmArVectorSlots = (options: {
       const litWord = readUint32At(tableBytes, poolRel, true);
       const poolHex = hex32(Number(poolAddressBig));
       const litHex = hex32(litWord);
-      if (litWord === 0xffff_ffff) {
-        slots.push({
-          slot_index: i,
-          file_offset: vectorTableOffset + rel,
-          slot_address: hex32(slotAddress),
-          name,
-          name_basis: "architecture_manual",
-          encoding: "ldr_pc_literal",
-          raw_word: hex32(word),
-          decoded_mnemonic: mnemonic,
-          literal_pool_address: poolHex,
-          literal_word: litHex,
-          thumb_interworking: null,
-          self_loop: false,
-          target_code_address: null,
-        });
-        continue;
-      }
-      if ((litWord & 1) === 1) {
-        anomalies.push(
-          `Slot ${String(i)} (${name ?? "Reserved"}) loads odd destination ${litHex} from ${poolHex} via '${mnemonic}'; ARMv5T-v7 LoadWritePC interworks to Thumb at ${hex32((litWord & ~1) >>> 0)} while ARMv4/v4T LDR pc does not switch state, so thumb_interworking and target_code_address remain null.`,
-        );
-        slots.push({
-          slot_index: i,
-          file_offset: vectorTableOffset + rel,
-          slot_address: hex32(slotAddress),
-          name,
-          name_basis: "architecture_manual",
-          encoding: "ldr_pc_literal",
-          raw_word: hex32(word),
-          decoded_mnemonic: mnemonic,
-          literal_pool_address: poolHex,
-          literal_word: litHex,
-          thumb_interworking: null,
-          self_loop: false,
-          target_code_address: null,
-        });
-        continue;
-      }
-      if ((litWord & 3) !== 0) {
+      const aligned = (litWord & 3) === 0;
+      const odd = (litWord & 1) === 1;
+      if (aligned) {
+        activeTargets.push({ slotIndex: i, address: litHex });
+      } else if (odd) {
+        if (litWord !== 0xffff_ffff)
+          anomalies.push(
+            `Slot ${String(i)} (${name ?? "Reserved"}) loads odd destination ${litHex} from ${poolHex} via '${mnemonic}'; ARMv5T-v7 LoadWritePC interworks to Thumb at ${hex32((litWord & ~1) >>> 0)} while ARMv4/v4T LDR pc does not switch state, so thumb_interworking and target_code_address remain null.`,
+          );
+      } else {
         anomalies.push(
           `Slot ${String(i)} (${name ?? "Reserved"}) loads unaligned ARM destination ${litHex} from ${poolHex} via '${mnemonic}'; 32-bit A32 instruction fetches require 4-byte alignment, so target_code_address remains null.`,
         );
-        slots.push({
-          slot_index: i,
-          file_offset: vectorTableOffset + rel,
-          slot_address: hex32(slotAddress),
-          name,
-          name_basis: "architecture_manual",
-          encoding: "ldr_pc_literal",
-          raw_word: hex32(word),
-          decoded_mnemonic: mnemonic,
-          literal_pool_address: poolHex,
-          literal_word: litHex,
-          thumb_interworking: false,
-          self_loop: false,
-          target_code_address: null,
-        });
-        continue;
       }
-      activeTargets.push({ slotIndex: i, address: litHex });
       slots.push({
-        slot_index: i,
-        file_offset: vectorTableOffset + rel,
-        slot_address: hex32(slotAddress),
-        name,
-        name_basis: "architecture_manual",
+        ...slotMetadata,
         encoding: "ldr_pc_literal",
         raw_word: hex32(word),
         decoded_mnemonic: mnemonic,
         literal_pool_address: poolHex,
         literal_word: litHex,
-        thumb_interworking: false,
-        self_loop: litWord === slotAddress,
-        target_code_address: litHex,
+        thumb_interworking: odd ? null : false,
+        self_loop: aligned && litWord === slotAddress,
+        target_code_address: aligned ? litHex : null,
       });
       continue;
     }
 
-    // MOV pc, #imm: 1110 0011 1010 0000 1111 rot4 imm8
     if ((word & 0xfff0_f000) >>> 0 === 0xe3a0_f000) {
       const rot = ((word >>> 8) & 0x0f) * 2;
       const imm = ror32(word & 0xff, rot);
@@ -251,11 +189,7 @@ export const decodeArmArVectorSlots = (options: {
           `Slot ${String(i)} (${name ?? "Reserved"}) writes odd immediate ${immHex} via 'mov pc, ${immHex}'; ARMv7 A/R ALUWritePC interworks to Thumb at ${hex32((imm & ~1) >>> 0)} while ARMv4-v6 A32 does not switch state, so thumb_interworking and target_code_address remain null.`,
         );
         slots.push({
-          slot_index: i,
-          file_offset: vectorTableOffset + rel,
-          slot_address: hex32(slotAddress),
-          name,
-          name_basis: "architecture_manual",
+          ...slotMetadata,
           encoding: "mov_pc_imm",
           raw_word: hex32(word),
           decoded_mnemonic: `mov pc, ${immHex}`,
@@ -272,11 +206,7 @@ export const decodeArmArVectorSlots = (options: {
           `Slot ${String(i)} (${name ?? "Reserved"}) writes unaligned ARM immediate ${immHex} via 'mov pc, ${immHex}'; 32-bit A32 instruction fetches require 4-byte alignment, so target_code_address remains null.`,
         );
         slots.push({
-          slot_index: i,
-          file_offset: vectorTableOffset + rel,
-          slot_address: hex32(slotAddress),
-          name,
-          name_basis: "architecture_manual",
+          ...slotMetadata,
           encoding: "mov_pc_imm",
           raw_word: hex32(word),
           decoded_mnemonic: `mov pc, ${immHex}`,
@@ -290,11 +220,7 @@ export const decodeArmArVectorSlots = (options: {
       }
       activeTargets.push({ slotIndex: i, address: immHex });
       slots.push({
-        slot_index: i,
-        file_offset: vectorTableOffset + rel,
-        slot_address: hex32(slotAddress),
-        name,
-        name_basis: "architecture_manual",
+        ...slotMetadata,
         encoding: "mov_pc_imm",
         raw_word: hex32(word),
         decoded_mnemonic: `mov pc, ${immHex}`,
@@ -307,18 +233,13 @@ export const decodeArmArVectorSlots = (options: {
       continue;
     }
 
-    // Direct exception return: MOVS pc, lr (0xe1b0f00e) or SUBS pc, lr, #imm (0xe25ef...)
     if (word === 0xe1b0_f00e || (word & 0xffff_f000) >>> 0 === 0xe25e_f000) {
       const mnemonic =
         word === 0xe1b0_f00e
           ? "movs pc, lr"
           : `subs pc, lr, #0x${ror32(word & 0xff, ((word >>> 8) & 0x0f) * 2).toString(16)}`;
       slots.push({
-        slot_index: i,
-        file_offset: vectorTableOffset + rel,
-        slot_address: hex32(slotAddress),
-        name,
-        name_basis: "architecture_manual",
+        ...slotMetadata,
         encoding: "exception_return",
         raw_word: hex32(word),
         decoded_mnemonic: mnemonic,
@@ -332,11 +253,7 @@ export const decodeArmArVectorSlots = (options: {
     }
 
     slots.push({
-      slot_index: i,
-      file_offset: vectorTableOffset + rel,
-      slot_address: hex32(slotAddress),
-      name,
-      name_basis: "architecture_manual",
+      ...slotMetadata,
       encoding: "unrecognized",
       raw_word: hex32(word),
       decoded_mnemonic: null,

@@ -22,11 +22,9 @@ import { buildCapabilityInventory } from "../CapabilityInventory.js";
 import { offeredOperationAlternatives } from "../OperationAlternatives.js";
 
 const IDENTITY = createFixtureProviderIdentity();
-// A declared reason without its own recovery points to the session inventory.
 const DECLARED_UNAVAILABLE =
   "Review details.reason, which names why the provider cannot run this operation. In a binary-analysis session, binary_session lists the operations available for the open target and provider; select one of those, or open a target that supports this analysis. Otherwise resolve the condition the reason names.";
 
-/** The owning formatter's remediation for exactly these offered tools. */
 const remediationFor = (operation: string, offered: readonly string[]) =>
   offeredOperationAlternatives(operation, (alternative) =>
     offered.includes(alternative),
@@ -49,7 +47,6 @@ const capability = (
   limitations: [],
 });
 
-/** A deep provider whose declared operations alone decide the offers. */
 const openSession = async (capabilities: readonly CapabilityDescriptor[]) => {
   const provider: AnalysisProvider = {
     identity: () => IDENTITY,

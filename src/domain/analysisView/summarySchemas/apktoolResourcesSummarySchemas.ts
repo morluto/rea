@@ -1,31 +1,30 @@
 import { z } from "zod";
 
 import { knownCoverageStatusSchema } from "../../coverage.js";
+import { apktoolResourceIdSchema } from "../../apktool/apktoolResourceAnalysis.js";
 import {
   apktoolManifestViewRequestSchema,
+  apktoolResourceIdsViewRequestSchema,
   apktoolStringsViewRequestSchema,
 } from "../../apktool/apktoolResourcesQuery.js";
 import {
-  summaryViewResultBase,
+  producerSummarySchema,
   viewResultBaseFields,
 } from "../analysisViewBase.js";
 import {
   apktoolManifestPageItemSchema,
+  apktoolResourceIdsSummarySchema,
   apktoolResourcesSummarySchema,
   apktoolStringRowSchema,
   apktoolStringTableSummarySchema,
 } from "../apktoolResourcesView.js";
 
-const parent_operation = z.literal("decode_android_resources");
+export const apktoolResourcesSummaryViewResultSchema = producerSummarySchema(
+  "decode_android_resources",
+  apktoolResourcesSummarySchema,
+);
+const { parent_operation } = apktoolResourcesSummaryViewResultSchema.shape;
 
-/** Counts and table facts of one retained decode_android_resources result. */
-export const apktoolResourcesSummaryViewResultSchema = z.strictObject({
-  ...summaryViewResultBase,
-  parent_operation,
-  summary: apktoolResourcesSummarySchema,
-});
-
-/** One page of decoded strings, with the selected tables' own completeness. */
 export const apktoolStringsViewResultSchema = z.strictObject({
   ...viewResultBaseFields,
   kind: z.literal("android-resources"),
@@ -38,7 +37,6 @@ export const apktoolStringsViewResultSchema = z.strictObject({
   byte_limited: z.boolean(),
 });
 
-/** One UTF-16 page of the decoded manifest text. */
 export const apktoolManifestViewResultSchema = z.strictObject({
   ...viewResultBaseFields,
   kind: z.literal("android-resources"),
@@ -48,7 +46,22 @@ export const apktoolManifestViewResultSchema = z.strictObject({
   item: apktoolManifestPageItemSchema,
 });
 
+export const apktoolResourceIdsViewResultSchema = z.strictObject({
+  ...viewResultBaseFields,
+  kind: z.literal("android-resources"),
+  facet: z.literal("resource_ids"),
+  parent_operation,
+  view: apktoolResourceIdsViewRequestSchema,
+  table: apktoolResourceIdsSummarySchema,
+  items: z.array(apktoolResourceIdSchema),
+  byte_limited: z.boolean(),
+});
+
 export const apktoolResourcesPageViewResultSchema = z.discriminatedUnion(
   "facet",
-  [apktoolStringsViewResultSchema, apktoolManifestViewResultSchema],
+  [
+    apktoolStringsViewResultSchema,
+    apktoolManifestViewResultSchema,
+    apktoolResourceIdsViewResultSchema,
+  ],
 );

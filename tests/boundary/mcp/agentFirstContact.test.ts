@@ -1,4 +1,5 @@
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { isRecord } from "../../../src/kernel/isRecord.js";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { fc } from "@fast-check/vitest";
 import { Ajv2020 } from "ajv/dist/2020.js";
@@ -26,20 +27,7 @@ import {
   type ServedTool,
 } from "../../fixtures/servedToolCatalog.js";
 
-// What an agent's first, mistaken calls receive. Each served tool is called
-// with generated wrong arguments on a session with nothing open, and every
-// refusal must keep three promises:
-//   I1 every tool the refusal names as a next step is advertised, and a tool
-//      that needs an open target names open_binary, whatever the argument
-//      error;
-//   I2 arguments the served schema accepts never get schema remediation;
-//   I3 retryable:true means an identical replay may succeed, so a refusal
-//      that a deterministic replay repeats unchanged must not claim it.
-
 type JsonRecord = Record<string, unknown>;
-
-const isRecord = (value: unknown): value is JsonRecord =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 type MistakeKind =
   | "unknown_path_key"
@@ -56,12 +44,6 @@ interface WrongCall {
   readonly args: JsonRecord;
 }
 
-/**
- * The promise a finding breaks, one code per check so a known failure of one
- * check never admits another check's failure for the same call: I1 is
- * `unadvertised_next_tool` and `omits_open_binary`, I2 `schema_remediation`
- * and I3 `replay_repeats`.
- */
 type Check =
   | "unadvertised_next_tool"
   | "omits_open_binary"
@@ -85,7 +67,6 @@ const contracts: ReadonlyMap<string, ToolContract> = new Map(
 const requiresTarget = (tool: string): boolean =>
   contracts.get(tool)?.availability === "active-target";
 
-/** Effects that could reach past REA's own state when a call is admitted. */
 const reachesOutside = (tool: string): boolean => {
   const effects = contracts.get(tool)?.effects;
   if (effects === undefined) return true;
@@ -121,7 +102,6 @@ interface Values {
   readonly unknownKey: string;
 }
 
-/** Keys an agent guesses for its target file. */
 const GUESSED_KEYS = ["path", "file", "binary_path", "target"] as const;
 
 const DEFAULT_VALUES: Values = {
@@ -129,13 +109,6 @@ const DEFAULT_VALUES: Values = {
   unknownKey: "path",
 };
 
-/**
- * The wrong calls an agent makes first, from each tool's first example.
- * Calls that schema validation or the open-target check refuses are made
- * for every tool. Calls that the served schema admits run only for tools
- * whose declared effects stay inside REA, so the sweep never launches,
- * writes, changes a device or reaches the network.
- */
 const wrongCallsFor = (tool: ServedTool, values: Values): WrongCall[] => {
   const contract = contracts.get(tool.name);
   const example = contract?.examples[0]?.input;
@@ -146,7 +119,6 @@ const wrongCallsFor = (tool: ServedTool, values: Values): WrongCall[] => {
   const calls: WrongCall[] = [];
   const add = (kind: MistakeKind, args: JsonRecord) =>
     calls.push({ tool: tool.name, kind, args });
-  // The guessed key, or the next guess when the tool serves that name.
   const unknownKey = [values.unknownKey, ...GUESSED_KEYS].find(
     (key) => !(key in properties),
   );
@@ -157,7 +129,6 @@ const wrongCallsFor = (tool: ServedTool, values: Values): WrongCall[] => {
     add("omitted_required", rest);
   }
   if (requiresTarget(tool.name)) {
-    // An optional path names its own target; without it the open one is used.
     const pathless = Object.fromEntries(
       Object.entries(base).filter(
         ([field, value]) =>
@@ -182,13 +153,6 @@ type Refusal = ReturnType<typeof parseMcpToolError>["error"];
 const SCHEMA_REMEDIATION =
   /advertised input schema|Read the declared input schema/iu;
 
-/**
- * Tool names a refusal offers as next steps. The structured
- * `recovery.operation` is the producer's next-tool fact and is kept whatever
- * it names, so a misspelled or removed tool fails I1. Prose is free text in
- * which field names, codes and tool names share one spelling, so only a
- * contract's tool name is read from it as a next step.
- */
 const namedTools = (refusal: Refusal): readonly string[] => {
   const named = new Set<string>();
   for (const [token] of refusal.remediation.action.matchAll(
@@ -225,7 +189,6 @@ beforeAll(async () => {
   });
   const server = createServer(
     { kind: "session", session },
-    // The settings the served catalog was listed with.
     { environment: defaultMcpEnvironment(), logger: silentLogger },
   );
   client = new Client(
@@ -249,10 +212,6 @@ afterAll(async () => {
 const call = async (tool: string, args: JsonRecord): Promise<CallToolResult> =>
   (await client.callTool({ name: tool, arguments: args })) as CallToolResult;
 
-/**
- * Check one call's refusal and, for I3, its identical replay. Returns
- * undefined when the call succeeded, so a sweep can count what it checked.
- */
 const judge = async (
   wrong: WrongCall,
 ): Promise<
@@ -301,11 +260,6 @@ const judge = async (
   return { error, findings };
 };
 
-/**
- * Refusals known to break a promise, grouped by root cause and keyed
- * `check tool kind`. Fixing a cause removes its entries: an entry that no
- * longer matches a finding fails the sweep, and a new finding fails it too.
- */
 interface KnownFailure {
   readonly reason: string;
   readonly findings: readonly string[];
@@ -338,7 +292,6 @@ it("keeps recovery promises on every generated wrong first call", async () => {
     checked.set(wrong.kind, (checked.get(wrong.kind) ?? 0) + 1);
     findings.push(...judged.findings);
   }
-  // Each generated mistake reached refusals; an empty sweep proves nothing.
   for (const kind of SWEPT_KINDS)
     expect(checked.get(kind), kind).toBeGreaterThan(0);
   const keys = [...new Set(findings.map(findingKey))].sort();
@@ -357,9 +310,6 @@ it("keeps recovery promises on every generated wrong first call", async () => {
 });
 
 it("keeps recovery promises for generated mistaken values", async () => {
-  // Generated spellings are drawn once from a fixed seed and every wrong call
-  // of every tool is judged with each: sampling tools from the served catalog
-  // let any catalog change, or a slow runner, change which calls were checked.
   const segment = fc.stringMatching(/^[a-z][a-z0-9_.-]{0,11}$/u);
   const generated = fc.sample(
     fc.record({
@@ -375,8 +325,6 @@ it("keeps recovery promises for generated mistaken values", async () => {
   );
   const broken = new Set<string>();
   for (const wrong of calls) {
-    // A generated key or path is another spelling of the same mistake,
-    // so the sweep's known failures cover it.
     const findings = (await judge(wrong))?.findings ?? [];
     for (const finding of findings.filter((each) => !isKnown(each)))
       broken.add(findingKey(finding));
@@ -413,7 +361,6 @@ it("marks a stale revision retryable only when a replay can succeed", async () =
   expect(judged?.error.code, JSON.stringify(judged?.error)).toBe(
     "revision_conflict",
   );
-  // The caller must re-read the unknown first, so a replay cannot succeed.
   expect(judged?.error.retryable).toBe(false);
   expect(judged?.findings.map(findingKey)).toEqual([]);
 });

@@ -142,8 +142,18 @@ test("recognizes an oversized first event and inventories only admitted lines", 
     stage: "RequestReceived",
   });
   const admitted = JSON.stringify({
+    apiVersion: "audit.k8s.io/v1",
     auditID: "admitted",
     stage: "ResponseComplete",
+    stageTimestamp: "2026-11-20T10:00:01.000007Z",
+    impersonatedUser: { username: "alice", groups: ["ops"] },
+    objectRef: {
+      apiGroup: "apps",
+      apiVersion: "v1",
+      resource: "deployments",
+      subresource: "scale",
+    },
+    responseStatus: { code: 403, status: "Failure", reason: "Forbidden" },
   });
   await writeFile(path, `${oversized}\n${admitted}\n`);
 
@@ -159,6 +169,28 @@ test("recognizes an oversized first event and inventories only admitted lines", 
     event_count: 1,
     oversized_line_count: 1,
     malformed_line_count: 0,
-    events: [{ audit_id: "admitted" }],
+    events: [
+      {
+        audit_id: "admitted",
+        impersonated_username: "alice",
+        impersonated_groups: ["ops"],
+        api_group: "apps",
+        api_version: "v1",
+        resource: "deployments",
+        subresource: "scale",
+        response_code: 403,
+        response_status: "Failure",
+        response_reason: "Forbidden",
+        stages: [
+          {
+            source_range: {
+              offset: Buffer.byteLength(oversized) + 1,
+              length: Buffer.byteLength(admitted),
+            },
+            stage_timestamp_raw: "2026-11-20T10:00:01.000007Z",
+          },
+        ],
+      },
+    ],
   });
 });

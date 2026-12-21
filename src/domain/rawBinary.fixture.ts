@@ -7,7 +7,6 @@ import type {
 import type { ProviderLanguageSelection } from "./providerLanguage.js";
 import { admitRawBinary, parseRawBinaryEntryPoint } from "./rawBinary.js";
 
-/** The load raw-binary admission yields for a caller entry: file offset 0 maps at the entry. */
 export const rawLoadAtEntry = (entryPoint: string): FamilyRawBinaryLoad => {
   const parsed = parseRawBinaryEntryPoint(entryPoint);
   if (!parsed.ok) throw new Error(parsed.error);
@@ -18,7 +17,6 @@ export const rawLoadAtEntry = (entryPoint: string): FamilyRawBinaryLoad => {
   };
 };
 
-/** The first two M-profile vector-table words, little-endian. */
 export const vectorTableWords = (
   initialStackPointer: number,
   reset: number,
@@ -32,7 +30,6 @@ export const vectorTableWords = (
 
 type RawLoadSelection = Parameters<typeof admitRawBinary>[0];
 
-/** The load admission yields for a selection, reading `words` when Reset comes from the vector table. */
 export function admittedRawLoad(
   selection: RawLoadSelection & {
     readonly providerLanguage: ProviderLanguageSelection;
@@ -56,7 +53,6 @@ export function admittedRawLoad(
   return finished.value.load;
 }
 
-/** A provider-language target as admission yields it for a 32-byte file by default. */
 export const providerLanguageRawTarget = (
   providerLanguage: ProviderLanguageSelection,
   selection: {

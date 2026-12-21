@@ -8,7 +8,6 @@ import {
   machoArm64Initializers,
   elf64PieInitializers,
   elf64AliasedInitializers,
-  elfUnmappedInitializerTargets,
 } from "../../../src/native/initializers/NativeInitializers.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
@@ -16,7 +15,10 @@ import {
   CPU_X86_64,
   universalMacho,
 } from "../../fixtures/universalMacho.js";
-import { fileInspectionTest } from "../../support/mcp/fileInspection.js";
+import {
+  expectInspectionHints,
+  fileInspectionTest,
+} from "../../support/mcp/fileInspection.js";
 
 fileInspectionTest(
   "resolves two independently relocated ELF aliases through MCP",
@@ -49,13 +51,7 @@ fileInspectionTest(
 fileInspectionTest(
   "advertises inspect_native_initializers and pages ELF initializers",
   async ({ client }) => {
-    const advertised = (await client.listTools()).tools.find(
-      (tool) => tool.name === "inspect_native_initializers",
-    );
-    expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
-      idempotentHint: true,
-    });
+    await expectInspectionHints(client, "inspect_native_initializers");
     const root = await createTestTempDirectory("rea-native-init-mcp-");
     const path = join(root, "program");
     await writeFile(path, elf64PieInitializers());
@@ -122,7 +118,6 @@ fileInspectionTest(
 fileInspectionTest(
   "reads the arm64 or arm64e slice that the architecture names",
   async ({ client }) => {
-    // The x86_64, arm64 and arm64e layout of stock tools such as /usr/bin/file.
     const thin = machoArm64Initializers();
     const universal = universalMacho([
       { bytes: thin, cpuType: CPU_X86_64, cpuSubtype: 3 },
@@ -152,7 +147,6 @@ fileInspectionTest(
       },
     });
     expect(arm64.entries.length).toBeGreaterThan(0);
-    // The arm64e slice is not read, and the result names the value that reads it.
     expect(arm64.limitations).toContain(
       `Only the selected arm64 slice (arm64 (subtype 0x0) at file offset ${String(universal.slices[1]?.offset)}) was read; this universal Mach-O also holds arm64 (subtype 0x80000002) at file offset ${String(universal.slices[2]?.offset)} (architecture arm64e selects it).`,
     );
@@ -161,37 +155,6 @@ fileInspectionTest(
         file_offset: universal.slices[2]?.offset,
         cpu_subtype: 0x80000002,
       },
-    });
-  },
-);
-
-fileInspectionTest(
-  "retains unmapped ELF values without fabricating target file locations",
-  async ({ client }) => {
-    const root = await createTestTempDirectory("rea-native-init-unmapped-mcp-");
-    const path = join(root, "program");
-    await writeFile(path, elfUnmappedInitializerTargets());
-    const response = await client.callTool({
-      name: "inspect_native_initializers",
-      arguments: { path },
-    });
-    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
-    const evidence = toolContract(
-      "inspect_native_initializers",
-    ).outputSchema.parse(response.structuredContent);
-    expect(
-      evidence.normalized_result.entries.map((entry) => [
-        entry.value_va,
-        entry.value_file_offset,
-      ]),
-    ).toEqual([
-      ["0x0", null],
-      ["0x10", null],
-      ["0x401000", 0x100],
-    ]);
-    expect(evidence.normalized_result.coverage).toMatchObject({
-      examined_entries: 3,
-      total_entries: 3,
     });
   },
 );

@@ -79,20 +79,24 @@ const replySchema = z.discriminatedUnion("ok", [
       selected_columns: z.int().positive(),
       engine_column_limit: z.int().positive(),
     }),
+    z.strictObject({
+      ok: z.literal(false),
+      reason: z.literal("truncated"),
+      message: z.string(),
+      available_bytes: z.int().nonnegative(),
+      required_bytes: z.int().positive(),
+    }),
   ]),
 ]);
-/** Replaceable launcher retains the shared owned-process supervision boundary. */
 export type SqliteWorkerLauncher = NonNullable<
   Parameters<typeof runOwnedCommand>[2]
 >["launcher"];
 
-/** Validated worker facts and the exact reply descriptor's finalization outcome. */
 interface SqliteWorkerInspection {
   readonly inspection: z.output<typeof inspectionSchema>;
   readonly finalization: AnalysisError | undefined;
 }
 
-// Each input rejection names the caller argument that requires correction.
 const rejectedArgument = {
   unsupported: "path",
   selection: "table",
@@ -201,13 +205,28 @@ const rejectedReply = (
         ),
       },
     );
-  // SQLite established that the selected snapshot's bytes are not a valid
-  // database: a target refusal at the caller's path, not a bad argument.
-  if (reply.reason === "malformed")
+  if (reply.reason === "truncated")
     return new AnalysisTargetFailureError(
       operation,
       selectedPath,
-      { kind: "malformed", format: "sqlite", detail: reply.message },
+      {
+        kind: "truncated",
+        format: "sqlite",
+        detail: reply.message,
+        offset: 0,
+        field: "header",
+        extent: {
+          availableBytes: reply.available_bytes,
+          requiredBytes: reply.required_bytes,
+        },
+      },
+      { capturedOutput },
+    );
+  if (reply.reason === "malformed" || reply.reason === "unrecognized")
+    return new AnalysisTargetFailureError(
+      operation,
+      selectedPath,
+      { kind: reply.reason, format: "sqlite", detail: reply.message },
       { capturedOutput },
     );
   const argument = rejectedArgument[reply.reason];
@@ -215,7 +234,6 @@ const rejectedReply = (
     {
       path: [argument],
       reason: "invalid_format",
-      // The worker sees only the private snapshot, so name the caller's selection here.
       message:
         argument === "path"
           ? `Selected SQLite database is invalid (${reply.message}): ${selectedPath}`
@@ -224,7 +242,6 @@ const rejectedReply = (
   ]);
 };
 
-/** Execute only the private snapshot and validate the bounded worker protocol. */
 export const executeSqliteDatabaseWorker = async (request: {
   readonly input: InspectSqliteDatabaseInput;
   readonly root: string;
@@ -317,11 +334,6 @@ export const executeSqliteDatabaseWorker = async (request: {
   return { inspection: reply.inspection, finalization };
 };
 
-/**
- * How a failed worker-reply read is reported. The shared classifier keeps a
- * typed failure, the read's cancellation and its unresolved cleanup; anything
- * else means the owned worker's reply is missing or malformed.
- */
 const sqliteReplyReadDialect = (
   capturedOutput: AnalysisCapturedOutput,
 ): ProviderFailureDialect => ({
@@ -336,7 +348,6 @@ const sqliteReplyReadDialect = (
     ),
 });
 
-/** Stable bytes remain usable when only their descriptor's final close failed. */
 const sqliteReplyCompletionFailure = (
   cause: ArtifactReaderFailure,
   capturedOutput: AnalysisCapturedOutput,
@@ -360,7 +371,6 @@ const sqliteReplyCompletionFailure = (
   return analysisErrorWithCleanupDependencies(cancellation, cleanup, operation);
 };
 
-/** A malformed reply or producer refusal stays primary over its later close. */
 export const sqliteReplyFinalizationFailure = (
   primary: AnalysisError,
   finalization: AnalysisError | undefined,

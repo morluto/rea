@@ -14,7 +14,6 @@ import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-/** Match the readable synthetic CORE/header fixture reported in #5708. */
 const refusedFileTypeImage = (fileType: 3 | 4): Buffer => {
   const segment = Buffer.from(
     segmentCommand({
@@ -96,7 +95,6 @@ describe.skipIf(process.platform !== "darwin")(
             exhaustive: false,
           },
           provenance: expect.arrayContaining([
-            // Xcode 26 dyld_info exits 1 after the diagnostic; Xcode 16 exits 0.
             expect.objectContaining({
               tool: "dyld_info",
               exit: { code: expect.toBeOneOf([0, 1]), signal: null },
@@ -129,8 +127,6 @@ describe.skipIf(process.platform !== "darwin")(
         expect(report.load_commands).toEqual(missingUuid.load_commands);
         expect((await call("close_binary", {})).isError).not.toBe(true);
 
-        // These are synthetic readable headers, not an OS core dump or a
-        // conforming historical FVMLIB (the latter omits LC_IDFVMLIB).
         for (const [name, fileType] of [
           ["core", 4],
           ["fvmlib", 3],
@@ -150,8 +146,6 @@ describe.skipIf(process.platform !== "darwin")(
               failure_kind: "unsupported",
               format: "macho",
               field: "filetype",
-              // The refusal names the file types dyld_info reads; recovery
-              // comes from the shared target-failure table.
               reason: expect.stringMatching(
                 new RegExp(
                   `it reads linked executables and relocatable objects: ${diagnosticPattern.source}`,
@@ -160,7 +154,6 @@ describe.skipIf(process.platform !== "darwin")(
               ),
               captured_output: {
                 stdout: expect.stringMatching(diagnosticPattern),
-                // Xcode 26 dyld_info exits 1 after the refusal; Xcode 16 exits 0.
                 exit_code: expect.toBeOneOf([0, 1]),
                 signal: null,
                 truncated: false,

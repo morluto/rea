@@ -36,6 +36,18 @@ import {
   createTestBinarySession,
 } from "../../fixtures/binarySession.js";
 
+const readStatus = async (
+  client: Awaited<ReturnType<typeof createApplicationMcpHarness>>["client"],
+) => {
+  const reply = await client.callTool({
+    name: "binary_session",
+    arguments: {},
+  });
+  return toolContract("binary_session").outputSchema.parse(
+    reply.structuredContent,
+  ).result;
+};
+
 it("restores MCP tool availability after cancelling a target switch", async () => {
   const [first, second] = await createBinarySessionTargets();
   const providerClose = phaseGate();
@@ -85,15 +97,6 @@ it("restores MCP tool availability after cancelling a target switch", async () =
     serverOptions: { environment: {}, logger: silentLogger },
   });
   const controller = new AbortController();
-  const readStatus = async () => {
-    const reply = await client.callTool({
-      name: "binary_session",
-      arguments: {},
-    });
-    return toolContract("binary_session").outputSchema.parse(
-      reply.structuredContent,
-    ).result;
-  };
   try {
     const opened = await client.callTool({
       name: "open_binary",
@@ -105,7 +108,7 @@ it("restores MCP tool availability after cancelling a target switch", async () =
       (await client.callTool({ name: "address_name", arguments: query }))
         .isError,
     ).toBe(true);
-    const before = await readStatus();
+    const before = await readStatus(client);
     expect(
       expandToolAvailability(before.tool_availability).find(
         (tool) => tool.name === "address_name",
@@ -129,14 +132,13 @@ it("restores MCP tool availability after cancelling a target switch", async () =
     providerClose.release();
     await cancelled;
 
-    // Cancellation ends the client's wait before the server restores its session.
     const settled = await session.withAdmittedAnalysis(
       "binary_session",
       undefined,
       async () => null,
     );
     if (!settled.ok) throw settled.error;
-    const restored = await readStatus();
+    const restored = await readStatus(client);
     expect(restored).toMatchObject({ open: true, path: first });
     expect(before.analysis_run?.run_id).toEqual(expect.any(String));
     expect(restored.analysis_run?.run_id).toEqual(expect.any(String));
@@ -210,17 +212,8 @@ it("keeps a retired run and its lineage visible over MCP until cleanup succeeds"
     clientIdentity: { name: "retained-run", version: "1" },
     serverOptions: { environment: {}, logger: silentLogger },
   });
-  const readStatus = async () => {
-    const reply = await client.callTool({
-      name: "binary_session",
-      arguments: {},
-    });
-    return toolContract("binary_session").outputSchema.parse(
-      reply.structuredContent,
-    ).result;
-  };
   try {
-    expect((await readStatus()).analysis_run).toBeNull();
+    expect((await readStatus(client)).analysis_run).toBeNull();
     expect(
       (await client.callTool({ name: "open_binary", arguments: { path } }))
         .isError,
@@ -233,7 +226,7 @@ it("keeps a retired run and its lineage visible over MCP until cleanup succeeds"
         })
       ).isError,
     ).not.toBe(true);
-    const before = await readStatus();
+    const before = await readStatus(client);
     expect(before.analysis_run).toMatchObject({
       run_id: expect.any(String),
       process_lineage: { status: "snapshots" },
@@ -243,7 +236,7 @@ it("keeps a retired run and its lineage visible over MCP until cleanup succeeds"
         (await client.callTool({ name: "close_binary", arguments: {} }))
           .isError,
       ).toBe(true);
-      expect(await readStatus()).toMatchObject({
+      expect(await readStatus(client)).toMatchObject({
         open: false,
         cleanup_pending: true,
         analysis_run: before.analysis_run,
@@ -253,7 +246,7 @@ it("keeps a retired run and its lineage visible over MCP until cleanup succeeds"
     expect(
       (await client.callTool({ name: "close_binary", arguments: {} })).isError,
     ).not.toBe(true);
-    expect(await readStatus()).toMatchObject({
+    expect(await readStatus(client)).toMatchObject({
       open: false,
       cleanup_pending: false,
       analysis_run: null,
@@ -290,16 +283,8 @@ it("keeps provider tools available after one request reaches its deadline", asyn
     clientIdentity: { name: "request-timeout", version: "1" },
     serverOptions: { environment: {}, logger: silentLogger },
   });
-  const availability = async () => {
-    const reply = await client.callTool({
-      name: "binary_session",
-      arguments: {},
-    });
-    return expandToolAvailability(
-      toolContract("binary_session").outputSchema.parse(reply.structuredContent)
-        .result.tool_availability,
-    );
-  };
+  const availability = async () =>
+    expandToolAvailability((await readStatus(client)).tool_availability);
   try {
     expect(
       (await client.callTool({ name: "open_binary", arguments: { path } }))
@@ -315,8 +300,6 @@ it("keeps provider tools available after one request reaches its deadline", asyn
     expect(parseMcpToolError(timedOut)).toMatchObject({
       error: { code: "provider_timeout", retryable: true },
     });
-    // A request-level deadline is not a provider failure: nothing is marked
-    // unavailable, unlike the ProviderAdapterError case above.
     expect(await availability()).toEqual(before);
     const retried = await client.callTool({
       name: "address_name",
@@ -370,7 +353,6 @@ const refusal = (operation: string, reason: string) =>
     `Provider ${FIXTURE.id} cannot execute ${operation}: ${reason}`,
   );
 
-/** Hold provider replies; release and join every launched call. */
 const heldCalls = (
   client: Awaited<ReturnType<typeof createApplicationMcpHarness>>["client"],
 ) => {
@@ -380,7 +362,6 @@ const heldCalls = (
     readonly response: Promise<unknown>;
   }[] = [];
   return {
-    /** Serve a held reply when one is registered for this operation. */
     respond: (operation: string): Promise<Reply> | undefined => {
       const entry = held.get(operation);
       if (entry === undefined) return undefined;
@@ -398,7 +379,6 @@ const heldCalls = (
         isError: async () => (await response).isError === true,
       };
     },
-    /** Release every held reply and wait for its MCP response. */
     join: async () => {
       for (const { release } of launched) release(observed("released"));
       await Promise.allSettled(launched.map(({ response }) => response));
@@ -406,7 +386,6 @@ const heldCalls = (
   };
 };
 
-/** Connect a deep fixture and an auxiliary provider with scripted replies. */
 const connectScripted = async (options: {
   readonly operations: readonly Exclude<AnalysisOperation, "health">[];
   readonly auxiliaryOperations?: readonly Exclude<
@@ -415,7 +394,6 @@ const connectScripted = async (options: {
   >[];
   readonly respond: { current: Responder };
   readonly respondAuxiliary?: { current: Responder };
-  /** Operations the fixture declares unavailable, with their declared reason. */
   readonly declaredRefusals?: Readonly<Record<string, string>>;
   readonly families?: string;
 }) => {
@@ -478,16 +456,8 @@ const connectScripted = async (options: {
     (await client.callTool({ name, arguments: arguments_ })).isError === true
       ? "error"
       : "ok";
-  const tools = async () => {
-    const reply = await client.callTool({
-      name: "binary_session",
-      arguments: {},
-    });
-    return expandToolAvailability(
-      toolContract("binary_session").outputSchema.parse(reply.structuredContent)
-        .result.tool_availability,
-    );
-  };
+  const tools = async () =>
+    expandToolAvailability((await readStatus(client)).tool_availability);
   const availability = async (names: readonly string[]) => {
     const advertised = await tools();
     return Object.fromEntries(
@@ -583,7 +553,6 @@ it("returns provider-inferred siblings to declared availability after one succes
     current_address: inferredFailure("procedure_assembly"),
     list_procedures: inferredFailure("procedure_assembly"),
     procedure_assembly: observedFailure("procedure_assembly"),
-    // Separately observed and declared refusals keep their own reasons.
     procedure_info: refused,
     set_comment: declared,
     list_documents: "available",
@@ -591,8 +560,6 @@ it("returns provider-inferred siblings to declared availability after one succes
 
   broken = false;
   expect(await call("address_name", ADDRESS)).toBe("ok");
-  // One success is evidence the provider answers again, not that every
-  // operation is healthy: failures observed on other operations remain.
   expect(await availability(names)).toEqual({
     address_name: "available",
     current_address: "available",
@@ -631,7 +598,6 @@ it("marks declared sibling operations unavailable when a shared prerequisite fai
     respond,
   });
   expect(await call("procedure_assembly", PROCEDURE)).toBe("error");
-  // Independent operations remain available.
   expect(await call("address_name", ADDRESS)).toBe("ok");
   expect(
     await availability([
@@ -674,7 +640,6 @@ it("marks declared sibling operations unavailable when fallback reports export f
     respond,
   });
   expect(await call("procedure_pseudo_code", PROCEDURE)).toBe("ok");
-  // Independent operations remain available.
   expect(await call("address_name", ADDRESS)).toBe("ok");
   expect(
     await availability([
@@ -739,7 +704,6 @@ it("preserves observed sibling recovery instructions when a later fallback repor
     procedure_assembly: recoveryMessage,
   });
 
-  // A later successful fallback must not overwrite the full recovery explanation.
   expect(await call("procedure_pseudo_code", PROCEDURE)).toBe("ok");
   expect(await availability(["procedure_assembly"])).toEqual({
     procedure_assembly: recoveryMessage,
@@ -792,20 +756,17 @@ it("replaces inactive past sibling failures with the current export failure when
     operations: [...DIRECT_OPERATIONS, "procedure_pseudo_code"],
     respond,
   });
-  // 1. Initial refusal on procedure_assembly
   expect(await call("procedure_assembly", PROCEDURE)).toBe("error");
   expect(await availability(["procedure_assembly"])).toEqual({
     procedure_assembly: oldRefusal,
   });
 
-  // 2. procedure_assembly succeeds later, resolving the active failure
   assemblyFails = false;
   expect(await call("procedure_assembly", PROCEDURE)).toBe("ok");
   expect(await availability(["procedure_assembly"])).toEqual({
     procedure_assembly: "available",
   });
 
-  // 3. Fallback observes export failure: must show the new export failure, not resurrect oldRefusal
   expect(await call("procedure_pseudo_code", PROCEDURE)).toBe("ok");
   expect(await availability(["procedure_assembly"])).toEqual({
     procedure_assembly: exportFailureMessage,
@@ -843,7 +804,6 @@ it("preserves source paths and diagnostics unchanged in structured sibling unava
     respond,
   });
   expect(await call("procedure_pseudo_code", PROCEDURE)).toBe("ok");
-  // The path containing "procedure_pseudo_code" must remain completely intact
   expect(await availability(["procedure_assembly"])).toEqual({
     procedure_assembly: siblingMessage,
   });
@@ -886,7 +846,6 @@ it("keeps each provider's failures and ignores cancelled requests", async () => 
     current_document: inferredFailure("list_documents", AUXILIARY.id),
     list_documents: observedFailure("list_documents", AUXILIARY.id),
   };
-  // Another provider's success does not clear the auxiliary provider's state.
   expect(await availability(names)).toEqual({
     address_name: "available",
     current_address: "available",
@@ -896,7 +855,6 @@ it("keeps each provider's failures and ignores cancelled requests", async () => 
 
   fixtureBroken = true;
   expect(await call("address_name", ADDRESS)).toBe("error");
-  // A cancelled request is not evidence that the provider recovered.
   expect(await call("list_procedures", {})).toBe("error");
   const fixtureFailure = {
     address_name: observedFailure("address_name"),
@@ -938,8 +896,6 @@ it("keeps newer failures when older successes complete after them", async () => 
       ),
     );
   try {
-    // Successes dispatched before an own refusal, before a provider failure,
-    // or between the two complete after both.
     const olderAddress = await calls.dispatch("address_name", ADDRESS);
     const olderCurrent = await calls.dispatch("current_address", document);
     reply = refuse;
@@ -963,13 +919,10 @@ it("keeps newer failures when older successes complete after them", async () => 
     ).toEqual({
       address_name: refusal("address_name", "fixture refusal"),
       current_address: inferredFailure("procedure_assembly"),
-      // Its own later success superseded the refusal, not the provider failure.
       current_procedure: inferredFailure("procedure_assembly"),
       list_procedures: inferredFailure("procedure_assembly"),
     });
 
-    // A success dispatched behind a failure executed after it, even though
-    // the failure was not yet observed when the success was dispatched.
     reply = () => Promise.resolve(observed("text"));
     const failure = await calls.dispatch("procedure_assembly", PROCEDURE);
     const queued = await calls.dispatch("current_address", document);
@@ -1013,7 +966,6 @@ it("keeps newer successes when an older failure completes last", async () => {
     calls.respond(operation) ?? Promise.resolve(observed("text"));
   const names = ["address_name", "current_address", "list_procedures"];
   try {
-    // A sibling dispatched later already proved the provider answers.
     const older = await calls.dispatch("address_name", ADDRESS);
     const newer = await calls.dispatch("current_address", { document: "doc" });
     newer.release(observed("0x1000"));
@@ -1026,7 +978,6 @@ it("keeps newer successes when an older failure completes last", async () => {
       list_procedures: "available",
     });
 
-    // A later success of the same operation supersedes its older failure.
     const stale = await calls.dispatch("procedure_assembly", PROCEDURE);
     expect(await call("procedure_assembly", PROCEDURE)).toBe("ok");
     stale.release(
@@ -1070,7 +1021,6 @@ it("restores composed tools in a scoped catalog after one composed success", asy
     respond,
     families: "session,enhanced",
   });
-  // Direct prerequisites are outside this scope; only composed tools can retry.
   const batchItemStatus = async () => {
     const reply = await client.callTool({
       name: "batch_decompile",
@@ -1083,7 +1033,6 @@ it("restores composed tools in a scoped catalog after one composed success", asy
     normalized_result: { items: [{ status: "error" }] },
   });
   expect(await availability(["trace_feature", "get_call_graph"])).toEqual({
-    // The batch still decompiles the unresolved selector; its failure is newest.
     trace_feature: inferredFailure("procedure_pseudo_code"),
     get_call_graph: observedFailure("procedure_address"),
   });

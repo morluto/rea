@@ -5,7 +5,7 @@ import {
   PLAYWRIGHT_TRACE_OPERATION as operation,
   PLAYWRIGHT_TRACE_PROVIDER,
 } from "../domain/playwrightTrace/playwrightTrace.js";
-import { contractNamed } from "./contractCliDescription.js";
+import { contractNamed, pathWithEvidence } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import {
   deliverWithService,
@@ -13,7 +13,6 @@ import {
 } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
-/** Standard one-shot publication keeps complete inventory Evidence for later offline pages. */
 export const registerPlaywrightTraceCommand = (
   cli: CliInstance,
   logger: Logger,
@@ -26,9 +25,7 @@ export const registerPlaywrightTraceCommand = (
     {
       description:
         "Inventory local saved Playwright v10 trace ZIP events offline without launching a browser",
-      positionals: ["path"],
-      callerPaths: ["path"],
-      evidenceDelivery: true,
+      ...pathWithEvidence,
       viewDelivery: { invalidJson: "view must be valid JSON" },
       jsonText: ["trace_limits"],
       fields: {
@@ -45,7 +42,6 @@ export const registerPlaywrightTraceCommand = (
     ),
   );
 
-/** One-shot trace inventory that owns the archive it opens. */
 const createPlaywrightTraceService = (
   environment: Readonly<Record<string, string | undefined>>,
 ) =>
