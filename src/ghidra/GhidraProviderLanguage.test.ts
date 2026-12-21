@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { mkdir, truncate, writeFile } from "node:fs/promises";
+import { dirname, join, posix } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -12,11 +11,12 @@ import { functionCoordinateContextsEqual } from "../domain/native/functionCoordi
 import { providerLanguageRawTarget } from "../domain/rawBinary.fixture.js";
 import { silentLogger } from "../logger.js";
 import {
+  createSimulatedInstallDirectory,
   ghidraProfileInstallationHost as host,
+  simulatedInstallDirectory,
   simulatedLanguageModule,
 } from "./GhidraInstallation.fixture.js";
 import { resolveGhidraLanguageDefinition } from "./GhidraLanguageCatalog.js";
-import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { GhidraProvider } from "./GhidraProvider.js";
 
 const COMMUNITY_LDEFS = `<?xml version="1.0" encoding="UTF-8"?>
@@ -106,9 +106,14 @@ const writeCommunityModule = async (root: string): Promise<void> => {
   await writeFile(join(languages, "uncompiled.slaspec"), UNCOMPILED_SLASPEC);
 };
 
-let installDir = "";
+let installDir: string;
+let disposeInstallDir: (() => Promise<void>) | undefined;
 beforeAll(async () => {
-  installDir = await mkdtemp(join(tmpdir(), "Ghidra 12.2 with spaces-"));
+  const directory = await createSimulatedInstallDirectory(
+    "rea-ghidra-provider-language-",
+  );
+  installDir = posix.join(directory.path, "Ghidra 12.2 with spaces");
+  disposeInstallDir = directory.dispose;
   await writeCommunityModule(installDir);
   const duplicate = await simulatedLanguageModule(
     installDir,
@@ -116,12 +121,10 @@ beforeAll(async () => {
   );
   await writeFile(join(duplicate, "dup.ldefs"), DUPLICATE_LDEFS);
 });
+afterAll(() => disposeInstallDir?.());
 
 const SCOPE =
   "REA reads the modules installed under the installation's Ghidra folder (such as Ghidra/Processors and Ghidra/Extensions) and GPL folder, not modules in Ghidra's user settings Extensions folder, where Ghidra's GUI installs extensions";
-afterAll(async () => {
-  if (installDir !== "") await rm(installDir, { recursive: true, force: true });
-});
 
 const resolve = (languageId: string, compilerSpecId = "default") =>
   resolveGhidraLanguageDefinition(
@@ -338,7 +341,9 @@ describe("Ghidra provider language catalog bounds", () => {
   ])(
     "refuses $name over its fixed read allowance",
     async ({ file, limit, boundary, allowance, languages, diagnostics }) => {
-      const root = await createTestTempDirectory("rea-ghidra-language-bound-");
+      const root = await simulatedInstallDirectory(
+        "rea-ghidra-language-bound-",
+      );
       await writeCommunityModule(root);
       await simulatedLanguageModule(root, "Ghidra/Extensions/Huge");
       const path = join(root, file);

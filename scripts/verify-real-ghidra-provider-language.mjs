@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { VerifierFixture } from "./lib/verifier-fixture.mjs";
+import {
+  VerifierFixture,
+  withVerifierFixture,
+} from "./lib/verifier-fixture.mjs";
 import { SUPPORTED_GHIDRA_VERSION } from "../dist/ghidra/GhidraReleasePolicy.js";
 import {
   appendFile,
@@ -42,7 +45,6 @@ if (process.env.GHIDRA_INSTALL_DIR === undefined)
   throw new Error(
     "Set GHIDRA_INSTALL_DIR to a bring-your-own Ghidra installation.",
   );
-const run = createVerifierRun();
 const root = fileURLToPath(new URL("..", import.meta.url));
 const ghidra = await realpath(process.env.GHIDRA_INSTALL_DIR);
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -68,13 +70,11 @@ const workspaceFixture = await VerifierFixture.open({
   prefix: "rea-language-proof-",
   parent: join(root, "build"),
 });
+const run = createVerifierRun();
 const workspace = workspaceFixture.path;
 const runtime = join(workspace, "runtime");
-await mkdir(runtime);
 const sh4Path = join(workspace, "sh4.bin");
 const m6809Path = join(workspace, "m6809.bin");
-await writeFile(sh4Path, sh4);
-await writeFile(m6809Path, m6809);
 const entrypoint = join(root, "scripts", "rea.mjs");
 const environment = (installDir) => ({
   ...process.env,
@@ -92,7 +92,7 @@ const report = {
   host: process.platform,
 };
 
-await withServer(ghidra, async ({ call, refuse, fail }) => {
+async function verifyStockLanguages({ call, refuse, fail }) {
   const opened = await call("open_binary", {
     path: sh4Path,
     format: "raw-binary",
@@ -406,33 +406,35 @@ await withServer(ghidra, async ({ call, refuse, fail }) => {
     await call("close_binary");
   }
   report.refused_at_import = ["z80:LE:16:default", "avr8:LE:16:default"];
-});
+}
 
 const copy = join(workspace, "Ghidra test copy");
-await cp(ghidra, copy, {
-  recursive: true,
-  preserveTimestamps: true,
-  verbatimSymlinks: true,
-});
-assert.notEqual(await realpath(copy), ghidra);
-const stock = join(copy, "Ghidra/Processors/SuperH4/data/languages");
 const module = join(copy, "Ghidra/Processors/ReaF5Community");
 const community = join(module, "data/languages");
-await mkdir(community, { recursive: true });
-await writeFile(join(module, "Module.manifest"), "");
-for (const name of [
-  "SuperH4_le.sla",
-  "SuperH4_le.slaspec",
-  "SuperH4.sinc",
-  "SuperH4.pspec",
-  "SuperH4_le.cspec",
-])
-  await cp(join(stock, name), join(community, name), {
+
+async function installCommunityModule() {
+  await cp(ghidra, copy, {
+    recursive: true,
     preserveTimestamps: true,
+    verbatimSymlinks: true,
   });
-await writeFile(
-  join(community, "ReaF5Community.ldefs"),
-  `<?xml version="1.0" encoding="UTF-8"?>
+  assert.notEqual(await realpath(copy), ghidra);
+  const stock = join(copy, "Ghidra/Processors/SuperH4/data/languages");
+  await mkdir(community, { recursive: true });
+  await writeFile(join(module, "Module.manifest"), "");
+  for (const name of [
+    "SuperH4_le.sla",
+    "SuperH4_le.slaspec",
+    "SuperH4.sinc",
+    "SuperH4.pspec",
+    "SuperH4_le.cspec",
+  ])
+    await cp(join(stock, name), join(community, name), {
+      preserveTimestamps: true,
+    });
+  await writeFile(
+    join(community, "ReaF5Community.ldefs"),
+    `<?xml version="1.0" encoding="UTF-8"?>
 <language_definitions>
   <language processor="ReaF5SH4" endian="little" size="32" variant="community"
             version="1.0" slafile="SuperH4_le.sla" processorspec="SuperH4.pspec"
@@ -442,22 +444,25 @@ await writeFile(
   </language>
 </language_definitions>
 `,
-);
-await writeFile(
-  join(community, "._ReaF5Community.ldefs"),
-  Buffer.concat([
-    Buffer.from("0005160700020000", "hex"),
-    Buffer.from("Mac OS X        "),
-    Buffer.alloc(32),
-  ]),
-);
+  );
+  await writeFile(
+    join(community, "._ReaF5Community.ldefs"),
+    Buffer.concat([
+      Buffer.from("0005160700020000", "hex"),
+      Buffer.from("Mac OS X        "),
+      Buffer.alloc(32),
+    ]),
+  );
+}
+
 const COMMUNITY = {
   provider: "ghidra",
   language_id: "ReaF5SH4:LE:32:community",
   compiler_spec_id: "default",
 };
 const snapshot = join(workspace, "community.snapshot.json");
-await withServer(copy, async ({ call, refuse }) => {
+
+async function verifyCommunityLanguage({ call, refuse }) {
   const open = (extra = {}) =>
     call("open_binary", {
       path: sh4Path,
@@ -524,21 +529,35 @@ await withServer(copy, async ({ call, refuse }) => {
     coordinate_context_changed: true,
     restored_definition_restores_identity: true,
   };
-});
+}
 
-assert.deepEqual(await readFile(sh4Path), sh4);
-assert.deepEqual(await readFile(m6809Path), m6809);
-report.source_unchanged = true;
-assert.deepEqual(
-  await readdir(runtime),
-  [],
-  `Runtime resources survived server shutdown; retained workspace: ${workspace}`,
-);
-report.runtime_cleanup = "complete";
-report.ok = true;
-const verifierRun = await completeVerifierRun(run);
-assertVerifierCleanupComplete(verifierRun.process_lineage);
-await workspaceFixture.release();
+async function verifyLanguages() {
+  await mkdir(runtime);
+  await writeFile(sh4Path, sh4);
+  await writeFile(m6809Path, m6809);
+  await withServer(ghidra, verifyStockLanguages);
+  await installCommunityModule();
+  await withServer(copy, verifyCommunityLanguage);
+  assert.deepEqual(await readFile(sh4Path), sh4);
+  assert.deepEqual(await readFile(m6809Path), m6809);
+  report.source_unchanged = true;
+  assert.deepEqual(
+    await readdir(runtime),
+    [],
+    `Runtime resources survived server shutdown; retained workspace: ${workspace}`,
+  );
+  report.runtime_cleanup = "complete";
+  report.ok = true;
+}
+
+let verifierRun;
+workspaceFixture.releaseAfter(async () => {
+  verifierRun = await completeVerifierRun(run);
+  assertVerifierCleanupComplete(verifierRun.process_lineage);
+});
+await withVerifierFixture(workspaceFixture, verifyLanguages, {
+  retainOnFailure: "Ghidra provider-language verification failed",
+});
 process.stdout.write(
   JSON.stringify({ verifier_run: verifierRun, ...report }) + "\n",
 );
@@ -579,18 +598,14 @@ async function withServer(installDir, body) {
   };
   const refuse = (args, reason) => fail("open_binary", args, reason);
   try {
-    await client.connect(transport);
-    await body({ call, refuse, fail });
-    await client.ping();
+    await withVerifierCleanup(async () => {
+      await client.connect(transport);
+      await body({ call, refuse, fail });
+      await client.ping();
+    }, [() => client.close(), () => transport.close()]);
   } catch (cause) {
     if (stderr) process.stderr.write(stderr);
     throw cause;
-  } finally {
-    try {
-      await client.close();
-    } finally {
-      await transport.close();
-    }
   }
 }
 
