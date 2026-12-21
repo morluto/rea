@@ -685,6 +685,7 @@
 * **environment-export:** roll back partial bundle on failure ([#21705](https://github.com/morluto/rea/issues/21705)) ([d5af5ba](https://github.com/morluto/rea/commit/d5af5ba36f15ae10480c376179b041e1bdefce4c))
 * **environment:** abstain from ambiguous list references ([#20246](https://github.com/morluto/rea/issues/20246)) ([c15cad4](https://github.com/morluto/rea/commit/c15cad43012e51d6f4603d06395eae44e2b7ae40))
 * **environment:** avoid guessing between matching slug sources ([#22785](https://github.com/morluto/rea/issues/22785)) ([5ca1600](https://github.com/morluto/rea/commit/5ca1600d3589f16e918a1c020d8926d6ec5ea312))
+* **environment:** avoid reusing editor names across submitted IDs ([#23128](https://github.com/morluto/rea/issues/23128)) ([7b9359f](https://github.com/morluto/rea/commit/7b9359fb36c488059e28fc692f4e55128cda7fe3))
 * **environment:** avoid stack overflow when previewing deep JSON differences ([#20241](https://github.com/morluto/rea/issues/20241)) ([da84925](https://github.com/morluto/rea/commit/da84925dcc1062c957b86fa72b8ebb5e8f9b7a8a))
 * **environment:** confirm numeric response IDs across item writes ([#22873](https://github.com/morluto/rea/issues/22873)) ([5c72d73](https://github.com/morluto/rea/commit/5c72d73bfd6cdbf8d7e909d6d39946b72702b031))
 * **environment:** distinguish Unicode fields in queries and write references ([#22882](https://github.com/morluto/rea/issues/22882)) ([80e1c02](https://github.com/morluto/rea/commit/80e1c0206fe31a941f1cbe76daf0bd9be49215d1))
