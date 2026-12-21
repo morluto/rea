@@ -840,8 +840,6 @@ export const createSemanticModuleInterop = (
     }: Pick<InteropHelper, "dependencies" | "helperBodies">,
     call: t.Node,
   ): boolean => {
-    // The collector can treat a matched helper's own intrinsic receiver as
-    // escaped. Every intrinsic call in these bodies participates in this proof.
     const insideProvenHelper = (site: t.Node | undefined): boolean => {
       for (
         let node = site;
