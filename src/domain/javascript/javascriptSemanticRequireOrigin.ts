@@ -2043,26 +2043,32 @@ export const semanticRequireOrigin = (
 export const semanticRequireExportsIdentity = <Key>(
   specifier: string,
   path: readonly Key[],
+  visitAliasSlot?: (specifier: string, slot: string) => void,
 ): { readonly specifier: string; readonly path: readonly (Key | string)[] } => {
   const name = specifier.replace(/^node:/u, "");
   if (name === "fs/promises") return { specifier: name, path };
-  if (name === "events" && path[0] === "EventEmitter" && path.length > 1)
+  if (name === "events" && path[0] === "EventEmitter" && path.length > 1) {
+    visitAliasSlot?.(name, "EventEmitter");
     return { specifier: name, path: path.slice(1) };
+  }
   if (["path", "path/posix", "path/win32"].includes(name)) {
     let selected = name;
     let remaining = path;
-    while (
-      remaining.length > 1 &&
-      (remaining[0] === "posix" || remaining[0] === "win32")
-    ) {
-      selected = `path/${remaining[0]}`;
+    while (remaining.length > 1) {
+      const slot = remaining[0];
+      if (typeof slot !== "string" || (slot !== "posix" && slot !== "win32"))
+        break;
+      visitAliasSlot?.(selected, slot);
+      selected = `path/${slot}`;
       remaining = remaining.slice(1);
     }
     return { specifier: selected, path: remaining };
   }
-  return name === "fs" && path[0] === "promises" && path.length > 1
-    ? { specifier: "fs/promises", path: path.slice(1) }
-    : { specifier: name, path };
+  if (name === "fs" && path[0] === "promises" && path.length > 1) {
+    visitAliasSlot?.(name, "promises");
+    return { specifier: "fs/promises", path: path.slice(1) };
+  }
+  return { specifier: name, path };
 };
 
 const MUTABLE_BUILTIN_DEFAULTS = new Set([

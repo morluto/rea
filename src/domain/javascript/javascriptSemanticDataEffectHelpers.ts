@@ -7,6 +7,7 @@ import {
   semanticConvertedBuiltinExport,
 } from "./javascriptModuleInterop.js";
 import { semanticBuiltinNamespacePath } from "./javascriptSemanticProvenance.js";
+import type { SemanticCapturedSelection } from "./javascriptSemanticProjectedSources.js";
 import {
   readSemanticConvertedBuiltinExport,
   semanticRequireOriginReaders,
@@ -278,7 +279,12 @@ const builtinDataEffectCallablePathWithAuthority = (
       !requiredModuleChanged(
         required.specifier,
         required.importedPath,
-        converted?.capture ?? callee,
+        converted?.receiverCapture === undefined
+          ? (converted?.capture ?? callee)
+          : {
+              at: converted.capture,
+              receiverCapture: converted.receiverCapture,
+            },
         state,
         true,
         undefined,
@@ -580,7 +586,7 @@ const computeBuiltinBindingPath = (
     bindingMemberEffectMayPrecedeReads(
       state,
       binding,
-      (kind, { path, node }) => {
+      (kind, { path, node, receiverEscape }) => {
         if (!affectsBuiltinPath(path, selectedPath)) return undefined;
         if (kind === "member-write")
           return [
@@ -593,7 +599,8 @@ const computeBuiltinBindingPath = (
               : []),
           ];
         return (!callableValue || path.length < selectedPath.length) &&
-          !originalBuiltinReceiver(node, state, allowCandidate)
+          (!receiverEscape ||
+            !originalBuiltinReceiver(node, state, allowCandidate))
           ? [capture]
           : undefined;
       },
@@ -936,7 +943,12 @@ const processSnapshotObjectRoot = (
 export const requiredModuleChanged = (
   specifier: string,
   selected: readonly string[],
-  capture: t.Node,
+  capture:
+    | t.Node
+    | {
+        readonly at: t.Node;
+        readonly receiverCapture: SemanticCapturedSelection;
+      },
   state: JavaScriptSemanticAnalysisState,
   callableValue = false,
   savedObjectCapture?: t.Node,
@@ -946,9 +958,44 @@ export const requiredModuleChanged = (
   descendantsMatter = false,
   ignoreRootSlotWrite = false,
 ): boolean => {
-  const identity = semanticRequireExportsIdentity(specifier, selected);
+  const receiverCapture =
+    "receiverCapture" in capture ? capture.receiverCapture : undefined;
+  const at = "receiverCapture" in capture ? capture.at : capture;
+  let aliasSlotChanged = false;
+  let depth = 0;
+  const identity = semanticRequireExportsIdentity(
+    specifier,
+    selected,
+    (owner, slot) => {
+      if (aliasSlotChanged) return;
+      depth += 1;
+      const slotRead =
+        receiverCapture !== undefined && receiverCapture.depth >= depth
+          ? receiverCapture.at
+          : at;
+      aliasSlotChanged = (
+        builtinEffectIndex(state).writesByModule.get(owner) ?? []
+      ).some(
+        ({ path, node, loaderAuthority }) =>
+          !(ignoreCandidateEffects && loaderAuthority === "candidate") &&
+          affectsBuiltinPath(path, [slot]) &&
+          !semanticTopLevelEffectFollowsCapture(
+            slotRead,
+            node,
+            state.parentsByNode,
+          ) &&
+          (savedObjectCapture === undefined ||
+            !semanticTopLevelEffectFollowsCapture(
+              savedObjectCapture,
+              node,
+              state.parentsByNode,
+            )),
+      );
+    },
+  );
+  if (aliasSlotChanged) return true;
   return builtinModuleEffects(identity.specifier, state).some(
-    ({ path, node, kind, loaderAuthority }) =>
+    ({ path, node, kind, loaderAuthority, receiverEscape }) =>
       !(ignoreCandidateEffects && loaderAuthority === "candidate") &&
       !(
         snapshotObjectRoot !== undefined &&
@@ -977,14 +1024,11 @@ export const requiredModuleChanged = (
           identity.path.every((key, index) =>
             semanticPropertyPathKeyMatches(path[index]!, key),
           ))) &&
-      !semanticTopLevelEffectFollowsCapture(
-        capture,
-        node,
-        state.parentsByNode,
-      ) &&
+      !semanticTopLevelEffectFollowsCapture(at, node, state.parentsByNode) &&
       (kind === "write" ||
         ((!callableValue || path.length < identity.path.length) &&
-          !originalBuiltinReceiver(node, state, allowCandidate))),
+          (!receiverEscape ||
+            !originalBuiltinReceiver(node, state, allowCandidate)))),
   );
 };
 
@@ -1068,12 +1112,14 @@ const computeOriginalBuiltinReceiver = (
   const boundReceiver = semanticBoundMemberPath(callee.object, state);
   const receiver = boundReceiver?.binding;
   const receiverPath = boundReceiver?.path ?? [];
-  const readProvenance = (binding: JavaScriptSemanticBindingState) =>
-    evaluateSemanticProvenance(binding, state, readConvertedBuiltinCandidate);
   const provenance =
     converted !== undefined || receiver === undefined
       ? undefined
-      : readProvenance(receiver);
+      : evaluateSemanticProvenance(
+          receiver,
+          state,
+          readConvertedBuiltinCandidate,
+        );
   const method = semanticStaticPropertyKey(callee.property, callee.computed);
   const boundOrigin =
     provenance === undefined || method === null
@@ -1168,22 +1214,7 @@ const computeOriginalBuiltinReceiver = (
     })
   )
     return false;
-  return !node.arguments.some((argument) => {
-    if (!t.isIdentifier(argument)) return false;
-    const passed = resolveSemanticBindingState(state, argument, argument.name);
-    if (passed === undefined) return false;
-    const passedOrigin = readProvenance(passed);
-    return (
-      (passedOrigin.status === "module" ||
-        (allowCandidate &&
-          passedOrigin.status === "ambiguous" &&
-          passedOrigin.origins.length === 1 &&
-          passedOrigin.origins[0]?.loaderAuthority === "candidate")) &&
-      builtinNamespaceOrigin(passedOrigin.origins[0]).specifier ===
-        origin.specifier &&
-      builtinNamespaceOrigin(passedOrigin.origins[0]).importedPath.length === 0
-    );
-  });
+  return true;
 };
 
 const semanticExpressionModuleOrigin = (

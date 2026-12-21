@@ -56,6 +56,7 @@ export interface JavaScriptSemanticMemberEffect {
   readonly receiverInitializers?: readonly JavaScriptSemanticInitializer[];
   readonly receiverIdentity?: "definite" | "possible";
   readonly receiverAt?: t.Node;
+  readonly receiverEscape?: true;
 }
 
 export type JavaScriptSemanticEffectTiming = "before" | "after" | "unknown";

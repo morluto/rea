@@ -149,7 +149,7 @@ interface MutationSelectionContext {
 }
 
 type ValueEffect = "write" | "escape";
-type MemberOperation = ValueEffect | "delete";
+type MemberOperation = ValueEffect | "delete" | "receiver-escape";
 
 const propertyWriteOperation = (site: t.Node): "write" | "delete" =>
   t.isUnaryExpression(site, { operator: "delete" }) ? "delete" : "write";
@@ -786,6 +786,7 @@ export function* collectSemanticMemberMutationsSteps(
     effect: ValueEffect,
     node: t.Node | undefined,
     loaderAuthority?: "candidate",
+    receiverEscape?: true,
   ): void => {
     const identity = semanticRequireExportsIdentity(specifier, path);
     let effectPath = identity.path;
@@ -810,6 +811,7 @@ export function* collectSemanticMemberMutationsSteps(
       identity.specifier,
       effect,
       loaderAuthority,
+      receiverEscape,
       effectPath,
       node?.start,
       node?.end,
@@ -822,6 +824,7 @@ export function* collectSemanticMemberMutationsSteps(
       node,
       kind: effect,
       ...(loaderAuthority === undefined ? {} : { loaderAuthority }),
+      ...(receiverEscape === undefined ? {} : { receiverEscape }),
     });
   };
   const objectIdentities = new WeakMap<object, number>();
@@ -856,6 +859,7 @@ export function* collectSemanticMemberMutationsSteps(
       ),
       receiverIdentity: effect.receiverIdentity,
       receiverAt: objectIdentity(effect.receiverAt),
+      receiverEscape: effect.receiverEscape,
     };
     const key = JSON.stringify(fields);
     let recorded = recordedBindingEffects.get(records);
@@ -1028,7 +1032,22 @@ export function* collectSemanticMemberMutationsSteps(
     definiteReceiver = true,
     selection?: MutationSelectionContext,
   ): void => {
-    const effect: ValueEffect = operation === "delete" ? "write" : operation;
+    const receiverEscape = operation === "receiver-escape" ? true : undefined;
+    const effect: ValueEffect =
+      operation === "escape" || receiverEscape ? "escape" : "write";
+    const recordModuleEffect = (
+      specifier: string,
+      path: PropertyPath,
+      loaderAuthority?: "candidate",
+    ): void =>
+      recordRequiredEffect(
+        specifier,
+        path,
+        effect,
+        mutation,
+        loaderAuthority,
+        receiverEscape,
+      );
     type JoinedProjection = {
       readonly path: PropertyPath;
       readonly definiteReceiver: boolean;
@@ -1261,7 +1280,7 @@ export function* collectSemanticMemberMutationsSteps(
           effect === "escape",
         );
         if (shared !== undefined)
-          recordRequiredEffect(shared.specifier, shared.path, effect, mutation);
+          recordModuleEffect(shared.specifier, shared.path);
         continue;
       }
       const required = semanticRequireOriginCandidate(
@@ -1271,11 +1290,9 @@ export function* collectSemanticMemberMutationsSteps(
         "effect",
       );
       if (required !== undefined) {
-        recordRequiredEffect(
+        recordModuleEffect(
           required.origin.specifier,
           [...required.origin.importedPath, ...current.path],
-          effect,
-          mutation,
           required.origin.loaderAuthority,
         );
         continue;
@@ -1313,12 +1330,10 @@ export function* collectSemanticMemberMutationsSteps(
         "effect",
       );
       if (globalProcess !== undefined) {
-        recordRequiredEffect(
-          globalProcess.specifier,
-          [...globalProcess.importedPath, ...current.path],
-          effect,
-          mutation,
-        );
+        recordModuleEffect(globalProcess.specifier, [
+          ...globalProcess.importedPath,
+          ...current.path,
+        ]);
         continue;
       }
       if (t.isIdentifier(expression)) {
@@ -1346,12 +1361,7 @@ export function* collectSemanticMemberMutationsSteps(
             "effect",
           );
           if (processOrigin !== undefined)
-            recordRequiredEffect(
-              processOrigin.specifier,
-              current.path,
-              effect,
-              mutation,
-            );
+            recordModuleEffect(processOrigin.specifier, current.path);
           if (
             (["Array", "Object"].includes(expression.name) &&
               (current.path[0] === "prototype" || current.path[0] === null) &&
@@ -1627,11 +1637,9 @@ export function* collectSemanticMemberMutationsSteps(
               effect === "escape",
             );
             if (shared !== undefined)
-              recordRequiredEffect(
+              recordModuleEffect(
                 shared.specifier,
                 shared.path,
-                effect,
-                mutation,
                 origin.loaderAuthority,
               );
           }
@@ -1677,6 +1685,7 @@ export function* collectSemanticMemberMutationsSteps(
                   node: mutation,
                   receiverInitializers,
                   ...(receiverAt === undefined ? {} : { receiverAt }),
+                  ...(receiverEscape === undefined ? {} : { receiverEscape }),
                 })
               : recordBindingEffect(binding.memberWrites, {
                   receiverIdentity: definiteReceiver ? "definite" : "possible",
@@ -2156,7 +2165,7 @@ export function* collectSemanticMemberMutationsSteps(
         t.isOptionalMemberExpression(expression)) &&
       !state.retainedGlobalCallReceivers.has(expression.object)
     )
-      markEscaped(expression.object, mutation);
+      markValue(expression.object, [], new Set(), "receiver-escape", mutation);
   };
   const markTarget = (node: t.Node, mutation: t.Node): void => {
     const sources = semanticIterationSources(

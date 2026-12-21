@@ -3,6 +3,7 @@ import { isBuiltin } from "node:module";
 import * as t from "@babel/types";
 
 import type { JavaScriptModuleOrigin } from "./javascriptSemanticIr.js";
+import type { SemanticCapturedSelection } from "./javascriptSemanticProjectedSources.js";
 import {
   resolveSemanticBindingState,
   semanticScopeId,
@@ -85,6 +86,7 @@ interface IntrinsicDependency {
 interface ConvertedBuiltinExport {
   readonly origin: JavaScriptModuleOrigin;
   readonly capture: t.Node;
+  readonly receiverCapture?: SemanticCapturedSelection;
   readonly conversionCall: t.CallExpression;
 }
 
@@ -941,6 +943,23 @@ export const createSemanticModuleInterop = (
     const [selected, ...rest] = [...record.origin.importedPath, ...members];
     const capture =
       members.length === 0 ? (record.lastMemberCapture ?? node) : node;
+    const receiverDepth =
+      record.origin.importedPath.length -
+      (record.origin.importedPath[0] === "default" ? 1 : 0);
+    const lookup = {
+      capture,
+      conversionCall: record.conversionCall,
+      ...(members.length > 0 &&
+      receiverDepth > 0 &&
+      record.lastMemberCapture !== undefined
+        ? {
+            receiverCapture: {
+              at: record.lastMemberCapture,
+              depth: receiverDepth,
+            },
+          }
+        : {}),
+    };
     if (selected === "default")
       return record.defaultIsModule &&
         !intrinsicPrototypeMemberMayHaveChanged(
@@ -951,16 +970,14 @@ export const createSemanticModuleInterop = (
         )
         ? {
             origin: { ...record.origin, importedPath: rest },
-            capture,
-            conversionCall: record.conversionCall,
+            ...lookup,
           }
         : undefined;
     return selected === undefined || record.defaultOnly
       ? undefined
       : {
           origin: { ...record.origin, importedPath: [selected, ...rest] },
-          capture,
-          conversionCall: record.conversionCall,
+          ...lookup,
         };
   };
 

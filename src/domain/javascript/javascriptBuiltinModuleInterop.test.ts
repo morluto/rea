@@ -660,6 +660,38 @@ describe("Unproven builtin module interop", () => {
     expect(origins("saved")).toEqual([]);
   });
 
+  it("checks a converted path namespace slot before using its builtin methods", () => {
+    const source = `${TYPESCRIPT_IMPORT_DEFAULT}
+      const paths = __importDefault(require("path"));`;
+    const preload = windowWithPreload("paths.default.posix");
+    expect(preloads(`${source}${preload}`)).toEqual(["preload.js"]);
+    expect(
+      preloads(`${source} const saved = paths.default.posix;
+        paths.default.posix = { join: custom }; ${windowWithPreload("saved")}`),
+    ).toEqual(["preload.js"]);
+    expect(
+      preloads(`${source} paths.default.posix = { join: custom }; ${preload}`),
+    ).toEqual([null]);
+    expect(
+      preloads(`${source} const saved = paths.default;
+        paths.default.posix = { join: custom }; ${windowWithPreload("saved.posix")}`),
+    ).toEqual([null]);
+  });
+
+  it("preserves the escape of a separate builtin passed as a receiver method argument", () => {
+    const source = `${TYPESCRIPT_IMPORT_DEFAULT}
+      const p = __importDefault(require("process"));
+      const cp = require("child_process");
+      function patch(other) { other.spawn = custom; }`;
+    const laterCall = `setImmediate(() => { cp.spawn("tool"); });`;
+    expect(
+      spawns(`${source} p.default.nextTick(() => {}, 0); ${laterCall}`),
+    ).toBe(1);
+    expect(
+      spawns(`${source} p.default.nextTick(patch, cp); ${laterCall}`),
+    ).toBe(0);
+  });
+
   it("leaves captured and deferred intrinsic replacements unresolved", () => {
     expect(
       spawns(
