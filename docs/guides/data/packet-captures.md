@@ -144,24 +144,33 @@ Representative selected-field output is charged about 17 to 28 bytes per
 character. A refusal is a typed `adjustable_budget` naming the setting, keeps
 the producer output, and can be retried after `update_analysis_settings`.
 
-Each capture/recording operation accepts `producer_limits` with positive safe
+`inspect_packet_capture` accepts `producer_limits` with positive safe
 integer overrides: `input_bytes`, `output_bytes`, `command_timeout_ms`,
 `address_space_bytes`, `file_bytes`, and `cpu_seconds`. The wall-clock timeout
 is at most 2,147,483,647 milliseconds, matching Node timers. Omitted fields keep
-the defaults above. Discovery accepts the same controls except `input_bytes`,
-since it does not read a capture or recording. Packet field discovery defaults
-to 32 MiB output rather than 4 MiB.
+the defaults above, except that an omitted `output_bytes` follows the shared
+[`producer.output_bytes`](../../reference/limits-and-recovery.md#session-default-for-producer-output)
+session setting: a per-call `producer_limits.output_bytes` wins, then the
+runtime override from `update_analysis_settings`, then the
+`REA_PRODUCER_OUTPUT_BYTES` launch seed, then the 4 MiB default.
+`inspect_packet_fields` accepts the same controls except `input_bytes`,
+since it does not read a capture. Its `output_bytes` defaults to 32 MiB and
+is not covered by the shared setting.
 
 CLI supplies this object as JSON with `--producer-limits`, for example
 `--producer-limits '{"input_bytes":67108864,"output_bytes":8388608,"cpu_seconds":60}'`.
 Values apply to the next call without restarting REA. Effective native ceilings
-still preserve any tighter inherited soft and hard limit. Errors identify the
-exhausted producer control in `details.limit` (`parameter:
-"producer_limits.<field>"`, with its effective value and default) and retain
-partial output and cleanup status; follow
-that repair after cleanup settles. Raising producer budgets does not raise
-separate parser representations, transport buffers or external client deadlines.
-Never truncate the selected artifact to fit an input budget.
+still preserve any tighter inherited soft and hard limit. An exhausted budget
+reports its control in `details.limit` and retains partial output and cleanup
+status; follow that repair after cleanup settles. The non-output controls
+report `parameter: "producer_limits.<field>"` with their effective value and
+default. An exhausted capture `output_bytes` reports the `producer.output_bytes`
+setting with `parameter: "producer_limits.output_bytes"` and the `source` of the
+value in force, so its recovery names both the call field and the setting.
+Field discovery keeps the parameter shape of its separate 32 MiB control.
+Raising producer budgets does not raise separate parser representations,
+transport buffers or external client deadlines. Never truncate the selected
+artifact to fit an input budget.
 
 ## Verification
 
@@ -218,8 +227,9 @@ proof that the field appears in a selected recording.
 The adapter uses the documented `tshark -G fields` grammar under its existing
 private empty profile and Linux process limits. TShark 4.6.9's full glossary was
 measured at 22,303,197 bytes; discovery defaults to **32 MiB** combined command
-output (capture inspection defaults to **4 MiB**); `producer_limits.output_bytes`
-can change either request budget. Parsing walks lines once and builds detached
+output (capture inspection uses the shared `producer.output_bytes` setting,
+whose default is **4 MiB**); `producer_limits.output_bytes` can change either
+request budget. Parsing walks lines once and builds detached
 records for the whole glossary, bounded by the cache retention caps (**64 MiB**
 source bytes, **1,000,000** records); a glossary over those caps is not retained
 and instead falls back to a single-pass selection that constructs objects only

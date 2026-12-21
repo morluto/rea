@@ -284,10 +284,15 @@ On the CLI, `--detail summary` and `--view` require `--evidence_output`.
 - Apktool's retained stdout and stderr are bounded by
   `producer_limits.output_bytes` (CLI `--producer-limits` as JSON text),
   default 4194304 bytes (4 MiB), at most the JavaScript string limit. An
-  exceeded budget reports `resource_constraint` with `details.limit` naming
-  `producer_limits.output_bytes`, its effective value and default; raise it
-  on the next decode. It does not raise `decode_timeout_ms` or the version
-  probe.
+  omitted field follows the shared
+  [`producer.output_bytes`](../../reference/limits-and-recovery.md#session-default-for-producer-output)
+  session setting (per-call value, runtime setting, launch seed, then the
+  4 MiB default), clamped to that maximum. An exceeded budget reports
+  `resource_constraint` with `details.limit` naming
+  `producer_limits.output_bytes` and its effective value; when the value comes
+  from the runtime override or launch seed, the limit identifies the
+  `producer.output_bytes` setting and its `source`. Raise it on the next
+  decode. It does not raise `decode_timeout_ms` or the version probe.
 - The version probe waits 20000 ms and retains 65536 bytes. This release has
   no runtime override for that probe. `decode_timeout_ms` does not raise it.
 - Manifest reads are bounded to 512 KiB before decoding UTF-8. Strings XML
