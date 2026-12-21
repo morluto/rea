@@ -7,7 +7,12 @@ import { setJsonProperty } from "../kernel/setJsonProperty.js";
 export const MAX_JSON_DEPTH = 1000;
 
 export type JsonValue =
-  string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+  | string
+  | number
+  | boolean
+  | null
+  | JsonValue[]
+  | { [key: string]: JsonValue };
 
 export const equalJsonValues = (
   left: JsonValue | undefined,
