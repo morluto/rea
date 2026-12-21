@@ -55,11 +55,15 @@ not a signature or a claim that every optional provider has been verified.
 
 ## Prepare a directory on a build machine
 
-Use Windows x64, the pinned development toolchain, and a clean locked dependency
-installation. Build REA following CONTRIBUTING.md. Prepare the Windows native
-artifact using the existing Windows native build lane. Obtain and verify the
-official Node.js Windows x64 archive for the version in `.nvmrc`, then extract it.
-The builder consumes that local distribution and does not download Node.
+Use Windows x64 and the pinned development toolchain. Before packaging,
+prepare the native addon and its manifest. Follow the
+[Linux build procedure](https://github.com/morluto/rea/blob/main/native/windows/README.md#build)
+for your checkout, or
+[restore a compatible artifact](https://github.com/morluto/rea/blob/main/native/windows/README.md#restore-the-artifact-in-a-source-checkout)
+for a checkout that matches a published release.
+
+Download and verify the official Node.js Windows x64 archive for the version
+in `.nvmrc`. Extract it and pass its directory to the packager.
 
 ```powershell
 $nodeVersion = (Get-Content .nvmrc).Trim()

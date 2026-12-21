@@ -62,6 +62,23 @@ await test("contributors search stays usable when translations fail", async (t) 
     false,
   );
   assert.equal(await status.textContent(), "Contributors: 1");
+  for (const handle of [
+    "@Alice",
+    "＠Alice",
+    "＠Ａｌｉｃｅ",
+    "@ALİCE",
+    "ALI\u0307CE",
+    "alıce",
+  ]) {
+    await input.fill(handle);
+    assert.equal(await input.inputValue(), handle);
+    assert.deepEqual(
+      await page.locator("[data-contributor]:visible").allTextContents(),
+      ["alice"],
+      handle,
+    );
+    assert.equal(await status.textContent(), "Contributors: 1");
+  }
   await input.fill("nobody");
   assert.equal(
     await page.locator("[data-contributors-empty]").isVisible(),
@@ -153,4 +170,27 @@ await test("contributors can be filtered when the document language is unknown",
   });
   await input.fill("@alice");
   assert.equal(await status.textContent(), "Contributors: 1");
+});
+
+await test("typed GitHub handles keep their leading at sign in RTL editions", async (t) => {
+  const page = await contributorsPage(t, (route) => route.abort());
+  await page.goto(origin + "/");
+  await page.addStyleTag({
+    path: fileURLToPath(new URL("public/assets/styles.css", import.meta.url)),
+  });
+  await page.evaluate(() => {
+    document.documentElement.dir = "rtl";
+    document.querySelector("[data-contributors-search]").className =
+      "contributors-search";
+    document.querySelector("#contributor-search").placeholder =
+      "اسم المستخدم على GitHub";
+  });
+  const input = page.getByRole("searchbox");
+  const direction = () =>
+    input.evaluate((node) => getComputedStyle(node).direction);
+  assert.equal(await direction(), "rtl");
+  await input.fill("@alice");
+  assert.equal(await direction(), "ltr");
+  await input.fill("");
+  assert.equal(await direction(), "rtl");
 });

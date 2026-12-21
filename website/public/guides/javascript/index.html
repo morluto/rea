@@ -143,7 +143,7 @@
           <a href="../../get-started/" class="nav-start">Get started</a>
           <a href="../../showcase/">Showcases</a>
           <a href="../../blog/">Blog</a>
-          <a href="../../guides/" aria-current="page">Guides</a>
+          <a href="../../guides/" aria-current="true">Guides</a>
           <a href="../../contributors/">Contributors</a>
         </nav>
         <div class="header-social">
@@ -483,11 +483,12 @@ document.querySelector(&quot;#export&quot;).addEventListener(&quot;click&quot;, 
                 </button>
               </div>
               <pre><code id="javascript-command">npx -y rea-agents@latest analyze-javascript-application \
-  /absolute/path/to/notes-example --json</code></pre>
+  "/absolute/path/to/notes-example" --detail complete --json &gt; notes-evidence.json</code></pre>
             </div>
             <p>
-              Replace the path with the folder you unzipped. You should find one
-              IPC channel and one matching handler in
+              Run this outside the unzipped folder and replace the path with
+              that folder's path. Open <code>notes-evidence.json</code> to see
+              one IPC channel and one matching handler in
               <code>normalized_result.summary.ipc</code>. Source locations are
               in <code>normalized_result.graph</code>.
             </p>
@@ -499,6 +500,31 @@ document.querySelector(&quot;#export&quot;).addEventListener(&quot;click&quot;, 
           </section>
           <section class="article-section" id="next">
             <h2>Inspect the CSV writer</h2>
+            <p>From the same directory, trace <code>notes:export</code>.</p>
+            <div class="code-block">
+              <div class="code-header">
+                <span>Trace the export channel</span
+                ><button
+                  class="copy-button"
+                  type="button"
+                  data-copy="javascript-trace-command"
+                  aria-label="Copy the export channel trace"
+                >
+                  Copy
+                </button>
+              </div>
+              <pre><code id="javascript-trace-command">node -p 'JSON.stringify({
+  application: require("./notes-evidence.json"),
+  seed: {kind: "channel", value: "notes:export"},
+  direction: "both"
+})' | npx -y rea-agents@latest trace-application-feature - --json &gt; notes-trace.json</code></pre>
+            </div>
+            <p>
+              In <code>notes-trace.json</code>, look in
+              <code>normalized_result.graph.nodes</code> for the channel and
+              handler. Their observations give source ranges in
+              <code>preload.js:4</code> and <code>main.js:8</code>.
+            </p>
             <blockquote class="prompt">
               <p>
                 Follow <code>notes:export</code> to its handler. Which inputs

@@ -45,7 +45,7 @@ import org.xml.sax.InputSource;
 
 class ReaJadxBridge {
   static final String BRIDGE_NAME = "rea-jadx-bridge";
-  static final String BRIDGE_VERSION = "12";
+  static final String BRIDGE_VERSION = "13";
   private static final int DEFAULT_MAX_EXTERNAL_CALLER_INDEX_ENTRIES = 4096;
   private static final Gson JSON = new Gson();
   private final SessionHolder holder;
@@ -606,10 +606,17 @@ class ReaJadxBridge {
                 sigBuilder.append("): ").append(method.getReturnType().toString());
                 signature = sigBuilder.toString();
               }
+              List<String> accessFlags = new ArrayList<>(5);
+              if (isAbstract) accessFlags.add("abstract");
+              if (method.getAccessFlags().isBridge()) accessFlags.add("bridge");
+              if (isNative) accessFlags.add("native");
+              if (method.getAccessFlags().isStatic()) accessFlags.add("static");
+              if (method.getAccessFlags().isSynthetic()) accessFlags.add("synthetic");
               Map<String, Object> methodSummary = Map.of(
                   "name", name, "raw_name", rawName, "signature", signature,
                   "dex_descriptor", descriptor,
-                  "is_constructor", method.isConstructor(), "def_pos", 0);
+                  "is_constructor", method.isConstructor(),
+                  "access_flags", List.copyOf(accessFlags), "def_pos", 0);
               methods.add(new MethodSnapshot(method, name, rawName, shortId, overloadIndex,
                   bodyAbsenceMarkers, methodSummary));
               methodSummaries.add(methodSummary);

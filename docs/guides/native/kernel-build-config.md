@@ -62,9 +62,17 @@ list leaves the option states unknown. With only the marker, or with
 `1f 00` after it, REA skips that candidate and reports `absent` if it finds
 no other candidate.
 
-REA also skips complete members followed by unrelated bytes. Framing is
-incomplete when the search ends before reading the full closing marker
-immediately after the member. When `IKCFG_ST`, gzip magic, and a later `IKCFG_ED` frame
+Check the closing marker even when `config.reason` is
+`config_gzip_truncated`. The gzip member itself can be complete.
+For example, take a file containing only `IKCFG_ST`, a valid gzip member
+for `CONFIG_A=y` followed by a newline, and the closing marker `IKCFG_ED`.
+
+- Removing the final `D` leaves the config `incomplete` with that reason
+  and `partial` coverage. Removing the whole closing marker does the same.
+- Inserting a NUL between the member and the full marker makes REA skip
+  the candidate. The config is `absent` with `complete` coverage.
+
+When `IKCFG_ST`, gzip magic, and a later `IKCFG_ED` frame
 a member that does not decode, a deflate stream cut off by that marker, a
 member that fails its CRC-32 or ISIZE check, or text that fails the grammar,
 the config is `malformed` with coverage
@@ -127,7 +135,16 @@ to all option lines before filtering.
 
 A file with `HdrS` at offset `0x202` is an x86 setup header. From boot
 protocol 2.08, `payload_offset` and `payload_length` locate the compressed
-kernel after the `(setup_sects + 1) * 512` setup code. `payload` reports the
+kernel after the setup code. To find the payload in the original file,
+read `setup_sects` at `0x1F1` and substitute 4 if the stored byte is
+zero. Then add `payload_offset` to `(setup_sects + 1) * 512`.
+
+For example, with `payload_offset` set to 16, both a zero byte and an
+explicit 4 give `payload.offset: 2576`. Looking for the gzip header at
+528 would put you inside the setup code. Check the reported offset
+before concluding that the payload has an unknown codec.
+
+`payload` reports the
 container, codec, file range, and inflated length. A gzip payload is inflated
 within `max_payload_bytes` and the inflated bytes are searched. Locations in
 those bytes have `space: "inflated_payload"` and are offsets in the inflated

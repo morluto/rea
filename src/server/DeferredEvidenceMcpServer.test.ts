@@ -106,6 +106,8 @@ const fixture = async (
   } = {},
 ) => {
   const calls = vi.fn<(n: number, context: ServerContext) => void>();
+  const validated = vi.fn<(n: number) => void>();
+  const canonicalInput = input.superRefine(({ n }) => validated(n));
   const closed = vi.fn();
   let loads = 0;
   const canonicalOutput = options.unionOutput
@@ -140,7 +142,7 @@ const fixture = async (
         target.registerTool(
           "fixture",
           {
-            inputSchema: input,
+            inputSchema: canonicalInput,
             outputSchema: canonicalOutput,
             _meta: familyMeta,
           },
@@ -209,6 +211,7 @@ const fixture = async (
     client,
     serverTransport,
     calls,
+    validated,
     closed,
     loads: () => loads,
   };
@@ -521,7 +524,7 @@ it("does not execute a tool cancelled while canonical loading is pending", async
   }
 });
 
-it("keeps an independent caller alive when its peer cancels during shared loading", async () => {
+it("validates only the independent caller when its peer cancels during shared loading", async () => {
   const startup = phaseGate();
   const f = await fixture({ startup });
   const secondRequest = phaseArrival();
@@ -541,7 +544,10 @@ it("keeps an independent caller alive when its peer cancels during shared loadin
   };
   const controller = new AbortController();
   const a = f.client
-    .callTool({ name: "fixture", arguments: {} }, { signal: controller.signal })
+    .callTool(
+      { name: "fixture", arguments: { n: 7 } },
+      { signal: controller.signal },
+    )
     .catch(() => undefined);
   const pending: Promise<unknown>[] = [a];
   try {
@@ -557,6 +563,7 @@ it("keeps an independent caller alive when its peer cancels during shared loadin
     startup.release();
     await a;
     expect((await b).structuredContent).toEqual({ n: 8 });
+    expect(f.validated.mock.calls).toEqual([[8]]);
     expect(f.calls).toHaveBeenCalledTimes(1);
     expect(f.loads()).toBe(1);
   } finally {

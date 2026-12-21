@@ -141,7 +141,8 @@ input span; trailing junk and concatenated streams are refused.
 Plaintext expansion has an aggregate archive-derived budget. Exceeding a budget
 returns a resource failure.
 
-Supported final Python bytecode magic values cover Python 3.7 through 3.15.
+PYZ decoding accepts one pinned CPython bytecode magic per minor version
+from 3.7 through 3.15. The 3.15 pin is 3666, observed in CPython 3.15.0b3.
 Supported marshal directory values are lists, tuples, strings, integers and
 bytes, including interned Unicode strings used for module names. Unicode strings
 use CPython's UTF-8 `surrogatepass` encoding, preserving lone surrogate code
@@ -161,6 +162,11 @@ is unknown.
 The directory declares compressed module lengths, so uncompressed declared
 sizes and source spans inside decoded data remain unknown.
 
+A PYZ member whose four-byte `PYZ\0` signature is present but whose 12-byte
+header is incomplete fails the inventory as `truncated`; a member shorter than
+that signature or with a foreign signature fails as `malformed`. Neither case
+leaves the member opaque.
+
 PYZ modules receive a derived 16-byte `.pyc` header from their own supported
 magic. CArchive scripts receive that header only when every sibling PYZ magic
 and the cookie's Python version agree. Under the same agreement, CArchive
@@ -172,6 +178,26 @@ file is valid. `bytecode_magic` and graph derivation edges identify synthesized
 headers; member digests cover the resulting derived files. These headers do not
 establish successful execution or decompilation.
 
+To explain a size difference, run
+`rea inspect-artifact ./app --detail complete --json`. In the
+`inventory_artifact` substep's `evidence.normalized_result`, match the
+script occurrence to a node by `artifact_id`. Compare the occurrence's
+`declared_size` and `format_metadata.bytecode_header` with the node's
+`size`.
+
+For example, a four-byte CArchive script named `main` sits beside one PYZ
+with Python 3.9 magic `610d0d0a`. Changing only the cookie version gives
+these results for `main`.
+
+| Root `python_version_raw` | `declared_size` | `bytecode_header` | Node `size` |
+| ------------------------- | --------------- | ----------------- | ----------- |
+| 309                       | 4               | `derived`         | 20          |
+| 310                       | 4               | `unknown`         | 4           |
+
+Both inventories report complete traversal. The PYZ module still receives
+its own header in both cases. Check the script's header status before
+comparing its node digest with the original script bytes.
+
 The nonempty CArchive Python module `pyimod00_crypto_key` (`m`/`M`) is recorded
 as an encryption marker; a same-named data file or script is not. Affected
 PYZ blobs are reported without decoding; extraction refuses encrypted entries.
@@ -182,7 +208,23 @@ The marker also applies to nonempty legacy namespace payloads. Empty namespaces
 have no payload to encrypt and retain a null encryption source.
 
 Detection searches the last 16 MiB for a cookie, allowing a trailing macOS code
-signature within that bound. Any trailing bytes after the cookie leave
+signature within that bound. When the `MEI` cookie signature (`4d 45 49 0c 0b 0a
+0b 0e`) is present but the file ends before the common 24-byte cookie fields,
+the reader reports `truncated` with the available and required byte counts. A
+complete common header can size a layout 2.1 cookie at 88 bytes; ending after
+those 24 bytes reports `24 of 88 bytes available`. A file shorter than the
+signature, or with a different signature, has no admitted cookie. A complete
+common header whose declared package dimensions are invalid is `malformed`.
+These cookie diagnostics describe the reader. Check
+`normalized_result.subject.root_format` before interpreting
+`rea inspect-artifact ./app --detail complete --json`. For example, a
+minimal ELF executable ending in just the eight signature bytes can
+still be inspected as `elf` with a root-only inventory. If the same
+eight bytes follow a valid CArchive cookie, the search continues past
+them to the valid cookie. The format is then `pyinstaller` and the
+limitation counts eight trailing bytes.
+
+Any trailing bytes after the cookie leave
 traversal coverage unknown, with a limitation naming their count and offset,
 because the reader does not account for a trailing code signature or carrier
 metadata; members are still inventoried. Another valid cookie before the

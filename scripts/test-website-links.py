@@ -1,7 +1,9 @@
 """Exercise how external website links are prepared for transport."""
 
 import importlib.util
+import os
 from pathlib import Path
+from stat import S_IMODE
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -141,6 +143,17 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
                 AUDIT.AuthoredReference("website/public/map.svg", "//cdn.example/map.png"),
             })
 
+    def test_audit_keeps_markdown_links_after_excessive_yaml_nesting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            guide = root / "website/guide.md"
+            guide.parent.mkdir()
+            nested = "[" * 1200 + "1" + "]" * 1200
+            guide.write_text(f"---\nextra: {nested}\n---\n\n[Guide](https://example.org/guide)\n")
+            self.assertIn("https://example.org/guide", AUDIT.external_links(root).links)
+            guide.write_text("---\ntitle: '[Example](https://example.org/hidden)'\n---\n[Guide](https://example.org/guide)")
+            self.assertEqual(list(AUDIT.external_links(root).links), ["https://example.org/guide"])
+
     def test_audit_keeps_valid_links_after_unreadable_text_sources(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -164,6 +177,46 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
             self.assertEqual(item["status"], "unknown")
             self.assertIn("cannot read", item["reason"])
             self.assertNotIn(str(root), item["reason"])
+
+    def test_audit_report_survives_an_interrupted_write(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            report = root / "report.json"
+            report.write_text("[]")
+            write = Path.write_text
+
+            def partial_write(path, text, **kwargs):
+                write(path, text[:1], **kwargs)
+                raise OSError("disk full")
+
+            with (
+                patch.object(AUDIT.sys, "argv", ["audit-website-links.py", "--report", str(report)]),
+                patch.object(AUDIT, "external_links", return_value=AUDIT.ExternalLinkDiscovery({}, [])),
+                patch.object(Path, "write_text", partial_write),
+                self.assertRaisesRegex(OSError, "disk full"),
+            ):
+                AUDIT.main()
+            self.assertEqual(report.read_text(), "[]")
+            self.assertEqual(list(root.iterdir()), [report])
+
+    @unittest.skipIf(os.name == "nt", "requires POSIX file permissions")
+    def test_audit_replacement_keeps_existing_report_permissions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "report.json"
+            report.write_text('[{"status": "old"}]', encoding="utf-8")
+            report.chmod(0o600)
+            previous_umask = os.umask(0o022)
+            try:
+                with (
+                    patch.object(AUDIT.sys, "argv", ["audit-website-links.py", "--report", str(report)]),
+                    patch.object(AUDIT, "external_links", return_value=AUDIT.ExternalLinkDiscovery({}, [])),
+                ):
+                    self.assertEqual(AUDIT.main(), 0)
+            finally:
+                os.umask(previous_umask)
+
+            self.assertEqual(report.read_text(encoding="utf-8"), "[]\n")
+            self.assertEqual(S_IMODE(report.stat().st_mode), 0o600)
 
     def test_audit_report_keeps_skipped_sources(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -325,6 +378,18 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
             sha = "a" * 40
             self.assertEqual(AUDIT.probe_url(f"https://github.com/example/project/tree/{sha}")["status"], "ok")
 
+    def test_authenticated_repository_lookup_does_not_imply_public_access(self):
+        for payload, status in (
+            ({"private": True}, "broken"),
+            ({"visibility": "private"}, "broken"),
+            ({"visibility": "internal", "private": False}, "broken"),
+            ({"visibility": "public", "private": False}, "ok"),
+        ):
+            with self.subTest(payload=payload), patch.object(AUDIT, "github_api", return_value=payload) as lookup:
+                report = AUDIT.probe_url("https://github.com/example/project")
+                self.assertEqual(report["status"], status)
+                lookup.assert_called_once_with("repos/example/project")
+
     def test_repository_urls_keep_the_repository_lookup(self):
         sha = "a" * 40
         for value, endpoint, response in (
@@ -427,6 +492,17 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
                 self.assertIn("empty ref", report["reason"])
                 lookup.assert_not_called()
 
+    def test_symlink_evidence_does_not_confirm_a_github_directory(self):
+        sha = "a" * 40
+        for route, expected in (("tree", "unknown"), ("blob", "ok"), ("raw", "ok")):
+            with self.subTest(route=route), patch.object(
+                AUDIT, "github_api", return_value={"type": "symlink", "target": "../docs"}
+            ):
+                report = AUDIT.probe_url(f"https://github.com/example/project/{route}/{sha}/link")
+                self.assertEqual(report["status"], expected)
+                if route == "tree":
+                    self.assertIn("symlink", report["reason"])
+
     def test_github_tree_routes_require_a_directory(self):
         sha = "a" * 40
         base = f"https://github.com/example/project/tree/{sha}"
@@ -485,6 +561,29 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
 
 
 class WebsiteHtmlDiscoveryChecks(unittest.TestCase):
+    def test_repository_targets_in_active_html_styles(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            raw = "https://raw.githubusercontent.com/morluto/rea/main/website/public/"
+            (site / "index.html").write_text(
+                f'<style>@import "{raw}theme.css";</style>'
+                f'<div style="background:url({raw}photo.png)"></div>'
+                f'<svg><style>path {{ fill:url({raw}colors.svg#blue) }}</style></svg>'
+                f'<style type="text/plain">p {{ background:url({raw}plain.png) }}</style>'
+                f'<template><div style="background:url({raw}inert.png)"></div></template>'
+            )
+            files = ("theme.css", "photo.png", "colors.svg")
+            self.assertCountEqual(VERIFY.check_repository_links(root), [
+                f"website/public/index.html: missing repository file: {raw}{name}"
+                for name in ("theme.css", "photo.png", "colors.svg#blue")
+            ])
+            for name in files:
+                (site / name).touch()
+            (site / "colors.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><g id="blue"/></svg>')
+            self.assertEqual(VERIFY.check_repository_links(root), [])
+
     def test_mixed_case_html_reaches_site_repository_and_external_checks(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -497,7 +596,7 @@ class WebsiteHtmlDiscoveryChecks(unittest.TestCase):
                 f'<a href="{repo}">Source</a><a href="{external}">Guide</a><img src="absent.png">'
             )
             errors = VERIFY.check_site(site)[3]
-            self.assertFalse(any(error.startswith("Guide.HtMl: needs") for error in errors))
+            self.assertTrue(any(error.startswith("Guide.HtMl: needs") for error in errors))
             self.assertIn("Guide.HtMl: missing local target: absent.png", errors)
             self.assertIn("index.html: missing HTML fragment: Guide.HtMl#absent", errors)
             self.assertEqual(VERIFY.check_repository_links(root), [
@@ -617,6 +716,25 @@ class WebsiteMarkdownReferenceChecks(unittest.TestCase):
 
 
 class WebsiteMetaRefreshReferenceChecks(unittest.TestCase):
+    def test_refresh_keyword_is_case_insensitive_but_not_trimmed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            (site / "index.html").write_text(
+                '<meta http-equiv=" REFRESH" content="0; url=ignored.html">'
+                '<meta http-equiv="Refresh&#9;" content="0; url=https://example.org/ignored">'
+                '<meta http-equiv="refresh&nbsp;" content="0; url=also-ignored.html">'
+                '<meta http-equiv="ReFrEsH" content=" 1; url=missing.html">',
+                encoding="utf-8",
+            )
+            errors = VERIFY.check_site(site)[3]
+            links = AUDIT.external_links(root).links
+        self.assertEqual([error for error in errors if "missing local target" in error], [
+            "index.html: missing local target: missing.html",
+        ])
+        self.assertEqual(links, {})
+
     def test_meta_refresh_targets_are_local_references(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

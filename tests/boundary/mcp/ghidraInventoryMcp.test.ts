@@ -209,7 +209,7 @@ it("retains byte-search coverage and rejects malformed pages before creating Evi
 it("projects cancelled byte searches as typed failures without successful partial Evidence", async () => {
   const harness = await connectGhidraMcp("byte-search-cancelled", () =>
     Promise.resolve(
-      err(new GhidraSessionError("cancelled", "Search cancelled")),
+      err(GhidraSessionError.create("cancelled", "Search cancelled")),
     ),
   );
   try {

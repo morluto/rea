@@ -53,8 +53,8 @@ MCP's `open_binary` can select an incomplete file. In both the CLI and MCP,
 inspection and extraction report `truncated` with `available_bytes` and
 `required_bytes` in two cases.
 
-- Below 27 bytes, the file ends immediately after `DfuSe` or has version 1
-  after that signature. The minimum is 27 bytes.
+- Below 27 bytes, the file ends within or immediately after `DfuSe`, or
+  has version 1 after the signature. The minimum is 27 bytes.
 - At 27 bytes or more, the file starts with `DfuSe` and version 1, lacks a
   valid suffix and ends before `DFUImageSize`. REA reports the declared size
   as `required_bytes`.
@@ -65,6 +65,8 @@ suffix can go unrecognized. Obtain the complete update from its source
 before retrying.
 
 Recognition uses file bytes. The container formats are `uf2` and `dfuse`.
+When a file contains only `D`, general artifact recognition selects `dds`
+because that byte also starts the DDS signature.
 
 ## UF2 regions and metadata
 
@@ -100,7 +102,7 @@ Root `format_metadata` (`uf2`) records:
 | `block_count`, `trailing_bytes`                            | Complete 512-byte blocks, and bytes after the last complete block                                                                     |
 | `invalid_block_count`                                      | Blocks with a wrong magic number, a payload over 476 bytes, an MD5-flagged payload over 452 bytes, or a payload that wraps past 4 GiB |
 | `flash_block_count`                                        | Valid main-flash blocks, the only source of region bytes                                                                              |
-| `not_main_flash_block_count`, `file_container_block_count` | Blocks with flag `0x1`, and blocks with flag `0x1000`                                                                                 |
+| `not_main_flash_block_count`, `file_container_block_count` | Blocks with flag `0x1000` as file containers, otherwise blocks with flag `0x1` as not main flash; both still contribute numbering     |
 | `md5_block_count`, `extension_tag_block_count`             | Blocks that declare an MD5 flash region (`0x4000`) or extension tags (`0x8000`)                                                       |
 | `family_count`, `family_name_registry`                     | Distinct familyIDs among main-flash blocks, and the registry revision of `family_name`                                                |
 | `numbering_group_count`                                    | Groups of valid blocks that share a familyID (or none) and a declared block count                                                     |
@@ -141,6 +143,22 @@ are complete on their own. The reader preserves their bytes and payload regions
 and explains this exception in a limitation. A group containing an ordinary
 absolute block still needs its declared block numbers.
 
+### Distinguish repeated numbers from repeated writes
+
+Compare `repeated_block_count` with `duplicate_bytes` before discarding
+a block as a resend. Suppose two main-flash blocks in one family each
+declare a block count of two and carry the same four bytes.
+
+| Block numbers | Target addresses   | `repeated_block_count` | `duplicate_bytes` | `data_bytes` |
+| ------------- | ------------------ | ---------------------- | ----------------- | ------------ |
+| 0, 0          | `0x1000`, `0x1004` | 1                      | 0                 | 8            |
+| 0, 1          | `0x1000`, `0x1000` | 0                      | 4                 | 4            |
+
+In the first case, dropping the second block would lose four bytes.
+Coverage is unknown because number 1 is missing. In the second case
+both numbers are present and coverage can be complete even though the
+second block adds no new bytes.
+
 ## UF2 facts, limitations and failures
 
 | Situation                                                     | Outcome                                                                                        |
@@ -155,7 +173,7 @@ absolute block still needs its declared block numbers.
 | An invalid block                                              | Excluded; coverage is unknown and a limitation names the first one and its offset              |
 | A partial final block                                         | Excluded; coverage is unknown and the file may be truncated                                    |
 | Block numbers at or above the block count                     | Payloads are kept; coverage is unknown                                                         |
-| Not-main-flash blocks (`0x1`)                                 | Excluded from regions; their count and payload byte count are reported; coverage is unaffected |
+| Not-main-flash blocks (`0x1`)                                 | Excluded from regions; count and bytes are reported; their numbering can still change coverage |
 | File-container blocks (`0x1000`)                              | Excluded from regions; their files are not reconstructed, so coverage is unknown               |
 | MD5 (`0x4000`) and extension-tag (`0x8000`) blocks            | Counted and reported as a limitation; neither is decoded or verified                           |
 | Nonzero bytes after the payload of an ordinary block (below)  | Not examined; coverage is unknown and a limitation names the byte count and the first offset   |
@@ -182,11 +200,19 @@ read.
 
 ## DfuSe regions and metadata
 
-Each element is one entry at its own file range, named
+Each nonempty element is one entry at its own file range, named
 `target-<t>/element-<e>-0x<start>-0x<end>.bin` with zero-based target and
 element indexes, for example `target-0/element-0-0x08000000-0x0800ffff.bin`.
 Elements are never merged. Each occurrence's `source_location` is the byte range
 of the element data in the file.
+
+Empty elements retain their positions in the numbering. For example,
+if target 0 starts with an empty element followed by two bytes at address
+`0x10`, inspection and extraction both use
+`target-0/element-1-0x00000010-0x00000011.bin`. The root reports
+`element_count: 2` and `empty_element_count: 1`. Coverage can be
+`complete` with just that one file, or even with no files when every
+element is empty.
 
 Element `format_metadata` (`dfuse-element`) records `target_index`,
 `alternate_setting`, `target_name`, `element_index`, `start_address`,
@@ -205,6 +231,22 @@ Root `format_metadata` (`dfuse`) records:
 | `overlapping_element_count`                          | Elements that overlap an earlier element in address order within the same alternate setting |
 | `device_version`, `product_id`, `vendor_id`          | `bcdDevice`, `idProduct` and `idVendor` from the suffix                                     |
 | `suffix_crc`, `computed_crc`                         | The stored `dwCRC`, and the same CRC computed over every byte before it                     |
+
+Before using `data_bytes` to estimate how much memory an image covers,
+group the element ranges by `alternate_setting` and count each address
+once within its group. Distinct target names can share a setting.
+For example, suppose targets A and B each contain the same two bytes.
+A starts at `0x10` in setting 0.
+
+| B's setting | B's start | `data_bytes` | `overlapping_element_count` | Distinct addressed bytes |
+| ----------- | --------- | ------------ | --------------------------- | ------------------------ |
+| 0           | `0x10`    | 4            | 1                           | 2                        |
+| 1           | `0x10`    | 4            | 0                           | 4                        |
+| 0           | `0x12`    | 4            | 0                           | 4                        |
+
+All three inventories retain both files with `complete` coverage. Only
+the first reports an overlap, even though the two elements agree on
+every byte in that range.
 
 Recognition already requires `bVersion` 1 and `bcdDFU` `0x011A`, so they are
 not repeated. The DFU suffix CRC is CRC-32 without the final inversion, as

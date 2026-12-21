@@ -1185,7 +1185,8 @@ it("keeps a size-mismatched member unavailable through shared inspection", async
 });
 
 it("stops a streamed XAR inflate before it emits past its allowance", async () => {
-  const inflate = createBoundedXarInflate(16, "PackageInfo");
+  const compressed = deflateSync(Buffer.alloc(1024 * 1024));
+  const inflate = createBoundedXarInflate(16, "PackageInfo", compressed.length);
   let received = 0;
   inflate.on("data", (chunk: Buffer) => {
     received += chunk.length;
@@ -1194,7 +1195,7 @@ it("stops a streamed XAR inflate before it emits past its allowance", async () =
     inflate.on("end", resolve);
     inflate.on("error", reject);
   });
-  Readable.from([deflateSync(Buffer.alloc(1024 * 1024))]).pipe(inflate);
+  Readable.from([compressed]).pipe(inflate);
   await expect(done).rejects.toMatchObject({ reason: "limit" });
   expect(received).toBeLessThanOrEqual(16);
 });
@@ -3308,5 +3309,264 @@ it("destroys a paused memory entry stream when another abort listener stops prop
     waitController.abort();
     stream?.destroy();
     await reader.close();
+  }
+});
+
+it("refuses trailing bytes and concatenated streams in inflateXarMemberBytes while accepting exact zlib streams", () => {
+  const payload = Buffer.from("exact xar payload", "utf8");
+  const deflated = deflateSync(payload);
+  const exact = inflateXarMemberBytes(
+    deflated,
+    "application/x-gzip",
+    1024,
+    "PackageInfo",
+  );
+  expect(exact.ok).toBe(true);
+  if (exact.ok) expect(exact.value.equals(payload)).toBe(true);
+
+  const emptyDeflated = deflateSync(Buffer.alloc(0));
+  const emptyExact = inflateXarMemberBytes(
+    emptyDeflated,
+    "application/zlib",
+    1024,
+    "empty.bin",
+  );
+  expect(emptyExact.ok).toBe(true);
+  if (emptyExact.ok)
+    expect(emptyExact.value.equals(Buffer.alloc(0))).toBe(true);
+
+  for (const [label, input, expectedTrailing] of [
+    ["single zero byte", Buffer.concat([deflated, Buffer.from([0])]), 1],
+    [
+      "multi-byte garbage",
+      Buffer.concat([deflated, Buffer.from("TRAILING_GARBAGE")]),
+      16,
+    ],
+    [
+      "concatenated zlib stream",
+      Buffer.concat([deflated, deflated]),
+      deflated.length,
+    ],
+  ] as const) {
+    const result = inflateXarMemberBytes(
+      input,
+      "application/x-gzip",
+      1024,
+      "PackageInfo",
+    );
+    expect(result.ok, label).toBe(false);
+    if (!result.ok)
+      expect(result.error, label).toMatchObject({
+        kind: "malformed",
+        message: `PackageInfo zlib payload has ${String(expectedTrailing)} trailing byte(s) after the zlib stream`,
+        failure: { field: "gzip" },
+      });
+  }
+
+  const truncated = inflateXarMemberBytes(
+    deflated.subarray(0, deflated.length - 1),
+    "application/x-gzip",
+    1024,
+    "PackageInfo",
+  );
+  expect(truncated.ok).toBe(false);
+  if (!truncated.ok)
+    expect(truncated.error).toMatchObject({
+      kind: "malformed",
+      failure: { field: "gzip" },
+    });
+
+  const overLimitWithTrailing = inflateXarMemberBytes(
+    Buffer.concat([
+      deflateSync(Buffer.alloc(64 * 1024, 0x61)),
+      Buffer.from("X"),
+    ]),
+    "application/x-gzip",
+    1024,
+    "PackageInfo",
+  );
+  expect(overLimitWithTrailing.ok).toBe(false);
+  if (!overLimitWithTrailing.ok)
+    expect(overLimitWithTrailing.error).toMatchObject({
+      kind: "limit",
+      failure: {
+        field: "gzip",
+        limit: { name: "macos_pkg_extracted_size", maximum: 1024 },
+      },
+    });
+});
+
+it("rejects trailing bytes and concatenated streams in createBoundedXarInflate while accepting exact chunked streams", async () => {
+  const payload = Buffer.from("streamed xar payload", "utf8");
+  const deflated = deflateSync(payload);
+  const runStream = async (
+    chunks: readonly Buffer[],
+    maxOutputBytes = 1024,
+  ): Promise<Buffer> => {
+    const archivedBytes = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+    const inflate = createBoundedXarInflate(
+      maxOutputBytes,
+      "Distribution",
+      archivedBytes,
+    );
+    const done = buffer(inflate);
+    Readable.from(chunks).pipe(inflate);
+    return done;
+  };
+
+  expect((await runStream([deflated])).equals(payload)).toBe(true);
+  expect(
+    (
+      await runStream(
+        Array.from({ length: deflated.length }, (_, i) =>
+          deflated.subarray(i, i + 1),
+        ),
+      )
+    ).equals(payload),
+  ).toBe(true);
+
+  for (const [label, chunks, expectedTrailing] of [
+    [
+      "single zero byte in same chunk",
+      [Buffer.concat([deflated, Buffer.from([0])])],
+      1,
+    ],
+    ["trailing garbage in next chunk", [deflated, Buffer.from("EXTRA")], 5],
+    [
+      "byte-by-byte with trailing bytes",
+      Array.from({ length: deflated.length + 2 }, (_, i) =>
+        Buffer.concat([deflated, Buffer.from("XY")]).subarray(i, i + 1),
+      ),
+      2,
+    ],
+    [
+      "concatenated zlib streams in same chunk",
+      [Buffer.concat([deflated, deflated])],
+      deflated.length,
+    ],
+    [
+      "concatenated zlib streams across chunks",
+      [deflated, deflated],
+      deflated.length,
+    ],
+  ] as const) {
+    await expect(runStream(chunks), label).rejects.toMatchObject({
+      reason: "malformed",
+      message: `Distribution zlib payload has at least ${String(expectedTrailing)} trailing byte(s) after the zlib stream`,
+      parseFailure: { field: "gzip" },
+    });
+  }
+
+  await expect(
+    runStream([deflated.subarray(0, deflated.length - 1)]),
+  ).rejects.toMatchObject({
+    reason: "malformed",
+    parseFailure: { field: "gzip" },
+  });
+
+  await expect(
+    runStream(
+      [
+        Buffer.concat([
+          deflateSync(Buffer.alloc(1024 * 1024)),
+          Buffer.from("X"),
+        ]),
+      ],
+      16,
+    ),
+  ).rejects.toMatchObject({ reason: "limit" });
+});
+
+it("refuses zlib XAR members with trailing bytes and reports unknown coverage in MacosPkgArtifactReader", async () => {
+  const distribution = Buffer.from(
+    '<installer-gui-script minSpecVersion="1"><title>Trailing Test</title></installer-gui-script>',
+    "utf8",
+  );
+  const hello = Buffer.from("hello from compressed member\n", "utf8");
+  const validPkg = buildXar({
+    files: [
+      {
+        path: "Distribution",
+        bytes: distribution,
+        encoding: "application/x-gzip",
+      },
+      {
+        path: "hello.txt",
+        bytes: hello,
+        encoding: "application/x-gzip",
+      },
+    ],
+  });
+  const valid = await entriesOf(validPkg, "valid-zlib.pkg");
+  try {
+    expect(valid.coverage).toEqual([
+      { status: "complete", limitations: [ABSENT_STAPLE_LIMITATION] },
+    ]);
+    expect(valid.reader.formatMetadata()?.distribution?.title).toBe(
+      "Trailing Test",
+    );
+    expect(valid.reader.formatMetadata()?.refusals).toEqual([]);
+    const helloEntry = valid.entries.find((e) => e.path === "hello.txt");
+    expect(helloEntry).toBeDefined();
+    expect(
+      (await buffer(await valid.reader.open(helloEntry!))).equals(hello),
+    ).toBe(true);
+  } finally {
+    await valid.reader.close();
+  }
+
+  const trailingPkg = buildXar({
+    files: [
+      {
+        path: "Distribution",
+        bytes: distribution,
+        encoding: "application/x-gzip",
+        archivedPadding: 8,
+      },
+      {
+        path: "hello.txt",
+        bytes: hello,
+        encoding: "application/x-gzip",
+        archivedPadding: 4,
+      },
+    ],
+  });
+  const trailing = await entriesOf(trailingPkg, "member-trailing-zlib.pkg");
+  try {
+    const metadata = trailing.reader.formatMetadata();
+    expect(metadata?.distribution).toBeNull();
+    expect(metadata?.refusals).toEqual([
+      {
+        code: "gzip-inflate",
+        path: "Distribution",
+        message:
+          "Distribution zlib payload has 8 trailing byte(s) after the zlib stream",
+      },
+    ]);
+    expect(trailing.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          ABSENT_STAPLE_LIMITATION,
+          "Distribution zlib payload has 8 trailing byte(s) after the zlib stream",
+        ],
+      },
+    ]);
+    const distEntry = trailing.entries.find((e) => e.path === "Distribution");
+    expect(distEntry).toBeDefined();
+    await expect(trailing.reader.open(distEntry!)).rejects.toBeInstanceOf(
+      ArtifactEntryContentUnavailable,
+    );
+    const helloEntry = trailing.entries.find((e) => e.path === "hello.txt");
+    expect(helloEntry).toBeDefined();
+    const helloStream = await trailing.reader.open(helloEntry!);
+    await expect(buffer(helloStream)).rejects.toMatchObject({
+      reason: "malformed",
+      message:
+        "hello.txt zlib payload has at least 4 trailing byte(s) after the zlib stream",
+      parseFailure: { field: "gzip" },
+    });
+  } finally {
+    await trailing.reader.close();
   }
 });

@@ -12,15 +12,22 @@ must contain a string `auditID` and a recognized stage: `RequestReceived`,
 JSON whitespace and a leading UTF-8 BOM.
 
 ```bash
-rea inspect-artifact /artifacts/audit.jsonl --json
+rea inspect-artifact /artifacts/audit.jsonl --detail complete --json
 ```
+
+Use `--detail complete` to read the inventory inline. Even 32 distinct
+requests with 1 KiB request URIs can put both the Evidence and its summary
+over the default 32,768-byte delivery budget. If a previous call returned
+`delivery.next` without `normalized_result`, follow that call to read the
+saved Evidence. Raising `line_bytes` only changes which lines get parsed.
 
 The format name is `kubernetes-audit-log`. In the `inventory_artifact` substep,
 find the root occurrence with `logical_path: "."`. Its `format_metadata` contains
 the audit inventory. The log declares no child members.
 
 For MCP, select the absolute file path with `open_binary`, then call
-`inspect_artifact` in that session.
+`inspect_artifact` with `detail: "complete"` in that session to read the
+inventory inline.
 
 ## Read the inventory
 
@@ -42,7 +49,40 @@ response outcome (`response_code`, `response_status`, `response_reason`). Each
 entry in `stages` identifies the stage, response code and one-based source
 `line`.
 
-The request's `response_code` is the first non-null code in file order.
+The first interpreted stage in file order supplies the sampled request's
+`verb` and `username`. Later stages can contribute to `verb_counts`
+without filling those fields. For example, save these lines as
+`stages.jsonl` and run `rea inspect-artifact stages.jsonl --detail complete --json`.
+
+```jsonl
+{"auditID":"r","stage":"RequestReceived"}
+{"auditID":"r","stage":"ResponseComplete","verb":"get","user":{"username":"demo"},"responseStatus":{"code":200}}
+```
+
+The histogram counts `get` once. The single sampled request has
+`verb: null` and `username: null`, even though its `response_code` is
+200 from line 2. Check the original lines for that `auditID` before
+concluding that the log lacks a verb or user.
+
+The request's `response_code` is the first code REA can read as a safe
+integer from a JSON number in file order. Check the original
+`responseStatus.code` when a stage reports `null`. The value can be
+present but unusable.
+
+For example, suppose line 1 is `ResponseStarted` and line 2 is
+`ResponseComplete` with code 403 for the same request. Changing only the
+JSON value on line 1 gives these results.
+
+| Line 1 code        | First stage's `response_code` | Request's `response_code` | `response_code_line` |
+| ------------------ | ----------------------------- | ------------------------- | -------------------- |
+| `200.0`            | 200                           | 200                       | 1                    |
+| `"200"`            | `null`                        | 403                       | 2                    |
+| `200.5`            | `null`                        | 403                       | 2                    |
+| `9007199254740992` | `null`                        | 403                       | 2                    |
+
+All four logs have `event_count: 2` and `malformed_line_count: 0`. A
+zero malformed-line count does not establish that every code was read.
+
 `response_code_line` identifies its source even if the four-stage sample
 later drops that line. For example, a repeated `ResponseStarted` on line 4
 can supply the first code (201) and then give up its slot to
@@ -53,8 +93,10 @@ interpreted stage that supplies `impersonatedUser`. `response_status` and
 `response_reason` are taken from the stage that supplies `response_code` (or
 from the first interpreted stage that supplies `responseStatus` when no stage
 supplies a code), so a later `ResponseComplete` stage fills them when earlier
-stages omit them without mixing code and text across different stages or
-overwriting earlier valid facts with `null`.
+stages omit them without mixing code and text across different stages. When
+the stage that supplies the first readable code omits `responseStatus.status`
+or `responseStatus.reason`, REA reports `null` for the omitted field even if
+an earlier stage supplied its text.
 
 For a retained stage, use its `source_range.offset` and `source_range.length` to read the line from
 the same log. The offset counts bytes from zero, including skipped lines.
@@ -108,13 +150,15 @@ up to 16 MiB:
 
 ```bash
 rea inspect-artifact /artifacts/audit.jsonl \
-  --artifact-limits '{"kubernetes_audit_log":{"line_bytes":8388608}}' --json
+  --artifact-limits '{"kubernetes_audit_log":{"line_bytes":8388608}}' --detail complete --json
 ```
 
-For MCP, pass the same policy to `inspect_artifact`:
+For MCP, pass both the line allowance and the delivery setting to
+`inspect_artifact`.
 
 ```json
 {
+  "detail": "complete",
   "artifact_limits": {
     "kubernetes_audit_log": { "line_bytes": 8388608 }
   }
