@@ -5,6 +5,7 @@ import { completeEvidenceClient } from "../../lib/complete-evidence.mjs";
 import { createOwnedMcpStdioTransport } from "../../lib/owned-mcp-stdio.mjs";
 import { withVerifierCleanup } from "../../lib/verifier-cleanup.mjs";
 import {
+  onceConfirmed,
   VerifierFixture,
   withVerifierFixture,
 } from "../../lib/verifier-fixture.mjs";
@@ -79,8 +80,12 @@ export const verifyAndroidBridgeCatalog = async ({
     const client = completeEvidenceClient(
       new Client({ name: "rea-bridge-catalog", version: "1" }),
     );
-    const closeClient = fixture.releaseAfter(() => client.close());
-    const closeTransport = fixture.releaseAfter(() => transport.close());
+    const closeClient = fixture.releaseAfter(
+      onceConfirmed(() => client.close()),
+    );
+    const closeTransport = fixture.releaseAfter(
+      onceConfirmed(() => transport.close()),
+    );
     await withVerifierCleanup(async () => {
       try {
         await client.connect(transport);
@@ -135,6 +140,6 @@ export const verifyAndroidBridgeCatalog = async ({
           { cause },
         );
       }
-    }, [() => fixture.closeEarly([closeClient, closeTransport])]);
+    }, [closeClient, closeTransport]);
   });
 };
