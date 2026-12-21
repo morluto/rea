@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { OwnerCancellation } from "../domain/analysisErrorCore.js";
 import { sanitizeBrowserUrl } from "../domain/browserObservation.js";
 import { isAbortOf } from "../process/SignalAbort.js";
@@ -99,9 +100,9 @@ export const downloadHopperPackage = async (
   const transport = new AbortController();
   const transportReason = {};
   const cancelTransport = () => transport.abort(transportReason);
-  if (selectedSignal.aborted) cancelTransport();
-  else
-    selectedSignal.addEventListener("abort", cancelTransport, { once: true });
+  const abortSubscription = selectedSignal.aborted
+    ? (cancelTransport(), undefined)
+    : addAbortListener(selectedSignal, cancelTransport);
   try {
     progressed(0);
     return await readHopperResponse(url, reported, {
@@ -124,7 +125,7 @@ export const downloadHopperPackage = async (
       });
     throw cause;
   } finally {
-    selectedSignal.removeEventListener("abort", cancelTransport);
+    abortSubscription?.[Symbol.dispose]();
     clearTimeout(overall);
     clearTimeout(stall);
   }

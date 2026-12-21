@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { once } from "node:events";
+import { getEventListeners, once } from "node:events";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -262,3 +262,42 @@ describe("downloadHopperPackage redirect origin", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 });
+
+it.each(["completed", "aborted"] as const)(
+  "disposes the Hopper download transport abort listener after %s",
+  async (scenario) => {
+    const controller = new AbortController();
+    const reason = { caller: "stop hopper download" };
+    const realAny = AbortSignal.any.bind(AbortSignal);
+    let selectedSignal: AbortSignal | undefined;
+    const anySpy = vi
+      .spyOn(AbortSignal, "any")
+      .mockImplementation((signals) => {
+        const composite = realAny(signals);
+        selectedSignal = composite;
+        return composite;
+      });
+    vi.stubGlobal("fetch", async (_url: string, options: RequestInit) => {
+      anySpy.mockRestore();
+      expect(selectedSignal).toBeDefined();
+      expect(getEventListeners(selectedSignal!, "abort")).toHaveLength(1);
+      if (scenario === "completed") return new Response("ok", { status: 200 });
+      controller.abort(reason);
+      throw options.signal?.reason;
+    });
+    try {
+      const pending = downloadHopperPackage("https://fixture.invalid/archive", {
+        signal: controller.signal,
+      });
+      if (scenario === "completed") {
+        expect(await pending).toEqual({ ok: true, value: Buffer.from("ok") });
+      } else {
+        await expect(pending).rejects.toBe(reason);
+      }
+      expect(selectedSignal).toBeDefined();
+      expect(getEventListeners(selectedSignal!, "abort")).toEqual([]);
+    } finally {
+      anySpy.mockRestore();
+    }
+  },
+);
