@@ -179,8 +179,6 @@ async function attachFixture(image: string) {
       for await (const entry of owner.entries()) entries.push(entry.path);
       return { owner, entries };
     } catch (cause) {
-      // Even a failed attach can leave a mount. Require successful cleanup
-      // before taking a fresh ownership baseline for the one retry (#23040).
       await owner.close();
       if (attempt !== 0 || !transientAttach) throw cause;
       await delay(500);
