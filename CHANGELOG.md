@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Include the verifier CDP command inventory in fast CI test selections for JavaScript and TypeScript script changes. Thanks @Plastic-time.
+- Include the verifier CDP command inventory in fast CI test selections for JavaScript and TypeScript script changes. [#23127](https://github.com/morluto/rea/pull/23127). Thanks @Plastic-time.
 
 - Install the shared skill with `rea setup --skill` even when a client is already registered. [#22910](https://github.com/morluto/rea/pull/22910). Thanks @Plastic-time.
 
