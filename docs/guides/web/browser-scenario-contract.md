@@ -94,6 +94,21 @@ For a locator with `kind: "role"`, set `name` to the element's exact full
 accessible name. Use the name shown in accessibility evidence, which can include
 text beyond the visible label. A partial name does not match.
 
+For example, a button displaying `Search` can have
+`aria-label="Search the archive"`. Both names pass scenario validation.
+With the shorter name, the click can time out and the capture command
+can still exit 0 with a record of the failed step. To require a completed
+click with `step_id: "search"`, check the saved `--detail complete --json`
+reply with `jq`:
+
+```bash
+jq -e '.normalized_result.steps[] | select(.step_id == "search")
+  | .status == "completed"' capture.json
+```
+
+If the step reports `failed`, inspect its `error` and check the accessible
+name before increasing the timeout.
+
 ## Minimal launch example
 
 Save this as `browser-scenario.json`, replacing the executable path with an
@@ -198,11 +213,19 @@ Choose captures by the question being asked:
 - `history` or `storage`: navigation history, or cookies and web storage the
   interaction wrote. Request them only when that state is the question; they
   are never captured implicitly.
-- `after_each_step` instead of `at_end`: intermediate state between actions in
-  a multi-step scenario.
+- `after_each_step`: capture the initial state and the result of each
+  action. The final step also includes the artifacts selected by `at_end`.
 - `events` (`console`, `page-errors`, `network`, and so on): how the page
   reached its result, such as the request a search issued or an error it
   logged. Select only the event families you need.
+
+For example, with two successful actions and
+`"capture": {"after_each_step": ["dom"]}`, check
+`normalized_result.steps[].artifacts`. The DOM appears three times,
+including `scenario_start`, and the last step also captures the default
+URL. Adding `"at_end": ["accessibility"]` replaces that default. The last
+step now captures both DOM and accessibility, while `artifacts.url.state`
+is `not_requested`. The step's `after_url` is still recorded separately.
 
 Capture states are reported per artifact. An artifact you did not request is
 `not_requested`, which means REA did not look, not that the page had nothing
@@ -400,7 +423,7 @@ Later events remain available; no initial navigation is synthesized from the
 popup's current URL.
 
 Each request names the exact launch executable or loopback CDP endpoint, target,
-actions, and capture behavior. Origin filters and environment-variable names
+actions, and capture behavior. environment-variable names
 are included when the scenario needs them.
 Launch owns a temporary profile; connect mode disconnects from the selected
 external browser without closing it. The request itself defines the operation;
@@ -847,6 +870,14 @@ jq -e '.normalized_result' before-capture.json > before-scenario.json &&
   rea compare-web-captures before-scenario.json after-scenario.json --json
 ```
 
+You can run this comparison after both browser processes have exited.
+The reply can still show `provider.id: "rea-cdp-browser"` and
+`mode: "launch"` in `parameters.before_browser` and
+`parameters.after_browser`. The two modes describe the saved captures.
+Check `operation: "compare_web_captures"` and
+`parameters.comparison_kind: "browser_scenario"` to identify the local
+comparison. It neither connects to a live target nor replays the actions.
+
 Read `normalized_result.overall_status` in the comparison reply.
 Steps align only by exact, unique `step_id`.
 Duplicate IDs, missing counterparts, changed action kinds, and incompatible
@@ -981,10 +1012,10 @@ For the one-shot CLI, save the complete Evidence before selecting a summary:
 rea capture-browser-scenario scenario.json --detail summary --evidence_output /absolute/path/scenario-evidence.json --json
 ```
 
-Use the returned `normalized_result.parent_evidence_id` with
-`inspect_analysis_view` source `{kind: "retained-evidence", evidence_id: "..."}`.
-For a CLI bundle, use an `evidence-file` source with its absolute path and the
-parent Evidence ID. Views read the recorded capture; they never replay actions.
+The CLI reply gives the parent ID in `summary.normalized_result.parent_evidence_id`.
+Use an `evidence-file` source with the bundle's absolute path and that ID.
+In MCP, read `normalized_result.parent_evidence_id` from the summary and use a
+`retained-evidence` source. Views read the saved capture without replaying actions.
 
 - `{kind: "summary"}` returns the same overview.
 - `{kind: "browser-scenario", collection: "steps", step_indices: [2], artifacts: ["accessibility"], offset: 0, limit: 1}` returns selected recorded steps and artifacts.

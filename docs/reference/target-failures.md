@@ -1,6 +1,8 @@
 # Target failures
 
-When REA cannot read a target, `details.failure_kind` identifies why. It is the primary machine identifier, in the sense of an RFC 9457 problem type. `code` is a coarse class derived from it, and `retry_class` says whether repeating the request can help. Clients should branch on `failure_kind` and must not parse `message`, `remediation.action` or `details.reason`.
+When REA cannot read a target, the target-failure model carries `details.failure_kind` to identify why. It is the primary machine identifier, in the sense of an RFC 9457 problem type. `code` is a coarse class derived from it, and `retry_class` says whether repeating the request can help. Clients should branch on `failure_kind` where present and must not parse `message`, `remediation.action` or `details.reason`.
+
+Not every refusal with the codes below uses that model. A read that changed carries `code: "artifact_changed"` and can carry `details.integrity_check`, but the `AnalysisArtifactChangedError` projection has no `details.failure_kind`; a host permission denial carries `code: "access_denied"` and `details.system_code`, but the `AnalysisAccessDeniedError` projection has no `details.failure_kind`. Both keep the `retry_class` and `retryable` values shown below.
 
 ## Kinds
 
@@ -21,17 +23,17 @@ The four target refusals share `unsupported_target` because the caller cannot us
 
 The list of kinds can grow. Handle the kinds you know, and treat any other kind by its `code`.
 
-Inventory operations report a container, member or read range that changed during the read as `changed`, with `details.integrity_check` naming the check (`container-identity`, `member-identity`, `unpacked-entry-identity`, `read-coverage` or `traversal-coverage`). Every operation that reads a selected artifact follows the same rule. A selected target that no longer matches the one the session opened (`integrity_check: admitted-identity`) is not `changed`: it reports `artifact_operation_failed` with `retryable: false`, and you reopen the target instead of repeating the request. Any other failed integrity check is likewise not retryable unchanged.
+Inventory operations report a container, member or read range that changed during the read as `changed`, with `details.integrity_check` naming the check (`container-identity`, `member-identity`, `unpacked-entry-identity`, `read-coverage` or `traversal-coverage`). Every operation that reads a selected artifact follows the same rule. A selected target that no longer matches the one the session opened (`integrity_check: admitted-identity`) is not `changed`: it reports `artifact_operation_failed` with `retry_class: "change_first"` and `retryable: false`. Reopen the target before retrying. Any other failed integrity check is likewise not retryable unchanged.
 
 A caller's cancellation (`cancelled`) and an admission limit (`resource_constraint`) describe the operation, not the target, so they keep their own error shapes. A result cut short by a delivery or decode limit reports code `partial`. `truncated` names only a target whose bytes end early.
 
 ## Retry
 
-| `retry_class`  | Meaning                                                           |
-| -------------- | ----------------------------------------------------------------- |
-| `never`        | Repeating the request cannot help. The target itself must change. |
-| `same_call`    | The unchanged request may succeed later. Retry with backoff.      |
-| `change_first` | Only a changed request, input or host permission can succeed.     |
+| `retry_class`  | Meaning                                                       |
+| -------------- | ------------------------------------------------------------- |
+| `never`        | Repeating the unchanged request cannot help.                  |
+| `same_call`    | The unchanged request may succeed later. Retry with backoff.  |
+| `change_first` | Only a changed request, input or host permission can succeed. |
 
 `retry_class` is the same field every REA error reports. `retryable` is `true` exactly when `retry_class` is `same_call`.
 
@@ -39,7 +41,7 @@ Earlier releases also reported a separate `retry` field on target failures. It i
 
 ## Details
 
-Every target failure reports:
+Every `AnalysisTargetFailureError` reports:
 
 - `operation`: the operation that refused the target.
 - `path`: the exact file at fault. For a composite request, this is the input whose bytes failed. For a conflict, it is the primary input, and `inputs` lists all of them.

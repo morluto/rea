@@ -1,6 +1,5 @@
 <!--
 PR title: feat|fix|docs|refactor|perf|test|build|ci|chore|revert, optional lowercase scope [a-z0-9._/-], optional !, then ": outcome"
-The title becomes the squash-merge commit subject and generated changelog entry.
 -->
 
 ## Summary
@@ -130,10 +129,10 @@ authority questions before requesting integration. -->
 - [ ] Owning docs, contracts, and generated metadata are updated where needed.
 - [ ] User-visible CLI/MCP changes include representative output.
 - [ ] I checked the final diff for secrets, unrelated cleanup, and unsupported claims.
-- [ ] I ran every test, build, or measurement needed to validate this change, reported a browser, GPU, or environment gap only when that runtime or hardware is unavailable, and reported the checks I ran and their results without presenting inferred correctness or speedups as measured.
+- [ ] I listed the checks I ran, their results, and meaningful gaps.
 - [ ] New code expresses constraints in behavior and tests. Required directives and notices are preserved. Task history stays in the PR.
 - [ ] Documentation is concise and factual, without punchy slogans or promotional language.
 - [ ] This change fixes the root cause and follows the engineering rules in [AGENTS.md](https://github.com/morluto/rea/blob/main/AGENTS.md#architecture-and-cleanup).
 - [ ] Formatted input is interpreted once at the owning boundary, and consumers use the owner's parsed facts. See [Interpret boundary facts once](https://github.com/morluto/rea/blob/main/docs/development/tool-design.md#interpret-boundary-facts-once).
 - [ ] Combined failures preserve partial observations, remaining resources, and cleanup facts. See [Own the lifecycle](https://github.com/morluto/rea/blob/main/docs/development/tool-design.md#own-the-lifecycle).
-- [ ] A hardcoded limit is an `REA_` runtime setting with a default, floor, and maximum, unless a fixed ceiling has a stated reason. See [Adding a runtime setting](https://github.com/morluto/rea/blob/main/docs/reference/limits-and-recovery.md#adding-a-runtime-setting).
+- [ ] New limits use the [documented scope](https://github.com/morluto/rea/blob/main/docs/reference/limits-and-recovery.md). I explained any fixed ceiling.

@@ -101,7 +101,20 @@ rea inspect-api-contract ./openapi.json --detail summary \
 
 Later `rea inspect-analysis-view` can read that bundle through an exact
 `evidence-file` source selection, even after the original specification is
-unavailable. Publication never overwrites an existing file. CLI preserves its
+unavailable. The CLI bundle contains the complete contract, so selecting
+`summary.evidence_id` returns `invalid_request` on `source.evidence_id`.
+If you saved the CLI reply as `reply.json`, use the parent ID to read
+the GET operations again.
+
+```sh
+rea inspect-analysis-view "$(jq -c '{
+  source: {kind: "evidence-file", path: .evidence_bundle.path,
+           evidence_id: .summary.normalized_result.parent_evidence_id},
+  view: {kind: "api-contract", collection: "operations", methods: ["GET"], limit: 20}
+}' reply.json)" --json
+```
+
+Publication never overwrites an existing file. CLI preserves its
 original path spelling in `caller_input_path`; analysis locations and MCP inputs
 use absolute filesystem paths.
 

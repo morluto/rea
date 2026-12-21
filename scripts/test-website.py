@@ -1397,9 +1397,7 @@ class WebsiteSearchChecks(unittest.TestCase):
             (site / "moved.html").unlink()
             self.assertNotIn("https://rea.tools/moved.html", urls())
 
-    def test_verifier_rejects_wrong_canonicals_stale_sitemaps_and_missing_previews(
-        self,
-    ):
+    def test_verifier_reports_broken_metadata_links_and_copy_controls(self):
         cases = (
             (
                 "index.html",
@@ -1432,6 +1430,13 @@ class WebsiteSearchChecks(unittest.TestCase):
                 "twitter:card",
             ),
         )
+        link_cases = (
+            ('<a href="https://rea.tools/deleted/">Broken</a>', "missing local target: https://rea.tools/deleted/"),
+            ('<code>https://rea.tools/guides/native/#deleted</code>', "missing HTML fragment: https://rea.tools/guides/native/#deleted"),
+            ('<code>https://morluto.github.io/rea/examples/notes-web/</code>', "obsolete website URL: https://morluto.github.io/rea/examples/notes-web/"),
+            ('<button data-copy="deleted">Copy</button>', "missing copy target: deleted"),
+            ('<a href="https://[">Malformed</a>', "invalid URL 'https://[':"),
+        )
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory) / "public"
             shutil.copytree(ROOT / "website/_site", site)
@@ -1440,18 +1445,31 @@ class WebsiteSearchChecks(unittest.TestCase):
                 source = path.read_text()
                 self.assertIn(old, source)
                 path.write_text(source.replace(old, new, 1))
+            page = site / "faq/index.html"
+            source = page.read_text()
+            self.assertIn("</main>", source)
+            inserted = "".join(html for html, _ in link_cases)
+            page.write_text(source.replace("</main>", inserted + "</main>", 1))
             (site / "assets/rea-social-card.png").unlink()
             diagnostics = "\n".join(VERIFY.check_site(site)[3])
             for name, _, _, message in cases:
                 with self.subTest(name=name, message=message):
                     self.assertIn(f"{name}: {message}", diagnostics)
+            for _, message in link_cases:
+                with self.subTest(message=message):
+                    self.assertIn(f"faq/index.html: {message}", diagnostics)
             self.assertIn("Social preview PNG is missing", diagnostics)
 
-            example = site / "examples/notes-electron/index.html"
-            source = example.read_text()
-            self.assertIn('content="noindex"', source)
+    def test_verifier_rejects_indexable_example_application(self):
+        relative = "examples/notes-electron/index.html"
+        source = (ROOT / "website/_site" / relative).read_text()
+        self.assertIn('content="noindex"', source)
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory) / "public"
+            example = site / relative
+            example.parent.mkdir(parents=True)
             example.write_text(source.replace('content="noindex"', 'content="index"', 1))
-            self.assertIn(f"{example.relative_to(site).as_posix()}: example application must have a head noindex directive", VERIFY.check_site(site)[3])
+            self.assertIn(f"{relative}: example application must have a head noindex directive", VERIFY.check_site(site)[3])
 
 
 class WebsiteMaintenanceChecks(unittest.TestCase):
@@ -2051,6 +2069,18 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         with patch("locale.getencoding", return_value="ascii"), patch.object(WEBSITE.subprocess, "run", side_effect=gh):
             snapshot = WEBSITE.collect_contributors()
         self.assertEqual(snapshot["contributors"], [{**person, "commits": 1}])
+
+    def test_avatar_sizes_preserve_other_query_fields(self):
+        import website_contributor_grid
+
+        base = "https://avatars.githubusercontent.com/u/1"
+        address = base + "?v=4&s=12&tag=a&empty=&tag=b&%73=18"
+        expected = base + "?v=4&tag=a&empty=&tag=b&s="
+        self.assertEqual(WEBSITE.sized_avatar(address, 112), expected + "112")
+        with patch.object(website_contributor_grid, "urlopen", side_effect=OSError) as request:
+            with self.assertRaises(OSError):
+                website_contributor_grid.avatar({"avatar_url": address})
+            request.assert_called_once_with(expected + "64", timeout=30)
 
     def test_invalid_user_avatar_paths_do_not_bypass_identity_checks(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -2960,7 +2990,9 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             PREPARE.prepare_notes_example(site)
             page = WEBSITE.new_page(root, "blog/new-example", 'A <test> & "result"', 'Check "quotes" & <markup>.')
             source = page.read_text()
-            self.assertIn('href="../../blog/" aria-current="page"', source)
+            self.assertIn('href="../../blog/" aria-current="true"', source)
+            self.assertNotIn('aria-current="page"', source)
+            self.assertIn('href="../blog/" aria-current="page"', (site / "blog/index.html").read_text())
             self.assertIn('href="../../assets/styles.css"', source)
             self.assertIn("A &lt;test&gt; &amp; &quot;result&quot;", source)
             with self.assertRaisesRegex(ValueError, "Page already exists"):
@@ -2992,26 +3024,6 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         for page in ("<p>No trail</p>", '<p class="breadcrumb">Draft</p>', '<p class="breadcrumb"><a href="../">Home</a></p>'):
             with self.subTest(page=page):
                 self.assertIsNone(PREPARE.breadcrumb_list(page, url))
-
-    def test_links_in_prompts_fragments_and_copy_controls_are_verified(self):
-        with tempfile.TemporaryDirectory() as directory:
-            site = Path(directory) / "public"
-            shutil.copytree(ROOT / "website/_site", site)
-            page = site / "faq/index.html"
-            original = page.read_text()
-            cases = (
-                ('<a href="https://rea.tools/deleted/">Broken</a>', "missing local target: https://rea.tools/deleted/"),
-                ('<code>https://rea.tools/guides/native/#deleted</code>', "missing HTML fragment: https://rea.tools/guides/native/#deleted"),
-                ('<code>https://morluto.github.io/rea/examples/notes-web/</code>', "obsolete website URL: https://morluto.github.io/rea/examples/notes-web/"),
-                ('<button data-copy="deleted">Copy</button>', "missing copy target: deleted"),
-                ('<a href="https://[">Malformed</a>', "invalid URL 'https://[':"),
-            )
-            inserted = "".join(html for html, _ in cases)
-            page.write_text(original.replace("</main>", inserted + "</main>", 1))
-            diagnostics = "\n".join(VERIFY.check_site(site)[3])
-            for _, message in cases:
-                with self.subTest(message=message):
-                    self.assertIn(f"{page.relative_to(site).as_posix()}: {message}", diagnostics)
 
     def test_inline_svg_use_checks_the_selected_external_symbol(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -4614,6 +4626,22 @@ class WebsiteTranslationChecks(unittest.TestCase):
         for edits in ([(-1, 1, "")], [(2, 1, "")], [(0, 2, ""), (1, 3, "")]):
             with self.subTest(edits=edits), self.assertRaises(ValueError):
                 apply_edits("abc", edits)
+
+    def test_rebased_urls_keep_directory_semantics_after_dot_segments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            (site / "guide").mkdir(parents=True)
+            source = ('<a href="guide/.?q#top">Guide</a><a href="guide/sub/%2E.">Up</a>'
+                      '<a href="guide">No slash</a><a href="guide.html">File</a>')
+            page = site / "index.html"
+            for available, prefix in (({"guide/index.html"}, ""), (set(), "../")):
+                with self.subTest(available=available):
+                    result = website_i18n.rewrite_edition_tags(root, page, source, {"code": "fr"}, available=available)
+                    self.assertEqual(result, (
+                        f'<a href="{prefix}guide/?q#top">Guide</a><a href="{prefix}guide/">Up</a>'
+                        f'<a href="{prefix}guide">No slash</a><a href="../guide.html">File</a>'
+                    ))
 
     def test_rebased_urls_keep_empty_delimiters(self):
         from website_references import html_references

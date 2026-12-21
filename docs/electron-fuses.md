@@ -45,7 +45,11 @@ The inline Evidence result contains:
 - the selected path, the resolved regular file, its SHA-256, size, and container
   format (`mach-o`, `mach-o-universal`, `pe`, or `elf`);
 - one slice entry for a thin Mach-O, PE, or ELF file, and one entry per slice of
-  a universal Mach-O, with file-absolute `sentinel_offset` values;
+  a universal Mach-O, with file-absolute `sentinel_offset` values. A 32-bit
+  universal Mach-O can carry Apple's hidden ARM64 row immediately after the
+  declared fat-architecture table. REA reports that row as an additional slice
+  with `hidden: true`, after the declared slices, and scans it like any other
+  slice; a wide 64-bit header has no hidden row;
 - `wire_version`, `declared_length`, and ordered fuses `{ index, name, state, raw_byte }`;
 - `sentinel_count`, including zero and more than one;
 - `runtime_implications`, each marked `relationship: "derivation"` and tied to

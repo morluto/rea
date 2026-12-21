@@ -194,12 +194,19 @@ function initializeDinoDemo(demo) {
     if (height === 0) velocity = 10.5;
   };
 
-  start.addEventListener("click", () => {
+  start.addEventListener("click", (event) => {
+    if (event.defaultPrevented) return;
     if (running) stop(() => t("Paused. Press Play to continue."));
     else play();
   });
-  demo.querySelector("[data-dino-jump]").addEventListener("click", jump);
-  demo.querySelector("[data-dino-reset]").addEventListener("click", reset);
+  demo.querySelector("[data-dino-jump]").addEventListener("click", (event) => {
+    if (event.defaultPrevented) return;
+    jump();
+  });
+  demo.querySelector("[data-dino-reset]").addEventListener("click", (event) => {
+    if (event.defaultPrevented) return;
+    reset();
+  });
   const hasModifier = (event) =>
     event.altKey || event.ctrlKey || event.metaKey || event.shiftKey;
   canvas.addEventListener("keydown", (event) => {
@@ -275,11 +282,11 @@ const updateDemoLabels = Array.from(
   document.querySelectorAll("[data-dino-demo]"),
   initializeDinoDemo,
 );
-
 let updateSpeedCheckStatus = () => {};
 const speedCheck = document.querySelector("[data-speed-check]");
 if (speedCheck !== null) speedCheck.hidden = false;
-speedCheck?.addEventListener("click", () => {
+speedCheck?.addEventListener("click", (event) => {
+  if (event.defaultPrevented) return;
   let matches = true;
   document.querySelectorAll("[data-speed-updates]").forEach((cell) => {
     const speed = simulateSpeed(

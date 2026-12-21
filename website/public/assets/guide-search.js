@@ -28,13 +28,20 @@ function initializeGuideSearch() {
   updateLabels();
 
   const locale = () => document.documentElement.lang || undefined;
-  const normalize = (text) =>
-    (/^fa(?:-|$)/i.test(locale()) ? persianSearchText(text) : text)
+  const normalize = (text) => {
+    const normalized = (
+      /^fa(?:-|$)/i.test(locale()) ? persianSearchText(text) : text
+    )
       .normalize("NFC")
+      .replaceAll(/[أإآٱ]/gu, "ا")
       .replaceAll(/[\u064b-\u0652]/gu, "")
       .replaceAll(/[‘’]/g, "'")
       .replaceAll(/«\s?|\s?»|[“”„「」]/gu, '"')
       .toLocaleLowerCase(locale());
+    return /^ru(?:-|$)/i.test(locale())
+      ? normalized.replaceAll("ё", "е")
+      : normalized;
+  };
   let revision = 0;
   let query = "";
   let request;
@@ -134,37 +141,34 @@ initializeGuideSearch();
 
 function foldGuideCharacters(text) {
   return text
-    .replaceAll(/[\uFF01-\uFF5E]+/gu, (run) => run.normalize("NFKC"))
+    .replaceAll(/[\uFF01-\uFF5E\uFF61-\uFF9F]+/gu, (run) =>
+      run.normalize("NFKC"),
+    )
+    .replaceAll("\u0d4d\u200c", "\u0d4d")
+    .replaceAll(/\s?[?؟]/gu, "?")
     .replaceAll(/[০-৯]/gu, (digit) => String("০১২৩৪৫৬৭৮৯".indexOf(digit)));
 }
 
 function guideMatcher(query, normalize, labels) {
-  const terms = foldGuideCharacters(query)
-    .split(/\s+/)
-    .map((term) => ({
-      localized: normalize(term),
-      ascii: /^[A-Za-z]+$/.test(term) ? term.toLowerCase() : undefined,
-    }));
-  if (terms.every((term) => !term.localized)) return () => false;
+  const terms = foldGuideCharacters(query).split(/\s+/).map(normalize);
+  if (terms.every((term) => !term)) return () => false;
   return (text) => {
-    let label = labels.get(text);
-    if (!label) {
+    let variants = labels.get(text);
+    if (!variants) {
       const folded = foldGuideCharacters(text);
-      label = {
-        localized: normalize(folded),
-        toolAcronyms:
-          folded.match(/(?<![\p{L}\p{N}])[A-Z]{2,}(?![\p{L}\p{N}])/gu) ?? [],
-      };
-      labels.set(text, label);
+      const localized = normalize(folded);
+      variants = [localized];
+      if (localized.includes("ı")) {
+        const tools = folded.replaceAll(
+          /(?<![\p{L}\p{N}])[A-Z]{2,}(?![\p{L}\p{N}])/gu,
+          (acronym) => acronym.toLowerCase(),
+        );
+        if (tools !== folded) variants.push(normalize(tools));
+      }
+      labels.set(text, variants);
     }
-    const { localized, toolAcronyms } = label;
-    return terms.every(
-      (term) =>
-        localized.includes(term.localized) ||
-        (term.ascii !== undefined &&
-          toolAcronyms.some((acronym) =>
-            acronym.toLowerCase().includes(term.ascii),
-          )),
+    return terms.every((term) =>
+      variants.some((label) => label.includes(term)),
     );
   };
 }

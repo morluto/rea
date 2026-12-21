@@ -16,6 +16,18 @@ Detection uses the following signatures for complete headers.
 | `bink2`                 | `KB2` with revision `a`–`z` when present                   | Bink 2 leading header and frame-offset table |
 | `vulkan-pipeline-cache` | `headerSize` 32 and `VK_PIPELINE_CACHE_HEADER_VERSION_ONE` | Vulkan pipeline cache VersionOne header      |
 
+A short Ogg capture can select the Opus reader before the codec is known.
+For example, on a file containing only `OggS`, `inspect-artifact --json`
+reports `details.format: "ogg-opus"` and `failure_kind: "truncated"` with
+4 of 27 page header bytes available. Recover the first packet before
+identifying the stream as Opus.
+
+The available packet bytes matter too. Consider a version-zero page with
+one segment of length 8. If the file ends after the first two packet bytes
+`Op`, REA reports a truncated page (30 of 36 bytes). Change those bytes
+to `Oq` and the same-length capture gives `file_format_rejected` because
+the partial identifier no longer matches `OpusHead`.
+
 Without a matching filename, the shortest recognized prefix ends at the RIFF
 format tag (22 bytes) or the Bink 2 magic (3 bytes). Vulkan recognition reads
 the size and version
@@ -170,8 +182,9 @@ RIFF does not bound its chunk count, so the regions one container lists are
 admitted against `artifact_limits.media_asset.region_count` (default
 100,000). The Ogg page walk, the RIFF chunk walk and the final region list
 (including `audio.bin` and the fixed Bink and Vulkan regions) all count
-against it. Past it, inspection refuses with `details.limit` naming that
-field; raise it on the next call:
+against it. Past it, inspection refuses with `details.reader_limit`; its
+`parameter` names `artifact_limits.media_asset.region_count`. Raise it on the
+next call:
 
 ```json
 { "artifact_limits": { "media_asset": { "region_count": 200000 } } }

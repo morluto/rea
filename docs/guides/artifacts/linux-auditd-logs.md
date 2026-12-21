@@ -60,11 +60,20 @@ Look in `malformed_lines` for line 2 and its excerpt. The `trailing_bytes`
 value of 39 counts the bytes present in the unfinished line. It cannot
 tell you how many bytes were lost.
 
-If the capture contains only that unfinished line, inspection instead
-fails with `details.format: "auditd-log"` and
-`details.failure_kind: "truncated"`. Recover the original log segment
-before relying on the final event. Adding a delimiter cannot restore
-the missing fields.
+If the capture contains only the unfinished header, check the last
+byte. Both files below fail with `details.format: "auditd-log"`, but
+`details.failure_kind` depends on the line ending.
+
+| Bytes in the capture                    | `details.failure_kind` |
+| --------------------------------------- | ---------------------- |
+| 39 bytes ending at the digit `8`        | `truncated`            |
+| The same 39 bytes followed by LF (`0a`) | `malformed`            |
+
+If the LF is followed by the complete record for serial 7 and another LF,
+inspection retains that event with `unknown` coverage. The damaged header
+appears as line 1 in `malformed_lines` and `trailing_bytes` is zero. Preserve
+the original line endings when reproducing a failure. Adding a delimiter
+cannot restore the missing fields.
 
 ## Check the event count on large captures
 

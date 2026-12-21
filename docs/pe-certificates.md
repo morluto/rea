@@ -152,7 +152,13 @@ to the file would leave that boundary unchanged.
 The reader checks the next entry's header and rounded extent before applying
 `max_entries`. Only a framed entry can exhaust the count budget.
 SignedData must contain at least one `SignerInfo`, and each `SignerInfo` must
-carry a non-empty signature value. Each embedded X.509
+carry a non-empty signature value. A `SignerInfo` with `signedAttrs` must carry
+exactly one `content-type` and one `message-digest` attribute, each with a
+single value of its required type. Its `content-type` value must equal the
+enclosing `eContentType`, and `signedAttrs` may be omitted only when
+`eContentType` is `id-data`. Every other signed attribute must use the
+`SEQUENCE { OBJECT IDENTIFIER, SET }` shape, though its value is not
+interpreted. The message digest is not recomputed. Each embedded X.509
 certificate must include `subjectPublicKeyInfo` and `signatureValue`.
 Certificate issuer/subject and signer issuer names require nonempty RDN sets
 and exactly two fields (type and value) in each attribute, as defined in

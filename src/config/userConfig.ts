@@ -2,6 +2,7 @@ import { isAbsolute } from "node:path";
 
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { hasUnpairedSurrogate } from "../kernel/hasUnpairedSurrogate.js";
 import { parseEnvironmentValues } from "./environment.js";
 
 export const USER_CONFIG_FILE_NAME = "rea.json";
@@ -60,6 +61,13 @@ export const parseUserConfig = (
       settings.push({
         setting: key,
         constraint: "must be a non-empty string",
+      });
+      continue;
+    }
+    if (hasUnpairedSurrogate(value)) {
+      settings.push({
+        setting: key,
+        constraint: "must contain well-formed Unicode",
       });
       continue;
     }

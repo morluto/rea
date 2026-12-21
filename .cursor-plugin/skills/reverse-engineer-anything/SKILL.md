@@ -182,8 +182,8 @@ explicit path or endpoint and do not need it.
   cleanup effects, and do not require a preliminary static session unless their
   own contract says so.
 - User-owned browser page already open: `list_browser_targets`.
-- Passive traffic capture of a SPA: the default scope is the page's own origin,
-  and data APIs usually live on another origin. Discover API origins from
+- Passive traffic capture of a SPA starts with the page's own origin. If the app
+  uses APIs on another origin, find those origins from
   absolute URLs in loaded bundles or script text via JavaScript analysis tools
   (another passive capture without those origins still scopes to the page
   origin, and `completeness.excluded` counts lack URLs). Pass both the page
@@ -212,9 +212,9 @@ explicit path or endpoint and do not need it.
 - Retained HAR/SAZ/native mitmproxy/aioquic qlog capture: `inspect_web_network_capture`. Select
   original record ordinals when useful; inspect producer fields and byte/number
   sidecars without fetching recorded URLs or claiming live attribution. HAR/SAZ/qlog
-  old-generation heap is `REA_CAPTURE_DECODER_OLD_GENERATION_MIB` (default 192 MiB,
-  floor 8, maximum 16384), set where REA starts. Host memory and `NODE_OPTIONS` do not
-  raise it. See
+  decoder heap for the next MCP call can be set with
+  `capture.decoder_old_generation_mib`. Use `REA_CAPTURE_DECODER_OLD_GENERATION_MIB`
+  to set the launch value. See
   [historical captures](https://github.com/morluto/rea/blob/main/docs/guides/web/web-network-captures.md) for the exact upstream
   profile and credential exclusions. Qlog support starts with aioquic 1.5.0
   JSON 0.3; stream coverage and endpoint loss declarations do not recover bodies
@@ -431,11 +431,12 @@ server's launch environment instead requires a new REA process.
 
 ## Continue when no route recognizes the file
 
-A `file_format_rejected` refusal means no REA format route reads the file, not
-that it cannot be analyzed. Keep working and keep the facts attributable:
+Read the reason and remediation for a `file_format_rejected` refusal first. For
+example, obtain the real file when the reported input is a Git LFS pointer.
+If the refusal includes `details.file_bytes` and `details.leading_bytes` because
+REA could not recognize the format, continue with read-only inspection.
 
-1. Start from `details.file_bytes` and `details.leading_bytes`, and identify
-   the magic from published specifications where you can.
+1. Compare the observed leading bytes with published format specifications.
 2. Run `inspect_byte_entropy` for the SHA-256 and its high- and low-entropy
    ranges, as places to inspect. Entropy measures byte distribution only: it
    does not establish plaintext, compression or encryption.

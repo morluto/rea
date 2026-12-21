@@ -141,7 +141,18 @@ const loadYaml = (): Yaml =>
 
 const formatYaml = (value: unknown): string => {
   const { Document, isMap, isScalar, Scalar } = loadYaml();
-  const document = new Document(value);
+  const document = new Document(value, (_key: unknown, item: unknown) => {
+    if (
+      typeof item !== "string" ||
+      !item.endsWith("\n") ||
+      !item.includes(" ") ||
+      /[^ \t\n]/u.test(item)
+    )
+      return item;
+    const scalar = new Scalar(item);
+    scalar.type = Scalar.QUOTE_DOUBLE;
+    return scalar;
+  });
   const root = document.contents;
   const first = isMap(root) ? root.items[0]?.key : root;
   if (
@@ -168,7 +179,9 @@ const formatDocument = (
         ? value.map((item) => stringifyJson(item)).join("\n")
         : stringifyJson(value);
     case "toon":
-      return isScalar(value) ? String(value) : encodeToon(value);
+      return typeof value !== "string" && isScalar(value)
+        ? String(value)
+        : encodeToon(value);
   }
 };
 

@@ -14,8 +14,7 @@ rea extract-artifact ./boot.itb --json
 For MCP, open the file with `open_binary`, then call `inspect_artifact`. Summary
 delivery retains the complete Evidence; use `parent_evidence_id` with
 `inspect_analysis_view` to read selected images and fields. `extract_artifact`
-returns a fresh `output_root` containing one raw file per image. FIT summaries
-use the current projection identity; there is no pre-coverage FIT summary variant.
+returns a fresh `output_root` containing one raw file per image.
 
 ## Recognition
 
@@ -87,10 +86,11 @@ The extracted file holds the stored bytes. Direct-analysis suggestions require
 Hash subnodes are children whose name starts with `hash`. Inventory verifies
 `crc32` (4 bytes, big-endian), `md5`, `sha1`, `sha256`, `sha384` and `sha512`
 over the stored bytes, the same bytes mkimage hashed after any ciphering. All
-hashes of an image are computed in one streamed pass while the inventory is
-prepared, so a mismatch fails the whole inventory, naming the image, hash
-node, algorithm, and the declared and computed values. A supported algorithm
-whose value has the wrong length also fails.
+hashes of an image are computed in one streamed pass. A mismatch identifies the
+image, hash node, algorithm, and the declared and computed digest. It fails
+the inventory by default. Use `integrity_policy: "record-and-continue"` to
+retain the inventory and report the mismatch as a contradiction. A digest with
+the wrong length fails under either policy.
 
 Other algorithms such as `crc16-ccitt`, `crc8` or `sm3_256`, a hash without a
 readable `algo`, and a hash without a `value` are not verified; each is
@@ -130,22 +130,23 @@ children of `/images` and deduplicate the unmatched names.
 
 ## Facts, limitations and failures
 
-| Situation                                                                                      | Outcome                              |
-| ---------------------------------------------------------------------------------------------- | ------------------------------------ |
-| Malformed devicetree                                                                           | Fails as malformed                   |
-| Short devicetree header or `totalsize` past the end of the file                                | Fails as truncated                   |
-| No data source, more than one data source, external data without `data-size`                   | Fails as malformed                   |
-| `data-offset`, `data-position` or `data-size` not one 32-bit cell, `image-data` not one string | Fails as malformed                   |
-| External data outside the file, overlapping the devicetree or another image                    | Fails as malformed                   |
-| Two images with an identical external range linked by `image-data`                             | Accepted as shared data              |
-| A dangling, chained or mismatched `image-data` link                                            | Fails as malformed                   |
-| Hash mismatch, or a supported hash value with the wrong length                                 | Fails integrity                      |
-| Unsupported, algorithm-less or value-less hashes                                               | Unverified, reported as a limitation |
-| Malformed `description`, `type`, `arch`, `os`, `compression`, `load`, `entry` or `timestamp`   | `null`, reported as a limitation     |
-| Dangling configuration reference, missing default configuration                                | Reported as a limitation             |
-| Unexplained bytes between the devicetree and external image data                               | Coverage unknown, with a limitation  |
-| Zero bytes at a mkimage padding or fill position                                               | Not an entry; may stay complete      |
-| Bytes after the devicetree and its external image data                                         | Coverage unknown, with a limitation  |
+| Situation                                                                                      | Outcome                                                               |
+| ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| Malformed devicetree                                                                           | Fails as malformed                                                    |
+| Short devicetree header or `totalsize` past the end of the file                                | Fails as truncated                                                    |
+| No data source, more than one data source, external data without `data-size`                   | Fails as malformed                                                    |
+| `data-offset`, `data-position` or `data-size` not one 32-bit cell, `image-data` not one string | Fails as malformed                                                    |
+| External data outside the file, overlapping the devicetree or another image                    | Fails as malformed                                                    |
+| Two images with an identical external range linked by `image-data`                             | Accepted as shared data                                               |
+| A dangling, chained or mismatched `image-data` link                                            | Fails as malformed                                                    |
+| Hash mismatch                                                                                  | Fails by default. Records a contradiction with `record-and-continue`. |
+| Supported hash value with the wrong length                                                     | Fails integrity under either policy                                   |
+| Unsupported, algorithm-less or value-less hashes                                               | Unverified, reported as a limitation                                  |
+| Malformed `description`, `type`, `arch`, `os`, `compression`, `load`, `entry` or `timestamp`   | `null`, reported as a limitation                                      |
+| Dangling configuration reference, missing default configuration                                | Reported as a limitation                                              |
+| Unexplained bytes between the devicetree and external image data                               | Coverage unknown, with a limitation                                   |
+| Zero bytes at a mkimage padding or fill position                                               | Not an entry; may stay complete                                       |
+| Bytes after the devicetree and its external image data                                         | Coverage unknown, with a limitation                                   |
 
 Failures apply to the whole file and return no partial inventory.
 
@@ -219,8 +220,16 @@ The CLI returns a `{summary, evidence_bundle}` receipt. Use each response's
 `summary.normalized_result.parent_evidence_id` as the corresponding
 `evidence_id` below. Save this request as `comparison.json`, replacing the paths
 and IDs with the returned values, then run `rea compare-artifacts comparison.json
---json`. Evidence-file paths must be absolute. Naming the exact complete parent
-avoids ambiguity when a bundle contains several inspection or inventory records.
+--json`. Naming the exact complete parent avoids ambiguity when a bundle
+contains several inspection or inventory records.
+
+The CLI also accepts relative `evidence-file` paths. It resolves them from
+the working directory. For example, with both bundles in the current
+directory, use `baseline-evidence.json` and `candidate-evidence.json` as
+the paths even if you run `rea compare-artifacts requests/comparison.json
+--json`. Changing into `requests` first makes REA look for both bundles
+there. If `invalid_request` reports `details.reason: "missing"`, check
+`details.path` or use the absolute paths from the export receipts.
 
 ```json
 {

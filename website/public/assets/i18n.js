@@ -31,11 +31,17 @@ function rememberLanguage(code) {
 }
 
 function followLanguage(link) {
-  const choose = (event) => {
-    if (event.defaultPrevented) return;
+  const updateFragment = () => {
     const target = new URL(link.href);
     target.hash = window.location.hash;
     link.href = target.href;
+  };
+  link.addEventListener("contextmenu", (event) => {
+    if (!event.defaultPrevented) updateFragment();
+  });
+  const choose = (event) => {
+    if (event.defaultPrevented) return;
+    updateFragment();
     if (rememberLanguage(link.dataset.language) && event.detail === 0)
       restorePickerFocus();
   };
@@ -109,6 +115,7 @@ function offerLanguage(link, current) {
   dismiss.setAttribute("aria-label", link.dataset.dismiss ?? "Dismiss");
   if (link.dataset.dismiss === undefined) dismiss.lang = "en";
   dismiss.addEventListener("click", (event) => {
+    if (event.defaultPrevented) return;
     rememberLanguage(current);
     if (event.detail === 0) restorePickerFocus();
   });

@@ -42,6 +42,28 @@ and the pinned codec do. Absolute virtual or file contexts can be selected as we
 does not prove deployment authenticity or execution. Use
 [import tracing](website-module-trace.md) to inspect outgoing native module edges.
 
+Check `matches[].reported_source_root` even when `reported_source` looks
+like an absolute URL. For a map at `https://example.test/maps/app.js.map`
+with `sourceRoot: "../src"`, a source named `https://static.test/util.ts`
+has `resolved_url: "https://example.test/src/https://static.test/util.ts"`.
+With an empty root the same source resolves to `https://static.test/util.ts`.
+Use the reported name to find the original map entry and the resolved URL
+to compare source identities.
+
+To reproduce a successful `analyze-web-bundle --fetch-source-maps` result
+locally, find the matching script's map in
+`normalized_result.observations.source_maps.items`. Pass its
+`effective_url` as the fourth positional argument to
+`trace-web-source-location`. After a redirect, `declared_url` can give
+a different source identity even with the same map bytes.
+
+For example, suppose `/src/app.js.map` redirects to
+`/maps/v1/app.js.map?revision=2` on the same origin. With no `sourceRoot`,
+`../src/original.js` resolves to `/maps/src/original.js`. Passing the
+original request URL instead gives `/src/original.js`. Both traces can
+succeed, so compare `matches[].resolved_url` with the browser result's
+`original_sources[].source`.
+
 ## Meaning of the evidence
 
 REA checks the requested position against the retained script before looking
@@ -88,6 +110,18 @@ source index and flattened index. Duplicate URLs remain distinct, including
 entries with different embedded contents. Missing source names retain a null
 resolved URL. Original coordinates outside embedded text retain the reported
 coordinates and a null offset.
+
+When `original_position.offset` is null, check `content_position` in the
+same object. For example, a map with three sources,
+`sourcesContent: [null, "", "x"]` and `mappings: "AAAA,ACAA,ACAE"`
+returns three matches at generated line 1, column 0:
+
+- The first source has no embedded text, so its position is
+  `content-unavailable` and the offset is null.
+- The empty string has a valid position at line 1, column 0.
+  Its offset is `0` and its position is `verified-in-embedded-text`.
+- The last mapping points to column 2 of the one-character source.
+  Its position is `outside-embedded-text` and its offset is null.
 
 An `ignored: true` match still includes its mapping and any embedded source.
 Check the section-local `source_index` against that map's `ignoreList`.
@@ -150,7 +184,7 @@ source and name declarations, `sourcesContent` entries and indexed sections all
 consume this budget. Generated rows and mapping segments also each have a
 262144 limit; indexed maps default to 64 nested section levels. Select per-call
 `source_map_limits` to change these admissions. Exceeding a budget returns an explicit
-failure, without partial results. The existing 32 MiB manifest and 16 MiB selected
+failure without partial mappings. The existing 32 MiB manifest and 16 MiB selected
 script boundaries also apply. No global toolchain or browser configuration changes
 are made.
 
@@ -240,8 +274,22 @@ use `details.reported_limits.evidence_reference` as the source for the next
 `inspect-analysis-view` call. It points to the saved bundle. If the bundle could
 not be written, use `details.partial_observation` as the Evidence in an inline
 source instead. `view` with complete delivery is rejected before artifact
-acquisition. Summary also refuses before acquisition when session retention or
-the CLI Evidence output is unavailable.
+acquisition. Summary also refuses before acquisition when MCP session
+retention is unavailable. Omitting the CLI `--evidence_output` option prevents
+acquisition. Supplying an occupied path can instead fail at publication,
+leaving the existing file untouched. Do not use that file as the parent.
+
+For example, if a 1024-byte initial matches page failed with
+`resource_constraint`, save the JSON error as `error.json`. When either
+source above is present, retry the view with a larger allowance.
+
+```sh
+jq -e '{source: (.details.reported_limits.evidence_reference //
+                 {kind:"inline", evidence:.details.partial_observation}),
+        view: {kind:"source-location", collection:"matches", max_bytes:65536}}' \
+  error.json > retry.json &&
+  rea inspect-analysis-view retry.json --json
+```
 
 These views read retained facts even after the original map is removed. CLI can read
 the saved parent with `inspect-analysis-view` and an `evidence-file` source pointing
@@ -286,6 +334,16 @@ Node's single-string representation ceiling, record fields by the signed
 and heap requests by the existing 128..16384 MiB worker envelope. These bounds
 remain independent; a larger map can require a larger encoded request budget
 and codec heap, and the outer MCP client still owns its receive buffer/deadline.
+
+A trace of line 1 can exceed the row limit even with only one mapping.
+For example, `mappings: "AAAA"` fits `--source-map-decoded-rows 1`, but
+`mappings: "AAAA;"` adds an empty second row. The CLI exits with code 1
+and reports `code: "partial"`. The file identities in
+`details.partial_observation` identify the inputs to the incomplete
+analysis. Check `details.limit.parameter` for
+`source_map_limits.decoded_rows` and `details.limit.cli_flag` for the
+option to change. Retrying this map with `--source-map-decoded-rows 2`
+admits both rows without changing the requested position.
 
 For example, a valid 10 MiB selected local map can be retried with:
 

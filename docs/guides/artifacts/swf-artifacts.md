@@ -3,8 +3,18 @@
 Use `inspect-artifact` or `inspect_artifact` to read a local SWF container and
 list its top-level binary-data payloads. The reader recognizes FWS (stored),
 CWS (zlib), and ZWS (LZMA) by their signatures. It inventories FWS and CWS.
-If inspection fails, check `details.failure_kind` in the
-`inspect-artifact --json` error before choosing a replacement.
+If inspection fails, check `details.format` before interpreting
+`details.failure_kind` in the `inspect-artifact --json` error. A
+`.swf` extension cannot identify a movie from a single byte.
+
+For example, if the entire file is the ASCII letter `F`, the truncated
+header diagnostic names `ntfs-mft`. A lone `C` selects
+`android-ota-payload`, and a lone `Z` returns
+`details.constraint: "file_format_rejected"`. None of these results
+establishes what the original file contained. Recover more bytes from
+the source before choosing a reader.
+
+For `details.format: "swf"`, use the failure kind to decide what to retrieve.
 
 - `truncated` means the reader ran out of bytes. REA checks the eight-byte
   file header before refusing LZMA compression. Even a file containing only

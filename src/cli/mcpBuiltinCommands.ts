@@ -3,7 +3,7 @@ import { PRODUCT_IDENTITY } from "../identity.js";
 
 import type { CliGlobalArguments } from "../cliBuiltinArguments.js";
 import {
-  CLI_DOCUMENT_OUTPUT_FORMATS,
+  CLI_SINGLE_REPORT_FORMATS,
   readCliOutputArguments,
   structuredOutputRequested,
 } from "./cliOutput.js";
@@ -14,9 +14,7 @@ import type { CliInstance } from "./types.js";
 
 type ServeOptions = NonNullable<Parameters<CliInstance["serve"]>[1]>;
 
-export const MCP_REGISTRATION_FORMATS = CLI_DOCUMENT_OUTPUT_FORMATS.filter(
-  (format) => format !== "jsonl",
-);
+export const MCP_ADD_GLOBAL_OPTIONS = { formats: CLI_SINGLE_REPORT_FORMATS };
 
 export const MCP_SUBCOMMANDS = new Map([
   [
@@ -25,6 +23,7 @@ export const MCP_SUBCOMMANDS = new Map([
       description: "Register as MCP server",
       alias: { command: "c" },
       options: mcpRegistrationOptionsSchema,
+      globalOptions: MCP_ADD_GLOBAL_OPTIONS,
     },
   ],
   ["doctor", { description: "Validate MCP server startup and tool listing" }],

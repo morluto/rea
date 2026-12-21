@@ -357,3 +357,21 @@ ASAR inventory coverage is unknown when archive bytes are not explained. That
 includes header bytes after the JSON header and its padding to a 4-byte
 boundary, and data bytes outside every readable packed member. A limitation
 gives the byte count and first offset. The listed members are unchanged.
+
+In a complete `inspect-artifact` reply, look for this `unknown` status
+inside the `inventory_artifact` substep. For example, appending four bytes
+after the only packed file, `main.js`, leaves that file listed but makes
+the outer `normalized_result.coverage.status` report `partial`. To read
+the inventory coverage and locate the extra bytes, use this filter.
+
+```sh
+rea inspect-artifact app.asar --detail complete --json |
+  jq '.normalized_result.substeps[].evidence
+      | select(.operation == "inventory_artifact")
+      | .normalized_result | {coverage, limitations}'
+```
+
+For the same archive, `analyze-javascript-application` can report
+`normalized_result.graph.coverage.status: "partial"` with an empty
+`integrity_contradictions` list. Bytes outside the member can leave its
+declared digest intact.

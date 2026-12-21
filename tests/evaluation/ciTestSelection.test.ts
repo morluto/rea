@@ -1250,3 +1250,69 @@ it("traces Vitest unmock calls alongside direct module importers", () => {
     hoisted,
   ]);
 });
+
+it("adds fixture URL readers with a static extension after interpolation", () => {
+  const fixture = "tests/fixtures/cards/item.json";
+  const exact = "tests/boundary/cli/exact.test.ts";
+  const dynamic = "tests/boundary/cli/dynamic.test.ts";
+  const sources = {
+    [fixture]: "{}",
+    [dynamic]: "new URL(`../../fixtures/cards/${name}.json`, import.meta.url);",
+    "tests/boundary/cli/other.test.ts":
+      "new URL(`../../fixtures/other/${name}.json`, import.meta.url);",
+  };
+  expectFullPlan(
+    plan([fixture], sources),
+    `Input is not traced to tests: ${fixture}`,
+  );
+  expect(
+    selectedFiles(
+      plan([fixture], {
+        ...sources,
+        [exact]: 'new URL("../../fixtures/cards/item.json", import.meta.url);',
+      }),
+    ),
+  ).toEqual([dynamic, exact]);
+});
+
+it("traces filename-only module-relative fixture URLs in adjacent helpers", () => {
+  const fixture = "tests/fixtures/cards/item.json";
+  const direct = "tests/boundary/cli/direct.test.ts";
+  const filename = "tests/boundary/cli/filename.test.ts";
+  const template = "tests/boundary/cli/template.test.ts";
+  const wrongBase = "tests/boundary/cli/wrong-base.test.ts";
+  const sources = {
+    [fixture]: "{}",
+    [direct]: 'new URL("../../fixtures/cards/item.json", import.meta.url);',
+    [filename]: 'import "../../fixtures/cards/filename.js";',
+    "tests/fixtures/cards/filename.ts":
+      'new URL("item.json", import.meta.url);',
+    [template]: 'import "../../fixtures/cards/template.js";',
+    "tests/fixtures/cards/template.ts":
+      "new URL(`${name}.json`, import.meta.url);",
+    [wrongBase]: 'import "../../fixtures/cards/wrong-base.js";',
+    "tests/fixtures/cards/wrong-base.ts":
+      'new URL("item.json", base); import "item.json";',
+  };
+  expect(selectedFiles(plan([fixture], sources))).toEqual([
+    direct,
+    filename,
+    template,
+  ]);
+});
+
+it("resolves bare relative fixture URLs only against the module URL", () => {
+  const fixture = "tests/fixtures/cards/item.json";
+  const direct = "tests/boundary/cli/direct.test.ts";
+  const indirect = "tests/boundary/cli/indirect.test.ts";
+  const sources = {
+    [fixture]: "{}",
+    [direct]: 'new URL("../../fixtures/cards/item.json", import.meta.url);',
+    [indirect]: 'import "../../fixtures/read.js";',
+    "tests/fixtures/read.ts": 'new URL("cards/item.json", import.meta.url);',
+    "tests/boundary/cli/other.test.ts": 'import "../../fixtures/other.js";',
+    "tests/fixtures/other.ts":
+      'new URL("cards/item.json", base); import "cards/item.json";',
+  };
+  expect(selectedFiles(plan([fixture], sources))).toEqual([direct, indirect]);
+});
