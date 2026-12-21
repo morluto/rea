@@ -2,8 +2,6 @@
 
 ## Unreleased
 
-- Report generic custom attribute type names in managed assembly inspection. [#23276](https://github.com/morluto/rea/pull/23276). Thanks @pedrocormann.
-
 - Install the shared skill with `rea setup --skill` even when a client is already registered. [#22910](https://github.com/morluto/rea/pull/22910). Thanks @Plastic-time.
 
 - Suggest the existing JVM class, SQLite, EVTX and Python bytecode readers when artifact inspection finds those files in a directory. [#22057](https://github.com/morluto/rea/issues/22057). Thanks @Zarl-prog.
@@ -2234,6 +2232,8 @@
 - Bound IL2CPP metadata pages by their serialized size while preserving oversized selected literals and their continuation. [#18567](https://github.com/morluto/rea/pull/18567). Thanks @ShuaixinHuang.
 
 - Bound ranking and distinct value counting in managed feature summaries.
+
+- Report generic custom attribute type names in managed assembly inspection. [#23276](https://github.com/morluto/rea/pull/23276). Thanks @pedrocormann.
 
 - Report enums and their argument sites when a managed assembly defines its own `System.Enum`. [#19415](https://github.com/morluto/rea/pull/19415). Thanks @pedrocormann.
 
