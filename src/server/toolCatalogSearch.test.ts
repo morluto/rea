@@ -122,12 +122,12 @@ describe("rankCatalogToolMatches", () => {
             "alpha_helper",
             "Inspect Decompile results.",
           ),
-          createSearchableCatalogTool("GetDecompile", "Run target."),
+          createSearchableCatalogTool("zebraDecompile", "Run target."),
         ],
         ["decompile"],
         "all",
       ),
-    ).toEqual(["GetDecompile", "alpha_helper"]);
+    ).toEqual(["zebraDecompile", "alpha_helper"]);
   });
 });
 
