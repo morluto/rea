@@ -248,8 +248,9 @@ const readBundle = async (
   return { kind: "available", bundle };
 };
 
+const WORD = /[\p{L}\p{N}]+/gu;
 const words = (text: string): string[] => [
-  ...new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []),
+  ...new Set(text.toLowerCase().match(WORD) ?? []),
 ];
 
 const GENERIC_QUERY_WORDS: ReadonlySet<string> = new Set([
@@ -765,10 +766,21 @@ const decodeLocator = (locator: string): LocatorIdentity | undefined => {
   return item as LocatorIdentity;
 };
 
+const originalOffset = (text: string, remaining: number): number => {
+  let offset = 0;
+  for (const character of text) {
+    if (remaining <= 0) break;
+    remaining -= character.toLowerCase().length;
+    offset += character.length;
+  }
+  return offset;
+};
+
 const contextFor = (content: string, matched: readonly string[]): string => {
   const lines = content.split("\n");
   const heading = lines[0] ?? "";
-  const terms = new Set(matched);
+  const limit = 500;
+  const terms = new Set(matched.filter((term) => term.length <= limit));
   let bestIndex = 2;
   let bestScore = 0;
   for (let index = 1; index < lines.length; index += 1) {
@@ -777,8 +789,30 @@ const contextFor = (content: string, matched: readonly string[]): string => {
     bestScore = score;
     bestIndex = index;
   }
-  return [heading, ...lines.slice(Math.max(1, bestIndex - 1), bestIndex + 2)]
+  const text = [
+    heading,
+    ...lines.slice(Math.max(1, bestIndex - 1), bestIndex + 2),
+  ]
     .join(" ")
-    .replaceAll(/\s+/gu, " ")
-    .slice(0, 500);
+    .replaceAll(/\s+/gu, " ");
+  if (text.length <= limit) return text;
+  const lower = text.toLowerCase();
+  let start = 0;
+  for (const match of lower.matchAll(WORD)) {
+    if (!terms.has(match[0])) continue;
+    const offset =
+      lower.length === text.length
+        ? match.index
+        : originalOffset(text, match.index);
+    const length = match[0].length;
+    if (offset + length > limit)
+      start = Math.min(
+        text.length - limit,
+        offset - Math.floor((limit - length) / 2),
+      );
+    break;
+  }
+  return text
+    .slice(start, start + limit)
+    .replace(/^[\udc00-\udfff]|[\ud800-\udbff]$/gu, "");
 };

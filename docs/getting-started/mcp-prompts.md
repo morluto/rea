@@ -59,7 +59,9 @@ is the size of the section that read returns, so callers can decide before
 reading a broad parent.
 
 Search defaults to 8 matches per page and accepts up to 20, with 500-code-unit
-context excerpts. When `has_more` is true, repeat the same query with
+context excerpts. If the opening excerpt misses every matched word, the
+excerpt shifts to include a match that fits. When `has_more` is true,
+repeat the same query with
 `next_cursor` as the `cursor` argument. For example, after
 `rea guidance --query javascript --json`, pass the returned token to
 `rea guidance --query javascript --cursor TOKEN --json`. Changing the query
