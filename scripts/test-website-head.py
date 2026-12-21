@@ -171,6 +171,28 @@ class SelfClosingStructureChecks(unittest.TestCase):
 
 
 class OmittedHeadStartChecks(unittest.TestCase):
+    def test_translation_head_scan_stops_at_body_while_document_parse_continues(self):
+        source = (
+            "<html><head><title>Guide</title></head><body>"
+            "<main><p>Read this</p></main></body></html>"
+        )
+        visited = []
+        parser_type = I18N.HeadTitleParser
+        handle = parser_type.handle_element_start
+
+        def record(parser, tag, attrs):
+            visited.append(tag)
+            return handle(parser, tag, attrs)
+
+        with patch.object(parser_type, "handle_element_start", new=record):
+            document = I18N.Document(source)
+
+        self.assertEqual(visited, ["html", "head", "title", "body"])
+        self.assertEqual(
+            [node.tag for node in document.nodes if node.tag in ("main", "p")],
+            ["main", "p"],
+        )
+
     def test_omitted_head_start_still_holds_language_markers(self):
         start = "<!-- website:languages:start -->"
         end = "<!-- website:languages:end -->"

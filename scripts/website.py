@@ -402,6 +402,10 @@ def is_css_style(attributes):
     return (attributes.get("type") or "").lower() in ("", "text/css")
 
 
+class _HeadScanComplete(Exception):
+    pass
+
+
 class HeadTitleParser(HTMLParser):
     """Track active head scope and collect title text for authored pages."""
 
@@ -410,8 +414,9 @@ class HeadTitleParser(HTMLParser):
     TEXT_WITH_ENTITIES = HTML_TEXT_WITH_ENTITIES
     CDATA_CONTENT_ELEMENTS = (*HTML_RAW_TEXT, *TEXT_WITH_ENTITIES)
 
-    def __init__(self):
+    def __init__(self, *, stop_at_body=False):
         super().__init__()
+        self.stop_at_body = stop_at_body
         self.in_head = False
         self.body_started = False
         self._templates = []
@@ -502,6 +507,8 @@ class HeadTitleParser(HTMLParser):
     def _start_body(self):
         self._close_head()
         self.body_started = True
+        if self.stop_at_body:
+            raise _HeadScanComplete
 
     def _close_head(self):
         if self.in_head and self.head_end_position is None:

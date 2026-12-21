@@ -19,7 +19,11 @@ from urllib.parse import quote, unquote, urlunsplit
 import html5lib
 import polib
 
-from website import ElementContext, HeadTitleParser, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES, SITE_ORIGIN, first_attributes, is_css_style, remove_publication_staging
+from website import (
+    ElementContext, HeadTitleParser, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES,
+    SITE_ORIGIN, _HeadScanComplete, first_attributes, is_css_style,
+    remove_publication_staging,
+)
 from website_references import (
     css_references, rewrite_stylesheet_urls, SVG_URL_PRESENTATION_ATTRIBUTES, svg_presentation_urls,
     declaration_urls, local_reference, reference_attributes, refresh_target, rewrite_declaration_urls,
@@ -210,9 +214,12 @@ class Document(HTMLParser):
         self.stack, self.nodes = [self.root], []
         self.elements = ElementContext()
         self.element_nodes, self.dom_stack = [], [self.root]
-        head = HeadTitleParser()
-        head.feed(source)
-        head.close()
+        head = HeadTitleParser(stop_at_body=True)
+        try:
+            head.feed(source)
+            head.close()
+        except _HeadScanComplete:
+            pass
         self.implicit_head_start_position = head.implicit_head_start_position
         self.feed(source)
         self.close()
