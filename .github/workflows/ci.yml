@@ -1251,6 +1251,8 @@ jobs:
         run: node scripts/verify-windows-native-inspection.mjs
       - name: Run curated Windows capability tests
         if: matrix.suite == 'capabilities' && needs.changes.outputs.package == 'true'
+        env:
+          REA_CI_WINDOWS_CURATED: "1"
         run: >-
           npx vitest run --coverage.enabled=false
           --reporter=default --reporter=./scripts/ci/test-timing-reporter.mjs
