@@ -318,7 +318,7 @@ const configureClientDocument = async (
     command,
     {
       ...parsed,
-      servers: { ...fallback.value, ...parsed.servers },
+      servers: { ...fallback.value.servers, ...parsed.servers },
     },
     files.value,
     platform,
@@ -349,7 +349,7 @@ const configureClientDocument = async (
     original,
     parsed,
     desired,
-    fallbackServers: fallback.value,
+    fallback: fallback.value,
     platform,
   });
 };
@@ -371,7 +371,7 @@ interface ClientConfigurationUpdate {
   readonly original: string | undefined;
   readonly parsed: ClientConfigurationDocument;
   readonly desired: unknown;
-  readonly fallbackServers: Readonly<Record<string, unknown>>;
+  readonly fallback: ZcodeFallback;
   readonly platform: NodeJS.Platform;
 }
 
@@ -383,7 +383,7 @@ const persistClientConfiguration = async ({
   original,
   parsed,
   desired,
-  fallbackServers,
+  fallback,
   platform,
 }: ClientConfigurationUpdate): Promise<ClientConfigurationResult> => {
   if (client.msixPackage !== undefined) {
@@ -410,7 +410,7 @@ const persistClientConfiguration = async ({
   const registered = withClientServers(
     parsed,
     {
-      ...fallbackServers,
+      ...fallback.servers,
       ...parsed.servers,
       [PRODUCT_IDENTITY.mcpServerKey]: desired,
     },
@@ -438,15 +438,17 @@ const persistClientConfiguration = async ({
     format,
     original,
     [
-      ...Object.keys(fallbackServers)
-        .filter((name) => name !== PRODUCT_IDENTITY.mcpServerKey)
-        .map((name) => clientServerPath(parsed, name)),
       clientServerPath(parsed, PRODUCT_IDENTITY.mcpServerKey),
       ...(legacyPath === undefined ? [] : [legacyPath]),
       ...(enableOmp ? [[OMP_DISABLED_SERVERS_KEY]] : []),
       ...(parsed.dialect === "muse" ? [["schema_version"]] : []),
     ],
-    { removeShadowedMembersAt: legacyPath === undefined ? [] : [legacyPath] },
+    {
+      removeShadowedMembersAt: legacyPath === undefined ? [] : [legacyPath],
+      ...(fallback.source === undefined
+        ? {}
+        : { zcodeFallbackSource: fallback.source }),
+    },
   );
   if (!serialized.ok)
     return serialized.error.kind === "shadowed_member"
@@ -530,7 +532,7 @@ const persistClientConfiguration = async ({
       if (
         !readback.ok ||
         !registrationCurrent(readback.value, desired) ||
-        Object.entries(fallbackServers).some(
+        Object.entries(fallback.servers).some(
           ([name, entry]) =>
             name !== PRODUCT_IDENTITY.mcpServerKey &&
             !clientConfigurationValuesEqual(
@@ -1192,13 +1194,18 @@ const registrationOwnershipBlocker = (
   return undefined;
 };
 
+interface ZcodeFallback {
+  readonly servers: Readonly<Record<string, unknown>>;
+  readonly source?: string;
+}
+
 const readZcodeFallbackServers = async (
   client: SetupClient,
   platform: NodeJS.Platform,
   parsed?: ClientConfigurationDocument,
 ): Promise<
   Result<
-    Readonly<Record<string, unknown>>,
+    ZcodeFallback,
     | ClientConfigurationFileError
     | {
         readonly kind: "registration_ownership";
@@ -1211,7 +1218,7 @@ const readZcodeFallbackServers = async (
     client.format !== "zcode" ||
     (parsed !== undefined && Object.keys(parsed.servers).length > 0)
   )
-    return ok({});
+    return ok({ servers: {} });
   const path = client.zcodeFallbackPath;
   const detail = `The ZCode fallback configuration ${path ?? "path"} is unresolved, malformed or unreadable. Repair it before rerunning setup: the first native server would suppress that fallback.`;
   if (path === undefined)
@@ -1222,7 +1229,7 @@ const readZcodeFallbackServers = async (
   const source = await readConfigurationText(transactionPath);
   if (!source.ok)
     return err({ ...source.error, detail: `${detail} ${source.error.detail}` });
-  if (source.value === undefined) return ok({});
+  if (source.value === undefined) return ok({ servers: {} });
   const document = parseClientConfiguration(source.value, "zcode_fallback");
   if (!document.ok)
     return err({
@@ -1256,7 +1263,12 @@ const readZcodeFallbackServers = async (
         path,
         detail: `${detail} ${environment.error.settings.map(({ setting, constraint }) => `${setting}: ${constraint}`).join("; ")}`,
       });
-    return ok(fallback.servers);
+    return ok({
+      servers: fallback.servers,
+      ...(Object.keys(fallback.servers).length === 0
+        ? {}
+        : { source: source.value }),
+    });
   } catch (cause: unknown) {
     return err({
       kind: "malformed",

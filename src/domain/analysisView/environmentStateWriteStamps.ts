@@ -19,6 +19,7 @@ import { queryKey } from "./environmentStateCheckedLines.js";
 import type { FieldRule } from "./environmentStateWriteRules.js";
 import {
   containsDelimited,
+  someJsonScalar,
   isUuid,
   readClock,
   formatClock,
@@ -548,10 +549,9 @@ export const derivedRule = (
   );
   const text =
     unstored.length === 1 ? textOf(ownMember(body, unstored[0]!)) : undefined;
-  const shown = typeof after === "string" ? after : JSON.stringify(after);
   return text !== undefined &&
     text.length >= DERIVED_TEXT_MIN &&
-    shown.includes(text)
+    someJsonScalar(after, (value) => String(value).includes(text))
     ? {
         field,
         rule: "derived",

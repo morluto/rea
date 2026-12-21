@@ -6,10 +6,13 @@ import {
   cliCompletionShell,
   OUTPUT_SWITCHES,
   VALUED_OUTPUT_FLAGS,
-  parseCliGlobalArguments,
   type CliGlobalArguments,
 } from "../cliBuiltinArguments.js";
-import { CLI_OUTPUT_FORMATS, readCliOutputArguments } from "./cliOutput.js";
+import {
+  CLI_OUTPUT_FORMATS,
+  isTableFormat,
+  readCliOutputArguments,
+} from "./cliOutput.js";
 import {
   bashCompletionInput,
   completeWords,
@@ -17,7 +20,12 @@ import {
   formatCompletions,
   type CompletionCommand,
 } from "./completionProtocol.js";
-import { cliCommands } from "./commandRegistry.js";
+import { parseRegisteredCliArguments } from "./argvParser.js";
+import {
+  cliCommand,
+  cliCommands,
+  reportFormatsFor,
+} from "./commandRegistry.js";
 import { COMPLETIONS_DESCRIPTION, MCP_GROUP_DESCRIPTION } from "./discovery.js";
 import { MCP_SUBCOMMANDS } from "./mcpBuiltinCommands.js";
 import type { CliCompletionInput, CliInstance } from "./types.js";
@@ -58,16 +66,29 @@ export const completionHelpNote = (
   return "Zsh: initialize completion with `autoload -Uz compinit; compinit` before evaluating the zsh hook. If your shell already runs compinit, place the hook after it.\n";
 };
 
-const standardGlobals = (root: boolean): z.ZodObject =>
-  z.object(
+const standardGlobals = (
+  cli: CliInstance,
+  before: readonly string[],
+): z.ZodObject => {
+  const root = before.length === 0;
+  const entry = cliCommand(cli, before[0] ?? "");
+  const declared =
+    before[0] === "mcp"
+      ? MCP_SUBCOMMANDS.get(before[1] ?? "")?.globalOptions?.formats
+      : entry && reportFormatsFor(entry.definition);
+  const formats = declared ?? CLI_OUTPUT_FORMATS;
+  const format = z.enum(formats).optional();
+  const tables = formats.some(isTableFormat);
+  const valued = [...VALUED_OUTPUT_FLAGS].filter(
+    (flag) => tables || flag !== "--columns",
+  );
+  return z.object(
     Object.fromEntries([
-      ...[...VALUED_OUTPUT_FLAGS].map(
+      ...valued.map(
         (flag) =>
           [
             flag.slice(2),
-            flag === "--format"
-              ? z.enum(CLI_OUTPUT_FORMATS).optional()
-              : z.string().optional(),
+            flag === "--format" ? format : z.string().optional(),
           ] as const,
       ),
       ...[...CLI_BUILTIN_FLAGS]
@@ -81,6 +102,7 @@ const standardGlobals = (root: boolean): z.ZodObject =>
       ...(root ? [["version", z.boolean().optional()] as const] : []),
     ]),
   );
+};
 
 const completionCommands = (
   cli: CliInstance,
@@ -127,13 +149,9 @@ export const readCliCompletionInput = (
     environment.COMPLETE === "bash" && bashLine && bashFragment !== undefined
       ? bashCompletionInput(words, index, bashLine, bashFragment)
       : undefined;
-  const before = parseCliGlobalArguments(
-    bash?.before ?? words.slice(1, index),
-  ).command;
-  if (before.includes("--")) return { kind: "silent" };
   return {
     kind: "words",
-    before,
+    before: bash?.before ?? words.slice(1, index),
     current: bash?.current ?? words[index] ?? "",
     prefixLength: bash?.replacementPrefix.length ?? 0,
   };
@@ -164,23 +182,35 @@ export const createCliCompletions = (
       write(script(shell));
       return true;
     }
-    const { before, current, prefixLength } = request;
+    const { current, prefixLength } = request;
+    const {
+      command: before,
+      commandIndices,
+      optionValueIndices,
+    } = parseRegisteredCliArguments(cli, request.before);
+    const isValue = (index: number) =>
+      optionValueIndices.has(commandIndices[index]!);
+    if (before.some((word, index) => word === "--" && !isValue(index)))
+      return true;
+    const previousIsValue = before.length > 0 && isValue(before.length - 1);
     const previous = before.at(-1);
     const inlineOutputValue =
       current.startsWith("--") &&
       current.includes("=") &&
+      !previousIsValue &&
       previous !== undefined &&
       VALUED_OUTPUT_FLAGS.has(previous);
     const input = [cli.name, ...before, current];
     const doctor = before[0] === "mcp" && before[1] === "doctor";
-    const candidates = inlineOutputValue
-      ? []
-      : completeWords(completionCommands(cli), input, input.length - 1, {
-          schema: doctor
-            ? MCP_DOCTOR_OPTIONS.extend({ timings: z.boolean().optional() })
-            : standardGlobals(before.length === 0),
-          alias: doctor ? MCP_DOCTOR_ALIAS : { help: "h" },
-        });
+    const candidates =
+      inlineOutputValue || (previousIsValue && !current.startsWith("-"))
+        ? []
+        : completeWords(completionCommands(cli), input, input.length - 1, {
+            schema: doctor
+              ? MCP_DOCTOR_OPTIONS.extend({ timings: z.boolean().optional() })
+              : standardGlobals(cli, before),
+            alias: doctor ? MCP_DOCTOR_ALIAS : { help: "h" },
+          });
     const result = formatCompletions(
       shell,
       prefixLength === 0

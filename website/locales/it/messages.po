@@ -69,7 +69,7 @@ msgstr "Di N0zoM1z0 · 10 ottobre 2026"
 #: website/public/guides/browser/index.html:569
 #: website/public/guides/ghidra-ida-ai-agent/index.html:482
 #: website/public/guides/index.html:392
-#: website/public/guides/javascript/index.html:573
+#: website/public/guides/javascript/index.html:601
 #: website/public/guides/native/index.html:574
 #: website/public/guides/new-to-ai-agents/index.html:495
 #: website/public/guides/reverse-engineering-with-ai/index.html:478
@@ -4594,6 +4594,7 @@ msgstr ""
 
 #: website/public/guides/javascript/index.html:317
 #: website/public/guides/javascript/index.html:474
+#: website/public/guides/javascript/index.html:507
 msgctxt "page:guides/javascript/index.html"
 msgid "Copy"
 msgstr "Copia"
@@ -4703,20 +4704,7 @@ msgctxt "page:guides/javascript/index.html"
 msgid "Static application analysis"
 msgstr "Analisi statica delle applicazioni"
 
-#. {ph0}: <code>normalized_result.summary.ipc</code>
-#. {ph1}: <code>normalized_result.graph</code>
-#: website/public/guides/javascript/index.html:486
-#, python-brace-format
-msgctxt "page:guides/javascript/index.html"
-msgid ""
-"Replace the path with the folder you unzipped. You should find one IPC "
-"channel and one matching handler in {ph0}. Source locations are in {ph1}."
-msgstr ""
-"Sostituisci il percorso con la cartella che hai decompresso. Dovresti "
-"trovare un canale IPC e un handler corrispondente in {ph0}. Le posizioni nel"
-" codice sorgente sono in {ph1}."
-
-#: website/public/guides/javascript/index.html:492
+#: website/public/guides/javascript/index.html:495
 msgctxt "page:guides/javascript/index.html"
 msgid ""
 "For your own app, use the same command with its directory or ASAR path. An "
@@ -4727,13 +4715,13 @@ msgstr ""
 "dell'ASAR. Un agente può seguire una stringa letterale, il nome di un'API o "
 "un canale IPC con gli strumenti di REA per tracciare le funzionalità."
 
-#: website/public/guides/javascript/index.html:499
+#: website/public/guides/javascript/index.html:502
 msgctxt "page:guides/javascript/index.html"
 msgid "Inspect the CSV writer"
 msgstr "Esamina la scrittura del CSV"
 
 #. {ph0}: <code>notes:export</code>
-#: website/public/guides/javascript/index.html:501
+#: website/public/guides/javascript/index.html:529
 #, python-brace-format
 msgctxt "page:guides/javascript/index.html"
 msgid ""
@@ -4743,7 +4731,7 @@ msgstr ""
 "Segui {ph0} fino al suo handler. Quali input arrivano alla scrittura del CSV"
 " e cosa succede se la scrittura del file non riesce?"
 
-#: website/public/guides/javascript/index.html:507
+#: website/public/guides/javascript/index.html:535
 msgctxt "page:guides/javascript/index.html"
 msgid ""
 "Use the source locations to inspect those details. Computed channel names "
@@ -4758,7 +4746,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/guides/javascript/index.html:513
+#: website/public/guides/javascript/index.html:541
 #, python-brace-format
 msgctxt "page:guides/javascript/index.html"
 msgid ""
@@ -4772,7 +4760,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/guides/javascript/index.html:519
+#: website/public/guides/javascript/index.html:547
 #, python-brace-format
 msgctxt "page:guides/javascript/index.html"
 msgid ""
@@ -4786,7 +4774,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/guides/javascript/index.html:525
+#: website/public/guides/javascript/index.html:553
 #, python-brace-format
 msgctxt "page:guides/javascript/index.html"
 msgid ""
@@ -4834,7 +4822,7 @@ msgctxt "page:guides/javascript/index.html"
 msgid "Copy static application analysis"
 msgstr "Copia il comando di analisi statica dell'applicazione"
 
-#: website/public/guides/javascript/index.html:573
+#: website/public/guides/javascript/index.html:601
 msgctxt "page:guides/javascript/index.html"
 msgid "Back to top"
 msgstr "Torna in alto"
@@ -13088,16 +13076,6 @@ msgctxt "page:get-started/index.html"
 msgid "All supported clients and setup IDs"
 msgstr "Tutte le applicazioni supportate e i relativi ID di configurazione"
 
-#: website/public/get-started/index.html:686
-msgctxt "page:get-started/index.html"
-msgid "Client"
-msgstr "Applicazione"
-
-#: website/public/get-started/index.html:687
-msgctxt "page:get-started/index.html"
-msgid "Setup ID"
-msgstr "ID di configurazione"
-
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/client-configuration.md" >
 #. {ph1}: </a >
@@ -13474,18 +13452,6 @@ msgstr ""
 "Usa la guida al provider IDA per preparare una registrazione MCP del server "
 "upstream. Scegli una GUI collegata con il binario originale aperto, oppure "
 "un supervisore senza interfaccia grafica che apre un database privato."
-
-#: website/public/get-started/index.html:1348
-msgctxt "page:get-started/index.html"
-msgid ""
-"Verified profiles include the Windows legacy GUI and headless supervisor, "
-"plus a macOS arm64 headless supervisor with IDA Professional 9.1. The "
-"optional native GUI bridge has its own version and platform requirements."
-msgstr ""
-"I profili verificati includono la GUI legacy e il supervisore senza "
-"interfaccia grafica su Windows, oltre a un supervisore senza interfaccia "
-"grafica su macOS arm64 con IDA Professional 9.1. Il bridge nativo "
-"facoltativo per la GUI ha requisiti propri di versione e piattaforma."
 
 #: website/public/get-started/index.html:1443
 msgctxt "page:get-started/index.html"
@@ -13865,22 +13831,6 @@ msgid ""
 msgstr ""
 "Per un supervisore senza interfaccia grafica che offre {ph0}, {ph1} e {ph2},"
 " il file può avere questo aspetto:"
-
-#. {ph0}: <code>command</code>
-#. {ph1}: <code>args</code>
-#. {ph2}: <code>env</code>
-#: website/public/get-started/index.html:1401
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"For an attached legacy 1.4.0 GUI server, copy its working {ph0}, {ph1} and "
-"optional {ph2} into the file. Open the original binary in IDA and start its "
-"upstream plugin before asking REA to inspect it."
-msgstr ""
-"Per un server GUI legacy 1.4.0 collegato, copia nel file i valori "
-"funzionanti di {ph0}, {ph1} e l'eventuale {ph2}. Apri il binario originale "
-"in IDA e avvia il suo plugin upstream prima di chiedere a REA di "
-"analizzarlo."
 
 #: website/public/get-started/index.html:1576
 msgctxt "page:get-started/index.html"
@@ -14388,36 +14338,6 @@ msgstr ""
 "Segui le indicazioni di configurazione per collegare il tuo agente. Se non "
 "compaiono, esegui {ph0}."
 
-#. {ph0}: <a
-#. href="https://github.com/morluto/rea/blob/main/CONTRIBUTING.md#development-
-#. setup" >
-#. {ph1}: </a >
-#. {ph2}: <code>6.4.0</code>
-#: website/public/get-started/index.html:1354
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"The macOS headless profile and native GUI bridge require a {ph0}REA source "
-"build{ph1} or a release containing those changes. npm {ph2} does not include"
-" them."
-msgstr ""
-"Il profilo senza interfaccia di macOS e il bridge GUI nativo richiedono una "
-"{ph0}compilazione di REA dai sorgenti{ph1} o una versione che includa queste"
-" modifiche. npm {ph2} non le include."
-
-#. {ph0}: <code>node scripts/rea.mjs doctor --provider ida --json</code>
-#. {ph1}: <code>node scripts/rea.mjs setup</code>
-#. {ph2}: <code>npx</code>
-#: website/public/get-started/index.html:1363
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"From the built checkout, run {ph0} and {ph1} instead of the {ph2} commands "
-"below."
-msgstr ""
-"Dalla directory dei sorgenti già compilati, esegui {ph0} e {ph1} al posto "
-"dei comandi {ph2} qui sotto."
-
 #. {ph0}: <code>rea</code>
 #. {ph1}: <code>"$HOME/.local/bin/rea" setup</code>
 #: website/public/get-started/index.html:1798
@@ -14774,7 +14694,7 @@ msgstr ""
 
 #. {ph0}: <a href="https://github.com/scaleapi/agentenv-framework#install" >
 #. {ph1}: </a >
-#. {ph2}: <code>0.9.1334</code>
+#. {ph2}: <code>0.9.1431</code>
 #: website/public/guides/rl-environments/index.html:315
 #, python-brace-format
 msgctxt "page:guides/rl-environments/index.html"
@@ -15415,35 +15335,6 @@ msgstr ""
 "Da allora il renderer è cambiato; le posizioni nel codice sorgente "
 "registrate accompagnano i risultati su API, canale e handler."
 
-#. {ph0}: <code>--client</code>
-#: website/public/get-started/index.html:678
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"Use the ID with {ph0} when choosing a client explicitly. These clients are "
-"supported in npm 6.8.0 and later."
-msgstr ""
-"Usa l'ID con {ph0} quando scegli esplicitamente un client. Questi client "
-"sono supportati da npm 6.8.0 in poi."
-
-#. {ph0}: <code>droid</code>
-#. {ph1}: <code>dsh</code>
-#. {ph2}: <code>kimi</code>
-#. {ph3}: <code>qoder</code>
-#. {ph4}: <code>trae</code>
-#. {ph5}: <code>workbuddy</code>
-#. {ph6}: <code>zcode</code>
-#. {ph7}: <code>freebuff</code>
-#: website/public/get-started/index.html:794
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or "
-"later. {ph7} requires npm 6.8.0 or later."
-msgstr ""
-"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} e {ph6} richiedono npm 6.5.0 o "
-"successivo. {ph7} richiede npm 6.8.0 o successivo."
-
 #. {ph0}: <strong>
 #. {ph1}: </strong>
 #: website/public/guides/native/index.html:361
@@ -15576,7 +15467,7 @@ msgstr ""
 #: website/public/guides/browser/index.html:543
 #: website/public/guides/ghidra-ida-ai-agent/index.html:456
 #: website/public/guides/index.html:366
-#: website/public/guides/javascript/index.html:547
+#: website/public/guides/javascript/index.html:575
 #: website/public/guides/native/index.html:548
 #: website/public/guides/new-to-ai-agents/index.html:469
 #: website/public/guides/reverse-engineering-with-ai/index.html:452
@@ -15607,7 +15498,7 @@ msgstr ""
 #: website/public/guides/browser/index.html:546
 #: website/public/guides/ghidra-ida-ai-agent/index.html:459
 #: website/public/guides/index.html:369
-#: website/public/guides/javascript/index.html:550
+#: website/public/guides/javascript/index.html:578
 #: website/public/guides/native/index.html:551
 #: website/public/guides/new-to-ai-agents/index.html:472
 #: website/public/guides/reverse-engineering-with-ai/index.html:455
@@ -15636,7 +15527,7 @@ msgstr "Prodotto"
 #: website/public/guides/browser/index.html:548
 #: website/public/guides/ghidra-ida-ai-agent/index.html:461
 #: website/public/guides/index.html:371
-#: website/public/guides/javascript/index.html:552
+#: website/public/guides/javascript/index.html:580
 #: website/public/guides/native/index.html:553
 #: website/public/guides/new-to-ai-agents/index.html:474
 #: website/public/guides/reverse-engineering-with-ai/index.html:457
@@ -15666,7 +15557,7 @@ msgstr "{ph0}Inizia{ph1}"
 #: website/public/guides/browser/index.html:549
 #: website/public/guides/ghidra-ida-ai-agent/index.html:462
 #: website/public/guides/index.html:372
-#: website/public/guides/javascript/index.html:553
+#: website/public/guides/javascript/index.html:581
 #: website/public/guides/native/index.html:554
 #: website/public/guides/new-to-ai-agents/index.html:475
 #: website/public/guides/reverse-engineering-with-ai/index.html:458
@@ -15696,7 +15587,7 @@ msgstr "{ph0}Guide{ph1}"
 #: website/public/guides/browser/index.html:550
 #: website/public/guides/ghidra-ida-ai-agent/index.html:463
 #: website/public/guides/index.html:373
-#: website/public/guides/javascript/index.html:554
+#: website/public/guides/javascript/index.html:582
 #: website/public/guides/native/index.html:555
 #: website/public/guides/new-to-ai-agents/index.html:476
 #: website/public/guides/reverse-engineering-with-ai/index.html:459
@@ -15726,7 +15617,7 @@ msgstr "{ph0}Casi di studio{ph1}"
 #: website/public/guides/browser/index.html:552
 #: website/public/guides/ghidra-ida-ai-agent/index.html:465
 #: website/public/guides/index.html:375
-#: website/public/guides/javascript/index.html:556
+#: website/public/guides/javascript/index.html:584
 #: website/public/guides/native/index.html:557
 #: website/public/guides/new-to-ai-agents/index.html:478
 #: website/public/guides/reverse-engineering-with-ai/index.html:461
@@ -15754,7 +15645,7 @@ msgstr "{ph0}Documentazione{ph1}"
 #: website/public/guides/browser/index.html:556
 #: website/public/guides/ghidra-ida-ai-agent/index.html:469
 #: website/public/guides/index.html:379
-#: website/public/guides/javascript/index.html:560
+#: website/public/guides/javascript/index.html:588
 #: website/public/guides/native/index.html:561
 #: website/public/guides/new-to-ai-agents/index.html:482
 #: website/public/guides/reverse-engineering-with-ai/index.html:465
@@ -15783,7 +15674,7 @@ msgstr "Community"
 #: website/public/guides/browser/index.html:560
 #: website/public/guides/ghidra-ida-ai-agent/index.html:473
 #: website/public/guides/index.html:383
-#: website/public/guides/javascript/index.html:564
+#: website/public/guides/javascript/index.html:592
 #: website/public/guides/native/index.html:565
 #: website/public/guides/new-to-ai-agents/index.html:486
 #: website/public/guides/reverse-engineering-with-ai/index.html:469
@@ -15813,7 +15704,7 @@ msgstr "{ph0}X{ph1}"
 #: website/public/guides/browser/index.html:561
 #: website/public/guides/ghidra-ida-ai-agent/index.html:474
 #: website/public/guides/index.html:384
-#: website/public/guides/javascript/index.html:565
+#: website/public/guides/javascript/index.html:593
 #: website/public/guides/native/index.html:566
 #: website/public/guides/new-to-ai-agents/index.html:487
 #: website/public/guides/reverse-engineering-with-ai/index.html:470
@@ -15843,7 +15734,7 @@ msgstr "{ph0}Collaboratori{ph1}"
 #: website/public/guides/browser/index.html:565
 #: website/public/guides/ghidra-ida-ai-agent/index.html:478
 #: website/public/guides/index.html:388
-#: website/public/guides/javascript/index.html:569
+#: website/public/guides/javascript/index.html:597
 #: website/public/guides/native/index.html:570
 #: website/public/guides/new-to-ai-agents/index.html:491
 #: website/public/guides/reverse-engineering-with-ai/index.html:474
@@ -18720,6 +18611,132 @@ msgstr ""
 msgctxt "page:get-started/index.html"
 msgid "Node.js + npm {ph0}and system tools{ph1}"
 msgstr "Node.js + npm {ph0}e strumenti di sistema{ph1}"
+
+#: website/public/guides/javascript/index.html:507
+msgctxt "page:guides/javascript/index.html"
+msgid "Copy the export channel trace"
+msgstr "Copia il comando per tracciare il canale di esportazione"
+
+#. {ph0}: <code>notes:export</code>
+#: website/public/guides/javascript/index.html:503
+#, python-brace-format
+msgctxt "page:guides/javascript/index.html"
+msgid "From the same directory, trace {ph0}."
+msgstr "Dalla stessa directory, traccia {ph0}."
+
+#. {ph0}: <code>notes-trace.json</code>
+#. {ph1}: <code>normalized_result.graph.nodes</code>
+#. {ph2}: <code>preload.js:4</code>
+#. {ph3}: <code>main.js:8</code>
+#: website/public/guides/javascript/index.html:522
+#, python-brace-format
+msgctxt "page:guides/javascript/index.html"
+msgid ""
+"In {ph0}, look in {ph1} for the channel and handler. Their observations give"
+" source ranges in {ph2} and {ph3}."
+msgstr ""
+"Apri {ph0} e cerca il canale e il suo gestore in {ph1}. Le relative "
+"osservazioni indicano i tratti di codice interessati in {ph2} e {ph3}."
+
+#. {ph0}: <code>notes-evidence.json</code>
+#. {ph1}: <code>normalized_result.summary.ipc</code>
+#. {ph2}: <code>normalized_result.graph</code>
+#: website/public/guides/javascript/index.html:488
+#, python-brace-format
+msgctxt "page:guides/javascript/index.html"
+msgid ""
+"Run this outside the unzipped folder and replace the path with that folder's"
+" path. Open {ph0} to see one IPC channel and one matching handler in {ph1}. "
+"Source locations are in {ph2}."
+msgstr ""
+"Esegui il comando al di fuori della cartella estratta e sostituisci il "
+"percorso di esempio con quello della cartella. Apri {ph0}. In {ph1} troverai"
+" un canale IPC e il relativo gestore. Le posizioni nel codice sorgente sono "
+"indicate in {ph2}."
+
+#: website/public/guides/javascript/index.html:506
+msgctxt "page:guides/javascript/index.html"
+msgid "Trace the export channel"
+msgstr "Traccia il canale di esportazione"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid "Client"
+#~ msgstr "Applicazione"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid "Setup ID"
+#~ msgstr "ID di configurazione"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "Verified profiles include the Windows legacy GUI and headless supervisor, "
+#~ "plus a macOS arm64 headless supervisor with IDA Professional 9.1. The "
+#~ "optional native GUI bridge has its own version and platform requirements."
+#~ msgstr ""
+#~ "I profili verificati includono la GUI legacy e il supervisore senza "
+#~ "interfaccia grafica su Windows, oltre a un supervisore senza interfaccia "
+#~ "grafica su macOS arm64 con IDA Professional 9.1. Il bridge nativo "
+#~ "facoltativo per la GUI ha requisiti propri di versione e piattaforma."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "For an attached legacy 1.4.0 GUI server, copy its working {ph0}, {ph1} and "
+#~ "optional {ph2} into the file. Open the original binary in IDA and start its "
+#~ "upstream plugin before asking REA to inspect it."
+#~ msgstr ""
+#~ "Per un server GUI legacy 1.4.0 collegato, copia nel file i valori "
+#~ "funzionanti di {ph0}, {ph1} e l'eventuale {ph2}. Apri il binario originale "
+#~ "in IDA e avvia il suo plugin upstream prima di chiedere a REA di "
+#~ "analizzarlo."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "The macOS headless profile and native GUI bridge require a {ph0}REA source "
+#~ "build{ph1} or a release containing those changes. npm {ph2} does not include"
+#~ " them."
+#~ msgstr ""
+#~ "Il profilo senza interfaccia di macOS e il bridge GUI nativo richiedono una "
+#~ "{ph0}compilazione di REA dai sorgenti{ph1} o una versione che includa queste"
+#~ " modifiche. npm {ph2} non le include."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "From the built checkout, run {ph0} and {ph1} instead of the {ph2} commands "
+#~ "below."
+#~ msgstr ""
+#~ "Dalla directory dei sorgenti già compilati, esegui {ph0} e {ph1} al posto "
+#~ "dei comandi {ph2} qui sotto."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "Use the ID with {ph0} when choosing a client explicitly. These clients are "
+#~ "supported in npm 6.8.0 and later."
+#~ msgstr ""
+#~ "Usa l'ID con {ph0} quando scegli esplicitamente un client. Questi client "
+#~ "sono supportati da npm 6.8.0 in poi."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or "
+#~ "later. {ph7} requires npm 6.8.0 or later."
+#~ msgstr ""
+#~ "{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} e {ph6} richiedono npm 6.5.0 o "
+#~ "successivo. {ph7} richiede npm 6.8.0 o successivo."
+
+#, python-brace-format
+#~ msgctxt "page:guides/javascript/index.html"
+#~ msgid ""
+#~ "Replace the path with the folder you unzipped. You should find one IPC "
+#~ "channel and one matching handler in {ph0}. Source locations are in {ph1}."
+#~ msgstr ""
+#~ "Sostituisci il percorso con la cartella che hai decompresso. Dovresti "
+#~ "trovare un canale IPC e un handler corrispondente in {ph0}. Le posizioni nel"
+#~ " codice sorgente sono in {ph1}."
 
 #, python-brace-format
 #~ msgctxt "page:first-investigation/index.html"

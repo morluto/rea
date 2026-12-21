@@ -553,6 +553,11 @@ export const documentationSections = [
     text: "EVM contracts",
     items: [
       guideAtRoute("Offline EVM bytecode", "/evm-bytecode", "guides/evm/"),
+      guideAtRoute(
+        "Solidity metadata verification",
+        "/solidity-metadata",
+        "guides/evm/",
+      ),
     ],
   },
   {
@@ -667,8 +672,7 @@ export const documentationSections = [
         "reference/",
       ),
       guideAtRoute("Reconstruction coverage", "/reconstruction-coverage"),
-      guideAtRoute("REA guide", "/rea-guide"),
-      guideAtRoute("Architecture patterns", "/architecture-patterns"),
+      guideAtRoute("How REA records evidence", "/rea-guide"),
     ],
   },
   {

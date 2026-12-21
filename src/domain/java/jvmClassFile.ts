@@ -238,6 +238,33 @@ const readAttributes = (
   return true;
 };
 
+const validExceptionTable = (
+  cursor: ClassFileCursor,
+  pool: ConstantPool,
+  count: number,
+  codeLength: number,
+): boolean => {
+  if (count * 8 > cursor.remaining) return false;
+  for (let index = 0; index < count; index += 1) {
+    const startPc = cursor.u2();
+    const endPc = cursor.u2();
+    const handlerPc = cursor.u2();
+    const catchType = cursor.u2();
+    if (
+      startPc === null ||
+      endPc === null ||
+      handlerPc === null ||
+      catchType === null ||
+      startPc >= endPc ||
+      endPc > codeLength ||
+      handlerPc >= codeLength ||
+      (catchType !== 0 && !pool.hasTag(catchType, 7))
+    )
+      return false;
+  }
+  return true;
+};
+
 const codeBody = (
   body: Uint8Array,
   offset: number,
@@ -259,7 +286,11 @@ const codeBody = (
   )
     return invalid;
   const exceptions = cursor.u2();
-  if (exceptions === null || !cursor.skip(exceptions * 8)) return invalid;
+  if (
+    exceptions === null ||
+    !validExceptionTable(cursor, pool, exceptions, length)
+  )
+    return invalid;
   const attributes = cursor.u2();
   if (
     attributes === null ||

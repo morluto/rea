@@ -11,6 +11,7 @@ import { ArtifactResourceScope } from "../resources/index.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { safeParseJson } from "../domain/safeJson.js";
 import {
+  GLOBAL_NPM_OPTIONS,
   updateInstallCommand,
   type BunInstallation,
   type NpmInstallation,
@@ -122,9 +123,9 @@ const npmLatestVersionCommand = (
 ): readonly string[] => [
   "npm",
   "view",
-  "--global",
+  ...GLOBAL_NPM_OPTIONS,
   ...(installation === undefined ? [] : ["--prefix", installation.prefix]),
-  PRODUCT_IDENTITY.packageName,
+  PRODUCT_IDENTITY.packageSpecifier,
   "dist-tags.latest",
   "--json",
   "--fetch-retries=0",
@@ -199,8 +200,9 @@ export const systemUpdateHost = (
       )) ??
       detectNpmInstallation(packageRoot, {
         canonicalPath: realpath,
-        globalRoot: () => requireOutput(["npm", "root", "--global"]),
-        globalPrefix: () => requireOutput(["npm", "prefix", "--global"]),
+        globalRoot: () => requireOutput(["npm", "root", ...GLOBAL_NPM_OPTIONS]),
+        globalPrefix: () =>
+          requireOutput(["npm", "prefix", ...GLOBAL_NPM_OPTIONS]),
       }),
     latestVersion: async (installation) => {
       const context = packageManagerContext(installation, environment);

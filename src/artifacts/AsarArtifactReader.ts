@@ -42,6 +42,7 @@ import {
   assertArtifactSelectedSource,
   admitAsarHeader,
   readAsarHeader,
+  asarHeaderSlack,
   type AsarHeaderExtents,
 } from "../resources/index.js";
 import {
@@ -872,14 +873,23 @@ const asarCoverage = (
     extents.archiveBytes,
     members,
   );
-  return unaccounted.firstOffset === null
-    ? { status: "complete", limitations: [] }
-    : {
-        status: "unknown",
-        limitations: [
+  const headerSlack = asarHeaderSlack(extents);
+  const limitations = [
+    ...(headerSlack === null
+      ? []
+      : [
+          `${String(headerSlack.bytes)} byte(s) in the ASAR header pickle, the first at offset ${String(headerSlack.offset)}, follow the JSON header and its 4-byte alignment padding and were not examined.`,
+        ]),
+    ...(unaccounted.firstOffset === null
+      ? []
+      : [
           `${String(unaccounted.bytes)} byte(s) in ${String(unaccounted.ranges)} range(s), the first at offset ${String(unaccounted.firstOffset)}, lie after the ASAR header outside every readable packed member and were not exposed as entries.`,
-        ],
-      };
+        ]),
+  ];
+  return {
+    status: limitations.length === 0 ? "complete" : "unknown",
+    limitations,
+  };
 };
 
 type AsarEntryState = {

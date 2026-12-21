@@ -125,10 +125,12 @@ main() {
 
   install_args=(install --global)
   if [ "$platform" = "Linux" ]; then
+    [[ "${HOME:-}" = /* ]] || fail "Set HOME to the absolute path of your home folder, then run the installer again."
     install_args+=(--prefix "$HOME/.local")
     install_bin="$HOME/.local/bin/rea"
   else
-    npm_prefix="$(npm prefix --global)" || fail "the npm global prefix could not be read. Repair the npm configuration, then retry."
+    npm_prefix="$(npm prefix --global)" &&
+      [[ "$npm_prefix" = /* && "$npm_prefix" != *$'\n'* ]] || fail "the npm global prefix could not be read. Repair the npm configuration, then retry."
     install_bin="$npm_prefix/bin/rea"
   fi
   install_args+=("$PACKAGE@$version")
@@ -150,8 +152,8 @@ main() {
   printf 'Installing %s@%s...\n' "$PACKAGE" "$version"
   npm "${install_args[@]}" || fail "npm could not install REA. Check registry access and npm permissions, then retry."
   [ -x "$install_bin" ] || fail "npm completed without installing the rea command. Check the npm global bin directory and PATH, then retry."
-  installed_version="$("$install_bin" --version 2>/dev/null | tr -d '[:space:]')" || fail "the installed REA version could not be read. Reinstall the requested version, then retry."
-  [ -n "$installed_version" ] || fail "the installed REA version could not be read. Reinstall the requested version, then retry."
+  installed_version="$("$install_bin" --version 2>/dev/null)" || fail "the installed REA version could not be read. Reinstall the requested version, then retry."
+  matches "$installed_version" "^${version_pattern}$" || fail "the installed REA version could not be read. Reinstall the requested version, then retry."
   [ "$installed_version" = "$version" ] || fail "installed version $installed_version does not match $version. Reinstall the requested version, then retry."
 
   printf 'REA %s is installed.\n' "$version"

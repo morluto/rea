@@ -146,10 +146,10 @@ omitted arguments into Evidence parameters. See the
 [analysis settings and recovery](../../reference/limits-and-recovery.md#precedence-and-lifetime).
 
 For example, `rea inspect-wasm-artifact /artifacts/module.wasm
---command-timeout-ms 60000 --format json` uses a 60-second per-command deadline;
-the equivalent MCP input is `{"path":"/artifacts/module.wasm",
-"command_timeout_ms":60000,"detail":"summary"}`. Summary delivery retains the
-complete Evidence but does not reduce WABT analysis work.
+--command-timeout-ms 60000 --format json` uses a 60-second deadline for each
+WABT command. Set MCP `command_timeout_ms: 60000` for the same deadline.
+The CLI returns complete Evidence. With MCP `detail: "summary"`, the server
+retains complete Evidence and returns a summary after the same analysis.
 
 The default input, executable, and combined command-output allowances remain
 8 MiB, 64 MiB, and 32 MiB respectively. Select `max_input_bytes`,
@@ -177,17 +177,10 @@ Output past the budget fails with `resource_constraint`, including a `--version`
 probe; no truncated output is claimed as a successful inspection. Both streams share the
 budget, so a stream that starts after the other has filled it retains nothing.
 The captured output keeps up to the first 4,096 bytes that each stream retained,
-each stream's retained byte count, and the exit code and signal. Retained text
+each stream's observed byte count, including bytes omitted by the output budget,
+and the exit code and signal. Retained text
 can end in U+FFFD where the budget cut a multi-byte character.
 
-These excerpts bound the returned diagnostic text.
-[PR #2117](https://github.com/morluto/rea/pull/2117) reports elapsed time, CPU
-time, and peak process-family memory, including WABT children, for warm Linux
-x64 WABT 1.0.42 CLI workflows; those costs did not change outside measurement
-noise. Agent token usage and truly cold workflows remain
-unmeasured. The underlying error cause still retains the full captured
-subprocess snapshot, so the excerpt does not establish lower retained memory
-or faster analysis.
 All commands use existing owned-process cancellation and cleanup. Workspace
 cleanup failures remain explicit errors with resource paths.
 
