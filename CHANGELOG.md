@@ -1845,6 +1845,8 @@
 - Redact declared browser-scenario secrets in the URL query spelling browsers report and preserve unrelated recorded evidence. [#19727](https://github.com/morluto/rea/pull/19727). Thanks @mvanhorn.
 - Remove URL usernames and passwords from JavaScript source-map observations while preserving the declared path, port, query, and fragment. [#19540](https://github.com/morluto/rea/pull/19540). Thanks @pedrocormann.
 
+- Report source-map capture exclusions separately from fetch failures and identify the affected scripts for fetch failures. [#23269](https://github.com/morluto/rea/pull/23269). Thanks @Ali-Raza-Arain.
+
 - Offer complete Evidence resource links without rescanning records whose escaped upper bound fits the response.
 
 - Follow retained JavaScript application summaries to their full Evidence when tracing, comparing, or matching recorded endpoints.

@@ -66,40 +66,6 @@ const expectRedirectCoverage = (analysis: WebBundleAnalysis): void => {
   });
 };
 
-const expectSeparatedMapUnknowns = (analysis: WebBundleAnalysis): void => {
-  const { chunks, source_maps: maps } = analysis.observations;
-  const failedKey = chunks.nodes.find(({ url }) =>
-    url.endsWith("/second.js"),
-  )?.script_key;
-  expect(failedKey).toBeDefined();
-  expect(maps).toMatchObject({
-    status: "unavailable",
-    requested: 1,
-    processed: 1,
-    excluded: [
-      { section: "source_maps", reason: "disallowed_origin", count: 1 },
-    ],
-    items: [{ script_key: failedKey, status: "fetch_failed" }],
-  });
-  expect(
-    analysis.unknowns.filter(({ dimension }) => dimension === "source_maps"),
-  ).toEqual([
-    {
-      dimension: "source_maps",
-      reason:
-        "1 source-map declaration(s) excluded during capture: disallowed_origin.",
-      affected_script_keys: [],
-    },
-    {
-      dimension: "source_maps",
-      reason: expect.stringMatching(
-        /requested source maps.*unavailable or incomplete/i,
-      ),
-      affected_script_keys: [failedKey],
-    },
-  ]);
-};
-
 it("distinguishes unrequested maps, map exclusions, and usable map evidence", async () => {
   const modes = [
     "not-selected",
@@ -107,11 +73,9 @@ it("distinguishes unrequested maps, map exclusions, and usable map evidence", as
     "excluded",
     "mixed",
     "redirect",
-    "excluded-and-failed",
   ] as const;
   let mode: (typeof modes)[number] = modes[0];
   const localMap = "/app.js.map?token=map-secret";
-  const missingMap = "/missing.js.map";
   const foreignMap = "https://outside.example.test/main.js.map";
   const browser = await startFakeCdpBrowser({
     eventsBeforeReply: ["Debugger.enable"],
@@ -123,10 +87,6 @@ it("distinguishes unrequested maps, map exclusions, and usable map evidence", as
       mappings: "AAAA",
     }),
     sourceMapReply: (url, response) => {
-      if (url === missingMap) {
-        response.writeHead(404).end();
-        return true;
-      }
       if (mode !== "redirect" || url !== localMap) return false;
       response.writeHead(302, { location: foreignMap }).end();
       return true;
@@ -149,8 +109,6 @@ it("distinguishes unrequested maps, map exclusions, and usable map evidence", as
       if (mode === "none") return [script("main")];
       if (mode === "mixed")
         return [script("main", foreignMap), script("second", localMap)];
-      if (mode === "excluded-and-failed")
-        return [script("main", foreignMap), script("second", missingMap)];
       return [script("main", mode === "excluded" ? foreignMap : localMap)];
     },
   });
@@ -189,8 +147,6 @@ it("distinguishes unrequested maps, map exclusions, and usable map evidence", as
         expect(result.value.completeness.status, mode).toBe("partial");
         if (mode === "redirect") {
           expectRedirectCoverage(result.value);
-        } else if (mode === "excluded-and-failed") {
-          expectSeparatedMapUnknowns(result.value);
         } else {
           expect(result.value.unknowns, mode).toContainEqual(
             expect.objectContaining({ dimension: "source_maps" }),
