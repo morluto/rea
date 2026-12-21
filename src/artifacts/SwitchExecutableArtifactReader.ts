@@ -533,13 +533,10 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
       const gaps = unaccountedBytes(
         assetStart,
         examinedEnd,
-        assets.assets.map((asset) => {
-          const offset = Math.min(asset.fileOffset, examinedEnd);
-          return {
-            offset,
-            size: Math.min(asset.fileOffset + asset.size, examinedEnd) - offset,
-          };
-        }),
+        assets.assets.map((asset) => ({
+          offset: asset.fileOffset,
+          size: asset.size,
+        })),
       );
       if (gaps.firstOffset !== null)
         limitations.push(

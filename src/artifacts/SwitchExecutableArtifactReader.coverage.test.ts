@@ -208,6 +208,39 @@ it.each([
   },
 );
 
+it.each([
+  [
+    "gap.nso",
+    () => {
+      const image = buildNso({ compress: [false, false, false] });
+      const at = image.readUInt32LE(0x10) + image.readUInt32LE(0x60);
+      return { at, image: insertAt(image, at, [0x20, 0x30]) };
+    },
+    "between the header, the module name and the stored segments",
+    "they were not explained or exposed as entries.",
+  ],
+  [
+    "gap.nro",
+    () => {
+      const image = buildNro();
+      const at = image.readUInt32LE(0x20) + image.readUInt32LE(0x24);
+      return { at, image: insertAt(image, at, [0x18, 0x28, 0x30]) };
+    },
+    "inside its declared image that no segment covers",
+    "they are not interpreted.",
+  ],
+] as const)(
+  "counts only present bytes when %s ends inside an interior gap",
+  async (name, build, where, outcome) => {
+    const { at, image } = build();
+    const coverage = await imageCoverage(name, image.subarray(0, at + 4));
+    expect(coverage.status).toBe("unknown");
+    expect(coverage.limitations).toContain(
+      `${name.endsWith(".nso") ? "NSO" : "NRO"} has 4 byte(s) in 1 range(s) ${where}, the first at offset ${String(at)}; ${outcome}`,
+    );
+  },
+);
+
 it("keeps contiguous NSO and NRO images complete", async () => {
   expect(
     await imageCoverage(
