@@ -17,8 +17,7 @@ import {
   type ParsedCliOutputArguments,
 } from "./cliOutput.js";
 import { formatCliOutput } from "./cliOutputFormatter.js";
-import { applyCliOutputFilter } from "./cliResultOutput.js";
-import { resolveOutputFilter } from "./outputFilter.js";
+import { applyCliOutputFilter, resolveOutputFilter } from "./outputFilter.js";
 import { estimateTokenCount } from "tokenx";
 import { jsonLinesErrorRecord } from "./jsonLines.js";
 import { formatTokenWindow } from "./tokenWindow.js";

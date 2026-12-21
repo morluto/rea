@@ -347,8 +347,10 @@ NVS.
 
 Artifact comparison uses each partition's `label`, `label_hex`, `type`,
 `subtype`, `flash_address`, `size` and flags as its declaration, so a
-partition that moves, changes type or flags, or is renamed with unchanged
-bytes is `changed` in `metadata`. Partitions pair by path. The root facts
+partition paired by path can report `changed` in `metadata` when those
+fields change. A rename that changes the path produces a removal and
+addition when both inventories have complete coverage. An index-based path
+can stay the same and report the new label as changed metadata. The root facts
 are not compared as a declaration: they derive from the dump's bytes, which
 content comparison covers, and from the caller's `flash_offset` and
 `partition_table_offset`, which are part of the target's identity and

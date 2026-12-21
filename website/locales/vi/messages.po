@@ -12839,16 +12839,6 @@ msgctxt "page:get-started/index.html"
 msgid "All supported clients and setup IDs"
 msgstr "Tất cả ứng dụng được hỗ trợ và ID thiết lập"
 
-#: website/public/get-started/index.html:686
-msgctxt "page:get-started/index.html"
-msgid "Client"
-msgstr "Ứng dụng kết nối"
-
-#: website/public/get-started/index.html:687
-msgctxt "page:get-started/index.html"
-msgid "Setup ID"
-msgstr "ID thiết lập"
-
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/client-configuration.md" >
 #. {ph1}: </a >
@@ -13222,18 +13212,6 @@ msgstr ""
 "Dùng hướng dẫn công cụ IDA để chuẩn bị cấu hình đăng ký máy chủ MCP phía "
 "IDA. Chọn kết nối với GUI đang mở tệp nhị phân gốc, hoặc dùng tiến trình "
 "giám sát không có giao diện để mở cơ sở dữ liệu riêng."
-
-#: website/public/get-started/index.html:1348
-msgctxt "page:get-started/index.html"
-msgid ""
-"Verified profiles include the Windows legacy GUI and headless supervisor, "
-"plus a macOS arm64 headless supervisor with IDA Professional 9.1. The "
-"optional native GUI bridge has its own version and platform requirements."
-msgstr ""
-"Các cấu hình đã kiểm chứng gồm GUI cũ và tiến trình giám sát không có giao "
-"diện trên Windows, cùng tiến trình giám sát không có giao diện trên macOS "
-"arm64 với IDA Professional 9.1. Cầu nối GUI native tùy chọn có yêu cầu riêng"
-" về phiên bản và nền tảng."
 
 #: website/public/get-started/index.html:1443
 msgctxt "page:get-started/index.html"
@@ -13612,21 +13590,6 @@ msgid ""
 msgstr ""
 "Với tiến trình giám sát không có giao diện cung cấp {ph0}, {ph1} và {ph2}, "
 "tệp có thể như sau:"
-
-#. {ph0}: <code>command</code>
-#. {ph1}: <code>args</code>
-#. {ph2}: <code>env</code>
-#: website/public/get-started/index.html:1401
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"For an attached legacy 1.4.0 GUI server, copy its working {ph0}, {ph1} and "
-"optional {ph2} into the file. Open the original binary in IDA and start its "
-"upstream plugin before asking REA to inspect it."
-msgstr ""
-"Với máy chủ GUI cũ 1.4.0 đang được kết nối, sao chép {ph0}, {ph1} đã hoạt "
-"động và {ph2} nếu có vào tệp. Mở tệp nhị phân gốc trong IDA và khởi chạy "
-"plugin phía IDA trước khi yêu cầu REA kiểm tra."
 
 #: website/public/get-started/index.html:1576
 msgctxt "page:get-started/index.html"
@@ -14127,36 +14090,6 @@ msgstr ""
 "Làm theo hướng dẫn thiết lập để kết nối agent. Nếu không thấy hướng dẫn, "
 "chạy {ph0}."
 
-#. {ph0}: <a
-#. href="https://github.com/morluto/rea/blob/main/CONTRIBUTING.md#development-
-#. setup" >
-#. {ph1}: </a >
-#. {ph2}: <code>6.4.0</code>
-#: website/public/get-started/index.html:1354
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"The macOS headless profile and native GUI bridge require a {ph0}REA source "
-"build{ph1} or a release containing those changes. npm {ph2} does not include"
-" them."
-msgstr ""
-"Cấu hình không giao diện trên macOS và cầu nối GUI gốc cần {ph0}bản REA được"
-" dựng từ mã nguồn{ph1} hoặc bản phát hành có các thay đổi này. Bản npm {ph2}"
-" chưa có chúng."
-
-#. {ph0}: <code>node scripts/rea.mjs doctor --provider ida --json</code>
-#. {ph1}: <code>node scripts/rea.mjs setup</code>
-#. {ph2}: <code>npx</code>
-#: website/public/get-started/index.html:1363
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"From the built checkout, run {ph0} and {ph1} instead of the {ph2} commands "
-"below."
-msgstr ""
-"Trong thư mục mã nguồn đã dựng, chạy {ph0} và {ph1} thay cho các lệnh {ph2} "
-"bên dưới."
-
 #. {ph0}: <code>rea</code>
 #. {ph1}: <code>"$HOME/.local/bin/rea" setup</code>
 #: website/public/get-started/index.html:1798
@@ -14509,7 +14442,7 @@ msgstr ""
 
 #. {ph0}: <a href="https://github.com/scaleapi/agentenv-framework#install" >
 #. {ph1}: </a >
-#. {ph2}: <code>0.9.1334</code>
+#. {ph2}: <code>0.9.1431</code>
 #: website/public/guides/rl-environments/index.html:315
 #, python-brace-format
 msgctxt "page:guides/rl-environments/index.html"
@@ -15131,35 +15064,6 @@ msgstr ""
 "Ghi nhận bởi REA 4.1.0 trên phiên bản trước của ví dụ bên dưới. Renderer sau"
 " đó đã thay đổi; các vị trí mã nguồn được ghi nhận đi kèm phát hiện về API, "
 "channel và handler."
-
-#. {ph0}: <code>--client</code>
-#: website/public/get-started/index.html:678
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"Use the ID with {ph0} when choosing a client explicitly. These clients are "
-"supported in npm 6.8.0 and later."
-msgstr ""
-"Dùng ID này với {ph0} khi muốn chỉ định ứng dụng. Các ứng dụng này được hỗ "
-"trợ từ npm 6.8.0 trở lên."
-
-#. {ph0}: <code>droid</code>
-#. {ph1}: <code>dsh</code>
-#. {ph2}: <code>kimi</code>
-#. {ph3}: <code>qoder</code>
-#. {ph4}: <code>trae</code>
-#. {ph5}: <code>workbuddy</code>
-#. {ph6}: <code>zcode</code>
-#. {ph7}: <code>freebuff</code>
-#: website/public/get-started/index.html:794
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or "
-"later. {ph7} requires npm 6.8.0 or later."
-msgstr ""
-"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} và {ph6} yêu cầu npm 6.5.0 trở lên."
-" {ph7} yêu cầu npm 6.8.0 trở lên."
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
@@ -18462,6 +18366,74 @@ msgstr ""
 msgctxt "page:guides/javascript/index.html"
 msgid "Trace the export channel"
 msgstr "Lần theo kênh xuất dữ liệu"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid "Client"
+#~ msgstr "Ứng dụng kết nối"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid "Setup ID"
+#~ msgstr "ID thiết lập"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "Verified profiles include the Windows legacy GUI and headless supervisor, "
+#~ "plus a macOS arm64 headless supervisor with IDA Professional 9.1. The "
+#~ "optional native GUI bridge has its own version and platform requirements."
+#~ msgstr ""
+#~ "Các cấu hình đã kiểm chứng gồm GUI cũ và tiến trình giám sát không có giao "
+#~ "diện trên Windows, cùng tiến trình giám sát không có giao diện trên macOS "
+#~ "arm64 với IDA Professional 9.1. Cầu nối GUI native tùy chọn có yêu cầu riêng"
+#~ " về phiên bản và nền tảng."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "For an attached legacy 1.4.0 GUI server, copy its working {ph0}, {ph1} and "
+#~ "optional {ph2} into the file. Open the original binary in IDA and start its "
+#~ "upstream plugin before asking REA to inspect it."
+#~ msgstr ""
+#~ "Với máy chủ GUI cũ 1.4.0 đang được kết nối, sao chép {ph0}, {ph1} đã hoạt "
+#~ "động và {ph2} nếu có vào tệp. Mở tệp nhị phân gốc trong IDA và khởi chạy "
+#~ "plugin phía IDA trước khi yêu cầu REA kiểm tra."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "The macOS headless profile and native GUI bridge require a {ph0}REA source "
+#~ "build{ph1} or a release containing those changes. npm {ph2} does not include"
+#~ " them."
+#~ msgstr ""
+#~ "Cấu hình không giao diện trên macOS và cầu nối GUI gốc cần {ph0}bản REA được"
+#~ " dựng từ mã nguồn{ph1} hoặc bản phát hành có các thay đổi này. Bản npm {ph2}"
+#~ " chưa có chúng."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "From the built checkout, run {ph0} and {ph1} instead of the {ph2} commands "
+#~ "below."
+#~ msgstr ""
+#~ "Trong thư mục mã nguồn đã dựng, chạy {ph0} và {ph1} thay cho các lệnh {ph2} "
+#~ "bên dưới."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "Use the ID with {ph0} when choosing a client explicitly. These clients are "
+#~ "supported in npm 6.8.0 and later."
+#~ msgstr ""
+#~ "Dùng ID này với {ph0} khi muốn chỉ định ứng dụng. Các ứng dụng này được hỗ "
+#~ "trợ từ npm 6.8.0 trở lên."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or "
+#~ "later. {ph7} requires npm 6.8.0 or later."
+#~ msgstr ""
+#~ "{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} và {ph6} yêu cầu npm 6.5.0 trở lên."
+#~ " {ph7} yêu cầu npm 6.8.0 trở lên."
 
 #, python-brace-format
 #~ msgctxt "page:guides/javascript/index.html"
