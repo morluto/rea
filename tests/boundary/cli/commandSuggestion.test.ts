@@ -20,3 +20,9 @@ it.each([
   expect(suggestCommand(name.toUpperCase(), [name, longer])).toBe(name);
   expect(suggestCommand(name.toUpperCase(), [longer, name])).toBe(name);
 });
+
+
+it("returns undefined for empty or whitespace-only input", () => {
+  expect(suggestCommand("", ["adb", "ghidra"])).toBeUndefined();
+  expect(suggestCommand("   ", ["adb", "a b"])).toBeUndefined();
+});
