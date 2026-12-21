@@ -76,6 +76,49 @@ const dependencies = ({
 });
 
 describe("MCP runtime errors", () => {
+  it("rejects a project and checkpoint conflict even with only pcap enabled", async () => {
+    const output: string[] = [];
+    const status = await run({
+      ...dependencies({
+        output,
+        shutdown: [],
+        exitCodes: [],
+        serve: () => {
+          throw new Error("unexpected startup");
+        },
+      }),
+      env: {
+        REA_MCP_TOOL_FAMILIES: "pcap",
+        REA_GHIDRA_PROJECT_PATH: resolve("selected.gpr"),
+        REA_GHIDRA_CHECKPOINT_DIR: resolve("checkpoints"),
+      },
+    });
+    expect(status).toBe(1);
+    expect(output.join("")).toMatch(/checkpoint/i);
+    expect(output.join("")).not.toContain("Starting only the pcap tools");
+  });
+
+  it("warns and starts pcap stdio for an invalid project suffix", async () => {
+    const output: string[] = [];
+    const shutdown: Array<() => void> = [];
+    const status = await run({
+      ...dependencies({
+        output,
+        shutdown,
+        exitCodes: [],
+        serve: () => ({ close: () => Promise.resolve() }),
+      }),
+      env: {
+        REA_MCP_TOOL_FAMILIES: "pcap",
+        REA_GHIDRA_PROJECT_PATH: resolve("invalid.gzf"),
+      },
+    });
+    shutdown[0]?.();
+    await nextTurn();
+    expect(status).toBe(0);
+    expect(output.join("")).toContain("Starting only the pcap tools");
+  });
+
   it("imports the compiled runtime when argv[1] is a missing synthetic path", () => {
     const runtimeUrl = pathToFileURL(resolve("dist/main.js")).href;
     const script = [
