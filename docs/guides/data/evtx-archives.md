@@ -40,9 +40,10 @@ the walk inside a chunk, the records after that point were never examined, so
 the chunk's `last_event_record_id` and `last_timestamp_ms` are `null` rather
 than the last record that was listed.
 
-The channel, provider, event ID, level, `EventData` values and user identifiers
-live inside the embedded event XML, which every listed record's document is
-read for. Each event reports `channel`, `provider_name`, `provider_guid`,
+REA inventories record headers and decodes embedded XML when the record
+contains serialized text. Ordinary Windows records contain BinXML token
+streams, which REA reports as `xml_problem: "binary-xml"`. For decoded text,
+each event reports `channel`, `provider_name`, `provider_guid`,
 `xml_event_id`, `version`, `level`, `task`, `opcode`, `keywords`,
 `event_timestamp` (`TimeCreated/@SystemTime`), `computer`, `xml_record_id`,
 `activity_id`, `related_activity_id`, `process_id`, `thread_id`, `user_id`
@@ -62,16 +63,12 @@ listed record's document was read. REA reads `EventData` values as text.
 It does not resolve event templates, substitution arrays or per-record
 checksums.
 
-An ordinary Windows record's payload is a BinXML token stream, not serialized
-XML, so its document is reported as `xml_problem: "binary-xml"` — unsupported
-here, distinct from `not-utf8`, which names a payload that is neither text nor
-a token stream. A record's XML that would project more than 8,192
-document-tree nodes (nodes, not records) is reported as `xml_problem:
-"node-limit"` with `xml_node_limit: { maximum, required }`, carrying the ceiling
-and the count that reached it; `source_coverage.xml_projection_limit` says
-whether the ceiling refused any listed record. Handling the ceiling is the
-record's own `Data` shape, not `max_records`, which pages records rather than
-bounding one record's nodes.
+`xml_problem: "not-utf8"` identifies a payload that REA cannot decode as text
+or recognize as BinXML. The XML projection allows up to 8,192 document nodes per
+record. A record above that limit reports `xml_problem: "node-limit"` and
+`xml_node_limit: { maximum, required }`. Check
+`source_coverage.xml_projection_limit` for the page result. `max_records`
+controls the number of records returned per page.
 
 ## Interpret a decoded document with no payload values
 
@@ -138,8 +135,9 @@ That page reports `source_coverage.event_xml: "decoded"` and zero
 the whole log, start at offset 0 and sum `summary.events_without_xml` across
 the pages reached by following `page.next_offset`.
 
-Each page is separate Evidence, because `offset` and `max_records` are part
-of the request.
+Each page is separate Evidence. Use a stable copy of the log and compare the
+artifact SHA-256 before combining pages or summing counts. Equal paths and
+page totals can describe different file contents.
 
 ## Sources and coverage
 
@@ -264,8 +262,9 @@ Here it is `20000`. Repeat with `--offset 20000` and
 `--evidence_output "$PWD/page-20000.json"`. Continue until `next_offset` is
 `null`. Reusing an existing output path is refused.
 
-The reply includes counts, artifact identity, source coverage and the ID and
-digest of the complete parent Evidence for that call. The bundle retains the
+Compare `summary.normalized_result.artifact.sha256` on every page before
+combining pages. The reply also includes counts, source coverage and the ID
+and digest of the complete parent Evidence for that call. The bundle retains the
 parent with its diagnostics. Both parents report a `page.total` of 33,227.
 Their `events` arrays contain 20,000 and 13,227 records respectively.
 Check `source_coverage` separately for parse gaps. Even
