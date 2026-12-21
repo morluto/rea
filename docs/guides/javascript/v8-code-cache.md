@@ -184,8 +184,18 @@ and identical payload digests.
   application; it does not decode the embedded code cache.
 - A cache embedded in a Node single-executable application or an Electron app must be
   **extracted first**: this reader admits a container whose magic is at byte zero, so
-  passing the surrounding ELF/PE executable here returns `unsupported_target`. Run
-  `extract_artifact` on the application, then pass the extracted `.jsc` path to this tool.
+  passing the surrounding ELF/PE executable here returns `unsupported_target`.
+  For an Electron archive, pass the extracted cache file to this tool.
+  A [Node SEA](../../node-sea.md) with a code cache stores it at
+  `__node_sea__/code-cache` under the extraction root. Searching for
+  `*.jsc` misses this extensionless file.
+
+  ```bash
+  rea extract-artifact ./application --detail complete --json > extraction.json
+  root=$(jq -er '.normalized_result.output_root' extraction.json)
+  rea inspect-v8-code-cache "$root/__node_sea__/code-cache" --json
+  ```
+
 - For a standalone cache, go directly to `inspect_v8_code_cache`.
   `inspect_artifact` can return `target_unavailable` for a valid cache
   because the generic artifact reader does not recognize its format.
