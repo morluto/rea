@@ -1700,6 +1700,8 @@ later edit takes effect at the next MCP start.
 REA accepts UTF-8 JSON with or without a single leading byte order mark
 (BOM). If `rea config --get NAME --json` reports `configuration_invalid`
 after an editor change, check for a second BOM or one after whitespace.
+A leading U+FEFF inside a setting's string is part of its value. If a path
+fails an exact comparison, check the effective value before editing the file.
 Setting a value to its current value leaves the original bytes untouched
 and creates no backup. A change to an existing file preserves its original
 bytes, including any BOM, in `rea.json.rea.backup` and writes UTF-8 JSON
