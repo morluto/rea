@@ -271,7 +271,14 @@ retained graph; missing or partial source coverage cannot establish absence.
 Results follow retained node order and default to offset 0 and limit 64. Supply
 `semantic_page` and follow `next_offset` for further matches. Use a returned
 `trace_seed` with the same application Evidence and `trace_javascript_semantics`
-to examine relationships from that node. Other typed seeds do not search labels.
+to examine relationships from that node.
+
+Only `string` seeds trigger this semantic fallback. Other seed kinds can
+still match labels in the application graph. In the Notes example above,
+the `channel` seed matches `notes:export` with `basis: "label"` and
+`field: "observations[0].label"` in `normalized_result.seed_matches`.
+If a channel name yields no matches, switch to a `string` seed with
+`match: "exact"` to search for the same literal beyond channel nodes.
 
 The result contains the matching basis, complete reachable subgraph, terminal
 paths, authority summaries, and native handoffs. A bidirectional trace of a
