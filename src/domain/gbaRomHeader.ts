@@ -90,6 +90,7 @@ export const registerGbaTestLogo = (logo: Uint8Array): void => {
 
 const logoMatches = (header: Uint8Array): boolean => {
   const [start, end] = GBA_FIELD.logo;
+  if (header.length < end) return false;
   const digest = sha256Hex(header.subarray(start, end));
   return digest === LOGO_SHA256 || testLogos.has(digest);
 };
@@ -105,20 +106,15 @@ export const hasGbaRomHeader = (prefix: Uint8Array): boolean =>
   (logoMatches(prefix) ||
     gbaComplementCheck(prefix) === prefix[GBA_FIELD.complement]);
 
-export type GbaRomClaim =
-  | { readonly state: "recognized" }
-  | { readonly state: "refused"; readonly reason: string };
+export type GbaRomClaim = { readonly state: "recognized" };
 
 export const gbaRomRecognition = (
   prefix: Uint8Array,
   fileSize: number,
 ): GbaRomClaim | undefined => {
   if (fileSize < GBA_HEADER_BYTES)
-    return hasGbaEntry(prefix)
-      ? {
-          state: "refused",
-          reason: `GBA cartridge header ends at ${hex(GBA_HEADER_BYTES, 2)}; the file ends at offset ${hex(fileSize, 2)}`,
-        }
+    return hasGbaEntry(prefix) || logoMatches(prefix)
+      ? { state: "recognized" }
       : undefined;
   return hasGbaRomHeader(prefix) ? { state: "recognized" } : undefined;
 };
@@ -181,7 +177,9 @@ export const parseGbaRom = (
   const entry = branchAt(reader, GBA_FIELD.entry);
   if (entry.target_offset === null)
     limitations.push(
-      `The word at 0x00 is ${hex(entry.instruction, 8)}, not an ARM branch, so the entry point is unknown.`,
+      isArmBranch(entry.instruction)
+        ? `The ARM branch ${hex(entry.instruction, 8)} at 0x00 points before the start of the ROM and has no target file offset.`
+        : `The word at 0x00 is ${hex(entry.instruction, 8)}, not an ARM branch, so the entry point is unknown.`,
     );
   const logo = logoMatches(header) ? "match" : "mismatch";
   if (logo === "mismatch")

@@ -21,6 +21,17 @@ it("stops a bounded representation scan before visiting an over-budget tail", ()
   });
   expect(measured.valueBytes).toBeGreaterThan(512);
 });
+
+it("measures escaped storage across surrogate and chunk boundaries", () => {
+  const value = {
+    text: "path\n" + "a".repeat(8190) + "😀" + "\t中".repeat(5000),
+    dense: "\0".repeat(8192) + '"\\\ud800',
+  };
+  expect(estimateJsonStorage(value).serializedUtf16Bytes).toBe(
+    JSON.stringify(value).length * 2,
+  );
+});
+
 it("measures storage without sizing serialized text when disabled", () => {
   const value = [{ a: [1, 2] }, ['a"é\ud800', { "\t": true }], { c: [] }];
   expect(estimateJsonStorage(value)).toEqual({

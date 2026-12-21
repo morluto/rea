@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
+import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
+import { BfltArtifactReader } from "./BfltArtifactReader.js";
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 import { bfltFile } from "../domain/bfltExecutable.fixture.js";
 import {
@@ -161,6 +163,25 @@ it.each([0x01, 0x05, 0x09])(
     );
   },
 );
+
+it("reports a header cut short after its magic as truncated", async () => {
+  const bytes = bfltFile().subarray(0, 40);
+  const reader = new BfltArtifactReader(
+    await createTestTempFile("rea-bflt-short-header-", "app.flt", bytes),
+  );
+  try {
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "bflt",
+        extent: { availableBytes: 40, requiredBytes: 64 },
+      },
+    });
+  } finally {
+    await reader.close();
+  }
+});
 
 it("reports bytes after data when the relocation table is empty", async () => {
   const snapshot = await scanCanonicalArtifactInventory(

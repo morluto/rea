@@ -29,9 +29,11 @@ import {
   readElfSymbolFieldsAt,
 } from "../../domain/elfSymbol.js";
 import {
+  elfHashEntryLayout,
   readElfGnuHashSymbolCountSteps,
   readElfHashSymbolCount,
   type ElfHashCountFailure,
+  type ElfHashEntryLayout,
   type ElfHashWordReader,
 } from "../../domain/elfHashSymbolCount.js";
 import { err, ok, type Result } from "../../domain/result.js";
@@ -330,6 +332,7 @@ function* elfHardeningSteps(
       little,
       mapVa,
       bits,
+      machine,
       maxTableEntries,
       signal,
     );
@@ -619,6 +622,7 @@ function* readSymbols(
   little: boolean,
   mapVa: MapVa,
   bits: 32 | 64,
+  machine: number,
   maxTableEntries: number,
   signal?: AbortSignal,
 ): Generator<HardeningStep, SymbolScan, HardeningStepResult> {
@@ -650,6 +654,7 @@ function* readSymbols(
       dynamic,
       bits,
       little,
+      machine,
       mapVa,
       maxTableEntries,
       signal,
@@ -836,18 +841,23 @@ const admitHashCount = (
 function* readHashCount(
   fileSize: number,
   va: bigint,
-  little: boolean,
+  entry: ElfHashEntryLayout,
   mapVa: MapVa,
   maxTableEntries: number,
 ): Generator<HardeningStep, number | null, HardeningStepResult> {
   const mapping = mapVa(va, 4n);
+  const headerBytes = 2 * entry.bytes;
   const headerLen = Math.min(
-    8,
+    headerBytes,
     Math.max(0, fileSize - mapping.offset),
-    Number(mapping.available < 8n ? mapping.available : 8n),
+    Number(
+      mapping.available < BigInt(headerBytes)
+        ? mapping.available
+        : BigInt(headerBytes),
+    ),
   );
   const headerBuf = yield* readSlice(mapping.offset, headerLen);
-  const headerReader = new BinaryReader(headerBuf, little, "elf");
+  const headerReader = new BinaryReader(headerBuf, entry.little, "elf");
   const readWord: ElfHashWordReader = (relative) => {
     const end = BigInt(relative + 4);
     if (end > mapping.backed) return err("is not file-backed in its PT_LOAD");
@@ -858,7 +868,7 @@ function* readHashCount(
     return ok(0);
   };
   return admitHashCount(
-    readElfHashSymbolCount(readWord, maxTableEntries),
+    readElfHashSymbolCount(readWord, maxTableEntries, entry),
     maxTableEntries,
   );
 }
@@ -937,6 +947,7 @@ function* symbolCount(
   dynamic: DynamicTable,
   bits: 32 | 64,
   little: boolean,
+  machine: number,
   mapVa: MapVa,
   maxTableEntries: number,
   signal?: AbortSignal,
@@ -949,7 +960,7 @@ function* symbolCount(
       : yield* readHashCount(
           fileSize,
           hash.value,
-          little,
+          elfHashEntryLayout({ machine, bits, little }),
           mapVa,
           maxTableEntries,
         );

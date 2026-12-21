@@ -198,6 +198,7 @@ export const groupUnknownHistories = (unknowns: readonly ResidualUnknown[]) => {
 export const evidenceBundleForTarget = (
   bundle: EvidenceBundle,
   sha256: string,
+  ownership?: "immutable",
 ): EvidenceBundle => {
   const recordsById = indexEvidenceById(bundle.records);
   const histories = groupUnknownHistories(bundle.unknowns);
@@ -262,6 +263,13 @@ export const evidenceBundleForTarget = (
       }
     }
   }
+  if (
+    ownership === "immutable" &&
+    isImmutableEvidenceBundle(bundle) &&
+    selectedIds.size === bundle.records.length &&
+    unknowns.length === bundle.unknowns.length
+  )
+    return bundle;
   return createEvidenceBundle(
     bundle.records.filter((record) => selectedIds.has(record.evidence_id)),
     unknowns,

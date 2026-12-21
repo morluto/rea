@@ -141,6 +141,7 @@ import { appendCallerPath } from "../filesystem/callerPath.js";
 import {
   hasScheme,
   htmlUrlText,
+  percentDecodeBytes,
   stripQueryAndFragment,
 } from "../domain/artifactPathSyntax.js";
 import { inspectSourceMapSourceContent } from "../domain/sourceMapFormat.js";
@@ -1789,12 +1790,12 @@ const examineInlineMaps = (
         }
       }
       const metadata = serialized.slice(0, comma);
-      const payload = decodeURIComponent(serialized.slice(comma + 1));
+      const body = percentDecodeBytes(serialized.slice(comma + 1));
       // Data URLs use forgiving base64: ASCII whitespace and omitted padding
       // are valid, but other characters must not be silently dropped.
       const decoded = /;base64$/iu.test(metadata)
-        ? Buffer.from(atob(payload), "latin1")
-        : Buffer.from(payload, "utf8");
+        ? Buffer.from(atob(body.toString("latin1")), "latin1")
+        : body;
       if (decoded.length > MAX_RELEASE_EXPOSURE_SOURCE_MAP_BYTES) {
         state.skippedMaps += 1;
         continue;

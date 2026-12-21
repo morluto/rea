@@ -84,14 +84,6 @@ std::unique_ptr<File> openFile(const std::wstring& requested, DWORD access, bool
     const bool final = end == std::wstring::npos;
     auto child = openComponent(path.substr(0, end), final ? access : 0, !final || directory,
                                final ? finalSharing : FILE_SHARE_READ);
-    // Once the next component is pinned against deletion, its parent cannot
-    // become empty and the admitted NTFS/ReFS filesystem cannot convert that
-    // parent into a reparse point.
-    // Relax only ancestor write sharing so unrelated child renames can proceed.
-    // Independent evidence: tests/fixtures/windows/processBoundary.cc attempts
-    // FSCTL_SET_REPARSE_POINT on the nonempty pinned ancestor and observes denial.
-    // SUBST aliases and mounted-folder/reparse namespace variants are outside
-    // the admitted P0 evidence; requested and final handle paths remain distinct.
     const auto parentPath = offset == 3 ? path.substr(0, 3) : path.substr(0, offset - 1);
     result->handles.back() = openComponent(parentPath, 0, true, FILE_SHARE_READ | FILE_SHARE_WRITE);
     result->handles.push_back(std::move(child));
@@ -409,9 +401,6 @@ void createRuntime(const std::wstring& parentPath, const std::wstring& prefix,
     owner->directory = createRelative(owner->parents.back().get(), name,
                                       DELETE | FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | READ_CONTROL,
                                       true, security, owner->path);
-    // FILE_CREATE proves ownership and pins the parent nonempty independently
-    // of admission validation. A failed validation must not retain a strict
-    // parent lease that prevents renaming the still-owned child before retry.
     owner->parents.back() = openComponent(parent->path, 0, true, FILE_SHARE_READ | FILE_SHARE_WRITE);
     verifyPrivate(owner->directory.get(), owner->path, true);
   } catch (Failure& primary) {
@@ -524,7 +513,6 @@ static void parkUnresolved(Runtime& root, Handle& handle) noexcept {
   try {
     root.unreleased.push_back(std::move(handle));
   } catch (...) {
-    // The owning Handle remains live. Its destructor retains the same value.
   }
 }
 

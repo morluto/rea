@@ -170,9 +170,6 @@ cliTest.for(managedReferenceCases)(
     parseManagedWorkflow(initial, scenario.name);
     const original = parseEvidence(initial.structuredContent);
 
-    // Compare the normalized CLI result with the packaged MCP result for the
-    // same managed Evidence inputs. `compare_managed_members` takes file paths
-    // on the CLI, so only the Evidence-document workflows compare here.
     if (scenario.name !== "compare_managed_members") {
       const cliInline = await cli.run({
         arguments: [

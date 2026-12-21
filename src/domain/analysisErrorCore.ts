@@ -155,7 +155,7 @@ export const UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION = {
   retry: "never",
 } as const;
 
-const REVIEW_UNREADABLE_ANALYSIS_OUTPUT =
+export const REVIEW_UNREADABLE_ANALYSIS_OUTPUT =
   "Review the reported details and any captured provider output. Correct the cause before retrying.";
 
 export const ANALYSIS_CANCELLED_CLASSIFICATION = {
@@ -163,6 +163,9 @@ export const ANALYSIS_CANCELLED_CLASSIFICATION = {
   category: "cancelled",
   retry: "same_call",
 } as const;
+
+export const RESTART_CANCELLED_ANALYSIS =
+  "Start the analysis again when ready.";
 
 const resourceConstraintRecoveryFrom = (
   options: ResourceConstraintRecovery | undefined,
@@ -559,7 +562,7 @@ export class AnalysisCancelledError extends AnalysisError {
   override ownPresentation() {
     return {
       ...ANALYSIS_CANCELLED_CLASSIFICATION,
-      remediation: this.userMessage ?? "Start the analysis again when ready.",
+      remediation: this.userMessage ?? RESTART_CANCELLED_ANALYSIS,
     };
   }
 }

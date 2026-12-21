@@ -39,7 +39,7 @@ export const compareWebCaptures = (
     },
     dimensions,
     limitations: [
-      "A changed status proves an observed difference; an unknown status means necessary comparison facts or coverage were unavailable.",
+      "A changed status proves an observed difference; an unknown status means necessary comparison facts or coverage were unavailable. A changed dimension with a non-null reason had incomplete coverage, so its total_changes is a lower bound and further changes may be hidden.",
       ...(!domValueLengthsComparable(before.dom, after.dom)
         ? [
             "DOM value-length comparison is unknown because units are missing or different; independent structural differences can still establish a change.",
@@ -61,7 +61,7 @@ const finishDimension = (
       status: "changed",
       total_changes: changes.length,
       changes,
-      reason: null,
+      reason: incompleteReason,
     };
   return incompleteReason === null
     ? { status: "unchanged", total_changes: 0, changes: [], reason: null }
@@ -543,9 +543,8 @@ const networkDimension = (
   if (metadata.complete) return compared;
   const responseEvidenceReason =
     "HTTP response or redirect status, MIME type, byte count, or resource-type evidence is incomplete.";
-  if (compared.status === "changed") return compared;
   return finishDimension(
-    [],
+    compared.changes,
     compared.reason === null
       ? responseEvidenceReason
       : `${responseEvidenceReason} ${compared.reason}`,

@@ -360,7 +360,7 @@ export class CdpBrowserProvider implements BrowserObservationPort {
         memberMutationAllowance.value,
       );
     } catch (cause: unknown) {
-      if (options.signal?.aborted === true && cause === options.signal.reason) {
+      if (isAborted(options.signal) && cause === options.signal.reason) {
         return err(
           cancelledBy(
             "analyze_web_bundle",
@@ -727,7 +727,7 @@ const providerError = (
     ? cause.forOperation(operation)
     : cause instanceof AnalysisError
       ? cause
-      : signal?.aborted === true
+      : isAborted(signal)
         ? cancelledBy(operation, carriedReason(cause))
         : new ProviderAdapterError(
             CDP_BROWSER_PROVIDER_IDENTITY.id,

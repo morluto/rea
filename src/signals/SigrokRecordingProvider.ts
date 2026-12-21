@@ -31,10 +31,13 @@ import {
   type SigrokSelection,
 } from "./sigrokSelectorRejection.js";
 import {
-  prlimitArgumentVector,
   readLinuxResourceLimits,
   type LinuxResourceLimits,
 } from "../process/LinuxResourceLimits.js";
+import {
+  createOwnedLimiterProbe,
+  prepareLinuxLimiter,
+} from "../process/LinuxLimiterAdmission.js";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { access, writeFile } from "node:fs/promises";
@@ -82,6 +85,7 @@ import { runOwnedCommand } from "../process/OwnedCommand.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 
 const OPERATION = "decode_signal_recording";
+const SIGROK_PRLIMIT_COMMAND_ENV = "REA_SIGROK_PRLIMIT_COMMAND";
 
 type Launcher = NonNullable<Parameters<typeof runOwnedCommand>[2]>["launcher"];
 
@@ -186,31 +190,49 @@ export class SigrokRecordingProvider implements SignalRecordingPort {
         64 * 1024 * 1024,
         options?.signal,
       );
-      const configuredLimiter =
-        environment.REA_SIGROK_PRLIMIT_COMMAND ?? "/usr/bin/prlimit";
-      if (!isAbsolute(configuredLimiter))
-        throw new Error("REA_SIGROK_PRLIMIT_COMMAND must be absolute.");
-      const selectedLimiter = await selectArtifactCommandPath(
-        configuredLimiter,
-        options?.signal,
-      );
+      phase = "workspace";
+      const runtime = await this.createRuntime();
+      root = runtime;
+      this.#resources.retain(runtime, undefined);
+      const snapshotName = "path" in input ? basename(input.path) : "recording";
+      const snapshotPath = join(runtime.path, snapshotName);
+      phase = "configuration";
+      const prepared = await prepareLinuxLimiter({
+        environment,
+        configurationKey: SIGROK_PRLIMIT_COMMAND_ENV,
+        subject: "running sigrok-cli",
+        resources: this.#resources,
+        probe: createOwnedLimiterProbe({
+          resources: this.#resources,
+          runtime,
+          environment,
+          launcher: this.launcher,
+          signal: options?.signal,
+          operation,
+          runIdPrefix: "rea-sigrok",
+          configurationKey: SIGROK_PRLIMIT_COMMAND_ENV,
+        }),
+        signal: options?.signal,
+        operation,
+        ceilings: {
+          address_space_bytes: limits.address_space_bytes,
+          file_bytes: limits.file_bytes,
+          cpu_seconds: limits.cpu_seconds,
+        },
+        provider: SIGROK_PROVIDER_IDENTITY.id,
+      });
+      const selectedLimiter = prepared.command;
       const limiter = selectedLimiter.resolvedPath;
-      await access(limiter, constants.X_OK);
       const limiterIdentity = await this.#resources.read(
         limiter,
         64 * 1024 * 1024,
         options?.signal,
       );
-      effectiveLimits = await this.#resources.readLimits(limits);
-      const limitArguments = prlimitArgumentVector(
-        effectiveLimits,
+      effectiveLimits = prepared.limits;
+      const limitArguments = [
+        ...prepared.arguments,
         selectedCommand.invocationPath,
-      );
-      phase = "workspace";
-      root = await this.createRuntime();
-      this.#resources.retain(root, undefined);
-      const snapshotName = "path" in input ? basename(input.path) : "recording";
-      const snapshotPath = join(root.path, snapshotName);
+      ];
       const execute = async (
         args: readonly string[],
         selection?: SigrokSelection,
@@ -226,7 +248,7 @@ export class SigrokRecordingProvider implements SignalRecordingPort {
           {
             command: selectedLimiter.invocationPath,
             arguments: [...limitArguments, ...args],
-            ...(root === undefined ? {} : { cwd: root.path }),
+            cwd: runtime.path,
             expectedCommand: null,
             runId: `rea-sigrok-${randomUUID()}`,
             hostEnvironment: environment,
@@ -326,7 +348,7 @@ export class SigrokRecordingProvider implements SignalRecordingPort {
           arguments: [...args],
         },
         resource_limiter: {
-          configured_path: configuredLimiter,
+          configured_path: prepared.configured,
           path: limiter,
           sha256: limiterIdentity.sha256,
           arguments: limitArguments,
