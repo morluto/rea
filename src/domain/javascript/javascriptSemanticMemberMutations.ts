@@ -788,7 +788,9 @@ export function* collectSemanticMemberMutationsSteps(
     loaderAuthority?: "candidate",
     receiverEscape?: true,
   ): void => {
-    const identity = semanticRequireExportsIdentity(specifier, path);
+    const identity = semanticRequireExportsIdentity(specifier, path, {
+      contents: effect === "escape",
+    });
     let effectPath = identity.path;
     if (
       effect === "escape" &&
@@ -1665,7 +1667,7 @@ export function* collectSemanticMemberMutationsSteps(
                 write.path.length < current.path.length,
             )
               ? current.path.slice(0, -1)
-              : patternClose !== undefined &&
+              : effect === "escape" &&
                   current.path.length > 0 &&
                   bindingHasMemberWrites(binding)
                 ? current.path
@@ -1713,7 +1715,7 @@ export function* collectSemanticMemberMutationsSteps(
               enqueue({
                 node: source.node,
                 path:
-                  patternClose === undefined
+                  effect === "write"
                     ? [...source.path, current.path.at(-1)!]
                     : source.path,
                 bindings: nested,

@@ -498,6 +498,23 @@ describe("Unproven builtin module interop", () => {
     },
   );
 
+  it.each(["__importDefault", "__importStar"])(
+    "settles the marked promise selected by an inline expression passed to %s",
+    (convert) => {
+      const source = (marker: boolean) =>
+        `${TYPESCRIPT_IMPORT_DEFAULT} ${TYPESCRIPT_5_9_IMPORT_STAR}
+         async function read() {
+           const promise = import("child_process");
+           const cp = await ${convert}((promise.__esModule = ${marker}, promise));
+           cp.default.spawn = other;
+           require("child_process").spawn("tool");
+         }
+         read();`;
+      expect(spawns(source(false))).toBe(1);
+      expect(spawns(source(true))).toBe(0);
+    },
+  );
+
   it.each([
     ["events.default.EventEmitter", "Function.prototype.__esModule = true;"],
     [
@@ -755,6 +772,40 @@ describe("Unproven builtin module interop", () => {
     expect(
       preloads(`${source} paths.default.join("one", "two"); ${preload}`),
     ).toEqual(["preload.js"]);
+  });
+
+  it("checks an escaped namespace selected through a converted path module", () => {
+    const source = `${TYPESCRIPT_IMPORT_DEFAULT}
+      const paths = __importDefault(require("path"));`;
+    const preload = windowWithPreload("paths.default.posix");
+    expect(
+      preloads(`${source} ${preload} patch(paths.default.posix);`),
+    ).toEqual(["preload.js"]);
+    expect(
+      preloads(`${source} patch(paths.default.posix); ${preload}`),
+    ).toEqual([null]);
+    expect(
+      preloads(`${source} paths.default.posix.join("one", "two"); ${preload}`),
+    ).toEqual(["preload.js"]);
+    expect(
+      preloads(`${source} const saved = paths.default.posix;
+        patch(paths.default.posix); ${windowWithPreload("saved")}`),
+    ).toEqual([null]);
+  });
+
+  it("preserves a captured namespace when a different slot value escapes", () => {
+    const source = `${TYPESCRIPT_IMPORT_DEFAULT}
+      const paths = __importDefault(require("path"));`;
+    expect(
+      preloads(`${source} const saved = paths.default.posix;
+        paths.default.posix = { join: custom }; patch(paths.default.posix);
+        ${windowWithPreload("saved")}`),
+    ).toEqual(["preload.js"]);
+    expect(
+      preloads(`${source} const saved = paths.default.posix;
+        paths.default.posix = { join: custom }; patch(saved);
+        ${windowWithPreload("saved")}`),
+    ).toEqual([null]);
   });
 
   it("preserves the escape of a separate builtin passed as a receiver method argument", () => {

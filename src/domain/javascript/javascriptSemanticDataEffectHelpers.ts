@@ -907,16 +907,9 @@ const builtinModuleEffects = (
   if (effects === undefined) {
     effects = state.requiredModuleEffects.get(specifier) ?? [];
     if (specifier === "fs/promises") {
-      const sharedFsEscapes = (state.requiredModuleEffects.get("fs") ?? [])
-        .filter(
-          ({ kind, path }) =>
-            kind === "escape" && (path.length === 0 || path[0] === "promises"),
-        )
-        .map((effect) => ({
-          ...effect,
-          path:
-            effect.path[0] === "promises" ? effect.path.slice(1) : effect.path,
-        }));
+      const sharedFsEscapes = (
+        state.requiredModuleEffects.get("fs") ?? []
+      ).filter(({ kind, path }) => kind === "escape" && path.length === 0);
       effects = [...effects, ...sharedFsEscapes];
     }
     cache.set(specifier, effects);
@@ -963,10 +956,8 @@ export const requiredModuleChanged = (
   const at = "capturedSelections" in capture ? capture.at : capture;
   let aliasSlotChanged = false;
   let depth = 0;
-  const identity = semanticRequireExportsIdentity(
-    specifier,
-    selected,
-    (owner, slot) => {
+  const identity = semanticRequireExportsIdentity(specifier, selected, {
+    visitAliasSlot: (owner, slot) => {
       if (aliasSlotChanged) return;
       depth += 1;
       const slotRead =
@@ -992,7 +983,7 @@ export const requiredModuleChanged = (
             !originalBuiltinReceiver(node, state, allowCandidate)),
       );
     },
-  );
+  });
   if (aliasSlotChanged) return true;
   return builtinModuleEffects(identity.specifier, state).some(
     ({ path, node, kind, loaderAuthority, receiverEscape }) =>

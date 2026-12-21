@@ -1079,10 +1079,18 @@ export const createSemanticModuleInterop = (
       )
     )
       return true;
-    const { root, members } = electronMemberPath(input);
-    if (!t.isIdentifier(root)) return false;
+    let { root, members } = electronMemberPath(input);
+    while (t.isSequenceExpression(root)) {
+      const last = root.expressions.at(-1);
+      if (last === undefined) return true;
+      const selected = electronMemberPath(last);
+      root = selected.root;
+      members = [...selected.members, ...members];
+    }
+    if (!t.isIdentifier(root))
+      return members.length > 0 || !t.isImportExpression(root);
     const binding = resolveSemanticBindingState(state, root, root.name);
-    if (binding === undefined) return false;
+    if (binding === undefined) return true;
     const source = semanticStableInitializer(binding, state);
     const freshInScope =
       members.length === 0 &&
