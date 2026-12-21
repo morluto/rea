@@ -6,6 +6,7 @@ import {
   chromiumLaunchRemediation,
   chromiumSandboxEnabled,
 } from "../ChromiumSandbox.js";
+import { addAbortListener } from "node:events";
 import { isAbsolute } from "node:path";
 import { z } from "zod";
 import type {
@@ -203,7 +204,9 @@ export class NativeModuleResolver implements WebModuleResolutionPort {
         void pending.catch(() => undefined);
       }
     };
-    deadline.signal.addEventListener("abort", onAbort, { once: true });
+    const abortSubscription = deadline.signal.aborted
+      ? (onAbort(), undefined)
+      : addAbortListener(deadline.signal, onAbort);
 
     let result: Result<WebModuleResolutionBatch, AnalysisError>;
     try {
@@ -267,7 +270,7 @@ export class NativeModuleResolver implements WebModuleResolutionPort {
               ),
       );
     } finally {
-      deadline.signal.removeEventListener("abort", onAbort);
+      abortSubscription?.[Symbol.dispose]();
       deadline.dispose();
     }
     let cleanupError: AnalysisError | undefined;

@@ -1,4 +1,6 @@
+import { getEventListeners } from "node:events";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { ProviderStartupDeadline } from "../../process/ProviderDeadline.js";
 import {
   NativeModuleResolver,
   type ModuleResolverLauncher,
@@ -431,5 +433,65 @@ it.each(["caller", "deadline"] as const)(
       vi.useRealTimers();
     }
     expect(closes).toBe(1);
+  },
+);
+
+it.each(["completed", "aborted"] as const)(
+  "disposes the module resolver deadline abort listener after %s",
+  async (scenario) => {
+    const controller = new AbortController();
+    const reason = { request: "stop module resolution" };
+    const descriptor = Object.getOwnPropertyDescriptor(
+      ProviderStartupDeadline.prototype,
+      "signal",
+    );
+    if (!descriptor?.get)
+      throw new Error("expected ProviderStartupDeadline signal getter");
+    const realGetter = descriptor.get;
+    let observedSignal: AbortSignal | undefined;
+    const signalSpy = vi
+      .spyOn(ProviderStartupDeadline.prototype, "signal", "get")
+      .mockImplementation(function (this: ProviderStartupDeadline) {
+        const signal = realGetter.call(this) as AbortSignal;
+        observedSignal ??= signal;
+        return signal;
+      });
+    onTestFinished(() => signalSpy.mockRestore());
+
+    const active = phaseGate<undefined, never>();
+    const provider = new NativeModuleResolver(
+      { REA_BROWSER_EXECUTABLE: "/browser" },
+      scenario === "completed"
+        ? completedModuleResolverLauncher(input, async () => {})
+        : async () => ({
+            version: () => "controlled-browser",
+            newContext: () => active.hold(undefined),
+            close: async () => {
+              active.reject(new Error("controlled SDK target closed"));
+            },
+          }),
+    );
+
+    const pending = provider.resolve(input, { signal: controller.signal });
+    try {
+      if (scenario === "completed") {
+        const result = await pending;
+        expect(result.ok).toBe(true);
+      } else {
+        await active.reached(pending, "active SDK call");
+        expect(observedSignal).toBeDefined();
+        expect(getEventListeners(observedSignal!, "abort")).toHaveLength(1);
+        controller.abort(reason);
+        const result = await pending;
+        expect(result.ok).toBe(false);
+        if (!result.ok) expect(result.error.cause).toBe(reason);
+      }
+      expect(observedSignal).toBeDefined();
+      expect(getEventListeners(observedSignal!, "abort")).toEqual([]);
+    } finally {
+      active.reject(new Error("test finished"));
+      await pending.catch(() => undefined);
+      await provider.close();
+    }
   },
 );
