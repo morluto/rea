@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- List the code objects of a pyc file that has bytes after its top-level marshal object, and report those bytes as partial coverage. CPython's import loader ignores them. Thanks @Plastic-time.
+- List the code objects of a pyc file that has bytes after its top-level marshal object, and report those bytes as partial coverage. CPython's import loader ignores them. [#23191](https://github.com/morluto/rea/pull/23191). Thanks @Plastic-time.
 
 - Install the shared skill with `rea setup --skill` even when a client is already registered. [#22910](https://github.com/morluto/rea/pull/22910). Thanks @Plastic-time.
 
