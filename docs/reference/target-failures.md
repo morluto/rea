@@ -79,6 +79,11 @@ Container and inventory readers (ZIP, ASAR, PyInstaller, .NET bundles, Node SEA,
 - `unrecognized` means the selected reader did not recognize the file's format. `inspect_native_initializers` reports a file with neither ELF nor Mach-O magic, such as a PE file, as `unrecognized` (`format: "native-binary"`). Thin Mach-O readers, such as `inspect_macho_function_starts`, report bytes without Mach-O magic as `unrecognized` (`format: "macho"`). A recognized header that is cut off or broken stays `truncated` or `malformed`.
 - A file that ends inside the four-byte ELF magic is a cut ELF image, not an unrecognized one. The native exports, hardening, initializer, DWARF, UniFFI, toolchain, Go and Rust readers report it as `truncated` with `format: "elf"`, `offset: 0`, `field: "identification"` and 16 `required_bytes`, the same failure as a file that holds the whole magic.
 - The Go and Rust binary readers recognize ELF, PE and Mach-O. [`inspect_rust_binary`](../rust-binaries.md#webassembly-modules) also recognizes WebAssembly. A version 1 core module without a `.dep-v0` section succeeds with `auditable_metadata: null`. A WebAssembly component returns `unsupported_target` with `details.failure_kind` set to `unsupported`, `details.format` set to `wasm` and `details.field` set to `layer`.
-- Every unsupported or unrecognized target is now a target failure too: `failure_kind` is `unsupported` or `unrecognized`, with the owner's `format`, top-level `retry_class`, and a recovery from the table. Where the owner knows which operations read the target, the recovery names them and `details.related_operations` lists them. Producer-written remediation sentences are gone; their guidance is in `details.reason`.
+- Typed reader refusals for unsupported or unrecognized formats use
+  `details.failure_kind: "unsupported"` or `"unrecognized"`. Where the
+  reader knows an alternative, recovery names it and
+  `details.related_operations` lists it. A selected target can also return
+  `target_unavailable` with `details.constraint` before a reader identifies
+  a format.
 
 Related: [settings, limits and recovery](limits-and-recovery.md) for limit failures, and `docs/user-visible-errors.csv` for every error case and its code.

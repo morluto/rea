@@ -140,6 +140,9 @@ assemblies, Android apps, firmware, and recorded runtime and network activity.
 See [supported targets and requirements](docs/reference/supported-targets.md)
 and the [guides](https://rea.tools/guides/).
 
+Your agent can also look inside a program while it runs, for example to read its
+memory, with Frida, or with GDB or Rizin on Linux.
+
 <a id="choosing-a-deep-analysis-provider"></a>
 
 For native decompilation, choose a provider that supports your target format
