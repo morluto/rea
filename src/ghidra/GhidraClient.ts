@@ -235,6 +235,7 @@ export class GhidraClient {
   #lastDiagnostics: Readonly<Record<string, JsonValue>> = {};
   #diagnosticExport: GhidraDiagnosticExport | undefined;
   #launchLogPaths: GhidraLogPaths | undefined;
+  #launchOutputComplete = false;
   #exportOutcome:
     | { readonly path: string; readonly failure?: unknown }
     | undefined;
@@ -1161,6 +1162,7 @@ export class GhidraClient {
     this.#lastDiagnostics = {};
     this.#exportOutcome = undefined;
     this.#launchLogPaths = undefined;
+    this.#launchOutputComplete = false;
     this.#processSnapshot = undefined;
     this.#startupOutputCheckpoint = undefined;
     this.#activeOutputCheckpoint = undefined;
@@ -1376,28 +1378,32 @@ export class GhidraClient {
           profileDigest: this.#options.profileDigest,
           ...(packedProgram === undefined ? {} : { packedProgram }),
         },
-        { signal: deadline.signal, resourceScope: this.#fileResources },
+        {
+          signal: deadline.signal,
+          resourceScope: this.#fileResources,
+          attachSupervisor: (launch) => this.#createProcessSupervisor(launch),
+        },
       )
       .catch((cause: unknown) =>
         err(this.#failure("start", "Ghidra launcher failed", cause)),
       );
     if (!launched.ok) {
-      if (launched.error instanceof GhidraLaunchError)
+      if (launched.error instanceof GhidraLaunchError) {
         this.#launchLogPaths = launched.error.logPaths;
+        this.#launchOutputComplete = launched.error.outputComplete === true;
+      }
       const partialLaunch =
         launched.error instanceof GhidraLaunchError
           ? launched.error.partialLaunch
           : undefined;
       if (partialLaunch !== undefined) {
         this.#launch = partialLaunch;
-        this.#process = new ProviderProcessSupervisor(partialLaunch, {
-          maxDiagnosticBytes: GHIDRA_PROCESS_DIAGNOSTIC_BYTES,
-          runtime: "jvm",
-          onOutput: (stream, bytes) =>
-            this.#diagnosticExport?.write(stream, bytes),
-          onDiagnostic: (event) => this.#onProcessDiagnostic(event),
-        });
-        this.#startupOutputCheckpoint = this.#process.checkpointOutput();
+        this.#process =
+          partialLaunch.supervisor ??
+          this.#createProcessSupervisor(partialLaunch);
+      } else {
+        this.#processSnapshot = undefined;
+        this.#startupOutputCheckpoint = undefined;
       }
       const producerFailure =
         launched.error instanceof AnalysisCancelledError
@@ -1457,13 +1463,9 @@ export class GhidraClient {
       return this.#startupFailure(reported, deadline);
     }
     this.#launch = launched.value;
-    this.#process = new ProviderProcessSupervisor(launched.value, {
-      maxDiagnosticBytes: GHIDRA_PROCESS_DIAGNOSTIC_BYTES,
-      runtime: "jvm",
-      onOutput: (stream, bytes) => this.#diagnosticExport?.write(stream, bytes),
-      onDiagnostic: (event) => this.#onProcessDiagnostic(event),
-    });
-    this.#startupOutputCheckpoint = this.#process.checkpointOutput();
+    this.#process =
+      launched.value.supervisor ??
+      this.#createProcessSupervisor(launched.value);
     const completed = await this.#connectAndHandshake(endpoint, deadline);
     if (!completed.ok) return this.#startupFailure(completed.error, deadline);
     try {
@@ -1792,8 +1794,10 @@ export class GhidraClient {
         try {
           await exported.finish(
             this.#launch ?? this.#launchLogPaths,
-            this.#process?.observedOutputClose() === true &&
-              this.#processSnapshot?.outputIncomplete !== true,
+            this.#process !== undefined
+              ? this.#process.observedOutputClose() &&
+                  this.#processSnapshot?.outputIncomplete !== true
+              : this.#launchOutputComplete,
           );
         } catch (cause: unknown) {
           failure = cause;
@@ -1812,6 +1816,8 @@ export class GhidraClient {
       this.#process = undefined;
       this.#launch = undefined;
       this.#launchLogPaths = undefined;
+      this.#launchOutputComplete = false;
+      this.#startupOutputCheckpoint = undefined;
       await this.#checkpoint?.retryCleanup();
       await this.#fileResources.retryCleanup();
       try {
@@ -1894,6 +1900,17 @@ export class GhidraClient {
     return redactExplicitText(value, [...this.#authenticationTokens], {
       cutOff: incomplete,
     });
+  }
+
+  #createProcessSupervisor(launch: GhidraLaunch): ProviderProcessSupervisor {
+    const supervisor = new ProviderProcessSupervisor(launch, {
+      maxDiagnosticBytes: GHIDRA_PROCESS_DIAGNOSTIC_BYTES,
+      runtime: "jvm",
+      onOutput: (stream, bytes) => this.#diagnosticExport?.write(stream, bytes),
+      onDiagnostic: (event) => this.#onProcessDiagnostic(event),
+    });
+    this.#startupOutputCheckpoint = supervisor.checkpointOutput();
+    return supervisor;
   }
 
   #onProcessDiagnostic(event: ProviderProcessDiagnostic): void {

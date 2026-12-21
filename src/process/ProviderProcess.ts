@@ -758,11 +758,15 @@ export class ProviderProcessSupervisor {
     return this.#release;
   }
 
+  markStopRequested(): void {
+    if (this.launch.ownsProcessLifetime && this.#exitObservation === undefined)
+      this.#stopRequested = true;
+  }
+
   stop(
     options: ProviderProcessStopOptions = {},
   ): Promise<ProviderProcessStopResult> {
-    if (this.launch.ownsProcessLifetime && this.#exitObservation === undefined)
-      this.#stopRequested = true;
+    this.markStopRequested();
     this.#stopPromise ??= this.#stop(options)
       .then((result) => {
         if (result.status === "incomplete") this.#stopPromise = undefined;
