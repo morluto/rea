@@ -44,6 +44,7 @@ import {
 
 const RECORD_OVERHEAD_BYTES = 512;
 const LINK_BODY_OVERHEAD_BYTES = 256;
+const NAME_DECODE_COST_PER_BYTE = 3;
 const PADDING_SCAN_BYTES = 64 * 1024;
 
 const OMITTED_FILE_TYPES: ReadonlyMap<
@@ -222,13 +223,11 @@ export class CpioArtifactReader extends PositionalArtifactReader<
     const readName = async (
       nameOffset: number,
       namesize: number,
+      allowance: number,
     ): Promise<CpioName> => {
       const head = await read(
         nameOffset,
-        Math.min(
-          namesize,
-          Math.max(this.limits.path_bytes, CPIO_TRAILER_NAME.length) + 1,
-        ),
+        Math.min(namesize, Math.max(allowance, CPIO_TRAILER_NAME.length) + 1),
       );
       const end = head.indexOf(0);
       if (end === -1)
@@ -338,13 +337,23 @@ export class CpioArtifactReader extends PositionalArtifactReader<
         stop("truncated", "Truncated cpio member", headerOffset);
         break;
       }
-      const name = await readName(nameOffset, header.namesize);
+      const nameAllowance = Math.min(
+        this.limits.path_bytes,
+        Math.floor(retained.remaining / NAME_DECODE_COST_PER_BYTE),
+      );
+      const name = await readName(nameOffset, header.namesize, nameAllowance);
       if (name.kind === "unterminated") {
         stop("malformed", "Unterminated cpio member name", headerOffset);
         break;
       }
       if (name.kind === "long") {
-        limit("path_bytes", undefined, headerOffset);
+        limit(
+          nameAllowance < this.limits.path_bytes
+            ? "metadata_bytes"
+            : "path_bytes",
+          undefined,
+          headerOffset,
+        );
         break;
       }
       const next = Math.min(cpioAligned(dataEnd), fileSize);
@@ -401,6 +410,7 @@ export class CpioArtifactReader extends PositionalArtifactReader<
         continue;
       }
       if (path === undefined) {
+        if (fileType !== "directory") unsafeNames += 1;
         offset = next;
         endOffset = next;
         continue;

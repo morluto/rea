@@ -23,9 +23,10 @@ are not listed as occurrences.
 Logical paths drop a leading `/` or `./`, as the kernel's initramfs unpacker
 and `cpio -i` place `/init` and `init` at the same location. Each occurrence's
 `source_path` keeps the stored name, and a reader-level limitation counts the
-renamed members. The archive root (`.`) is not listed. A name that is not
-strict UTF-8 or that is not a safe relative path, such as `../etc/passwd`, is
-counted and left out, and coverage is `unknown`.
+renamed members. The archive root (`.`) directory is not listed. A name that
+is not strict UTF-8 or that is not a safe relative path, such as
+`../etc/passwd`, is counted and left out, and coverage is `unknown`. A
+non-directory record named as the root (`.` or `/`) is counted the same way.
 
 A name is the bytes before the first NUL in its name field, as the kernel reads
 it. Writers can pad the field with extra NUL bytes so that file data is
@@ -94,7 +95,8 @@ Reader admission uses `artifact_limits.cpio`: `path_bytes` (4,096 by default,
 Linux `PATH_MAX`) bounds one member name or symlink target before it is read,
 and `metadata_bytes` (64 MiB) bounds retained names, link targets and
 per-member metadata, including omitted members and the stored hard-link
-bodies of members whose names are left out. Every regular-file
+bodies of members whose names are left out. A name too long for the remaining
+`metadata_bytes` allowance is refused before it is read. Every regular-file
 occurrence is also charged against `artifact_limits.expanded_bytes`, including
 each hard-link name that serves a shared range, because each one is hashed and
 can be extracted. A limit failure retains

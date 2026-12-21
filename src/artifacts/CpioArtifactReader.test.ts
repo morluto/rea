@@ -497,6 +497,53 @@ it("stops at the retained metadata allowance after publishing earlier members", 
   expect(refused.coverage[0]?.status).toBe("unknown");
 });
 
+it.each([
+  { label: "safe", name: `dir/${"a".repeat(600)}` },
+  { label: "unsafe", name: `../${"a".repeat(600)}` },
+])(
+  "refuses a $label name longer than the remaining metadata allowance before decoding it",
+  async ({ name }) => {
+    const refused = await inspect(
+      cpioArchive([
+        { name: "kept", mode: CPIO_MODES.file, data: "x" },
+        { name, mode: CPIO_MODES.file, data: "y" },
+      ]),
+      { ...DEFAULT_CPIO_READER_LIMITS, path_bytes: 4096, metadata_bytes: 2048 },
+    );
+    expect(refused.failure).toMatchObject({
+      reason: "limit",
+      readerLimit: { parameter: "artifact_limits.cpio.metadata_bytes" },
+    });
+    expect(refused.entries.map((entry) => entry.path)).toEqual(["kept"]);
+    expect(refused.metadata).toMatchObject({ end_state: "limit" });
+    expect(refused.coverage[0]?.status).toBe("unknown");
+  },
+);
+
+it.each([
+  { label: "regular file", mode: CPIO_MODES.file, data: "hidden" },
+  { label: "symlink", mode: CPIO_MODES.symlink, data: "target" },
+])(
+  "reports a $label recorded at the archive root as an unsafe name",
+  async (record) => {
+    for (const rootName of [".", "./", "/"]) {
+      const result = await inspect(
+        cpioArchive([
+          { name: rootName, mode: record.mode, data: record.data },
+          { name: "kept", mode: CPIO_MODES.file, data: "x" },
+        ]),
+      );
+      expect(result.failure).toBeUndefined();
+      expect(result.entries.map((entry) => entry.path)).toEqual(["kept"]);
+      expect(result.metadata).toMatchObject({ end_state: "trailer" });
+      expect(result.coverage[0]?.status).toBe("unknown");
+      expect(result.coverage[0]?.limitations).toContain(
+        "1 cpio member name(s) could not be decoded or represented as safe paths.",
+      );
+    }
+  },
+);
+
 it("reads a trailer alone as a complete, empty archive", async () => {
   const result = await inspect(cpioTrailer());
   expect(result.entries).toEqual([]);
