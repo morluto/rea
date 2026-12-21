@@ -158,6 +158,28 @@ def occurrences(backend, data, name, needle):
                    'query_occurrence': occurrence, 'offset': None}
 
 
+def admit_directory(source, file_size, budget):
+    tail = min(file_size, 22 + 65535)
+    source.seek(file_size - tail)
+    data = source.read(tail)
+    start = data.rfind(b'PK\x05\x06')
+    while start >= 0:
+        fields = struct.unpack_from('<HHHHIIH', data, start + 4)
+        if start + 22 + fields[6] == len(data):
+            break
+        start = data.rfind(b'PK\x05\x06', 0, start)
+    if start < 0:
+        raise ProbeError('input', 'ZIP end-of-central-directory record is missing or not last.')
+    entries, size = fields[3], fields[4]
+    if 0xffff in fields[2:4] or 0xffffffff in fields[4:6]:
+        raise ProbeError('input', 'ZIP64 archives are not supported.')
+    if size > budget:
+        raise ProbeError('capacity', 'ZIP central directory exceeds max-dex-bytes before its entries are read.')
+    if entries * 46 > size:
+        raise ProbeError('input', 'ZIP central directory declares more entries than its size can hold.')
+    return entries
+
+
 def read_dex(archive, entry, allowed, checkpoint=lambda: None):
     if entry.file_size > allowed:
         raise ProbeError('capacity', 'DEX entry exceeds the remaining max-dex-bytes before decompression.')
@@ -269,6 +291,7 @@ def run(apk, operation, query, *, expected_sha256, max_apk_bytes, max_dex_bytes,
             if result['input']['sha256'] != expected_sha256.lower():
                 raise ProbeError('identity', 'APK SHA-256 does not match expected-sha256.')
             stream.seek(0)
+            admit_directory(stream, info.st_size, max_dex_bytes)
             with zipfile.ZipFile(stream) as archive:
                 selected, seen = [], set()
                 for entry in archive.infolist():
