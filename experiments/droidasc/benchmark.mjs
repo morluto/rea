@@ -372,7 +372,9 @@ export function benchmarkConfiguration(
   return { config, rounds, backends };
 }
 
-async function initialSummary(config, selected, sample) {
+export const needsJadxJar = (backends) => backends.includes("jadx");
+
+async function initialSummary(config, selected, sample, backends) {
   const { info, independent, expected } = sample;
   const { apk, sha256: before, query, descriptor } = config;
   return {
@@ -418,7 +420,9 @@ async function initialSummary(config, selected, sample) {
       "OS disk/page caches are NOT flushed; fresh-process does not mean cold filesystem cache",
       "Backend order alternates each round; sampler and host load may affect timings",
     ],
-    jadx_jar_sha256: await hashFile(config.jadx_jar),
+    jadx_jar_sha256: needsJadxJar(backends)
+      ? await hashFile(config.jadx_jar)
+      : null,
     runtime_fingerprint_scope:
       "Selected built/shared-service/provider and bridge entrypoints, not the entire transitive dependency tree or executed-byte identity",
     runtime_file_hashes_before: await runtimeFingerprint(),
@@ -564,11 +568,12 @@ async function main(selected) {
     "Selected exact class must exist in independent DEX oracle",
   );
   await writeFile(join(output, "oracle.json"), json(independent));
-  const summary = await initialSummary(config, selected, {
-    info,
-    independent,
-    expected,
-  });
+  const summary = await initialSummary(
+    config,
+    selected,
+    { info, independent, expected },
+    backends,
+  );
   await writeFile(join(output, "summary.json"), json(summary));
   let retained = null;
   for (let round = 0; round < rounds && retained === null; round++) {
@@ -594,11 +599,12 @@ async function main(selected) {
     await settleRetainedCleanup(retained, summary);
     await writeFile(join(output, "summary.json"), json(summary));
   }
-  assert.equal(
-    await hashFile(config.jadx_jar),
-    summary.jadx_jar_sha256,
-    "JADX JAR unchanged",
-  );
+  if (needsJadxJar(backends))
+    assert.equal(
+      await hashFile(config.jadx_jar),
+      summary.jadx_jar_sha256,
+      "JADX JAR unchanged",
+    );
   summary.finished_at = new Date().toISOString();
   summary.runtime_file_hashes_after = await runtimeFingerprint();
   summary.complete = summary.failures.length === 0;
@@ -1021,6 +1027,21 @@ async function selfTest() {
     laterCloses,
     1,
     "The retained sampler owner is closed once more",
+  );
+  assert.equal(
+    needsJadxJar(["asc"]),
+    false,
+    "An ASC-only run needs no JADX JAR",
+  );
+  assert.equal(
+    needsJadxJar(["asc", "jadx"]),
+    true,
+    "A mixed run needs the JADX JAR",
+  );
+  assert.equal(
+    needsJadxJar(["jadx"]),
+    true,
+    "A JADX-only run needs the JADX JAR",
   );
   process.stdout.write("benchmark self-test passed\n");
 }
