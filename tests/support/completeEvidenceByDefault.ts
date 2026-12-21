@@ -1,8 +1,7 @@
 import { resolve } from "node:path";
 import type { Client } from "@modelcontextprotocol/client";
 
-import { TOOL_CONTRACTS } from "../../src/contracts/toolContracts.js";
-import { AGENT_BUDGET_OPERATIONS } from "../../src/domain/analysisView/retainedViewOperations.js";
+import { isAgentBudgetOperation } from "../../src/domain/analysisView/retainedViewOperations.js";
 import { createCli } from "../../src/cli.js";
 import { parseCliArgv } from "../../src/cli/argvParser.js";
 import { cliCommands } from "../../src/cli/commandRegistry.js";
@@ -20,20 +19,6 @@ export const testDeliveryEnvironment = (
   const { REA_AGENT_RESULT_BUDGET_BYTES: _seed, ...shipped } = environment;
   return shipped;
 };
-
-const contracts = new Map(
-  TOOL_CONTRACTS.map((contract) => [contract.name, contract] as const),
-);
-
-const budgeted: ReadonlySet<string> = new Set(
-  AGENT_BUDGET_OPERATIONS.map((name) => {
-    if (!contracts.has(name))
-      throw new Error(
-        `completeEvidenceByDefault cannot resolve a tool contract for budgeted operation "${name}".`,
-      );
-    return name;
-  }),
-);
 
 interface CliDetailMetadata {
   readonly detailCommands: ReadonlySet<string>;
@@ -108,7 +93,7 @@ export const completeEvidenceArguments = (
   name: string,
   arguments_: Record<string, unknown> | undefined,
 ): Record<string, unknown> | undefined => {
-  if (!budgeted.has(name)) return arguments_;
+  if (!isAgentBudgetOperation(name)) return arguments_;
   const selected = arguments_ ?? {};
   return Object.hasOwn(selected, "detail") || Object.hasOwn(selected, "view")
     ? arguments_
