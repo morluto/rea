@@ -1671,6 +1671,8 @@
 
 - Keep verified CI timing history available when GitHub repeats an artifact across adjacent inventory pages. [#21729](https://github.com/morluto/rea/pull/21729). Thanks @ShuaixinHuang.
 
+- Keep direct CI timing-history lookups available when a rerun publishes another artifact for an already verified run. [#23257](https://github.com/morluto/rea/pull/23257). Thanks @MalikAhed.
+
 - Run affected workflow-policy tests in one shard for pull request title workflow changes.
 
 - Use the recorded position of the original request to check the source of a linked create. [#20147](https://github.com/morluto/rea/pull/20147) Thanks @Plastic-time.
