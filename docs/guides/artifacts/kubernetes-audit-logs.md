@@ -26,7 +26,8 @@ find the root occurrence with `logical_path: "."`. Its `format_metadata` contain
 the audit inventory. The log declares no child members.
 
 For MCP, select the absolute file path with `open_binary`, then call
-`inspect_artifact` in that session.
+`inspect_artifact` with `detail: "complete"` in that session to read the
+inventory inline.
 
 ## Read the inventory
 
@@ -152,10 +153,12 @@ rea inspect-artifact /artifacts/audit.jsonl \
   --artifact-limits '{"kubernetes_audit_log":{"line_bytes":8388608}}' --detail complete --json
 ```
 
-For MCP, pass the same policy to `inspect_artifact`:
+For MCP, pass both the line allowance and the delivery setting to
+`inspect_artifact`.
 
 ```json
 {
+  "detail": "complete",
   "artifact_limits": {
     "kubernetes_audit_log": { "line_bytes": 8388608 }
   }
