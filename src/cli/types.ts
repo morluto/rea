@@ -1,3 +1,5 @@
+import type { HelpCommandRow } from "./help.js";
+
 export type CliCompletionInput =
   | { readonly kind: "script" }
   | { readonly kind: "silent" }
@@ -16,6 +18,7 @@ export interface CliServeOptions {
 }
 
 export interface CliInstance {
+  readonly rootHelp?: readonly HelpCommandRow[] | undefined;
   readonly name: string;
   serve(
     arguments_?: readonly string[],
