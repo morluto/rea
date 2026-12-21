@@ -369,6 +369,31 @@ describe("Unproven builtin module interop", () => {
     },
   );
 
+  it("leaves a default unresolved after a module prototype replacement", () => {
+    const read = 'cp.default.spawn("tool");';
+    expect(spawns(`${DEFAULT} ${read}`)).toBe(1);
+    expect(
+      spawns(
+        `${TYPESCRIPT_IMPORT_DEFAULT}
+         require("child_process").__proto__ = {__esModule: true};
+         const cp = __importDefault(require("child_process")); ${read}`,
+      ),
+    ).toBe(0);
+  });
+
+  it("leaves a default process import unresolved after its ancestor prototype changes", () => {
+    const reads = (change: string): number =>
+      analyzeCommonJsSemanticFixture(
+        `${TYPESCRIPT_IMPORT_DEFAULT} ${change}
+         const p = __importDefault(require("process"));
+         const value = p.default.env.TOKEN;`,
+      ).configurationOperations.length;
+    expect(reads("")).toBe(1);
+    expect(
+      reads('require("events").prototype.__proto__ = {__esModule: true};'),
+    ).toBe(0);
+  });
+
   it("follows an await only to the value it settles", () => {
     const run = (value: string, change: string): number =>
       spawns(`${TYPESCRIPT_IMPORT_DEFAULT} ${TYPESCRIPT_5_9_IMPORT_STAR}

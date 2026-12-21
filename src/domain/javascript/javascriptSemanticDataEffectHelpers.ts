@@ -436,20 +436,25 @@ const convertedModuleMayBeMarked = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
 ): boolean => {
-  const changed = (specifier: string, path: readonly string[]): boolean =>
-    requiredModuleChanged(
-      specifier,
-      path,
-      node,
-      state,
-      true,
-      undefined,
-      origin.loaderAuthority === "candidate",
+  const markerMayHaveChanged = (
+    specifier: string,
+    path: readonly string[] = [],
+  ): boolean =>
+    ["__esModule", "__proto__"].some((key) =>
+      requiredModuleChanged(
+        specifier,
+        [...path, key],
+        node,
+        state,
+        true,
+        undefined,
+        origin.loaderAuthority === "candidate",
+      ),
     );
   return (
-    changed(origin.specifier, ["__esModule"]) ||
+    markerMayHaveChanged(origin.specifier) ||
     (builtinNamespaceOrigin(origin).specifier === "process" &&
-      changed("events", ["prototype", "__esModule"]))
+      markerMayHaveChanged("events", ["prototype"]))
   );
 };
 
