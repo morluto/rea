@@ -1765,6 +1765,16 @@ is `unavailable` with a reason when ownership could not be revalidated, or
 at that bounded check. These are historical snapshots, not live process
 inventories, and do not claim that no short-lived descendant existed.
 
+An open target can outlive its Ghidra Program. When cancelling an active
+request forces a reset, both `binary_session` details include
+`analysis_run.provider_session_resets`. Compare `count` for the same
+`run_id`, `provider_id` and `reason` (`active_request_cancelled`). The count
+survives a provider restart. A queued cancellation or a read acknowledged
+within the grace period does not increment it. The field is absent until
+the first reset. A reset does not establish which edits were lost or
+whether cleanup finished. Follow `remediation` to check live state before
+reapplying edits. Retained Evidence still describes the earlier observation.
+
 After a failed close retires the target, `binary_session.cleanup_retry` names
 `close_binary` only while that session still retains the cleanup bound to the
 close error. Target-dependent availability then gives the same conditional
