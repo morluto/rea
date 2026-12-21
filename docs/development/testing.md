@@ -587,6 +587,13 @@ retains both failures and the original failure as its cause.
 commands, including a non-zero status whose stdout is still a JSON document,
 and closes that process after the file.
 
+The package verifier shares a temporary Node compile cache across fresh
+installed CLI processes from discovery through setup and uninstall. Installation,
+update, MCP startup measurements and extracted plugin checks keep their original
+environments. The verifier respects an explicit `NODE_COMPILE_CACHE` and skips
+its own cache when `NODE_V8_COVERAGE` is set or `NODE_DISABLE_COMPILE_CACHE=1`.
+Workspace cleanup removes the temporary cache after the processes exit.
+
 The Apple artifact verifier step shares a job-temporary bytecode cache among
 its fresh CLI/MCP children via `REA_ARTIFACT_NODE_COMPILE_CACHE`. The artifact
 helper maps this setting to child `NODE_COMPILE_CACHE`; npm, Turbo, and nested

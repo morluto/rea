@@ -150,13 +150,19 @@ await withVerifierCleanup(async () => {
       packageName: PRODUCT_IDENTITY.packageName,
     }),
   );
+  const cliEnvironment = { ...environmentData.environment };
+  if (
+    cliEnvironment.NODE_V8_COVERAGE === undefined &&
+    cliEnvironment.NODE_DISABLE_COMPILE_CACHE !== "1"
+  )
+    cliEnvironment.NODE_COMPILE_CACHE ??= join(workspace, "cli-bytecode");
   const { supportedSetupHost, hopperSetupSupported } = await runStage(
     "package discovery",
     () =>
       verifyPackageDiscovery({
         commands,
         cli,
-        environment: environmentData.environment,
+        environment: cliEnvironment,
       }),
   );
   const { artifactArchive } = await runStage("artifact and Electron CLI", () =>
@@ -164,7 +170,7 @@ await withVerifierCleanup(async () => {
       commands,
       cli,
       workspace,
-      environment: environmentData.environment,
+      environment: cliEnvironment,
     }),
   );
   await runStage("managed analysis CLI", () =>
@@ -172,28 +178,28 @@ await withVerifierCleanup(async () => {
       commands,
       cli,
       workspace,
-      environment: environmentData.environment,
+      environment: cliEnvironment,
     }),
   );
   await runStage("unknown provider CLI", () =>
     verifyUnknownProvider({
       commands,
       cli,
-      environment: environmentData.environment,
+      environment: cliEnvironment,
     }),
   );
   await runStage("platform CLI", () =>
     verifyPackagePlatform({
       commands,
       cli,
-      environment: environmentData.environment,
+      environment: cliEnvironment,
     }),
   );
   await runStage("capabilities and search CLI", () =>
     verifyPackageCapabilitiesAndSearch({
       commands,
       cli,
-      environment: environmentData.environment,
+      environment: cliEnvironment,
     }),
   );
   await runStage("evidence CLI", () =>
@@ -202,7 +208,7 @@ await withVerifierCleanup(async () => {
       cli,
       evidenceRoot,
       referenceRoot,
-      environment: environmentData.environment,
+      environment: cliEnvironment,
     }),
   );
   await runStage("setup and uninstall CLI", () =>
@@ -210,7 +216,7 @@ await withVerifierCleanup(async () => {
       commands,
       cli,
       packageRunnerCli,
-      environment: environmentData.environment,
+      environment: cliEnvironment,
       home: environmentData.home,
       npxLog: environmentData.npxLog,
       claudeConfig: environmentData.claudeConfig,
