@@ -178,26 +178,37 @@ def directory_record(source, file_size):
         raise ProbeError('input', 'ZIP end-of-central-directory record is missing or not last.')
     entries, size, offset = fields[3], fields[4], fields[5]
     end_position = file_size - (len(data) - start)
-    zip64 = 0
+    record_start = end_position
     if start >= 20 and data[start - 20:start - 16] == b'PK\x06\x07':
-        zip64 = 56 + 20
         located = struct.unpack_from('<Q', data, start - 12)[0]
-        for position in (located, end_position - zip64):
+        expected = end_position - 20 - 56
+        if located > expected:
+            raise ProbeError('input', 'Corrupt zip64 end of central directory locator.')
+        record = None
+        for position in (located, expected):
             source.seek(position)
-            record = source.read(56)
-            if len(record) == 56 and record[:4] == b'PK\x06\x06':
-                entries, size, offset = struct.unpack_from('<QHHIIQQQQ', record, 4)[6:9]
+            candidate = source.read(56)
+            if len(candidate) == 56 and candidate[:4] == b'PK\x06\x06':
+                record = candidate
+                extra = expected - located if position == located else 0
+                record_start = expected - extra
                 break
-        else:
-            raise ProbeError('input', 'ZIP64 end-of-central-directory record is missing.')
+        if record is None:
+            raise ProbeError('input', 'Zip64 end-of-central-directory record not found.')
+        values = struct.unpack_from('<QHHIIQQQQ', record, 4)
+        record_size, entries, size, offset = values[0], values[6], values[7], values[8]
+        if offset + size != located or record_size + 12 != 56 + extra:
+            raise ProbeError('input', 'Corrupt zip64 end-of-central-directory record.')
     elif 0xffff in fields[2:4] or 0xffffffff in fields[4:6]:
         raise ProbeError('input', 'ZIP64 end-of-central-directory locator is missing.')
-    return entries, size, end_position - zip64 - size
+    return entries, size, record_start - size
 
 
 def admit_directory(source, file_size, dex_budget):
     entries, size, offset = directory_record(source, file_size)
     budget = max(dex_budget, MIN_METADATA_BUDGET)
+    if offset < 0 or offset + size > file_size:
+        raise ProbeError('input', 'Bad offset for central directory.')
     source.seek(offset)
     remaining, pending, cost, count = size, b'', 0, 0
     while True:

@@ -395,6 +395,31 @@ class DirectoryBudgetTests(unittest.TestCase):
                     self.assertEqual([info.filename for info in opened.infolist()][:1], ['classes.dex'])
                     opened.read('classes.dex')
 
+    def test_zip64_record_with_extension_data_is_budgeted_like_the_standard_library_reads_it(self):
+        entries, size, offset = probe.directory_record(io.BytesIO(self.data), len(self.data))
+        end_at = self.data.rfind(b'PK\x05\x06')
+        body = self.data[:end_at]
+        record = b'PK\x06\x06' + struct.pack('<QHHIIQQQQ', 44 + 9, 45, 45, 0, 0, entries, entries, size, offset) + bytes(9)
+        locator = b'PK\x06\x07' + struct.pack('<IQI', 0, len(body), 1)
+        extended = body + record + locator + self.data[end_at:]
+        with zipfile.ZipFile(io.BytesIO(extended)) as archive:
+            self.assertEqual(len(archive.infolist()), 3)
+        with patch.object(probe, 'MIN_METADATA_BUDGET', probe.ENTRY_OVERHEAD):
+            with self.assertRaises(probe.ProbeError) as rejected:
+                probe.admit_directory(io.BytesIO(extended), len(extended), 0)
+            self.assertEqual(rejected.exception.kind, 'capacity')
+        self.assertEqual(probe.admit_directory(io.BytesIO(extended), len(extended), 10 ** 6), 3)
+
+    def test_directory_range_outside_the_file_is_an_input_error(self):
+        broken = bytearray(self.data)
+        struct.pack_into('<I', broken, broken.rfind(b'PK\x05\x06') + 12, 10 ** 7)
+        self.apk.write_bytes(bytes(broken))
+        result = probe.run(self.apk, 'classes', 'Alpha',
+                           expected_sha256=hashlib.sha256(bytes(broken)).hexdigest(),
+                           max_apk_bytes=100000, max_dex_bytes=1000, max_output_bytes=100000)
+        self.assertEqual(result['error']['kind'], 'input')
+        self.assertEqual(result['dexes'], [])
+
     def test_signature_in_the_last_bytes_without_a_full_record_is_an_input_error(self):
         end_at = self.data.rfind(b'PK\x05\x06')
         for cut in (10, 21):
