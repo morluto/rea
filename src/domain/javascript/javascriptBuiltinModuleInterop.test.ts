@@ -369,17 +369,26 @@ describe("Unproven builtin module interop", () => {
     },
   );
 
-  it("carries writes through an awaited conversion", () => {
-    const run = (change: string): number =>
-      spawns(`function id(x) { return x; }
+  it("follows an await only to the value it settles", () => {
+    const run = (value: string, change: string): number =>
+      spawns(`${TYPESCRIPT_IMPORT_DEFAULT} ${TYPESCRIPT_5_9_IMPORT_STAR}
+        function id(x) { return x; }
         async function run() {
-          const cp = await id(import("child_process"));
+          const cp = ${value};
           ${change}
           require("child_process").spawn("tool");
         }
         run();`);
-    expect(run("")).toBe(1);
-    expect(run("cp.default.spawn = other;")).toBe(0);
+    const load = 'import("child_process")';
+    const write = "cp.default.spawn = other;";
+    expect(run(`await id(${load})`, "")).toBe(1);
+    expect(run(`await id(${load})`, write)).toBe(0);
+    expect(run(`__importDefault(await ${load})`, write)).toBe(0);
+    expect(run(`await (await __importDefault(${load})).default`, write)).toBe(
+      0,
+    );
+    expect(run(`await __importDefault(${load})`, write)).toBe(1);
+    expect(run(`await __importStar(${load})`, write)).toBe(1);
   });
 
   it.each([

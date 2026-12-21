@@ -1278,20 +1278,26 @@ export const semanticConvertedModuleReferences = (
   path: JavaScriptSemanticPropertyPath,
   state: JavaScriptSemanticAnalysisState,
 ):
-  | readonly {
-      readonly node: t.Node;
-      readonly path: JavaScriptSemanticPropertyPath;
-    }[]
+  | {
+      readonly identity: boolean;
+      readonly references: readonly {
+        readonly node: t.Node;
+        readonly path: JavaScriptSemanticPropertyPath;
+      }[];
+    }
   | undefined => {
   const converted = moduleConversionsFor(state).conversion(node);
   if (converted === undefined) return undefined;
   const { input, identity } = converted;
   const [selected] = path;
   const dynamic = selected === null || typeof selected === "object";
-  return [
-    ...(!identity && (selected === "default" || dynamic)
-      ? [{ node: input, path: path.slice(1) }]
-      : []),
-    { node: input, path },
-  ];
+  return {
+    identity,
+    references: [
+      ...(!identity && (selected === "default" || dynamic)
+        ? [{ node: input, path: path.slice(1) }]
+        : []),
+      { node: input, path },
+    ],
+  };
 };
