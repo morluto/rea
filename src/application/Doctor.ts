@@ -788,7 +788,9 @@ const skillIdentityState = (
 const skillIdentityRemediation = (
   identity: InstalledSkillIdentity | undefined,
 ): string => {
-  const issues = identity?.issues;
+  if (identity === undefined)
+    return "Run rea setup --skill-client shared --skill to install the shared REA skill.";
+  const issues = identity.issues;
   if (issues !== undefined && issues.length > 0)
     return issues
       .map(({ path, detail, kind, client }) => {

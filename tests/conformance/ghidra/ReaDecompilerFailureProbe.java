@@ -141,10 +141,6 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
         return condition.getAsBoolean();
     }
 
-    /**
-     * How many workers the bridge starts for {@code queued} functions. The
-     * cap is the bridge's own, so a one-CPU host expects one worker.
-     */
     private static int readAheadWorkers(Object bridge, int queued) throws Exception {
         Field cap = bridge.getClass().getDeclaredField("DECOMPILE_AHEAD_WORKERS");
         cap.setAccessible(true);
@@ -447,7 +443,6 @@ public class ReaDecompilerFailureProbe extends GhidraScript {
                     try {
                         opened4.add((DecompInterface) open.invoke(bridge, (Integer) null));
                     } catch (ReflectiveOperationException failed) {
-                        // Reported by the count below.
                     }
                 });
                 openers.add(thread);

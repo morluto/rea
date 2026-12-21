@@ -508,6 +508,30 @@ describe("what the comparison translates and learns", () => {
     ).toBe(0);
   });
 
+  it("preserves path and paging IDs while translating a wide argument set", () => {
+    const call = matchProbeRequest(extraSource.manifest, {
+      method: "GET",
+      path: "/api/books",
+      query: "?limit=101",
+      body: undefined,
+    });
+    if (!call) throw new Error("expected books request");
+    const map = new IdMap();
+    map.learn(101, 1);
+    const pathArguments = Array.from({ length: 4096 }, (_, i) => "path" + i);
+    const pagingArguments = Array.from({ length: 4096 }, (_, i) => "page" + i);
+    const names = [...pathArguments, ...pagingArguments];
+    const args = {
+      ...Object.fromEntries(names.map((name) => [name, 101])),
+      author: 101,
+    };
+    expect(
+      environmentArguments(
+        { ...call, args, pathArguments, pagingArguments },
+        map,
+      ),
+    ).toEqual({ ...args, author: 1 });
+  });
   it("translates mapped ids in query values except those that page a list", () => {
     const call = matchProbeRequest(extraSource.manifest, {
       method: "GET",

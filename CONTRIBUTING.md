@@ -10,6 +10,9 @@ and maintenance cost. Keep cosmetic polish with useful fixes; confusing or
 incorrect user instructions warrant standalone corrections. Collect other
 cosmetic-only suggestions in an issue rather than separate PRs.
 
+Finish or consolidate open work before starting more PRs. Agree on the scope
+and sequence with a maintainer before opening a large series.
+
 To fix a reproduced defect, use the [bug fix skill](.agents/skills/rea-bug-fix/SKILL.md)
 to trace it to the boundary that owns it, prove it with an independent
 regression, and remove what the fix supersedes.
@@ -80,6 +83,8 @@ gap. Clearly label source-only findings and proposed checks; do not claim runtim
 reproduction, measurements, or results you did not observe. A root-cause analysis or fix is not
 required to report a problem. Documentation reports should identify the relevant
 passage or missing guidance and explain the correction or confusion.
+Use one issue per underlying problem. Add related symptoms and follow-up
+evidence to the existing issue.
 
 Feature and design proposals can start with a problem and desired outcome.
 Examples, prior art, and measurements help when available; ideas without them
@@ -163,9 +168,12 @@ the description and validation. Maintainers may also note the expected
 disposition (rebase, narrow, or close) when they land or recognize an
 overlapping fix.
 
-Maintainers may return a PR to the author or close it when the problem is
-unsupported, validation is missing, or the owner cannot explain the change.
-Contributors are responsible for completing this work before requesting review.
+Maintainers review the final diff, scope, and evidence before merging an
+external contribution. For a fork PR, submit a GitHub approval on the current
+head commit. The required PR title check also checks for that approval and
+reruns when the PR is updated or its reviews change. Review each PR in a batch
+on its own merits. Keep review pending when scope or validation needs work.
+Close fully superseded PRs and link the replacement.
 
 ## Contribution scope
 
@@ -265,8 +273,20 @@ guarantee.
 ## Development setup
 
 Use the development toolchain pinned in `.nvmrc` and
-`package.json#packageManager`. Run `nvm use` before installing dependencies;
-installed-package runtime support is documented in
+`package.json#packageManager`. With POSIX `nvm`, run `nvm install` from the
+checkout root to install and select the Node.js version in `.nvmrc`. If that
+version is already installed, `nvm use` is enough.
+
+Check `npm --version` against the `packageManager` pin. If the npm bundled with
+your active nvm-managed Node.js differs, install the pinned npm into that
+Node.js installation:
+
+```bash
+npm install --global "$(node -p 'require("./package.json").packageManager')"
+```
+
+If you use another version manager, select both pinned versions with that tool.
+Installed-package runtime support is documented in
 [installation](docs/getting-started/installation.md#start-setup).
 Use Node.js and npm for source builds and verifier scripts; the installed
 package's Bun runtime support does not extend to those development scripts.

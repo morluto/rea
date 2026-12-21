@@ -27,7 +27,10 @@ import {
 
 const table = (bytes: Uint8Array) => {
   const decoded = decodeEspPartitionTable(bytes);
-  if (!decoded.ok) throw new Error(decoded.error);
+  if (!decoded.ok)
+    throw typeof decoded.error === "string"
+      ? new Error(decoded.error)
+      : decoded.error;
   return decoded.value;
 };
 

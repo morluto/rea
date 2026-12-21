@@ -73,8 +73,29 @@ export const mqlProgramContainer = (
     MAGICS[container].every((byte, index) => prefix[index] === byte),
   );
 
-export const hasMqlProgramMagic = (prefix: Uint8Array): boolean =>
-  mqlProgramContainer(prefix) !== undefined;
+const MQL_PROGRAM_MAGIC_BYTES = Math.min(
+  ...Object.values(MAGICS).map((magic) => magic.length),
+);
+
+export const endsInsideMqlProgramMagic = (
+  bytes: Uint8Array,
+  fileSize: number,
+): boolean =>
+  bytes.length > 0 &&
+  bytes.length === fileSize &&
+  bytes.length < MQL_PROGRAM_MAGIC_BYTES &&
+  (Object.keys(MAGICS) as Container[]).some((container) =>
+    MAGICS[container].every(
+      (byte, index) => index >= bytes.length || bytes[index] === byte,
+    ),
+  );
+
+export const hasMqlProgramMagic = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean =>
+  mqlProgramContainer(prefix) !== undefined ||
+  endsInsideMqlProgramMagic(prefix, fileSize);
 
 export interface MqlProgramHeader {
   readonly container: Container;
@@ -128,11 +149,25 @@ export const parseMqlProgramHeader = (
   fileSize: number,
 ): MqlProgramHeader => {
   const container = mqlProgramContainer(bytes);
-  if (container === undefined)
+  if (container === undefined) {
+    if (endsInsideMqlProgramMagic(bytes, fileSize))
+      throw truncatedInput(
+        MQL_PROGRAM_FORMAT,
+        `EX4 or EX5 header needs ${String(MQL_PROGRAM_HEADER_BYTES)} bytes; the file has ${String(fileSize)}.`,
+        {
+          offset: 0,
+          field: "header",
+          extent: {
+            availableBytes: fileSize,
+            requiredBytes: MQL_PROGRAM_HEADER_BYTES,
+          },
+        },
+      );
     throw unrecognizedInput(MQL_PROGRAM_FORMAT, "EX4 or EX5 magic is absent.", {
       offset: 0,
       field: "magic",
     });
+  }
   if (
     fileSize < MQL_PROGRAM_HEADER_BYTES ||
     bytes.length < MQL_PROGRAM_HEADER_BYTES
@@ -213,7 +248,18 @@ export const mqlProgramResourceTableRange = (
         extent: { availableBytes: fileSize, requiredBytes: offset + length },
       },
     );
-  if (offset + header.resourceSectionBytes !== fileSize)
+  const sectionEnd = offset + header.resourceSectionBytes;
+  if (sectionEnd > fileSize)
+    throw truncatedInput(
+      MQL_PROGRAM_FORMAT,
+      `${label} resource section of ${String(header.resourceSectionBytes)} bytes at 0x${offset.toString(16)} ends past the ${String(fileSize)}-byte file.`,
+      {
+        offset: 0x1c,
+        field: "resource_section",
+        extent: { availableBytes: fileSize, requiredBytes: sectionEnd },
+      },
+    );
+  if (sectionEnd !== fileSize)
     throw malformedInput(
       MQL_PROGRAM_FORMAT,
       `${label} resource section of ${String(header.resourceSectionBytes)} bytes at 0x${offset.toString(16)} does not end at the ${String(fileSize)}-byte file end.`,
@@ -233,6 +279,10 @@ export interface MqlProgramLayout {
   readonly metadata: MqlProgramMetadata;
   readonly regions: readonly MqlProgramRegion[];
   readonly limitations: readonly string[];
+  readonly unclaimedRanges: readonly {
+    readonly offset: number;
+    readonly length: number;
+  }[];
 }
 
 const resourcePath = (index: number): string =>
@@ -315,6 +365,30 @@ export const parseMqlProgramLayout = (
       });
     }
   }
+  const slots = regions
+    .filter(
+      (region) => region.metadata.role === "resource" && region.length > 0,
+    )
+    .map((region) => ({
+      offset: region.offset,
+      end: Math.min(
+        fileSize,
+        region.offset + Math.ceil(region.length / 16) * 16,
+      ),
+    }))
+    .sort((left, right) => left.offset - right.offset);
+  const unclaimedRanges: { offset: number; length: number }[] = [];
+  let reached =
+    tableOffset === undefined || table === undefined
+      ? fileSize
+      : tableOffset + table.length;
+  for (const slot of slots) {
+    if (slot.offset > reached)
+      unclaimedRanges.push({ offset: reached, length: slot.offset - reached });
+    reached = Math.max(reached, slot.end);
+  }
+  if (reached < fileSize)
+    unclaimedRanges.push({ offset: reached, length: fileSize - reached });
   return {
     metadata: {
       kind: "mql-program",
@@ -334,5 +408,6 @@ export const parseMqlProgramLayout = (
     },
     regions,
     limitations,
+    unclaimedRanges,
   };
 };

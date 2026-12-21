@@ -3,15 +3,23 @@ import { parse, relative, resolve, sep } from "node:path";
 
 import { createVitest, parseCLI } from "vitest/node";
 
+import {
+  BUILT_TEST_PROJECTS,
+  LINUX_X64_BUILT_TEST_FILES,
+} from "./lib/test-projects.mjs";
+
 const args = process.argv.slice(2);
 const ciSelected = args[0] === "ci-selected";
-if (ciSelected) args[0] = "run";
+const ciFastBuilt = args[0] === "ci-fast-built";
+if (ciSelected || ciFastBuilt) args[0] = "run";
 const { filter, options } = parseCLI(["vitest", ...args]);
 if (
-  ciSelected &&
+  (ciSelected || ciFastBuilt) &&
   (options.testNamePattern !== undefined || options.tagsFilter !== undefined)
 )
   throw new Error("Selected test groups cannot filter cases by name or tag");
+if (ciFastBuilt && filter.length > 0)
+  throw new Error("Fast built test groups use the configured test inventory");
 const vitest = await createVitest({ ...options, watch: false });
 const signalExitCodes = { SIGINT: 130, SIGTERM: 143 };
 let shutdownSignal;
@@ -32,6 +40,14 @@ try {
     const discovered = new Map();
     for (const specification of await vitest.globTestSpecifications()) {
       const path = resolve(specification.moduleId);
+      if (
+        ciFastBuilt &&
+        (!BUILT_TEST_PROJECTS.some(
+          ({ name }) => name === specification.project.name,
+        ) ||
+          LINUX_X64_BUILT_TEST_FILES.includes(relative(process.cwd(), path)))
+      )
+        continue;
       const specifications = discovered.get(path) ?? [];
       specifications.push(specification);
       discovered.set(path, specifications);
@@ -39,7 +55,7 @@ try {
     const selected = new Set();
     const missing = [];
     let discoveredByIdentity;
-    for (const path of filter) {
+    for (const path of ciFastBuilt ? discovered.keys() : filter) {
       const absolute = resolve(path);
       let matches = discovered.get(absolute) ?? [];
       if (matches.length === 0) {

@@ -662,8 +662,16 @@ const expectScriptMembershipCoverage = (complete: WebPageInspection): void => {
 
     const retained = structuredClone(revise);
     limit(retained);
-    expect(compareScripts(complete, retained).changes).toEqual(added);
-    expect(compareScripts(retained, complete).changes).toEqual(removed);
+    expect(compareScripts(complete, retained)).toMatchObject({
+      status: "changed",
+      changes: added,
+      reason: expect.stringContaining("Script inventory"),
+    });
+    expect(compareScripts(retained, complete)).toMatchObject({
+      status: "changed",
+      changes: removed,
+      reason: expect.stringContaining("Script inventory"),
+    });
   }
 };
 

@@ -7,9 +7,12 @@ const FIXED_CEILING_HELPERS = new Map([
   ["artifactFixedLimitFailure", 0],
 ]);
 
+const FIXED_ALLOWANCE = "fixedAllowance";
+const DECLARATION_NAMES = [FIXED_ALLOWANCE, ...FIXED_CEILING_HELPERS.keys()];
+
 const OWNER_KEYS = new Set([
   "limit",
-  "fixedAllowance",
+  FIXED_ALLOWANCE,
   "hostCapacity",
   "measuredExhaustion",
 ]);
@@ -19,6 +22,59 @@ const propertyName = (property) =>
   (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))
     ? property.name.text
     : undefined;
+
+const unwrapExpression = (node) => {
+  while (
+    node !== undefined &&
+    (ts.isParenthesizedExpression(node) ||
+      ts.isAsExpression(node) ||
+      ts.isSatisfiesExpression(node) ||
+      ts.isNonNullExpression(node) ||
+      ts.isTypeAssertionExpression(node))
+  )
+    node = node.expression;
+  return node;
+};
+
+const forwardsListenerRecovery = (resource, options) => {
+  const literal = unwrapExpression(options);
+  if (
+    resource === undefined ||
+    !ts.isStringLiteral(resource) ||
+    resource.text !== "transport" ||
+    literal === undefined ||
+    !ts.isObjectLiteralExpression(literal)
+  )
+    return false;
+  const cause = literal.properties.find(
+    (property) => propertyName(property) === "cause",
+  );
+  const action = namedProperty(literal, "remediationAction")?.initializer;
+  const diagnostics = unwrapExpression(
+    namedProperty(literal, "diagnostics")?.initializer,
+  );
+  if (
+    cause === undefined ||
+    !ts.isShorthandPropertyAssignment(cause) ||
+    action === undefined ||
+    !ts.isPropertyAccessExpression(action) ||
+    action.name.text !== "remediationAction" ||
+    !ts.isIdentifier(action.expression) ||
+    action.expression.text !== cause.name.text ||
+    diagnostics === undefined ||
+    !ts.isObjectLiteralExpression(diagnostics)
+  )
+    return false;
+  const failure = unwrapExpression(
+    namedProperty(diagnostics, "listener_failure")?.initializer,
+  );
+  return (
+    failure !== undefined &&
+    ts.isObjectLiteralExpression(failure) &&
+    namedProperty(failure, "kind") !== undefined &&
+    namedProperty(diagnostics, "listener_phase") !== undefined
+  );
+};
 
 const normalized = (node, source) =>
   node.getText(source).replace(/\s+/gu, " ").trim();
@@ -38,18 +94,17 @@ const allowanceText = (node, source) => {
 };
 
 const authoredOnly = (options) => {
-  if (options === undefined) return 0;
-  if (ts.isParenthesizedExpression(options))
-    return authoredOnly(options.expression);
-  if (ts.isConditionalExpression(options))
-    return authoredOnly(options.whenTrue) + authoredOnly(options.whenFalse);
-  return ts.isObjectLiteralExpression(options) &&
-    !options.properties.some(
+  const option = unwrapExpression(options);
+  if (option === undefined) return 0;
+  if (ts.isConditionalExpression(option))
+    return authoredOnly(option.whenTrue) + authoredOnly(option.whenFalse);
+  return ts.isObjectLiteralExpression(option) &&
+    !option.properties.some(
       (property) =>
         ts.isSpreadAssignment(property) ||
         OWNER_KEYS.has(propertyName(property)),
     ) &&
-    options.properties.some(
+    option.properties.some(
       (property) => propertyName(property) === "remediationAction",
     )
     ? 1
@@ -65,17 +120,23 @@ const authoredOnly = (options) => {
  * @param {string} path
  */
 export const fixedCeilingFacts = (content, path) => {
+  const countAuthored =
+    content.includes("AnalysisResourceConstraintError") ||
+    content.includes("parseLimitConstraint");
+  const declarations = new Map();
+  let authoredOnlyRefusals = 0;
+  if (
+    !countAuthored &&
+    !content.includes("\\") &&
+    !DECLARATION_NAMES.some((name) => content.includes(name))
+  )
+    return { declarations, authoredOnlyRefusals };
   const source = ts.createSourceFile(
     path,
     content,
     ts.ScriptTarget.Latest,
     true,
   );
-  const countAuthored =
-    content.includes("AnalysisResourceConstraintError") ||
-    content.includes("parseLimitConstraint");
-  const declarations = new Map();
-  let authoredOnlyRefusals = 0;
   const record = (allowance, node) => {
     const text = allowanceText(allowance, source);
     if (!declarations.has(text))
@@ -98,10 +159,12 @@ export const fixedCeilingFacts = (content, path) => {
       ts.isIdentifier(node.expression) &&
       node.expression.text === "AnalysisResourceConstraintError"
     ) {
-      authoredOnlyRefusals += authoredOnly(node.arguments?.[4]);
+      const options = node.arguments?.[4];
+      if (!forwardsListenerRecovery(node.arguments?.[1], options))
+        authoredOnlyRefusals += authoredOnly(options);
     } else if (
       ts.isPropertyAssignment(node) &&
-      propertyName(node) === "fixedAllowance" &&
+      propertyName(node) === FIXED_ALLOWANCE &&
       ts.isObjectLiteralExpression(node.initializer)
     ) {
       record(node.initializer, node);

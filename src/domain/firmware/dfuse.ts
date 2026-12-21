@@ -17,6 +17,7 @@ const TARGET_NAME_OFFSET = 11;
 const TARGET_NAME_BYTES = 255;
 const ELEMENT_HEADER_BYTES = 8;
 export const DFUSE_SUFFIX_BYTES = 16;
+const MINIMUM_BYTES = PREFIX_BYTES + DFUSE_SUFFIX_BYTES;
 const DFUSE_VERSION = 1;
 const DFU_SUFFIX_VERSION = 0x011a;
 const ADDRESS_SPACE = 0x1_0000_0000;
@@ -56,8 +57,40 @@ const startsWith = (
   signature: readonly number[],
 ): boolean => signature.every((byte, index) => bytes[offset + index] === byte);
 
+const hasDfuSeSignature = (bytes: Uint8Array): boolean =>
+  startsWith(bytes, 0, SIGNATURE);
+
 export const hasDfuSePrefix = (prefix: Uint8Array): boolean =>
-  startsWith(prefix, 0, SIGNATURE) && prefix[5] === DFUSE_VERSION;
+  hasDfuSeSignature(prefix) && prefix[SIGNATURE.length] === DFUSE_VERSION;
+
+const isCutDfuSeSignature = (prefix: Uint8Array, fileBytes: number): boolean =>
+  fileBytes > 0 &&
+  fileBytes < SIGNATURE.length &&
+  prefix.length === fileBytes &&
+  SIGNATURE.slice(0, fileBytes).every((byte, index) => prefix[index] === byte);
+
+const truncatedDfuSeExtent = (
+  prefix: Uint8Array,
+  fileBytes: number,
+): number | undefined => {
+  if (fileBytes < MINIMUM_BYTES) {
+    const recognized =
+      fileBytes < SIGNATURE.length
+        ? isCutDfuSeSignature(prefix, fileBytes)
+        : fileBytes === SIGNATURE.length
+          ? hasDfuSeSignature(prefix)
+          : hasDfuSePrefix(prefix);
+    return recognized ? MINIMUM_BYTES : undefined;
+  }
+  if (prefix.length < PREFIX_BYTES || !hasDfuSePrefix(prefix)) return undefined;
+  const imageSize = readUint32(prefix, 6);
+  return imageSize > fileBytes ? imageSize : undefined;
+};
+
+export const isTruncatedDfuSe = (
+  prefix: Uint8Array,
+  fileBytes: number,
+): boolean => truncatedDfuSeExtent(prefix, fileBytes) !== undefined;
 
 const hasDfuSeSuffix = (suffix: Uint8Array): boolean =>
   suffix.length === DFUSE_SUFFIX_BYTES &&
@@ -70,7 +103,7 @@ export const isDfuSeFile = (
   suffix: Uint8Array,
   fileBytes: number,
 ): boolean =>
-  fileBytes >= PREFIX_BYTES + DFUSE_SUFFIX_BYTES &&
+  fileBytes >= MINIMUM_BYTES &&
   hasDfuSePrefix(prefix) &&
   hasDfuSeSuffix(suffix);
 
@@ -99,11 +132,22 @@ const parseDfuSe = (
   bytes: Uint8Array,
 ): Result<DfuSeImage, RegionDecodeFailure> => {
   const suffixStart = bytes.length - DFUSE_SUFFIX_BYTES;
-  if (
-    bytes.length < PREFIX_BYTES + DFUSE_SUFFIX_BYTES ||
-    !hasDfuSePrefix(bytes) ||
-    !hasDfuSeSuffix(bytes.subarray(suffixStart))
-  )
+  const hasSuffix =
+    bytes.length >= MINIMUM_BYTES &&
+    hasDfuSeSuffix(bytes.subarray(suffixStart));
+  const requiredBytes = hasSuffix
+    ? undefined
+    : truncatedDfuSeExtent(bytes, bytes.length);
+  if (requiredBytes !== undefined)
+    return err({
+      kind: "truncated",
+      message:
+        bytes.length < MINIMUM_BYTES
+          ? `DfuSe image is ${String(bytes.length)} bytes, shorter than the ${String(MINIMUM_BYTES)}-byte prefix and suffix`
+          : `DFUImageSize declares ${String(requiredBytes)} bytes, but the file holds ${String(bytes.length)} bytes`,
+      extent: { availableBytes: bytes.length, requiredBytes },
+    });
+  if (!hasSuffix || !hasDfuSePrefix(bytes))
     return malformedAt(
       0,
       "the file does not begin with a DfuSe prefix and end with a DFU 1.1a suffix",

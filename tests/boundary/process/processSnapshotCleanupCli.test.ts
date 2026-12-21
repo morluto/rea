@@ -11,6 +11,7 @@ import { z } from "zod";
 import { analysisCliErrorEnvelopeSchema } from "../../../src/contracts/errorSchemas.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { itWithCaptureCapability } from "./processCaptureCapability.js";
+// distinct-adapter: CLI runs the compiled CLI through a preload that fails the final snapshot close and checks the CLI error envelope and retained snapshot. MCP mocks fs/promises in process and checks session cleanup retry, close_binary release and recovered capture.
 
 const execFileAsync = promisify(execFile);
 const CLI_TIMEOUT_MS = 30_000;

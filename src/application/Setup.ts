@@ -273,12 +273,10 @@ const runSetupWorkflow = async (
     options.skillClientIds ??
     options.readinessScope?.skillClients ??
     selectedClientIds;
-  let skillNeedsInstall = await host.skillNeedsInstall(selectedSkillClientIds);
   let skillSelected =
     options.installSkill === true ||
     (options.installSkill !== false &&
       (selectedClientIds.length > 0 || selectedSkillClientIds.length > 0));
-  let installSkill = skillSelected && skillNeedsInstall;
   let planDiscovery = discovery;
   if (interactiveSelection) {
     const selectionSkillClientIds: readonly string[] = [];
@@ -290,7 +288,7 @@ const runSetupWorkflow = async (
       command: host.registrationCommand,
       clientIds: [],
       skillClientIds: selectionSkillClientIds,
-      installSkill: offerSkillAction,
+      skillMode: offerSkillAction ? "offer" : "skip",
     });
     const decision = await confirm(selectionActions.plannedActions, {
       stage: "select",
@@ -321,7 +319,6 @@ const runSetupWorkflow = async (
     selectedClientIds = [...selectedActionIds]
       .filter((id) => id.startsWith("configure_client:"))
       .map((id) => id.slice("configure_client:".length));
-    skillNeedsInstall = await host.skillNeedsInstall(selectedClientIds);
     const proposedInstallAction = selectionActions.plannedActions.some(
       ({ id }) => id === "install_hopper",
     );
@@ -338,7 +335,6 @@ const runSetupWorkflow = async (
       options.installSkill === true ||
       (skillActionSelected && selectedClientIds.length === 0) ||
       (options.installSkill !== false && selectedClientIds.length > 0);
-    installSkill = skillSelected && skillNeedsInstall;
     selectedSkillClientIds = selectedClientIds;
   }
   const desktop = await planDesktopBuild(
@@ -354,7 +350,7 @@ const runSetupWorkflow = async (
     command: host.registrationCommand,
     clientIds: selectedClientIds,
     skillClientIds: selectedSkillClientIds,
-    installSkill,
+    skillMode: skillSelected ? "check" : "skip",
     clientEnvironments: desktop.clientEnvironments,
   });
   plannedActions = [...desktop.actions, ...planned.plannedActions];
@@ -362,7 +358,6 @@ const runSetupWorkflow = async (
   if (planned.blocker !== undefined) return fail(planned.blocker);
   const planSelection = {
     installHopper: planDiscovery.installHopper,
-    installSkill,
     skillSelected,
     selectedSkillClientIds,
     selectedClients: planned.selectedClients,
@@ -510,12 +505,12 @@ const runSetupWorkflow = async (
         };
   if (clientFailure !== undefined)
     return withHopperFailure(await fail(clientFailure));
-  if (planSelection.installSkill) {
+  if (planned.skillClientsToInstall.length > 0) {
     const skill = await installSkillAction(
       host,
       options,
       appliedActions,
-      selectedSkillClientIds,
+      planned.skillClientsToInstall,
     );
     progress.skill = skill;
     if (!skill.ok && skill.error.completed) pending.skill = skill.error;

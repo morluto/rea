@@ -126,6 +126,10 @@ const replyExhausted = (): SqliteInspectionFailure =>
     "Complete SQLite evidence exceeds the 16 MiB JSON reply budget; no partial success was returned.",
   );
 
+const DIRECT_ROW_JSON_BYTES = 16 * 1024;
+const CELL_JSON_FIXED_BYTES_UPPER_BOUND = 128;
+const CELL_JSON_BYTES_PER_PAYLOAD_BYTE_UPPER_BOUND = 8;
+
 class OutputBudget {
   readonly #bytes = new Budget(SQLITE_DATABASE_LIMITS.outputBytes);
   constructor() {
@@ -136,15 +140,30 @@ class OutputBudget {
     for (const part of jsonParts(value))
       this.#bytes.charge(Buffer.byteLength(part), replyExhausted);
   }
-  beforeDecode(row: z.output<typeof arrayRow>): void {
-    let minimumBytes = 0;
+  retainRow(row: SqliteValue[], payloadBytes: number): void {
+    const maximumEncodedBytes =
+      2 +
+      row.length * CELL_JSON_FIXED_BYTES_UPPER_BOUND +
+      payloadBytes * CELL_JSON_BYTES_PER_PAYLOAD_BYTE_UPPER_BOUND;
+    if (maximumEncodedBytes > DIRECT_ROW_JSON_BYTES) {
+      this.retain(row);
+      return;
+    }
+    this.#bytes.charge(
+      1 + Buffer.byteLength(JSON.stringify(row)),
+      replyExhausted,
+    );
+  }
+  beforeDecode(row: z.output<typeof arrayRow>): number {
+    let payloadBytes = 0;
     for (const value of row)
-      if (value instanceof Uint8Array) minimumBytes += (value.length - 1) * 2;
-    if (minimumBytes > this.#bytes.remaining)
+      if (value instanceof Uint8Array) payloadBytes += value.length - 1;
+    if (payloadBytes * 2 > this.#bytes.remaining)
       throw new SqliteInspectionFailure(
         "output-limit",
         "Selected cells exceed the 16 MiB reply budget before text/hex expansion.",
       );
+    return payloadBytes;
   }
   beforeProjection(lengths: readonly bigint[]): void {
     const encodedBytes = lengths.reduce(
@@ -972,9 +991,9 @@ const readRows = (
     statement.setReturnArrays(true);
     for (const raw of statement.iterate(limit, offset)) {
       const rawRow = parseArrayRowFast(raw);
-      budget.beforeDecode(rawRow);
+      const payloadBytes = budget.beforeDecode(rawRow);
       const values = rawRow.map((value) => cell(value, encoding));
-      budget.retain(values);
+      budget.retainRow(values, payloadBytes);
       rows.values.push(values);
     }
     rows.truncated =

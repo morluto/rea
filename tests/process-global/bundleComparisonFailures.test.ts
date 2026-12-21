@@ -32,13 +32,13 @@ import { createMcpSchemaValidation } from "../fixtures/mcpSchemaValidation.js";
 
 const unexpectedBundleFailure = new TypeError("bundle authentication failed");
 
-const spyOnBundleParse = (failure: Error): void => {
-  const parser = vi
-    .spyOn(evidenceBundleDomain.evidenceBundleSchema, "parse")
+const injectBundleAuthenticationFailure = (failure: Error): void => {
+  const authenticate = vi
+    .spyOn(evidenceDomain, "authenticateParsedEvidence")
     .mockImplementation(() => {
       throw failure;
     });
-  onTestFinished(() => parser.mockRestore());
+  onTestFinished(() => authenticate.mockRestore());
 };
 
 const validBundleFile = async (directory: string, name = "bundle.json") => {
@@ -141,7 +141,7 @@ it.each([
   },
 );
 
-it("propagates the original bundle parser defect from read, comparison and write", async () => {
+it("propagates the original bundle authentication defect from read, comparison and write", async () => {
   const directory = await createTestTempDirectory("rea-bundle-reader-failure-");
   const { bundle, path } = await validBundleFile(directory);
   const outputPath = join(directory, "output.json");
@@ -149,7 +149,7 @@ it("propagates the original bundle parser defect from read, comparison and write
   onTestFinished(async () => {
     await resources.close();
   });
-  spyOnBundleParse(unexpectedBundleFailure);
+  injectBundleAuthenticationFailure(unexpectedBundleFailure);
 
   await expect(readEvidenceBundle(path)).rejects.toBe(unexpectedBundleFailure);
   await expect(readImmutableEvidenceBundle(path)).rejects.toBe(
@@ -179,7 +179,7 @@ it("preserves unexpected bundle authentication failures through SDK import", asy
   );
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
-  spyOnBundleParse(failure);
+  injectBundleAuthenticationFailure(failure);
   try {
     await server.connect(serverTransport);
     await client.connect(clientTransport);
@@ -220,7 +220,7 @@ it("preserves the session ledger when bundle authentication throws", async () =>
   });
   expect(session.recordEvidence(existing).ok).toBe(true);
   const before = session.exportEvidenceBundle();
-  spyOnBundleParse(failure);
+  injectBundleAuthenticationFailure(failure);
 
   expect(() => session.importEvidenceBundle(bundle)).toThrow(failure);
   expect(session.exportEvidenceBundle()).toEqual(before);
