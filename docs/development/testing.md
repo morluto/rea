@@ -1446,8 +1446,10 @@ publish `test-timings-full`. The build job accepts only verified artifacts from
 successful default-branch CI runs that match its tier. It lists one page of
 matching artifacts and checks up to five producer runs individually. When
 eligible artifacts remain, it can check them against up to three pages of
-successful CI runs within the shared 20-second lookup budget. A tier with no qualifying artifact leaves history unset. The build
-downloads the small, checkout-relative timing file. Timing weights come from Vitest module
+successful CI runs within the shared 20-second lookup budget. Complete fast
+and full suites use each file's median duration from up to three verified
+reports for their tier. Selected fast runs use one report. A tier with no
+qualifying artifact leaves history unset. Timing weights come from Vitest module
 diagnostics and include tests and hooks, worker preparation, environment,
 imports, and setup. Import timings already include transform waits, which are
 not added again. The weights describe file costs under the measured worker and

@@ -9,15 +9,21 @@ import { expect, it } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const execFileAsync = promisify(execFile);
-const expectedFailure =
-  "package did not retain its MCP Registry ownership marker";
 
-it("keeps npm pack output in the owned workspace when package validation fails", async () => {
+async function checkPackIsolation({
+  name,
+  mcpName,
+  expectedFailure,
+}: {
+  name: string;
+  mcpName: string;
+  expectedFailure: string;
+}) {
   const testRoot = await createTestTempDirectory("rea-pack-isolation-");
   const packageRoot = join(testRoot, "source");
   const workspace = join(testRoot, "workspace");
   const npmCache = join(testRoot, "npm-cache");
-  const archiveName = "rea-agents-6.0.0.tgz";
+  const archiveName = `${name}-6.0.0.tgz`;
   const archivePath = join(packageRoot, archiveName);
   const sentinel = Buffer.from("caller-owned archive\n");
   await Promise.all([mkdir(packageRoot), mkdir(workspace), mkdir(npmCache)]);
@@ -25,9 +31,9 @@ it("keeps npm pack output in the owned workspace when package validation fails",
     writeFile(
       join(packageRoot, "package.json"),
       JSON.stringify({
-        name: "rea-agents",
+        name,
         version: "6.0.0",
-        mcpName: "invalid-owner",
+        mcpName,
         bin: { rea: "scripts/rea.mjs", "rea-agents": "scripts/rea.mjs" },
         dependencies: {},
       }),
@@ -35,11 +41,11 @@ it("keeps npm pack output in the owned workspace when package validation fails",
     writeFile(
       join(packageRoot, "package-lock.json"),
       JSON.stringify({
-        name: "rea-agents",
+        name,
         version: "6.0.0",
         lockfileVersion: 3,
         packages: {
-          "": { name: "rea-agents", version: "6.0.0", dependencies: {} },
+          "": { name, version: "6.0.0", dependencies: {} },
         },
       }),
     ),
@@ -97,4 +103,17 @@ process.stdout.write(JSON.stringify({ failure }));
   expect((await readdir(packageRoot)).sort()).toEqual(packageContentsBefore);
   expect(Buffer.compare(await readFile(archivePath), sentinel)).toBe(0);
   await expect(access(workspace)).rejects.toMatchObject({ code: "ENOENT" });
-});
+}
+
+it.each([
+  {
+    name: "rea-agents",
+    mcpName: "invalid-owner",
+    expectedFailure: "package did not retain its MCP Registry ownership marker",
+  },
+  {
+    name: "unexpected-package",
+    mcpName: "io.github.morluto/rea",
+    expectedFailure: "Packed package name differs from the product identity",
+  },
+])("isolates the archive when validation rejects $name", checkPackIsolation);
