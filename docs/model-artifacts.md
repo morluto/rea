@@ -425,7 +425,8 @@ past the end of the file is also `truncated`, with `details.format` set to
 100 bytes into a 317-byte first entry reports offset `0`, field `data`, 100
 available and 317 required bytes. A file that ends exactly at an entry boundary,
 or whose entries defer their sizes to data descriptors or ZIP64, stays
-`malformed`.
+`malformed`. The check reads at most twice the session ZIP member count of records and
+stops when the request is cancelled.
 
 `format` is `pytorch-zip`, `pytorch-legacy` or `pickle`:
 
