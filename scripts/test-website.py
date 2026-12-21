@@ -3171,7 +3171,10 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 '<a href="docs/#chart">Docs</a><use href="docs/#chart"/>'
                 '<linearGradient xlink:href="docs/#chart"/></svg>')
             errors = VERIFY.check_site(site)[3]
-            self.assertEqual(errors.count("chart.svg: missing local target: docs/#chart"), 2)
+            self.assertEqual([error for error in errors if error.startswith("chart.svg:")], [
+                "chart.svg: missing local target: docs/#chart",
+                "chart.svg: missing local target: docs/#chart",
+            ])
 
     def test_svg_file_targets_exclude_directory_indexes(self):
         with tempfile.TemporaryDirectory() as directory:
