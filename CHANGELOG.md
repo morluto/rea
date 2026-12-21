@@ -1292,6 +1292,8 @@
 
 - Reduce read calls when inspecting Unix ar archives with closely spaced member headers.
 
+- Keep complete final Unix ar members readable when only their alignment byte is missing, and report the missing byte's offset. [#23301](https://github.com/morluto/rea/pull/23301). Thanks @2SinceJuly.
+
 - Report unexplained bytes in XAR headers and compressed tables of contents in macOS package coverage. Flag a declared TOC size that disagrees with the decoded data. [#19865](https://github.com/morluto/rea/pull/19865). Thanks @PCTEJA.
 
 - Speed up ISO 9660 directory padding checks while preserving malformed-byte offsets.
