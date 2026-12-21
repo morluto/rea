@@ -146,6 +146,59 @@ class ProbeTests(unittest.TestCase):
             self.assertFalse(result['complete'])
             self.assertEqual(result['error']['kind'], 'capacity')
 
+    def test_lossy_entry_name_is_rejected_before_provider_use(self):
+        self.backend.classes = lambda _: self.fail('provider called for a lossy entry name')
+        original = zipfile.ZipFile.infolist
+
+        def lossy(archive):
+            entries = original(archive)
+            entries[0].orig_filename += '\x00ignored'
+            return entries
+
+        original_open = zipfile.ZipFile.open
+
+        def consistent_open(archive, member, *args, **kwargs):
+            entry = member if isinstance(member, zipfile.ZipInfo) else archive.getinfo(member)
+            saved = entry.orig_filename
+            entry.orig_filename = entry.filename
+            try:
+                return original_open(archive, entry, *args, **kwargs)
+            finally:
+                entry.orig_filename = saved
+
+        with patch.object(zipfile.ZipFile, 'infolist', lossy), \
+                patch.object(zipfile.ZipFile, 'open', consistent_open):
+            result = self.run_probe()
+        self.assertFalse(result['complete'])
+        self.assertEqual(result['error']['kind'], 'input')
+        self.assertEqual(result['dexes'], [])
+
+    def inflated_member(self):
+        original = zipfile.ZipExtFile.read
+
+        def inflating(member, n=-1):
+            data = original(member, n)
+            return data + b'x' * 64 if data else data
+
+        return patch.object(zipfile.ZipExtFile, 'read', inflating)
+
+    def test_expanded_output_over_remaining_budget_is_rejected_before_decode(self):
+        self.archive([('classes.dex', b'first')])
+        self.backend.classes = lambda _: self.fail('DEX decoded over the actual budget')
+        with self.inflated_member():
+            result = self.run_probe(max_dex_bytes=200)
+        self.assertFalse(result['complete'])
+        self.assertEqual(result['error']['kind'], 'capacity')
+
+    def test_expanded_extent_must_match_the_advertised_size(self):
+        self.archive([('classes.dex', b'first')])
+        self.backend.classes = lambda _: self.fail('provider called for a mis-sized member')
+        with self.inflated_member():
+            result = self.run_probe()
+        self.assertFalse(result['complete'])
+        self.assertEqual(result['error']['kind'], 'input')
+        self.assertIn('advertised size', result['error']['message'])
+
     def test_crc_failure_and_malformed_dex_are_incomplete(self):
         data = bytearray(self.apk.read_bytes())
         name_size, extra_size = struct.unpack_from('<HH', data, 26)

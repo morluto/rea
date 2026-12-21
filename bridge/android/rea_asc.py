@@ -142,6 +142,24 @@ def occurrences(backend, data, name, needle):
                    'query_occurrence': occurrence, 'offset': None}
 
 
+def read_dex(archive, entry, allowed, checkpoint=lambda: None):
+    if entry.file_size > allowed:
+        raise ProbeError('capacity', 'DEX entry exceeds the remaining max-dex-bytes before decompression.')
+    data = bytearray()
+    with archive.open(entry) as member:
+        while len(data) <= allowed:
+            checkpoint()
+            chunk = member.read(min(65536, allowed + 1 - len(data)))
+            if not chunk:
+                break
+            data += chunk
+    if len(data) > allowed:
+        raise ProbeError('capacity', 'Expanded DEX bytes exceed the remaining max-dex-bytes during decompression.')
+    if len(data) != entry.file_size:
+        raise ProbeError('input', 'DEX entry expanded to a different size than its advertised size.')
+    return bytes(data)
+
+
 def run(apk, operation, query, *, expected_sha256, max_apk_bytes, max_dex_bytes,
         max_output_bytes, cancelled=None):
     result = {'complete': False, 'input': {'path': str(apk), 'sha256': None},
@@ -202,6 +220,8 @@ def run(apk, operation, query, *, expected_sha256, max_apk_bytes, max_dex_bytes,
                 for entry in archive.infolist():
                     checkpoint()
                     name = entry.filename
+                    if entry.orig_filename != name:
+                        raise ProbeError('input', 'Lossy or truncated ZIP entry name: ' + repr(entry.orig_filename))
                     parts = name[:-1].split('/') if entry.is_dir() else name.split('/')
                     kind = stat.S_IFMT(entry.external_attr >> 16) if entry.create_system == 3 else 0
                     if name in seen or '\\' in name or any(p in ('', '.', '..') for p in parts):
@@ -226,9 +246,11 @@ def run(apk, operation, query, *, expected_sha256, max_apk_bytes, max_dex_bytes,
                 used = len(encoded(result))
                 if used > max_output_bytes:
                     raise ProbeError('capacity', 'Evidence envelope exceeds max-output-bytes.')
+                used_dex = 0
                 for entry in selected:
                     checkpoint()
-                    data = archive.read(entry)
+                    data = read_dex(archive, entry, max_dex_bytes - used_dex, checkpoint)
+                    used_dex += len(data)
                     admit_dex(data)
                     entry_sha = hashlib.sha256(data).hexdigest()
                     dex_index = len(result['dexes'])
@@ -289,7 +311,7 @@ def main():
     parser.add_argument('--query-json', help='JSON-encoded literal substring; preserves option-like text, NUL and UTF-16 surrogates.')
     parser.add_argument('--max-apk-bytes', type=int)
     parser.add_argument('--max-dex-bytes', type=int,
-                        help='Total advertised uncompressed root DEX bytes, checked before inflate.')
+                        help='Total expanded root DEX bytes; advertised sizes are checked before inflate and actual output while reading.')
     parser.add_argument('--max-output-bytes', type=int,
                         help='Successful JSON evidence budget; failure diagnostics may exceed it.')
     args = parser.parse_args()
