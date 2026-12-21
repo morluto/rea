@@ -272,8 +272,11 @@ rea inspect-managed-members /absolute/path/Assembly.dll --type Example.Parser --
 Replace `Example.Parser` with an exact `full_name` from the member inspection,
 or a declaring type name you already know. Omit `--type` to inspect all members,
 or repeat it to select several types.
-Selection limits decoding to the selected types; member references remain an
-assembly-wide inventory, so the output can still be large.
+With `--type`, `normalized_result.member_refs` contains only the MemberRef
+rows used by the selected method bodies. For example, if the assembly has
+three MemberRef rows and the selected methods refer only to token
+`0x0a000001`, the selected result lists just that row. Omit `--type` to
+inventory all three. Use `--detail complete --json` to read the rows inline.
 
 Select `--detail summary --evidence_output /absolute/path/members.json` to
 receive identity, selection, coverage, limitations and collection counts while
@@ -285,8 +288,10 @@ without reopening the assembly. See
 for the complete command sequence. With `detail` omitted, the CLI and MCP
 return complete Evidence inline when it fits the
 [agent result budget](../reference/limits-and-recovery.md#agent-result-budget),
-and the retained summary otherwise; `--detail complete` always returns the
-full inline response.
+but a larger result can exceed the budget even as a summary. If the CLI
+returns `delivery.next` without `summary`, follow it to page the saved
+Evidence. With `--no-retain` and no bundle destination, rerun with
+`--detail complete` for the full inline response.
 
 `compare-managed-members` is a composite command. It runs
 `inspect-managed-members` on its baseline path and then on its candidate path,
