@@ -812,6 +812,8 @@
 
 - Copy regular files directly when preparing the repository skill snapshot for package verification.
 
+- Balance complete fast CI runs using median file durations from up to three verified fast runs.
+
 - Skip TypeScript parsing and symbol resolution when the named enum check can rule out a completeness value earlier.
 
 - Hash the release archive once per package update check and reuse its digest for repeated npm metadata requests.
