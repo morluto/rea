@@ -86,9 +86,10 @@ text through `event-text`. Page exhaustion describes only
 the selected facts and never establishes complete recording coverage.
 
 Default event pages return at most 256 UTF-16 code units in `text_preview`,
-with explicit text coverage. Continue from that preview's `next_offset` using
-`collection: "event-text"`, its `event_id`, `offset`, and a character `limit`
-(default 2,048). Character offsets do not split surrogate pairs. Explicit
+with explicit text coverage. Continue from the row's
+`text_preview.coverage.next_offset` using `collection: "event-text"`, its
+`event_id`, `offset`, and a character `limit` (default 2,048). Character
+offsets do not split surrogate pairs. Explicit
 `fields: ["text"]` returns the complete interpreted text value; `reported`
 returns the retained supported payload and sidecars remain selectable.
 Complete Evidence remains accessible through ordinary bundle operations.

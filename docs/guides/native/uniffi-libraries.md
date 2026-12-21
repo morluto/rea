@@ -47,6 +47,23 @@ Any other body leaves the value null and adds a limitation. Argument and
 return types are not recovered: a UDL-based library embeds no type metadata,
 and other metadata kinds are not decoded.
 
+A null checksum can also mean that the library exports no checksum
+function for that API. For example, compare three PE libraries with
+the same contract version export and `uniffi_engine_fn_func_version`.
+Run `rea inspect-uniffi-library engine.dll --detail complete --json`
+and check the `version` function in the `engine` namespace.
+
+| `uniffi_engine_checksum_func_version` | `checksum` | `coverage.status` |
+| ------------------------------------- | ---------- | ----------------- |
+| No such export                        | `null`     | `complete`        |
+| Returns constant zero                 | `0`        | `complete`        |
+| Only a `ret` instruction              | `null`     | `partial`         |
+
+Preserve zero when comparing APIs. For a null value, check
+`limitations` for undecoded constant returns and the export list for
+the specific checksum symbol. A report-wide count of undecoded
+functions cannot identify which symbol failed.
+
 Symbol names alone cannot always tell which object owns a method:
 `uniffi_ns_fn_method_engine_session_open` may be object `engine` method
 `session_open`, or object `engine_session` method `open`. Such a method is

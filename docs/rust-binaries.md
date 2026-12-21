@@ -121,6 +121,22 @@ runtime dependency coverage. A missing section remains unknown rather than an
 empty dependency set. Retained views describe the captured artifact digest;
 they do not assert that the current file or running application is unchanged.
 
+For example, compare two WebAssembly modules with `--detail summary --json`.
+Both can report `coverage.status: "complete-within-view"` and
+`coverage.total: 1` because the view contains one summary. Read
+`source_coverage` and `summary.auditable_metadata` under
+`summary.normalized_result` to tell what that summary covers.
+
+| Module                                        | `source_coverage.embedded_records` | `summary.auditable_metadata`     |
+| --------------------------------------------- | ---------------------------------- | -------------------------------- |
+| No `.dep-v0` section                          | `"unknown"`                        | `null`                           |
+| Valid compressed metadata with `packages: []` | `"complete"`                       | Object with `counts.packages: 0` |
+
+In the complete result (`--detail complete --json`), the second module
+retains `normalized_result.auditable_metadata.packages: []` and
+`root_package_index: null`. A reader that substitutes zero for missing
+counts loses this distinction.
+
 ELF section names are resolved through the section-header string table.
 Zlib- and Zstandard-compressed name tables are decoded within the native structural
 budget. Zstandard decoding also uses a 128 MiB window limit.
@@ -222,6 +238,23 @@ selects a universal Mach-O slice.
 | Inflated JSON             | Smaller of 8 MiB and 64 × the consumed stream | `max_inflated_dependency_bytes`, `max_dependency_inflate_ratio` |
 | Distinct rustc hashes     | 64                                            | `max_rustc_hashes`                                              |
 | WebAssembly sections      | 65,536 (at most 16,777,216)                   | `max_wasm_sections`                                             |
+
+For a `resource_constraint` during inflation, check
+`details.limit.parameter` before adjusting either limit. For example,
+a WebAssembly module with a 94-byte zlib stream that expands to 1,092
+bytes needs both a sufficient ratio and enough output bytes.
+
+```sh
+rea inspect-rust-binary sample.wasm --max-dependency-inflate-ratio 12 --max-inflated-dependency-bytes 1092 --json
+```
+
+| Ratio | Inflated byte limit | Result                                                         |
+| ----- | ------------------- | -------------------------------------------------------------- |
+| 11    | 1092                | `max_dependency_inflate_ratio` limits output to 1,034 bytes    |
+| 12    | 1091                | `max_inflated_dependency_bytes` stops inflation one byte short |
+| 12    | 1092                | Success with `auditable_metadata.uncompressed_bytes: 1092`     |
+
+Raising the compressed byte limit alone leaves both checks in place.
 
 If the `.dep-v0` zlib stream ends inside its header, compressed data or
 checksum trailer, `inspect-rust-binary --json` reports `unsupported_target`

@@ -110,6 +110,36 @@ describe("values an update stamps without being sent them", () => {
     });
   });
 
+  it.each(['Read "Blue Bay" today', "Read Blue\\Bay today"])(
+    "finds %s in a nested excerpt",
+    (text) => {
+      const excerpt = { lines: [{ text: `Excerpt: ${text}` }] };
+      const result = explainUpdate(
+        updated(
+          { id: "42", excerpt: { lines: [] } },
+          { id: "42", excerpt },
+          { html: `<p>${text}</p>` },
+        ),
+      );
+      expect(ruleFor(result.rules, "excerpt")).toMatchObject({
+        rule: "derived",
+        member: "html",
+        value: excerpt,
+      });
+    },
+  );
+
+  it("does not derive an excerpt from a property name alone", () => {
+    const result = explainUpdate(
+      updated(
+        { id: "42", excerpt: {} },
+        { id: "42", excerpt: { "Read Blue Bay today": false } },
+        { html: "<p>Read Blue Bay today</p>" },
+      ),
+    );
+    expect(result.unexplained).toContain("excerpt");
+  });
+
   it("derives nothing a member's text does not show, nor beside a second member stored nowhere", () => {
     const unrelated = explainUpdate(
       updated(

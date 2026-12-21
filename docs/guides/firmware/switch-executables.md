@@ -23,10 +23,12 @@ records:
 - `bss_size`, and the `embedded`, `dynstr` and `dynsym` offset and size pairs
   as the header declares them.
 - `mod0_offset`: the MOD0 header offset. For NSO it is read from the loaded
-  text at `text+4` and is relative to the start of text; `mod0_present` is
-  `null`. For NRO it is the header field at file offset `0x4`, relative to the
-  start of the file, and `mod0_present` says whether `MOD0` is at that file
-  offset.
+  text at `text+4` and is relative to the start of text, or `null` when the
+  text segment is unavailable or its loaded prefix is shorter than eight
+  bytes; `mod0_present` is `null`. For NRO it is the header field at file
+  offset `0x4`, relative to the start of the file. `mod0_present` reports
+  whether `MOD0` appears at that file offset, and is `null` when the four
+  magic bytes extend past the end of the file.
 - `image_size` (NRO only) and `asset_section`: the `ASET` offset and version,
   or `null` when the NRO has no asset trailer.
 

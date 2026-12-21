@@ -17,20 +17,9 @@ counts, top-level names, coverage, and counts of requirements, entry points,
 native extensions, contents and limitations. MCP `detail: "summary"` returns
 the same summary and retains the complete Evidence in the session.
 
-With `detail` omitted, the CLI returns complete Evidence when it fits the
+For automatic delivery and recovery, see the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
-For larger reports, it prints delivery facts and includes the summary only
-if it fits. Follow `delivery.next` to page a retained report. If the CLI
-could not retain it, use `delivery.rerun.retained` to save it on a new run.
-
-MCP applies this budget when the session retains Evidence and offers
-`inspect_analysis_view`. If the summary is too large or cannot be retained,
-MCP returns `resource_constraint`. Page the complete report using
-`details.reported_limits.agent_budget.next`. Sessions without retention or
-paging use complete delivery.
-
-Use CLI `--detail complete` or MCP `detail: "complete"` to bypass the agent
-result budget. The MCP transport limit still applies.
+Follow `delivery.next` when the result provides a retained-view call.
 
 The CLI resolves relative paths against the caller's working directory. MCP
 requires an absolute filesystem path and preserves that exact selection:
@@ -58,10 +47,24 @@ below another directory is ordinary content.
 
 `metadata` reports `Metadata-Version`, `Name`, `Version`, `Summary`,
 `Requires-Python`, `License`, `License-Expression`, and every `Requires-Dist`
-and `Provides-Extra` value from `METADATA`, as spelled. Field names match
+and `Provides-Extra` value from `METADATA`. Field names match
 without regard to case. Reading stops at the first blank line, where the
 description body begins. A field the format allows once that appears more than
 once is `null` and named in a limitation. Missing fields are `null`.
+
+Check the line before an indented continuation when a field looks short.
+For example, these lines give `summary: "first\nsecond"` and `version: "1"`.
+
+```text
+Summary: first
+ second
+Version: 1
+```
+
+Insert a line containing `missing colon` just before the indented line.
+The summary now ends at `first`. REA reports two omitted lines in
+`limitations` and resumes at `Version`. Insert a blank line instead and
+`version` becomes `null` because the description body has already begun.
 
 `wheel` reports `Wheel-Version`, `Generator`, `Root-Is-Purelib` (`true` or
 `false` without regard to case, otherwise `null`), `Build`, and every `Tag`

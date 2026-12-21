@@ -24,6 +24,8 @@ import {
 import { ESP8266_REFUSAL, recognizeEspImage } from "./firmware/espImage.js";
 import { hasFitImagesNode } from "./firmware/fitImage.js";
 import {
+  MCUBOOT_LEGACY_V1_MAGIC,
+  MCUBOOT_MAGIC,
   MCUBOOT_V1_REFUSAL,
   recognizeMcubootPrefix,
 } from "./firmware/mcuboot.js";
@@ -74,10 +76,7 @@ import {
   hasPrefetchSignature,
 } from "./windows/prefetchFormat.js";
 import { hasSystemdJournalHeader } from "./linux/systemdJournal.js";
-import {
-  hasAuditdLogRecord,
-  isTruncatedAuditdRecordHeader,
-} from "./linux/auditdLog.js";
+import { hasAuditdLogRecord } from "./linux/auditdLog.js";
 import {
   hasKubernetesAuditEvent,
   kubernetesAuditNeedsMore,
@@ -86,6 +85,7 @@ import { hasWindowsShortcutHeader } from "./windows/windowsShortcutHeader.js";
 import { BinaryFormatFailure } from "./binaryContainer.js";
 import {
   hasDevicetreeMagic,
+  hasDevicetreeMagicOnly,
   readDevicetreeHeader,
 } from "./firmware/devicetreeHeader.js";
 import { hasEspNvsHeader } from "./firmware/espNvsParser.js";
@@ -197,6 +197,16 @@ const whenClaimed =
       : { state: "refused", format, reason: claim.reason };
   };
 
+const MCUBOOT_MAGIC_BYTES = 4;
+
+const hasCutMcubootMagic = (prefix: Uint8Array, fileSize: number): boolean => {
+  if (fileSize < 1 || fileSize >= MCUBOOT_MAGIC_BYTES) return false;
+  if (prefix.length !== fileSize) return false;
+  return [MCUBOOT_MAGIC, MCUBOOT_LEGACY_V1_MAGIC].some((magic) =>
+    prefix.every((byte, index) => byte === ((magic >>> (index * 8)) & 0xff)),
+  );
+};
+
 const megaDriveLayout = (
   prefix: Buffer,
   fileSize: number,
@@ -290,9 +300,12 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasUImageMagic(prefix, fileSize)
       ? { state: "recognized", format: "uimage" }
       : undefined,
-  ({ prefix }) => {
+  ({ prefix, fileSize }) => {
     const mcuboot = recognizeMcubootPrefix(prefix);
-    if (mcuboot === undefined) return undefined;
+    if (mcuboot === undefined)
+      return hasCutMcubootMagic(prefix, fileSize)
+        ? { state: "recognized", format: "mcuboot" }
+        : undefined;
     return mcuboot === "mcuboot"
       ? { state: "recognized", format: "mcuboot" }
       : { state: "refused", format: "mcuboot", reason: MCUBOOT_V1_REFUSAL };
@@ -402,8 +415,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? { state: "recognized", format: "systemd-journal" }
       : undefined,
   ({ prefix, fileSize }) =>
-    hasAuditdLogRecord(prefix) ||
-    (prefix.length >= fileSize && isTruncatedAuditdRecordHeader(prefix))
+    hasAuditdLogRecord(prefix, fileSize)
       ? { state: "recognized", format: "auditd-log" }
       : undefined,
   ({ prefix, fileSize, kubernetesAuditEvent }) => {
@@ -448,7 +460,9 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     const observed = observePythonBytecodePrefix(prefix);
     return observed.state === "framed" && observed.identity !== null;
   }),
-  ({ prefix }) => {
+  ({ prefix, fileSize }) => {
+    if (hasDevicetreeMagicOnly(prefix, fileSize))
+      return { state: "recognized", format: "devicetree" };
     if (!hasDevicetreeMagic(prefix)) return undefined;
     try {
       readDevicetreeHeader(prefix);
@@ -476,7 +490,8 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? { state: "recognized", format: "mega-drive-rom" }
       : undefined,
   ({ prefix, fileSize }) =>
-    hasAndroidSuperGeometry(prefix) && !claimsExecutableHeader(prefix, fileSize)
+    hasAndroidSuperGeometry(prefix, fileSize) &&
+    !claimsExecutableHeader(prefix, fileSize)
       ? { state: "recognized", format: "android-super-image" }
       : undefined,
   when("game-boy-rom", hasGameBoyRomSignature),

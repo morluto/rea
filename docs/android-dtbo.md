@@ -15,7 +15,7 @@ The container begins with a big-endian 32-byte `dt_table_header`:
 | `magic`             | Must be `0xd7b7ab1e`                                                                                       |
 | `total_size`        | Declared container byte extent (`>= header_size`, `<= file size`)                                          |
 | `header_size`       | Must be at least 32 bytes (bounded by `total_size` and `dt_entries_offset`; only 32 header bytes are read) |
-| `dt_entry_size`     | Must be at least 32 bytes when entries exist                                                               |
+| `dt_entry_size`     | `0` with no entries, or at least 32 bytes; a nonzero value below 32 is malformed                           |
 | `dt_entry_count`    | Entry table row count                                                                                      |
 | `dt_entries_offset` | Table start (`>= header_size`, fits within `total_size`)                                                   |
 | `page_size`         | Flash page alignment declared by the builder                                                               |
@@ -90,6 +90,20 @@ Use a new output directory. In this example the second command reports
 available and 28 required for the initial header check. Obtain a complete
 overlay before interpreting its nodes.
 
+## Finding an overlay after an empty row
+
+Use the reported `logical_path` when choosing an extracted overlay. For
+example, if row 0 is empty and row 1 contains an overlay, the only child
+is `dtbo-1.dtbo`. The container can report `complete` coverage with
+`dt_entry_count: 2` and `emitted_entry_count: 1`. Check `limitations`
+for the omitted row.
+
+Both rows still count toward admission. With 48-byte rows,
+`entry_count: 1` fails even though only one child would be emitted.
+Likewise, `entry_table_bytes: 64` fails even though the reader decodes
+32 bytes per row. The respective `details.reader_limit.required_value`
+values are 2 rows and 96 bytes.
+
 ## Bounds, overlap checks, and admission limits
 
 - `dt_table_header` version other than `0` or `1` returns an unsupported-input
@@ -104,7 +118,10 @@ overlay before interpreting its nodes.
   refusal before entry admission limits are applied.
 - `header_size` and `dt_entry_size` are bounded by intrinsic format invariants
   and declared `total_size` / file size; the reader reads only 32 bytes from
-  `dt_table_header` and 32 decoded bytes per row.
+  `dt_table_header` and 32 decoded bytes per row. A `dt_entry_size` of `0` is
+  accepted only when `dt_entry_count` is `0`; any nonzero value below 32 bytes
+  is malformed even without entries, and entries present with a zero size are
+  refused.
 - Every non-empty entry payload is verified not to overlap `dt_table_header`, the
   `dt_table_entry` table, or `total_size`, and not to partially overlap another
   non-empty payload (an exactly shared payload is allowed, as above).

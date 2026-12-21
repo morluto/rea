@@ -12,6 +12,7 @@ if (search && input && status && empty) {
       .normalize("NFKC")
       .trim()
       .replace(/^@/, "")
+      .replaceAll(/[İı]/g, "i")
       .toLowerCase();
     let count = 0;
     for (const person of people) {

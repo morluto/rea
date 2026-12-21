@@ -91,8 +91,18 @@ REA falls back to `extension/out/index.js`. Both results have
 `present: true`. Compare the returned path with the nested declaration
 before concluding that the packaged entry matches the intended file.
 
-`activation_events` lists each package.json event with `eager` true for `*`
-and `onStartupFinished`. `contributes` lists contribute key names and counts.
+`activation_events` keeps the first occurrence of each nonempty string
+in `activationEvents`, preserving whitespace. Only the exact strings
+`*` and `onStartupFinished` have `eager: true`.
+
+For example, `["*", "*", "* ", "onStartupFinished"]` produces three
+rows. The repeated `"*"` contributes one row, while `"* "` contributes
+a separate row with `eager: false`. In the CLI summary, check
+`summary.normalized_result.summary` for `activation_event_count: 3` and
+`eager_activation_event_count: 2`. These counts describe the retained
+events, so they cannot reveal duplicate declarations.
+
+`contributes` lists contribute key names and counts.
 A single `commands`, `configuration` or `keybindings` object counts as one
 entry, as VS Code accepts one entry or a list for these keys. `contributes` also
 has a capped command list (`commands_total` and `commands_omitted` keep the
@@ -100,6 +110,13 @@ remainder). The command row preserves a nonblank title, including its surroundin
 whitespace. For an exact `%key%` title, `default_title` records the matching
 default string from `extension/package.nls.json` when available within the
 manifest budget. A title such as `" %key% "` stays literal.
+
+For `menus`, the count in `contributes.keys` measures the number of
+menu locations declared. For example, two commands listed under
+`"editor/title"` alone give a count of 1. Adding `"commandPalette": []`
+raises it to 2 without adding any menu items. To count placements, read
+the arrays under `contributes.menus` in `extension/package.json`.
+`commands_total` counts command declarations independently.
 
 If `default_title` is missing, check `limitations`. REA applies
 `max_manifest_bytes` separately to reading the default catalog and to the
@@ -113,7 +130,24 @@ to recover both translations.
 `extension_dependencies` and `extension_pack` keep both
 manifests' declared ids and a `disagreement` flag. A side is `null` when its
 manifest was missing or could not be read, and `disagreement` is only true
-when both sides were read. `capabilities.untrusted_workspaces` /
+when both sides were read.
+
+Before treating `disagreement: false` as agreement, check both arrays.
+When both are present, REA compares sets of case-sensitive IDs. For
+example, suppose the vsixmanifest declares `one.a,two.b` in
+`Microsoft.VisualStudio.Code.ExtensionDependencies`.
+
+| `extensionDependencies` in package.json | Reported `package_json` | `disagreement` |
+| --------------------------------------- | ----------------------- | -------------- |
+| `["two.b", "one.a"]`                    | `["two.b", "one.a"]`    | `false`        |
+| `["one.a", "one.a", "two.b"]`           | `["one.a", "two.b"]`    | `false`        |
+| `["ONE.a", "two.b"]`                    | `["ONE.a", "two.b"]`    | `true`         |
+| `[]`                                    | `[]`                    | `true`         |
+
+Use the original manifests to check for repeated declarations. The
+reported arrays keep the first occurrence of each ID.
+
+`capabilities.untrusted_workspaces` /
 `virtual_workspaces` and `enabled_api_proposals` come from package.json when
 present. `extension_kind` is the package.json `extensionKind`. When
 package.json declares none, it is the vsixmanifest
@@ -135,6 +169,24 @@ scripts, and nested archives with byte length, SHA-256 when hashed, and
 `classification` `observed` (magic bytes) or `inferred` (name or Unix
 executable bit). Member kinds are ZIP-name and magic conventions, not a
 runtime load inventory.
+
+### Check the basis for a member classification
+
+The hash budget can change how a member is classified. For example,
+suppose `extension/module.wasm` and `extension/other.dat` contain the
+same 128 bytes beginning with the WebAssembly magic. Compare the two
+reports for this package.
+
+```sh
+rea inspect-vsix-package demo.vsix --max-member-bytes 127 --detail complete --json
+rea inspect-vsix-package demo.vsix --max-member-bytes 128 --detail complete --json
+```
+
+At 127 bytes, `interesting_members` lists `module.wasm` as `inferred`
+with `sha256: null`. At 128 bytes it reports `observed` with a digest.
+Both files appear in `contents`, but `other.dat` stays outside
+`interesting_members` in both reports. Check the full member list
+before concluding that every file with a particular signature was found.
 
 ## Limits and failures
 

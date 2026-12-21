@@ -125,12 +125,18 @@ const CONTINUATION_NAMES = new Set([
   "nexttoken",
 ]);
 
-const continues = (name: string, value: JsonValue | undefined): boolean =>
-  CONTINUATION_NAMES.has(identifierWords(name).join("")) &&
-  value !== undefined &&
-  value !== null &&
-  value !== false &&
-  value !== "";
+const continues = (name: string, value: JsonValue | undefined): boolean => {
+  const key = identifierWords(name).join("");
+  if (key === "hasnextpage") return value === true;
+  if (key === "islastpage") return value === false;
+  return (
+    CONTINUATION_NAMES.has(key) &&
+    value !== undefined &&
+    value !== null &&
+    value !== false &&
+    value !== ""
+  );
+};
 
 const hasContinuation = (
   parent: JsonObject,

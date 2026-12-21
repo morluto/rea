@@ -1,3 +1,4 @@
+import { clientSystemEnvironment } from "./verify/clients/system-environment.mjs";
 import { initializeClientVerifierRepository } from "./verify/clients/workspace.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -93,6 +94,7 @@ await withVerifierCleanup(async () => {
     await initializeClientVerifierRepository(commands, workspace);
     await writeFile(join(target, "app.js"), CLIENT_JAVASCRIPT_FIXTURE_SOURCE);
     const environment = {
+      ...clientSystemEnvironment,
       PATH: process.env.PATH,
       NODE_OPTIONS: process.env.NODE_OPTIONS,
       USERPROFILE: account,

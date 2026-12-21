@@ -245,8 +245,8 @@ class DuplicateSharingAttributeChecks(unittest.TestCase):
             '<link rel="help&#9;CANONICAL&#12;next" href="guide.html">'
             '<link rel="next&#13;Alternate" hreflang="de" href="de.html"></head>'
         )
-        self.assertNotIn(("ignored.png", False), page.references)
-        self.assertIn(("recognized.png", False), page.references)
+        self.assertNotIn(("ignored.png", False, False), page.references)
+        self.assertIn(("recognized.png", False, False), page.references)
         self.assertEqual(page.canonicals, ["guide.html"])
         self.assertEqual(page.alternates, {"de": "de.html"})
 
@@ -413,6 +413,31 @@ class TranslatedStyleReferenceChecks(unittest.TestCase):
                 output,
                 '<p style="background: url(&quot;../../assets/hero.png&quot;); invalid">Hero</p>',
             )
+
+
+    def test_localized_svg_presentation_attributes_rebase_local_urls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            page = site / "guide/index.html"
+            (site / "assets").mkdir(parents=True)
+            (site / "assets/paint.svg").touch()
+            source = (
+                '<svg xmlns="http://www.w3.org/2000/svg">'
+                '<rect fill="url(../assets/paint.svg#tile)" marker-end="url(../assets/paint.svg#arrow)"/>'
+                '<rect fill="url(https://example.com/paint.svg#remote)"/>'
+                '<rect style="fill: url(../assets/paint.svg#tile)"/>'
+                '<svg fill="url(../assets/paint.svg#nested)"/></svg>'
+            )
+            output = I18N.rewrite_edition_tags(root, page, source, {"code": "fr"})
+        self.assertEqual(
+            output,
+            '<svg xmlns="http://www.w3.org/2000/svg">'
+            '<rect fill="url(&quot;../../assets/paint.svg#tile&quot;)" marker-end="url(&quot;../../assets/paint.svg#arrow&quot;)"/>'
+            '<rect fill="url(https://example.com/paint.svg#remote)"/>'
+            '<rect style="fill: url(&quot;../../assets/paint.svg#tile&quot;)"/>'
+            '<svg fill="url(&quot;../../assets/paint.svg#nested&quot;)"/></svg>',
+        )
 
 
 class OmittedTableGroupChecks(unittest.TestCase):

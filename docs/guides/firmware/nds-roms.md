@@ -81,6 +81,13 @@ changes, even if its stored bytes are identical. For overlays it compares
 The role repeats the member path, and the FAT file ID and overlay ID are
 layout fields excluded from metadata comparison.
 
+Compare the `sha256` of the `banner.bin` nodes even when both inventories
+report `complete` coverage. In a version `0x103` banner, bytes from
+`0x0A40` through `0x123F` inclusive fall between the CRC ranges. Changing
+one of those bytes changes the member digest without a CRC diagnostic.
+To find the digest in `rea inspect-artifact game.nds --detail complete --json`,
+match the `banner.bin` occurrence to its inventory node by `artifact_id`.
+
 ## Ranges that disagree with the file
 
 Coverage is `complete` only when the stored checksums agree, every table
@@ -119,9 +126,14 @@ make coverage `unknown`. The reader names each problem in a limitation.
   Other directories can still be read, and FAT entries without usable names
   remain available by file ID.
 - A name that is not a portable path segment (`/`, `\`, `..`, non-ASCII
-  bytes, or a Windows-reserved character, trailing dot/space or device name),
-  or the same name twice in one directory, is reported, and its file is listed
-  under `fat/` instead.
+  bytes, or a Windows-reserved character, trailing dot/space or device name)
+  is reported. Its file is listed under `fat/` if the FAT entry is valid
+  and unclaimed.
+- If two files in one directory share a name, the first keeps the path.
+  For example, if file IDs 1 and 2 both have the name `a.bin` in the `data`
+  directory, look for `data/data/a.bin` and `fat/00002.bin`. The same two paths
+  can appear when ID 2 simply has no name. Check `limitations` for the
+  duplicate name and `coverage.status` for `unknown` to tell them apart.
 - An FNT name for a file ID an overlay or another directory already claimed
   is reported, and the earlier listing is kept.
 - An overlay that names a file ID another entry already claimed is reported,

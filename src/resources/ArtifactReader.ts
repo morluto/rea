@@ -240,6 +240,7 @@ export interface ArtifactReader {
     | "dotnet-resources"
     | "baml"
     | "labview-rsrc"
+    | "evtx"
     | "hermes-bytecode"
     | "windows-shortcut"
     | "plist"

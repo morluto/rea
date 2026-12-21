@@ -45,6 +45,22 @@ target remains unexamined, so an empty filtered result does not establish that
 no enclosed code declares that target. Discovering every inner declaration
 requires decoding those payloads.
 
+For example, suppose a CUDA fatbin has one record tagged `sm_90` and
+its PTX declares `.target sm_80` with one entry named `add_one`. Compare
+the same file with each inventory filter.
+
+```sh
+rea inspect-gpu-code-objects demo.fatbin --analysis kernels --targets '["sm_80"]' --detail complete --json
+rea inspect-gpu-code-objects demo.fatbin --analysis kernels --targets '["sm_90"]' --detail complete --json
+```
+
+Both results retain `normalized_result.objects[0].target: "sm_90"`.
+The first returns `kernels: []` with `inspection: "not-selected"` and
+`payload_target: null`. The second finds `add_one` and reports
+`payload_target: "sm_80"`, `target_consistency: "conflict"` and
+`inspection: "partial"`. If a kernel is unexpectedly missing, check
+the object rows for skipped records and retry without `--targets`.
+
 ## Containers and compression
 
 HIP bundle IDs retain the declared processor and v2-v3 `+feature` suffixes for
@@ -71,8 +87,8 @@ decoded bytes.
   codec with its encoded and decoded extents; compressed bytes are not treated as
   PTX text. A declared decoded length beyond the exact integer range of
   `decoded_size` keeps the encoded range and reports the exact length in a
-  limitation. Kernel decoding reports `capacity` for a selected entry with a
-  supported codec.
+  limitation. Kernel decoding reports `capacity` when a selected entry with
+  a supported codec exceeds the effective decode budget.
 - **CCOB signature.** Only the exact four bytes `CCOB` are accepted;
   high-bit-corrupted bytes are not decoded as ASCII.
 - **CCOB v1** stores no total size, so the completed zlib or Zstd stream
@@ -230,8 +246,10 @@ byte length and source coordinates. Compact replies omit it. Read it with
 ```
 
 Text offsets use UTF-16 code units and must fall on Unicode scalar boundaries.
-Complete Evidence retains the selected text; `export_evidence_bundle` provides
-its portable source record. Historical pages never reopen the input file.
+A page can return fewer units than `limit` to keep the text, metadata and
+view digest within 1 MiB. Continue at `coverage.next_offset` until it is null.
+Complete Evidence retains the selected text. Use `export_evidence_bundle`
+for its portable source record. Historical pages never reopen the input file.
 
 ## Locations
 
@@ -269,23 +287,23 @@ workflow. Inventory then reads bounded native directories and bundle headers;
 CCOB requires decompression to find its inner directory. Kernel analysis reads
 selected payloads. `bytes_read` includes hashing and later descriptor reads.
 
-| Resource                                                                                      | Default | Per-call parameter (range)           |
-| --------------------------------------------------------------------------------------------- | ------- | ------------------------------------ |
-| Active inspections                                                                            | 1       | Fixed (`measuredExhaustion`)         |
-| Each input or output buffer                                                                   | 128 MiB | `max_object_bytes` (1..128 MiB)      |
-| Payload input, decoded output, native-section and AMDGPU note/structure reads, per inspection | 512 MiB | `max_work_bytes` (1..512 MiB)        |
-| Retained facts, including selected PTX and Clang directories                                  | 16 MiB  | `max_report_bytes` (1..16 MiB)       |
-| Native tables; decoded section names (each)                                                   | 16 MiB  | `max_structure_bytes` (64..512 MiB)  |
-| AMDGPU ELF note source bytes                                                                  | 8 MiB   | `max_metadata_bytes` (1..8 MiB)      |
-| Standalone PTX recognition scan                                                               | 16 MiB  | `max_report_bytes` (1..16 MiB)       |
-| Clang entries, PTX kernels/parameters, AMDGPU container entries                               | 65,536  | `max_parser_entries` (1..65,536)     |
-| Tokens per PTX parameter declaration                                                          | 128     | Fixed syntax limit                   |
-| CUDA ELF record/symbol visits; AMDGPU aggregate values                                        | 262,144 | `max_parser_visits` (1..262,144)     |
-| Clang bundle ID, PTX token, AMDGPU string/binary scalar                                       | 65,536  | `max_token_bytes` (1..65,536)        |
-| CUDA ELF cumulative metadata section reads                                                    | 128 MiB | `max_object_bytes` (1..128 MiB)      |
-| CUDA ELF temporary index facts (serialized-size accounting)                                   | 16 MiB  | `max_report_bytes` (1..16 MiB)       |
-| Container / AMDGPU MessagePack nesting depth                                                  | 8 / 32  | Fixed (`representation` allowance)   |
-| Retained view page                                                                            | 1 MiB   | Page target with single-row fallback |
+| Resource                                                                                      | Default | Per-call parameter (range)                  |
+| --------------------------------------------------------------------------------------------- | ------- | ------------------------------------------- |
+| Active inspections                                                                            | 1       | Fixed (`measuredExhaustion`)                |
+| Each input or output buffer                                                                   | 128 MiB | `max_object_bytes` (1 byte to 128 MiB)      |
+| Payload input, decoded output, native-section and AMDGPU note/structure reads, per inspection | 512 MiB | `max_work_bytes` (1 byte to 512 MiB)        |
+| Retained facts, including selected PTX and Clang directories                                  | 16 MiB  | `max_report_bytes` (1 byte to 16 MiB)       |
+| Native tables; decoded section names (each)                                                   | 16 MiB  | `max_structure_bytes` (64 bytes to 512 MiB) |
+| AMDGPU ELF note source bytes                                                                  | 8 MiB   | `max_metadata_bytes` (1 byte to 8 MiB)      |
+| Standalone PTX recognition scan                                                               | 16 MiB  | `max_report_bytes` (1 byte to 16 MiB)       |
+| Clang entries, PTX kernels/parameters, AMDGPU container entries                               | 65,536  | `max_parser_entries` (1..65,536)            |
+| Tokens per PTX parameter declaration                                                          | 128     | Fixed syntax limit                          |
+| CUDA ELF record/symbol visits; AMDGPU aggregate values                                        | 262,144 | `max_parser_visits` (1..262,144)            |
+| Clang bundle ID, PTX token, AMDGPU string/binary scalar                                       | 65,536  | `max_token_bytes` (1 to 65,536 bytes)       |
+| CUDA ELF cumulative metadata section reads                                                    | 128 MiB | `max_object_bytes` (1 byte to 128 MiB)      |
+| CUDA ELF temporary index facts (serialized-size accounting)                                   | 16 MiB  | `max_report_bytes` (1 byte to 16 MiB)       |
+| Container / AMDGPU MessagePack nesting depth                                                  | 8 / 32  | Fixed (`representation` allowance)          |
+| Retained view page                                                                            | 1 MiB   | Page target with single-row fallback        |
 
 A retained GPU view returns an oversized row on its own and gives the next
 offset when more rows match. MCP's separate response limit still applies. If a

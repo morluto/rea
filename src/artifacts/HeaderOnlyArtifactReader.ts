@@ -4,13 +4,17 @@ import {
   endsInsideBinaryPlistMagic,
   hasBinaryPlistHeaderPrefix,
 } from "../domain/apple/appleArchiveFormat.js";
+import {
+  EVTX_FILE_HEADER_BYTES,
+  hasEvtxHeader,
+} from "../domain/evtxArchive/evtxArchiveFormat.js";
 import { BAML_HEADER_BYTES, hasBamlHeader } from "../domain/managed/baml.js";
 import { hasHermesBytecodeHeader } from "../domain/javascript/hermesBytecode.js";
-import { truncatedInput } from "../domain/parseFailure.js";
 import {
   hasLabviewRsrcHeader,
   LABVIEW_RSRC_HEADER_BYTES,
 } from "../domain/labview/labviewArtifact.js";
+import { truncatedInput } from "../domain/parseFailure.js";
 import {
   hasWindowsShortcutHeader,
   SHELL_LINK_HEADER_BYTES,
@@ -36,6 +40,13 @@ const headers = {
     matches: hasLabviewRsrcHeader,
     malformed: "LabVIEW RSRC header magic does not match",
     required: `LabVIEW RSRC header needs ${String(LABVIEW_RSRC_HEADER_BYTES)} bytes`,
+  },
+  evtx: {
+    label: "EVTX event log",
+    bytes: EVTX_FILE_HEADER_BYTES,
+    matches: hasEvtxHeader,
+    malformed: "EVTX header magic does not match",
+    required: `EVTX file header needs ${String(EVTX_FILE_HEADER_BYTES)} bytes`,
   },
   "hermes-bytecode": {
     label: "Hermes bytecode",

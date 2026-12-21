@@ -82,6 +82,22 @@ vi.mock("../../src/firmware/FirmwareCommand.js", async (importOriginal) => {
     runFirmwareCommand: async (
       context: Parameters<typeof original.runFirmwareCommand>[0],
     ) => {
+      if (context.limiterProbe === true) {
+        const { basename } = await import("node:path");
+        const text =
+          context.args[0] === "--version"
+            ? `${basename(context.command)} from util-linux 2.40\n`
+            : " --as\n --fsize\n --cpu\n --core\n";
+        return {
+          stdout: { text, bytes: Buffer.byteLength(text), truncated: false },
+          stderr: { text: "", bytes: 0, truncated: false },
+          exit_code: 0,
+          signal: null,
+          command: context.command,
+          args: context.args,
+          resource_limiter: context.limiter,
+        };
+      }
       const version = context.args[0] === "--version";
       if (!version) {
         const report = context.args[context.args.indexOf("--log") + 1];
@@ -481,7 +497,9 @@ it.each(["descriptor-first", "workspace-first"])(
         await close.call(this);
       },
     );
-    const provider = new FirmwareProvider({});
+    const provider = new FirmwareProvider({
+      REA_FIRMWARE_PRLIMIT_COMMAND: process.execPath,
+    });
     providers.push(provider);
     const result = await provider.execute({
       operation: "inspect_firmware_regions",
@@ -556,7 +574,9 @@ it("retains completed firmware observation when cancellation arrives during work
       await close.call(this);
     },
   );
-  const provider = new FirmwareProvider({});
+  const provider = new FirmwareProvider({
+    REA_FIRMWARE_PRLIMIT_COMMAND: process.execPath,
+  });
   providers.push(provider);
   const result = await provider.execute(
     { operation: "inspect_firmware_regions", input: { path } },
@@ -625,7 +645,9 @@ it.each([false, true])(
         await close.call(this);
       },
     );
-    const provider = new FirmwareProvider({});
+    const provider = new FirmwareProvider({
+      REA_FIRMWARE_PRLIMIT_COMMAND: process.execPath,
+    });
     providers.push(provider);
     const result = await provider.execute({
       operation: "inspect_firmware_regions",
@@ -1039,7 +1061,9 @@ it("shares one workspace cleanup attempt across concurrent shutdown callers", as
       await close.call(this);
     },
   );
-  const provider = new FirmwareProvider({});
+  const provider = new FirmwareProvider({
+    REA_FIRMWARE_PRLIMIT_COMMAND: process.execPath,
+  });
   providers.push(provider);
   const result = await provider.execute({
     operation: "inspect_firmware_regions",

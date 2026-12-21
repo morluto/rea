@@ -156,23 +156,20 @@ export const createOwnedLimiterProbe = (owner: {
   };
 };
 
-export const prepareLinuxLimiter = async (admission: {
+export const admitLinuxLimiter = async (admission: {
   readonly environment: Readonly<Record<string, string | undefined>>;
   readonly configurationKey: string;
   readonly subject: string;
-  readonly resources: ArtifactAnalysisResources;
   readonly probe: LimiterProbe;
   readonly signal?: AbortSignal | undefined;
   readonly operation: string;
-  readonly ceilings: LinuxResourceLimits;
   readonly provider: string;
+  readonly settle?: (() => Promise<void>) | undefined;
 }): Promise<{
   readonly configured: string;
   readonly command: ArtifactCommandPath;
-  readonly limits: LinuxResourceLimits;
-  readonly arguments: string[];
 }> => {
-  const { environment, resources, probe, signal, operation } = admission;
+  const { environment, probe, signal, operation } = admission;
   const { configurationKey } = admission;
   const remediation = linuxLimiterRemediation(configurationKey);
   const configured = environment[configurationKey] ?? "/usr/bin/prlimit";
@@ -222,13 +219,8 @@ export const prepareLinuxLimiter = async (admission: {
       if (!new RegExp(`(?:^|\\s)${flag}(?:[=\\[\\s,]|$)`, "u").test(help))
         throw new Error(`The selected limiter does not advertise ${flag}.`);
     }
-    const limits = await resources.readLimits(admission.ceilings);
-    return {
-      configured,
-      command: selection,
-      limits,
-      arguments: prlimitCeilingArguments(limits),
-    };
+    await admission.settle?.();
+    return { configured, command: selection };
   } catch (cause) {
     if (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined)
       throw cause;
@@ -253,4 +245,26 @@ export const prepareLinuxLimiter = async (admission: {
       },
     );
   }
+};
+
+export const prepareLinuxLimiter = async (
+  admission: Omit<Parameters<typeof admitLinuxLimiter>[0], "settle"> & {
+    readonly resources: ArtifactAnalysisResources;
+    readonly ceilings: LinuxResourceLimits;
+  },
+): Promise<{
+  readonly configured: string;
+  readonly command: ArtifactCommandPath;
+  readonly limits: LinuxResourceLimits;
+  readonly arguments: string[];
+}> => {
+  let limits: LinuxResourceLimits | undefined;
+  const admitted = await admitLinuxLimiter({
+    ...admission,
+    settle: async () => {
+      limits = await admission.resources.readLimits(admission.ceilings);
+    },
+  });
+  if (limits === undefined) throw new Error("Limiter ceilings were not read.");
+  return { ...admitted, limits, arguments: prlimitCeilingArguments(limits) };
 };

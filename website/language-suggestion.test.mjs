@@ -122,6 +122,18 @@ function setupLanguageTest(t, preferences) {
   return { notices, focusPicker, remember, links, resource };
 }
 
+await test("missing messages fall back to labels that name inherited properties", async (t) => {
+  setupLanguageTest(t, ["en"]);
+  document.getElementById = (id) =>
+    id === "website-messages"
+      ? { textContent: '{"constructor":"Constructeur"}' }
+      : null;
+  const { t: translate } = await import("./public/assets/i18n.js?own-labels");
+  assert.equal(translate("toString"), "toString");
+  assert.equal(translate("__proto__"), "__proto__");
+  assert.equal(translate("constructor"), "Constructeur");
+});
+
 for (const [name, preferences, expected] of cases) {
   await test(name, async (t) => {
     const { notices } = setupLanguageTest(t, preferences);
@@ -201,6 +213,19 @@ for (const detail of [0, 1]) {
     assert.equal(focusPicker.mock.callCount(), detail === 0 ? 1 : 0);
   });
 }
+
+await test("a canceled suggestion dismissal keeps the offer and its language", async (t) => {
+  const { notices, focusPicker, remember } = setupLanguageTest(t, ["hi"]);
+  await import("./public/assets/i18n.js?dismiss-canceled");
+  const click = Object.assign(new Event("click", { cancelable: true }), {
+    detail: 0,
+  });
+  click.preventDefault();
+  notices[0].children[1].click(click);
+  assert.equal(notices.length, 1);
+  assert.equal(remember.mock.callCount(), 0);
+  assert.equal(focusPicker.mock.callCount(), 0);
+});
 
 for (const focusInside of [true, false]) {
   await test(`a language choice in another tab dismisses the offer with focus ${focusInside ? "inside" : "outside"}`, async (t) => {

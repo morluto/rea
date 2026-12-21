@@ -51,6 +51,14 @@ tool returned the same Evidence ID and all 44 graph edges matched. Both
 parsed four JavaScript files with zero parse failures. The matching
 `exposes`, `invokes` and `handles` edges are static findings.
 
+On the same REA and Node.js versions, the two commands from the guide's HTML
+saved a complete application record and passed it to `trace-application-feature`.
+The trace matched one `notes:export` channel and linked back to the saved
+record's Evidence ID. Its coverage was `complete-within-source`, with 41
+traced edges. The channel observation points to `preload.js:4` and the handler
+observation points to `main.js:8`. Both commands ran from a separate directory
+with a space in the fixture path. The result comes from static analysis.
+
 ## First-investigation formatter check
 
 The first-investigation page reuses the unchanged Electron fixture and recorded

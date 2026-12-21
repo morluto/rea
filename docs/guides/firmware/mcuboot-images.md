@@ -16,6 +16,19 @@ rea inspect-artifact ./zephyr.signed.bin --json
 rea extract-artifact ./zephyr.signed.bin --json
 ```
 
+## Distinguish a cut header from legacy magic
+
+If a capture ends after `3d`, `3d b8` or `3d b8 f3` at offset zero,
+`inspect-artifact --json` can already report `details.format: "mcuboot"`.
+Check `details.failure_kind` and `details.field` before assuming that the
+complete magic was present.
+
+For example, a three-byte file containing `3d b8 f3` reports `truncated`
+for `image_header` with 3 of 32 bytes available. Adding the final magic
+byte `96` changes that count to 4 of 32. The required size covers the
+fixed header. A four-byte file containing `3c b8 f3 96` instead gives
+`target_unavailable` because it identifies the unsupported legacy format.
+
 ## Header fields, TLVs and entries
 
 Root `format_metadata` has kind `mcuboot` and records the 32-byte
@@ -29,7 +42,8 @@ Root `format_metadata` has kind `mcuboot` and records the 32-byte
 | `unprotected_tlv_size`                   | `it_tlv_tot` of the `0x6907` unprotected TLV area, or `null` when absent                    |
 | `flags`, `flag_names`, `unknown_flags`   | Raw `ih_flags` bitmask, decoded MCUboot flag names, and any unrecognized bits               |
 | `version`                                | `major`, `minor`, `revision`, `build_num` and `major.minor.revision+build_num` text         |
-| `security_counter`, `dependencies`       | Protected/unprotected `SEC_CNT` (`0x50`) and `DEPENDENCY` (`0x40`) records                  |
+| `security_counter`                       | First `SEC_CNT` (`0x50`) value in file order, or `null` if absent                           |
+| `dependencies`                           | Protected and unprotected `DEPENDENCY` (`0x40`) records                                     |
 | `digests`, `signatures`                  | Declared `SHA256`/`SHA384`/`SHA512` check verdicts and `unverified` signature TLV summaries |
 | `encrypted`, `encryption_tlvs`           | Whether header flags or `ENC_*` (`0x30..0x34`) TLVs declare payload encryption              |
 | `compressed`                             | Whether `ih_flags` sets an LZMA1, LZMA2 or ARM Thumb compression flag                       |
@@ -61,6 +75,12 @@ two 12-byte TLV areas give these locations for their first records.
 Subtract the member's `source_location.offset` from the record offset,
 then add four. For a protected `sec-cnt` record with `length: 4` and
 value 7, bytes 8 through 11 of `protected-tlv.bin` are `07 00 00 00`.
+
+If both records in the table are `sec-cnt` and the second has value 42,
+`security_counter` still reports 7. Coverage can be `complete` even when
+the values differ. Check the `area` of each record and read the value
+bytes in both members before comparing counters across images. An image
+with only an unprotected counter can also report 7.
 
 ### Find a record beyond the inline list
 
@@ -125,7 +145,11 @@ TLV area carries an `enc-rsa2048`, `enc-kw`, `enc-ec256`, `enc-x25519`, or
 Compressed flags (`compressed-lzma1`, `compressed-lzma2`,
 `compressed-arm-thumb`) leave `payload.bin` stored as compressed bytes with an
 explicit limitation. Trailing `0xff` flash padding keeps inventory coverage
-`complete` with a limitation naming the byte count; non-erased trailing bytes
+`complete` with a limitation naming the byte count when the image is
+unencrypted and every declared digest is valid. An encrypted payload, or an
+invalid digest recorded under `record-and-continue`, leaves coverage `unknown`
+even when all trailing bytes are `0xff`; `trailing_erased_only` still reports
+only whether those bytes equal `0xff`. Non-erased trailing bytes
 (such as an MCUboot swap status trailer) set `trailing_erased_only: false` and
 leave coverage `unknown`.
 

@@ -256,12 +256,21 @@ erased flash. Every other byte is in `undescribed_trailing`.
 | Segment data or a segment header beyond the end of the file            | Truncation limitation; checksum and SHA-256 `unavailable`; coverage `unknown`                              |
 | File ends before the checksum or the appended digest                   | That status is `unavailable`, with a limitation; coverage `unknown`, since a signature sector could follow |
 | Checksum or SHA-256 mismatch                                           | `invalid`, with a limitation; coverage is unchanged                                                        |
-| Erased flash after the image that runs past the three slots            | Described; no limitation                                                                                   |
+| Erased flash through at least the end of the third slot                | Described; no limitation                                                                                   |
 | Erased flash that ends before the three slots are complete             | Limitation; coverage `unknown`, since a signed image cut there would have lost its sector                  |
 | A signature sector the file cuts short                                 | Limitation; coverage `unknown`                                                                             |
 | Any other bytes after the image                                        | Ranges in `undescribed_trailing`, a limitation, and coverage `unknown`                                     |
 | Segment length that is not a multiple of 4                             | Limitation: ESP-IDF rejects such an image                                                                  |
 | Segment of 16 MiB or more, except on chips with 32-bit cache addresses | Limitation: ESP-IDF rejects such an image                                                                  |
+
+An empty `undescribed_trailing` list can accompany `unknown` coverage.
+For example, take an 80-byte ESP32-family image with `image_end: 80`.
+The image alone has `complete` coverage. Adding erased bytes through a
+file length of 4096 or 7743 bytes leaves the list empty but changes
+coverage to `unknown`. The three 1216-byte slots start at offset 4096.
+A capture of exactly 7744 bytes (4096 + 3 × 1216) filled with `0xFF`
+after the image covers all three and restores `complete` coverage.
+The remaining sector padding is unnecessary for this check.
 
 ESP32-S3, ESP32-P4, ESP32-C5, ESP32-C61, ESP32-H4 and ESP32-S31 map flash
 through 32-bit cache addresses (`SOC_SPI_MEM_SUPPORT_CACHE_32BIT_ADDR_MAP`), so

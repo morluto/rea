@@ -72,6 +72,25 @@ or falls outside its containing segment's file or virtual address range.
 The load command containing the section must be aligned and within the declared
 command table. A framing failure later in that table prevents blob recovery.
 
+**Check the carrier when no main script appears.**
+
+An ELF inventory can still contain evidence of a damaged SEA blob.
+Run `rea inspect-artifact ./program --detail complete --json` and check
+the inventory's `manifest.root_format` together with `coverage` and
+`limitations`. For example, compare three ELF carriers with a
+`NODE_SEA_BLOB` note:
+
+| Note contents                                    | Root format | Coverage scope and status       |
+| ------------------------------------------------ | ----------- | ------------------------------- |
+| Complete blob with main script `sea.js`          | `node-sea`  | `container-entries`, `complete` |
+| Only the first three bytes (`20 da 43`)          | `elf`       | `root`, `unknown`               |
+| The complete blob followed by an extra `01` byte | `elf`       | `root`, `unknown`               |
+
+The last two inventories keep the ELF root without any script entries.
+Their limitations distinguish a truncated blob from trailing bytes.
+Check that diagnostic before concluding the carrier has no embedded
+application.
+
 Root `format_metadata` preserves raw flags, decoded flags, code path, blob
 location, exec arguments and fuse observations. It includes `main_code_format`
 when the blob declares `commonjs` or `module`. Main and asset children retain
@@ -103,6 +122,27 @@ The fuse scan independently records `set`, `unset`, `absent`, or `conflicting`.
 An unset fuse with a present blob is reported as a limitation. These are static
 sentinel observations, not proof of runtime activation: sentinel-like text in
 script or asset bytes also participates in the scan.
+
+Complete member coverage can coexist with `fuse_state: "conflicting"`.
+For example, consider an ELF carrier with a set sentinel and a 48-byte
+asset named `note.txt` containing the same sentinel ending in `:0`.
+Run `rea inspect-artifact app --detail complete --json` and check the
+root's `format_metadata`. The report has `fuse_sentinel: null` and a
+`fuse_contradiction` explaining the disagreement. Changing only the
+asset's final digit to `1` gives `fuse_state: "set"`.
+
+The report gives member ranges but does not list the byte offsets of
+matching strings. To locate them in the carrier, run:
+
+```sh
+LC_ALL=C grep -aobE 'NODE_SEA_FUSE_[0-9a-f]{32}:[01]' app
+```
+
+Compare the zero-based offset before each match with the members'
+`source_location` ranges. For example, if `note.txt` starts at 431 and
+spans 48 bytes, a match at 431 lies inside the asset. A match at 511
+lies outside it. The asset contributes to the scan even though it
+contains ordinary text.
 
 A file that ends inside a trailing fuse sentinel is not given one of those
 observations. When the file's final bytes are a proper prefix of the 48-byte
