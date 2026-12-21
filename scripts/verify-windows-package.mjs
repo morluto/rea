@@ -4,6 +4,7 @@ import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseJsonc } from "jsonc-parser";
 import { supportedClients } from "../dist/application/SupportedClients.js";
+import { PRODUCT_IDENTITY } from "../dist/identity.js";
 import { GHIDRA_BRIDGE_SOURCES } from "../src/ghidra/GhidraBridgeSources.ts";
 
 import { packageVerifierHomeEnvironment } from "./verify-package-home.mjs";
@@ -66,6 +67,8 @@ try {
     throw new Error(
       `npm pack returned invalid metadata: ${JSON.stringify(packed)}`,
     );
+  if (packageResult.name !== PRODUCT_IDENTITY.packageName)
+    throw new Error("Packed package name differs from the product identity");
   const packagedPaths = new Set(packageResult.files.map(({ path }) => path));
   for (const required of [
     ...Object.values(GHIDRA_BRIDGE_SOURCES).map(
@@ -84,6 +87,7 @@ try {
 
   const tarball = join(workspace, packageResult.filename);
   await access(tarball);
+  const installSpec = `${packageResult.name}@${tarball}`;
   timings.begin("install");
   await commands.execNpm(
     [
@@ -94,14 +98,14 @@ try {
       "--no-fund",
       "--prefix",
       prefix,
-      tarball,
+      installSpec,
     ],
     { cwd: workspace, windowsHide: true },
   );
   const entry = join(
     prefix,
     "node_modules",
-    "rea-agents",
+    packageResult.name,
     "scripts",
     "rea.mjs",
   );
@@ -182,10 +186,7 @@ try {
     throw new Error(
       `Packaged agent-only setup failed: ${JSON.stringify(setup)}`,
     );
-  const expectedCommand =
-    process.platform === "win32"
-      ? [process.execPath, entry, "mcp"]
-      : [entry, "mcp"];
+  const expectedCommand = [process.execPath, entry, "mcp"];
   const clients = supportedClients(home, process.platform, setupEnvironment);
   for (const id of ["opencode", "vscode", "copilot_cli"]) {
     const clientLocation = clients.find(({ name }) => name === id);
@@ -242,7 +243,14 @@ try {
   timings.begin("update");
   if (process.platform !== "win32")
     await commands.execNpm(
-      ["install", "--global", "--ignore-scripts", "--prefix", prefix, tarball],
+      [
+        "install",
+        "--global",
+        "--ignore-scripts",
+        "--prefix",
+        prefix,
+        installSpec,
+      ],
       { cwd: workspace, windowsHide: true },
     );
   const update = await verifyPackageUpdate({
@@ -250,8 +258,8 @@ try {
     prefix,
     packageRoot:
       process.platform === "win32"
-        ? join(prefix, "node_modules", "rea-agents")
-        : join(prefix, "lib", "node_modules", "rea-agents"),
+        ? join(prefix, "node_modules", packageResult.name)
+        : join(prefix, "lib", "node_modules", packageResult.name),
     tarball,
     workspace,
     environment,
