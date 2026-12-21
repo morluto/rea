@@ -139,7 +139,7 @@ const loadYaml = (): Yaml =>
   (yaml ??= createRequire(import.meta.url)("yaml") as Yaml);
 
 let toon: Toon | undefined;
-const loadToon = (): Toon =>
+export const loadToonEncoder = (): Toon =>
   (toon ??= createRequire(import.meta.url)("@toon-format/toon") as Toon);
 
 const formatYaml = (value: unknown): string => {
@@ -184,7 +184,7 @@ const formatDocument = (
     case "toon":
       return typeof value !== "string" && isScalar(value)
         ? String(value)
-        : loadToon().encode(value);
+        : loadToonEncoder().encode(value);
   }
 };
 

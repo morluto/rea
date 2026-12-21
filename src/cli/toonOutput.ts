@@ -1,5 +1,4 @@
 import { open } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
 
@@ -18,13 +17,8 @@ import {
   ArtifactResourceScope,
 } from "../resources/index.js";
 import { registerCliScopeCleanup } from "./cliResources.js";
-import { formatCliOutput } from "./cliOutputFormatter.js";
+import { formatCliOutput, loadToonEncoder } from "./cliOutputFormatter.js";
 import { writeOutputParts, writeOutputText } from "./jsonOutput.js";
-
-type Toon = typeof import("@toon-format/toon");
-let toon: Toon | undefined;
-const loadToon = (): Toon =>
-  (toon ??= createRequire(import.meta.url)("@toon-format/toon") as Toon);
 
 const retainStage = registerCliScopeCleanup(
   "toon-output",
@@ -76,7 +70,7 @@ export const toonOutputCancellationStatus = (
 };
 
 function* toonParts(value: object | string): Generator<string> {
-  for (const line of loadToon().encodeLines(value)) {
+  for (const line of loadToonEncoder().encodeLines(value)) {
     yield line;
     yield "\n";
   }
