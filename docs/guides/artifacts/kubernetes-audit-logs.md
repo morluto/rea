@@ -12,8 +12,14 @@ must contain a string `auditID` and a recognized stage: `RequestReceived`,
 JSON whitespace and a leading UTF-8 BOM.
 
 ```bash
-rea inspect-artifact /artifacts/audit.jsonl --json
+rea inspect-artifact /artifacts/audit.jsonl --detail complete --json
 ```
+
+Use `--detail complete` to read the inventory inline. Even 32 distinct
+requests with 1 KiB request URIs can put both the Evidence and its summary
+over the default 32,768-byte delivery budget. If a previous call returned
+`delivery.next` without `normalized_result`, follow that call to read the
+saved Evidence. Raising `line_bytes` only changes which lines get parsed.
 
 The format name is `kubernetes-audit-log`. In the `inventory_artifact` substep,
 find the root occurrence with `logical_path: "."`. Its `format_metadata` contains
@@ -143,7 +149,7 @@ up to 16 MiB:
 
 ```bash
 rea inspect-artifact /artifacts/audit.jsonl \
-  --artifact-limits '{"kubernetes_audit_log":{"line_bytes":8388608}}' --json
+  --artifact-limits '{"kubernetes_audit_log":{"line_bytes":8388608}}' --detail complete --json
 ```
 
 For MCP, pass the same policy to `inspect_artifact`:
