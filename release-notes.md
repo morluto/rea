@@ -2330,6 +2330,7 @@
 * **tar:** streamline octal header parsing ([#20296](https://github.com/morluto/rea/issues/20296)) ([2110140](https://github.com/morluto/rea/commit/21101400511107aa12d0313c2833fecf7f1563e8))
 * **tests:** avoid loading the MCP catalog in CLI fixtures ([#23313](https://github.com/morluto/rea/issues/23313)) ([88cde4f](https://github.com/morluto/rea/commit/88cde4f5843d6b59d56b8d661608caf0b68cffba))
 * **tests:** avoid repeated loader analysis across transports ([#20154](https://github.com/morluto/rea/issues/20154)) ([1fc13eb](https://github.com/morluto/rea/commit/1fc13ebbcdaf0a9890a92b24501bdd83f82068b7))
+* **tests:** keep CLI registration out of MCP fixtures ([#23314](https://github.com/morluto/rea/issues/23314)) ([1debdf9](https://github.com/morluto/rea/commit/1debdf927f0591a55b529fe0874499d6ca5d06df))
 * **tests:** reuse the artifact startup trace ([#20288](https://github.com/morluto/rea/issues/20288)) ([55cb9c0](https://github.com/morluto/rea/commit/55cb9c0754c6847b8d9aa288ef7737d5c4a881e4))
 * **test:** trim JavaScript route checkpoint fixture ([#20298](https://github.com/morluto/rea/issues/20298)) ([64c73c8](https://github.com/morluto/rea/commit/64c73c83e9df9a8e3beb2c5dceb3883829f78989))
 * **uf2:** bound retained numbering diagnostics ([#17914](https://github.com/morluto/rea/issues/17914)) ([cd691d9](https://github.com/morluto/rea/commit/cd691d95da0b65b14610397046c599ade28b7ff2))
