@@ -1359,3 +1359,38 @@ it("distinguishes a property named $id from a resource named properties", () => 
     reason: "resource-boundary",
   });
 });
+
+it.each([
+  ["draft-2020-12", "$defs"],
+  ["draft-07", "definitions"],
+] as const)(
+  "inlines a reference to an embedded resource by its identifier in %s",
+  (dialect, keyword) => {
+    const source = {
+      $schema:
+        dialect === "draft-07"
+          ? "http://json-schema.org/draft-07/schema#"
+          : "https://json-schema.org/draft/2020-12/schema",
+      $id: "https://example.test/root.json",
+      type: "object",
+      [keyword]: {
+        nested: {
+          $id: "nested.json",
+          type: "object",
+          properties: { value: { type: "number" } },
+          required: ["value"],
+          additionalProperties: false,
+        },
+      },
+      properties: { child: { $ref: "nested.json" } },
+      required: ["child"],
+      additionalProperties: false,
+    };
+    const result = compactAtAdvertisedBudget(source);
+    expect(result.presentation).toBe("inline");
+    const canonical = validatorFor(dialect).compile(source);
+    const advertised = validatorFor(dialect).compile(result.schema);
+    for (const value of [{ child: { value: 7 } }, { child: { value: "x" } }])
+      expect(advertised(value)).toBe(canonical(value));
+  },
+);
