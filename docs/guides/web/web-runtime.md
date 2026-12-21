@@ -67,10 +67,14 @@ output schemas validate rows against that collection.
 
 Starting precise coverage resets counters and prevents optimized execution until REA stops it. This changes timing/JIT behavior. REA requests accurate call counts and detailed ranges, takes one resetting sample, stops coverage, disables enabled domains and detaches its own connection. It does not navigate, click, evaluate selected application code or close the page.
 
-Wait for progress with `phase: "browser_execution"`, `completed: 1`, and
-`total: 2` before performing an action. MCP sends the event on negotiated
-progress notifications. The CLI sends `rea_progress` JSON on stderr and
-keeps the Evidence result on stdout. CLI SIGINT/SIGTERM and MCP cancellation await instrumentation cleanup; unconfirmed cleanup is an error with the target, failed commands and previous failure.
+Wait for the armed event before performing the action.
+
+- CLI writes `rea_progress` JSON to stderr. Wait for that object's
+  `phase: "browser_execution"`, `completed: 1`, and `total: 2`.
+  Evidence remains on stdout.
+- MCP callers supply `_meta.progressToken`. Wait for the notification with
+  that token and message
+  `browser_execution: Browser execution observation armed; perform the requested action now`. CLI SIGINT/SIGTERM and MCP cancellation await instrumentation cleanup; unconfirmed cleanup is an error with the target, failed commands and previous failure.
 
 Results retain:
 
