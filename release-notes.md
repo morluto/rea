@@ -3520,6 +3520,7 @@
 * **nativeaot:** require GHIDRA_INSTALL_DIR and JDK 25 for the adapter build ([#22885](https://github.com/morluto/rea/issues/22885)) ([6e6bc77](https://github.com/morluto/rea/commit/6e6bc77f324c1981941461b66a33edacb2bd5fc4))
 * **nativeaot:** require GHIDRA_INSTALL_DIR and JDK 25 to build ([6e6bc77](https://github.com/morluto/rea/commit/6e6bc77f324c1981941461b66a33edacb2bd5fc4))
 * **native:** avoid skipping the first 64 strings when the preview is withheld ([#21255](https://github.com/morluto/rea/issues/21255)) ([e8842f0](https://github.com/morluto/rea/commit/e8842f01c1f1b72a93b39828e987e233a920eb96))
+* **native:** consolidate batch and verification guidance ([#23194](https://github.com/morluto/rea/issues/23194)) ([c151f92](https://github.com/morluto/rea/commit/c151f92b76eea39436b2e0d3b2d834a8e56c024c))
 * **native:** describe budgeted delivery for procedure primitives ([#21328](https://github.com/morluto/rea/issues/21328)) ([a5ad4bc](https://github.com/morluto/rea/commit/a5ad4bc91b5adad9df73b8163afc72e6d89a1e6d))
 * **native:** differential verification with an external oracle ([#10290](https://github.com/morluto/rea/issues/10290)) ([69df0cf](https://github.com/morluto/rea/commit/69df0cf968a52c6606f62f03ed2e65c78e544800))
 * **native:** distinguish budgeted export recovery from layout delivery ([#21227](https://github.com/morluto/rea/issues/21227)) ([3f348c6](https://github.com/morluto/rea/commit/3f348c600aadae6e31c4b6c26e7c5babbf849fc3))
