@@ -8,6 +8,22 @@ import { processTest as test } from "../../support/process/processFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { copyScriptsWithImports } from "../../support/scriptImportClosure.js";
 
+const runtime = {
+  version: "1.0.0",
+  license: "MIT",
+  resolved:
+    "https://registry.npmjs.org/fixture-runtime/-/fixture-runtime-1.0.0.tgz",
+  integrity: "sha512-fixture-integrity",
+  optional: true,
+};
+const bundler = {
+  version: "2.0.0",
+  license: "MIT",
+  resolved: "https://registry.npmjs.org/rolldown/-/rolldown-2.0.0.tgz",
+  integrity: "sha512-bundler-integrity",
+  dev: true,
+};
+
 test("generates locked inventory and rejects stale notice metadata or preserved texts", async ({
   processes,
 }) => {
@@ -18,21 +34,6 @@ test("generates locked inventory and rejects stale notice metadata or preserved 
     root,
   );
   const script = resolve(root, "scripts/generate-third-party-inventory.mjs");
-  const runtime = {
-    version: "1.0.0",
-    license: "MIT",
-    resolved:
-      "https://registry.npmjs.org/fixture-runtime/-/fixture-runtime-1.0.0.tgz",
-    integrity: "sha512-fixture-integrity",
-    optional: true,
-  };
-  const bundler = {
-    version: "2.0.0",
-    license: "MIT",
-    resolved: "https://registry.npmjs.org/rolldown/-/rolldown-2.0.0.tgz",
-    integrity: "sha512-bundler-integrity",
-    dev: true,
-  };
   await writeFile(
     resolve(root, "package-lock.json"),
     JSON.stringify({
@@ -84,6 +85,7 @@ test("generates locked inventory and rejects stale notice metadata or preserved 
     "",
   ].join("\n");
   const noticePath = resolve(root, "licenses/npm-runtime-notices.txt");
+  const guidePath = resolve(root, "licenses/README.md");
   const referencePath = resolve(root, "licenses/reference.txt");
   await writeFile(noticePath, notice);
   await writeFile(referencePath, "preserved fixture text\n");
@@ -99,6 +101,12 @@ test("generates locked inventory and rejects stale notice metadata or preserved 
     ]),
   );
   const check = () => processes.run(process.execPath, [script, "--check"]);
+  await writeFile(guidePath, "Retained CLI source from `incur@0.6.10`.\n");
+  const staleGuide = await check();
+  expect(staleGuide.exitCode).toBe(1);
+  expect(staleGuide.stderr).toContain("licenses/README.md");
+  expect(staleGuide.stderr).toContain("incur@0.6.1");
+  await writeFile(guidePath, "Retained CLI source from `incur@0.6.1`.\n");
   const valid = await check();
   expect(valid.exitCode, valid.stderr).toBe(0);
   for (const [changed, diagnostic] of [

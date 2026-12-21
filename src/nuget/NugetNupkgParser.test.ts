@@ -480,7 +480,10 @@ it.each(["before a visible row", "at enumeration completion"] as const)(
 );
 
 it("keeps the ZIP directory failure when cancellation reuses that error", async () => {
-  const bytes = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
+  const bytes = Buffer.concat([
+    Buffer.from([0x50, 0x4b, 0x03, 0x04]),
+    Buffer.alloc(26),
+  ]);
   const controller = new AbortController();
   const original = ZipReader.prototype.getEntriesGenerator;
   const enumeration = vi

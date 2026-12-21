@@ -6,13 +6,13 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, it } from "vitest";
 import { z } from "zod";
 
-import { mcpRegistrationReportSchema } from "./contracts/mcpRegistration.js";
+import { mcpRegistrationReportSchema } from "../contracts/mcpRegistration.js";
 import {
   createTestWorkspace,
   removeTestWorkspace,
-} from "../tests/support/workspace/workspaceFixture.js";
-import { registrationChildEnvironment } from "../tests/support/cli/registrationEnvironment.js";
-import { createTestProcessRegistry } from "../tests/support/process/processFixture.js";
+} from "../../tests/support/workspace/workspaceFixture.js";
+import { registrationChildEnvironment } from "../../tests/support/cli/registrationEnvironment.js";
+import { createTestProcessRegistry } from "../../tests/support/process/processFixture.js";
 
 const require = createRequire(import.meta.url);
 const CHILD_PROGRAM = `
@@ -35,11 +35,11 @@ const CHILD_PROGRAM = `
     if (process.platform === 'win32') await writeFile(join(bin, runner + '.cmd'), '@"' + process.execPath + '" "' + witness + '"\\r\\n');
     else await writeFile(join(bin, runner), '#!' + process.execPath + '\\nrequire(' + JSON.stringify(witness) + ');\\n', { mode: 0o700 });
   }
-  const { createCliShell } = await import(${JSON.stringify(new URL("./cli/cliShell.ts", import.meta.url).href)});
-  const { closeCliResources } = await import(${JSON.stringify(new URL("./cli/cliResources.ts", import.meta.url).href)});
-  await import(${JSON.stringify(new URL("./cli/mcpRegistration.ts", import.meta.url).href)});
-  const { resolveMcpRegistrationClients } = await import(${JSON.stringify(new URL("./application/McpRegistrationCatalog.ts", import.meta.url).href)});
-  const { ArtifactResourceScope } = await import(${JSON.stringify(new URL("./resources/ArtifactResourceScope.ts", import.meta.url).href)});
+  const { createCliShell } = await import(${JSON.stringify(new URL("./cliShell.ts", import.meta.url).href)});
+  const { closeCliResources } = await import(${JSON.stringify(new URL("./cliResources.ts", import.meta.url).href)});
+  await import(${JSON.stringify(new URL("./mcpRegistration.ts", import.meta.url).href)});
+  const { resolveMcpRegistrationClients } = await import(${JSON.stringify(new URL("../application/McpRegistrationCatalog.ts", import.meta.url).href)});
+  const { ArtifactResourceScope } = await import(${JSON.stringify(new URL("../resources/ArtifactResourceScope.ts", import.meta.url).href)});
   const preflightResources = new ArtifactResourceScope();
   const { parse: parseToml } = await import(${JSON.stringify(pathToFileURL(require.resolve("smol-toml")).href)});
   const { parse: parseYaml } = await import(${JSON.stringify(pathToFileURL(require.resolve("yaml")).href)});

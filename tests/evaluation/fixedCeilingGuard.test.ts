@@ -33,6 +33,37 @@ it("finds each fixed-ceiling declaration by the allowance it names", () => {
   expect(found.get('"The inline allowance"')).toBe(4);
 });
 
+it("keeps escaped declarations even without a literal helper or property name", () => {
+  const { declarations } = fixedCeilingFacts(
+    String.raw`f\u0069xedNativeAllowance("native");
+const options = { "fixed\x41llowance": { name: "inline" } };`,
+    PATH,
+  );
+  expect([...declarations]).toEqual([
+    ['"native"', 1],
+    ['"inline"', 2],
+  ]);
+});
+
+it.each([
+  'fixedAllowanceOptions("a")',
+  'fixedNativeAllowance("a")',
+  'fixedProducerInputAllowance(1, "a")',
+  'artifactFixedLimitFailure("a")',
+  'const options = { fixedAllowance: { name: "a" } }',
+])("recognizes a standalone declaration in %s", (source) => {
+  expect([...fixedCeilingFacts(source, PATH).declarations]).toEqual([
+    ['"a"', 1],
+  ]);
+});
+
+it.each([
+  'new AnalysisResourceConstraintError(op, "memory", m, {}, { remediationAction: "Retry." })',
+  'parseLimitConstraint(op, "capacity", cause, { remediationAction: "Retry." })',
+])("counts a standalone authored refusal in %s", (source) => {
+  expect(fixedCeilingFacts(source, PATH).authoredOnlyRefusals).toBe(1);
+});
+
 it("counts refusals whose only recovery is authored prose", () => {
   const authored = [
     'new AnalysisResourceConstraintError(op, "memory", m, {}, { retryable: false, remediationAction: "Raise max_entries." });',

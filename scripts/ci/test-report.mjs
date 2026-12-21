@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { z } from "zod";
@@ -13,6 +14,13 @@ import { summaryCell, summaryTextLine } from "./summary-text.mjs";
 import { parseTestSelection } from "./test-selection.mjs";
 
 const root = process.cwd();
+const checkoutRoot = `${await realpath(root)}${sep}`;
+const readSkippedSource = async (name) => {
+  const target = await realpath(join(root, name));
+  if (!target.startsWith(checkoutRoot))
+    throw new Error(`Skipped test source is outside the checkout: ${name}`);
+  return readFile(target, "utf8");
+};
 const historyDirectory = join(root, ".cache/ci-test-history");
 const historyPath = join(historyDirectory, "test-results.json");
 const windowsSelectionDirectory = join(root, ".cache");
@@ -111,7 +119,7 @@ if (passed && verifyInventory) {
   if (skippedFiles.length === files.length) {
     const gated = await Promise.all(
       files.map(async ({ name }) =>
-        isDarwinGatedTestSource(await readFile(join(root, name), "utf8")),
+        isDarwinGatedTestSource(await readSkippedSource(name)),
       ),
     );
     const appleSelected = selected && process.env.CI_APPLE_SELECTED === "true";
@@ -126,7 +134,7 @@ if (passed && verifyInventory) {
   } else if (selected) {
     const gated = await Promise.all(
       skippedFiles.map(async ({ name }) =>
-        isWindowsX64GatedTestSource(await readFile(join(root, name), "utf8")),
+        isWindowsX64GatedTestSource(await readSkippedSource(name)),
       ),
     );
     windowsTestFiles = skippedFiles

@@ -75,6 +75,21 @@ with a null `super_internal_name` means the name could not be decoded.
 For field and method declarations, use [JVM member inspection](../getting-started/cli.md#inspect-jvm-members).
 Use the [Android APK workflow](../guides/android/android-analysis.md) for DEX.
 
+Archive inventories recognize a `jvm-class` from the complete member bytes,
+even when the file has been renamed. The class identity scan covers up to
+16 MiB per member. If the scan limit prevents identification, the entry
+reports the limit in `limitations` and keeps its observed SHA-256. A complete
+inventory can therefore contain a member with `artifact_format: "unknown"`
+and `hash_status: "verified"`.
+
+Use the occurrence ID to extract the original bytes and compare the
+extracted SHA-256 with the inventory. Extraction preserves the size that
+triggered the limit. For example, with a 16 MiB class plus one byte,
+both `inspect-artifact` and `inspect-jvm-members --table methods` can
+reject the extracted file with `target_unavailable`. Check
+`details.reason` for the class identity limit before treating the file as
+damaged or trying a smaller method page.
+
 | Target                  | What REA returns                                                                                                                   | Requirements and guide                                                                                                                                           |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Desktop installations   | Runtime candidates, supporting files, component markers and next probes                                                            | Built-in bounded directory/header inspection; [desktop applications](../desktop-applications.md)                                                                 |
@@ -153,6 +168,7 @@ Use the [Android APK workflow](../guides/android/android-analysis.md) for DEX.
 | Recorded logic signals  | Decoder annotations, sample ranges and diagnostics                                                                                 | Linux: sigrok-cli 0.7.2 + prlimit; [signal recordings](../guides/signals/signal-recordings.md)                                                                   |
 | Packages and resources  | File inventories, digests, plists, Apple bundle anatomy, CarPlay scene and entitlement detection, and extracted resources          | [Artifact and JavaScript guide](../guides/javascript/javascript-artifact-reconstruction.md), [Apple applications](../guides/apple/apple-application-analysis.md) |
 | Process behavior        | Terminal output, interactions, exit and filesystem observations, and run comparisons                                               | Linux/macOS with a native PTY; [process capture](../guides/runtime/process-capture.md)                                                                           |
+| Running programs        | Memory and registers at breakpoints, messages from caller-authored Frida scripts, and memory ranges saved for static analysis      | Frida; GDB or Rizin on Linux; Ghidra for saved ranges; [Frida](../guides/runtime/frida-instrumentation.md), [GDB/Rizin](../reverse-engineering-tools.md#gdb)     |
 | PyInstaller executables | CArchive members, Python version, entry scripts and extracted bytecode                                                             | None (static only); [Python packaged applications](../python-packaged-applications.md)                                                                           |
 | Python wheels           | File name tags, METADATA and WHEEL fields, entry points, ZIP contents and per-member RECORD digest checks                          | Built-in static .whl inspection; [Python wheel inspection](../guides/artifacts/python-wheel.md)                                                                  |
 | Deno compile binaries   | Virtual files, entry point, recorded options, npm snapshot length                                                                  | None (static only); [Deno compile executables](../deno-standalone.md)                                                                                            |

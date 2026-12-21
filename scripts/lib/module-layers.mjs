@@ -263,7 +263,11 @@ export const ENTRY_FILES = Object.freeze(
       ],
       electron: ["ElectronFuseProvider.ts", "ElectronFuseProviderIdentity.ts"],
       erlang: ["BeamProvider.ts", "ErlangBeamProviderIdentity.ts"],
-      evm: ["EvmoleInterfaceProvider.ts", "EvmoleProviderIdentity.ts"],
+      evm: [
+        "SolidityMetadataBindingProvider.ts",
+        "EvmoleInterfaceProvider.ts",
+        "EvmoleProviderIdentity.ts",
+      ],
       uefi: [
         "UefiAnalysisProvider.ts",
         "UefiProviderIdentity.ts",

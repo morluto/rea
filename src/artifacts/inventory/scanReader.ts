@@ -407,6 +407,10 @@ const visitArtifactEntries = async (
         occurrence.hash_status = digested.mismatched
           ? "mismatched"
           : "verified";
+        if (digested.classification.identityLimitation !== undefined)
+          occurrence.limitations.push(
+            digested.classification.identityLimitation,
+          );
         if (digested.mismatched)
           occurrence.limitations.push(
             digested.signingExplanation === undefined

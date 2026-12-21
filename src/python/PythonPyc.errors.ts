@@ -30,4 +30,6 @@ export const pythonPycLimit = (
 export const pythonPycLimitControls = (
   boundary: string,
 ): readonly (keyof PythonPycLimits)[] =>
-  Object.entries(LIMIT_CONTROLS).find(([name]) => name === boundary)?.[1] ?? [];
+  Object.hasOwn(LIMIT_CONTROLS, boundary)
+    ? LIMIT_CONTROLS[boundary as keyof typeof LIMIT_CONTROLS]
+    : [];

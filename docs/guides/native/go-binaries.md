@@ -71,6 +71,21 @@ retained rows does not establish complete runtime dependencies or string
 coverage. Original bytes, unknown lines and all complete metadata remain in the
 parent and can be exported as an Evidence bundle.
 
+The dependency `paths` filter matches the original module path. For
+example, suppose the only dependency is `example.com/dependency` at
+`v1.2.3` and the build replaces it with `../dependency`. Compare these
+filters in the view above.
+
+| `paths`                      | `coverage.status` | `page.rows`                                              |
+| ---------------------------- | ----------------- | -------------------------------------------------------- |
+| `["../dependency"]`          | `empty`           | No matches                                               |
+| `["example.com/dependency"]` | `page`            | One row with `replacement.path` equal to `../dependency` |
+
+If you know only the replacement path, omit `paths`, request
+`fields: ["path", "version", "replacement"]` and check `replacement.path`
+on each returned page. The original version describes the dependency
+declaration and does not identify the contents of the local directory.
+
 The same parent projects a CycloneDX 1.6 document with
 `view: { "kind": "cyclonedx" }`. It reads no target bytes. See
 [CycloneDX dependencies](cyclonedx-view.md).
@@ -113,8 +128,8 @@ container format, architecture, word size and byte order. A recognized
 - `go_version`, preserved as embedded UTF-8 text rather than forced into a
   semantic version, or `null` when the embedded bytes are not UTF-8;
 - `go_version_bytes_base64`, preserving the exact compiler-string bytes;
-- exact file offsets and byte lengths for the header, compiler string and module
-  string;
+- the header's exact file offset, and exact file offsets and byte lengths for the
+  compiler string and module string;
 - `module_text`, the decoded module-information body, or `null` when the complete
   body cannot be represented as UTF-8;
 - `module_bytes_base64`, the original module-string bytes including Go framing;
@@ -145,7 +160,7 @@ module record and no dependency records has an observed empty dependency list.
 When `include_string_literals: true` (CLI `--include-string-literals`, optional
 `max_string_literals` / `--max-string-literals`, default `2000`)
 is selected, `string_literals` reports `evidence_kind: "inferred"` alongside
-deduplicated printable UTF-8 literals referenced by word-aligned two-word
+printable UTF-8 literals referenced by word-aligned two-word
 `(ptr, len)` string headers in non-executable initialized data. Because Go packs
 read-only string data contiguously without NUL terminators, slicing by `(ptr, len)`
 recovers exact literal boundaries instead of concatenated C-string runs. Each
@@ -163,6 +178,20 @@ retained-candidate budget. Their CLI flags use hyphens, for example
 increase those controls for a new inspection of the same complete artifact. Compiler-inlined or
 stack-constructed strings without static headers, unapplied relocation addends
 and Mach-O `LC_DYLD_CHAINED_FIXUPS` pointer encodings are noted in `limitations`.
+
+### Count string locations and references
+
+REA groups headers by the file offset and byte length of the referenced
+slice. Equal text can therefore appear in several rows. For example, suppose
+two headers point to the four bytes `ping` at offset 8192 and a third points
+to another copy at offset 8196. The result has two `items` with the same
+`value` and respective `reference_count` values of 2 and 1.
+
+Check `limits_reached` when `truncated` is true. In this example,
+`--max-string-literals 1` returns one row with `discovered_count: 2`.
+Using `--max-string-candidates 1` instead also returns one row, but
+`discovered_count` is 1 because the second location was excluded during
+discovery. Raise the candidate limit before comparing location counts.
 
 ## Supported boundary
 

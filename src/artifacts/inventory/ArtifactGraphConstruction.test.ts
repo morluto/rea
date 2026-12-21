@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { javaClassFile } from "../../../tests/fixtures/javaClassFile.js";
+import { MAX_JVM_CLASS_IDENTITY_BYTES } from "../../domain/java/jvmClassFile.js";
 
 import {
   CPU,
@@ -625,6 +626,25 @@ const expectStreamedFatClassification = (testCase: {
 };
 
 describe("bounded FAT inventory classification", () => {
+  it("keeps a confirmed universal image when its slice count resembles a JVM version", () => {
+    const slice = { cpu: CPU.arm64, bytes: machoImage({ cpu: CPU.arm64 }) };
+    const image = fatImage(Array.from({ length: 45 }, () => slice));
+    const size = MAX_JVM_CLASS_IDENTITY_BYTES + 1;
+    const probe = createArtifactClassificationProbe(undefined, "member");
+    probe.write(image);
+    const padding = Buffer.alloc(64 * 1024);
+    while (probe.length < size)
+      probe.write(padding.subarray(0, size - probe.length));
+    const evidence = probe.finish(size);
+    expect(evidence.jvmClassScanLimited).toBe(true);
+    expect(classifyArtifactContent("native.class", evidence, size)).toEqual({
+      kind: "executable",
+      format: "mach-o-universal",
+      contentFormat: "mach-o-universal",
+      contentArchitecture: null,
+    });
+  });
+
   it("identifies complete class bytes without relying on a class suffix", () => {
     const bytes = javaClassFile(0, true);
     expect(classifyArtifactBytesAtPath("renamed", bytes)).toEqual(

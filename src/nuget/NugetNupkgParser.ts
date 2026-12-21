@@ -40,7 +40,7 @@ import { decodeXmlPlistText } from "../domain/propertyListXmlText.js";
 import { zipLogicalPath } from "../domain/zipLogicalPath.js";
 import {
   hasZipSignature,
-  zipSignatureShortfall,
+  zipPackageTruncation,
 } from "../domain/zipPackageFormat.js";
 import {
   NUGET_NUPKG_FORMAT,
@@ -442,23 +442,22 @@ export const parseNugetNupkg = async (
       NUGET_NUPKG_FORMAT,
       "Selected artifact length disagrees with the retained bytes.",
     );
-  if (!hasZipSignature(source.prefix)) {
-    const extent = zipSignatureShortfall(source.prefix, source.size);
-    if (extent !== undefined)
-      throw truncatedInput(
-        NUGET_NUPKG_FORMAT,
-        "NuGet package ends inside its four-byte ZIP signature.",
-        {
-          offset: 0,
-          field: "header",
-          extent,
-        },
-      );
+  const truncation = await zipPackageTruncation(source.prefix, source.size);
+  if (truncation !== undefined)
+    throw truncatedInput(
+      NUGET_NUPKG_FORMAT,
+      `NuGet package ${truncation.reason}.`,
+      {
+        offset: 0,
+        field: "header",
+        extent: truncation.extent,
+      },
+    );
+  if (!hasZipSignature(source.prefix))
     throw unrecognizedInput(
       NUGET_NUPKG_FORMAT,
       "Selected file is not a ZIP archive (NuGet .nupkg).",
     );
-  }
   const reader = new ZipReader(
     new Zip64TailReader(new RandomAccessZipReader(source, artifact.path)),
     ZIP_READER_OPTIONS,

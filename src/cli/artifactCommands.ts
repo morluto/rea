@@ -71,17 +71,21 @@ export const registerInventoryCommands = (
     contractNamed(ARTIFACT_TOOL_CONTRACTS, "inspect_jvm_members"),
     {
       description:
-        "Read declarations, direct interfaces or symbolic references from a JVM class",
+        "Read declarations, interfaces, class constants or member references from a JVM class",
       sessionTarget: { description: "JVM class file" },
       fields: {
         table: {
-          description: "Read fields, methods, interfaces or references",
+          description:
+            "Read fields, methods, interfaces, class_constants or references",
         },
         owner: {
           description:
             "Exact symbolic owner for references, such as java/lang/StringBuilder",
         },
-        name: { description: "Exact member name or interface internal name" },
+        name: {
+          description:
+            "Exact member or class name, including array descriptors for class constants",
+        },
         include_bytecode: {
           description:
             "Include the original Code bytes and SHA-256 for selected methods",

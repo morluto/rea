@@ -36,7 +36,7 @@ import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import { zipLogicalPath } from "../domain/zipLogicalPath.js";
 import {
   hasZipSignature,
-  zipSignatureShortfall,
+  zipPackageTruncation,
 } from "../domain/zipPackageFormat.js";
 import {
   ArtifactReaderFailure,
@@ -194,23 +194,22 @@ export const parsePythonWheel = async (
       PYTHON_WHEEL_FORMAT,
       "Selected artifact length disagrees with the retained bytes.",
     );
-  if (!hasZipSignature(source.prefix)) {
-    const extent = zipSignatureShortfall(source.prefix, source.size);
-    if (extent !== undefined)
-      throw truncatedInput(
-        PYTHON_WHEEL_FORMAT,
-        "Python wheel ends inside its four-byte ZIP signature.",
-        {
-          offset: 0,
-          field: "header",
-          extent,
-        },
-      );
+  const truncation = await zipPackageTruncation(source.prefix, source.size);
+  if (truncation !== undefined)
+    throw truncatedInput(
+      PYTHON_WHEEL_FORMAT,
+      `Python wheel ${truncation.reason}.`,
+      {
+        offset: 0,
+        field: "header",
+        extent: truncation.extent,
+      },
+    );
+  if (!hasZipSignature(source.prefix))
     throw unrecognizedInput(
       PYTHON_WHEEL_FORMAT,
       "Selected file is not a ZIP archive (Python wheel).",
     );
-  }
   const reader = new ZipReader(
     new Zip64TailReader(new RandomAccessZipReader(source, artifact.path)),
     ZIP_READER_OPTIONS,

@@ -678,128 +678,6 @@ cd rea-work</code></pre>
             <details class="evidence-details" id="supported-clients">
               <summary>All supported clients and setup IDs</summary>
               <p>
-                Use the ID with <code>--client</code> when choosing a client
-                explicitly. These clients are supported in npm 6.8.0 and later.
-              </p>
-              <div class="evidence-table-wrap">
-                <table class="evidence-table">
-                  <thead>
-                    <tr>
-                      <th>Client</th>
-                      <th>Setup ID</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td translate="no">Claude Code</td>
-                      <td><code>claude_code</code></td>
-                    </tr>
-                    <tr>
-                      <td translate="no">Claude Desktop</td>
-                      <td><code>claude_desktop</code></td>
-                    </tr>
-                    <tr>
-                      <td translate="no">Codex</td>
-                      <td><code>codex</code></td>
-                    </tr>
-                    <tr>
-                      <td translate="no">Cursor</td>
-                      <td><code>cursor</code></td>
-                    </tr>
-                    <tr>
-                      <td translate="no">Gemini CLI</td>
-                      <td><code>gemini_cli</code></td>
-                    </tr>
-                    <tr>
-                      <td translate="no">Windsurf</td>
-                      <td><code>windsurf</code></td>
-                    </tr>
-                    <tr>
-                      <td translate="no">Devin</td>
-                      <td><code>devin</code></td>
-                    </tr>
-                    <tr>
-                      <td translate="no">OpenCode</td>
-                      <td><code>opencode</code></td>
-                    </tr>
-                    <tr>
-                      <td translate="no">Antigravity</td>
-                      <td><code>antigravity</code></td>
-                    </tr>
-                    <tr>
-                      <td translate="no">GitHub Copilot CLI</td>
-                      <td><code>copilot_cli</code></td>
-                    </tr>
-                    <tr>
-                      <td translate="no">Command Code</td>
-                      <td><code>commandcode</code></td>
-                    </tr>
-                    <tr>
-                      <td translate="no">Qwen Code</td>
-                      <td><code>qwen_code</code></td>
-                    </tr>
-                    <tr>
-                      <td translate="no">Kimi Code</td>
-                      <td><code>kimi</code></td>
-                    </tr>
-                    <tr>
-                      <td translate="no">VS Code</td>
-                      <td><code>vscode</code></td>
-                    </tr>
-                    <tr>
-                      <td translate="no">Grok Build</td>
-                      <td><code>grok_build</code></td>
-                    </tr>
-                    <tr>
-                      <td translate="no">OMP</td>
-                      <td><code>omp</code></td>
-                    </tr>
-                    <tr>
-                      <td translate="no">Pi</td>
-                      <td><code>pi</code></td>
-                    </tr>
-                    <tr>
-                      <td translate="no">Hermes</td>
-                      <td><code>hermes</code></td>
-                    </tr>
-                    <tr>
-                      <td translate="no">Qoder</td>
-                      <td><code>qoder</code></td>
-                    </tr>
-                    <tr>
-                      <td translate="no">Factory Droid</td>
-                      <td><code>droid</code></td>
-                    </tr>
-                    <tr>
-                      <td translate="no">Trae</td>
-                      <td><code>trae</code></td>
-                    </tr>
-                    <tr>
-                      <td translate="no">WorkBuddy</td>
-                      <td><code>workbuddy</code></td>
-                    </tr>
-                    <tr>
-                      <td translate="no">ZCode</td>
-                      <td><code>zcode</code></td>
-                    </tr>
-                    <tr>
-                      <td translate="no">DeepSeek Harness</td>
-                      <td><code>dsh</code></td>
-                    </tr>
-                    <tr>
-                      <td translate="no">FreeBuff</td>
-                      <td><code>freebuff</code></td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-              <p>
-                <code>droid</code>, <code>dsh</code>, <code>kimi</code>,
-                <code>qoder</code>, <code>trae</code>,
-                <code>workbuddy</code> and <code>zcode</code> require npm 6.5.0
-                or later. <code>freebuff</code> requires npm 6.8.0 or later.
-              </p>
-              <p>
                 <a
                   href="https://github.com/morluto/rea/blob/main/docs/getting-started/client-configuration.md"
                   >Client configuration and troubleshooting</a
@@ -1347,27 +1225,6 @@ npx rea-agents setup</code></pre>
                   registration. Choose an attached GUI with the original binary
                   open, or a headless supervisor that opens a private database.
                 </p>
-                <p>
-                  Verified profiles include the Windows legacy GUI and headless
-                  supervisor, plus a macOS arm64 headless supervisor with IDA
-                  Professional 9.1. The optional native GUI bridge has its own
-                  version and platform requirements.
-                </p>
-                <p>
-                  The macOS headless profile and native GUI bridge require a
-                  <a
-                    href="https://github.com/morluto/rea/blob/main/CONTRIBUTING.md#development-setup"
-                    >REA source build</a
-                  >
-                  or a release containing those changes. npm
-                  <code>6.4.0</code> does not include them.
-                </p>
-                <p>
-                  From the built checkout, run
-                  <code>node scripts/rea.mjs doctor --provider ida --json</code>
-                  and <code>node scripts/rea.mjs setup</code> instead of the
-                  <code>npx</code> commands below.
-                </p>
                 <details class="evidence-details">
                   <summary>Prepare the IDA registration file</summary>
                   <p>
@@ -1400,13 +1257,6 @@ npx rea-agents setup</code></pre>
   "mode": "headless"
 }</code></pre>
                   </div>
-                  <p>
-                    For an attached legacy 1.4.0 GUI server, copy its working
-                    <code>command</code>, <code>args</code> and optional
-                    <code>env</code> into the file. Open the original binary in
-                    IDA and start its upstream plugin before asking REA to
-                    inspect it.
-                  </p>
                 </details>
                 <div class="code-block">
                   <div class="code-header">

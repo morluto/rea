@@ -13,7 +13,10 @@ import {
   hasAndroidDtboMagic,
   hasTruncatedAndroidDtboMagic,
 } from "./firmware/androidDtboFormat.js";
-import { hasBinaryPlistHeaderPrefix } from "./apple/appleArchiveFormat.js";
+import {
+  endsInsideBinaryPlistMagic,
+  hasBinaryPlistHeaderPrefix,
+} from "./apple/appleArchiveFormat.js";
 import { hasImage4Prefix, image4TruncatedMagicPrefix } from "./apple/image4.js";
 import { hasApplePefMagic, hasTruncatedApplePefMagic } from "./apple/pef.js";
 import {
@@ -24,12 +27,17 @@ import {
 import { ESP8266_REFUSAL, recognizeEspImage } from "./firmware/espImage.js";
 import { hasFitImagesNode } from "./firmware/fitImage.js";
 import {
+  MCUBOOT_LEGACY_V1_MAGIC,
+  MCUBOOT_MAGIC,
   MCUBOOT_V1_REFUSAL,
   recognizeMcubootPrefix,
 } from "./firmware/mcuboot.js";
 import { detectHexRecordEncoding } from "./firmware/hexRecords.js";
 import { recognizeUf2 } from "./firmware/uf2.js";
-import { hasGodotPckHeader } from "./godotPckFormat.js";
+import {
+  endsInsideGodotPckMagic,
+  hasGodotPckHeader,
+} from "./godotPckFormat.js";
 import { nesContainerFormat, parseInesLayout } from "./inesContainer.js";
 import { type MegaDriveLayout, recognizeMegaDriveRom } from "./megaDriveRom.js";
 import { hasGameBoyRomSignature } from "./gameBoyRomHeader.js";
@@ -71,10 +79,7 @@ import {
   hasPrefetchSignature,
 } from "./windows/prefetchFormat.js";
 import { hasSystemdJournalHeader } from "./linux/systemdJournal.js";
-import {
-  hasAuditdLogRecord,
-  isTruncatedAuditdRecordHeader,
-} from "./linux/auditdLog.js";
+import { hasAuditdLogRecord } from "./linux/auditdLog.js";
 import {
   hasKubernetesAuditEvent,
   kubernetesAuditNeedsMore,
@@ -95,6 +100,8 @@ import { hasEvtxHeader } from "./evtxArchive/evtxArchiveFormat.js";
 import { hasSqliteHeader } from "./sqliteFormat.js";
 import { recognizeTarPrefix, tarHeaderRefusal } from "./tarFormat.js";
 import {
+  endsInsideDdsMagic,
+  endsInsideGlbMagic,
   hasDdsHeader,
   hasGlbHeader,
   hasKtx1Identifier,
@@ -192,6 +199,16 @@ const whenClaimed =
       : { state: "refused", format, reason: claim.reason };
   };
 
+const MCUBOOT_MAGIC_BYTES = 4;
+
+const hasCutMcubootMagic = (prefix: Uint8Array, fileSize: number): boolean => {
+  if (fileSize < 1 || fileSize >= MCUBOOT_MAGIC_BYTES) return false;
+  if (prefix.length !== fileSize) return false;
+  return [MCUBOOT_MAGIC, MCUBOOT_LEGACY_V1_MAGIC].some((magic) =>
+    prefix.every((byte, index) => byte === ((magic >>> (index * 8)) & 0xff)),
+  );
+};
+
 const megaDriveLayout = (
   prefix: Buffer,
   fileSize: number,
@@ -221,7 +238,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     recognizeTarPrefix(prefix, fileSize) === undefined
       ? undefined
       : { state: "recognized", format: "tar" },
-  when("godot-pck", hasGodotPckHeader),
+  ({ prefix, fileSize }) =>
+    hasGodotPckHeader(prefix) || endsInsideGodotPckMagic(prefix, fileSize)
+      ? { state: "recognized", format: "godot-pck" }
+      : undefined,
   ({ prefix, fileSize }) =>
     hasUnityFsHeader(prefix) ||
     (fileSize < UNITYFS_SIGNATURE.length && hasUnityFsHeaderPrefix(prefix))
@@ -254,8 +274,14 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? undefined
       : { state: "refused", format: "tar", reason };
   },
-  when("dds", hasDdsHeader),
-  when("glb", hasGlbHeader),
+  ({ prefix, fileSize }) =>
+    hasDdsHeader(prefix) || endsInsideDdsMagic(prefix, fileSize)
+      ? { state: "recognized", format: "dds" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasGlbHeader(prefix) || endsInsideGlbMagic(prefix, fileSize)
+      ? { state: "recognized", format: "glb" }
+      : undefined,
   ({ prefix, fileSize }) =>
     hasKtx1Identifier(prefix, fileSize)
       ? { state: "recognized", format: "ktx" }
@@ -279,9 +305,12 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasUImageMagic(prefix, fileSize)
       ? { state: "recognized", format: "uimage" }
       : undefined,
-  ({ prefix }) => {
+  ({ prefix, fileSize }) => {
     const mcuboot = recognizeMcubootPrefix(prefix);
-    if (mcuboot === undefined) return undefined;
+    if (mcuboot === undefined)
+      return hasCutMcubootMagic(prefix, fileSize)
+        ? { state: "recognized", format: "mcuboot" }
+        : undefined;
     return mcuboot === "mcuboot"
       ? { state: "recognized", format: "mcuboot" }
       : { state: "refused", format: "mcuboot", reason: MCUBOOT_V1_REFUSAL };
@@ -391,8 +420,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? { state: "recognized", format: "systemd-journal" }
       : undefined,
   ({ prefix, fileSize }) =>
-    hasAuditdLogRecord(prefix) ||
-    (prefix.length >= fileSize && isTruncatedAuditdRecordHeader(prefix))
+    hasAuditdLogRecord(prefix, fileSize)
       ? { state: "recognized", format: "auditd-log" }
       : undefined,
   ({ prefix, fileSize, kubernetesAuditEvent }) => {
@@ -455,13 +483,18 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasLabviewRsrcHeader(prefix, fileSize)
       ? { state: "recognized", format: "labview-rsrc" }
       : undefined,
-  when("plist", hasBinaryPlistHeaderPrefix),
+  ({ prefix, fileSize }) =>
+    hasBinaryPlistHeaderPrefix(prefix) ||
+    endsInsideBinaryPlistMagic(prefix, fileSize)
+      ? { state: "recognized", format: "plist" }
+      : undefined,
   ({ prefix, fileSize }) =>
     megaDriveLayout(prefix, fileSize) === "plain"
       ? { state: "recognized", format: "mega-drive-rom" }
       : undefined,
   ({ prefix, fileSize }) =>
-    hasAndroidSuperGeometry(prefix) && !claimsExecutableHeader(prefix, fileSize)
+    hasAndroidSuperGeometry(prefix, fileSize) &&
+    !claimsExecutableHeader(prefix, fileSize)
       ? { state: "recognized", format: "android-super-image" }
       : undefined,
   when("game-boy-rom", hasGameBoyRomSignature),

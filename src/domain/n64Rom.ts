@@ -390,6 +390,7 @@ const DESTINATION_NAMES: Readonly<Record<number, N64DestinationName>> = {
   0x57: "Scandinavia",
   0x58: "Europe",
   0x59: "Europe",
+  0x5a: "Europe",
   0x37: "Beta",
 };
 

@@ -892,13 +892,15 @@ const remediation = (
   client: SetupClient,
   configPath?: string,
   scope?: ClientRegistrationScope,
-  setupCommand = `${PRODUCT_IDENTITY.cliBinary} setup`,
+  command = `${PRODUCT_IDENTITY.cliBinary} setup`,
   action: "add" | "refresh" = "refresh",
 ): string => {
   if (scope === "project") {
     const target = configPath ?? client.configPath;
     return `REA setup writes only user-level client configuration and does not modify project-scoped configuration at ${target}. Update or remove the rea registration in ${target}, then restart the client.`;
   }
+  const setupCommand =
+    action === "add" ? `${command} --client ${client.name}` : command;
   const inline = inlineRegistrationRemediation(client);
   const repair =
     action === "add" ? "add the REA registration" : "refresh this registration";

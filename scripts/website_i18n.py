@@ -3,7 +3,9 @@
 from bisect import bisect_right
 from collections import Counter
 from dataclasses import dataclass
+from functools import cache, cached_property
 from html import escape, unescape
+from xml.parsers import expat
 from html.parser import HTMLParser, attrfind_tolerant, tagfind_tolerant
 import json
 import os
@@ -11,15 +13,18 @@ from pathlib import Path
 import re
 import shutil
 from string import Formatter
-from tempfile import TemporaryDirectory
+from tempfile import mkdtemp
 from urllib.parse import quote, unquote, urlunsplit
 
+import html5lib
 import polib
 
-from website import ElementContext, HeadTitleParser, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES, SITE_ORIGIN, first_attributes
+from website import ElementContext, HeadTitleParser, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES, SITE_ORIGIN, first_attributes, is_css_style, remove_publication_staging
 from website_references import (
+    css_references, rewrite_stylesheet_urls, SVG_URL_PRESENTATION_ATTRIBUTES, svg_presentation_urls,
     declaration_urls, local_reference, reference_attributes, refresh_target, rewrite_declaration_urls,
-    split_reference, srcset_attribute, srcset_candidates, srcset_references,
+    SVG_FILE_ELEMENTS, preserve_empty_delimiters, split_reference, srcset_attribute, srcset_candidates, srcset_references,
+    url_path_requires_directory,
 )
 
 
@@ -123,6 +128,8 @@ def languages(root):
             raise ValueError(f"Duplicate README edition: {item['readme']}")
         codes.add(item["code"])
         filenames.add(item["readme"])
+    if data[0]["readme"] != "README.md":
+        raise ValueError("English must use the root README.md")
     if editions and filenames != editions:
         raise ValueError("Website languages must match the README language editions")
     return data
@@ -222,7 +229,9 @@ class Document(HTMLParser):
         return self.offsets[line - 1] + column
 
     def handle_starttag(self, tag, attrs):
-        self._start_tag(tag, attrs, self_closing=False)
+        namespace = self._start_tag(tag, attrs, self_closing=False)
+        if namespace == "html" and tag == "textarea":
+            self.set_cdata_mode(tag)
 
     def _close_implicit(self, node, position):
         self.stack.pop()
@@ -463,6 +472,22 @@ class Document(HTMLParser):
         node.parent.children.append(node)
         self.nodes.append(node)
 
+    @cached_property
+    def shared_regions(self):
+        starts, regions = {}, {}
+        for node in self.nodes:
+            if node.tag != "!--" or node.in_template:
+                continue
+            marker = re.fullmatch(r"<!-- website:(sharing|header|footer):(start|end) -->",
+                                  self.source[node.start:node.open_end])
+            if marker:
+                name, edge = marker.groups()
+                if edge == "start":
+                    starts[name] = node.start
+                elif name in starts:
+                    regions[name] = (starts.pop(name), node.start)
+        return regions
+
     def _open_head(self):
         node = self.stack[-1]
         return node if node.tag == "head" and node.namespace == "html" else None
@@ -555,18 +580,35 @@ def prose_units(source, path):
 def document_prose_units(document, path):
     source = document.source
     units = []
-    shared_bounds = [
-        (
-            source.find(f"<!-- website:{name}:start -->"),
-            source.find(f"<!-- website:{name}:end -->"),
-        )
-        for name in ("sharing", "header", "footer")
-    ]
+    shared_bounds = document.shared_regions.values()
+    submitted_lists = {
+        node.attrs["list"] for node in document.nodes
+        if node.namespace == "html" and node.tag == "input" and not node.in_template
+        and node.attrs.get("name") and node.attrs.get("list")
+    }
 
     def context(start):
-        if any(0 <= begin < start < end for begin, end in shared_bounds):
+        if any(begin < start < end for begin, end in shared_bounds):
             return "shared"
         return "page:" + path
+
+    def prose_children(node):
+        start = end = previous = None
+        for child in node.children:
+            if isinstance(child, Node) or child[0] != previous:
+                if start is not None:
+                    yield start, end
+                    start = None
+                if isinstance(child, Node):
+                    yield child
+                    continue
+            previous = child[1]
+            if unescape(source[child[0]:child[1]]).strip():
+                if start is None:
+                    start = child[0]
+                end = child[1]
+        if start is not None:
+            yield start, end
 
     def visit(node):
         if skipped(node) or node.tag in HTML_RAW_TEXT or node.tag in {"head", "document"}:
@@ -575,12 +617,22 @@ def document_prose_units(document, path):
                     if isinstance(child, Node):
                         visit(child)
             return
+        if node.namespace == "html" and node.tag == "textarea" and node.attrs.get("name"):
+            return
+        if node.namespace == "html" and node.tag == "option" and "value" not in node.attrs:
+            owner = node.parent
+            while owner:
+                if owner.tag == "datalist" and owner.attrs.get("id") in submitted_lists:
+                    return
+                if owner.tag == "select" and owner.attrs.get("name"):
+                    return
+                owner = owner.parent
         if node.tag in PROSE and inline(node) and node.children:
             text, slots = unit_text(document, node)
             if translatable(PLACEHOLDER.sub("", text).strip()):
                 units.append((context(node.start), text, slots, node.open_end, node.end_start, node.line))
             return
-        for child in node.children:
+        for child in prose_children(node):
             if isinstance(child, Node):
                 visit(child)
             else:
@@ -604,10 +656,8 @@ def attribute_units(source, path, *, track_attribute_spans=False):
 
 def document_attribute_units(document, path):
     from website import DEFAULT_IMAGE_ALT, head_meta_keys
-    source = document.source
     units = []
-    header_start = source.find("<!-- website:header:start -->")
-    header_end = source.find("<!-- website:header:end -->")
+    header_start, header_end = document.shared_regions.get("header", (-1, -1))
     for node in document.nodes:
         if skipped(node):
             continue
@@ -616,6 +666,8 @@ def document_attribute_units(document, path):
             kind = (node.attrs.get("type") or "").lower()
             if kind in ("button", "reset") or (kind == "submit" and not node.attrs.get("name")):
                 names.add("value")
+        if node.namespace == "html" and node.tag == "th":
+            names.add("abbr")
         if node.namespace == "html" and node.tag in ("option", "optgroup", "track"):
             names.add("label")
         if node.tag == "meta":
@@ -627,8 +679,7 @@ def document_attribute_units(document, path):
                 continue
             text = node.attrs.get(name)
             if text and translatable(text):
-                in_header = 0 <= header_start < node.start and (header_end < 0 or node.start < header_end)
-                context = "shared" if in_header else "page:" + path
+                context = "shared" if header_start < node.start < header_end else "page:" + path
                 if text == DEFAULT_IMAGE_ALT and name == "content":
                     context = "shared"
                 units.append((context, text, {}, node, name))
@@ -661,6 +712,8 @@ def runtime_units(root):
                 label = json.loads(call[1])
             except json.JSONDecodeError as error:
                 raise ValueError(f"{script}:{line}: invalid translation literal: {error.msg}") from error
+            if not label.strip() or "\x00" in label or re.search(r"[\ud800-\udfff]", label):
+                raise ValueError(f"{script}:{line}: runtime labels must be nonblank Unicode text without NUL")
             yield script, label, "website/public/" + script, line
 
 
@@ -673,17 +726,37 @@ def read_runtime(root, page=None, *, units=None):
     return document_runtime(root, page, Document(page.read_text(encoding="utf-8")), units)
 
 
+RUNTIME_SCRIPT_TYPES = frozenset((
+    "", "module", "application/ecmascript", "application/javascript", "application/x-ecmascript",
+    "application/x-javascript", "text/ecmascript", "text/javascript", "text/javascript1.0",
+    "text/javascript1.1", "text/javascript1.2", "text/javascript1.3", "text/javascript1.4",
+    "text/javascript1.5", "text/jscript", "text/livescript", "text/x-ecmascript", "text/x-javascript",
+))
+
+
 def document_runtime(root, page, document, units):
     site = root / "website/public"
     paths = {}
     for node in document.nodes:
-        if node.tag == "script" and not node.in_template and node.attrs.get("src"):
+        if node.tag == "script" and not node.in_template and node.namespace in ("html", "svg"):
+            if node.namespace == "svg":
+                src = node.attrs.get("href", node.attrs.get("xlink:href"))
+            else:
+                src = node.attrs.get("src")
+            if not src:
+                continue
+            script_type = (node.attrs.get("type") or "").strip(" \t\n\r\f").lower()
+            if node.namespace == "html" and "type" not in node.attrs and node.attrs.get("language"):
+                script_type = "text/" + node.attrs["language"].lower()
+            if script_type not in RUNTIME_SCRIPT_TYPES:
+                continue
             try:
-                reference = split_reference(node.attrs["src"])
+                reference = split_reference(src)
             except ValueError:
                 continue
             if reference.scheme or reference.netloc:
-                if f"{reference.scheme}://{reference.netloc}" == SITE_ORIGIN:
+                if (reference.scheme in ("", "https") and reference.hostname == split_reference(SITE_ORIGIN).hostname
+                        and reference.port in (None, 443) and reference.username is None):
                     paths[site / unquote(reference.path).lstrip("/")] = None
             elif reference.path:
                 paths[page.parent / unquote(reference.path)] = None
@@ -705,7 +778,7 @@ def figure_units(source, name, *, document=None):
 
     context = "figure:" + name
     if document is None:
-        document = Document(source)
+        document = FigureDocument(source)
     for node in document.nodes:
         if node.tag not in {"text", "title", "desc"} or skipped(node, protected=()):
             continue
@@ -772,8 +845,94 @@ def unique_catalog_entries(catalog, path):
         key = entry.msgctxt, entry.msgid
         if key in seen:
             raise ValueError(f"{path}: Duplicate message: {key!r}")
+        if not entry.obsolete and (entry.msgid_plural or entry.msgstr_plural):
+            raise ValueError(f"{path}: use the declared named-count messages, not undeclared plural forms")
         seen.add(key)
         yield key, entry
+
+
+def publish_catalogs(directory, pending):
+    publish_files(directory, pending, label="Catalog", prefix=".extract-")
+
+
+def publish_files(directory, pending, *, label, prefix):
+    if not pending:
+        return
+    if directory.is_symlink():
+        raise ValueError(f"Refusing to publish through a linked directory: {directory}")
+    directory.mkdir(parents=True, exist_ok=True)
+    staging = Path(mkdtemp(dir=directory, prefix=prefix))
+    backups = staging / "previous"
+    discard_staging = True
+    primary_error = None
+    try:
+        staged = {}
+        for index, (path, content) in enumerate(pending.items()):
+            parent = directory
+            for part in path.parent.relative_to(directory).parts:
+                parent /= part
+                if parent.is_symlink():
+                    raise ValueError(f"Refusing to publish a {label.lower()} through a linked directory: {parent}")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if path.is_symlink():
+                raise ValueError(f"Refusing to replace a {label.lower()} link: {path}")
+            previous = None
+            if path.exists():
+                if path.read_bytes() == content:
+                    continue
+                previous = backups / path.relative_to(directory)
+                previous.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(path, previous)
+            output = staging / str(index)
+            output.write_bytes(content)
+            if previous is not None:
+                shutil.copymode(previous, output)
+            staged[path] = output, previous
+
+        attempted = []
+        discard_staging = False
+        try:
+            for path, (output, previous) in staged.items():
+                attempted.append((path, output, previous))
+                output.replace(path)
+        except BaseException as error:
+            failures = []
+            for path, output, previous in reversed(attempted):
+                try:
+                    if output.exists():
+                        continue
+                    if previous is None:
+                        path.unlink(missing_ok=True)
+                    else:
+                        previous.replace(path)
+                except BaseException as failure:
+                    failures.append(f"{path}: {failure}")
+            if failures:
+                detail = ", ".join(failures)
+                raise OSError(
+                    f"{error}. {label} rollback incomplete: {detail}. Recovery files: {staging} (backups: {backups})"
+                ) from error
+            discard_staging = True
+            raise
+        discard_staging = True
+    except BaseException as error:
+        primary_error = error
+        raise
+    finally:
+        if discard_staging:
+            try:
+                shutil.rmtree(staging)
+            except KeyboardInterrupt as cleanup:
+                outcome = f"{label}s were published." if primary_error is None else f"{label} publication stopped."
+                cleanup.add_note(f"{outcome} Cleanup interrupted at {staging}.")
+                if primary_error is not None:
+                    cleanup.add_note(f"Publication error: {primary_error!r}")
+                raise
+            except OSError as cleanup:
+                detail = f"{label} cleanup failed at {staging}: {cleanup}"
+                if primary_error is None:
+                    raise OSError(f"{label}s were published. {detail}") from cleanup
+                primary_error.add_note(detail)
 
 
 def extract_catalogs(root, check=False, *, inspect_catalog=None, inventory=None):
@@ -807,9 +966,7 @@ def extract_catalogs(root, check=False, *, inspect_catalog=None, inventory=None)
             catalog.metadata.update(template.metadata)
             catalog.metadata["Language"] = language["code"]
             pending[path] = str(catalog).encode("utf-8")
-    for path, content in pending.items():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(content)
+    publish_catalogs(directory, pending)
     if check and changed:
         raise ValueError("Translation sources changed: " + ", ".join(str(path.relative_to(root)) for path in changed[:8]) + ". Run python3 scripts/website.py translations extract, then update the affected msgstr entries.")
     print(f"{'Checked' if check else 'Extracted'} {len(template)} source messages for {len(inventory) - 1} translation catalogs.")
@@ -854,8 +1011,6 @@ def checked_catalog(root, language, template, strict=False, *, catalog=None):
         active_keys.add(key)
         if key not in source:
             raise ValueError(f"{path}: obsolete source still active: {entry.msgid[:80]}")
-        if entry.msgid_plural or entry.msgstr_plural:
-            raise ValueError(f"{path}: use the declared named-count messages, not undeclared plural forms")
         if not entry.msgstr.strip() or "fuzzy" in entry.flags:
             missing.append(key)
             continue
@@ -925,26 +1080,40 @@ def render_prose(source, relative, messages, *, units=None):
     return apply_edits(source, edits)
 
 
-def relative_reference(reference, source_path, output_path, site, available, code, figures, *, resolved_site=None):
-    """Resolve links once, keeping assets shared and reading links in the selected edition."""
+def reference_target(site):
+    """Resolve authored paths once per build, independently of the output edition."""
+    resolved_site = site.resolve()
+
+    @cache
+    def resolve(directory, path):
+        target = (directory / path).resolve()
+        if not target.is_relative_to(resolved_site):
+            return None
+        relative = target.relative_to(resolved_site)
+        lookup = relative / "index.html" if target.is_dir() else relative
+        return relative, lookup.as_posix()
+
+    return resolve
+
+
+def relative_reference(reference, source_path, output_path, site, available, code, figures, *, resolve_target):
+    """Keep assets shared and reading links in the selected edition."""
     parsed = local_reference(reference)
     if parsed is None:
         return reference
-    target = (source_path.parent / unquote(parsed.path)).resolve()
-    if resolved_site is None:
-        resolved_site = site.resolve()
-    if not target.is_relative_to(resolved_site):
+    resolved = resolve_target(source_path.parent, unquote(parsed.path))
+    if resolved is None:
         raise ValueError(f"Reference leaves the website: {reference}")
-    relative = target.relative_to(resolved_site)
-    lookup = relative / "index.html" if target.is_dir() else relative
-    if lookup.as_posix() in available and code != "en":
+    relative, lookup = resolved
+    if lookup in available and code != "en":
         relative = Path(code) / relative
     if relative.as_posix() in figures and code != "en":
         relative = localized_figure_path(relative, code)
     destination = os.path.relpath(site / relative, output_path.parent).replace(os.sep, "/")
-    if parsed.path.endswith("/") and not destination.endswith("/"):
+    if url_path_requires_directory(parsed.path) and not destination.endswith("/"):
         destination += "/"
-    return urlunsplit(("", "", quote(destination, safe="/"), parsed.query, parsed.fragment))
+    result = urlunsplit(("", "", quote(destination, safe="/"), parsed.query, parsed.fragment))
+    return preserve_empty_delimiters(reference, result)
 
 
 class LanguageDocument(Document):
@@ -969,7 +1138,7 @@ def is_language_picker(node):
     return node.tag == "details" and "language-picker" in re.split(r"[ \t\r\n\f]+", node.attrs.get("class") or "")
 
 
-def replace_language_markup(source, root, relative, code, available, suggestions=None, *, head_content="", inventory=None):
+def replace_language_markup(source, root, relative, code, available, suggestions=None, *, head_content="", inventory=None, reserved_id=None):
     """Derive selectors and alternates from the same page-level completeness decision."""
     selector, alternates = language_markup(root, relative, code, available, suggestions, inventory=inventory)
     document = LanguageDocument(source)
@@ -981,6 +1150,11 @@ def replace_language_markup(source, root, relative, code, available, suggestions
         raise ValueError(f"{relative}: expected one language picker, found {len(pickers)}")
     picker = pickers[0]
     edits = [(picker.start, picker.end, selector)]
+    if reserved_id and any(
+        node.attrs.get("id") == reserved_id and not (node.parent and node.parent.in_template)
+        for node in document.nodes
+    ):
+        raise ValueError(f"{relative}: duplicate {reserved_id} ID")
     if head_content:
         head = next(node for node in document.nodes if node.tag == "head")
         edits.append((head.end_start, head.end_start, head_content))
@@ -1004,7 +1178,32 @@ def is_language_choice(node):
     return False
 
 
-def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, available=(), figures=()):
+def embedded_stylesheet(node, source):
+    if node.tag != "style" or node.namespace not in ("html", "svg") or not is_css_style(node.attrs):
+        return None
+    text = source[node.open_end:node.end_start]
+    if node.namespace == "html" or ("&" not in text and "<" not in text):
+        return text
+    fragment = html5lib.parseFragment(f"<svg><style>{text}</style></svg>")
+    style = fragment[0][0]
+    if any(isinstance(child.tag, str) for child in style):
+        return None
+    return (style.text or "") + "".join(child.tail or "" for child in style)
+
+
+def presentation_edits(node, rewrite):
+    if node.namespace != "svg":
+        return
+    for name in sorted(SVG_URL_PRESENTATION_ATTRIBUTES.intersection(node.attribute_spans or ())):
+        if not node.attrs[name]:
+            continue
+        declaration = f"{name}:{node.attrs[name]}"
+        updated = rewrite_declaration_urls(declaration, rewrite)
+        if updated != declaration:
+            yield attribute_edit(node, name, updated.partition(":")[2])
+
+
+def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, available=(), figures=(), resolve_target=None):
     """Rewrite start tags against the output route without changing adjacent markup."""
     from website import head_meta_keys, link_relations, page_url
     site = root / "website/public"
@@ -1012,7 +1211,15 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
     code = language["code"]
     output_path = site / localized_path(relative, code)
     canonical = page_url(site, output_path)
-    resolved_site = site.resolve()
+    if resolve_target is None:
+        resolve_target = reference_target(site)
+
+    def rewrite_reference(reference):
+        return relative_reference(
+            reference, source_path, output_path, site,
+            available, code, figures, resolve_target=resolve_target,
+        )
+
     replacements = []
     for node in Document(source, track_attribute_spans=True).nodes:
         if node.in_template:
@@ -1033,10 +1240,7 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
             if target is not None:
                 start, end, reference = target
                 content = node.attrs["content"]
-                value = relative_reference(
-                    reference, source_path, output_path, site,
-                    available, code, figures, resolved_site=resolved_site,
-                )
+                value = rewrite_reference(reference)
                 if value != reference:
                     replacements.append(attribute_edit(node, "content", content[:start] + value + content[end:]))
                 continue
@@ -1057,27 +1261,27 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
                 reference = node.attrs[attribute]
                 if reference is None:
                     continue
-                value = relative_reference(
-                    reference, source_path, output_path, site, available, code, figures, resolved_site=resolved_site,
-                )
+                value = rewrite_reference(reference)
             replacements.append(attribute_edit(node, attribute, value))
         srcset_key = srcset_attribute(node.tag, node.attrs)
         srcset = node.attrs.get(srcset_key)
         if srcset:
             edits = []
             for reference, start, end in srcset_candidates(srcset):
-                value = relative_reference(
-                    reference, source_path, output_path, site,
-                    available, code, figures, resolved_site=resolved_site,
-                )
+                value = rewrite_reference(reference)
                 if value != reference:
                     edits.append((start, end, value))
             if edits:
                 replacements.append(attribute_edit(node, srcset_key, apply_edits(srcset, edits)))
+        if (stylesheet := embedded_stylesheet(node, source)) is not None:
+            value = rewrite_stylesheet_urls(stylesheet, rewrite_reference)
+            if value != stylesheet:
+                if node.namespace == "svg":
+                    value = escape(value, quote=False)
+                replacements.append((node.open_end, node.end_start, value))
+        replacements.extend(presentation_edits(node, rewrite_reference))
         if style := node.attrs.get("style"):
-            value = rewrite_declaration_urls(style, lambda reference: relative_reference(
-                reference, source_path, output_path, site, available, code, figures, resolved_site=resolved_site,
-            ))
+            value = rewrite_declaration_urls(style, rewrite_reference)
             if value != style:
                 replacements.append(attribute_edit(node, "style", value))
     return apply_edits(source, replacements)
@@ -1092,7 +1296,7 @@ def render_attributes(source, relative, messages):
     return apply_edits(source, replacements)
 
 
-def render_page(root, source_path, language, messages, available, figures, page_languages, suggestions=None, *, runtime_labels, inventory=None, authored=None):
+def render_page(root, source_path, language, messages, available, figures, page_languages, suggestions=None, *, runtime_labels, inventory=None, authored=None, resolve_target=None):
     """Create one complete translation, preserving routes, code, IDs and reference data."""
     from website import PageMetadata
     site = root / "website/public"
@@ -1103,7 +1307,7 @@ def render_page(root, source_path, language, messages, available, figures, page_
     metadata = PageMetadata()
     source = render_attributes(source, relative, messages)
     metadata.feed(source)
-    source = rewrite_edition_tags(root, source_path, source, language, metadata=metadata, available=available, figures=figures)
+    source = rewrite_edition_tags(root, source_path, source, language, metadata=metadata, available=available, figures=figures, resolve_target=resolve_target)
     runtime = {text: messages[("runtime", text)] for text in runtime_labels}
     payload = json.dumps(runtime, ensure_ascii=False).replace("<", "\\u003c").replace("&", "\\u0026")
     font_stylesheet = ""
@@ -1113,8 +1317,12 @@ def render_page(root, source_path, language, messages, available, figures, page_
             f"""<link rel="preload" as="style" fetchpriority="low" href="{href}" onload="this.onload=null;this.rel='stylesheet'" />"""
             f'<noscript><link rel="stylesheet" href="{href}" /></noscript>\n  '
         )
-    content = f'{font_stylesheet}<script id="website-messages" type="application/json">{payload}</script>\n  '
-    return replace_language_markup(source, root, relative, code, page_languages, suggestions, head_content=content, inventory=inventory)
+    payload_id = "website-messages"
+    content = f'{font_stylesheet}<script id="{payload_id}" type="application/json">{payload}</script>\n  '
+    return replace_language_markup(
+        source, root, relative, code, page_languages, suggestions,
+        head_content=content, inventory=inventory, reserved_id=payload_id,
+    )
 
 
 @dataclass(frozen=True)
@@ -1129,7 +1337,7 @@ def required_messages(root, path, template, *, runtime_labels=None):
     return inspect_page_translation(root, path, template, runtime_labels=runtime_labels).required
 
 
-def inspect_page_translation(root, path, template, *, runtime_labels=None, units=None):
+def inspect_page_translation(root, path, template, *, runtime_labels=None, units=None, figure_documents=None):
     """Collect required keys and ordered runtime labels from the same page document."""
     site = root / "website/public"
     relative = path.relative_to(site).as_posix()
@@ -1150,7 +1358,11 @@ def inspect_page_translation(root, path, template, *, runtime_labels=None, units
             continue
         references = [node.attrs.get(attribute) or "" for attribute in reference_attributes(node.tag)]
         references.extend(srcset_references(node.tag, node.attrs))
+        if node.namespace == "svg":
+            references.extend(svg_presentation_urls(node.attrs))
         references.extend(declaration_urls(node.attrs.get("style") or ""))
+        if (stylesheet := embedded_stylesheet(node, source)) is not None:
+            references.extend(css_references(stylesheet))
         refresh = refresh_target(node.tag, node.attrs)
         if refresh is not None:
             references.append(refresh[2])
@@ -1160,18 +1372,39 @@ def inspect_page_translation(root, path, template, *, runtime_labels=None, units
                 target = (path.parent / unquote(reference.path)).resolve()
                 if target.parent == figure_root:
                     figures.add("figure:" + target.name)
+    if figure_documents is None:
+        figure_documents = {}
+    pending = list(figures)
+    while pending:
+        figure = figure_root / pending.pop().removeprefix("figure:")
+        if figure.suffix.lower() != ".svg" or not figure.is_file():
+            continue
+        if figure not in figure_documents:
+            figure_documents[figure] = FigureDocument(figure.read_text(encoding="utf-8"))
+        for node in figure_documents[figure].nodes:
+            if node.tag != "use" or has_xml_base(node):
+                continue
+            value = node.attrs.get("href", node.attrs.get("xlink:href", ""))
+            reference = local_reference(value)
+            if reference is None:
+                continue
+            target = (figure_root / unquote(reference.path)).resolve()
+            context = "figure:" + target.name
+            if target.parent == figure_root and context not in figures:
+                figures.add(context)
+                pending.append(context)
     if figures:
         required.update((entry.msgctxt, entry.msgid) for entry in template if entry.msgctxt in figures)
     return PageTranslation(source, prose, required, runtime_labels)
 
 
-def render_fallback(root, path, language, page_languages, messages, suggestions=None, *, inventory=None, source=None):
+def render_fallback(root, path, language, page_languages, messages, suggestions=None, *, inventory=None, source=None, resolve_target=None):
     """Expose a clear English fallback instead of a stale or partially translated article."""
     relative = path.relative_to(root / "website/public").as_posix()
     code = language["code"]
     if source is None:
         source = path.read_text(encoding="utf-8")
-    source = rewrite_edition_tags(root, path, source, language)
+    source = rewrite_edition_tags(root, path, source, language, resolve_target=resolve_target)
     source = replace_language_markup(
         source, root, relative, code, page_languages, suggestions,
         inventory=inventory, head_content='<meta name="robots" content="noindex, follow" />\n  ',
@@ -1184,7 +1417,7 @@ def render_fallback(root, path, language, page_languages, messages, suggestions=
         if node.tag != "main" or node.namespace != "html" or node.in_template:
             return False
         while node:
-            if "hidden" in node.attrs:
+            if "hidden" in node.attrs or (node.attrs.get("aria-hidden") or "").lower() == "true":
                 return False
             node = node.parent
         return True
@@ -1198,23 +1431,142 @@ def render_fallback(root, path, language, page_languages, messages, suggestions=
     return source
 
 
-def figure_resource_edits(document, path, site, code, figures):
+class FigureDocument:
+    """Read standalone SVG as XML, retaining source spans for localized edits."""
+
+    def __init__(self, source):
+        self.source = source
+        self.nodes = []
+        self.stylesheets = []
+        parser = expat.ParserCreate("utf-8", namespace_separator="}")
+        parser.ordered_attributes = True
+        data = source.encode("utf-8")
+        stack = [Node("document", [], 0, 0, 1)]
+        byte = offset = 0
+        opening = re.compile(r"""(?:[^>"']|"[^"]*"|'[^']*')*>""")
+        attributes = re.compile(r"""([^\s=]+)\s*=\s*("[^"]*"|'[^']*')""")
+        aliases = {
+            "http://www.w3.org/XML/1998/namespace}base": "xml:base",
+            "http://www.w3.org/1999/xlink}href": "xlink:href",
+        }
+
+        def position():
+            nonlocal byte, offset
+            current = parser.CurrentByteIndex
+            offset += len(data[byte:current].decode("utf-8"))
+            byte = current
+            return offset
+
+        def append(node):
+            parent = stack[-1]
+            left = parent.children[-1].end if parent.children else parent.open_end
+            if left < node.start:
+                parent.children.append((left, node.start))
+            parent.children.append(node)
+            self.nodes.append(node)
+
+        def start(name, pairs):
+            left = position()
+            match = opening.match(source, left)
+            if not match or not source.startswith("<", left):
+                raise ValueError(f"Expected explicit SVG element on line {parser.CurrentLineNumber}")
+            uri, _, local = name.rpartition("}")
+            svg = uri in ("", "http://www.w3.org/2000/svg")
+            attrs = {aliases.get(key, key): value for key, value in zip(pairs[::2], pairs[1::2])}
+            node = Node(local.lower() if svg else name, attrs, left, match.end(), parser.CurrentLineNumber,
+                        parent=stack[-1], namespace="svg" if svg else uri)
+            spans = [
+                (item.start(2), item.end(2), "")
+                for item in attributes.finditer(source, left, match.end())
+                if item[1] != "xmlns" and not item[1].startswith("xmlns:")
+            ]
+            explicit_names = list(attrs)[:len(spans)]
+            node.attribute_spans = dict(zip(explicit_names, spans, strict=True))
+            append(node)
+            stack.append(node)
+            node.css = [] if node.tag == "style" and is_css_style(attrs) else None
+
+        def text(value):
+            if len(stack) > 1 and stack[-1].css is not None:
+                stack[-1].css.append(value)
+
+        def end(name):
+            node = stack.pop()
+            if source.startswith("/>", node.open_end - 2):
+                return
+            node.end_start = position()
+            node.end = source.index(">", node.end_start) + 1
+            left = node.children[-1].end if node.children else node.open_end
+            if left < node.end_start:
+                node.children.append((left, node.end_start))
+            if node.css and not any("xml:base" in ancestor.attrs for ancestor in (*stack, node)):
+                self.stylesheets.append((node.open_end, node.end_start, "".join(node.css)))
+
+        def comment(value):
+            left = position()
+            append(Node("!--", [], left, source.index("-->", left) + 3, parser.CurrentLineNumber, parent=stack[-1]))
+
+        parser.StartElementHandler = start
+        parser.CharacterDataHandler = text
+        parser.EndElementHandler = end
+        parser.CommentHandler = comment
+        try:
+            parser.Parse(data, True)
+        except expat.ExpatError as error:
+            raise ValueError(f"Invalid SVG: {error}") from error
+
+
+FIGURE_HREF_ELEMENTS = frozenset(name.lower() for name in SVG_FILE_ELEMENTS) | {
+    "a", "use", "lineargradient", "radialgradient", "pattern", "textpath", "mpath",
+}
+
+
+def has_xml_base(node):
+    while node is not None:
+        if "xml:base" in node.attrs:
+            return True
+        node = node.parent
+    return False
+
+
+def figure_resource_edits(document, path, site, code, figures, *, resolve_target=None):
     output = site / localized_figure_path(path.relative_to(site), code)
+    if resolve_target is None:
+        resolve_target = reference_target(site)
+    for left, right, source in document.stylesheets:
+        updated = rewrite_stylesheet_urls(source, lambda value: relative_reference(
+            value, path, output, site, (), code, (), resolve_target=resolve_target,
+        ))
+        if updated != source:
+            yield left, right, escape(updated, quote=False)
     for node in document.nodes:
-        if node.tag not in ("a", "image", "feimage", "use", "lineargradient", "radialgradient", "pattern",
-                            "textpath", "mpath"):
+        if not node.attribute_spans:
             continue
-        ancestor = node
-        while ancestor and "xml:base" not in ancestor.attrs:
-            ancestor = ancestor.parent
-        if ancestor:
+        has_href = node.tag in FIGURE_HREF_ELEMENTS
+        style = node.attrs.get("style") if "style" in node.attribute_spans else None
+        paints = SVG_URL_PRESENTATION_ATTRIBUTES.intersection(node.attribute_spans) if node.namespace == "svg" else set()
+        if not has_href and not style and not paints:
+            continue
+        if has_xml_base(node):
+            continue
+        if style:
+            updated = rewrite_declaration_urls(style, lambda value: relative_reference(
+                value, path, output, site, (), code, (), resolve_target=resolve_target,
+            ))
+            if updated != style:
+                yield attribute_edit(node, "style", updated)
+        if paints:
+            yield from presentation_edits(node, lambda value: relative_reference(
+                value, path, output, site, (), code, (), resolve_target=resolve_target,
+            ))
+        if not has_href:
             continue
         for name in ("href", "xlink:href"):
-            value = node.attrs.get(name)
+            value = node.attrs.get(name) if name in node.attribute_spans else None
             if not value or value.lstrip().startswith("/"):
                 continue
             localized = figures if node.tag == "use" else ()
-            target = relative_reference(value, path, output, site, (), code, localized)
+            target = relative_reference(value, path, output, site, (), code, localized, resolve_target=resolve_target)
             if target != value:
                 yield attribute_edit(node, name, target)
 
@@ -1235,15 +1587,27 @@ def build_translations(root, destination, finalize=None):
     pages = reading_pages(site)
     editions = inventory[1:]
     figure_paths = figure_files(site) if editions else []
+    checked_parents = set()
     for language in editions:
         code = language["code"]
         routes = [localized_path(path.relative_to(site), code) for path in pages]
         routes.extend(localized_figure_path(path.relative_to(site), code) for path in figure_paths)
         for route in routes:
-            if (site / route).exists():
+            for parent in reversed(route.parents):
+                if parent in checked_parents:
+                    continue
+                checked_parents.add(parent)
+                directory = site / parent
+                if not directory.is_dir() and (directory.exists() or directory.is_symlink()):
+                    raise ValueError(f"Translation directory blocked by website/public/{parent.as_posix()}")
+            if (site / route).exists() or (site / route).is_symlink():
                 raise ValueError(f"Translation would overwrite website/public/{route.as_posix()}")
     units = list(runtime_units(root))
-    authored = {path: inspect_page_translation(root, path, template, units=units) for path in pages}
+    figure_documents = {}
+    authored = {
+        path: inspect_page_translation(root, path, template, units=units, figure_documents=figure_documents)
+        for path in pages
+    }
     page_languages = {
         path.relative_to(site).as_posix(): {"en"} | {
             code for code, messages in catalogs.items() if page.required <= messages.keys()
@@ -1255,8 +1619,10 @@ def build_translations(root, destination, finalize=None):
         offer, dismiss = (messages.get(("runtime", text)) for text in (SUGGESTION_OFFER, SUGGESTION_DISMISS))
         if offer and dismiss:
             suggestions[code] = offer, dismiss
-    with TemporaryDirectory(prefix=".i18n-", dir=root / "website") as directory:
-        staging = Path(directory) / "site"
+    directory = Path(mkdtemp(prefix=".i18n-", dir=root / "website"))
+    primary_error = None
+    try:
+        staging = directory / "site"
         shutil.copytree(site, staging, ignore=shutil.ignore_patterns("__pycache__"))
         for path in pages:
             relative = path.relative_to(site).as_posix()
@@ -1264,20 +1630,26 @@ def build_translations(root, destination, finalize=None):
             output.write_text(replace_language_markup(authored[path].source, root, relative, "en", page_languages[relative], suggestions, inventory=inventory), encoding="utf-8")
         figure_sources = {}
         figure_routes = {path.relative_to(site).as_posix() for path in figure_paths}
+        resolve_target = reference_target(site)
         for path in figure_paths:
-            source = path.read_text(encoding="utf-8")
-            document = Document(source, track_attribute_spans=True)
-            resources = list(figure_resource_edits(document, path, site, editions[0]["code"], figure_routes))
+            document = figure_documents.pop(path.resolve(), None)
+            if document is None:
+                document = FigureDocument(path.read_text(encoding="utf-8"))
+            source = document.source
+            resources = list(figure_resource_edits(document, path, site, editions[0]["code"], figure_routes, resolve_target=resolve_target))
+            if resources:
+                source = apply_edits(source, resources)
+                document = FigureDocument(source)
             spans = [
                 (key, node.open_end, node.end_start, slots)
                 for key, node, slots in figure_units(source, path.name, document=document)
             ]
-            figure_sources[path] = source, spans, resources
+            figure_sources[path] = source, spans
         for language in editions:
             messages = catalogs[language["code"]]
             available = {relative for relative, codes in page_languages.items() if language["code"] in codes}
-            for path, (source, spans, resources) in figure_sources.items():
-                edits = resources + [
+            for path, (source, spans) in figure_sources.items():
+                edits = [
                     (start, end, restore_inline(messages[key], slots))
                     for key, start, end, slots in spans
                     if key in messages
@@ -1293,12 +1665,12 @@ def build_translations(root, destination, finalize=None):
                 rendered = (
                     render_page(
                         root, path, language, messages, available, figure_routes, page_languages[relative], suggestions,
-                        runtime_labels=page.runtime_labels, inventory=inventory, authored=page,
+                        runtime_labels=page.runtime_labels, inventory=inventory, authored=page, resolve_target=resolve_target,
                     )
                     if relative in available
                     else render_fallback(
                         root, path, language, page_languages[relative], messages, suggestions,
-                        inventory=inventory, source=page.source,
+                        inventory=inventory, source=page.source, resolve_target=resolve_target,
                     )
                 )
                 output.write_text(rendered, encoding="utf-8")
@@ -1314,11 +1686,31 @@ def build_translations(root, destination, finalize=None):
         if not has_previous:
             staging.rename(destination)
             return
-        previous = destination.with_name(Path(directory).name + "-previous")
-        destination.rename(previous)
+        previous = destination.with_name(directory.name + "-previous")
         try:
+            destination.rename(previous)
             staging.rename(destination)
-        except OSError:
-            previous.rename(destination)
+        except BaseException as error:
+            if previous.exists():
+                published = not staging.exists() and destination.is_dir()
+                try:
+                    if published:
+                        shutil.rmtree(previous)
+                    elif not destination.exists():
+                        previous.rename(destination)
+                except OSError as failure:
+                    state = "Preview published" if published else "Preview restore failed"
+                    error.add_note(f"{state}. Check backup at {previous}: {failure}")
             raise
-        shutil.rmtree(previous)
+        try:
+            shutil.rmtree(previous)
+        except KeyboardInterrupt as error:
+            error.add_note(f"Preview published. Backup cleanup interrupted at {previous}.")
+            raise
+        except OSError as error:
+            raise OSError(f"Preview published. Cannot remove backup at {previous}: {error}") from error
+    except BaseException as error:
+        primary_error = error
+        raise
+    finally:
+        remove_publication_staging(directory, primary_error, "Preview", "Preview published.")
