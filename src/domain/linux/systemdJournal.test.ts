@@ -84,6 +84,19 @@ describe("createJournalDecoder", () => {
     expect(result.ok).toBe(false);
   });
 
+  it("reports header bytes beyond the modeled journal header as uninterpreted", () => {
+    const header = Buffer.alloc(280, 0);
+    makeJournalHeader({ headerSize: 280n }).copy(header);
+    header.writeBigUInt64LE(0x123456789abcdefn, 272);
+    const result = decodeAll(header);
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.metadata.header.header_size).toBe(280);
+    expect(result.value.metadata.header.unread_fields).toEqual([]);
+    expect(result.value.limitations).toContain(
+      "the header declares 280 bytes; 8 byte(s) after the modeled 272-byte header were not interpreted",
+    );
+  });
+
   it("reports a file shorter than the 208-byte header with its byte extent", () => {
     for (const available of [8, 40, 207]) {
       const bytes = Buffer.alloc(available);
