@@ -150,6 +150,11 @@ const parseAbbrevTable = (
           message: "Abbreviation attribute list is truncated",
         };
       if (name === 0 && form === 0) break;
+      if (name === 0 || form === 0)
+        return {
+          kind: "malformed",
+          message: "Abbreviation attribute name and form must both be nonzero",
+        };
       if (attributes.length >= MAX_DWARF_ABBREV_ATTRIBUTES)
         return {
           kind: "budget",

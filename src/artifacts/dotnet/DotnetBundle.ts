@@ -129,16 +129,20 @@ export const readDotnetBundle = async (
   if (count < 0) fail(".NET bundle entry count is negative");
   const minimumEntry = majorVersion === 6 ? 26 : 18;
   const afterBundleId = (majorVersion >= 2 ? 40 : 0) + count * minimumEntry;
-  if (1 + afterBundleId > cursor.remainingBytes)
-    fail(".NET bundle entry count cannot fit in the manifest");
-  if (count > limits.entry_count)
+  const invalidCount =
+    1 + afterBundleId > cursor.remainingBytes
+      ? ".NET bundle entry count cannot fit in the manifest"
+      : undefined;
+  if (count > limits.entry_count) {
+    if (invalidCount !== undefined) fail(invalidCount);
     throw artifactReaderLimitFailure(
       "artifact_limits.dotnet_bundle.entry_count",
       limits.entry_count,
       "count",
       count,
     );
-  await cursor.string(afterBundleId);
+  }
+  await cursor.string(afterBundleId, invalidCount);
   const manifestStart = BigInt(headerOffset);
   const configuration: { offset: number; size: number; type: number }[] = [];
   if (majorVersion >= 2) {
@@ -341,13 +345,20 @@ class BundleCursor {
     return this.#cache.word(at, 64);
   }
 
-  async string(minimumTailBytes: number): Promise<string> {
+  async string(
+    minimumTailBytes: number,
+    invalidLayout?: string,
+  ): Promise<string> {
     let length = 0;
     for (let shift = 0; shift <= 28; shift += 7) {
       const byte = await this.readNumber("u8");
       if (shift === 28 && byte > 7) fail("Invalid .NET bundle string length");
       length += (byte & 127) * 2 ** shift;
       if ((byte & 128) !== 0) continue;
+      if (invalidLayout !== undefined) {
+        this.#requireRemaining(length);
+        fail(invalidLayout);
+      }
       this.#requireRemaining(length + minimumTailBytes);
       if (length > this.limits.string_bytes)
         throw artifactReaderLimitFailure(

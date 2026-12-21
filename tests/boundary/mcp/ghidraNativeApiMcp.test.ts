@@ -2,6 +2,7 @@ import {
   canonicalOutputSchema,
   withCanonicalOutputSchema,
 } from "../../fixtures/canonicalOutputSchema.js";
+import { EMPTY_RECOVERED_PARAMETERS } from "../../../src/application/native/NativeApiInspection.js";
 import { describe, expect, it } from "vitest";
 import { connectGhidraMcp, sessionEvidence } from "./ghidraMcpHarness.js";
 import {
@@ -399,7 +400,7 @@ describe("Ghidra MCP native API evidence", () => {
     }
   });
 
-  it("returns complete native API boundaries without output-cap unknowns", async () => {
+  it("qualifies an empty recovered parameter list without creating a new unknown", async () => {
     const harness = await connectGhidraMcp("ghidra-native-api");
     const { mcp, session } = harness;
     try {
@@ -417,6 +418,8 @@ describe("Ghidra MCP native API evidence", () => {
         boundary: {
           available: true,
           return_type: { data_type: "int", confidence: "medium" },
+          parameters: [],
+          parameter_list: { basis: "recovered", variadic: false },
           jump_tables: [
             {
               dispatch_address: "0x401010",
@@ -428,6 +431,12 @@ describe("Ghidra MCP native API evidence", () => {
             },
           ],
         },
+        substeps: expect.arrayContaining([
+          expect.objectContaining({
+            operation: "project_native_api_boundary",
+            observations: expect.arrayContaining([EMPTY_RECOVERED_PARAMETERS]),
+          }),
+        ]),
         unsupported_branches: [],
         residual_unknowns: [],
       });

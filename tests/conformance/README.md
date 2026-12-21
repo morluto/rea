@@ -1,12 +1,20 @@
 # Source-built conformance fixtures
 
-These sources are deliberately small semantic oracles for REA providers. On a
-fresh checkout, run `npm ci` to install the verifier dependencies. Run
-`npm run verify:fixtures` on macOS or Linux to compile them into the ignored
-`build/conformance/` directory, emit a hash-and-toolchain manifest, and verify
-their platform-native symbols and strings with local command-line tools. The
-portable C, version, and large-inventory fixtures build as Mach-O on macOS and
-ELF on Linux; Objective-C, Swift, and N-API-like fixtures remain macOS-only.
+These sources provide known symbols, strings, and other facts for provider
+tests. Run `npm ci` from the repository root. Install the platform tools
+before running `npm run verify:fixtures`:
+
+- macOS: Clang and the macOS SDK, found through `xcrun`. Swift fixtures
+  also require `swiftc`.
+- Linux: a C compiler. Use `cc` on `PATH` or select a compiler with `CC`.
+  The builder uses `which` to find compiler names. An explicit compiler path
+  in `CC` skips that lookup.
+- Both platforms: `file`, `nm`, and `strings` on `PATH`.
+
+The verifier builds the fixtures in ignored `build/conformance/`, records
+hashes and toolchain versions in a manifest, and checks symbols and strings.
+C fixtures produce Mach-O on macOS and ELF on Linux. Objective-C, Swift,
+and N-API-like fixtures are macOS-only.
 
 For a custom output directory, set `REA_CONFORMANCE_BUILD` to a new or empty
 directory under `build/`, or one from a previous fixture build. Run
@@ -36,6 +44,17 @@ large fixture contains 1,205 uniquely named functions and strings to verify that
 providers return complete inventories. Objective-C, Swift, and N-API-like
 fixtures provide metadata-oriented inputs without package
 or network dependencies.
+
+When updating the linker scripts in `esp/`, check the memory ranges against
+the same sources used to build the fixtures.
+
+- ESP32 and ESP32-C3 use `components/soc/<chip>/include/soc/soc.h` from
+  ESP-IDF v6.1, with `esp32` and `esp32c3` as the chip names.
+- The ESP32-C6 fixtures model the shared flash window in `memory.ld.in` and
+  `sections.ld.in` under `components/esp_system/ld/esp32c6/` in ESP-IDF v6.1.
+  The reservation overlaps the code by design. The RISC-V verifier passes
+  `--no-check-sections` when linking these layouts.
+- ESP8266 uses `MEMORY_MAP` in esptool v5.6.0's `targets/esp8266.py`.
 
 `readiness/` adds source-only generated JavaScript CLI and Electron fixtures for
 the repository's reconstruction-readiness verifier. `npm run verify:readiness`

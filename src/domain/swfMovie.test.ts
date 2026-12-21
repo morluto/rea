@@ -95,7 +95,10 @@ const truncated = (availableBytes: number, requiredBytes: number) =>
 interface RefusalCase {
   readonly name: string;
   readonly bytes: Buffer;
-  readonly expected: typeof malformed | ReturnType<typeof truncated>;
+  readonly expected:
+    | typeof malformed
+    | ReturnType<typeof truncated>
+    | { readonly kind: "truncated" };
 }
 
 const FRAMING_REFUSALS: readonly RefusalCase[] = [
@@ -133,6 +136,11 @@ const FRAMING_REFUSALS: readonly RefusalCase[] = [
     name: "a zlib stream shorter than the declared length",
     bytes: declaring(CWS, FWS.length + 1),
     expected: malformed,
+  },
+  {
+    name: "a compressed body cut before the zlib stream ends",
+    bytes: CWS.subarray(0, -1),
+    expected: { kind: "truncated" } as const,
   },
   {
     name: "a zlib stream longer than the declared length",

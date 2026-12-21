@@ -111,20 +111,43 @@ it("rejects a mismatched runtime instead of downloading another package", async 
   });
 });
 
-it("reports how to repair an incomplete artifact or unbuilt source checkout", async () => {
-  const { root, entry } = await pluginFixture(
-    'process.stdout.write("unexpected");',
-  );
-  await rm(join(root, "dist"), { recursive: true });
-  const { child, closed } = start(entry, root);
-  child.stdin.end();
-  expect(await closed).toEqual({
-    code: 1,
-    stdout: "",
-    stderr:
-      "REA plugin runtime is missing; reinstall the plugin, or run npm ci && npm run build:cached in a source checkout.\n",
-  });
-});
+it.each(["missing", "a regular file"])(
+  "reports how to repair the plugin when dist/mcp is %s",
+  async (condition) => {
+    const { root, entry } = await pluginFixture(
+      'process.stdout.write("unexpected");',
+    );
+    const directory = join(root, "dist/mcp");
+    await rm(directory, { recursive: true });
+    if (condition === "a regular file") await writeFile(directory, "");
+    const { child, closed } = start(entry, root);
+    child.stdin.end();
+    expect(await closed).toEqual({
+      code: 1,
+      stdout: "",
+      stderr:
+        "REA plugin runtime is missing; reinstall the plugin, or run npm ci && npm run build:cached in a source checkout.\n",
+    });
+  },
+);
+
+it.each(["scripts/rea.mjs", "dist/mcp/main.js"])(
+  "reports an incomplete plugin when %s is a directory",
+  async (path) => {
+    const { root, entry } = await pluginFixture(
+      'process.stdout.write("unexpected");',
+    );
+    const file = join(root, path);
+    await rm(file);
+    await mkdir(file);
+    const { child, closed } = start(entry, root);
+    child.stdin.end();
+    const result = await closed;
+    expect(result.code).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("runtime is missing; reinstall the plugin");
+  },
+);
 
 it("preserves runtime startup failures", async () => {
   const { root, entry } = await pluginFixture(

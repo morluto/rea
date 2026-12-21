@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import {
   fileStatStamp,
   sameFileStatStamp,
@@ -198,7 +199,7 @@ export class XcrunCommandRunner implements NativeCommandRunner {
     const before = await statExecutable(path);
     const cached = this.#digests.get(tool);
     if (
-      signal?.aborted !== true &&
+      !isAborted(signal) &&
       before !== undefined &&
       cached?.path === path &&
       sameFileStatStamp(cached.stamp, before)
@@ -210,7 +211,7 @@ export class XcrunCommandRunner implements NativeCommandRunner {
     if (before !== undefined) {
       const after = await statExecutable(path);
       if (
-        signal?.aborted !== true &&
+        !isAborted(signal) &&
         after !== undefined &&
         sameFileStatStamp(before, after)
       )
@@ -484,11 +485,12 @@ export const resolveXcrunTool = async (
     });
   } catch (cause: unknown) {
     const capture = failureCapture(found.value, false);
-    const cancellation =
-      signal?.aborted === true ? { reason: signal.reason } : undefined;
+    const cancellation = isAborted(signal)
+      ? { reason: signal.reason }
+      : undefined;
     const observedCancellation =
       isAbortOf(cause, signal) ||
-      (signal?.aborted === true &&
+      (isAborted(signal) &&
         cause instanceof ArtifactReaderFailure &&
         cause.reason === "cancelled" &&
         cause.cause === signal.reason);

@@ -201,3 +201,24 @@ it("counts nested architecture and build profile list items under the relationsh
     ),
   ).toBeNull();
 });
+
+it("rejects empty or double-negated architecture restriction tokens", () => {
+  expect(parseDebianDependency("foo [!]")).toBeNull();
+  expect(parseDebianDependency("foo [!amd64 !]")).toBeNull();
+  expect(parseDebianDependency("foo [!!amd64]")).toBeNull();
+  expect(parseDebianRelationshipField("foo [!], bar (>= 1.0)")).toEqual({
+    groups: [
+      [
+        {
+          name: "bar",
+          arch_qualifier: null,
+          operator: ">=",
+          version: "1.0",
+          arch_restriction: null,
+        },
+      ],
+    ],
+    unreadCount: 1,
+    firstUnread: "foo [!]",
+  });
+});

@@ -83,11 +83,13 @@ const matchWithAdmission = async (
   const leftFunctions = await readFunctionInventory(
     left,
     leftObservations,
+    "left",
     checkpoint,
   );
   const rightFunctions = await readFunctionInventory(
     right,
     rightObservations,
+    "right",
     checkpoint,
   );
   const leftTarget = evidenceFileTarget(left);

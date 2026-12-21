@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { fileURLToPath } from "node:url";
 
 import type { NativeUiToolName } from "../contracts/native/nativeToolContracts.js";
@@ -287,7 +288,9 @@ export const createWindowsNativeUiHelperRuntime = (
         abortCleanup ??= cleanupWorker(worker);
         resolveAbort?.();
       };
-      signal.addEventListener("abort", onAbort, { once: true });
+      const subscription = isAborted(signal)
+        ? (onAbort(), undefined)
+        : addAbortListener(signal, onAbort);
       try {
         const raced = await Promise.race([
           worker.result.then((outcome) => ({
@@ -341,7 +344,7 @@ export const createWindowsNativeUiHelperRuntime = (
         if (cause instanceof Error) throw cause;
         throw new WindowsNativeUiWorkerError(errorMessage(cause), { cause });
       } finally {
-        signal.removeEventListener("abort", onAbort);
+        subscription?.[Symbol.dispose]();
       }
     });
 

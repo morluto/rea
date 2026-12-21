@@ -464,3 +464,59 @@ cliTest(
     }
   },
 );
+
+cliTest(
+  "reports a short Godot PCK header as a typed truncated target failure",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-pck-short-header-");
+    const cases = [
+      {
+        name: "format1",
+        bytes: buildGodotPck1(members).subarray(0, 40),
+        available: 40,
+        required: 84,
+      },
+      {
+        name: "format2",
+        bytes: buildGodotPck(2, members).subarray(0, 95),
+        available: 95,
+        required: 96,
+      },
+      {
+        name: "format3",
+        bytes: buildGodotPck(3, members).subarray(0, 64),
+        available: 64,
+        required: 104,
+      },
+      {
+        name: "format4",
+        bytes: buildGodotPck(4, members).subarray(0, 4),
+        available: 4,
+        required: 84,
+      },
+    ] as const;
+    for (const { name, bytes, available, required } of cases) {
+      const source = join(root, `${name}.pck`);
+      await writeFile(source, bytes);
+      const reply = await cli.run({
+        arguments: ["inspect-artifact", source, "--json"],
+      });
+      expect(reply.exitCode, reply.stdout + reply.stderr).toBe(1);
+      expect(reply.json).toMatchObject({
+        code: "unsupported_target",
+        category: "unsupported_target",
+        retry_class: "never",
+        details: {
+          operation: "inspect_artifact",
+          path: source,
+          failure_kind: "truncated",
+          format: "godot-pck",
+          offset: 0,
+          field: "header",
+          available_bytes: available,
+          required_bytes: required,
+        },
+      });
+    }
+  },
+);

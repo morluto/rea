@@ -8,6 +8,7 @@ import {
   AnalysisOutputError,
   cancelledBy,
   carriedReason,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
@@ -129,10 +130,9 @@ export const snapshotAdbInput = async (
     } else if (cause instanceof AnalysisError) {
       primaryCause = cause;
     } else {
-      primaryCause =
-        signal?.aborted === true
-          ? cancelledBy(operation, carriedReason(cause))
-          : cause;
+      primaryCause = isAborted(signal)
+        ? cancelledBy(operation, carriedReason(cause))
+        : cause;
     }
   }
 

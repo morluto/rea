@@ -45,6 +45,17 @@ export const hasPsxExeMagic = (prefix: Uint8Array): boolean =>
   Buffer.from(prefix.subarray(0, PSX_EXE_MAGIC.length)).toString("latin1") ===
     PSX_EXE_MAGIC;
 
+const PSX_EXE_TAG_BYTES = "PS-X".length;
+
+const hasTruncatedPsxExeMagic = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean =>
+  fileSize >= PSX_EXE_TAG_BYTES &&
+  fileSize < PSX_EXE_MAGIC.length &&
+  prefix.length === fileSize &&
+  PSX_EXE_MAGIC.startsWith(Buffer.from(prefix).toString("latin1"));
+
 const truncatedHeader = (fileSize: number) =>
   truncatedInput(
     PSX_EXE_FORMAT,
@@ -56,21 +67,13 @@ const truncatedHeader = (fileSize: number) =>
     },
   );
 
-export type PsxExeClaim =
-  | { readonly state: "recognized" }
-  | { readonly state: "refused"; readonly reason: string };
-
 export const psxExeRecognition = (
   prefix: Uint8Array,
   fileSize: number,
-): PsxExeClaim | undefined => {
+): { readonly state: "recognized" } | undefined => {
   if (!Number.isSafeInteger(fileSize) || fileSize < 0) return undefined;
-  if (!hasPsxExeMagic(prefix)) return undefined;
-  if (fileSize < PSX_EXE_HEADER_BYTES)
-    return {
-      state: "refused",
-      reason: truncatedHeader(fileSize).message.replace(/\.$/u, ""),
-    };
+  if (!hasPsxExeMagic(prefix) && !hasTruncatedPsxExeMagic(prefix, fileSize))
+    return undefined;
   return { state: "recognized" };
 };
 
@@ -97,7 +100,7 @@ export const parsePsxExe = (
       `The file size ${String(fileSize)} is not a non-negative integer.`,
       { offset: 0, field: "header" },
     );
-  if (!hasPsxExeMagic(header))
+  if (!hasPsxExeMagic(header) && !hasTruncatedPsxExeMagic(header, fileSize))
     throw malformedInput(
       PSX_EXE_FORMAT,
       `The file does not start with "${PSX_EXE_MAGIC}".`,

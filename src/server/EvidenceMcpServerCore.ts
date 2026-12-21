@@ -58,7 +58,7 @@ import type {
   AdvertisedToolDescriptor,
 } from "./toolCatalogSearch.js";
 import { isRecord } from "../kernel/isRecord.js";
-import { RETAINED_SUMMARY_VIEW_TOOL } from "./retainedSummaryDelivery.js";
+import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysisViewErrors.js";
 import type { EvidenceLookup } from "../application/EvidenceInputResolver.js";
 import { registerRetainedEvidenceResource } from "./retainedEvidenceResource.js";
 
@@ -66,6 +66,7 @@ const captureInputValidation = <Schema extends StandardSchemaWithJSON>(
   tool: string,
   schema: Schema,
   pageable: boolean,
+  isViewReaderEnabled: () => boolean,
   record: () => EvidenceWriter["recordEvidence"] | undefined,
 ): Schema => {
   const standard = schema["~standard"];
@@ -90,6 +91,7 @@ const captureInputValidation = <Schema extends StandardSchemaWithJSON>(
             context.deliverySelection = {
               detail: isRecord(value) ? value.detail : undefined,
               pageable,
+              isViewReaderEnabled,
               record: record(),
             };
           return result;
@@ -385,7 +387,10 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
                 inputSchema: captureInputValidation(
                   name,
                   presented.inputSchema as StandardSchemaWithJSON,
-                  this.advertisesTool(RETAINED_SUMMARY_VIEW_TOOL),
+                  this.advertisesTool(INSPECT_ANALYSIS_VIEW_OPERATION),
+                  () =>
+                    this.registrations.get(INSPECT_ANALYSIS_VIEW_OPERATION)
+                      ?.enabled === true,
                   () => this.recordEvidence,
                 ),
               }),

@@ -54,14 +54,20 @@ const main = async () => {
     throw new Error(
       "Compiler identity is missing or stale. Run Turbo through scripts/run-turbo.mjs.",
     );
+  if (process.argv[2] === "--application-typecheck") {
+    process.argv.splice(2, 1);
+    const limit = process.env.REA_WINDOWS_APPLICATION_TYPECHECK_GOMAXPROCS;
+    if (process.platform === "win32" && limit) process.env.GOMAXPROCS = limit;
+  }
   const args = process.argv.slice(2);
+  const buildMode = /^(?:--build|-b)$/iu.test(args[0] ?? "");
   const defaults = [
     ["--checkers", String(Math.min(2, availableParallelism()))],
-    ...(compiler.name === "tsrs" ? [["--maxMemory", "3G"]] : []),
+    ...(compiler.name === "tsrs" && !buildMode ? [["--maxMemory", "3G"]] : []),
   ].flatMap(([option, value]) =>
     args.includes(option) ? [] : [option, value],
   );
-  process.argv.splice(2, 0, ...defaults);
+  process.argv.splice(buildMode ? 3 : 2, 0, ...defaults);
   await import(pathToFileURL(compiler.launcher).href);
 };
 

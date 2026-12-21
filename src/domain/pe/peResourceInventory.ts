@@ -1,4 +1,3 @@
-import { appendToMapList } from "../appendToMapList.js";
 import {
   PE_RESOURCE_DATA_ENTRY_BYTES,
   PE_RESOURCE_DIRECTORY_BYTES,
@@ -412,13 +411,14 @@ const rejectOverlappingRanges = (ranges: OccupiedRange[]): void => {
   }
 };
 
-const readIconGroups = async (
-  readBytes: (offset: number, length: number) => Promise<Buffer>,
-  resources: PeResources["resources"],
-  account: (value: unknown) => void,
-  ensureCapacity: (projectedBytes: number) => void,
-): Promise<PeResources["icon_groups"]> => {
-  const imagesById = new Map<number, PeResources["resources"]>();
+const indexIconImages = (resources: PeResources["resources"]) => {
+  const imagesById = new Map<
+    number,
+    {
+      readonly indices: number[];
+      readonly byLanguage: Map<string, PeResources["resources"][number]>;
+    }
+  >();
   for (const resource of resources) {
     if (
       resource.type.kind !== "id" ||
@@ -426,9 +426,27 @@ const readIconGroups = async (
       resource.name.kind !== "id"
     )
       continue;
-    appendToMapList(imagesById, resource.name.id, resource);
+    let candidates = imagesById.get(resource.name.id);
+    if (candidates === undefined) {
+      candidates = { indices: [], byLanguage: new Map() };
+      imagesById.set(resource.name.id, candidates);
+    }
+    candidates.indices.push(resource.index);
+    const language = identityKey(resource.language);
+    if (!candidates.byLanguage.has(language))
+      candidates.byLanguage.set(language, resource);
   }
+  return imagesById;
+};
+
+const readIconGroups = async (
+  readBytes: (offset: number, length: number) => Promise<Buffer>,
+  resources: PeResources["resources"],
+  account: (value: unknown) => void,
+  ensureCapacity: (projectedBytes: number) => void,
+): Promise<PeResources["icon_groups"]> => {
   const groups: PeResources["icon_groups"] = [];
+  let imagesById: ReturnType<typeof indexIconImages> | undefined;
   for (const group of resources) {
     if (group.type.kind !== "id" || group.type.id !== 14) continue;
     const { offset, bytes: size } = group.payload.location;
@@ -452,16 +470,15 @@ const readIconGroups = async (
       true,
       "pe",
     );
+    const imagesByName = (imagesById ??= indexIconImages(resources));
+    const language = identityKey(group.language);
     const images: PeResources["icon_groups"][number]["images"] = [];
     for (let index = 0; index < count; index++) {
       const at = index * entryBytes;
       const id = reader.u16(at + 12);
-      const candidates = imagesById.get(id) ?? [];
-      const exact = candidates.find(
-        (resource) =>
-          identityKey(resource.language) === identityKey(group.language),
-      );
-      ensureCapacity(302 + candidates.length * 11);
+      const candidates = imagesByName.get(id);
+      const exact = candidates?.byLanguage.get(language);
+      ensureCapacity(302 + (candidates?.indices.length ?? 0) * 11);
       const declaredBytes = reader.u32(at + 8);
       const image = {
         location: { offset: entriesOffset + at, bytes: entryBytes },
@@ -473,7 +490,7 @@ const readIconGroups = async (
         bit_count: reader.u16(at + 6),
         declared_bytes: declaredBytes,
         resource_id: id,
-        candidate_resource_indices: candidates.map(({ index }) => index),
+        candidate_resource_indices: candidates?.indices.slice() ?? [],
         same_language_resource_index: exact?.index ?? null,
         size_matches:
           exact === undefined

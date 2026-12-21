@@ -425,10 +425,16 @@ const keyLabel = (key: PickleNode): string | null =>
       ? key.value.toString()
       : null;
 
-const children = (node: PickleNode): [PickleNode, string | null][] => {
+const valueChildren = (
+  node: PickleNode,
+  collectKey: (key: PickleNode) => void,
+): [PickleNode, string | null][] => {
   switch (node.kind) {
     case "dict":
-      return node.entries.map(([key, value]) => [value, keyLabel(key)]);
+      return node.entries.map(([key, value]) => {
+        collectKey(key);
+        return [value, keyLabel(key)];
+      });
     case "list":
     case "tuple":
       return node.items.map((item, index) => [item, String(index)]);
@@ -439,10 +445,10 @@ const children = (node: PickleNode): [PickleNode, string | null][] => {
       return [
         ...(keyed ? [] : [[node.args, null] as [PickleNode, null]]),
         ...node.items.map((item): [PickleNode, null] => [item, null]),
-        ...node.entries.map(([key, value]): [PickleNode, string | null] => [
-          value,
-          keyed ? keyLabel(key) : null,
-        ]),
+        ...node.entries.map(([key, value]): [PickleNode, string | null] => {
+          collectKey(key);
+          return [value, keyed ? keyLabel(key) : null];
+        }),
         ...node.states.map((state): [PickleNode, null] => [state, null]),
       ];
     }
@@ -475,31 +481,56 @@ export const placeTensors = (
   const found: TensorCall[] = [];
   let uninterpretable = 0;
   const unread = new Map<string, number>();
-  const expanded = new Set<PickleNode>([root]);
-  const pending: PickleNode[] = [root];
-  while (pending.length > 0) {
-    const node = pending.pop()!;
-    const reading = readTensor(node, readings);
-    if (reading === "uninterpretable") {
-      uninterpretable++;
-      continue;
-    }
-    if (reading !== undefined) {
-      found.push(reading);
-      continue;
-    }
-    const callee = node.kind === "call" ? calleeName(node.callable) : null;
-    if (callee !== null && UNREAD_REBUILDERS.has(callee))
-      unread.set(callee, (unread.get(callee) ?? 0) + 1);
-    for (const [child, label] of children(node)) {
-      indegree.set(child, (indegree.get(child) ?? 0) + 1);
-      if (!parents.has(child)) parents.set(child, { parent: node, label });
-      if (!expanded.has(child)) {
-        expanded.add(child);
-        pending.push(child);
+  const expanded = new Set<PickleNode>();
+  const pending: PickleNode[] = [];
+  const keyRoots = new Set<PickleNode>();
+  const enqueue = (node: PickleNode): void => {
+    if (expanded.has(node)) return;
+    expanded.add(node);
+    pending.push(node);
+  };
+  const collectKey = (key: PickleNode): void => {
+    if (expanded.has(key)) return;
+    if (
+      key.kind === "call" ||
+      key.kind === "dict" ||
+      key.kind === "list" ||
+      key.kind === "set" ||
+      key.kind === "tuple"
+    )
+      keyRoots.add(key);
+  };
+  const walk = (recordPlacement: boolean): void => {
+    while (pending.length > 0) {
+      const node = pending.pop()!;
+      const reading = readTensor(node, readings);
+      if (reading === "uninterpretable") {
+        uninterpretable++;
+        continue;
+      }
+      if (reading !== undefined) {
+        found.push(reading);
+        continue;
+      }
+      const callee = node.kind === "call" ? calleeName(node.callable) : null;
+      if (callee !== null && UNREAD_REBUILDERS.has(callee))
+        unread.set(callee, (unread.get(callee) ?? 0) + 1);
+      for (const [child, label] of valueChildren(node, collectKey)) {
+        if (recordPlacement) {
+          indegree.set(child, (indegree.get(child) ?? 0) + 1);
+          if (!parents.has(child)) parents.set(child, { parent: node, label });
+        }
+        enqueue(child);
       }
     }
+  };
+  enqueue(root);
+  walk(true);
+  for (const key of keyRoots) {
+    enqueue(key);
+    walk(false);
   }
+  keyRoots.clear();
   const states = new Map<PickleNode, PathState>([
     [root, { named: (indegree.get(root) ?? 0) === 0, length: -1 }],
   ]);

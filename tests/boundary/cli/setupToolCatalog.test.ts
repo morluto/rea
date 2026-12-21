@@ -29,7 +29,7 @@ cliTest.for(["codex", "cursor"] as const)(
       XDG_CACHE_HOME: join(home, ".cache"),
       REA_MCP_TOOL_CATALOG_PROFILE: undefined,
     };
-    const setup = (approval: string, profile?: string) =>
+    const setup = (approval: string, ...profiles: (string | undefined)[]) =>
       cli.run({
         arguments: [
           "setup",
@@ -38,7 +38,9 @@ cliTest.for(["codex", "cursor"] as const)(
           "--no-skill",
           approval,
           "--json",
-          ...(profile === undefined ? [] : ["--tool-catalog-profile", profile]),
+          ...profiles.flatMap((profile) =>
+            profile === undefined ? [] : ["--tool-catalog-profile", profile],
+          ),
         ],
         cwd: home,
         environment,
@@ -90,6 +92,9 @@ cliTest.for(["codex", "cursor"] as const)(
     const invalid = await setup("--yes", "auto");
     expect(invalid.exitCode).not.toBe(0);
     expect(invalid.json).toMatchObject({ code: "VALIDATION_ERROR" });
+    const repeated = await setup("--yes", "auto", "hot-cold");
+    expect(repeated.exitCode).not.toBe(0);
+    expect(repeated.json).toMatchObject({ code: "VALIDATION_ERROR" });
     expect(await readFile(config, "utf8")).toBe(full);
     expect(await readdir(dirname(config))).toEqual(files);
   },

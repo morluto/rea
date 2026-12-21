@@ -243,9 +243,12 @@ interface CommandProcessFailure {
   readonly processError?: Error | undefined;
 }
 
-const exitFailure = {
-  message: "Command failed; inspect its exit status and diagnostics.",
-};
+const exitFailure = (signal: ProviderProcessSnapshot["signal"]) => ({
+  message:
+    signal === null
+      ? "Command failed; inspect its exit status and diagnostics."
+      : `Command terminated by ${signal}.`,
+});
 
 const observedProcessFailure = (
   failure: CommandProcessFailure,
@@ -341,7 +344,7 @@ const collectOwnedCommand = async (
             (event.code !== null && event.code !== 0 && !acceptedNonzeroExit)
           )
             processFailureBeforeInterruption ??= {
-              ...exitFailure,
+              ...exitFailure(event.signal),
               collectionFailure: false,
             };
         }
@@ -452,7 +455,11 @@ const collectOwnedCommand = async (
       (snapshot.exitCode !== 0 || snapshot.signal !== null) &&
       !acceptedNonzeroExit
     )
-      throw observedProcessFailure(exitFailure, snapshot, false);
+      throw observedProcessFailure(
+        exitFailure(snapshot.signal),
+        snapshot,
+        false,
+      );
     limits.observeCompleted?.(snapshot);
   } catch (cause: unknown) {
     failure =

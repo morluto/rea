@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import type { JsonValue } from "../jsonValue.js";
 import {
   isObject,
@@ -515,13 +516,15 @@ const joinedBlanks = (
   added: readonly Blank[],
 ): Blank[] => {
   const blank = [...held];
-  for (const entry of added)
-    if (
-      !blank.some(
-        ({ member, sent }) => member === entry.member && same(sent, entry.sent),
-      )
-    )
-      blank.push(entry);
+  if (added.length === 0) return blank;
+  const byMember = new Map<string, Blank[]>();
+  for (const entry of held) appendToMapList(byMember, entry.member, entry);
+  for (const entry of added) {
+    if (byMember.get(entry.member)?.some(({ sent }) => same(sent, entry.sent)))
+      continue;
+    blank.push(entry);
+    appendToMapList(byMember, entry.member, entry);
+  }
   return blank;
 };
 
