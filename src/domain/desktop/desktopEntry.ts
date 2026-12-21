@@ -270,13 +270,7 @@ export const expandDesktopExec = (
       else if (code === "f" || code === "u") {
         fileOffset ??= argument.length;
         removed = true;
-      } else if (
-        code === "F" ||
-        code === "U" ||
-        code === "i" ||
-        DEPRECATED_FIELD_CODES.has(code!)
-      )
-        removed = true;
+      } else if (DEPRECATED_FIELD_CODES.has(code!)) removed = true;
       else return err({ code: field });
     }
     argument += token.slice(consumed);

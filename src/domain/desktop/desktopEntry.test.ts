@@ -414,3 +414,18 @@ it.each([
     ),
   ).toMatchObject({ ok: true, value: { terminal } });
 });
+
+it.each(["%F", "%U", "%i"])(
+  "refuses an embedded standalone Exec field %s",
+  (code) => {
+    const context = { name: "Notes", icon: "notes", location: null };
+    expect(
+      expandDesktopExec(["editor", `--selection=${code}`], context, [
+        "--read-only",
+      ]),
+    ).toEqual({
+      ok: false,
+      error: { code },
+    });
+  },
+);
