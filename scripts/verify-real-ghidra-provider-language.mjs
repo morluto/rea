@@ -20,6 +20,7 @@ import { parseEvidence } from "../dist/domain/evidence.js";
 import {
   requireMcpOperationResult,
   requireMcpOutput,
+  requireMcpToolError,
 } from "./lib/mcp-verifier-results.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 import {
@@ -356,11 +357,22 @@ await withServer(ghidra, async ({ call, refuse, fail }) => {
         provider_language: { ...SH4, language_id: "Absent:LE:32:default" },
         entry_point: "0x0",
       },
-      // The refusal says which modules REA reads and how to add one.
-      new RegExp(
-        `Absent:LE:32:default is not a language defined by Ghidra ${SUPPORTED_GHIDRA_VERSION.replaceAll(".", "\\.")}\\. REA reads the modules installed under the installation's Ghidra folder .*not modules in Ghidra's user settings Extensions folder.*copy the module folder that defines Absent:LE:32:default, with its Module\\.manifest, into [^ ]*/Ghidra/Extensions and retry`,
-        "u",
-      ),
+      (error) => {
+        assert.equal(error.code, "invalid_request");
+        assert.equal(error.details?.constraint, "load_selection_rejected");
+        assert.equal(error.details?.field, "provider_language");
+        assert.ok(
+          error.details.reason.startsWith(
+            `Absent:LE:32:default is not a language defined by Ghidra ${SUPPORTED_GHIDRA_VERSION}.`,
+          ),
+        );
+        const extensions = join(ghidra, "Ghidra", "Extensions");
+        assert.equal(error.details.diagnostics.install_dir, ghidra);
+        assert.equal(error.details.diagnostics.extensions_dir, extensions);
+        assert.ok(
+          error.remediation.action.endsWith(`into ${extensions} and retry.`),
+        );
+      },
     ],
     [
       {
@@ -428,7 +440,7 @@ await withServer(ghidra, async ({ call, refuse, fail }) => {
 
 // A community module changed in place under the same ID, in a disposable
 // copy of the installation; GHIDRA_INSTALL_DIR itself is only read.
-const copy = join(workspace, "ghidra");
+const copy = join(workspace, "Ghidra test copy");
 await cp(ghidra, copy, {
   recursive: true,
   preserveTimestamps: true,
@@ -600,7 +612,8 @@ async function withServer(installDir, body) {
       { timeout: 240000 },
     );
     assert.equal(failed.isError, true, JSON.stringify(failed.content));
-    assert.match(JSON.stringify(failed.content), reason);
+    if (typeof reason === "function") reason(requireMcpToolError(failed));
+    else assert.match(JSON.stringify(failed.content), reason);
     return failed;
   };
   const refuse = (args, reason) => fail("open_binary", args, reason);

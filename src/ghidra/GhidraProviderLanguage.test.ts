@@ -110,7 +110,7 @@ const writeCommunityModule = async (root: string): Promise<void> => {
 
 let installDir = "";
 beforeAll(async () => {
-  installDir = await mkdtemp(join(tmpdir(), "rea-ghidra-provider-language-"));
+  installDir = await mkdtemp(join(tmpdir(), "Ghidra 12.2 with spaces-"));
   await writeCommunityModule(installDir);
   const duplicate = await simulatedLanguageModule(
     installDir,
@@ -209,7 +209,7 @@ describe("Ghidra provider language catalog resolution", () => {
         reason:
           "F5N:LE:32:default has no compiled SLEIGH file uncompiled.sla. Ghidra would compile it into its installation when it loads the language, and REA does not change the installation",
         recovery: {
-          action: `Compile the module's SLEIGH specification with ${join(installDir, "support", "sleigh")} ${join(languages(), "uncompiled.slaspec")}, which writes ${join(languages(), "uncompiled.sla")}, then retry.`,
+          action: `Compile the module's SLEIGH specification with '${join(installDir, "support", "sleigh")}' '${join(languages(), "uncompiled.slaspec")}', which writes ${join(languages(), "uncompiled.sla")}, then retry.`,
           diagnostics: {
             sla_path: join(languages(), "uncompiled.sla"),
             slaspec_path: join(languages(), "uncompiled.slaspec"),

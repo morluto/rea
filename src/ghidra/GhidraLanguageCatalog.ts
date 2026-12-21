@@ -3,6 +3,7 @@ import type { Dirent } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import { z } from "zod";
+import { shellQuote } from "../domain/desktop/shellQuote.js";
 import { digestSchema } from "../domain/digests.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
@@ -722,7 +723,7 @@ const missingSlaRecovery = (
   const slaspecPath = join(directory, slaspecName);
   const compiler = join(installDir, "support", "sleigh");
   return {
-    action: `Compile the module's SLEIGH specification with ${compiler} ${slaspecPath}, which writes ${slaPath}, then retry.`,
+    action: `Compile the module's SLEIGH specification with ${shellQuote(compiler)} ${shellQuote(slaspecPath)}, which writes ${slaPath}, then retry.`,
     diagnostics: {
       sla_path: slaPath,
       slaspec_path: slaspecPath,
