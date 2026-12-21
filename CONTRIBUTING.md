@@ -169,9 +169,11 @@ disposition (rebase, narrow, or close) when they land or recognize an
 overlapping fix.
 
 Maintainers review the final diff, scope, and evidence before merging an
-external contribution. Review each PR in a batch on its own merits. Keep
-review pending when scope or validation needs work. Close fully superseded
-PRs and link the replacement.
+external contribution. For a fork PR, submit a GitHub approval on the current
+head commit. The required PR title check also checks for that approval and
+reruns when the PR is updated or its reviews change. Review each PR in a batch
+on its own merits. Keep review pending when scope or validation needs work.
+Close fully superseded PRs and link the replacement.
 
 ## Contribution scope
 
