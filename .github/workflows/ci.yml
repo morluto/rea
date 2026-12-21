@@ -821,7 +821,7 @@ jobs:
           --coverage.reporter=json-summary
           --coverage.reporter=lcov
           --reporter=dot
-          --reporter=junit
+          --reporter=./scripts/ci/junit-reporter.mjs
           --reporter=json
           --reporter=./scripts/ci/test-timing-reporter.mjs
           --outputFile.junit=test-results.xml
@@ -834,7 +834,7 @@ jobs:
         run: >-
           npm exec -- vitest --merge-reports
           --reporter=dot
-          --reporter=junit
+          --reporter=./scripts/ci/junit-reporter.mjs
           --reporter=json
           --reporter=./scripts/ci/test-timing-reporter.mjs
           --outputFile.junit=test-results.xml

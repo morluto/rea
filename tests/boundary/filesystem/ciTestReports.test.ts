@@ -1386,6 +1386,59 @@ it("renders selection reasons with line breaks on one summary line", async () =>
   );
 });
 
+const junitReporter = fileURLToPath(
+  new URL("../../../scripts/ci/junit-reporter.mjs", import.meta.url),
+);
+
+it("preserves Vitest JUnit diagnostics across buffered writes", async () => {
+  const root = await createTestTempDirectory("rea-ci-junit-");
+  await writeFile(
+    join(root, "vitest.config.mjs"),
+    `export default { test: {
+      globals: true, fsModuleCache: false,
+      reporters: [["junit", { outputFile: "reference.xml" }], ${JSON.stringify(junitReporter)}],
+      outputFile: { junit: "merged.xml" },
+    } };`,
+  );
+  await writeFile(
+    join(root, "report.test.js"),
+    `it.skip("skipped", () => {});
+    it("failure <&>", () => {
+      console.log("界".repeat(70000));
+      console.error("captured stderr");
+      throw new Error("fixture failure");
+    });
+    it("reports unhandled errors", async () => {
+      Promise.reject(new Error("unhandled fixture rejection"));
+      await new Promise(resolve => setImmediate(resolve));
+    });`,
+  );
+  const vitest = fileURLToPath(
+    new URL("../../../node_modules/vitest/vitest.mjs", import.meta.url),
+  );
+  await expect(
+    execute(process.execPath, [vitest, "run"], {
+      cwd: root,
+      timeout: runningTestDeadline(),
+    }),
+  ).rejects.toMatchObject({ code: 1 });
+  const xml = async (name: string) =>
+    (await readFile(join(root, name), "utf8")).replaceAll(
+      /(<testsuite [^>]*? timestamp=")[0-9.:TZ-]+"/gu,
+      '$1"',
+    );
+  const reference = await xml("reference.xml");
+  for (const diagnostic of [
+    "<skipped/>",
+    "fixture failure",
+    "captured stderr",
+    "界".repeat(70000),
+    "unhandled fixture rejection",
+  ])
+    expect(reference).toContain(diagnostic);
+  expect(await xml("merged.xml")).toBe(reference);
+});
+
 it("stops at invalid coverage before loading another shard", async () => {
   const { default: coverage } =
     await import("../../../scripts/ci/coverage-merge-provider.mjs");
@@ -1449,8 +1502,13 @@ it("merges coverage from complementary CI shards and enforces global thresholds"
     "--coverage.provider=custom",
     `--coverage.customProviderModule=${provider}`,
     "--coverage.reporter=json-summary",
+    `--reporter=${junitReporter}`,
+    "--outputFile.junit=test-results.xml",
   ];
   await run([...merge, "--coverage.thresholds.branches=100"]);
+  const xml = await readFile(join(root, "test-results.xml"), "utf8");
+  expect(xml).toContain('name="checks 1"');
+  expect(xml).toContain('name="checks -1"');
   const summary = JSON.parse(
     await readFile(join(root, "coverage/coverage-summary.json"), "utf8"),
   ) as unknown;
