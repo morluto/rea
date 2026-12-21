@@ -2595,9 +2595,10 @@ difference. A symlink's own permission bits never mark it `executable`,
 because running a symlink runs its target. When either side's content is
 unavailable, `compare_artifacts` lists the differences that it can still
 observe with `availability`, and the path compares `unknown` unless a
-declaration changed. REA does not read symlink targets or encrypted bytes,
-so a non-executable file that becomes a symlink compares `unknown` in
-`metadata` and `availability`, and so does a member that becomes encrypted.
+declaration changed. For directory symlinks, REA can compare the
+[recorded link text](directory-identity.md), including its
+exact bytes when available. Comparisons never follow the link to read the
+referent. Encrypted members can have declarations without readable content.
 Declared sizes do not count without content: REA compares observed sizes.
 For a node-less metadata record with a compared declaration, only that
 declaration, these fields and any recorded ASAR storage decide the
