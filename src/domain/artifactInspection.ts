@@ -766,7 +766,7 @@ const directoryProbes = (
     if (
       entry_kind === "file" &&
       artifact_format === "file" &&
-      /\.wasm$/iu.test(logical_path)
+      logical_path.toLowerCase().endsWith(".wasm")
     )
       wasmCandidate = true;
   }

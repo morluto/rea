@@ -144,12 +144,13 @@ describe("directory inspection probes", () => {
     expect(await probeOperations(root)).toEqual(["inspect_wasm_artifact"]);
   });
 
-  it("skips .wasm directories and files identified as another format", async () => {
+  it("skips directories, lookalike extensions and files identified as another format", async () => {
     const root = await createTestTempDirectory("rea-artifact-wasm-");
     await writeFixtureFiles(root, {
       "empty.wasm/notes.txt": "notes",
       "renamed.wasm": javaClassFile(),
       "app.wasm.map": "{}",
+      "app.wa\u017fm": "not a wasm extension",
     });
     expect(await probeOperations(root)).toEqual(["inspect_jvm_members"]);
   });
