@@ -1151,6 +1151,7 @@ it("retains and uploads the verified package only on full Linux x64 runs", async
   const upload = uploads[0]!;
   expect(steps.indexOf(upload)).toBeGreaterThan(steps.indexOf(verifier));
   expect(upload.uses).toMatch(/^actions\/upload-artifact@/u);
+  expect(upload.with?.["compression-level"]).toBe(0);
   expect(upload.with?.["if-no-files-found"]).toBe("error");
   for (const step of [verifier, upload])
     expect(step["continue-on-error"] ?? false).toBe(false);
