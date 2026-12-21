@@ -2332,6 +2332,7 @@
 * **tests:** avoid loading the MCP catalog in CLI fixtures ([#23313](https://github.com/morluto/rea/issues/23313)) ([88cde4f](https://github.com/morluto/rea/commit/88cde4f5843d6b59d56b8d661608caf0b68cffba))
 * **tests:** avoid repeated loader analysis across transports ([#20154](https://github.com/morluto/rea/issues/20154)) ([1fc13eb](https://github.com/morluto/rea/commit/1fc13ebbcdaf0a9890a92b24501bdd83f82068b7))
 * **tests:** keep CLI registration out of MCP fixtures ([#23314](https://github.com/morluto/rea/issues/23314)) ([1debdf9](https://github.com/morluto/rea/commit/1debdf927f0591a55b529fe0874499d6ca5d06df))
+* **tests:** project MCP fixture output schemas on first use ([#23318](https://github.com/morluto/rea/issues/23318)) ([c086d76](https://github.com/morluto/rea/commit/c086d7659c155e2d0c0cfaeb5d124119721ff622))
 * **tests:** reuse the artifact startup trace ([#20288](https://github.com/morluto/rea/issues/20288)) ([55cb9c0](https://github.com/morluto/rea/commit/55cb9c0754c6847b8d9aa288ef7737d5c4a881e4))
 * **tests:** share CLI detail command names across fast acceptance workers ([#23315](https://github.com/morluto/rea/issues/23315)) ([8854ca9](https://github.com/morluto/rea/commit/8854ca9c3d5a925442511300b846aaef895b0fc8))
 * **test:** trim JavaScript route checkpoint fixture ([#20298](https://github.com/morluto/rea/issues/20298)) ([64c73c8](https://github.com/morluto/rea/commit/64c73c83e9df9a8e3beb2c5dceb3883829f78989))
