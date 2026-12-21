@@ -281,7 +281,7 @@ explicit path or endpoint and do not need it.
     ([UniFFI guide](https://github.com/morluto/rea/blob/main/docs/guides/native/uniffi-libraries.md)).
   - Embedded CUDA/HIP code objects: `inspect_gpu_code_objects`; inventory
     targets first, then decode selected payloads.
-  - GGUF or safetensors declarations: `inspect_model_artifact`; do not infer
+  - GGUF, safetensors or safetensors shard index declarations: `inspect_model_artifact`; do not infer
     model behavior from declared architecture or tensor types
     ([model file guide](https://github.com/morluto/rea/blob/main/docs/model-artifacts.md)).
   - Unity IL2CPP `global-metadata.dat`: `inspect_il2cpp_metadata`; pass the

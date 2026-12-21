@@ -2251,3 +2251,82 @@ it("retains decoded counts when a physically fitting GGUF header exceeds the hea
     },
   });
 });
+
+it("preserves exact shard index declarations and treats paths as inert strings", async () => {
+  const report = await readFixtureHeader(
+    Buffer.from(
+      '  {"metadata":{"total_size":9007199254740993},"weight_map":{"a~/b":"../one.safetensors","__proto__":"one.safetensors"}}',
+    ),
+  );
+  expect(report.shard_index).toEqual({
+    tensor_count: 2,
+    shard_count: 2,
+    declared_total_size: "9007199254740993",
+  });
+  expect(report.metadata[0]).toMatchObject({
+    key: "weight_map.a~/b",
+    json_pointer: "/weight_map/a~0~1b",
+    value: "../one.safetensors",
+  });
+  const simple = await readFixtureHeader(
+    Buffer.from('{"weight_map":{"x":"one.safetensors"}}'),
+  );
+  expect(simple.shard_index?.declared_total_size).toBeNull();
+});
+
+it.each([
+  ["{}", "unrecognized"],
+  ['{"weight_map":{}}', "malformed"],
+  ['{"weight_map":[]}', "malformed"],
+  ['{"weight_map":{"x":1}}', "malformed"],
+  ['{"weight_map":{"":"a.safetensors"}}', "malformed"],
+  [
+    '{"weight_map":{"x":"a.safetensors","\\u0078":"b.safetensors"}}',
+    "malformed",
+  ],
+  ['{"weight_map":{"x":"a.bin"}}', "unsupported"],
+  [
+    '{"metadata":{"total_size":-1},"weight_map":{"x":"a.safetensors"}}',
+    "malformed",
+  ],
+  ['{"weight_map":', "malformed"],
+])("refuses invalid shard index %s", async (text, kind) => {
+  const result = await inspectFixtureHeader(Buffer.from(text));
+  expect(result).toMatchObject({ ok: false, error: { failure: { kind } } });
+});
+
+it("distinguishes a safetensors header length starting with a brace from a shard index", async () => {
+  const length = Buffer.alloc(8);
+  length.writeUInt32LE(123);
+  const report = await readFixtureHeader(
+    Buffer.concat([length, Buffer.from("{}".padEnd(123))]),
+  );
+  expect(report.format).toBe("safetensors");
+});
+
+it("refuses an oversized shard index before decoding its contents", async () => {
+  const { path, provider } = await providerAt(Buffer.from('{"weight_map":'));
+  await truncate(path, MODEL_HEADER_BYTES + 1);
+  const result = await provider.inspect({ path, hash: "header" });
+  expect(result).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisResourceConstraintError",
+      reportedLimits: { maximum_header_bytes: MODEL_HEADER_BYTES },
+    },
+  });
+});
+
+it("rejects invalid UTF-8 in a shard index", async () => {
+  const result = await inspectFixtureHeader(
+    Buffer.concat([
+      Buffer.from('{"weight_map":{"'),
+      Buffer.from([0xff]),
+      Buffer.from('":"a.safetensors"}}'),
+    ]),
+  );
+  expect(result).toMatchObject({
+    ok: false,
+    error: { failure: { kind: "malformed" } },
+  });
+});
