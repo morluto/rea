@@ -490,9 +490,10 @@ existing directory completely; differences under a directory that could not be
 listed, or that a truncated walk did not reach, are counted as unconfirmed
 instead. A walk does not enter a directory on another filesystem than its
 root, such as an NFS, sshfs or other FUSE mount under the home directory; the
-limitations list each such mount point. The
-baseline retains every file under the content roots; later checkpoints retain
-every changed file. A change records the file's type, size, mode,
+limitations list each such mount point. At baseline, REA selects observed
+regular files under the content roots for retention. Later checkpoints select
+observed regular-file versions that changed. A deleted file has no new version
+to retain. A change records the file's type, size, mode,
 modification time and, when known, the SHA-256 of its content before and
 after, plus whether it lies in a state directory and whether the application
 held it open. A file is retained only if it is still the version the walk
