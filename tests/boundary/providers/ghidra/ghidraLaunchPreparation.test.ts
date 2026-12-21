@@ -376,7 +376,7 @@ const createProviderHarness = (options: {
         });
         if (!launched.ok) {
           return err(
-            new GhidraSessionError(
+            GhidraSessionError.create(
               launched.error instanceof AnalysisCancelledError
                 ? "cancelled"
                 : "start",

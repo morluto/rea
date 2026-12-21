@@ -158,11 +158,11 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
         header,
         directoryEnd,
         entries,
-        (length) =>
+        (offset, length) =>
           readArtifactFileBytes(
             "godot-pck",
             handle,
-            directoryEnd,
+            offset,
             length,
             header.pack_end,
             signal,

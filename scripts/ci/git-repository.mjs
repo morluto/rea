@@ -5,10 +5,15 @@ const sourcePathsByDestination = (diff) => {
   const fields = diff.split("\0");
   const changes = new Map();
   for (let i = 0; fields[i];) {
-    const status = fields[i++];
+    const [, , oldId, newId, status] = fields[i++].split(" ");
     const path = fields[i++];
     const next = status.startsWith("R") ? fields[i++] : path;
-    changes.set(next, status === "A" || status === "T" ? undefined : path);
+    changes.set(
+      next,
+      status === "A" || status === "T"
+        ? { newId }
+        : { oldPath: path, oldId, newId },
+    );
   }
   return changes;
 };
@@ -17,7 +22,7 @@ export const gitRepository = (cwd = process.cwd()) => {
   const maxBuffer = 512 * 1024 * 1024;
   const git = (...args) =>
     execFileSync("git", args, { cwd, encoding: "utf8" }).trimEnd();
-  const readBlobs = (revision, paths, requests) => {
+  const readBlobs = (revision, paths, requests, limit = maxBuffer) => {
     if (!paths.length) return new Map();
     const output = execFileSync(
       "git",
@@ -25,7 +30,7 @@ export const gitRepository = (cwd = process.cwd()) => {
       {
         cwd,
         input: requests.join("\0") + "\0",
-        maxBuffer,
+        maxBuffer: limit,
       },
     );
     const contents = new Map();
@@ -50,16 +55,21 @@ export const gitRepository = (cwd = process.cwd()) => {
         .filter(Boolean),
     changedSources: (base, staged) => {
       const changes = sourcePathsByDestination(
-        git(
-          "diff",
-          "--name-status",
-          "-z",
-          "--find-renames",
-          "--diff-filter=AMRT",
-          ...(staged ? ["--cached"] : []),
-          "--end-of-options",
-          base,
-          "--",
+        execFileSync(
+          "git",
+          [
+            "diff",
+            "--raw",
+            "--no-abbrev",
+            "-z",
+            "--find-renames",
+            "--diff-filter=AMRT",
+            ...(staged ? ["--cached"] : []),
+            "--end-of-options",
+            base,
+            "--",
+          ],
+          { cwd, encoding: "utf8", maxBuffer },
         ),
       );
       if (!staged) {
@@ -69,7 +79,7 @@ export const gitRepository = (cwd = process.cwd()) => {
           "--others",
           "--exclude-standard",
         ).split("\0"))
-          if (path) changes.set(path, undefined);
+          if (path) changes.set(path, {});
       }
       return changes;
     },
@@ -78,12 +88,8 @@ export const gitRepository = (cwd = process.cwd()) => {
       git("ls-tree", "-r", "-z", "--name-only", revision, "--", ...directories)
         .split("\0")
         .filter(Boolean),
-    readIndex: (paths) =>
-      readBlobs(
-        "index",
-        paths,
-        paths.map((path) => `:0:${path}`),
-      ),
+    readChangedBlobs: (ids, staged) =>
+      readBlobs("diff", ids, ids, staged ? maxBuffer * 2 : maxBuffer),
     readFiles: (revision, paths) => {
       if (!paths.length) return new Map();
       const objects = new Map();

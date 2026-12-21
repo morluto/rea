@@ -5,6 +5,7 @@ import {
   parseUrlQueryParameterNames,
 } from "../recordedTransportUrl.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
+import { isPagingParameter } from "./environmentStatePaging.js";
 import { ENTRY_BYTES, textBytes } from "./webNetworkRouteTemplates.js";
 import type { LateLine, StatePlan } from "./environmentStateGate.js";
 import type { ObservedEntity } from "./environmentStateMerge.js";
@@ -17,18 +18,7 @@ import {
   requestLine,
 } from "./environmentStateRules.js";
 
-const PAGING = new Set([
-  "limit",
-  "offset",
-  "page",
-  "per_page",
-  "perpage",
-  "page_size",
-  "pagesize",
-  "size",
-  "start",
-  "_start",
-  "_end",
+const OTHER_PAGING = new Set([
   "cursor",
   "pagenumber",
   "pageindex",
@@ -38,6 +28,9 @@ const PAGING = new Set([
   "$top",
   "$skip",
 ]);
+
+const isPaging = (name: string): boolean =>
+  isPagingParameter(name) || OTHER_PAGING.has(name.toLowerCase());
 
 export interface LineShape {
   readonly entities: ReadonlyMap<string, string>;
@@ -60,7 +53,7 @@ export const shapesOtherwise = (query: string | null | undefined): boolean =>
 
 const shapingNames = (query: string | null | undefined): string[] =>
   [...new Set(parseUrlQueryParameterNames(query ?? ""))].filter(
-    (name) => !PAGING.has(name.toLowerCase()),
+    (name) => !isPaging(name),
   );
 
 export const lineShapes = (
@@ -268,9 +261,7 @@ const keyBase = (base: readonly (string | null | undefined)[]): KeyBase => {
       for (const value of given) seen.add(value);
     }
   const everywhere = [...values.keys()].filter(
-    (name) =>
-      !PAGING.has(name.toLowerCase()) &&
-      baseValues.every((line) => line.has(name)),
+    (name) => !isPaging(name) && baseValues.every((line) => line.has(name)),
   );
   return { values, everywhere };
 };
@@ -300,7 +291,7 @@ const keysAgainst = (
   for (const query of replayed) {
     const values = queryValues(query);
     for (const [name, given] of values) {
-      if (PAGING.has(name.toLowerCase())) continue;
+      if (isPaging(name)) continue;
       const seen = baseValues.get(name);
       const unseen = given.filter((value) => seen?.has(value) !== true);
       if (seen === undefined) add({ name });

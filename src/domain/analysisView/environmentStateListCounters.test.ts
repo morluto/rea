@@ -108,7 +108,13 @@ it("takes no nested member for a counter unless it equals the number listed", ()
   );
 });
 
-it.each([{ nextCursor: "cursor-2" }, { has_more: true }, { nextPage: 2 }])(
+it.each([
+  { nextCursor: "cursor-2" },
+  { has_more: true },
+  { nextPage: 2 },
+  { hasNextPage: true },
+  { isLastPage: false },
+])(
   "keeps membership recorded when paging metadata says more items follow: %j",
   (pageInfo) => {
     const state = environmentStateViewOf(
@@ -130,17 +136,44 @@ it.each([{ nextCursor: "cursor-2" }, { has_more: true }, { nextPage: 2 }])(
   },
 );
 
+it.each([
+  [{ has_next_page: true }, "recorded"],
+  [{ is_last_page: false }, "recorded"],
+  [{ has_next_page: "true", is_last_page: "false" }, "all"],
+  [{ has_next_page: 1, is_last_page: 0 }, "all"],
+])("uses only boolean page flags at the list root: %j", (flags, membership) => {
+  const state = environmentStateViewOf(
+    timedCaptureEvidence([["GET", "/api/records", { list: SEEDED, ...flags }]]),
+  );
+  expect(state.views.find((view) => view.tool === "get_records")).toMatchObject(
+    {
+      shape: "list",
+      membership,
+    },
+  );
+});
+
 it("keeps completed paging envelopes whole and does not read entity fields as continuation metadata", () => {
   const items = SEEDED.map((item): JsonObject => ({
     ...item,
     nextCursor: "entity-value",
+    hasNextPage: true,
+    isLastPage: false,
   }));
   const state = environmentStateViewOf(
     timedCaptureEvidence([
       [
         "GET",
         "/api/records",
-        { list: items, pageInfo: { nextCursor: null, has_more: false } },
+        {
+          list: items,
+          pageInfo: {
+            nextCursor: null,
+            has_more: false,
+            hasNextPage: false,
+            isLastPage: true,
+          },
+        },
       ],
       ...items.map((item): TimedCaptureRow => [
         "GET",

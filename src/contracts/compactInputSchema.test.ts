@@ -1318,3 +1318,44 @@ it("retains nested array item types when wide alternatives exceed the budget", (
     required: ["code"],
   });
 });
+
+it.each(["$defs", "definitions"])(
+  "inlines sibling references when %s declares a definition named $id",
+  (keyword) => {
+    const mode = { type: "string", enum: ["fast", "full"] };
+    const result = compactAtAdvertisedBudget({
+      type: "object",
+      [keyword]: { $id: { type: "string" }, mode },
+      properties: { selected: { $ref: `#/${keyword}/mode` } },
+    });
+    expect(result.presentation).toBe("inline");
+    expect(result.schema.properties).toEqual({ selected: mode });
+  },
+);
+
+it("distinguishes a property named $id from a resource named properties", () => {
+  const references = new JsonSchemaReferences({
+    properties: {
+      $id: { type: "string" },
+      properties: {
+        $id: "nested.json",
+        properties: { mode: { type: "string" } },
+      },
+    },
+  });
+  expect(
+    references.resolve(references.rootScope, "#/properties/$id"),
+  ).toMatchObject({
+    kind: "target",
+    value: { type: "string" },
+  });
+  expect(
+    references.resolve(
+      references.rootScope,
+      "#/properties/properties/properties/mode",
+    ),
+  ).toEqual({
+    kind: "unresolved",
+    reason: "resource-boundary",
+  });
+});

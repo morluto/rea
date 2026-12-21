@@ -142,14 +142,13 @@ export const hasUf2Block = (prefix: Uint8Array): boolean =>
 export const recognizeUf2 = (
   prefix: Uint8Array,
   fileSize: number,
-):
-  | { readonly state: "recognized" }
-  | { readonly state: "refused"; readonly reason: string }
-  | undefined => {
-  if (hasUf2Block(prefix)) return { state: "recognized" };
-  if (fileSize >= UF2_BLOCK_BYTES || !hasUf2StartMagic(prefix))
-    return undefined;
-  return { state: "recognized" };
+): { readonly state: "recognized" } | undefined => {
+  if (
+    hasUf2Block(prefix) ||
+    (fileSize < UF2_BLOCK_BYTES && hasUf2StartMagic(prefix))
+  )
+    return { state: "recognized" };
+  return undefined;
 };
 
 export const createUf2Decoder = (

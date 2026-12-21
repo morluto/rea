@@ -29,6 +29,7 @@
     "scripts/prepare-reverse-tools-mutation.mjs",
     "scripts/record-catalog-digests.mjs",
     "scripts/verify-package-evidence.mjs",
+    "scripts/verify-rollback-fixture.mjs",
     "scripts/verify/adapter-test-pair-guard.mjs",
     "scripts/verify/bounded-file-reads.mjs",
     "scripts/verify/completeness-ternary-guard.mjs",

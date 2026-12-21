@@ -166,6 +166,16 @@ await test("Turkish guide search finds lowercase tool names and keeps Turkish ca
       origin + "/tr/guides/ghidra-ida-ai-agent/#ida",
     );
   }
+  const guide = page.getByRole("link", { name: /^Ghidra veya IDA’yı / });
+  for (const query of ["IDA’yı", "ida’yı", "ida'yı"]) {
+    await input.fill(query);
+    await status.filter({ hasText: /\S/ }).waitFor({ timeout: 5000 });
+    assert.equal(await guide.count(), 1, `search for "${query}"`);
+    assert.equal(
+      await guide.getAttribute("href"),
+      origin + "/tr/guides/ghidra-ida-ai-agent/",
+    );
+  }
   const csv = page.getByRole("link", { name: /^2\. CSV’nin nerede / });
   for (const query of ["csv'nin", "csv’nin"]) {
     await input.fill(query);
@@ -350,4 +360,138 @@ await test("typed straight quotes match an opening single quotation mark", async
   await page
     .getByRole("link", { name: "Waar gaat ‘Export notes’ naartoe?" })
     .waitFor({ timeout: 3000 });
+});
+
+await test("Arabic guide search matches headings with optional vowel marks", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const origin = "https://rea.tools";
+  await page.route(origin + "/", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: '<!doctype html><html lang="ar"><meta name="guide-search" content="/index.json"><div class="page-heading"><p class="breadcrumb"></p></div>',
+    }),
+  );
+  await page.route(origin + "/i18n.js", (route) => route.abort());
+  await page.route(origin + "/index.json", (route) =>
+    route.fulfill({
+      json: [
+        {
+          title: "Electron",
+          path: "/ar/guides/javascript/",
+          sections: [["تتبّع كود التصدير", "follow"]],
+        },
+      ],
+    }),
+  );
+  await page.goto(origin + "/");
+  await page.addScriptTag({
+    path: fileURLToPath(
+      new URL("public/assets/guide-search.js", import.meta.url),
+    ),
+  });
+  const input = page.getByRole("searchbox");
+  const link = page.getByRole("link");
+  for (const query of ["تتبع كود", "تَتَبَّع كود", "تتبّع كود"]) {
+    await input.fill(query);
+    await page
+      .getByRole("status")
+      .filter({ hasText: /\S/ })
+      .waitFor({ timeout: 3000 });
+    assert.equal(await link.count(), 1, query);
+    assert.equal(await link.textContent(), "تتبّع كود التصدير · Electron");
+    assert.equal(
+      await link.getAttribute("href"),
+      origin + "/ar/guides/javascript/#follow",
+    );
+  }
+  await input.fill("\u064e");
+  await page.getByText("No matching guides").waitFor({ timeout: 3000 });
+  assert.equal(await link.count(), 0);
+});
+
+await test("Persian guide search finds headings without typing a half-space", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const origin = "https://rea.tools";
+  await page.route("**/*", (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (
+      ![
+        "/fa/get-started/",
+        "/fa/guide-search.json",
+        "/assets/guide-search.js",
+      ].includes(pathname)
+    )
+      return route.abort();
+    const file = pathname.endsWith("/") ? pathname + "index.html" : pathname;
+    return route.fulfill({
+      path: fileURLToPath(new URL("_site" + file, import.meta.url)),
+    });
+  });
+  await page.goto(origin + "/fa/get-started/");
+  const input = page.getByRole("searchbox");
+  const link = page.locator('.guide-search a[href$="/#ida"]');
+  for (const query of [
+    "راهاندازی IDA",
+    "راه\u200cاندازی IDA",
+    "راه اندازی IDA",
+  ]) {
+    await input.fill(query);
+    await page
+      .locator(".guide-search [role=status]")
+      .filter({ hasText: /\S/ })
+      .waitFor({ timeout: 3000 });
+    assert.equal(await link.count(), 1, query);
+    assert.ok((await link.textContent()).startsWith("راه\u200cاندازی IDA"));
+    assert.equal(
+      await link.getAttribute("href"),
+      origin + "/fa/guides/ghidra-ida-ai-agent/#ida",
+    );
+  }
+  await input.fill("\u200c");
+  await page.getByText("No matching guides").waitFor({ timeout: 3000 });
+  assert.equal(await page.locator(".guide-search a").count(), 0);
+});
+
+await test("the beginner guide keeps the last contents link reachable on short screens", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 1024, height: 320 },
+    reducedMotion: "reduce",
+  });
+  const guide = "guides/new-to-ai-agents/";
+  const url = "https://rea.tools/" + guide;
+  await page.route("**/*", (route) => {
+    const request = route.request().url();
+    const file = request === url ? guide + "index.html" : "assets/styles.css";
+    if (request !== url && request !== "https://rea.tools/assets/styles.css")
+      return route.abort();
+    return route.fulfill({
+      path: fileURLToPath(new URL(`_site/${file}`, import.meta.url)),
+    });
+  });
+  await page.goto(url);
+  await page
+    .locator(".article-layout")
+    .evaluate((article) => article.scrollIntoView());
+  const entries = page.locator(".contents a");
+  await entries.first().focus();
+  const count = await entries.count();
+  for (let index = 1; index < count; index++) await page.keyboard.press("Tab");
+  const last = entries.last();
+  assert.ok(await last.evaluate((link) => document.activeElement === link));
+  const box = await last.boundingBox();
+  assert.ok(box.y >= 0 && box.y + box.height <= page.viewportSize().height);
+  await page.keyboard.press("Enter");
+  await page.waitForURL(url + "#next", { timeout: 3000 });
 });

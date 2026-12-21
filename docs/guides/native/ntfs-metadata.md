@@ -10,6 +10,12 @@ rea inspect-artifact ./MFT --json
 rea inspect-ntfs-journal ./MFT ./UsnJrnl-J --max-rows 50 --json
 ```
 
+Recognition of an MFT stream reads its leading `FILE` magic and record header.
+A whole file of one to three bytes that matches the start of that magic is
+recognized as `ntfs-mft`; `inspect-artifact` reports it as truncated, with the
+available length and the 42-byte record header it requires. The same prefix in
+a longer file does not establish the format.
+
 MCP accepts absolute local paths:
 
 ```json
@@ -79,6 +85,45 @@ fields are `null`. Their inline extent sample contains at most 16 entries, with
 source offsets, exact signed values, total and omitted counts, and
 `remainingExtents` for the recorded continuation state.
 
+### Check the sequence number on a V2 event
+
+Suppose the acquired MFT contains a verified record at slot 0 with
+sequence number 2. Run `rea inspect-ntfs-journal MFT UsnJrnl-J --json`
+and compare the following V2 references in `rows[].event`.
+
+| `fileReference` (decimal text) | Slot | Sequence | `mft.file.kind` |
+| ------------------------------ | ---- | -------- | --------------- |
+| `"281474976710656"`            | 0    | 1        | `unresolved`    |
+| `"562949953421312"`            | 0    | 2        | `matched`       |
+
+The second event links to `mft.file.record.index: 0` even with the
+default MFT detail limit of zero. Increasing that limit exposes record
+details but cannot resolve the first event's sequence mismatch. Keep
+the full reference when joining rows to avoid assigning an earlier
+event to a later occupant of the slot.
+
+### Locate a fixup mismatch beyond the first 32 headers
+
+The root `format_metadata` in `inspect-artifact MFT --detail complete --json`
+counts fixup mismatches across the stream. For example, take 33 records
+of 1024 bytes each with a bad first sector trailer only in the last record.
+The inventory reports `fixup_mismatch_count: 1`, yet all 32 retained
+headers have `fixups.mismatchSector: null`. The next header index is 32.
+
+If you also have the matching journal, use that index in the paired
+workflow. For a 16-byte journal, start at its end to skip the journal rows.
+
+```sh
+rea inspect-ntfs-journal ./MFT ./UsnJrnl-J --start-file-offset 16 --mft-record-start 32 --mft-record-limit 1 --json
+```
+
+Here `mftMetadata.record_headers[0]` has `index: 32`, `fileOffset: 32768`
+and `fixups.mismatchSector: 0`. Zero identifies the first sector.
+`extentValid: true` describes the record bounds and can coexist with
+the failed fixup and incomplete attribute coverage.
+
+### Page the journal and MFT independently
+
 Follow `nextFileOffset` with MCP `start_file_offset` or CLI `--start-file-offset`.
 Decoding starts at that byte offset without examining preceding bytes.
 Coverage rows count toward `--max-rows`, so a page can contain no events
@@ -86,6 +131,18 @@ and still have a continuation. For example, with 16 bytes of zero padding
 before a V2 record and `--max-rows 1`, the first page contains only a
 padding row. Pass `--start-file-offset 16` from `nextFileOffset` to read
 the event, even if its USN is 1234.
+
+When `mftMetadata.next_record_header_index` is 0, check the detail limit
+before repeating the request. With the default limit of zero, a one-record
+MFT can return `record_headers: []` and a next index of 0 even after the last
+journal event. Reusing that index alone returns the same empty page.
+
+For example, if the journal is 64 bytes long, request the first MFT record
+without replaying the event.
+
+```sh
+rea inspect-ntfs-journal ./MFT ./UsnJrnl-J --start-file-offset 64 --mft-record-start 0 --mft-record-limit 1 --json
+```
 
 For another MFT detail page, select a limit from 1 to 32 and pass
 `mftMetadata.next_record_header_index` as MCP

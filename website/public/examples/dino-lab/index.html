@@ -300,16 +300,19 @@
                   <button type="button" data-dino-jump>Jump ↑</button>
                   <button type="button" data-dino-reset>Restart</button>
                 </div>
-                <label class="dino-speed-label"
-                  >Speed <output data-dino-speed>6.0</output
-                  ><input
+                <div class="dino-speed-label">
+                  <label for="dino-slider">Speed</label>
+                  <output data-dino-speed>6.0</output>
+                  <input
+                    id="dino-slider"
                     type="range"
                     min="2"
                     max="18"
                     step="0.1"
                     value="6"
                     data-dino-slider
-                /></label>
+                  />
+                </div>
                 <label class="dino-auto-label"
                   ><input type="checkbox" data-dino-auto checked /> Use the
                   recovered acceleration rule</label
