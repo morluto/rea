@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { getEventListeners } from "node:events";
 import { open, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -878,6 +879,63 @@ it.each(["close", "cancel"] as const)(
       restore();
       await closing;
       await reader.close();
+    }
+  },
+);
+
+it.each(["completed", "aborted"] as const)(
+  "disposes the iNES region stream abort listener after %s",
+  async (scenario) => {
+    const root = await createTestTempDirectory("rea-ines-stream-abort-");
+    const path = join(root, "source.nes");
+    await writeFile(path, inesFixture());
+    const { handle, reader } = await openBorrowedInesReader(path);
+    const controller = new AbortController();
+    const realAny = AbortSignal.any.bind(AbortSignal);
+    let activeSignal: AbortSignal | undefined;
+    const anySpy = vi
+      .spyOn(AbortSignal, "any")
+      .mockImplementation((signals) => {
+        const composite = realAny(signals);
+        activeSignal = composite;
+        return composite;
+      });
+    let stream: Readable | undefined;
+    let completion: Promise<unknown> | undefined;
+    try {
+      const entries = [];
+      for await (const entry of reader.entries()) entries.push(entry);
+      stream = await reader.open(entries[0]!, controller.signal);
+      anySpy.mockRestore();
+      expect(activeSignal).toBeDefined();
+      expect(
+        getEventListeners(activeSignal!, "abort").some(
+          (listener) =>
+            typeof listener === "function" && listener.name === "onAbort",
+        ),
+      ).toBe(true);
+      completion = finished(stream, { cleanup: true }).catch(
+        (cause: unknown) => cause,
+      );
+      if (scenario === "completed") {
+        stream.resume();
+        expect(await completion).toBeUndefined();
+      } else {
+        await setImmediate();
+        const reason = { caller: "stop paused iNES stream" };
+        controller.abort(reason);
+        expect(await completion).toMatchObject({
+          reason: "cancelled",
+          cause: reason,
+        });
+      }
+      expect(getEventListeners(activeSignal!, "abort")).toEqual([]);
+    } finally {
+      anySpy.mockRestore();
+      stream?.destroy();
+      await completion;
+      await reader.close();
+      await handle.close();
     }
   },
 );

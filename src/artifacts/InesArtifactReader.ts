@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { isAborted } from "../domain/analysisErrorCore.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import {
@@ -184,13 +185,15 @@ export class InesArtifactReader implements ArtifactReader {
     const onAbort = (): void => {
       if (producerComplete && !output.destroyed) output.destroy(failure());
     };
+    const abortSubscription = active.aborted
+      ? (onAbort(), undefined)
+      : addAbortListener(active, onAbort);
     const retired = new Promise<void>((resolve) => {
       output.once("close", () => {
-        active.removeEventListener("abort", onAbort);
+        abortSubscription?.[Symbol.dispose]();
         resolve();
       });
     });
-    active.addEventListener("abort", onAbort, { once: true });
     void this.#scope
       .run(async () => {
         await Promise.all([
