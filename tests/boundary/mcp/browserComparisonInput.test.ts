@@ -43,7 +43,6 @@ async function capturePassivePair(
     }),
   );
   if (!produced.ok) throw produced.error;
-  // Capture order must not turn identical frame identities into a DOM change.
   produced.value.frames = [null, browser.allowedOrigin, ""].map(
     (origin, index) => ({
       frame_id: String(index),

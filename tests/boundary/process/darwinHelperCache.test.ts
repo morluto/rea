@@ -122,7 +122,6 @@ it.skipIf(!posix)(
       const key = await missKey(cache);
       expect(await cache.publish(key, fixture.compiled), name).toBeDefined();
       await corrupt(join(fixture.root, key));
-      // Opening the FIFO must not wait for a writer.
       expect(await fixture.create().lookup(), name).toEqual({
         kind: "unavailable",
       });

@@ -16,7 +16,6 @@ import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_python_wheel";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
 export class PythonWheelService extends ArtifactProviderService<PythonWheelPort> {
   inspect(
     rawInput: unknown,
@@ -40,7 +39,6 @@ export class PythonWheelService extends ArtifactProviderService<PythonWheelPort>
   }
 }
 
-/** A report must stay inside the caller's budgets and count what it lists. */
 const validReport = (
   report: PythonWheel,
   input: Pick<

@@ -35,8 +35,6 @@ try {
   for (const path of request.paths) {
     if (!(await stat(path)).isFile())
       throw new Error(`Test path is not a file: ${path}`);
-    // Ownership follows the filesystem's canonical spelling. Execution keeps
-    // the caller path so exact discovery still rejects excluded symlink aliases.
     const resolvedPath = relative(repository, await realpath(path))
       .split(sep)
       .join("/");
@@ -50,7 +48,6 @@ try {
   let baseCommit;
   if (request.mode === "changed") {
     const base = await run("git", ["merge-base", "HEAD", request.base], true);
-    // Exit 1 means Git resolved both refs but found no common ancestor.
     if (base.code === 1) {
       const shallow = await run(
         "git",
@@ -132,7 +129,6 @@ function run(executable, arguments_, captureStdout = false, supervision) {
       code: signalExitCodes[shutdownSignal],
       stdout: "",
     });
-  // Source-only tests do not require the built Windows Job Object artifact.
   const wrap = supervision === "test" && process.platform !== "win32";
   childOwnsTree = supervision === "existing" || wrap;
   child = spawn(

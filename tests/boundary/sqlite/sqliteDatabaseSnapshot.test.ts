@@ -408,8 +408,6 @@ describe("SQLite snapshot streaming copy and destination isolation", () => {
       open: async (path, flags) => {
         const handle = await open(path, flags);
         if (path === database.path) {
-          // Removing privateRoot after source admission triggers ENOENT on destination
-          // open; duringAcquisition must not blame the source path as container-identity.
           await rm(root, { recursive: true, force: true });
         }
         return handle;

@@ -23,6 +23,7 @@ import {
   AnalysisOutputError,
   AnalysisResourceConstraintError,
   cancelledBy,
+  isAborted,
   OwnerCancellation,
 } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -118,7 +119,7 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
     input: InspectSqliteDatabaseInput,
     options?: ExecutionOptions,
   ): Promise<SqliteOutcome> {
-    if (options?.signal?.aborted)
+    if (isAborted(options?.signal))
       return err(cancelledBy(operation, options.signal));
     if (this.#closed)
       return err(cancelledBy(operation, OwnerCancellation.ownerClosed));
@@ -262,12 +263,12 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
     const workerTimeoutMs =
       input.worker_timeout_ms ?? DEFAULT_SQLITE_WORKER_TIMEOUT_MS;
     try {
-      if (options?.signal?.aborted)
+      if (isAborted(options?.signal))
         throw cancelledBy(operation, options.signal);
       validateSqliteInput(input);
       const retired = await this.#retryCleanup();
       if (!retired.ok) return retired;
-      if (options?.signal?.aborted)
+      if (isAborted(options?.signal))
         throw cancelledBy(operation, options.signal);
       if (this.#closed)
         throw cancelledBy(operation, OwnerCancellation.ownerClosed);
@@ -348,7 +349,7 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
     if (root !== undefined && processOwner !== undefined) {
       const signal = options?.signal;
       const withLateCancellation = (failure: AnalysisError): AnalysisError =>
-        signal?.aborted === true
+        isAborted(signal)
           ? analysisErrorWithCancellation(
               failure,
               cancelledBy(operation, signal),

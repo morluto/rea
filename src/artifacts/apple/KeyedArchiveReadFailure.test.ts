@@ -153,7 +153,6 @@ describe("directory reader entry refusal", () => {
       expect(rejected).toBeInstanceOf(AnalysisAccessDeniedError);
       if (!(rejected instanceof AnalysisAccessDeniedError))
         throw new Error("expected a host access denial");
-      // A denial that left a resource owned must not project as fully cleaned.
       expect(rejected.cleanupIncomplete).toBe(true);
       expect(rejected.cleanupResources).toContain(join(root, selectedPath));
     } finally {

@@ -130,8 +130,6 @@ it("admits the live process-payload validation working set before writing an own
     },
     { immutable: true },
   );
-  // Construct the owner before mocking current headroom; its initial retention
-  // policy must not be confused with this later payload-validation allowance.
   const ledger = new EvidenceLedger();
   expect(ledger.record(capture).ok).toBe(true);
   const owned = ledger.immutableBundle();

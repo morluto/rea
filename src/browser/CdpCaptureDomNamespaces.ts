@@ -50,37 +50,98 @@ interface DomXmlElement {
   readonly xlinkHref: string | undefined;
 }
 
-const xmlDocument = (nodes: DomSnapshotNodes): boolean | undefined => {
+interface IndexedDomTree {
+  readonly children: Map<number, number[]>;
+  readonly roots: number[];
+}
+
+const indexDomTree = (nodes: DomSnapshotNodes): IndexedDomTree => {
+  const children = new Map<number, number[]>();
+  const roots: number[] = [];
+  for (let node = 0; node < nodes.nodeNames.length; node += 1) {
+    const parent = nodes.parents[node];
+    if (parent === undefined) continue;
+    if (parent < 0) roots.push(node);
+    else appendToMapList(children, parent, node);
+  }
+  return { children, roots };
+};
+
+const hasXmlnsDeclaration = (attributes: SnapshotAttributes): boolean => {
+  for (const [attributeName] of attributes)
+    if (xmlnsPrefix(attributeName) !== undefined) return true;
+  return false;
+};
+
+const descendantXmlDocument = (
+  nodes: DomSnapshotNodes,
+  rootIndex: number,
+  children: ReadonlyMap<number, readonly number[]>,
+): boolean | undefined => {
+  const pending = [...(children.get(rootIndex) ?? [])];
+  let unknown = false;
+  while (pending.length > 0) {
+    const node = pending.pop();
+    if (node === undefined) break;
+    const source = svgSourceNode(nodes, node);
+    if (source === undefined) {
+      const nodeType = nodes.nodeTypes[node];
+      if (nodeType === undefined || nodeType === 1 || children.has(node))
+        unknown = true;
+      continue;
+    }
+    if (
+      source.nodeType === 1 &&
+      (source.nodeName.includes(":") || hasXmlnsDeclaration(source.attributes))
+    )
+      return true;
+    for (const child of children.get(node) ?? []) pending.push(child);
+  }
+  return unknown ? undefined : false;
+};
+
+const xmlDocument = (
+  nodes: DomSnapshotNodes,
+): {
+  readonly xml: boolean | undefined;
+  readonly tree: IndexedDomTree | undefined;
+} => {
   const documentIndex = nodes.nodeTypes.findIndex((nodeType) => nodeType === 9);
-  if (documentIndex < 0) return false;
+  if (documentIndex < 0) return { xml: false, tree: undefined };
   if (
     svgSourceNode(nodes, documentIndex) === undefined ||
     nodes.parents[documentIndex] !== -1
   )
-    return undefined;
+    return { xml: undefined, tree: undefined };
   for (let index = 0; index < nodes.nodeTypes.length; index += 1) {
     if (nodes.nodeTypes[index] !== 1) continue;
     if (nodes.parents[index] !== documentIndex) continue;
     const source = svgSourceNode(nodes, index);
-    if (source === undefined) return undefined;
+    if (source === undefined) return { xml: undefined, tree: undefined };
     const name = source.nodeName;
-    if (name === "HTML") return false;
-    if (name === "html" || name.includes(":")) return true;
-    const attributes = source.attributes;
-    for (const [attributeName] of attributes)
-      if (xmlnsPrefix(attributeName) !== undefined) return true;
-    return false;
+    if (name === "HTML") return { xml: false, tree: undefined };
+    if (
+      name === "html" ||
+      name.includes(":") ||
+      hasXmlnsDeclaration(source.attributes)
+    )
+      return { xml: true, tree: undefined };
+    const tree = indexDomTree(nodes);
+    return {
+      xml: descendantXmlDocument(nodes, index, tree.children),
+      tree,
+    };
   }
-  return false;
+  return { xml: false, tree: undefined };
 };
 
 export const createDocumentNamespaceAncestry = (
   nodes: DomSnapshotNodes,
 ): DocumentNamespaceAncestry => {
-  const xml = xmlDocument(nodes);
+  const { xml, tree } = xmlDocument(nodes);
   return {
     xml,
-    xmlElements: xml === true ? resolveXmlElements(nodes) : new Map(),
+    xmlElements: xml === true ? resolveXmlElements(nodes, tree) : new Map(),
   };
 };
 
@@ -136,17 +197,10 @@ type XmlWalkStep =
 
 const resolveXmlElements = (
   nodes: DomSnapshotNodes,
+  indexed: IndexedDomTree = indexDomTree(nodes),
 ): Map<number, XmlElementNamespace> => {
-  const children = new Map<number, number[]>();
-  const pending: XmlWalkStep[] = [];
-  for (let node = 0; node < nodes.nodeNames.length; node += 1) {
-    const parent = nodes.parents[node];
-    if (parent === undefined) continue;
-    if (parent < 0) pending.push({ node });
-    else {
-      appendToMapList(children, parent, node);
-    }
-  }
+  const { children, roots } = indexed;
+  const pending: XmlWalkStep[] = roots.map((node) => ({ node }));
   const bindings = new Map<string, string>();
   const resolved = new Map<number, XmlElementNamespace>();
   while (pending.length > 0) {

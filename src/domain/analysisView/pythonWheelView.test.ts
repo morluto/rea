@@ -117,7 +117,6 @@ it("keeps source coverage and both limitation owners in the retained summary", (
     requires_python: ">=3.9",
     requires_dist_count: 2,
     entry_point_count: 1,
-    // One listed row and two counted past the list bound.
     record_rows_without_member_count: 3,
     native_extension_count: 1,
     content_count: 3,
@@ -125,7 +124,6 @@ it("keeps source coverage and both limitation owners in the retained summary", (
     record_states: { verified: 1, hash_mismatch: 1, no_hash: 1 },
     coverage: { status: "unknown", entries: 3, verified_bytes: 24 },
   });
-  // Member rows stay in the complete parent.
   expect(view.summary).not.toHaveProperty("contents");
   expect(view).toMatchObject({
     parent_evidence_id: input.evidenceId,

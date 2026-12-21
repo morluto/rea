@@ -101,8 +101,6 @@ it("keeps budget fields the caller omitted out of Evidence parameters", async ()
   const resources = createTestArtifactResourceScope();
   const result = await inspectEvtxArchiveEvidence({ path }, resources);
   if (!result.ok) throw new Error(result.error.message);
-  // A caller that selected only the path must not read back REA's resolved
-  // budgets as their own selection.
   expect(result.value.evidence.parameters).toEqual({ path });
 });
 
@@ -152,7 +150,12 @@ it("treats all-zero slots after the declared chunk count as unused space", async
     chunk_count: 1,
     physical_chunk_count: 3,
   });
-  expect(archive.summary).toEqual({ chunks: 1, events: 1, diagnostics: 0 });
+  expect(archive.summary).toEqual({
+    chunks: 1,
+    events: 1,
+    events_without_xml: 1,
+    diagnostics: 0,
+  });
   expect(archive.source_coverage.status).toBe("complete-within-scope");
 });
 

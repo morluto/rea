@@ -1,13 +1,16 @@
+import { assertPackagedSkillRecoveryPinned } from "./lib/packaged-skill.mjs";
 import { importVerifierSource } from "./lib/verifier-source-loader.mjs";
 
 import { access, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { PRODUCT_IDENTITY } from "../dist/identity.js";
 import { DEFAULT_CATALOG_IDENTITY } from "../dist/contracts/catalog/catalogIdentity.js";
 
 import { parseTarListing } from "./lib/verify-package-listing.mjs";
 import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
 import { verifyPackedBridge } from "./verify-packed-bridge.mjs";
 import {
+  packPluginPlatforms,
   pluginPackageMetadata,
   pluginPlatformPackages,
 } from "./lib/plugin-package.mjs";
@@ -17,7 +20,6 @@ const { parseSkillManifestMetadata } = await importVerifierSource(
   import.meta.url,
 );
 
-/** Create a tarball and assert production packaging constraints. */
 export async function verifyPackagePack({ root, workspace, commands }) {
   const packDirectory = join(workspace, "pack");
   const stagingDirectory = join(workspace, "plugin-package");
@@ -30,8 +32,6 @@ export async function verifyPackagePack({ root, workspace, commands }) {
     (await commands.execNpm(["pack", "--dry-run", "--json"], { cwd: root }))
       .stdout,
   );
-  // Reuse npm's file selection, then project metadata in an owned directory.
-  // Source files and the development lock are never rewritten by packaging.
   const copyPlan = files.map(({ path }) => {
     const source = resolve(root, path);
     const contained = relative(root, source);
@@ -63,19 +63,15 @@ export async function verifyPackagePack({ root, workspace, commands }) {
     join(stagingDirectory, "npm-shrinkwrap.json"),
     `${JSON.stringify(shrinkwrap, null, 2)}\n`,
   );
-  // Materialize exactly the locked runtime tree without executing installers.
   await commands.installWithoutScripts(
     "ci",
     ["--omit=dev", "--no-audit", "--no-fund"],
     { cwd: stagingDirectory },
   );
-  // npm ci filters foreign-platform optional packages. Include the exact locked
-  // native archives every supported host needs (PTY, XZ decoder, ...), without
-  // re-resolving the installed dependency tree.
-  const platformPackages = pluginPlatformPackages(shrinkwrap);
+  const missing = [];
   const platformDirectory = join(workspace, "plugin-platform-packages");
   await mkdir(platformDirectory);
-  for (const locked of platformPackages) {
+  for (const locked of pluginPlatformPackages(shrinkwrap)) {
     const destination = join(stagingDirectory, locked.path);
     if (
       await access(destination).then(
@@ -87,29 +83,19 @@ export async function verifyPackagePack({ root, workspace, commands }) {
       )
     )
       continue;
-    const [archive] = JSON.parse(
-      (
-        await commands.execNpm(
-          [
-            "pack",
-            "--ignore-scripts",
-            "--json",
-            "--pack-destination",
-            platformDirectory,
-            `${locked.name}@${locked.version}`,
-          ],
-          { cwd: platformDirectory },
-        )
-      ).stdout,
-    );
-    if (archive.integrity !== locked.integrity)
-      throw new Error(
-        `Plugin platform archive differs from the lock: ${locked.name}`,
-      );
+    missing.push(locked);
+  }
+  const archives = await packPluginPlatforms(
+    missing,
+    platformDirectory,
+    commands,
+  );
+  for (const { path, filename } of archives) {
+    const destination = join(stagingDirectory, path);
     await mkdir(destination, { recursive: true });
     await commands.exec("tar", [
       "-xzf",
-      join(platformDirectory, archive.filename),
+      join(platformDirectory, filename),
       "-C",
       destination,
       "--strip-components=1",
@@ -158,6 +144,8 @@ export async function verifyPackagePack({ root, workspace, commands }) {
   const readPackedJson = async (archivePath) =>
     JSON.parse(await readPackedText(archivePath));
   const packedManifest = await readPackedJson("package/package.json");
+  if (packedManifest.name !== PRODUCT_IDENTITY.packageName)
+    throw new Error("Packed package name differs from the product identity");
   if (packedManifest.mcpName !== "io.github.morluto/rea")
     throw new Error("package did not retain its MCP Registry ownership marker");
   const packedLock = await readPackedJson("package/npm-shrinkwrap.json");
@@ -289,13 +277,11 @@ export async function verifyPackagePack({ root, workspace, commands }) {
     throw new Error("Plugin metadata must not register a project MCP server");
   if (!packedFileSet.has("package/scripts/plugin-mcp-launcher.mjs"))
     throw new Error("Packaged plugin launcher is missing");
-  if (
-    skill.includes(`${packedManifest.name}@latest`) ||
-    !skill.includes(`${packedManifest.name}@${packedManifest.version}`)
-  )
-    throw new Error(
-      "Packaged plugin skill recovery is not pinned to the shipped runtime",
-    );
+  assertPackagedSkillRecoveryPinned(
+    skill,
+    `${packedManifest.name}@latest`,
+    `${packedManifest.name}@${packedManifest.version}`,
+  );
   await verifyPackedBridge({ tarball, packedFiles, commands });
-  return { tarball };
+  return { tarball, installSpec: `${packedManifest.name}@${tarball}` };
 }

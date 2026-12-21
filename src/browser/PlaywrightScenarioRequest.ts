@@ -33,14 +33,12 @@ import { errorMessage } from "../kernel/errorMessage.js";
 
 type RequestAction = Extract<BrowserScenarioAction, { action: "request" }>;
 
-/** What the page's fetch returned; a redirect is not followed, so its status is unknown. */
 type PageResponse =
   | { readonly status: number; readonly body?: string }
   | { readonly redirected: true }
   | { readonly left: string }
   | { readonly error: string };
 
-/** A request step that could not be sent or did not answer as expected. */
 class ScenarioRequestError extends Error {
   override readonly name = "ScenarioRequestError";
 }
@@ -60,7 +58,6 @@ interface PageValueStep {
   readonly secrets: BrowserScenarioSecrets;
 }
 
-/** Read a value from the page, a cookie or a local storage entry, and redact it from later records under a label. */
 const readPageValue = async (
   step: PageValueStep,
   value: Extract<
@@ -129,7 +126,6 @@ const readPageValue = async (
   return read;
 };
 
-/** One part of Basic credentials: a literal, secret or saved value, or a value read from the page. */
 const credentialPart = (
   step: PageValueStep,
   part: BrowserScenarioCredentialPart,
@@ -139,7 +135,6 @@ const credentialPart = (
     ? readPageValue(step, part, label)
     : step.secrets.value(part);
 
-/** Resolve one header value; values read from the page, and credentials built from them, are redacted from later records. */
 const headerValue = async (
   step: PageValueStep,
   header: BrowserScenarioRequestHeader,
@@ -166,13 +161,11 @@ const headerValue = async (
   return readPageValue(step, value, label);
 };
 
-/** Append admitted query entries after any literal query the path carries, leaving that query as written. */
 const withQuery = (
   url: URL,
   entries: readonly (readonly [string, string])[],
 ): string => {
   if (entries.length === 0) return url.href;
-  // fetch drops the fragment; cut it at its "#" even when nothing follows it.
   const hash = url.href.indexOf("#");
   const base = hash < 0 ? url.href : url.href.slice(0, hash);
   const separator = !base.includes("?")
@@ -193,24 +186,16 @@ const withQuery = (
   return `${base}${separator}${added}`;
 };
 
-/** What a request step sends: the URL, the origin it must be sent from, and the call. */
 interface PageRequest {
   readonly url: string;
   readonly origin: string;
   readonly method: string;
   readonly headers: [string, string][];
   readonly body: string | undefined;
-  /**
-   * The step deadline on the page's wall clock. The host keeps a monotonic
-   * deadline and converts what is left of it when the request is built,
-   * because the page cannot read the host's monotonic clock.
-   */
   readonly deadlineEpochMs: number | undefined;
-  /** Return the response text up to this many characters, for a step that saves values from it. */
   readonly readLimit: number | undefined;
 }
 
-/** Send the request with the page's own fetch, from the page's main world, and read the whole answer. */
 const sendFromPage = (
   page: Page,
   request: PageRequest,
@@ -237,8 +222,6 @@ const sendFromPage = (
         : request.deadlineEpochMs - Date.now();
     if (remaining !== undefined && remaining <= 0)
       return { error: "The request ran out of time before it was sent." };
-    // This callback runs in the page, which cannot reach REA's modules, so
-    // its abort reasons are page-native DOMExceptions defined here.
     const controller = new AbortController();
     const timer =
       remaining === undefined
@@ -264,11 +247,8 @@ const sendFromPage = (
       });
       if (answer.type === "opaqueredirect") return { redirected: true };
       if (request.readLimit !== undefined) {
-        // Keep the text only up to the limit, so a large answer is never held whole.
         const reader = answer.body?.getReader();
         if (reader === undefined) return { status: answer.status, body: "" };
-        // This callback runs in the page, where REA's modules are absent, so
-        // the fatal decoder stays inline; strictUtf8Decoder cannot be reached.
         const decoder = new TextDecoder("utf-8", {
           fatal: true,
           ignoreBOM: true,
@@ -311,11 +291,6 @@ const sendFromPage = (
     }
   }, request);
 
-/**
- * Send one request from the page with its own fetch, cookies and session, as
- * the application's frontend would, and read the whole response so the
- * capture can record it. The page must be on the scenario's start origin.
- */
 export const performScenarioRequest = async (input: {
   readonly page: Page;
   readonly action: RequestAction;
@@ -377,7 +352,6 @@ export const performScenarioRequest = async (input: {
   );
   if (action.json !== undefined && !hasContentType)
     appendHeader("content-type", "application/json");
-  // A step the boundary abandoned, or whose time ran out while values were read, sends nothing.
   if (signal?.aborted === true || deadline?.expired() === true)
     throw new ScenarioRequestError(
       `Request step ${action.step_id} ran out of time before its request was sent.`,
@@ -416,9 +390,6 @@ export const performScenarioRequest = async (input: {
     envelopeLimit
   )
     throw requestEnvelopeError();
-  // The browser can queue evaluate behind a busy page. Keep a host-side gate
-  // until that evaluation settles, including after the step boundary stops
-  // waiting. A queued fetch then observes live cancellation at dispatch.
   const dispatchUrl = new URL(target);
   dispatchUrl.hash = "";
   const matches = (url: URL): boolean => url.href === dispatchUrl.href;
@@ -502,10 +473,8 @@ export const performScenarioRequest = async (input: {
   }
 };
 
-/** A URL path segment a URL parser drops or folds into its parent: `.`, `..` or a percent-encoded spelling of one. */
 const DOT_SEGMENT = /^(?:\.|%2e){1,2}$/iu;
 
-/** A path or URL with its `placeholder`s filled, each value percent-encoded; a request path's are spelled as written. A filled path segment a URL path would drop as a dot segment fails the step. */
 export const withSavedPlaceholders = (
   text: string,
   secrets: BrowserScenarioSecrets,
@@ -539,7 +508,6 @@ export const withSavedPlaceholders = (
     });
   const pathEnd = text.search(/[?#]/u);
   const path = pathEnd < 0 ? text : text.slice(0, pathEnd);
-  // WHATWG special URLs treat literal backslashes as path separators too.
   const filledPath = path.replace(/[^/\\]+/gu, (segment) => {
     const filled = fill(segment);
     if (filled !== segment && DOT_SEGMENT.test(filled))
@@ -551,8 +519,6 @@ export const withSavedPlaceholders = (
   return filledPath + (pathEnd < 0 ? "" : fill(text.slice(pathEnd)));
 };
 
-/** Whether a request a UI step triggered is the one its `save_response` names: method, start origin, and path with `{*}` matching one segment. */
-/** A `save_response` path's segments as a browser spells a URL path, percent-encoded as its URL parser would, `{*}` kept. */
 const pathPattern = (path: string): readonly string[] => {
   const pathname = path.split("?")[0]!;
   let wildcard = "~rea-wildcard~";
@@ -582,7 +548,6 @@ const namesResponse = (
   );
 };
 
-/** Publication must still belong to the step after its last asynchronous boundary. */
 const assertResponseSaveActive = (
   stepId: string,
   deadline: Deadline | undefined,
@@ -594,7 +559,6 @@ const assertResponseSaveActive = (
     );
 };
 
-/** Settle as the work does, or fail the step once its deadline passes or it is cancelled, so late work saves nothing. */
 const beforeStepEnds = <T>(
   work: Promise<T>,
   stepId: string,
@@ -639,17 +603,11 @@ const beforeStepEnds = <T>(
     );
   });
 
-/** A UI step's wait for the response its `save_response` names: `saved` waits and saves, `stop` stops watching requests. */
 export interface SavedResponseWait {
   readonly saved: () => Promise<void>;
   readonly stop: () => void;
 }
 
-/**
- * Observe a new matching response while the UI step waits; matching does not prove action causality.
- * Requests already running are excluded. Competing requests observed before binding are ambiguous.
- * The step still requires a 2xx JSON response within its timeout or the page's default timeout.
- */
 export const awaitSavedResponse = (
   page: Page,
   step: {
@@ -682,7 +640,6 @@ export const awaitSavedResponse = (
     (response) => started.has(response.request()),
     timeout === undefined ? {} : { timeout },
   );
-  // The step may fail before it waits; the rejection is reported by the wait, or not at all.
   waiting.catch(() => undefined);
   const saved = async (): Promise<void> => {
     let response: Awaited<typeof waiting>;
@@ -727,7 +684,6 @@ const requestEnvelopeError = (): ScenarioRequestError =>
     "Expanded request envelope exceeds the current heap/string serialization allowance; reduce repeated values or raise the parent Node heap and restart.",
   );
 
-/** Count serialization expansion without allocating substituted strings or their serialized copies. */
 const admitSavedJson = (
   value: JsonValue,
   secrets: BrowserScenarioSecrets,
@@ -792,10 +748,6 @@ const admitSavedJson = (
   visit(value);
 };
 
-/**
- * The step's JSON body with its `{saved:name}` placeholders filled: a string that is only a placeholder becomes the
- * saved value, keeping its JSON type, and a placeholder inside a longer string is filled as text.
- */
 const withSavedJson = (
   value: unknown,
   secrets: BrowserScenarioSecrets,
@@ -820,7 +772,6 @@ const withSavedJson = (
   return value;
 };
 
-/** Save the values a step names from a JSON response, for later steps. */
 const saveValues = (
   stepId: string,
   body: string | Uint8Array | undefined,

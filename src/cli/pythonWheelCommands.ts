@@ -7,7 +7,6 @@ import { registerContractCommand } from "./contractCommand.js";
 import { deliverWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
-/** Inspect operator-selected Python wheels through the same shared workflow as MCP. */
 export const registerPythonWheelCommands = (
   cli: CliInstance,
   logger: Logger,

@@ -96,7 +96,8 @@ export class AndroidBootImageArtifactReader extends PositionalArtifactReader<And
       tableResult.degraded ||
       footerResult.degraded ||
       header.unexposedLayoutBytes ||
-      tableResult.table?.unexposedSectionBytes === true;
+      tableResult.table?.unexposedSectionBytes === true ||
+      footerResult.avb.undecodedTrailingBytes > 0;
     return {
       entries: [...entries.values()],
       formatMetadata: toMetadata(header, footerResult.avb, plans.length),
@@ -144,6 +145,7 @@ export class AndroidBootImageArtifactReader extends PositionalArtifactReader<And
     const table = parseVendorRamdiskTable(bytes, {
       entryCount: header.vendorRamdiskTableEntryCount,
       entrySize: header.vendorRamdiskTableEntrySize,
+      tableOffset: range.offset,
       sectionOffset: section.offset,
       sectionSize: section.size,
     });

@@ -1128,7 +1128,7 @@ const buildBridgeProbeSource = (bridgeSource: string): string => {
     extractBridgeSlice(
       bridgeSource,
       "    private final class FunctionBoundaryLimitations {",
-      "    /**\n     * Ghidra's Non-Returning Functions",
+      "    private boolean discoveredNoReturn(",
     ),
     extractBridgeSlice(
       bridgeSource,

@@ -76,6 +76,62 @@ const manyProductiveFrames = (count: number): Buffer => {
   return bytes;
 };
 
+it("reports a zero attribute name without decoding facts from its malformed table", async () => {
+  const result = await inspect(
+    elfDebugImage({
+      abbrev: compileUnitAbbrev([
+        { name: 0, form: 0x0b },
+        { name: 0x03, form: 0x08 },
+      ]),
+      info: compileUnit({
+        attributes: [Buffer.from([0x7f]), Buffer.from("main.c\0")],
+      }),
+    }),
+  );
+  if (!result.ok) throw result.error;
+  expect(result.value).toMatchObject({
+    total_units: 1,
+    coverage: { status: "complete", reason: null },
+    units: [
+      {
+        die_complete: false,
+        name: { state: "unknown", value: null },
+        issues: [
+          {
+            code: "abbrev_malformed",
+            detail: expect.any(String),
+          },
+        ],
+      },
+    ],
+  });
+});
+
+it("keeps a zero form incomplete and accepts an unknown nonzero attribute", async () => {
+  for (const attribute of [
+    { name: 0x25, form: 0 },
+    { name: 0x2001, form: 0x0b },
+  ]) {
+    const valid = attribute.form !== 0;
+    const result = await inspect(
+      elfDebugImage({
+        abbrev: compileUnitAbbrev([attribute, { name: 0x03, form: 0x08 }]),
+        info: compileUnit({
+          attributes: [Buffer.from([0x7f]), Buffer.from("main.c\0")],
+        }),
+      }),
+    );
+    if (!result.ok) throw result.error;
+    const unit = result.value.units[0]!;
+    expect(unit.die_complete).toBe(valid);
+    expect(unit.name).toEqual({
+      state: valid ? "present" : "unknown",
+      value: valid ? "main.c" : null,
+    });
+    expect(unit.issues.length === 0).toBe(valid);
+  }
+});
+
 it("cancels a many-frame compressed DWARF section", async () => {
   const plain = Buffer.alloc(32, 0x61);
   const header = elfCompressedBody(plain, "zstd").subarray(0, 24);
@@ -484,9 +540,6 @@ it("rejects PE long section names when PointerToSymbolTable is zero", async () =
     { name: "/32", body: named.info },
     { name: ".debug_abbrev", body: named.abbrev },
   ]);
-  // With PointerToSymbolTable == 0 and NumberOfSymbols == 0, offset 0 holds
-  // "MZ\0\0" (0x00005A4D = 23117). Padding the image past 23117 bytes and
-  // placing ".debug_info\0" at DOS header offset 32 must not resolve /32.
   const zeroCount = Buffer.alloc(Math.max(base.length, 0x5a4d + 4));
   base.copy(zeroCount);
   zeroCount.write(".debug_info\0", 32, "latin1");

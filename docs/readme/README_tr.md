@@ -154,6 +154,9 @@ donanım yazılımlarını ve kaydedilmiş çalışma zamanı ile ağ etkinliği
 [Desteklenen hedefler ve gereksinimler](../reference/supported-targets.md)
 belgesine ve [rehberlere](https://rea.tools/tr/guides/) bakın.
 
+Ajanınız bir programın içine o çalışırken de bakabilir; örneğin Frida ile ya da
+Linux'ta GDB veya Rizin ile programın belleğini okuyabilir.
+
 <a id="choosing-a-deep-analysis-provider"></a>
 
 Yerel kodu kaynak koda çevirmek (decompile) için hedef biçiminizi ve işletim

@@ -10,7 +10,6 @@ const comparableLoadImage = (value) => ({
   },
 });
 
-/** Compare CLI and MCP load images while ignoring session-specific snapshot names. */
 export const assertGhidraLoadImagesEqual = (actual, expected) => {
   assert.deepEqual(comparableLoadImage(actual), comparableLoadImage(expected));
 };

@@ -192,6 +192,25 @@ describe("controller arguments", () => {
       timed_out: false,
     });
 
+  it("reads the final JSON object after a large controller log", async () => {
+    const log = "progress\r\n".repeat(120000);
+    const read = (last: string) =>
+      runBuildController(
+        {
+          exec: async () => ({
+            ...(await emptyControllerReply()),
+            stdout: log + last + "\r\n \n",
+          }),
+          homeFiles: () => Promise.resolve(new Map()),
+          redacted: (text) => text,
+        },
+        "list",
+        {},
+        { timeoutS: 1 },
+      );
+    await expect(read('{"done":true}')).resolves.toEqual({ done: true });
+    await expect(read("{}\ninvalid")).rejects.toThrow("without answering");
+  });
   it("splits a full start request so each argument fits Linux and the pieces join back", async () => {
     const launchArguments = Array.from({ length: 32 }, () => "a".repeat(4096));
     const payload = {

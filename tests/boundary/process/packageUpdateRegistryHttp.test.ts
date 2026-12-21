@@ -1,3 +1,4 @@
+import { hash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { request, type IncomingHttpHeaders } from "node:http";
 import { join } from "node:path";
@@ -144,6 +145,11 @@ it.each([
     expect(JSON.parse(reply.body) as unknown).toMatchObject({
       name: "rea-agents",
       "dist-tags": { latest: "6.0.0" },
+      versions: {
+        "6.0.0": {
+          dist: { integrity: `sha512-${hash("sha512", "archive", "base64")}` },
+        },
+      },
     });
   else expect(reply.body).toBe(body);
 });
@@ -165,18 +171,25 @@ it("returns upstream failures as plain text and preserves the original failure",
   });
 });
 
-it("lets npm retry a registry connection reset without aborting the verifier", async () => {
-  const reset = new TypeError("fetch failed", {
-    cause: Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }),
-  });
-  const upstream = vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(reset);
-  onTestFinished(() => upstream.mockRestore());
+it.each([
+  ["ECONNRESET", 502, "npm registry connection reset"],
+  ["UND_ERR_CONNECT_TIMEOUT", 504, "npm registry connection timed out"],
+] as const)(
+  "lets npm retry %s without aborting the verifier",
+  async (code, status, body) => {
+    const failure = new TypeError("fetch failed", {
+      cause: Object.assign(new Error("upstream connection failed"), { code }),
+    });
+    const upstream = vi.spyOn(globalThis, "fetch").mockRejectedValue(failure);
+    onTestFinished(() => upstream.mockRestore());
 
-  const reply = await registryRequest("/unlisted");
+    const reply = await registryRequest("/unlisted");
 
-  expect(reply).toMatchObject({
-    status: 502,
-    headers: { "content-type": "text/plain; charset=utf-8" },
-    body: "npm registry connection reset",
-  });
-});
+    expect(upstream).toHaveBeenCalledTimes(1);
+    expect(reply).toMatchObject({
+      status,
+      headers: { "content-type": "text/plain; charset=utf-8" },
+      body,
+    });
+  },
+);

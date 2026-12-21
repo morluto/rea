@@ -52,6 +52,7 @@ import {
   cancelledBy,
   carriedReason,
   unsupportedTarget,
+  isAborted,
 } from "../../domain/analysisErrorCore.js";
 import {
   projectAnalysisError,
@@ -213,7 +214,7 @@ export class PwntoolsDecoder<
     inspect: () => Promise<Result<Report, AnalysisError>>,
     options?: ExecutionOptions,
   ): Promise<Result<Report, AnalysisError>> {
-    if (options?.signal?.aborted)
+    if (isAborted(options?.signal))
       return Promise.resolve(
         err(cancelledBy(this.profile.operation, options?.signal)),
       );
@@ -225,7 +226,7 @@ export class PwntoolsDecoder<
     });
     const operation = this.#tail.then(() => {
       this.#admissions.settle(key, "admitted");
-      if (options?.signal?.aborted)
+      if (isAborted(options?.signal))
         return err(cancelledBy(this.profile.operation, options?.signal));
       return this.#closing ? err(this.#closedError()) : inspect();
     });
@@ -338,7 +339,7 @@ export class PwntoolsDecoder<
         ),
       );
     try {
-      if (options?.signal?.aborted)
+      if (isAborted(options?.signal))
         throw cancelledBy(OPERATION, options.signal);
       if (!pwntoolsHostSupported(this.host.platform, this.host.architecture)) {
         const requirement = pwntoolsHostRequirement(
@@ -427,7 +428,7 @@ export class PwntoolsDecoder<
         });
       } catch (cause: unknown) {
         if (
-          options?.signal?.aborted === true &&
+          isAborted(options?.signal) &&
           cause !== options.signal.reason &&
           isAbortOf(cause, options.signal)
         )

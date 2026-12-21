@@ -22,7 +22,6 @@ const { BROWSER_DEVTOOLS_STARTUP_TIMEOUT_MS } = await importVerifierSource(
   import.meta.url,
 );
 
-/** Verify real Chrome capture → export → original compiler point through packaged CLI/MCP. */
 export async function verifyBrowserSourceMap(
   executable,
   entrypoint = fileURLToPath(new URL("../rea.mjs", import.meta.url)),
@@ -59,7 +58,6 @@ export async function verifyBrowserSourceMap(
           entrypoint,
           ...(await completeEvidenceCliArguments([...args, "--json"])),
         ],
-        // Allow the shared cold-start budget plus capture, cleanup and delivery.
         { env, timeout: 120_000, maxBuffer: 16 * 1024 * 1024 },
       );
       return parseEvidence(JSON.parse(stdout));

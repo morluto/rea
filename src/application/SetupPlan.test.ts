@@ -166,8 +166,6 @@ it.each([
     expect(discovery.clientStates).toEqual([
       expect.objectContaining({ detected: true, status, configured: false }),
     ]);
-    // Setup refuses a registration it does not own, so the picker must not
-    // start with it selected.
     expect(discovery.pickerClientIds).toEqual([]);
   },
 );

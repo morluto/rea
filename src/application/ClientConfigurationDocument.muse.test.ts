@@ -16,11 +16,6 @@ const parsed = (text: string) => {
   return result.value;
 };
 
-/**
- * Muse Code disables MCP for a session when `settings.json` holds both the
- * canonical `mcpServers` table and the legacy `mcp_servers` table, so a
- * registration into either one would be silently ignored.
- */
 describe("Muse Code settings", () => {
   it("reads servers from the canonical table", () => {
     const document = parsed(
@@ -57,9 +52,6 @@ describe("Muse Code settings", () => {
   });
 });
 
-/**
- * Fresh registrations use the canonical explicit selector.
- */
 describe("Muse Code registration launcher entry", () => {
   it("carries the stdio type a fresh row needs", () => {
     expect(clientRegistrationLauncherEntry("muse", ["rea", "mcp"])).toEqual({
@@ -70,11 +62,6 @@ describe("Muse Code registration launcher entry", () => {
   });
 });
 
-/**
- * Muse Code requires `schema_version: 1`. A document that does not carry
- * one yet is written with it, so setup cannot produce a settings file the
- * client refuses to load.
- */
 describe("Muse Code write fragment", () => {
   const written = (text: string) => {
     const parsed = parseClientConfiguration(text, "muse");
@@ -105,10 +92,6 @@ describe("Muse Code write fragment", () => {
   );
 });
 
-/**
- * A removal path establishes ownership from either table, so it reads an
- * ambiguous document instead of refusing it; only a write must choose one.
- */
 describe("Muse Code dual-table documents", () => {
   const dual =
     '{"schema_version":1,"mcpServers":{"rea":{"type":"stdio","command":"rea"}},"mcp_servers":{}}';
@@ -124,16 +107,11 @@ describe("Muse Code dual-table documents", () => {
     const preserved = parseClientConfiguration(dual, "muse", "preserve");
     expect(preserved.ok).toBe(true);
     if (!preserved.ok) return;
-    // The owned row is visible, so uninstall can establish ownership and remove it.
     expect(Object.keys(preserved.value.servers)).toEqual(["rea"]);
     expect(preserved.value.document.mcp_servers).toEqual({});
   });
 });
 
-/**
- * A removal must see the row wherever it is stored, so a preserved dual-table
- * document exposes the legacy rows beside the canonical ones.
- */
 it("exposes a legacy-only row to a removal read", () => {
   const preserved = parseClientConfiguration(
     '{"schema_version":1,"mcpServers":{},"mcp_servers":{"rea":{"type":"stdio","command":"rea"}}}',
@@ -145,11 +123,6 @@ it("exposes a legacy-only row to a removal read", () => {
   expect(Object.keys(preserved.value.legacyServers)).toEqual(["rea"]);
 });
 
-/**
- * Unsupported version values cannot be written. A stored string is
- * refused by a write instead of being preserved and reported as success, while a
- * removal still reads the document for its tables.
- */
 describe("Muse Code schema version type", () => {
   const stringVersion = '{"schema_version":"1","mcpServers":{}}';
 

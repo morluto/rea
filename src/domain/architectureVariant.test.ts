@@ -76,8 +76,6 @@ describe("architecture variant vocabulary", () => {
 });
 
 describe("persisted architecture variant names", () => {
-  // Saved segments Evidence and snapshots carry these names. Retiring one from
-  // the input table must not make that Evidence unreadable.
   it.each([
     "armv6-m",
     "armv7-m",

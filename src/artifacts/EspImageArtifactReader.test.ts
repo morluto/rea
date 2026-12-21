@@ -30,7 +30,6 @@ import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInv
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
 
 const APP = espImage({ segments: ESP32C3_APP_SEGMENTS });
-// An erased slot between two blocks must not hide the later block.
 const SIGNED = signedEspImage(APP, ["rsa", null, "ecdsa-p256"]);
 
 const writeImage = async (bytes: Uint8Array, name = "app.bin") => {
@@ -370,6 +369,48 @@ it("refuses a named ESP8266 image whose header does not admit one", async () => 
       selectedRootFormat: "esp8266-image",
     }),
   ).rejects.toMatchObject({ reason: "unavailable" });
+});
+
+it("reports an ESP image cut inside its header as truncated", async () => {
+  await expect(
+    scanCanonicalArtifactInventory(await writeImage(APP.subarray(0, 23))),
+  ).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      format: "esp-image",
+      offset: 0,
+      field: "header",
+      extent: { availableBytes: 23, requiredBytes: 24 },
+    },
+  });
+});
+
+it("keeps a short x86 jump stub out of ESP inventory", async () => {
+  const x86 = Buffer.from([
+    0xe9, 0x06, 0, 0, 0, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0xc3,
+  ]);
+  const inventory = await scanCanonicalArtifactInventory(await writeImage(x86));
+  expect(inventory.manifest.root_format).toBe("file");
+});
+
+it("reports a named ESP8266 image cut inside its header as truncated", async () => {
+  const header = Buffer.alloc(7);
+  header[0] = 0xe9;
+  await expect(
+    scanCanonicalArtifactInventory(await writeImage(header), {
+      selectedRootFormat: "esp8266-image",
+    }),
+  ).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      format: "esp8266-image",
+      offset: 0,
+      field: "header",
+      extent: { availableBytes: 7, requiredBytes: 8 },
+    },
+  });
 });
 
 it("extracts byte-exact ESP8266 segments", async () => {

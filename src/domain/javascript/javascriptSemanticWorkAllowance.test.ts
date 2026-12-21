@@ -12,11 +12,6 @@ import {
   javaScriptMemberMutationRefusal,
 } from "./javascriptSemanticWorkAllowance.js";
 
-/**
- * Conditional self-selections before one member write (#8294). Each selection
- * multiplies the alias histories the write must follow: 8 selections exhausted
- * a 1 GiB heap before the phase had a work allowance.
- */
 const selections = (count: number): string =>
   [
     "function probe(input, env) { var m; if (env.first) m = env.first.info;",
@@ -67,8 +62,6 @@ it("charges module-acquisition aliases to the selected phase allowance", () => {
 it.each([8, 32])(
   "answers %i self-selections conservatively instead of refusing the source",
   (count) => {
-    // One write's alias histories outgrow its query budget; that query is
-    // answered by escaping whole objects and the source's facts remain.
     const ir = analyzeJavaScriptSemantics(selections(count));
     expect(ir.coverage).toMatchObject({
       status: "partial",

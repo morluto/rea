@@ -2,6 +2,7 @@ import { unknownTarget } from "../../domain/targetIdentity.js";
 import type { DesktopViewPolicyInput } from "../../domain/desktop/desktopViewPolicy.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { exportedStateFiles } from "../../domain/desktop/appExport.js";
+import { withinRoots } from "../../domain/desktop/appExportUnowned.js";
 import { DRAFT_PROMPT } from "../../domain/desktop/appTask.js";
 import {
   withheldFiles,
@@ -92,7 +93,8 @@ const draft = async (
         "Take the step the refusal names: mark the missing or misordered sign-in checkpoint, capture again when a walk may have missed a file, or name only captured paths under the app's home directory. Then draft the task again.",
       conformsToInputContract: true,
     });
-  const held = (home: string) => isWithinAny(home, withheld.value);
+  const held =
+    withheld.value.length === 0 ? () => false : withinRoots(withheld.value);
   const drafted = draftTaskFiles(
     files,
     (home) => isWithinAny(home, paths) && !held(home),

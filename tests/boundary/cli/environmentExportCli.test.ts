@@ -354,7 +354,7 @@ const HOST_PATH_MAX: Partial<Record<NodeJS.Platform, number>> = {
 };
 
 cliTest.skipIf(HOST_PATH_MAX[process.platform] === undefined)(
-  "reports a later nested-file pathname-limit failure as a host write failure and keeps the partial folder",
+  "reports a later nested-file pathname-limit failure and rolls back the export",
   async ({ cli }) => {
     const limit = HOST_PATH_MAX[process.platform] ?? 0;
     const root = await realpath(
@@ -389,6 +389,6 @@ cliTest.skipIf(HOST_PATH_MAX[process.platform] === undefined)(
       .reason;
     expect(reason).toContain("ENAMETOOLONG");
     expect(reason).toContain(failed);
-    expect(await readFile(join(directory, "README.md"))).not.toHaveLength(0);
+    await expect(stat(directory)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );

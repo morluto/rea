@@ -204,7 +204,6 @@ describe("macOS Hopper installer tools", () => {
         installer.mount(join(root, "hopper.dmg"), join(root, "mount")),
         installer.openApplication(app),
       ]);
-      // A stand-in that exits 0 must not pass the publisher check.
       expect(verification).not.toEqual({
         status: "fulfilled",
         value: "verified",

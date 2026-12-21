@@ -103,6 +103,47 @@ it.each([256, 4096, 65536])(
   },
 );
 
+it("batches reads on both sides of a one-byte entropy window", async () => {
+  const offset = 5 * 65_536;
+  const bytes = Buffer.alloc(2 * offset + 1, 0x61);
+  const path = await createTestTempFile(
+    "rea-entropy-read-size-",
+    "bytes",
+    bytes,
+  );
+  const reads = new Map<number, number>();
+  const service = new ByteEntropyService({
+    stat,
+    open: async (...args) => {
+      const file = await open(...args);
+      const read = file.read.bind(file);
+      Object.defineProperty(file, "read", {
+        value: (
+          buffer: Buffer,
+          bufferOffset: number,
+          length: number,
+          position: number,
+        ) => {
+          reads.set(position, length);
+          return read(buffer, bufferOffset, length, position);
+        },
+      });
+      return file;
+    },
+  });
+  try {
+    const result = await service.inspect({ path, offset, length: 1 });
+    if (!result.ok) throw result.error;
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    expect(fileIdentity(result.value.subject).sha256).toBe(sha256);
+    expect(reads.get(0)).toBeGreaterThan(65_536);
+    expect(reads.get(offset)).toBe(1);
+    expect(reads.get(offset + 1)).toBeGreaterThan(65_536);
+  } finally {
+    await service.close();
+  }
+});
+
 it("rejects missing files, non-files and windows beyond EOF, but accepts empty windows", async () => {
   const root = await createTestTempDirectory("rea-entropy-input-");
   const path = join(root, "empty");

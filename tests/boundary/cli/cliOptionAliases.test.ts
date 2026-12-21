@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { cliCommand, cliCommands } from "../../../src/cli/commandRegistry.js";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -38,8 +39,6 @@ describe("CLI option aliases", () => {
       ))
         if (typeof short !== "string" || short.length !== 1)
           invalid.push(`${command} ${option}: ${String(short)}`);
-      // Incur parses `-abc` as stacked one-letter flags, so help must never
-      // advertise a multi-letter single-dash spelling.
       const help = await serve(cli, [command, "--help"]);
       expect(help.exitCode, `${command} --help`).toBe(0);
       expect(help.stdout, `${command} --help`).not.toBe("");
@@ -65,15 +64,18 @@ describe("CLI option aliases", () => {
 
   it("accepts kebab-case long options without registered aliases", async () => {
     const cli = createCli({});
+    const target = "/nonexistent/REA.app";
     const result = await serve(cli, [
       "inspect-plist",
-      "/nonexistent/REA.app",
+      target,
       "--relative-path",
       "Contents/Info.plist",
       "--json",
     ]);
     expect(result.stdout).not.toContain("Unknown flag");
-    expect(result.stdout).toContain("/nonexistent/REA.app");
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      message: expect.stringContaining(resolve(target)),
+    });
   });
 
   it("refuses the schema key spelling with the documented flag", async () => {

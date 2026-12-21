@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
 import type { ArtifactResourceScope } from "../resources/index.js";
@@ -45,7 +46,7 @@ export const prepareHopperExecutableImage = async (
         userMessage: `Executable source ${sourcePath} changed before launch: expected SHA-256 ${sourceSha256}, observed ${observed}. Open the stable source again.`,
       }),
     );
-  return options.signal?.aborted
+  return isAborted(options.signal)
     ? err(new HopperCancelledError(options.signal.reason))
     : ok(destination);
 };
@@ -92,19 +93,18 @@ export const copyHopperSource = async (options: {
   readonly selectBytes: (chunk: Buffer, position: number) => Buffer | undefined;
   readonly failureContext: string;
 }): Promise<Result<number, HopperStartError | HopperCancelledError>> => {
-  if (options.signal?.aborted)
+  if (isAborted(options.signal))
     return err(new HopperCancelledError(options.signal.reason));
   const operation = await performHopperImageCopy(options);
   const cancellationBeforeFinalization = operation.cancelled.cancelled
     ? operation.cancelled
-    : options.signal?.aborted === true
+    : isAborted(options.signal)
       ? { cancelled: true as const, reason: options.signal.reason }
       : { cancelled: false as const };
   const finalization = await closeHopperImageHandles(operation, options);
   const cancelled =
     cancellationBeforeFinalization.cancelled ||
-    (finalization.closeFailures.length === 0 &&
-      options.signal?.aborted === true);
+    (finalization.closeFailures.length === 0 && isAborted(options.signal));
   const cancelReason = cancellationBeforeFinalization.cancelled
     ? cancellationBeforeFinalization.reason
     : options.signal?.reason;
@@ -160,7 +160,7 @@ const performHopperImageCopy = async (options: {
   try {
     let position = 0;
     for await (const bytes of readFileHandleChunks(source.handle)) {
-      if (options.signal?.aborted)
+      if (isAborted(options.signal))
         return {
           copied,
           operationFailure: { failed: false },

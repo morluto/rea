@@ -96,7 +96,6 @@ it("preserves complete selected release rows and keeps incomplete platforms inde
   if (!linux.ok || !linux.value.deb.ok || !apple.ok)
     throw new Error("Selected releases are missing");
 
-  // Exact serialization distinguishes owning special vendor keys from projections.
   expect(JSON.stringify(linux.value.deb.value)).toBe(JSON.stringify(deb));
   expect(JSON.stringify(apple.value)).toBe(JSON.stringify(mac));
   for (const family of ["rpm", "arch"] as const)

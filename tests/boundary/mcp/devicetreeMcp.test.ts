@@ -48,6 +48,7 @@ const createDtbServer = (
   return server;
 };
 
+// distinct-adapter: Acceptance checks packaged refusal parity. This suite checks MCP path admission, other budget controls, and retained paging.
 mcpTest(
   "inspects DTB and pages retained properties without reopening the file",
   async ({ mcp }) => {
@@ -168,7 +169,6 @@ mcpTest(
     try {
       const root = await createTestTempDirectory("rea-dtb-mcp-bootargs-");
       const path = join(root, "board.dtb");
-      // Quotes double under JSON escaping; the value must not ride on every page.
       const bootargs = '"'.repeat(3 * 1024 * 1024);
       await writeFile(
         path,
@@ -293,7 +293,7 @@ mcpTest(
     }
   },
 );
-mcpTest("rejects relative paths and unsupported versions", async ({ mcp }) => {
+mcpTest("rejects a relative path", async ({ mcp }) => {
   const session = createTestBinarySession(() => {
     throw new Error("No engine");
   });
@@ -305,16 +305,6 @@ mcpTest("rejects relative paths and unsupported versions", async ({ mcp }) => {
     });
     expect(parseMcpToolError(response).error).toMatchObject({
       code: "invalid_request",
-    });
-    const root = await createTestTempDirectory("rea-dtb-mcp-version-");
-    const path = join(root, "board.dtb");
-    await writeFile(path, devicetreeFixture(undefined, 18, 18));
-    const unsupported = await client.callTool({
-      name: "inspect_devicetree",
-      arguments: { path },
-    });
-    expect(parseMcpToolError(unsupported).error).toMatchObject({
-      code: "unsupported_target",
     });
   } finally {
     await session.close();
@@ -340,16 +330,6 @@ mcpTest(
             arguments: { path, ...budgets },
           }),
         ).error.details?.limit;
-      expect(await refusal({ max_nodes: 1 })).toEqual({
-        control_kind: "parameter",
-        parameter: "max_nodes",
-        effective_value: 1,
-        unit: "count",
-        minimum: 1,
-        maximum: 65536,
-        default_value: 8192,
-        applies_at: "next_call",
-      });
       expect(await refusal({ max_file_bytes: 40 })).toMatchObject({
         parameter: "max_file_bytes",
         effective_value: 40,

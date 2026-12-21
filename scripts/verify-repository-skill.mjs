@@ -1,4 +1,11 @@
-import { cp, mkdir, readFile, readdir } from "node:fs/promises";
+import {
+  copyFile,
+  cp,
+  lstat,
+  mkdir,
+  readFile,
+  readdir,
+} from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 
 import {
@@ -6,7 +13,6 @@ import {
   runSettledConcurrent,
 } from "./lib/verify-package-core.mjs";
 
-/** Install the separately locked Skills CLI so verification resolves no registry metadata. */
 const lockedSkillsCli = async (commands, root, workspace) => {
   const tool = join(workspace, "skills-cli");
   await mkdir(tool, { recursive: true });
@@ -26,7 +32,6 @@ const lockedSkillsCli = async (commands, root, workspace) => {
   };
 };
 
-/** Exercise Skills' default root discovery without ignored build outputs. */
 export async function verifyRepositorySkill({ root, workspace, commands }) {
   const snapshot = join(workspace, "repository");
   const consumer = join(workspace, "skill-consumer");
@@ -46,7 +51,6 @@ export async function verifyRepositorySkill({ root, workspace, commands }) {
     const mode = entry.slice(0, 6);
     const path = entry.slice(7);
     const destination = join(snapshot, path);
-    // A GitHub clone without submodule initialization has only these directories.
     if (mode === "160000") {
       directories.add(destination);
       continue;
@@ -59,8 +63,13 @@ export async function verifyRepositorySkill({ root, workspace, commands }) {
     32,
     (directory) => mkdir(directory, { recursive: true }),
   );
-  await runSettledConcurrent(filesToCopy, 32, ({ source, destination }) =>
-    cp(source, destination, { verbatimSymlinks: true }),
+  await runSettledConcurrent(
+    filesToCopy,
+    32,
+    async ({ source, destination }) => {
+      if ((await lstat(source)).isFile()) await copyFile(source, destination);
+      else await cp(source, destination, { verbatimSymlinks: true });
+    },
   );
   if (await pathExists(join(snapshot, "skills")))
     throw new Error("repository skill check must run without generated skills");

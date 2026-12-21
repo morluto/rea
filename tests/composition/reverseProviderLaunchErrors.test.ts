@@ -1094,7 +1094,6 @@ it("preserves newer launch failure when older successful launch completes out of
     const call1Result = await call1Promise;
     expect(call1Result.ok).toBe(true);
 
-    // Call 1 succeeded with an older dispatch than call 2's failure; failure must not be cleared
     expect(service.observedLaunchFailures()).toMatchObject({
       inspect_with_objdump: {
         reason: expect.stringContaining(command),
@@ -1170,7 +1169,6 @@ it("ignores older launch failure when newer successful launch completes first an
     const call1Result = await call1Promise;
     expect(call1Result.ok).toBe(false);
 
-    // Older failure must not clobber newer success
     expect(service.observedLaunchFailures()).toEqual({});
 
     const call3Result = await service.inspectWithObjdump({

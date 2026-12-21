@@ -309,7 +309,7 @@ export const unownedReadmeNotes = (
     .join("");
 
 /** Index exact roots and both spellings of slash boundaries for repeated containment queries. */
-const withinRoots = (roots: readonly string[]) => {
+export const withinRoots = (roots: readonly string[]) => {
   const exact = new Set(roots);
   return (path: string) =>
     exact.has(path) ||

@@ -169,7 +169,6 @@ describe("v1 signature block (PKCS#7 SignedData)", () => {
         }),
       ).kind,
     ).toBe("malformed-pkcs7");
-    // An unterminated indefinite length must not be read as complete.
     expect(errorOf(Uint8Array.from([0x30, 0x80, 0x05, 0x00])).kind).toBe(
       "malformed-pkcs7",
     );

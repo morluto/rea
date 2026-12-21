@@ -991,7 +991,6 @@ it.skipIf(process.platform === "win32")(
       );
       for (let turn = 0; turn < 5; turn += 1)
         await new Promise((resolve) => setImmediate(resolve));
-      // The failed close must not report while client b is still inspecting.
       expect(settled).toBe(false);
       releaseSlow();
       const failure = await outcome;

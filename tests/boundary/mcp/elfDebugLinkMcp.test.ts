@@ -22,6 +22,7 @@ import {
   fileInspectionTest,
 } from "../../support/mcp/fileInspection.js";
 
+// distinct-adapter: CLI covers relative caller paths and candidate matching. MCP covers advertised hints, provenance, and retained Evidence on budget refusal.
 const debugLinkContract = contractNamed(
   BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
   "inspect_elf_debug_link",
@@ -85,7 +86,7 @@ fileInspectionTest(
 );
 
 fileInspectionTest(
-  "verifies one caller-selected debug file",
+  "retains partial Evidence and verifies a debug file after budget recovery",
   async ({ client }) => {
     const root = await createTestTempDirectory("rea-elf-debug-link-mcp-match-");
     const candidate = elfDebugCandidateFixture();
@@ -98,28 +99,6 @@ fileInspectionTest(
       }),
     );
     await writeFile(candidatePath, candidate);
-    const response = await client.callTool({
-      name: "inspect_elf_debug_link",
-      arguments: { path: imagePath, candidate_path: candidatePath },
-    });
-    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
-    const evidence = debugLinkContract.outputSchema.parse(
-      response.structuredContent,
-    );
-    expect(evidence.normalized_result.verification?.status).toBe("matches");
-    expect(evidence.normalized_result.candidate?.debug_info).toBe("present");
-    expect(evidence.locations).toContainEqual({
-      kind: "artifact-path",
-      path: candidatePath,
-    });
-    expect("_meta" in response ? response._meta : undefined).toMatchObject({
-      provenance: { untrusted_content: true, source: "analysis_target" },
-    });
-    expect(evidence.parameters).toEqual({
-      path: imagePath,
-      candidate_path: candidatePath,
-    });
-
     const withoutCandidate = await client.callTool({
       name: "inspect_elf_debug_link",
       arguments: { path: imagePath, max_candidate_bytes: 64 },
@@ -191,5 +170,15 @@ fileInspectionTest(
     expect(retriedEvidence.normalized_result.verification?.status).toBe(
       "matches",
     );
+    expect(retriedEvidence.normalized_result.candidate?.debug_info).toBe(
+      "present",
+    );
+    expect(retriedEvidence.locations).toContainEqual({
+      kind: "artifact-path",
+      path: candidatePath,
+    });
+    expect("_meta" in retried ? retried._meta : undefined).toMatchObject({
+      provenance: { untrusted_content: true, source: "analysis_target" },
+    });
   },
 );

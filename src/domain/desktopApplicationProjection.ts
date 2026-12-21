@@ -59,9 +59,6 @@ const COMPONENT_MARKERS = [
     name: "Microsoft Visual C++ runtime",
     category: "runtime-library" as const,
   },
-  // Third-party service SDKs, by the libraries and frameworks they ship as.
-  // Crashpad and Squirrel.Mac are left out: Chromium and Electron ship them
-  // whether or not the application reports crashes or updates itself.
   {
     expression:
       /(?:^|\/)(?:(?:lib)?sentry\.(?:dll|so|dylib)|sentry\.framework)$/iu,
@@ -117,7 +114,6 @@ const COMPONENT_MARKERS = [
     category: "auto-update" as const,
   },
   {
-    // Electron-builder puts the packaged update feed configuration in resources.
     expression: /(?:^|\/)resources\/app-update\.yml$/iu,
     name: "electron-updater configuration",
     fileKind: "file" as const,

@@ -1,11 +1,18 @@
 # Linux romfs filesystem images
 
 `inspect-artifact` and `extract-artifact` read Linux romfs (`-rom1fs-`)
-filesystem images offline on macOS, Linux, and Windows. Recognition inspects
-the leading 8-byte `-rom1fs-` signature with at least 16 bytes of superblock
-prefix, independent of filename or extension. REA reads local bytes directly
-without mounting the image, calling an external tool, or executing anything
-inside it.
+filesystem images offline on macOS, Linux, and Windows. REA reads local bytes
+directly without mounting the image, calling an external tool, or executing
+anything inside it.
+
+The leading eight bytes `-rom1fs-` identify romfs regardless of filename.
+Reading the fixed superblock fields requires 16 bytes. For example, if the
+file ends just after the signature, `rea inspect-artifact image --json`
+reports `details.failure_kind: "truncated"` with `field: "superblock"`,
+`available_bytes: 8` and `required_bytes: 16`. A file that ends inside the
+signature, such as the seven-byte prefix `-rom1fs`, is reported the same way
+with `field: "magic"` and `required_bytes: 8`. Recover the complete image
+before retrying.
 
 The same reader serves CLI and MCP. The root is an archive with unknown
 executable architecture. `open_binary` reports `format: "romfs"`.
@@ -50,9 +57,13 @@ coverage `unknown`.
   declared range extends past `full_size` or `file_size` remain listed with a
   truncation limitation and are refused on `open()`. Extracted regular files
   (such as uClinux `bflt` or ELF binaries) are classified by content.
-- **Symbolic links** (type `3`): target bytes up to 4,096 bytes are read into
-  `link_target` (`text` when strict UTF-8, plus raw `hex`) and are never
-  followed.
+- **Symbolic links** (type `3`): REA records a complete target of up to
+  4,096 bytes in `link_target` (raw `hex`, plus `text` for valid UTF-8).
+  If the target is longer or extends past the available image, the link
+  stays listed without `link_target`. Check the entry's limitations for
+  the reason. Even a 4,097-byte target yields no prefix. Inventory coverage becomes
+  `unknown`, and the walk continues. Extraction writes regular files
+  without creating or following symbolic links.
 - **Hard links** (type `0`, excluding `.` and `..`): listed as `metadata`
   entries with their target header offset in `spec_info` and a limitation,
   without dereferencing. `hardlink_target` names the logical path of the listed
@@ -68,13 +79,51 @@ coverage `unknown`.
 
 Unsafe filenames (empty, containing `/`, `\`, or a control
 character, or a root directory such as `C:` that Windows reads as a drive) are
-renamed to `entry-<index>`, and sibling collisions gain a numeric suffix.
+renamed to `entry-<index>`. REA normalizes safe names to Unicode NFC before
+checking for sibling collisions. A later collision gains a numeric suffix.
 Percent escapes such as `%2e` are literal filename text. `source_path` and
 `format_metadata.source_name` keep the stored name. A filename that is not
 strict UTF-8 is shown as Latin-1 in `source_name`, and
 `format_metadata.source_name_bytes_hex` keeps its stored bytes. Artifact
 comparison compares `source_name_bytes_hex`, so a name stored as byte `e9` and
 one stored as UTF-8 `c3a9` differ even though both read as `é`.
+
+## Match a logical path to its stored name
+
+Two distinct UTF-8 names can produce the same logical path. For example,
+`c3 a9` (é) and `65 cc 81` (e followed by a combining acute accent) both
+normalize to `é`. As the only two regular files in the root, in that order,
+they appear as `é` and `é-1` even with `complete` coverage. Check
+`format_metadata.source_name` for the original spelling. Both names are
+valid UTF-8, so neither entry includes `source_name_bytes_hex`.
+
+If two images each contain just one of these names with identical file
+contents, `compare-artifacts` pairs the entries at `é` and reports a
+`metadata` change. The root also changes because the stored bytes differ.
+
+## Check a file range in a padded image
+
+Check both the length and contents of the padding. For a filesystem with
+`full_size: 144`, zero padding to 1,024 bytes can give complete coverage.
+Padding to 1,023 or 2,048 bytes instead leaves coverage unknown. A single
+nonzero byte at offset 1,023 in the 1,024-byte carrier also leaves coverage
+unknown, even though `trailing_bytes` is still 880. A file wholly inside
+the filesystem can retain `hash_status: "verified"` in all four cases.
+
+A valid superblock checksum and accepted zero padding can coexist with an
+unreadable file. Inspect the entry before extracting it.
+
+```sh
+rea inspect-artifact ./image.romfs --detail complete --json
+```
+
+For example, a 1,024-byte carrier with `full_size: 144` has 880 trailing
+bytes. A file starting at offset 128 can occupy at most 16 bytes before the
+filesystem ends. If the entry declares 32 bytes, its range ends at 160.
+REA lists the file with a range limitation and reports `unknown` coverage.
+Extraction fails even though the carrier contains bytes through offset 159.
+Recover an image whose declared filesystem contains the entire file.
+Adding more padding cannot repair the entry.
 
 ## Bounded work
 

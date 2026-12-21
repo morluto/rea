@@ -81,7 +81,6 @@ const connectFileOffsetMcp = async () => {
   };
   const refused = async (address: string) =>
     parseMcpToolError(await call(address)).error;
-  // A per-address outcome must not mark the operation unavailable.
   const runId = async () => {
     const status = sessionStatus.parse(
       (await tool("binary_session")).structuredContent,

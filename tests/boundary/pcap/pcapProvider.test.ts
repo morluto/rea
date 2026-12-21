@@ -560,7 +560,6 @@ it("accepts real prlimit selected through differently named symlinks", async () 
   }
 });
 
-// Capture execution requires the Linux native resource bound used by providerWith.
 it.each([
   { pass: "selected", invalidUtf8: false },
   { pass: "dns", invalidUtf8: false },

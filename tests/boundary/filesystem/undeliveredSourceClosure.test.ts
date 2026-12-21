@@ -82,7 +82,6 @@ it("reports never-captured links as explicit omissions without fabricating recor
     held.evidence_id,
   ]);
   expect(parseEvidence(closure.records[0])).toEqual(held);
-  // The ancestor of a held record is unresolved here, not absent.
   expect(closure.omitted).toEqual([
     { evidence_id: neverCaptured, reason: "not_captured" },
     { evidence_id: "ev_".padEnd(67, "a"), reason: "not_captured" },
@@ -112,7 +111,6 @@ it("reports an unlinked captured source and stops at nothing linked or captured"
   expect(
     await publishCliAnalysisEvidence(err(failure), delivery(root, [])),
   ).toEqual(failure);
-  // A self-reference is the observation, not one of its sources.
   expect(
     await publishCliAnalysisEvidence(
       err(failure),
@@ -127,7 +125,6 @@ it("leaves failures untouched unless a completed observation requested delivery"
   const observation = observed([held.evidence_id]);
   const requested = delivery(root, [held]);
 
-  // Without a selected output no source closure was requested on success either.
   const noOutput = cancelledWith(observation);
   expect(
     await publishCliAnalysisEvidence(err(noOutput), {
@@ -149,7 +146,6 @@ it("leaves failures untouched unless a completed observation requested delivery"
     notEvidence,
   );
 
-  // A failed authentication cannot select which sources an observation cites.
   const altered = cancelledWith({
     ...observation,
     evidence_links: [],
@@ -193,7 +189,6 @@ it("bounds records and listed omissions while counting everything", async () => 
   expect(jsonByteLength(closure)).toBeLessThan(80 * 1024);
 });
 
-/** Above V8's default call-argument limit of about 125,000 on a forked main thread. */
 const DATA_SIZED_LINKS = 200_000;
 
 const digestLink = (index: number) =>
@@ -535,7 +530,6 @@ it.each(["interrupt", "cleanup-failure", "interrupt-cleanup-failure"] as const)(
     const controller = new AbortController();
     const close = workflow.session.close.bind(workflow.session);
     workflow.session.close = async () => {
-      // The fixture's own final close retries this owner after the command.
       workflow.session.close = close;
       if (scenario !== "cleanup-failure") controller.abort();
       const closed = await close();
@@ -695,7 +689,6 @@ it("reports the closure when delivered view projection refuses a completed obser
   const output = await publishCliAnalysisEvidence(ok(observation), {
     ...delivery(root, [held]),
     detail: "summary",
-    // A view applying to another provider's facts cannot be selected here.
     view: { kind: "native", facet: "pseudocode", offset: 0, limit: 1 },
   });
   expect(closureOf(output).records).toEqual([held]);

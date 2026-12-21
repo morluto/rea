@@ -1,3 +1,4 @@
+import { isSafeNonNegativeInteger as isToolCount } from "./safeNonNegativeInteger.js";
 import { isMap, parseDocument, type Document } from "yaml";
 import { err, ok, type Result } from "./result.js";
 
@@ -54,9 +55,6 @@ const readFrontmatter = (content: string) => {
   if (!metadata.ok) return metadata;
   return ok({ document, body, metadata: metadata.value });
 };
-
-const isToolCount = (value: unknown): value is number =>
-  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
 const metadataOf = (
   document: Document,

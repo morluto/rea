@@ -704,7 +704,6 @@ it("preserves observed sibling recovery instructions when a later fallback repor
     procedure_assembly: recoveryMessage,
   });
 
-  // A later successful fallback must not overwrite the full recovery explanation.
   expect(await call("procedure_pseudo_code", PROCEDURE)).toBe("ok");
   expect(await availability(["procedure_assembly"])).toEqual({
     procedure_assembly: recoveryMessage,
