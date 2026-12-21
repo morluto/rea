@@ -3975,6 +3975,7 @@
 * **ci:** scope the IL2CPP serialization check to its fixture ([#21176](https://github.com/morluto/rea/issues/21176)) ([7423fce](https://github.com/morluto/rea/commit/7423fce1024260f581e4414b96625ec9d43dc3d8))
 * **ci:** shrink the wide-directory traversal fixture ([#20213](https://github.com/morluto/rea/issues/20213)) ([50d5301](https://github.com/morluto/rea/commit/50d5301b51e837f6d827abac1a2e74deefbb03a4))
 * **ci:** use the suite deadline for Pascal verifier startup ([#20182](https://github.com/morluto/rea/issues/20182)) ([41b51f6](https://github.com/morluto/rea/commit/41b51f66929a53f99bc4d37224b44682913c92f7))
+* **ci:** verify coverage map reuse across shard file orders ([#23325](https://github.com/morluto/rea/issues/23325)) ([7e13518](https://github.com/morluto/rea/commit/7e13518a9d7a28d73a6d0d5a59198ea7620dfbba))
 * **ci:** verify that cache saves follow successful static checks ([#19500](https://github.com/morluto/rea/issues/19500)) ([379c51a](https://github.com/morluto/rea/commit/379c51ad73b99bb31ac9d6e41327b2925a3295da))
 * **ci:** verify that package retention and upload select the same host ([#19643](https://github.com/morluto/rea/issues/19643)) ([bc0f27b](https://github.com/morluto/rea/commit/bc0f27b27a4cd1c3fbe22f2e09249a0c7506793e))
 * **ci:** verify Ubuntu archive refresh retries and failure handling ([#19648](https://github.com/morluto/rea/issues/19648)) ([55a74c4](https://github.com/morluto/rea/commit/55a74c4390d6f48c45ac6506d31e119d027cebba))
