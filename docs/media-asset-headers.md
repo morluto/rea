@@ -78,10 +78,9 @@ header before identifying the codec.
   as the page's lacing table delimits it, never from a later packet on the
   same page. A vendor that is not UTF-8, an OpusHead page without the
   beginning-of-stream flag or carrying another packet, and a page that ends
-  OpusTags and starts another packet are reported as limitations. Each
-  examined page's RFC 3533 CRC32 is verified; a mismatch is named in a
-  limitation with unknown coverage while the page regions and header facts
-  stay listed. The opaque `audio.bin` tail is not CRC-checked.
+  OpusTags and starts another packet are reported as limitations. Page CRC32,
+  reserved flag bits and granule positions are checked as described under
+  [Ogg page header checks](#ogg-page-header-checks).
 - **RIFF/XMA2**: the RIFF declared size, each chunk id/offset/length inside
   the form, and the `fmt ` tag 0x166 fields (channels, rate, block align,
   bits). The fmt chunk is the first chunk, which recognition requires; a
@@ -109,6 +108,34 @@ header before identifying the codec.
   `extent_check` is `consistent` and inventory coverage is complete.
   `opaque.bin` appears only when bytes follow the header, starting at
   `opaque_offset` 32.
+
+### Ogg page header checks
+
+Every examined Ogg page is checked against RFC 3533 and RFC 7845 page-header
+rules. A violation is reported as a limitation, never as a silent success:
+
+- **CRC32.** Each examined page's RFC 3533 CRC32 is verified. A mismatch is
+  named in a limitation with unknown coverage while the page regions and
+  header facts stay listed. The opaque `audio.bin` tail is not CRC-checked.
+- **Reserved `header_type` bits.** RFC 3533 defines the header-type flags
+  `0x01`, `0x02` and `0x04`; the remaining bits (`0xf8`) must be zero. A page
+  that sets any of them reports a limitation with its file offset and the
+  masked bits, for example `The Ogg page at offset 47 sets reserved header_type
+  bits 0x80; RFC 3533 requires them to be zero.` Header walking stops at that
+  page, later bytes are not listed, and coverage is `unknown`. An OpusHead
+  page with reserved bits stays listed and its packet still supplies the
+  available header facts; an OpusTags page with reserved bits is not listed.
+  For example, a valid three-page stream whose OpusTags page sets `0x80`
+  reports `pages_read: 1` and lists only `pages/0.bin`.
+- **Granule positions.** The OpusHead page granule must be zero, a page on
+  which no packet ends must use `-1` (an unfinished OpusTags page), and the
+  page that ends OpusTags must use zero. A violation is a limitation and does
+  not stop the walk: intact header facts, examined pages and later
+  `audio.bin` regions stay listed, and coverage can remain `complete`. The
+  unfinished-page limitation names the first invalid page offset. For
+  example, an OpusHead granule of `1` reports `The OpusHead granule position
+  must be zero.`; an OpusTags-ending granule of `1` reports `The final
+  OpusTags granule position must be zero.`
 
 ## Distinguish an empty Bink 2 track list from an unread table
 
@@ -206,8 +233,9 @@ rea extract-artifact voice.xma --json
 ## Verification scope
 
 Synthetic fixtures cover each format's header facts, regions, truncation,
-spanned OpusTags, interleaved Ogg streams, RIFF trailing bytes and omitted
-pad bytes, Bink audio track tables and revisions, and a malformed Vulkan
+spanned OpusTags, reserved Ogg header-type bits, granule positions,
+interleaved Ogg streams, RIFF trailing bytes and omitted pad bytes, Bink
+audio track tables and revisions, and a malformed Vulkan
 `headerSize`. A Bink header written at absolute offsets checks the field
 positions independently of the fixture builder. No real encoder output was
 inspected. Sources: RFC 3533, RFC 7845 and opusfile for Ogg Opus; FFmpeg
