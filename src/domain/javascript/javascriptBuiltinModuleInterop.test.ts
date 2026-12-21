@@ -369,13 +369,20 @@ describe("Unproven builtin module interop", () => {
     },
   );
 
-  it("leaves a default unresolved after a module prototype replacement", () => {
+  it("leaves a default unresolved after changes to a module prototype", () => {
     const read = 'cp.default.spawn("tool");';
     expect(spawns(`${DEFAULT} ${read}`)).toBe(1);
     expect(
       spawns(
         `${TYPESCRIPT_IMPORT_DEFAULT}
          require("child_process").__proto__ = {__esModule: true};
+         const cp = __importDefault(require("child_process")); ${read}`,
+      ),
+    ).toBe(0);
+    expect(
+      spawns(
+        `${TYPESCRIPT_IMPORT_DEFAULT}
+         require("child_process").__proto__.__esModule = true;
          const cp = __importDefault(require("child_process")); ${read}`,
       ),
     ).toBe(0);

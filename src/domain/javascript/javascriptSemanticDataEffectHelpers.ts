@@ -440,17 +440,21 @@ const convertedModuleMayBeMarked = (
     specifier: string,
     path: readonly string[] = [],
   ): boolean =>
-    ["__esModule", "__proto__"].some((key) =>
-      requiredModuleChanged(
+    ["__esModule", "__proto__"].some((key) => {
+      const observesPrototype = key === "__proto__";
+      return requiredModuleChanged(
         specifier,
         [...path, key],
         node,
         state,
-        true,
+        !observesPrototype,
         undefined,
         origin.loaderAuthority === "candidate",
-      ),
-    );
+        false,
+        undefined,
+        observesPrototype,
+      );
+    });
   return (
     markerMayHaveChanged(origin.specifier) ||
     (builtinNamespaceOrigin(origin).specifier === "process" &&
