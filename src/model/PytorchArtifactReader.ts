@@ -597,10 +597,11 @@ const readPytorchArchive = async (
         );
         bytesRead += entry.compressedSize ?? bytes.length;
         try {
-          value = decodeStrictUtf8(bytes, "preserve").trim();
+          value = decodeStrictUtf8(bytes, "preserve");
         } catch {
           rejectModel(`PyTorch archive record ${entry.path} is not UTF-8 text`);
         }
+        if (role !== "byteorder") value = value.trim();
       } else
         limitations.push(
           `PyTorch archive record ${entry.path} exceeds ${String(RECORD_TEXT_BYTES)} bytes; its value was not read.`,
@@ -635,7 +636,7 @@ const readPytorchArchive = async (
     );
   if (byteorder === undefined)
     limitations.push(
-      "The archive has no byteorder record. PyTorch's loader then assumes little-endian storage; REA reports the byte order as unknown.",
+      "The archive omits the byteorder record. Its byte order is unknown.",
     );
   const decimal = (role: RecordRole): number | null => {
     const value = values.get(role);
@@ -667,6 +668,13 @@ const readPytorchArchive = async (
     limitations.push(
       "Archive records with role other were listed but not interpreted.",
     );
+  const constantsEntry = files.find(
+    (entry) => entry.path === `${prefix}/constants.pkl`,
+  );
+  if (constantsEntry !== undefined)
+    limitations.push(
+      `REA skipped ${constantsEntry.path}. Tensor and storage coverage excludes that stream.`,
+    );
   limitations.push(
     "Storage bytes are ZIP records, so tensor file_offset is null; data_offset is relative to the storage record and source_offset is relative to data.pkl.",
   );
@@ -686,7 +694,7 @@ const readPytorchArchive = async (
     tensor_data_offset: null,
     metadata: [],
     tensors: interpreted.rows,
-    tensors_complete: interpreted.complete,
+    tensors_complete: interpreted.complete && constantsEntry === undefined,
     limitations: [
       ...facts.limitations,
       ...limitations,

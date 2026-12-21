@@ -591,7 +591,7 @@ const runAnalysis = async (
       }
     }
     if (!SNAPSHOT_UNWRITTEN_TOOLS.has(tool) && snapshotPath !== undefined) {
-      const snapshot = session.exportAnalysisSnapshot();
+      const snapshot = session.exportAnalysisSnapshot("immutable");
       if (!snapshot.ok)
         return err(snapshot.error.retainPartialObservation(evidence));
       const written = await session.writeAnalysisSnapshot(

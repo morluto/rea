@@ -247,13 +247,16 @@ const moduleCompatibility = (
     moduleFilename(scope, false, platform).length === 0
   )
     return "unknown";
-  const observedValues = isAbsoluteModulePath(scope, platform)
-    ? [symbol.module_path]
-    : [symbol.module_name, symbol.module_path];
-  const values = observedValues.filter(
-    (value): value is string =>
-      value !== null && moduleFilename(value, false, platform).length > 0,
-  );
+  const { module_path: path, module_name: name } = symbol;
+  if (path !== null && moduleFilename(path, false, platform).length === 0)
+    return "unknown";
+  const observedName =
+    name !== null &&
+    !isAbsoluteModulePath(scope, platform) &&
+    moduleFilename(name, false, platform).length > 0
+      ? name
+      : null;
+  const values = [observedName, path].filter((value) => value !== null);
   if (values.length === 0) return "unknown";
   const results = values.map((value) =>
     moduleValueCompatibility(scope, value, platform),

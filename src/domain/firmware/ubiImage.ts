@@ -5,6 +5,7 @@ import {
   decodeLimit,
   malformedInput,
   ParseFailureError,
+  truncatedInput,
   unsupportedInput,
 } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
@@ -83,6 +84,7 @@ export const ubiVolumeExtractRefusalLimitation = (
 
 export type UbiImageParseError =
   | ParseFailureError<"malformed">
+  | ParseFailureError<"truncated">
   | ParseFailureError<"unsupported">
   | ParseFailureError<"limit">;
 
@@ -141,6 +143,9 @@ const readEcHeader = (bytes: Uint8Array): EcHeaderRead => {
 const unsupportedVersion = (version: number): string =>
   `UBI header version ${String(version)} is unsupported; this reader supports version ${String(UBI_VERSION)} only`;
 
+const truncatedEcHeaderDetail = (fileSize: number): string =>
+  `UBI erase-counter header is truncated: the file holds ${String(fileSize)} of its ${String(UBI_HEADER_BYTES)} bytes`;
+
 export type UbiImageRecognition =
   | { readonly state: "recognized" }
   | { readonly state: "refused"; readonly reason: string };
@@ -153,7 +158,7 @@ export const recognizeUbiImage = (
   if (fileSize < UBI_HEADER_BYTES)
     return {
       state: "refused",
-      reason: `UBI erase-counter header is truncated: the file holds ${String(fileSize)} of its ${String(UBI_HEADER_BYTES)} bytes`,
+      reason: truncatedEcHeaderDetail(fileSize),
     };
   if (prefix.length < UBI_HEADER_BYTES) return { state: "recognized" };
   const read = readEcHeader(prefix);
@@ -168,6 +173,20 @@ const parseUbiFirstEcHeader = (
   bytes: Uint8Array,
   fileSize: number,
 ): Result<UbiEcHeader, UbiImageParseError> => {
+  if (fileSize < UBI_HEADER_BYTES) {
+    if (!hasMagic(bytes, 0, UBI_EC_MAGIC))
+      return err(malformed("erase-counter header magic is absent", 0));
+    return err(
+      truncatedInput(UBI_FORMAT, truncatedEcHeaderDetail(fileSize), {
+        offset: 0,
+        field: "erase-counter",
+        extent: {
+          availableBytes: fileSize,
+          requiredBytes: UBI_HEADER_BYTES,
+        },
+      }),
+    );
+  }
   const read = readEcHeader(bytes);
   if (read.state === "invalid") return err(malformed(read.reason, 0));
   const { header } = read;
@@ -687,11 +706,22 @@ const decodeVolumeName = (
   };
 };
 
+const storedVolumeName = (
+  record: Uint8Array,
+  nameLength: number,
+): Uint8Array | null =>
+  nameLength === 0 ||
+  nameLength > UBI_VOLUME_NAME_MAX ||
+  record.subarray(16, 17 + nameLength).indexOf(0) !== nameLength
+    ? null
+    : record.subarray(16, 16 + nameLength);
+
 const parseVolumeTableCopy = (
   bytes: Uint8Array,
   geometry: UbiGeometry,
 ): VolumeTableCopy => {
   const records: UbiVolumeRecord[] = [];
+  const namedIds = new Map<string, number>();
   const empty = new Uint8Array(VTBL_CRC_BYTES);
   const emptyCrc = ubiCrc(empty);
   for (let id = 0; id < geometry.volumeTableSlots; id += 1) {
@@ -720,20 +750,30 @@ const parseVolumeTableCopy = (
     const dataPad = readUint32At(record, 8, false);
     const volType = record[12] ?? 0;
     const updateMarker = record[13] ?? 0;
-    const nameLength = ((record[14] ?? 0) << 8) | (record[15] ?? 0);
+    const name = storedVolumeName(
+      record,
+      ((record[14] ?? 0) << 8) | (record[15] ?? 0),
+    );
     if (
       (volType !== VOLUME_TYPE_DYNAMIC && volType !== VOLUME_TYPE_STATIC) ||
       updateMarker > 1 ||
       alignment === 0 ||
       alignment > geometry.lebSize ||
       dataPad !== geometry.lebSize % alignment ||
-      nameLength === 0 ||
-      nameLength > UBI_VOLUME_NAME_MAX
+      name === null
     )
       return {
         valid: false,
         reason: `record ${String(id)} declares fields outside the UBI layout`,
       };
+    const nameKey = Buffer.from(name).toString("hex");
+    const sameNameId = namedIds.get(nameKey);
+    if (sameNameId !== undefined)
+      return {
+        valid: false,
+        reason: `records ${String(sameNameId)} and ${String(id)} have the same name`,
+      };
+    namedIds.set(nameKey, id);
     records.push({
       id,
       reservedPebs,
@@ -741,7 +781,7 @@ const parseVolumeTableCopy = (
       dataPad,
       type: volType === VOLUME_TYPE_STATIC ? "static" : "dynamic",
       updateMarker: updateMarker === 1,
-      ...decodeVolumeName(record.subarray(16, 16 + nameLength)),
+      ...decodeVolumeName(name),
       flags: record[144] ?? 0,
     });
   }

@@ -1,4 +1,10 @@
-import { isAborted } from "../domain/analysisErrorCore.js";
+import {
+  ANALYSIS_CANCELLED_CLASSIFICATION,
+  isAborted,
+  RESTART_CANCELLED_ANALYSIS,
+  REVIEW_UNREADABLE_ANALYSIS_OUTPUT,
+  UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION,
+} from "../domain/analysisErrorCore.js";
 import {
   ProviderOwnedAnalysisError,
   providerErrorTag,
@@ -36,12 +42,8 @@ const HOPPER_CLASSIFICATIONS = {
     category: "timeout",
     retry: "same_call",
   },
-  cancelled: { code: "cancelled", category: "cancelled", retry: "same_call" },
-  protocol: {
-    code: "unreadable_output",
-    category: "execution_failure",
-    retry: "never",
-  },
+  cancelled: ANALYSIS_CANCELLED_CLASSIFICATION,
+  protocol: UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION,
   unavailable: {
     code: "provider_unavailable",
     category: "unavailable",
@@ -238,6 +240,7 @@ export class HopperCancelledError extends HopperError {
     if (!this.requestSent)
       return {
         ...HOPPER_CLASSIFICATIONS.cancelled,
+        remediation: RESTART_CANCELLED_ANALYSIS,
         details: { operation: "hopper", cleanup: "complete" },
       };
     return {
@@ -268,7 +271,10 @@ export class HopperProtocolError extends HopperError {
   readonly _tag = providerErrorTag("HopperProtocolError");
 
   override ownPresentation(): AnalysisErrorOwnPresentation {
-    return HOPPER_CLASSIFICATIONS.protocol;
+    return {
+      ...HOPPER_CLASSIFICATIONS.protocol,
+      remediation: REVIEW_UNREADABLE_ANALYSIS_OUTPUT,
+    };
   }
 }
 

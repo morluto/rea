@@ -83,7 +83,10 @@ export const resolvePlistNumberSource = (
     : { kind: "integer", decimal };
 };
 
-export const createPlistNumberProjection = (literals: PlistNumberLiterals) => {
+export const createPlistNumberProjection = (
+  literals: PlistNumberLiterals,
+  exactIntegers?: ReadonlyMap<unknown, JsonValue>,
+) => {
   let exactIntegerCount = 0;
   let ambiguousNumberCount = 0;
   const mapNumber = (item: number): JsonValue => {
@@ -100,6 +103,10 @@ export const createPlistNumberProjection = (literals: PlistNumberLiterals) => {
     if (typeof item === "number") return mapNumber(item);
     if (Array.isArray(item)) return item.map(map);
     if (item !== null && typeof item === "object") {
+      if (exactIntegers?.has(item)) {
+        exactIntegerCount += 1;
+        return item;
+      }
       const marker = plistUidValue(item);
       const reference = marker !== undefined;
       if (reference) {

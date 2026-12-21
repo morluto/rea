@@ -27,9 +27,13 @@ runs:
         if [[ -n "${DEFAULT_BRANCH}" && "${GITHUB_REF}" == "refs/heads/${DEFAULT_BRANCH}" && ( "${GITHUB_EVENT_NAME}" == "push" || "${GITHUB_EVENT_NAME}" == "schedule" || "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ) ]]; then
           can_save=true
         fi
-        cache_key="npm-download-${RUNNER_OS}-${runtime_arch}-${LOCKFILES_HASH}"
-        # Same platform only. A lockfile change can reuse tarballs from the previous key.
-        restore_key="npm-download-${RUNNER_OS}-${runtime_arch}-"
+        cache_prefix="npm-download-${RUNNER_OS}-${runtime_arch}-"
+        restore_key="$cache_prefix"
+        if [[ "$RUNNER_OS" == "macOS" && "$runtime_arch" == "arm64" ]]; then
+          cache_prefix="${cache_prefix}locked-v1-"
+          restore_key=""
+        fi
+        cache_key="${cache_prefix}${LOCKFILES_HASH}"
         {
           printf 'can-save=%s\n' "${can_save}"
           printf 'path=%s\n' "${cache_path}"

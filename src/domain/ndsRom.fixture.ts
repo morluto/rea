@@ -123,6 +123,41 @@ export const ndsRomFixture = ({
   return resealNdsHeader(rom);
 };
 
+export const NDS_BANNER_SIZES = {
+  1: 0x840,
+  2: 0x940,
+  3: 0xa40,
+  0x103: 0x23c0,
+} as const;
+
+export const ndsBannerFixture = (
+  version: keyof typeof NDS_BANNER_SIZES = 1,
+): Buffer => {
+  const banner = Buffer.alloc(NDS_BANNER_SIZES[version], 0x42);
+  banner.writeUInt16LE(version, 0);
+  const crcRanges = [
+    { field: 2, end: 0x840 },
+    { field: 4, end: 0x940 },
+    { field: 6, end: 0xa40 },
+  ];
+  for (const { field, end } of crcRanges)
+    if (end <= banner.length)
+      banner.writeUInt16LE(ndsCrc16(banner.subarray(0x20, end)), field);
+  if (version === 0x103)
+    banner.writeUInt16LE(ndsCrc16(banner.subarray(0x1240, 0x23c0)), 8);
+  return banner;
+};
+
+export const ndsRomWithBanner = (
+  version: keyof typeof NDS_BANNER_SIZES = 1,
+): Buffer => {
+  const base = ndsRomFixture();
+  const rom = Buffer.concat([base, ndsBannerFixture(version)]);
+  rom.writeUInt32LE(base.length, 0x68);
+  rom.writeUInt32LE(rom.length, 0x80);
+  return resealNdsHeader(rom);
+};
+
 export const ndsDirectoryChainFnt = (depth: number): Buffer => {
   const directoryCount = depth + 1;
   const mainBytes = directoryCount * 8;

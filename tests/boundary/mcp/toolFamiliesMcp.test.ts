@@ -108,6 +108,7 @@ it.each([
   { scope: ["session"], probed: [] },
   { scope: ["session", "android", "adb"], probed: ["android", "adb"] },
   { scope: ["session", "artifact"], probed: ["evm"] },
+  { scope: ["session", "jvm"], probed: ["jvm"] },
 ])(
   "probes only advertised families for binary_session status ($scope)",
   async ({ scope, probed }) => {
@@ -131,6 +132,7 @@ it.each([
       androidAnalysisAvailability: probe("android"),
       adbAnalysisAvailability: probe("adb"),
       apktoolAnalysisAvailability: probe("apktool"),
+      jvmAnalysisAvailability: probe("jvm"),
       jebAnalysisAvailability: probe("jeb"),
       evmLimiterAvailability: probe("evm"),
     });

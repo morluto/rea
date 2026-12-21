@@ -145,6 +145,7 @@ const blockedSetupPlan = (
   plannedActions: [],
   selectedClients,
   clientsToConfigure: [],
+  skillClientsToInstall: [],
   blocker,
 });
 
@@ -155,7 +156,7 @@ export const planSetupActions = async (input: {
   readonly command: readonly string[];
   readonly clientIds: readonly string[];
   readonly skillClientIds: readonly string[];
-  readonly installSkill: boolean;
+  readonly skillMode: "offer" | "check" | "skip";
   readonly clientEnvironments?:
     | Readonly<Record<string, SetupProviderEnvironment>>
     | undefined;
@@ -163,6 +164,7 @@ export const planSetupActions = async (input: {
   readonly plannedActions: readonly SetupAction[];
   readonly selectedClients: readonly SetupClient[];
   readonly clientsToConfigure: readonly SetupClient[];
+  readonly skillClientsToInstall: readonly string[];
   readonly blocker?: string;
 }> => {
   const byId = new Map(
@@ -197,10 +199,22 @@ export const planSetupActions = async (input: {
   const inspections = await inspectSelectedClients(input, writeClients);
   if ("blocker" in inspections)
     return blockedSetupPlan(selectedClients, inspections.blocker);
-  let skillDestinations: readonly SkillDestination[] = [];
+  const skillDestinations: SkillDestination[] = [];
   try {
-    if (input.installSkill)
-      skillDestinations = input.host.skillDestinations(input.skillClientIds);
+    if (input.skillMode !== "skip") {
+      const destinations = input.host.skillDestinations(input.skillClientIds);
+      for (const destination of destinations) {
+        const clients =
+          destinations.length === 1
+            ? input.skillClientIds
+            : [destination.client];
+        if (
+          input.skillMode === "offer" ||
+          (await input.host.skillNeedsInstall(clients))
+        )
+          skillDestinations.push(destination);
+      }
+    }
   } catch (cause: unknown) {
     if (!(cause instanceof SetupSkillInstallError)) throw cause;
     return blockedSetupPlan(selectedClients, cause.remediation);
@@ -216,8 +230,7 @@ export const planSetupActions = async (input: {
       ? { hopperCacheDirectory: hopperCache.value }
       : {}),
     installHopper: input.discovery.installHopper,
-    installSkill: input.installSkill,
-    skillClientIds: input.skillClientIds,
+    installSkill: skillDestinations.length > 0,
     skillDestinations,
     clients: clientPlans,
     providerEnvironment: input.providerEnvironment,
@@ -242,6 +255,7 @@ export const planSetupActions = async (input: {
     plannedActions,
     selectedClients,
     clientsToConfigure: clientPlans.map(({ client }) => client),
+    skillClientsToInstall: skillDestinations.map(({ client }) => client),
     ...(blocker === undefined ? {} : { blocker }),
   };
 };
@@ -319,7 +333,6 @@ const setupPlan = (input: {
   readonly hopperCacheDirectory?: string;
   readonly installHopper: boolean;
   readonly installSkill: boolean;
-  readonly skillClientIds: readonly string[];
   readonly skillDestinations: readonly SkillDestination[];
   readonly clients: readonly {
     readonly client: SetupClient;

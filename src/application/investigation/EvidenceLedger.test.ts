@@ -111,6 +111,47 @@ it("updates caller spellings independently while preserving the semantic record"
 });
 
 describe("evidence ledger recording", () => {
+  it("keeps operation snapshots ordered and current after ledger changes", () => {
+    const ledger = new EvidenceLedger();
+    const first = healthEvidence();
+    const second = createEvidence(TARGET, PROVIDER, {
+      operation: "health",
+      parameters: { sequence: 1 },
+      result: true,
+    });
+    const other = createEvidence(TARGET, PROVIDER, {
+      operation: "other",
+      parameters: {},
+      result: true,
+    });
+    expect(ledger.record(first).ok).toBe(true);
+    expect(ledger.record(other).ok).toBe(true);
+    const initial = ledger.evidenceInspectionRecords("health");
+    expect(initial.records).toEqual([first]);
+    expect(ledger.evidenceInspectionRecords("absent").records).toEqual([]);
+
+    expect(ledger.record(second).ok).toBe(true);
+    const ordered = ledger
+      .evidenceInspectionRecords()
+      .records.filter(({ operation }) => operation === "health");
+    expect(ordered).toHaveLength(2);
+    expect(ledger.evidenceInspectionRecords("health").records).toEqual(ordered);
+    expect(initial.records).toEqual([first]);
+
+    const relocated = healthEvidence({
+      ...TARGET,
+      path: "/relocated/fixture-renamed",
+    });
+    expect(ledger.import(createEvidenceBundle([relocated]))).toEqual(
+      metadataReplacementImport(first, relocated),
+    );
+    expect(ledger.evidenceInspectionRecords("health").records).toContainEqual(
+      relocated,
+    );
+    ledger.clear();
+    expect(ledger.evidenceInspectionRecords("health").records).toEqual([]);
+  });
+
   it("deduplicates and atomically imports bundles", () => {
     const evidence = healthEvidence();
     const ledger = new EvidenceLedger();

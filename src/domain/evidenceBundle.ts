@@ -12,7 +12,10 @@ import { err, ok, type Result } from "./result.js";
 import { describeValidationFailure } from "./validationFailure.js";
 import { equalJsonText } from "./jsonSerialization.js";
 import { z } from "zod";
-import { canonicalJsonSerializer } from "./canonicalDigest.js";
+import {
+  canonicalJsonSerializer,
+  createCanonicalKeyEncoder,
+} from "./canonicalDigest.js";
 import { sortByStringKey, uniqueSortedBy } from "./canonicalOrdering.js";
 
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
@@ -24,6 +27,7 @@ import {
   evidenceSchema,
   immutableEvidence,
   indexEvidenceById,
+  ownedEvidenceSchema,
   parseEvidence,
   providerSchema,
   type Evidence,
@@ -73,6 +77,10 @@ export const evidenceBundleSchema = z.strictObject({
 
 export const detachedEvidenceBundleSchema = evidenceBundleSchema.extend({
   records: z.array(detachedEvidenceSchema),
+});
+
+const ownedEvidenceBundleSchema = evidenceBundleSchema.extend({
+  records: z.array(ownedEvidenceSchema),
 });
 
 export type EvidenceBundle = z.infer<typeof evidenceBundleSchema>;
@@ -190,6 +198,7 @@ export const groupUnknownHistories = (unknowns: readonly ResidualUnknown[]) => {
 export const evidenceBundleForTarget = (
   bundle: EvidenceBundle,
   sha256: string,
+  ownership?: "immutable",
 ): EvidenceBundle => {
   const recordsById = indexEvidenceById(bundle.records);
   const histories = groupUnknownHistories(bundle.unknowns);
@@ -254,6 +263,13 @@ export const evidenceBundleForTarget = (
       }
     }
   }
+  if (
+    ownership === "immutable" &&
+    isImmutableEvidenceBundle(bundle) &&
+    selectedIds.size === bundle.records.length &&
+    unknowns.length === bundle.unknowns.length
+  )
+    return bundle;
   return createEvidenceBundle(
     bundle.records.filter((record) => selectedIds.has(record.evidence_id)),
     unknowns,
@@ -327,13 +343,23 @@ export const safeParseImmutableEvidenceBundle = (
   input: unknown,
 ): Result<EvidenceBundle, EvidenceBundleFailure> => readBundle(input, true);
 
-const parseBundle = (input: unknown, seal: boolean): EvidenceBundle => {
+export const safeParseOwnedEvidenceBundle = (
+  input: unknown,
+  seal: boolean,
+): Result<EvidenceBundle, EvidenceBundleFailure> =>
+  readBundle(input, seal, ownedEvidenceBundleSchema);
+
+const parseBundle = (
+  input: unknown,
+  seal: boolean,
+  schema: z.ZodType<EvidenceBundle> = evidenceBundleSchema,
+): EvidenceBundle => {
   if (typeof input === "object" && input !== null) {
     const owned = immutableBundles.get(input);
     if (owned !== undefined) return owned;
   }
   admitEvidenceBundleFormat(input);
-  return authenticateBundle(evidenceBundleSchema.parse(input), seal);
+  return authenticateBundle(schema.parse(input), seal);
 };
 
 export const singleEvidenceRecordIssue = (
@@ -375,11 +401,10 @@ export const readEvidenceBundle = (
 const readBundle = (
   input: unknown,
   seal: boolean,
+  schema: z.ZodType<EvidenceBundle> = evidenceBundleSchema,
 ): Result<EvidenceBundle, EvidenceBundleFailure> => {
   try {
-    return ok(
-      seal ? parseImmutableEvidenceBundle(input) : parseEvidenceBundle(input),
-    );
+    return ok(parseBundle(input, seal, schema));
   } catch (cause: unknown) {
     if (
       !isUnsupportedEvidenceFormat(cause) &&
@@ -405,10 +430,12 @@ const authenticateBundle = (
   if (new Set(recordIds).size !== recordIds.length)
     throw new DuplicateEvidenceRecordError();
   validateUnknownGraph(parsed.unknowns, parsed.records);
+  const keys =
+    parsed.records.length > 1 ? createCanonicalKeyEncoder() : undefined;
   const canonical = createEvidenceBundle(
     parsed.records.map((record, index) => {
       try {
-        return authenticateParsedEvidence(record, seal);
+        return authenticateParsedEvidence(record, seal, keys);
       } catch (cause: unknown) {
         if (cause instanceof z.ZodError)
           throw new z.ZodError(

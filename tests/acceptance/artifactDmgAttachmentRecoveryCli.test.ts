@@ -3,7 +3,10 @@ import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { expect } from "vitest";
 
-import { NativeDmgArtifactReader } from "../../src/artifacts/NativeDmgArtifactReader.js";
+import {
+  createNativeDmgSystemHost,
+  NativeDmgArtifactReader,
+} from "../../src/artifacts/NativeDmgArtifactReader.js";
 import { parseNativeDmgInfo } from "../../src/artifacts/NativeDmgOwnership.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
@@ -34,7 +37,16 @@ cliTest.skipIf(process.platform !== "darwin")(
       .update(await readFile(image))
       .digest("hex");
     const resolvedImage = await realpath(image);
-    const owner = new NativeDmgArtifactReader(image, process.env);
+    const systemHost = createNativeDmgSystemHost(process.env);
+    const owner = new NativeDmgArtifactReader(image, process.env, {
+      ...systemHost,
+      run: (arguments_, signal, options) =>
+        arguments_.length === 2 &&
+        arguments_[0] === "verify" &&
+        arguments_[1] === image
+          ? Promise.resolve({ exitCode: 0, stdout: "" })
+          : systemHost.run(arguments_, signal, options),
+    });
     let mountRoot: string | undefined;
     const attachedImages = async () => {
       const info = await processes.run("/usr/bin/hdiutil", ["info", "-plist"]);

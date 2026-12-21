@@ -6,7 +6,10 @@ import {
   mzWindowsHeaderLayoutLimitation,
   parseMzHeaderEvidence,
 } from "../dosMz.js";
-import { elfFixedHeaderWidth, requireElfMagic } from "../elfFixedHeader.js";
+import {
+  ELF_IDENTIFICATION_BYTES,
+  readElfHeaderLayout,
+} from "../elfFixedHeader.js";
 import { readElfSectionHeader } from "../elfSectionHeader.js";
 import { readElfProgramHeader } from "../elfProgramHeader.js";
 import { observePeCoffFrame, PE_COFF_FRAME_BYTES } from "../peCoffHeader.js";
@@ -16,10 +19,14 @@ import {
   readPeSectionHeader,
 } from "../peSectionHeader.js";
 import {
+  elfDeclarationFailureMessage,
   readElfTableDeclarations,
   validateElfDeclaredRanges,
 } from "../elfDeclaredRanges.js";
-import { readPeOptionalHeaderStructure } from "../peOptionalHeader.js";
+import {
+  readPeOptionalHeaderStructure,
+  requirePeOptionalHeaderExtent,
+} from "../peOptionalHeader.js";
 import {
   BinaryFormatFailure,
   rejectMalformedBinary as reject,
@@ -156,12 +163,16 @@ export function* readElfSectionDirectory(
   const maximumSourceAndDecodedNamesBytes = budgets.sourceAndDecodedNamesBytes;
   const request = (fileSize: number, offset: bigint, size: bigint) =>
     directoryRequest(fileSize, offset, size, structureBytes);
-  const prefix = yield request(fileSize, 0n, BigInt(Math.min(fileSize, 16)));
-  requireElfMagic(prefix);
-  const headerSize = elfFixedHeaderWidth(prefix[4] === 1 ? 32 : 64);
-  const bytes = yield request(fileSize, 0n, BigInt(headerSize));
+  const prefix = yield request(
+    fileSize,
+    0n,
+    BigInt(Math.min(fileSize, ELF_IDENTIFICATION_BYTES)),
+  );
+  const layout = readElfHeaderLayout(prefix, fileSize);
+  if (!layout.ok) throw layout.error;
+  const bytes = yield request(fileSize, 0n, BigInt(layout.value.minimumSize));
   const parsed = yield* readElfTableDeclarations(bytes, fileSize);
-  if (!parsed.ok) return reject(parsed.error);
+  if (!parsed.ok) return reject(elfDeclarationFailureMessage(parsed.error));
   const { header, programs, sections: sectionTable } = parsed.value;
   const { elfClass: bits, byteOrder, machine } = header;
   const little = byteOrder === "little";
@@ -309,6 +320,16 @@ export function* readElfSectionDirectory(
       { name: string | null; state: NativeSection["name_state"] }
     >();
     let nameBytes = 0;
+    let lastDecodedName: { offset: number; text: string } | undefined;
+    const chargeNameScan = (bytes: number): void => {
+      nameBytes += bytes;
+      if (nameBytes > structureBytes)
+        throw nativeStructureFailure(
+          "Decoded ELF section names",
+          nameBytes,
+          structureBytes,
+        );
+    };
     for (let index = 0; index < count; index++) {
       const h = index * sectionWidth;
       const parsedSection = readElfSectionHeader(
@@ -324,30 +345,39 @@ export function* readElfSectionDirectory(
       if (names !== null) {
         let decoded = decodedNames.get(nameOffset);
         if (decoded === undefined) {
-          const observed = observeElfStringTableEntry(names, nameOffset, 65536);
-          nameBytes += observed.examinedBytes;
-          if (nameBytes > structureBytes)
-            throw nativeStructureFailure(
-              "Decoded ELF section names",
-              nameBytes,
-              structureBytes,
+          if (
+            lastDecodedName !== undefined &&
+            nameOffset >= lastDecodedName.offset &&
+            nameOffset <= lastDecodedName.offset + lastDecodedName.text.length
+          ) {
+            const start = nameOffset - lastDecodedName.offset;
+            chargeNameScan(lastDecodedName.text.length - start + 1);
+            decoded = {
+              name: lastDecodedName.text.slice(start),
+              state: "known",
+            };
+          } else {
+            const observed = observeElfStringTableEntry(
+              names,
+              nameOffset,
+              65536,
             );
-          decoded = {
-            name: elfStringTableText(observed),
-            state:
-              observed.state === "terminated"
-                ? "known"
-                : observed.state === "outside"
-                  ? "unavailable"
-                  : "truncated",
-          };
-          if (observed.state === "outside")
-            section_names_limitation ??=
-              "ELF section names are incomplete because a name offset is outside its string table";
-          else if (observed.state === "truncated")
-            section_names_limitation ??=
-              "ELF section names are unavailable because a name is not NUL-terminated";
-          if (observed.state !== "outside")
+            chargeNameScan(observed.examinedBytes);
+            if (observed.state === "terminated") {
+              const text = elfStringTableText(observed);
+              lastDecodedName = { offset: nameOffset, text };
+              decoded = { name: text, state: "known" };
+            } else if (observed.state === "outside") {
+              decoded = { name: null, state: "unavailable" };
+              section_names_limitation ??=
+                "ELF section names are incomplete because a name offset is outside its string table";
+            } else {
+              decoded = { name: null, state: "truncated" };
+              section_names_limitation ??=
+                "ELF section names are unavailable because a name is not NUL-terminated";
+            }
+          }
+          if (decoded.state !== "unavailable")
             decodedNames.set(nameOffset, decoded);
         }
         name_state = decoded.state;
@@ -424,12 +454,10 @@ export function* readPeSectionDirectory(
     symbolTableOffset,
     symbolCount,
   } = parsedCoff.value;
+  const optionalOffset = pe + PE_COFF_FRAME_BYTES;
+  requirePeOptionalHeaderExtent(fileSize, optionalOffset, optionalSize);
   const optional = readPeOptionalHeaderStructure(
-    yield request(
-      fileSize,
-      BigInt(pe + PE_COFF_FRAME_BYTES),
-      BigInt(optionalSize),
-    ),
+    yield request(fileSize, BigInt(optionalOffset), BigInt(optionalSize)),
   );
   if (!optional.ok) {
     switch (optional.error.reason) {
@@ -447,7 +475,7 @@ export function* readPeSectionDirectory(
   }
   const { bits } = optional.value;
   const { sectionTableOffset, sectionTableBytes } = peSectionTableExtent(
-    pe + PE_COFF_FRAME_BYTES,
+    optionalOffset,
     optionalSize,
     count,
   );

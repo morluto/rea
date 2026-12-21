@@ -14,6 +14,7 @@ import {
   executePortableBatchHelp,
   executePortableCommand as execute,
 } from "./lib/portable-command.mjs";
+import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 
@@ -320,8 +321,8 @@ try {
     "stdin %REA_PORTABLE_PROBE% & !NAME! 中文",
     "import { readFileSync } from 'node:fs';const args=process.argv.slice(2);const stdin=readFileSync(0,'utf8').trim();process.stdout.write(JSON.stringify({args,npm:process.env.npm_command??null,stdin}));process.exitCode=17;\n",
   );
-  const pipelineScript = join(workspace, "portable-pipeline.ps1");
-  const runPipelineProbe = async (source) => {
+  const runPipelineProbe = async (name, source) => {
+    const pipelineScript = join(workspace, `portable-pipeline-${name}.ps1`);
     await writeFile(
       pipelineScript,
       `\uFEFF${source}\nexit $LASTEXITCODE\n`,
@@ -357,32 +358,58 @@ try {
     return observed;
   };
   const quotedProbe = pipelineCapture.replaceAll("'", "''");
-  for (const input of [
-    { expression: "'from-pipeline'", expected: "from-pipeline" },
-    { expression: "@()", expected: "" },
+  const pipelineInputs = [
     {
+      name: "single",
+      expression: "'from-pipeline'",
+      expected: "from-pipeline",
+    },
+    { name: "empty", expression: "@()", expected: "" },
+    {
+      name: "unicode",
       expression: "@('first-中文', 'second-é')",
       expected: "first-中文\r\nsecond-é",
     },
-    { expression: "@(0, $false)", expected: "0\r\nFalse" },
-  ]) {
-    const observed = await runPipelineProbe(
-      `${input.expression} | & '${quotedProbe}\\rea.ps1' inspect -`,
-    );
-    assert.deepEqual(observed, {
-      args: ["inspect", "-"],
-      npm: null,
-      stdin: input.expected,
-    });
-  }
+    { name: "falsy", expression: "@(0, $false)", expected: "0\r\nFalse" },
+  ];
+  await runSettledConcurrent(
+    pipelineInputs,
+    2,
+    async ({ name, expression, expected }) => {
+      const observed = await runPipelineProbe(
+        name,
+        `${expression} | & '${quotedProbe}\\rea.ps1' inspect -`,
+      );
+      assert.deepEqual(observed, {
+        args: ["inspect", "-"],
+        npm: null,
+        stdin: expected,
+      });
+    },
+  );
   const atomicInput = "Write-Output -NoEnumerate @('first-中文', 'second-é')";
-  const direct = await runPipelineProbe(
-    `$OutputEncoding = [Text.UTF8Encoding]::new($false)\n${atomicInput} | & '${quotedProbe}\\runtime\\node.exe' '${quotedProbe}\\runtime\\launch.mjs' inspect -`,
+  const atomicResults = new Map();
+  await runSettledConcurrent(
+    [
+      [
+        "atomic-direct",
+        `$OutputEncoding = [Text.UTF8Encoding]::new($false)\n${atomicInput} | & '${quotedProbe}\\runtime\\node.exe' '${quotedProbe}\\runtime\\launch.mjs' inspect -`,
+      ],
+      [
+        "atomic-wrapper",
+        `${atomicInput} | & '${quotedProbe}\\rea.ps1' inspect -`,
+      ],
+    ],
+    2,
+    async ([name, script]) => {
+      atomicResults.set(name, await runPipelineProbe(name, script));
+    },
   );
-  const wrapped = await runPipelineProbe(
-    `${atomicInput} | & '${quotedProbe}\\rea.ps1' inspect -`,
+  assert.equal(atomicResults.size, 2);
+  assert.deepEqual(
+    atomicResults.get("atomic-wrapper"),
+    atomicResults.get("atomic-direct"),
   );
-  assert.deepEqual(wrapped, direct);
   reportStage("CLI help and offline setup/doctor");
   assert.match(
     (
@@ -554,14 +581,14 @@ if ($LASTEXITCODE -ne 0 -or -not $piped.healthy) { throw 'Piped doctor failed' }
     );
   const goldenPath = join(workspace, "argv.json");
   await writeFile(goldenPath, JSON.stringify(capturedArgs), "utf8");
-  for (const passing of ["", "Legacy"]) {
+  await runSettledConcurrent(["", "Legacy"], 2, async (passing) => {
     assert.deepEqual(
       JSON.parse(
         (await sessionPowerShell("argv", capture, goldenPath, passing)).stdout,
       ),
       { args: capturedArgs, npm: null },
     );
-  }
+  });
   reportStage("PowerShell session working directory and output capture");
   const relative = JSON.parse((await sessionPowerShell("relative")).stdout);
   assert.ok(relative.summary?.normalized_result);

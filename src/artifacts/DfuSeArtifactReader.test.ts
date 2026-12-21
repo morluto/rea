@@ -5,6 +5,8 @@ import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
+import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
+import { readArtifactEntries } from "../../tests/fixtures/artifactEntries.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 import {
@@ -170,7 +172,7 @@ it("extracts elements and carries a root contradiction into the extraction", asy
   }
 });
 
-it("recognizes DfuSe only with its suffix, including inside a directory", async () => {
+it("requires a valid suffix for full-length DfuSe files, including inside a directory", async () => {
   const directory = await createTestTempDirectory("rea-dfuse-nested-");
   await mkdir(join(directory, "updates"));
   const bytes = dfuseFile(FIRMWARE);
@@ -252,4 +254,81 @@ it("compares an element's target memory, not only its bytes and path", async () 
   expect(
     compareArtifacts(left, await evidence(0, "Internal Flash")).changes,
   ).toEqual([]);
+});
+
+it.each([5, 6, 26])(
+  "reports a cut DfuSe image through extraction at %i bytes",
+  async (availableBytes) => {
+    const directory = await createTestTempDirectory("rea-dfuse-short-");
+    const path = join(directory, "firmware");
+    await writeFile(path, dfuseFile(FIRMWARE).subarray(0, availableBytes));
+    expect(await parseBinaryTarget(path)).toMatchObject({
+      ok: true,
+      value: { kind: "archive", format: "dfuse" },
+    });
+    const resourceScope = new ArtifactResourceScope();
+    try {
+      await expect(
+        extractArtifact({
+          inputPath: path,
+          inputFormat: "dfuse",
+          outputRoot: join(directory, "out"),
+          environment: process.env,
+          integrityPolicy: "record-and-continue",
+          resourceScope,
+        }),
+      ).rejects.toMatchObject({
+        reason: "truncated",
+        parseFailure: {
+          kind: "truncated",
+          format: "dfuse",
+          extent: { availableBytes, requiredBytes: 27 },
+        },
+      });
+    } finally {
+      await resourceScope.close();
+    }
+  },
+);
+
+it.each([27, 30, 100, 280])(
+  "reports a DfuSe image cut before its declared extent at %i bytes as truncated",
+  async (availableBytes) => {
+    const directory = await createTestTempDirectory("rea-dfuse-cut-");
+    const path = join(directory, "firmware");
+    const bytes = dfuseFile(FIRMWARE);
+    await writeFile(path, bytes.subarray(0, availableBytes));
+    expect(await parseBinaryTarget(path)).toMatchObject({
+      ok: true,
+      value: { kind: "archive", format: "dfuse" },
+    });
+    await expect(
+      readArtifactEntries(new DfuSeArtifactReader(path)),
+    ).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "dfuse",
+        extent: {
+          availableBytes,
+          requiredBytes: bytes.readUInt32LE(6),
+        },
+      },
+    });
+  },
+);
+
+it("keeps a short DfuSe file with a wrong version outside automatic recognition", async () => {
+  const path = await writeImage(
+    "invalid.dfu",
+    Buffer.from([0x44, 0x66, 0x75, 0x53, 0x65, 2]),
+  );
+  const target = await parseBinaryTarget(path);
+  if (target.ok) expect(target.value.format).not.toBe("dfuse");
+  await expect(
+    readArtifactEntries(new DfuSeArtifactReader(path)),
+  ).rejects.toMatchObject({
+    reason: "malformed",
+    parseFailure: { kind: "malformed", format: "dfuse" },
+  });
 });

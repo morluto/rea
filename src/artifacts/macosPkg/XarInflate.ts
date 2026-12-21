@@ -9,6 +9,7 @@ import {
 import { malformedInput, unsupportedInput } from "../../domain/parseFailure.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
+import { nodeCodecResult } from "../../kernel/nodeCodecResult.js";
 import {
   ArtifactReaderFailure,
   artifactReaderLimitFailure,
@@ -112,6 +113,13 @@ const inflateLimitError = (
     "gzip",
   );
 
+const inflateTrailingBytesMessage = (
+  path: string,
+  trailingBytes: number,
+  lowerBound = false,
+): string =>
+  `${path} zlib payload has ${lowerBound ? "at least " : ""}${String(trailingBytes)} trailing byte(s) after the zlib stream`;
+
 export const inflateXarMemberBytes = (
   archived: Buffer,
   encoding: string,
@@ -128,7 +136,21 @@ export const inflateXarMemberBytes = (
       ),
     );
   try {
-    return ok(zlib.inflateSync(archived, { maxOutputLength: maxOutputBytes }));
+    const { buffer, consumedBytes } = nodeCodecResult(
+      zlib.inflateSync(archived, {
+        info: true,
+        maxOutputLength: maxOutputBytes,
+      }),
+    );
+    if (consumedBytes !== archived.length)
+      return err(
+        malformedInput(
+          MACOS_PKG_FORMAT,
+          inflateTrailingBytesMessage(path, archived.length - consumedBytes),
+          { field: "gzip" },
+        ),
+      );
+    return ok(buffer);
   } catch (cause: unknown) {
     if (isZlibOutputLimitError(cause))
       return err(inflateLimitError(path, maxOutputBytes));
@@ -169,11 +191,26 @@ export const mapXarInflateStreamError = (
 export const createBoundedXarInflate = (
   maxOutputBytes: number,
   path: string,
+  archivedBytes: number,
 ): Transform => {
   const inflate = zlib.createInflate();
   let emitted = 0;
   const push = inflate.push.bind(inflate);
   inflate.push = ((chunk: unknown, encoding?: BufferEncoding) => {
+    if (chunk === null && inflate.bytesWritten < archivedBytes) {
+      inflate.destroy(
+        malformedArtifact(
+          MACOS_PKG_FORMAT,
+          inflateTrailingBytesMessage(
+            path,
+            archivedBytes - inflate.bytesWritten,
+            true,
+          ),
+          { field: "gzip" },
+        ),
+      );
+      return false;
+    }
     if (chunk !== null && chunk !== undefined) {
       emitted += (chunk as Buffer).length;
       if (emitted > maxOutputBytes) {

@@ -49,7 +49,7 @@ it("preserves the selected document and file-offset without inventing a canonica
   });
   expect(pageAt(2)).toMatchObject({
     ok: false,
-    error: { issues: [{ path: ["view"] }] },
+    error: { issues: [{ path: ["view", "offset"] }] },
   });
   const beyond = pageAt(100);
   if (!beyond.ok) throw beyond.error;

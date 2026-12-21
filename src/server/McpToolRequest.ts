@@ -7,6 +7,7 @@ import type { BinarySessionPort } from "../application/binary/BinarySessionPort.
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   cancelledBy,
+  isAborted,
   type CallerAbort,
   type OwnerCancellation,
 } from "../domain/analysisErrorCore.js";
@@ -36,6 +37,7 @@ export class McpToolRequest {
   deliverySelection?: {
     readonly detail: unknown;
     readonly pageable: boolean;
+    readonly isViewReaderEnabled?: () => boolean;
     readonly record?: EvidenceWriter["recordEvidence"] | undefined;
   };
   #handlerStarted = false;
@@ -80,6 +82,10 @@ export class McpToolRequest {
     ) as Readonly<Record<string, JsonValue>>;
   }
 
+  get handlerStarted(): boolean {
+    return this.#handlerStarted;
+  }
+
   beginHandler(): void {
     this.#handlerStarted = true;
   }
@@ -115,9 +121,10 @@ export class McpToolRequest {
     if (existing !== undefined)
       return existing.then(async (binding) => {
         if (!binding.ok) return binding;
-        const cancellation =
-          signal?.aborted === true ? signal : this.cancellation.signal;
-        if (cancellation.aborted)
+        const cancellation = isAborted(signal)
+          ? signal
+          : this.cancellation.signal;
+        if (isAborted(cancellation))
           return err(cancelledBy(operationName, cancellation));
         return ok(await operation(binding.value));
       });

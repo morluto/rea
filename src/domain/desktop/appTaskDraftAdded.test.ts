@@ -1,8 +1,21 @@
 import { describe, expect, it } from "vitest";
 
+import type { JsonValue } from "../jsonValue.js";
 import type { DesktopTaskCheckInput } from "./appTask.js";
+import {
+  attributeChecks,
+  withSiblingCache,
+  type AddedContext,
+} from "./appTaskDraftAdded.js";
 import { evaluateTaskChecks } from "./appTaskChecks.js";
-import { passing, xml, xmlDraft } from "./appTaskDraft.fixture.js";
+import {
+  draftOf,
+  passing,
+  statePath,
+  xml,
+  xmlDraft,
+} from "./appTaskDraft.fixture.js";
+import { withPointerCache } from "./viewPointer.js";
 
 const FILE = "Documents/doc.xml";
 
@@ -1231,4 +1244,75 @@ describe("draftTaskFiles for records in a list, as Tellico keeps books", () => {
       "view_state_only",
     ]);
   });
+});
+
+it("reads a sibling list once for many elements added to it", () => {
+  const rows = (prefix: string, count: number) =>
+    Array.from(
+      { length: count },
+      (_, index) =>
+        `<row id="${prefix}-${String(index)}" name="${prefix} ${String(index)}"><title>${prefix} ${String(index)}</title></row>`,
+    ).join("");
+  const before = `<doc>${rows("seed", 512)}</doc>`;
+  const after = `<doc>${rows("seed", 512)}${rows("new", 32)}</doc>`;
+  const final = xml(after) as { root: { children: JsonValue[] } };
+  let reads = 0;
+  final.root.children = new Proxy(final.root.children, {
+    get(target, key, receiver) {
+      if (typeof key === "string" && /^\d+$/u.test(key)) reads += 1;
+      return Reflect.get(target, key, receiver) as unknown;
+    },
+  });
+  const [draft] = draftOf({
+    [FILE]: statePath("document", "xml", xml(before), final),
+  });
+  expect(draft?.suggested.length).toBeGreaterThan(0);
+  expect(reads).toBeLessThanOrEqual(4.5 * (512 + 32) * 32);
+});
+
+it("reuses same-tag siblings when copied attributes are checked on added elements", () => {
+  const row = (id: string, text: string) =>
+    `<item id="${id}" type="note" kind="text"><title>${text}</title></item>`;
+  const noise = Array.from(
+    { length: 1000 },
+    (_, index) => `<noise a="1" b="2">Noise ${String(index)}</noise>`,
+  ).join("");
+  const seeds = Array.from({ length: 4 }, (_, index) =>
+    row(`seed-id-${String(index)}`, `Old ${String(index)}`),
+  ).join("");
+  const final = xml(
+    `<doc>${noise}${seeds}${Array.from({ length: 32 }, (_, index) =>
+      row(`new-id-${String(index)}`, `New ${String(index)}`),
+    ).join("")}</doc>`,
+  ) as { root: { children: JsonValue[] } };
+  const baseline = xml(`<doc>${noise}${seeds}</doc>`) as typeof final;
+  let reads = 0;
+  for (const view of [baseline, final])
+    view.root.children = new Proxy(view.root.children, {
+      get(target, key, receiver) {
+        if (typeof key === "string" && /^\d+$/u.test(key)) reads += 1;
+        return Reflect.get(target, key, receiver) as unknown;
+      },
+    });
+  const context: AddedContext = {
+    file: FILE,
+    ends: { baseline, final },
+    named: () => true,
+    chars: 2000,
+    referenceRoots: () => [],
+  };
+  const suggested = withPointerCache(() =>
+    withSiblingCache(() =>
+      Array.from({ length: 10 }, (_, index) => {
+        const at = baseline.root.children.length + index;
+        return attributeChecks(
+          context,
+          `/root/children/${String(at)}`,
+          final.root.children[at] as Parameters<typeof attributeChecks>[2],
+        );
+      }),
+    ),
+  );
+  expect(suggested.every((checks) => checks.length === 0)).toBe(true);
+  expect(reads).toBeLessThanOrEqual(3 * final.root.children.length);
 });

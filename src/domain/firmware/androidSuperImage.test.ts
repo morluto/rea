@@ -9,7 +9,10 @@ import {
   DEFAULT_ANDROID_SUPER_IMAGE_READER_LIMITS,
   type AndroidSuperImageReaderLimits,
 } from "../artifactReaderLimits.js";
-import { readAndroidSuperImage } from "./androidSuperImage.js";
+import {
+  hasAndroidSuperGeometry,
+  readAndroidSuperImage,
+} from "./androidSuperImage.js";
 
 const read = (bytes: Buffer, limits?: AndroidSuperImageReaderLimits) =>
   readAndroidSuperImage(
@@ -425,6 +428,18 @@ describe("Android super image metadata", () => {
     expect(await read(bytes)).toMatchObject({
       ok: false,
       error: { failure: { kind, field } },
+    });
+  });
+
+  it("recognizes a raw geometry cut after its magic so the reader reports truncated", async () => {
+    const bytes = Buffer.alloc(4096 + 4);
+    bytes.writeUInt32LE(0x616c4467, 4096);
+    expect(hasAndroidSuperGeometry(bytes)).toBe(true);
+    expect(await read(bytes)).toMatchObject({
+      ok: false,
+      error: {
+        failure: { kind: "truncated", field: "geometry", offset: 4096 },
+      },
     });
   });
 

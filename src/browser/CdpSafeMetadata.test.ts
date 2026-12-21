@@ -636,6 +636,29 @@ describe("safe CDP response metadata referrer policy", () => {
     );
     expect(captured.response.content_length).toBe(expected);
   });
+
+  it.each<[string, number | null]>([
+    ["100\n100", 100],
+    ["100, 100", 100],
+    ["100,100\n 100 ", 100],
+    ["100\n200", null],
+    ["100, 200", null],
+    ["100\n", null],
+    ["100,", null],
+    ["100\n+100", null],
+    ["9007199254740992\n9007199254740992", null],
+  ])(
+    "declares repeated Content-Length %j only when every value matches",
+    (raw, expected) => {
+      const captured = safeResponseMetadata(
+        "request-length-repeated",
+        `${origin}/api`,
+        { headers: { "Content-Length": raw } },
+        new Set([origin]),
+      );
+      expect(captured.response.content_length).toBe(expected);
+    },
+  );
 });
 
 describe("Link context identity and display", () => {
