@@ -355,7 +355,7 @@ rea inspect-perf-data ./perf.data --max-events 500 --json > ./perf-inventory.jso
 
 This reads only the selected file: the recorded process is never replayed. See
 [Linux perf recordings](../guides/data/perf-recordings.md) for the header,
-event attribute groups and identifier allowance.
+event attributes, sample counts, time bounds, loss reports and identifier allowance.
 
 ## Inspect JVM members
 

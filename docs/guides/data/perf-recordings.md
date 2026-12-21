@@ -69,13 +69,53 @@ One `unsafe-attribute-value` diagnostic per affected event lists the field
 names and their exact decimal values. The reader still inventories the
 event's identifiers and continues to the next entry.
 
-## What this step does not do
+## Check sample coverage
 
-Feature payloads and sample records are not decoded. Callchains, sampled
-instruction addresses, module build identities and symbol names are therefore
-absent, and `source_coverage` states those gaps explicitly. Sample periods and
-frequencies are the recording's declared sampling settings; they are not an
-execution count, CPU time, or evidence that a function ran.
+Read `normalized_result.record_summary` alongside
+`source_coverage.sample_records`. For example, the Linux 4.4
+[Quipper lost-samples recording](https://github.com/google/perf_data_converter/blob/c0b68976ad9f66046b195354c3429ca4c561c9d1/src/quipper/testdata/perf.data.lost_samples-4.4)
+produces this summary.
+
+```json
+{
+  "records": 243,
+  "samples": 191,
+  "samples_with_time": 191,
+  "min_time": "3325068166316",
+  "max_time": "3325070377628",
+  "lost_records": "0",
+  "lost_samples": "2",
+  "bytes_scanned": 15016
+}
+```
+
+`records` counts framed records in the data section. `samples` counts
+`PERF_RECORD_SAMPLE` entries. Keep `PERF_RECORD_LOST` (lost records) separate
+from `PERF_RECORD_LOST_SAMPLES` (lost samples). A zero total cannot rule out
+gaps. Sampling bias and data loss prevent inferring exact CPU time or
+execution counts.
+
+Time bounds and loss totals are decimal strings to retain integer precision.
+The bounds are the smallest and largest raw `PERF_SAMPLE_TIME` values, even
+when records arrive out of order. Compare them only within a known clock
+domain. Both bounds are `null` when no timestamp was read. If the event list
+is incomplete or the layouts disagree on the time field, the reader still
+counts samples and reports `unknown-sample-layout` on encountering one.
+
+The reader supports regular `PERFILE2` files in both byte orders. It skips
+AUXTRACE and tracing payloads by their declared lengths. Truncated or
+misaligned frames, unknown types, inline attribute changes and compressed
+blocks stop the walk.
+Check `bytes_scanned` for the trusted prefix. Coverage is `partial` when the
+walk stops early or time layout is uncertain, and `counted` for a completed
+walk. An unreadable data section yields `not-decoded` and a `null` summary.
+A valid empty section yields zero counts.
+
+The reader checks only the fields needed for these statistics. Callchains,
+sampled addresses, feature payloads, module build identities and symbols
+remain undecoded. The report does not attribute samples to functions.
+
+## Identifier coverage
 
 `summary.identifiers_present` is `false` when any entry's id array could not be
 read as declared, so a smaller `summary.identifiers` is not mistaken for a

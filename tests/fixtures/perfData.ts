@@ -26,9 +26,10 @@ export interface PerfRecordingOptions {
   readonly entries?: readonly PerfEntry[];
   readonly headerBytes?: number;
   readonly attrBytes?: number;
+  readonly data?: Buffer;
 }
 
-const u64 = (value: bigint, little: boolean): Buffer => {
+export const perfWord = (value: bigint, little = true): Buffer => {
   const bytes = Buffer.alloc(8);
   if (little) bytes.writeBigUInt64LE(value);
   else bytes.writeBigUInt64BE(value);
@@ -42,6 +43,19 @@ const u32 = (value: number, little: boolean): Buffer => {
   return bytes;
 };
 
+export const perfRecord = (
+  type: number,
+  payload: Buffer,
+  little = true,
+): Buffer => {
+  const header = Buffer.alloc(8);
+  u32(type, little).copy(header);
+  const size = header.length + payload.length;
+  if (little) header.writeUInt16LE(size, 6);
+  else header.writeUInt16BE(size, 6);
+  return Buffer.concat([header, payload]);
+};
+
 const entry = (
   fields: PerfEntry,
   little: boolean,
@@ -51,13 +65,13 @@ const entry = (
   const bytes = Buffer.alloc(attrBytes + 16);
   u32(fields.type, little).copy(bytes, 0x00);
   u32(attrBytes, little).copy(bytes, 0x04);
-  u64(BigInt(fields.config), little).copy(bytes, 0x08);
-  u64(BigInt(fields.samplePeriod), little).copy(bytes, 0x10);
-  u64(BigInt(fields.sampleType), little).copy(bytes, 0x18);
-  u64(BigInt(fields.readFormat), little).copy(bytes, 0x20);
+  perfWord(BigInt(fields.config), little).copy(bytes, 0x08);
+  perfWord(BigInt(fields.samplePeriod), little).copy(bytes, 0x10);
+  perfWord(BigInt(fields.sampleType), little).copy(bytes, 0x18);
+  perfWord(BigInt(fields.readFormat), little).copy(bytes, 0x20);
   const flags = fields.freq ? BigInt(PERF_ATTR_FLAG_FREQ) : 0n;
-  u64(little ? flags : bigEndianFlags(flags), little).copy(bytes, 0x28);
-  u64(BigInt(idsAt), little).copy(bytes, attrBytes);
+  perfWord(little ? flags : bigEndianFlags(flags), little).copy(bytes, 0x28);
+  perfWord(BigInt(idsAt), little).copy(bytes, attrBytes);
   return bytes;
 };
 
@@ -85,9 +99,11 @@ export const buildPerfRecording = (
   const attributes: Buffer[] = [];
   const idBlocks: Buffer[] = [];
   for (const fields of entries) {
-    const ids = Buffer.concat(fields.ids.map((id) => u64(BigInt(id), little)));
+    const ids = Buffer.concat(
+      fields.ids.map((id) => perfWord(BigInt(id), little)),
+    );
     const block = entry(fields, little, attrBytes, idsCursor);
-    u64(BigInt(ids.length), little).copy(block, attrBytes + 8);
+    perfWord(BigInt(ids.length), little).copy(block, attrBytes + 8);
     attributes.push(block);
     idBlocks.push(ids);
     idsCursor += ids.length;
@@ -95,23 +111,44 @@ export const buildPerfRecording = (
   const attrSection = Buffer.concat(attributes);
   const idSection = Buffer.concat(idBlocks);
   const dataOffset = idsStart + idSection.length;
+  const data = options.data ?? perfRecord(68, Buffer.alloc(0), little);
   const magic = little ? "PERFILE2" : "2ELIFREP";
   const header = Buffer.concat([
     Buffer.from(magic, "latin1"),
-    u64(BigInt(headerBytes), little),
-    u64(BigInt(stride), little),
-    u64(BigInt(headerBytes), little),
-    u64(BigInt(attrSection.length), little),
-    u64(BigInt(dataOffset), little),
-    u64(8n, little),
-    u64(0n, little),
-    u64(0n, little),
+    perfWord(BigInt(headerBytes), little),
+    perfWord(BigInt(stride), little),
+    perfWord(BigInt(headerBytes), little),
+    perfWord(BigInt(attrSection.length), little),
+    perfWord(BigInt(dataOffset), little),
+    perfWord(BigInt(data.length), little),
+    perfWord(0n, little),
+    perfWord(0n, little),
   ]);
   return Buffer.concat([
     header,
     Buffer.alloc(headerBytes - header.length),
     attrSection,
     idSection,
-    Buffer.alloc(8),
+    data,
   ]);
 };
+
+export const buildTimedPerfRecording = (): Buffer =>
+  buildPerfRecording({
+    entries: [
+      perfEntry({ sampleType: 4 }),
+      perfEntry({
+        type: 1,
+        config: 3,
+        sampleType: 4,
+        samplePeriod: 4000,
+        freq: true,
+        ids: [8],
+      }),
+    ],
+    data: Buffer.concat([
+      perfRecord(9, perfWord(9007199254740993n)),
+      perfRecord(2, Buffer.concat([perfWord(8n), perfWord(11n)])),
+      perfRecord(13, perfWord(5n)),
+    ]),
+  });

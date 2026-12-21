@@ -2,6 +2,7 @@ import {
   hasTruncatedPerfDataMagic,
   perfDataByteOrder,
 } from "./perfDataFormat.js";
+import { readPerfRecords } from "./perfRecords.js";
 import { BinaryReader } from "../binaryContainer.js";
 import { ok, type Result } from "../result.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
@@ -380,11 +381,14 @@ const readEvents = (
   }
 };
 
-const coverage = (complete: boolean): PerfData["source_coverage"] => ({
-  scope: "header-and-event-attributes",
+const coverage = (
+  complete: boolean,
+  records: PerfData["source_coverage"]["sample_records"] = "not-decoded",
+): PerfData["source_coverage"] => ({
+  scope: "header-event-attributes-and-record-counts",
   status: complete ? "complete-within-scope" : "partial",
   features: "not-decoded",
-  sample_records: "not-decoded",
+  sample_records: records,
   sample_attribution: "not-derived",
   callchains: "not-decoded",
   symbols: "not-resolved",
@@ -393,9 +397,9 @@ const coverage = (complete: boolean): PerfData["source_coverage"] => ({
 });
 
 const LIMITATIONS = [
-  "Only the file header, its two data sections and the event attribute entries are inventoried; feature payloads and sample records are not decoded in this step.",
-  "Sample periods and frequencies are the declared sampling settings, not an execution count, CPU time, or proof that the target ran.",
-  "Callchains, sampled instruction addresses, module build identities and symbol names are absent; resolved functions require a later step.",
+  "Record counts cover framed records only. Feature payloads and remaining sample fields are not validated.",
+  "Sample counts and raw time bounds cannot establish CPU time or execution counts. Loss reports may omit gaps.",
+  "Callchains, sampled instruction addresses, module build identities and symbol names are not decoded.",
 ];
 
 const emptyRecording = (
@@ -421,6 +425,7 @@ const emptyRecording = (
   artifact,
   ...header,
   events: [],
+  record_summary: null,
   diagnostics: withIds(diagnostics, artifact.sha256, 0, 0),
   summary: {
     events: 0,
@@ -566,6 +571,26 @@ export const parsePerfData = (
     { kind: "data", ranges: [data] },
     { kind: "feature", ranges: features ?? [] },
   ].find(({ ranges }) => overlapsOwned(attributes, ranges));
+  const reserved = [
+    { start: 0n, end: BigInt(headerBytes) },
+    eventTypes,
+    ...(features ?? []),
+  ];
+  const canCheckData =
+    features !== undefined &&
+    exact(data.report) &&
+    !overlapsOwned(data, [attributes]);
+  const dataSection =
+    canCheckData && data.report.within_file && !overlapsOwned(data, reserved)
+      ? data.report
+      : null;
+  if (canCheckData && dataSection === null)
+    diagnose(
+      state,
+      null,
+      "invalid-data-section",
+      "The data section extends beyond the file or overlaps another section. Record counts are unavailable.",
+    );
   if (!exact(attributeSection)) {
     if (attributeSection.size !== 0) state.identifiersPresent = false;
   } else if (attributeSection.size === 0 && attributeSection.within_file) {
@@ -601,13 +626,29 @@ export const parsePerfData = (
     state.identifiersPresent = false;
   } else if (features !== undefined && strideFitsEntry) {
     readEvents(read, state, attributeSection, stride, [
-      { start: 0n, end: BigInt(headerBytes) },
+      ...reserved,
       attributes,
       data,
-      eventTypes,
-      ...features,
     ]);
   } else state.identifiersPresent = false;
+  let records: PerfData["record_summary"] = null;
+  let recordCoverage: PerfData["source_coverage"]["sample_records"] =
+    "not-decoded";
+  if (dataSection !== null) {
+    const completeEvents =
+      attributeSection.within_file &&
+      state.events.length * stride === attributeSection.size;
+    recordCoverage = "counted";
+    records = readPerfRecords(
+      read,
+      dataSection,
+      completeEvents ? state.events : [],
+      (code, message) => {
+        recordCoverage = "partial";
+        diagnose(state, null, code, message);
+      },
+    );
+  }
   return ok({
     recording_id: digest("perf_data", artifact.sha256),
     format: "perf-data",
@@ -623,6 +664,7 @@ export const parsePerfData = (
     attribute_section: attributeSection,
     data_section: data.report,
     events: state.events,
+    record_summary: records,
     diagnostics: withIds(
       state.diagnostics,
       artifact.sha256,
@@ -635,7 +677,7 @@ export const parsePerfData = (
       identifiers_present: state.identifiersPresent,
       diagnostics: state.diagnostics.length,
     },
-    source_coverage: coverage(!state.incomplete),
+    source_coverage: coverage(!state.incomplete, recordCoverage),
     limitations: LIMITATIONS,
   });
 };

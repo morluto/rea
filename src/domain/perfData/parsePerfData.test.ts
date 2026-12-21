@@ -13,6 +13,8 @@ import {
   PERF_STRIDE,
   buildPerfRecording,
   perfEntry,
+  perfRecord,
+  perfWord,
 } from "../../../tests/fixtures/perfData.js";
 
 const artifact = {
@@ -1026,5 +1028,157 @@ describe("parsePerfData identifier completeness", () => {
       expect.objectContaining({ code: "invalid-attribute-section" }),
     ]);
     expect(archive.summary.identifiers_present).toBe(false);
+  });
+});
+
+describe("perf data records", () => {
+  const recording = (data: Buffer, masks = [4], little = true) =>
+    buildPerfRecording({
+      little,
+      entries: masks.map((sampleType) => perfEntry({ sampleType })),
+      data,
+    });
+
+  it.each([true, false])(
+    "keeps exact unordered times and distinct loss totals, little endian %s",
+    (little) => {
+      const record = (type: number, ...values: bigint[]) =>
+        perfRecord(
+          type,
+          Buffer.concat(values.map((value) => perfWord(value, little))),
+          little,
+        );
+      const high = (1n << 64n) - 1n;
+      const data = Buffer.concat([
+        record(9, 15n, 21n, 42n, high),
+        record(2, 15n, high, 9n),
+        record(13, 4n, 8n),
+        record(9, 15n, 21n, 42n, 0n),
+        record(2, 15n, 2n),
+      ]);
+      const inventory = parsed(recording(data, [0x10007], little));
+      expect(inventory.record_summary).toMatchObject({
+        records: 5,
+        samples: 2,
+        samples_with_time: 2,
+        min_time: "0",
+        max_time: String(high),
+        lost_records: String(high + 2n),
+        lost_samples: "4",
+        bytes_scanned: data.length,
+      });
+      expect(inventory.source_coverage.sample_records).toBe("counted");
+      expect(perfDataSchema.safeParse(inventory).success).toBe(true);
+    },
+  );
+
+  it("counts samples without inferring time from an ambiguous or limited event list", () => {
+    const data = perfRecord(9, Buffer.concat([perfWord(11n), perfWord(22n)]));
+    for (const maxEvents of [1, 2]) {
+      const inventory = parsed(recording(data, [4, 5]), { maxEvents });
+      expect(inventory.record_summary).toMatchObject({
+        samples: 1,
+        samples_with_time: 0,
+        min_time: null,
+        max_time: null,
+      });
+      expect(inventory.diagnostics.at(-1)?.code).toBe("unknown-sample-layout");
+      expect(inventory.source_coverage.status).toBe("partial");
+    }
+    const untimed = parsed(recording(data, [1]));
+    expect(untimed.record_summary).toMatchObject({
+      samples: 1,
+      min_time: null,
+    });
+    expect(untimed.diagnostics).toEqual([]);
+  });
+
+  it.each([
+    [Buffer.alloc(7), "truncated-record"],
+    [Buffer.alloc(8), "invalid-record-size"],
+    [perfRecord(9, Buffer.alloc(9)), "invalid-record-size"],
+    [perfRecord(22, Buffer.alloc(0)), "unsupported-record"],
+    [perfRecord(66, Buffer.from([1, 0, 0, 0])), "truncated-record"],
+    [perfRecord(9, Buffer.alloc(0)), "truncated-record"],
+    [perfRecord(2, perfWord(2n)), "truncated-record"],
+    [perfRecord(13, Buffer.alloc(0)), "truncated-record"],
+    [perfRecord(81, Buffer.alloc(5)), "unsupported-record"],
+    [perfRecord(83, perfWord(0n)), "unsupported-record"],
+    [perfRecord(64, perfWord(0n)), "unsupported-record"],
+    [
+      perfRecord(71, Buffer.concat([perfWord(1n << 60n), Buffer.alloc(32)])),
+      "truncated-record",
+    ],
+  ] as const)("keeps only a trusted prefix before record %#", (tail, code) => {
+    const sample = perfRecord(9, perfWord(41n));
+    const inventory = parsed(recording(Buffer.concat([sample, tail])));
+    expect(inventory.record_summary).toMatchObject({
+      samples: 1,
+      records: 1,
+      bytes_scanned: sample.length,
+    });
+    expect(inventory.diagnostics.map((d) => d.code)).toEqual([code]);
+    expect(inventory.source_coverage.sample_records).toBe("partial");
+  });
+
+  it.each([66, 71])("skips trailing payloads after record type %i", (type) => {
+    const nested = perfRecord(9, perfWord(64n));
+    const header =
+      type === 71
+        ? Buffer.concat([perfWord(BigInt(nested.length)), Buffer.alloc(32)])
+        : Buffer.from([nested.length, 0, 0, 0]);
+    const data = Buffer.concat([
+      perfRecord(type, header),
+      nested,
+      perfRecord(9, perfWord(7n)),
+    ]);
+    expect(parsed(recording(data)).record_summary).toMatchObject({
+      records: 2,
+      samples: 1,
+      max_time: "7",
+      bytes_scanned: data.length,
+    });
+  });
+
+  it("reads a shared time prefix across events with different suffixes", () => {
+    const fields = [3n, 2n, 1n, 7n, 23n].map((n) => perfWord(n));
+    const sample = perfRecord(9, Buffer.concat(fields));
+    const inventory = parsed(recording(sample, [0x10087, 0x10107]));
+    expect(inventory.record_summary).toMatchObject({
+      samples_with_time: 1,
+      min_time: "7",
+    });
+    expect(inventory.diagnostics).toEqual([]);
+  });
+
+  it("keeps a feature's payload out of the record count", () => {
+    const bytes = recording(perfRecord(9, perfWord(7n)));
+    bytes.writeUInt8(1, PERF_HEADER_BYTES_WITHOUT_FEATURES);
+    const dataStart = bytes.readBigUInt64LE(0x28);
+    const inventory = parsed(
+      Buffer.concat([bytes, perfWord(dataStart), perfWord(16n)]),
+    );
+    expect(inventory.record_summary).toBeNull();
+    expect(inventory.diagnostics[0]?.code).toBe("invalid-data-section");
+    expect(inventory.source_coverage.sample_records).toBe("not-decoded");
+  });
+
+  it("stops at the declared extent, and distinguishes an empty section from unavailable bytes", () => {
+    const bytes = recording(perfRecord(9, perfWord(19n)));
+    bytes.writeBigUInt64LE(8n, 0x30);
+    const truncated = parsed(bytes);
+    expect(truncated.record_summary).toMatchObject({
+      samples: 0,
+      bytes_scanned: 0,
+    });
+    expect(truncated.diagnostics[0]?.code).toBe("truncated-record");
+    bytes.writeBigUInt64LE(0n, 0x30);
+    expect(parsed(bytes).record_summary).toMatchObject({
+      samples: 0,
+      bytes_scanned: 0,
+    });
+    bytes.writeBigUInt64LE(8n, 0x30);
+    bytes.writeBigUInt64LE(0n, 0x28);
+    expect(parsed(bytes).record_summary).toBeNull();
   });
 });

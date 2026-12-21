@@ -5,7 +5,7 @@ import { perfDataSchema } from "../../src/domain/perfData/perfData.js";
 import { PERF_DATA_TOOL_CONTRACTS } from "../../src/contracts/perfDataToolContracts.js";
 import { contractNamed } from "../../src/cli/contractCliDescription.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { buildPerfRecording, perfEntry } from "../fixtures/perfData.js";
+import { buildTimedPerfRecording } from "../fixtures/perfData.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
 // distinct-adapter: CLI checks exit codes and --max-identifiers. MCP checks compact tool discovery and session reuse.
@@ -15,22 +15,11 @@ const completePerfEvidenceSchema = contractNamed(
 ).outputSchema.safeExtend({ normalized_result: perfDataSchema });
 
 cliTest(
-  "reports perf recording header and attributes through the public CLI",
+  "reports perf samples and losses independently of the CLI identifier budget",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-perf-cli-");
     const path = join(root, "perf.data");
-    const bytes = buildPerfRecording({
-      entries: [
-        perfEntry({ type: 0, config: 0, samplePeriod: 1000, ids: [7] }),
-        perfEntry({
-          type: 1,
-          config: 3,
-          samplePeriod: 4000,
-          freq: true,
-          ids: [8],
-        }),
-      ],
-    });
+    const bytes = buildTimedPerfRecording();
     await writeFile(path, bytes);
     const result = await cli.run({
       arguments: ["inspect-perf-data", path, "--json"],
@@ -53,6 +42,17 @@ cliTest(
         { ordinal: 1, type: 1, config: 3, sample_period: 4000, ids: [8] },
       ],
       summary: { events: 2, identifiers: 2, identifiers_present: true },
+      record_summary: {
+        records: 3,
+        samples: 1,
+        samples_with_time: 1,
+        min_time: "9007199254740993",
+        max_time: "9007199254740993",
+        lost_records: "11",
+        lost_samples: "5",
+        bytes_scanned: 56,
+      },
+      source_coverage: { sample_records: "counted" },
       diagnostics: [],
     });
     const bounded = await cli.run({
@@ -69,6 +69,8 @@ cliTest(
     expect(limited.parameters).toMatchObject({ max_identifiers: 1 });
     expect(limited.normalized_result).toMatchObject({
       summary: { identifiers: 1, identifiers_present: false },
+      record_summary: evidence.normalized_result.record_summary,
+      source_coverage: { status: "partial", sample_records: "counted" },
       diagnostics: [
         {
           code: "identifier-inventory-truncated",
@@ -92,6 +94,7 @@ cliTest(
     const evidence = completePerfEvidenceSchema.parse(result.json);
     expect(evidence.normalized_result).toMatchObject({
       events: [],
+      record_summary: null,
       diagnostics: [{ code: "not-a-perf-data-file" }],
       source_coverage: { status: "partial" },
     });

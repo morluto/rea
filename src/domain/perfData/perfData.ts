@@ -72,9 +72,27 @@ export const perfDiagnosticSchema = z.strictObject({
     "unsafe-attribute-size",
     "unsafe-attribute-value",
     "unsafe-section-extent",
+    "invalid-data-section",
+    "truncated-record",
+    "invalid-record-size",
+    "unsupported-record",
+    "unknown-sample-layout",
   ]),
   message: z.string(),
   limit: analysisParameterLimitSchema.exactOptional(),
+});
+
+const decimalCount = z.string().regex(/^(?:0|[1-9][0-9]*)$/u);
+
+const recordSummarySchema = z.strictObject({
+  records: z.int().nonnegative(),
+  samples: z.int().nonnegative(),
+  samples_with_time: z.int().nonnegative(),
+  min_time: decimalCount.nullable(),
+  max_time: decimalCount.nullable(),
+  lost_records: decimalCount,
+  lost_samples: decimalCount,
+  bytes_scanned: z.int().nonnegative(),
 });
 
 export const perfDataSchema = z.strictObject({
@@ -91,6 +109,7 @@ export const perfDataSchema = z.strictObject({
   attribute_section: perfFileSectionSchema,
   data_section: perfFileSectionSchema,
   events: z.array(perfEventSchema),
+  record_summary: recordSummarySchema.nullable(),
   diagnostics: z.array(perfDiagnosticSchema),
   summary: z.strictObject({
     events: z.int().nonnegative(),
@@ -99,10 +118,10 @@ export const perfDataSchema = z.strictObject({
     diagnostics: z.int().nonnegative(),
   }),
   source_coverage: z.strictObject({
-    scope: z.literal("header-and-event-attributes"),
+    scope: z.literal("header-event-attributes-and-record-counts"),
     status: z.enum(["complete-within-scope", "partial"]),
     features: z.literal("not-decoded"),
-    sample_records: z.literal("not-decoded"),
+    sample_records: z.enum(["not-decoded", "counted", "partial"]),
     sample_attribution: z.literal("not-derived"),
     callchains: z.literal("not-decoded"),
     symbols: z.literal("not-resolved"),

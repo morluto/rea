@@ -863,7 +863,7 @@ const STANDALONE_FORMAT_READERS = {
   "perf-data": {
     operation: "inspect_perf_data",
     rationale:
-      "Read perf recording headers, event attributes and identifiers without replay.",
+      "Inspect perf events, sample counts, time bounds and losses without replay.",
   },
   baml: {
     operation: "inspect_baml",
