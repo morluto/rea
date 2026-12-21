@@ -10,6 +10,7 @@ import { createStubHopperProject } from "../../fixtures/hopperProjectFile.js";
 import {
   createAnalysisExecution,
   type AnalysisClient,
+  type AnalysisOperationPort,
 } from "../../../src/ports/AnalysisProvider.js";
 import type { AnalysisProfileCommitment } from "../../../src/domain/analysisProfile.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
@@ -82,6 +83,54 @@ describe("guided prompt completion from live analysis", () => {
     expect(await completion.complete("document", "")).toEqual([]);
     expect(await completion.complete("procedure", "")).toEqual([]);
   });
+});
+
+it("matches an ASCII procedure prefix without normalizing every candidate", async () => {
+  const rows = Array.from({ length: 50_000 }, (_, index) => ({
+    address: `0x${(0x100000 + index * 4).toString(16)}`,
+    value: `Procedure_${index}_WithALongerName`,
+  }));
+  const completion = createPromptCompletionSource({
+    execute: async () =>
+      resultOk(createAnalysisExecution(rows, fixtureProvider)),
+  } as unknown as AnalysisOperationPort);
+  const normalize = vi.spyOn(String.prototype, "normalize");
+  const lower = vi.spyOn(String.prototype, "toLowerCase");
+  onTestFinished(() => {
+    normalize.mockRestore();
+    lower.mockRestore();
+  });
+
+  const matches = await completion.complete("procedure", "procedure_4999", {
+    arguments: { document: "App" },
+  });
+  expect(matches).toEqual(
+    [4999, 49990, 49991, 49992, 49993, 49994, 49995, 49996, 49997, 49998, 49999]
+      .map((index) => `Procedure_${index}_WithALongerName`)
+      .sort(),
+  );
+  expect(normalize).toHaveBeenCalledTimes(1);
+  expect(lower).toHaveBeenCalledTimes(1);
+});
+
+it("keeps compatibility normalization for non-ASCII procedure names", async () => {
+  const completion = createPromptCompletionSource({
+    execute: async () =>
+      resultOk(
+        createAnalysisExecution(
+          [{ address: "0x1", value: "ＡppTests" }],
+          fixtureProvider,
+        ),
+      ),
+  } as unknown as AnalysisOperationPort);
+  const normalize = vi.spyOn(String.prototype, "normalize");
+  onTestFinished(() => normalize.mockRestore());
+  expect(
+    await completion.complete("procedure", "app", {
+      arguments: { document: "App" },
+    }),
+  ).toEqual(["ＡppTests"]);
+  expect(normalize).toHaveBeenCalledTimes(2);
 });
 
 it("offers only captures admitted by the process comparison identity", async () => {
