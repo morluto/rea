@@ -253,27 +253,37 @@ export const openCdpEndpoint = async (
 };
 
 export const openCdpTargetSession = async (
-  discovery: CdpEndpointDiscovery,
+  endpoint: CdpOpenedEndpoint,
   target: CdpEndpointTarget,
   operation: BrowserObservationOperation,
-  signal?: AbortSignal,
-  limits?: {
+  {
+    signal,
+    owner,
+    ...limits
+  }: {
+    readonly signal: AbortSignal | undefined;
+    readonly owner: CdpTargetSessionOwner;
+    readonly commandTimeoutMs: number;
     readonly maxPayloadBytes?: number;
-    readonly commandTimeoutMs?: number;
   },
-  owner?: CdpTargetSessionOwner,
 ): Promise<CdpTargetSession> => {
-  const webSocket = cdpTargetWebSocket(discovery, target, operation);
-  const connection =
-    owner === undefined
-      ? await CdpConnection.connect(webSocket.url, operation, signal, limits)
-      : await owner.connect(
-          webSocket.url,
-          operation,
-          signal === undefined ? {} : { signal },
-          target.id,
-          limits,
-        );
+  // A socket borrowed from discovery stays with the caller on attachment failure.
+  if (endpoint.connection !== undefined)
+    return attachCdpTargetSession(
+      endpoint.connection,
+      target,
+      operation,
+      signal,
+      owner,
+    );
+  const webSocket = cdpTargetWebSocket(endpoint.discovery, target, operation);
+  const connection = await owner.connect(
+    webSocket.url,
+    operation,
+    signal === undefined ? {} : { signal },
+    target.id,
+    limits,
+  );
   if (webSocket.scope === "page")
     return createCdpTargetSession(connection, undefined);
   try {
@@ -285,7 +295,6 @@ export const openCdpTargetSession = async (
       owner,
     );
   } catch (cause: unknown) {
-    if (owner === undefined) throw cause;
     return await failCdpOpenAfterCleanup(connection, cause, operation, owner);
   }
 };
