@@ -23,8 +23,8 @@ used by the cited Unity 2019.4 build; earlier 24.x layouts are not inferred from
 the version number and are refused when their header or records differ. The path
 must name a regular file; directories and symbolic links are rejected.
 
-With `binary_path`, the tool also reads the matching native binary and links
-each method to its code address. See [Native method addresses](#native-method-addresses).
+With `binary_path`, the tool reads the selected native binary and reports
+addresses for method slots resolved to executable code. See [Native method addresses](#native-method-addresses).
 
 ## MCP
 
@@ -537,7 +537,8 @@ Slice-selection failures name `binary_architecture`: an architecture the univers
 
 Scans yield cooperatively in bounded batches. Name-address retention, reverse-trie construction, and ELF unresolved/zero-fill relocation overlay tracking each default to 65,536 entries/nodes (`max_native_candidates`, CLI `--max-native-candidates`, maximum 65,536, needs `binary_path`) and fallback module-array candidates default to 64 (`max_module_array_candidates`, CLI `--max-module-array-candidates`, up to 4,096, needs `binary_path`); exceeding capacity does not prove absence. Rendered type text has a UTF-8 cache-workspace guard defaulting to 64 MiB (`max_native_type_text_bytes`, CLI `--max-native-type-text-bytes`, maximum 64 MiB, needs `binary_path`), separate from the encoded-report admission (`max_output_bytes`, default and maximum 64 MiB), and a fixed 64-frame recursive rendering depth guard (`type-nesting-capacity`). Genuine cycles are malformed; unsupported type kinds are explicit coverage failures. Native row/text admission runs before allocation or retention. Unused generic parameter names are read on demand from the same stable metadata snapshot. There is no cross-inspection file cache; validated immutable Evidence is reused for session views.
 
-ELF RELATIVE writes use a virtual-pointer overlay for both file-backed and zero-fill locations. Distinct virtual addresses that share source file bytes retain independent values; an untouched alias keeps its stored bytes. Unresolved supported-width symbol relocations, including RELA PLT entries, remain unknown only for the bytes their ELF ABI relocation type covers; an adjacent 32-bit relocation does not make a separate 64-bit method slot unknown. Stored zeros never establish no-body. COPY, TLS descriptor and other relocation kinds the reader does not decode stay unresolved or fail as unsupported; REL and RELA tables, including Android APS2 packed tables, are decoded. Input bytes are unchanged.
+ELF RELATIVE writes use a virtual-pointer overlay for both file-backed and zero-fill locations. Distinct virtual addresses that share source file bytes retain independent values; an untouched alias keeps its stored bytes. Unresolved supported-width symbol relocations, including RELA PLT entries, remain unknown only for the bytes their ELF ABI relocation type covers; an adjacent 32-bit relocation does not make a separate 64-bit method slot unknown. An unresolved slot remains unknown even when its stored word is zero.
+A resolved zero slot reports `no-body`. COPY, TLS descriptor and other relocation kinds the reader does not decode stay unresolved or fail as unsupported; REL and RELA tables, including Android APS2 packed tables, are decoded. Input bytes are unchanged.
 
 ELF relocation tables and file-backed destinations may span adjacent load ranges when every range agrees on the file translation. Any overlapping zero-fill declaration makes those bytes ambiguous; REA refuses the table or relocation destination instead of choosing the stored file bytes. Missing file bytes remain distinct from conflicting owners: supported unresolved relocations outside file-backed memory retain their unknown overlay, while ambiguous destinations refuse linking. Registration coverage uses the same file/zero-fill ownership checks as pointer reads.
 
@@ -563,9 +564,9 @@ Native address queries batch exact 64-bit hexadecimal `addresses` and `states` (
 
 ## Ghidra function names
 
-The CLI can turn a linked report into a
-[`REA_GHIDRA_SEED_FILE`](getting-started/installation.md) so Ghidra names every IL2CPP method
-before auto-analysis:
+The CLI can write a [`REA_GHIDRA_SEED_FILE`](getting-started/installation.md)
+for Ghidra to name IL2CPP functions before auto-analysis. Only `code` rows
+supply seeds:
 
 ```bash
 rea inspect-il2cpp-metadata global-metadata.dat --binary libil2cpp.so \
