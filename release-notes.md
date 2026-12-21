@@ -1966,6 +1966,7 @@
 * **ci:** avoid rewinding the package for Python bridge checks ([#20841](https://github.com/morluto/rea/issues/20841)) ([29c3255](https://github.com/morluto/rea/commit/29c3255b13e566d21fc9d3528798fbd17328fdcd))
 * **ci:** balance complete fast runs with median file timings ([#23281](https://github.com/morluto/rea/issues/23281)) ([5e53a77](https://github.com/morluto/rea/commit/5e53a776683fa9d82f6abbffd0ab56ab008afd17))
 * **ci:** balance full test shards using median timings ([#20111](https://github.com/morluto/rea/issues/20111)) ([71ea219](https://github.com/morluto/rea/commit/71ea219f8ac2e386c519b3e68aeb7b473b30d577))
+* **ci:** batch coverage summary writes during full merges ([#23352](https://github.com/morluto/rea/issues/23352)) ([7aa723c](https://github.com/morluto/rea/commit/7aa723cfd33e2e4bbebc77b538d21a82d9be726b))
 * **ci:** batch JUnit writes during Vitest report merges ([#23316](https://github.com/morluto/rea/issues/23316)) ([5ee590c](https://github.com/morluto/rea/commit/5ee590c7708bf2ab7b8bd4f974888f5a5933a5f0))
 * **ci:** batch LCOV writes during full coverage merges ([#23319](https://github.com/morluto/rea/issues/23319)) ([dd6b1f0](https://github.com/morluto/rea/commit/dd6b1f0727b70fb81987a3c2c7dfb45bd0f4add0))
 * **ci:** batch locked plugin platform archives ([#20117](https://github.com/morluto/rea/issues/20117)) ([a5f8780](https://github.com/morluto/rea/commit/a5f878065219c4af116a449707c5fcdf3efd0c91))
