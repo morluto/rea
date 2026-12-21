@@ -810,6 +810,8 @@
 
 - Compress V8 coverage maps in full CI reports to shrink artifacts and speed up coverage merging.
 
+- Merge full CI coverage one shard at a time to reduce peak memory while preserving reports and thresholds.
+
 - Use the official Node distribution for the final CI gate and fall back to setup-node when downloads fail.
 
 - Recover default-branch CI failure evidence when unrelated runs fill the live index. [#21492](https://github.com/morluto/rea/pull/21492). Thanks @XiaoBinGan.
