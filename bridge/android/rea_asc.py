@@ -158,26 +158,74 @@ def occurrences(backend, data, name, needle):
                    'query_occurrence': occurrence, 'offset': None}
 
 
-def admit_directory(source, file_size, budget):
+MIN_METADATA_BUDGET = 16 * 1024 * 1024
+ENTRY_OVERHEAD = 1024
+
+
+def directory_record(source, file_size):
     tail = min(file_size, 22 + 65535)
     source.seek(file_size - tail)
     data = source.read(tail)
     start = data.rfind(b'PK\x05\x06')
     while start >= 0:
-        fields = struct.unpack_from('<HHHHIIH', data, start + 4)
-        if start + 22 + fields[6] == len(data):
-            break
+        if start + 22 <= len(data):
+            fields = struct.unpack_from('<HHHHIIH', data, start + 4)
+            if start + 22 + fields[6] == len(data):
+                break
         start = data.rfind(b'PK\x05\x06', 0, start)
-    if start < 0:
+    if start < 0 or start + 22 > len(data):
         raise ProbeError('input', 'ZIP end-of-central-directory record is missing or not last.')
-    entries, size = fields[3], fields[4]
+    entries, size, offset = fields[3], fields[4], fields[5]
     if 0xffff in fields[2:4] or 0xffffffff in fields[4:6]:
-        raise ProbeError('input', 'ZIP64 archives are not supported.')
-    if size > budget:
-        raise ProbeError('capacity', 'ZIP central directory exceeds max-dex-bytes before its entries are read.')
-    if entries * 46 > size:
-        raise ProbeError('input', 'ZIP central directory declares more entries than its size can hold.')
-    return entries
+        if start < 20 or data[start - 20:start - 16] != b'PK\x06\x07':
+            raise ProbeError('input', 'ZIP64 end-of-central-directory locator is missing.')
+        source.seek(struct.unpack_from('<Q', data, start - 12)[0])
+        record = source.read(56)
+        if len(record) != 56 or record[:4] != b'PK\x06\x06':
+            raise ProbeError('input', 'ZIP64 end-of-central-directory record is missing.')
+        zip64 = struct.unpack_from('<QHHIIQQQQ', record, 4)
+        entries, size, offset = zip64[6], zip64[7], zip64[8]
+    return entries, size, offset
+
+
+def admit_directory(source, file_size, dex_budget):
+    entries, size, offset = directory_record(source, file_size)
+    budget = max(dex_budget, MIN_METADATA_BUDGET)
+    source.seek(offset)
+    remaining, pending, cost, count = size, b'', 0, 0
+    while True:
+        if len(pending) < 46:
+            if remaining <= 0:
+                if not pending:
+                    break
+                raise ProbeError('input', 'ZIP central directory is shorter than declared.')
+            chunk = source.read(min(65536, remaining))
+            if not chunk:
+                raise ProbeError('input', 'ZIP central directory is shorter than declared.')
+            remaining -= len(chunk)
+            pending += chunk
+            continue
+        if pending[:4] != b'PK\x01\x02':
+            raise ProbeError('input', 'Bad ZIP central directory entry.')
+        name, extra, comment = struct.unpack_from('<HHH', pending, 28)
+        total = 46 + name + extra + comment
+        if len(pending) < total:
+            if remaining <= 0:
+                raise ProbeError('input', 'ZIP central directory entry is truncated.')
+            chunk = source.read(min(65536, remaining))
+            if not chunk:
+                raise ProbeError('input', 'ZIP central directory entry is truncated.')
+            remaining -= len(chunk)
+            pending += chunk
+            continue
+        cost += ENTRY_OVERHEAD + 4 * name + extra + comment
+        if cost > budget:
+            raise ProbeError('capacity', 'ZIP central directory metadata exceeds its budget before entries are constructed.')
+        count += 1
+        pending = pending[total:]
+    if count != entries:
+        raise ProbeError('input', 'ZIP central directory declares a different number of entries than it holds.')
+    return count
 
 
 def read_dex(archive, entry, allowed, checkpoint=lambda: None):

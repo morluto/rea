@@ -288,75 +288,86 @@ class DirectoryBudgetTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.apk = Path(self.tmp.name) / 'sample.apk'
         payload = wrapper_dex(b'first')
-        with zipfile.ZipFile(self.apk, 'w') as archive:
-            for name in ('classes.dex', 'assets/keep.txt', 'res/drawable/icon.png'):
-                archive.writestr(name, payload if name.endswith('.dex') else b'text')
+        with zipfile.ZipFile(self.apk, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.comment = b'ordinary archive comment'
+            archive.writestr('classes.dex', payload)
+            archive.writestr('res/drawable-v21/some_reasonably_long_resource_name.xml', b'text')
+            info = zipfile.ZipInfo('assets/keep.txt')
+            info.comment = b'x' * 1500
+            archive.writestr(info, b'text')
         self.data = self.apk.read_bytes()
-        self.size = struct.unpack_from('<I', self.data, len(self.data) - 22 + 12)[0]
-        self.entries = struct.unpack_from('<H', self.data, len(self.data) - 22 + 8)[0]
         self.backend = fake_backend()
         patcher = patch.object(probe, 'load_backend', return_value=self.backend)
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def admit(self, budget, unpack=None):
+    def run_probe(self, **changes):
+        options = dict(expected_sha256=hashlib.sha256(self.data).hexdigest(),
+                       max_apk_bytes=100000, max_dex_bytes=1000, max_output_bytes=100000)
+        options.update(changes)
+        return probe.run(self.apk, 'classes', 'Alpha', **options)
+
+    def test_normal_archive_with_comment_is_admitted_and_counts_real_entries(self):
         with self.apk.open('rb') as source:
-            if unpack is None:
-                return probe.admit_directory(source, len(self.data), budget)
-            with patch.object(probe.struct, 'unpack_from', unpack):
-                return probe.admit_directory(source, len(self.data), budget)
+            self.assertEqual(probe.admit_directory(source, len(self.data), 0), 3)
 
-    def test_normal_directory_is_admitted_up_to_its_exact_size(self):
-        self.assertEqual(self.entries, 3)
-        self.assertGreater(self.size, 3 * 46)
-        self.assertEqual(self.admit(self.size), 3)
-        with self.assertRaises(probe.ProbeError) as rejected:
-            self.admit(self.size - 1)
+    def test_directory_bytes_are_not_equated_with_the_dex_budget(self):
+        entries, size, offset = probe.directory_record(io.BytesIO(self.data), len(self.data))
+        self.assertGreater(size, 1000)
+        self.assertTrue(self.run_probe()['complete'])
+
+    def test_metadata_cost_is_bounded_before_entry_objects_exist(self):
+        with zipfile.ZipFile(self.apk) as archive:
+            cost = sum(probe.ENTRY_OVERHEAD + 4 * len(info.filename.encode('ascii')) + len(info.extra) + len(info.comment)
+                       for info in archive.infolist())
+        self.assertGreater(cost, 3 * probe.ENTRY_OVERHEAD)
+        with patch.object(probe, 'MIN_METADATA_BUDGET', 0):
+            with self.apk.open('rb') as source:
+                self.assertEqual(probe.admit_directory(source, len(self.data), cost), 3)
+            with self.apk.open('rb') as source:
+                with self.assertRaises(probe.ProbeError) as rejected:
+                    probe.admit_directory(source, len(self.data), cost - 1)
         self.assertEqual(rejected.exception.kind, 'capacity')
-
-    def test_over_budget_directory_is_refused_before_creating_entry_objects(self):
-        original = zipfile.ZipFile.__init__
-
-        def forbidden(archive, *args, **kwargs):
-            self.fail('ZIP entry objects were created before the directory budget check')
-            return original(archive, *args, **kwargs)
-
-        self.backend.classes = lambda _: self.fail('provider called before the directory budget check')
-        with patch.object(zipfile.ZipFile, '__init__', forbidden):
-            result = probe.run(self.apk, 'classes', 'Alpha',
-                               expected_sha256=hashlib.sha256(self.data).hexdigest(),
-                               max_apk_bytes=100000, max_dex_bytes=self.size - 1, max_output_bytes=100000)
-        self.assertFalse(result['complete'])
+        with patch.object(probe, 'MIN_METADATA_BUDGET', cost - 1):
+            with patch.object(zipfile.ZipFile, '__init__', lambda archive, *a, **k: self.fail('entry objects constructed')):
+                result = self.run_probe(max_dex_bytes=10)
         self.assertEqual(result['error']['kind'], 'capacity')
         self.assertEqual(result['dexes'], [])
+        self.assertEqual(probe.admit_directory(io.BytesIO(self.data), len(self.data), 0), 3)
 
-    def test_declared_count_and_zip64_markers_are_input_errors(self):
+    def test_small_zip64_directory_is_read_like_the_standard_library(self):
+        entries, size, offset = probe.directory_record(io.BytesIO(self.data), len(self.data))
+        end_at = self.data.rfind(b'PK\x05\x06')
+        body = self.data[:end_at]
+        record = b'PK\x06\x06' + struct.pack('<QHHIIQQQQ', 44, 45, 45, 0, 0, entries, entries, size, offset)
+        locator = b'PK\x06\x07' + struct.pack('<IQI', 0, len(body), 1)
+        end = bytearray(self.data[end_at:end_at + 22])
+        struct.pack_into('<HHII', end, 8, 0xffff, 0xffff, 0xffffffff, 0xffffffff)
+        zip64 = body + record + locator + bytes(end) + self.data[end_at + 22:]
+        self.assertEqual(probe.admit_directory(io.BytesIO(zip64), len(zip64), 0), 3)
+        with zipfile.ZipFile(io.BytesIO(zip64)) as archive:
+            self.assertEqual(len(archive.infolist()), 3)
+
+    def test_inconsistent_or_truncated_directories_are_input_errors(self):
         real = struct.unpack_from
 
-        def inflated(fmt, data, offset=0):
-            fields = list(real(fmt, data, offset))
-            fields[3] = fields[3] + 1000
+        def inflated(fmt, data, at=0):
+            fields = list(real(fmt, data, at))
+            if fmt == '<HHHHIIH':
+                fields[3] += 1
             return tuple(fields)
 
-        with self.assertRaises(probe.ProbeError) as rejected:
-            self.admit(10 ** 6, inflated)
+        with patch.object(probe.struct, 'unpack_from', inflated):
+            with self.assertRaises(probe.ProbeError) as rejected:
+                probe.admit_directory(io.BytesIO(self.data), len(self.data), 0)
         self.assertEqual(rejected.exception.kind, 'input')
-
-        def zip64(fmt, data, offset=0):
-            fields = list(real(fmt, data, offset))
-            fields[4] = 0xffffffff
-            return tuple(fields)
-
         with self.assertRaises(probe.ProbeError) as rejected:
-            self.admit(10 ** 6, zip64)
+            probe.admit_directory(io.BytesIO(self.data[:-30]), len(self.data) - 30, 0)
         self.assertEqual(rejected.exception.kind, 'input')
-
-    def test_lowered_directory_budget_keeps_the_normal_path(self):
-        result = probe.run(self.apk, 'classes', 'Alpha',
-                           expected_sha256=hashlib.sha256(self.data).hexdigest(),
-                           max_apk_bytes=100000, max_dex_bytes=self.size + len(wrapper_dex()), max_output_bytes=100000)
-        self.assertTrue(result['complete'], result)
-        self.assertEqual([d['entry'] for d in result['dexes']], ['classes.dex'])
+        with self.assertRaises(probe.ProbeError) as rejected:
+            junk = b'not a zip file at all' * 4
+            probe.admit_directory(io.BytesIO(junk), len(junk), 0)
+        self.assertEqual(rejected.exception.kind, 'input')
 
 
 class OutputBudgetTests(unittest.TestCase):
