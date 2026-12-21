@@ -1965,6 +1965,7 @@
 * **ci:** avoid rewinding the package for Python bridge checks ([#20841](https://github.com/morluto/rea/issues/20841)) ([29c3255](https://github.com/morluto/rea/commit/29c3255b13e566d21fc9d3528798fbd17328fdcd))
 * **ci:** balance complete fast runs with median file timings ([#23281](https://github.com/morluto/rea/issues/23281)) ([5e53a77](https://github.com/morluto/rea/commit/5e53a776683fa9d82f6abbffd0ab56ab008afd17))
 * **ci:** balance full test shards using median timings ([#20111](https://github.com/morluto/rea/issues/20111)) ([71ea219](https://github.com/morluto/rea/commit/71ea219f8ac2e386c519b3e68aeb7b473b30d577))
+* **ci:** batch JUnit writes during Vitest report merges ([#23316](https://github.com/morluto/rea/issues/23316)) ([5ee590c](https://github.com/morluto/rea/commit/5ee590c7708bf2ab7b8bd4f974888f5a5933a5f0))
 * **ci:** batch locked plugin platform archives ([#20117](https://github.com/morluto/rea/issues/20117)) ([a5f8780](https://github.com/morluto/rea/commit/a5f878065219c4af116a449707c5fcdf3efd0c91))
 * **ci:** build the Windows OpenCode test package once ([#20564](https://github.com/morluto/rea/issues/20564)) ([8447efb](https://github.com/morluto/rea/commit/8447efbe47851510a2cd7948ed623c3d9bd63f96))
 * **ci:** build warm package outputs on Linux ARM64 ([#20377](https://github.com/morluto/rea/issues/20377)) ([4c552f6](https://github.com/morluto/rea/commit/4c552f6070fa80aff053c34ff0b1f6c48c967581))
