@@ -139,6 +139,12 @@ const RECORD_STATE_COUNTS: Readonly<
   "not-verified": "not_verified",
 };
 
+const compatibilityTagSet = (tags: readonly string[]): Set<string> => {
+  const identities = new Set<string>();
+  for (const tag of tags) identities.add(tag.toLowerCase());
+  return identities;
+};
+
 const isRecordAlgorithm = (
   algorithm: string,
 ): algorithm is PythonWheelRecordAlgorithm =>
@@ -423,8 +429,10 @@ export const parsePythonWheel = async (
       };
       noteRepeated(wheelText.path, repeated);
       if (filename !== null && wheel.tags.length > 0) {
-        const named = new Set(expandPythonWheelFilenameTags(filename));
-        const declared = new Set(wheel.tags);
+        const named = compatibilityTagSet(
+          expandPythonWheelFilenameTags(filename),
+        );
+        const declared = compatibilityTagSet(wheel.tags);
         if (
           named.size !== declared.size ||
           [...named].some((tag) => !declared.has(tag))
