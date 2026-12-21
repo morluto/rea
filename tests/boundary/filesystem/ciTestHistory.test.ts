@@ -811,3 +811,33 @@ it("keeps a direct attempt check available when timing artifact pages overlap", 
   expect(calls).toContain("actions/runs/50/attempts/2/jobs");
   expect(calls).not.toContain("actions/workflows");
 });
+
+it("keeps the fifth producer lookup when a rerun replaces an accepted artifact", async () => {
+  const { result, calls } = await invoke(
+    [],
+    {
+      54: run(54),
+      50: run(50, { conclusion: "cancelled", run_attempt: 2 }),
+    },
+    {
+      tier: "full",
+      artifactPages: [
+        [
+          ...Array.from({ length: 99 }, (_, index) =>
+            artifact(100 + index, { expired: true }),
+          ),
+          artifact(54),
+        ],
+        [
+          artifact(54, { id: 999 }),
+          ...[53, 52, 51, 50].map((id) => artifact(id)),
+        ],
+      ],
+      attemptJobs: { "50/2": portableJobs(50, 2) },
+    },
+  );
+  expect(JSON.parse(result.stdout).run_ids).toEqual(["54", "50"]);
+  expect(calls.match(/actions\/runs\/54\b/gu)).toHaveLength(1);
+  expect(calls).toContain("actions/runs/50/attempts/2/jobs");
+  expect(calls).not.toContain("actions/workflows");
+});

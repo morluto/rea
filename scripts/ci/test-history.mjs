@@ -16,7 +16,7 @@ const TIER_PROFILES = {
   full: { artifactName: "test-timings-full", events: TIER_EVENTS, limit: 3 },
 };
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
-const MAX_CANDIDATES = 5;
+const MAX_DIRECT_LOOKUPS = 5;
 const ARTIFACT_PAGE_SIZE = 100;
 const SUCCESSFUL_RUN_PAGE_SIZE = 100;
 const MAX_SUCCESSFUL_RUN_PAGES = 3;
@@ -224,15 +224,18 @@ function verifyTimingRuns({
   const accepted = new Set();
   const candidates = [];
   const successful = new Map();
+  let directLookups = 0;
   let searched = false;
-  for (const page of pages) {
-    const direct = page.slice(
-      0,
-      Math.max(0, MAX_CANDIDATES - candidates.length),
-    );
+  pagesLoop: for (const page of pages) {
     candidates.push(...page);
-    for (const artifact of direct) {
+    let needsFallback = false;
+    for (const artifact of page) {
       if (accepted.has(artifact.workflow_run.id)) continue;
+      if (directLookups >= MAX_DIRECT_LOOKUPS) {
+        needsFallback = true;
+        break;
+      }
+      directLookups++;
       let run;
       try {
         run = normalizeWorkflowRun(
@@ -242,10 +245,9 @@ function verifyTimingRuns({
         continue;
       }
       if (accepts(run, artifact)) accepted.add(run.id);
-      if (accepted.size === limit) break;
+      if (accepted.size === limit) break pagesLoop;
     }
-    if (accepted.size === limit) break;
-    if (candidates.length <= MAX_CANDIDATES) continue;
+    if (!needsFallback) continue;
     if (searched) {
       for (const artifact of page) {
         const run = successful.get(artifact.workflow_run.id);
