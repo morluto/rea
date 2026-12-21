@@ -2988,21 +2988,24 @@ it("cancels startup during diagnostic allocation before launching Ghidra", async
     entered();
     await continueOpen;
   };
-  onTestFinished(async () => {
-    diagnosticCloseFault.pauseOutputOpen = undefined;
+  let started: ReturnType<typeof client.start> | undefined;
+  try {
+    const controller = new AbortController();
+    started = client.start(controller.signal);
+    await awaitAcknowledgement(opening, started, "diagnostic output open");
+    controller.abort();
     release();
+    const result = await started;
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.kind).toBe("cancelled");
+    expect(launcher.tokens).toHaveLength(0);
+    expect((await client.close()).ok).toBe(true);
+  } finally {
+    release();
+    await started?.catch(() => undefined);
+    diagnosticCloseFault.pauseOutputOpen = undefined;
     await client.close();
-  });
-  const controller = new AbortController();
-  const started = client.start(controller.signal);
-  await opening;
-  controller.abort();
-  release();
-  const result = await started;
-  expect(result.ok).toBe(false);
-  if (!result.ok) expect(result.error.kind).toBe("cancelled");
-  expect(launcher.tokens).toHaveLength(0);
-  expect((await client.close()).ok).toBe(true);
+  }
 });
 
 it("retains a diagnostic source handle when close fails and retries it", async () => {

@@ -1,6 +1,7 @@
 import { access, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { ArtifactResourceScope } from "../resources/index.js";
 import { GhidraDiagnosticExport } from "./GhidraDiagnosticExport.js";
@@ -118,6 +119,7 @@ it("does not write late output while asynchronous finalization is closing stream
     entered();
     await continueClose;
   };
+  let finished: Promise<void> | undefined;
   try {
     const capture = await GhidraDiagnosticExport.create(
       root,
@@ -130,8 +132,8 @@ it("does not write late output while asynchronous finalization is closing stream
       new ArtifactResourceScope(),
     );
     capture.write("stdout", Buffer.from("before"));
-    const finished = capture.finish(undefined, false);
-    await closing;
+    finished = capture.finish(undefined, false);
+    await awaitAcknowledgement(closing, finished, "diagnostic stream close");
     capture.write("stdout", Buffer.from("late"));
     release();
     await finished;
@@ -143,8 +145,9 @@ it("does not write late output while asynchronous finalization is closing stream
     );
     expect(manifest.files.stdout).toEqual({ status: "incomplete" });
   } finally {
-    pauseStdoutClose = undefined;
     release();
+    await finished?.catch(() => undefined);
+    pauseStdoutClose = undefined;
   }
 });
 
