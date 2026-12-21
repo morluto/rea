@@ -926,13 +926,17 @@ export const createSemanticModuleInterop = (
       members.length === 0 ? (record.lastMemberCapture ?? node) : node;
     if (selected === "default")
       return record.defaultIsModule &&
-        !["Object", "Function"].some((owner) =>
-          ambientPathMayObserveAt(state, capture, [
-            "global",
-            owner,
-            "prototype",
-            "__esModule",
-          ]),
+        ![
+          ["Object", "prototype"],
+          ["Function", "prototype"],
+          ["Function", "prototype", "__proto__"],
+        ].some((owner) =>
+          ambientPathMayObserveAt(
+            state,
+            capture,
+            ["global", ...owner, "__esModule"],
+            "contents",
+          ),
         )
         ? { origin: { ...record.origin, importedPath: rest }, capture }
         : undefined;

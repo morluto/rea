@@ -333,6 +333,7 @@ describe("Unproven builtin module interop", () => {
       "module marked as converted",
       'require("child_process").__esModule = true;',
     ],
+    ["object prototype escaped", "other(Object.prototype);"],
   ])("leaves a changed default unresolved: %s", (_name, change) => {
     expect(spawns(`${DEFAULT} ${read}`)).toBe(1);
     expect(spawns(`${DEFAULT} ${change} ${read}`)).toBe(0);
@@ -453,6 +454,10 @@ describe("Unproven builtin module interop", () => {
       'Object.defineProperty(Function.prototype, "__esModule", {value: true});',
     ],
     ["events.default", "Object.prototype.__esModule = true;"],
+    ["events.default", "Function.prototype.__proto__ = {__esModule: true};"],
+    ["events.default", "Function.prototype.__proto__.__esModule = true;"],
+    ["events.default", "patch(Function.prototype);"],
+    ["events.default", "patch(Object.prototype);"],
   ])("leaves %s unresolved after %s", (constructor, change) => {
     const registrations = (source: string): number =>
       analyzeCommonJsSemanticFixture(
