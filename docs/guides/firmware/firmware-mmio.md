@@ -1,8 +1,8 @@
 # Firmware MMIO access disassembly
 
 `inspect_firmware_mmio` (`rea inspect-firmware-mmio`) finds the
-memory-mapped peripheral addresses that a raw firmware image or carved code
-slice accesses. It disassembles linearly from a caller-selected
+candidate memory-mapped peripheral addresses in raw firmware or carved code.
+It disassembles linearly from a caller-selected
 `base_address`, without an external disassembler, a session or executing
 target code.
 
@@ -27,12 +27,12 @@ Split-immediate pairs track a high-immediate producer for
 `max_window_instructions` and report the low instruction as a load, a store,
 or an address materialization.
 
-| `architecture`         | Alignment            | High-half producers          | Low-half consumers                                                                                  | Notes                                                                                                                             |
-| ---------------------- | -------------------- | ---------------------------- | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `riscv32`, `riscv64`   | 2 bytes (RV32/64IMC) | `LUI`, `AUIPC`, `C.LUI`      | `ADDI`, `C.ADDI`, `LB`/`LH`/`LW`/`LD`/`LBU`/`LHU`/`LWU`, `SB`/`SH`/`SW`/`SD`, `C.LW`/`C.SW`         | Steps mixed 16-bit RVC and 32-bit instructions; resets tracking on branches/jumps                                                 |
-| `mips32le`, `mips32be` | 4 bytes              | `LUI`                        | `ORI`, `ADDIU`, `LB`/`LH`/`LW`/`LBU`/`LHU`, `SB`/`SH`/`SW`                                          | Honours 1-instruction branch delay slots; translates `KSEG1` (`0xa0000000..0xbfffffff`) to `physical_address` (`0x0..0x1fffffff`) |
-| `ppc32be`              | 4 bytes              | `LIS` (`ADDIS rD, 0, imm16`) | `ORI`, `ADDI`, `LWZ`/`LWZU`/`LBZ`/`LBZU`/`LHZ`/`LHZU`/`LHA`, `STW`/`STWU`/`STB`/`STBU`/`STH`/`STHU` | Enforces PowerPC `rA != 0` base-register rule on `ADDI` and `D`-form loads/stores                                                 |
-| `arm64`                | 4 bytes              | `ADRP`                       | `ADD` (immediate / `LSL #12`), unsigned-offset `LDR`/`STR`/`LDRB`/`STRB`/`LDRH`/`STRH`/`LDRSW`      | Computes 4 KiB page-aligned `ADRP` bases from `base_address + offset`                                                             |
+| `architecture`         | Alignment            | High-half producers          | Low-half consumers                                                                                                      | Notes                                                                                                                             |
+| ---------------------- | -------------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `riscv32`, `riscv64`   | 2 bytes (RV32/64IMC) | `LUI`, `AUIPC`, `C.LUI`      | `ADDI`, `C.ADDI`, `LB`/`LH`/`LW`/`LD`/`LBU`/`LHU`/`LWU`, `SB`/`SH`/`SW`/`SD`, `C.LW`/`C.SW`, plus `C.LD`/`C.SD` on RV64 | Steps mixed 16-bit RVC and 32-bit instructions; resets tracking on branches/jumps                                                 |
+| `mips32le`, `mips32be` | 4 bytes              | `LUI`                        | `ORI`, `ADDIU`, `LB`/`LH`/`LW`/`LBU`/`LHU`, `SB`/`SH`/`SW`                                                              | Honours 1-instruction branch delay slots; translates `KSEG1` (`0xa0000000..0xbfffffff`) to `physical_address` (`0x0..0x1fffffff`) |
+| `ppc32be`              | 4 bytes              | `LIS` (`ADDIS rD, 0, imm16`) | `ORI`, `ADDI`, `LWZ`/`LWZU`/`LBZ`/`LBZU`/`LHZ`/`LHZU`/`LHA`/`LHAU`, `STW`/`STWU`/`STB`/`STBU`/`STH`/`STHU`              | Enforces PowerPC `rA != 0` base-register rule on `ADDI` and `D`-form loads/stores                                                 |
+| `arm64`                | 4 bytes              | `ADRP`                       | `ADD` (immediate / `LSL #12`), unsigned-offset `LDR`/`STR`/`LDRB`/`LDRSB`/`STRB`/`LDRH`/`LDRSH`/`STRH`/`LDRSW`          | Computes 4 KiB page-aligned `ADRP` bases from `base_address + offset`                                                             |
 
 ## CLI and MCP usage
 
@@ -70,7 +70,9 @@ established; an access's basis follows from its `region_kind` and whether
 `peripheral_name` is set:
 
 - `explicit_profile`: the address is inside a `<peripheral>` declared by
-  caller-supplied `svd_xml`, with `derivedFrom` inheritance. `peripheral_name`,
+  caller-supplied `svd_xml`, with `derivedFrom` inheritance. A peripheral
+  array (`<dim>` and `<dimIncrement>`) expands to one peripheral per instance,
+  such as `UART[0]` and `UART[1]` for `UART[%s]`. `peripheral_name`,
   `peripheral_base` and `register_offset` are set; split-immediate
   architectures also bind the exact `<register>` name. Evidence records
   `parameters.svd_xml_sha256` instead of the XML text. Competing declarations
@@ -88,17 +90,30 @@ established; an access's basis follows from its `region_kind` and whether
   maps and stay unclassified without `svd_xml`.
 - `unclassified`: none of the above.
 
+Use the instance's position in the array to check its base address.
+For example, take `GPIO%s` with base `0x40010800`, three instances and
+`dimIncrement` of `0x400`. With `<dimIndex>3-5</dimIndex>`, the second
+instance is `GPIO4`, one increment from the base. An access at
+`0x40010c0c` therefore reports `peripheral_base: "0x40010c00"` and
+`register_offset: "0xc"`. Changing the labels to
+`<dimIndex>A,B,C</dimIndex>` changes the name to `GPIOB` and leaves
+both addresses and the offset unchanged.
+
 ## Budgets, views, and limitations
 
 - `max_file_bytes` (default 32 MiB, maximum 64 MiB), `max_scan_bytes` (default
   and maximum 16 MiB), `max_window_instructions` (default 16, maximum 64),
   `max_representation_bytes` (default 16 MiB, maximum 64 MiB),
   `max_svd_xml_nodes` (default 200000) and `max_svd_expanded_chars` (default
-  1 MiB, split-immediate architectures only) report typed `details.limit`
-  (`control_kind: "parameter"`) on refusal. The defaults cover a whole MCU
-  application image in one call; larger inputs page with `scan_offset`.
-  Misaligned or out-of-range `base_address` and `scan_offset` values report
-  field-specific `invalid_request` input errors.
+  1 MiB; literal-pool architectures count only peripheral array instance
+  names) report typed `details.limit`
+  (`control_kind: "parameter"`) on refusal. Use `scan_offset` to page through an admitted file when it exceeds the
+  per-scan limit. Each page still checks the whole-file size.
+  Misaligned or out-of-range `scan_offset` values and out-of-range
+  `base_address` values report field-specific `invalid_request` input errors.
+  `arm-thumb` and `arm-a32` also refuse a misaligned `base_address`. The
+  split-immediate architectures accept one and add an anomaly that names the
+  required instruction alignment.
 - `detail: "summary"` (or automatic summary when inline output exceeds the
   agent result budget) retains complete Evidence for `inspect_analysis_view`
   with `kind: "firmware-mmio"` and `collection` set to `accesses`,

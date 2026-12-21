@@ -236,12 +236,14 @@ export const registerReverseEngineeringCommands = (
     CLI_COMMANDS.debugWithGdb,
     {
       description:
-        "Run one unrestricted GDB console command in an ephemeral MI session; provide an inferior TTY so a live target can be safely detached",
+        "Run one GDB console command in an ephemeral MI session with an inferior TTY for safe detach",
       args: z.object({
         command: z
           .string()
           .min(1)
-          .describe("One unrestricted GDB console command."),
+          .describe(
+            "One GDB console command. Commands that can invalidate the verified inferior output route are refused.",
+          ),
       }),
       options: z.object({
         executable: z

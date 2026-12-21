@@ -35,6 +35,7 @@ import { AnalysisCleanupRelease } from "../../domain/analysisCleanupRelease.js";
 import { safeParseJson } from "../../domain/safeJson.js";
 import {
   AnalysisOutputError,
+  isAborted,
   type AnalysisResourceConstraintError,
 } from "../../domain/analysisErrorCore.js";
 import type { StreamableHttpListenError } from "../http/streamableHttpListenError.js";
@@ -524,7 +525,7 @@ export const serveEnvironment = async (
     },
   };
   responseStateChanged = () => {
-    if (!stopping.signal.aborted) return;
+    if (!isAborted(stopping.signal)) return;
     if (stateResponses.cleanupResources.length > 0) {
       responseClosePending = true;
       retainedEnvironmentShutdowns.add(owner);

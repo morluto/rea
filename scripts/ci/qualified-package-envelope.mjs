@@ -21,6 +21,17 @@ const MANIFEST_KEYS = [
   "sha256",
 ].sort();
 
+export function qualifiedPackageReleaseTag(version) {
+  return version.split("+", 1)[0].includes("-") ? "next" : "latest";
+}
+
+export function requireQualifiedPackageReleaseTag(manifest) {
+  if (
+    manifest.releaseTag !== qualifiedPackageReleaseTag(manifest.packageVersion)
+  )
+    throw new Error("Verified package release tag mismatch");
+}
+
 export function createVerifiedPackageEnvelope(metadata) {
   const manifest = { schemaVersion: 2, ...metadata };
   validateManifestShape(manifest);

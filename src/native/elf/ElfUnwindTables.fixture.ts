@@ -75,6 +75,12 @@ export interface ElfUnwindFixtureOptions {
   readonly ifunc?: boolean;
   readonly thumb?: boolean;
   readonly longAugmentation?: number;
+  readonly allocatedSections?: readonly {
+    readonly name: string;
+    readonly address: number;
+    readonly size: number;
+    readonly executable?: boolean;
+  }[];
 }
 
 class Writer {
@@ -784,6 +790,17 @@ export const elfUnwindFixture = (
       align: 4,
     });
   addOptionalSections(sections, options, bits, little);
+  for (const section of options.allocatedSections ?? [])
+    sections.push({
+      name: section.name,
+      type: 1,
+      flags: section.executable === false ? 2 : 6,
+      address: section.address,
+      bytes: Buffer.alloc(section.size),
+      link: 0,
+      entsize: 0,
+      align: 1,
+    });
   const stringIndex = symbols === null ? 0 : sections.length + 2;
   if (symbols !== null) {
     sections.push({

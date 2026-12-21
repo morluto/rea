@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { chmod, mkdir, symlink, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, symlink, writeFile } from "node:fs/promises";
 import { userInfo } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { expect, it, type TestContext } from "vitest";
 
 import { YaraMatchesService } from "../../../src/application/yara/YaraMatchesService.js";
+import { resolveWindowsProviderExecutable } from "../../../src/composition/resolveWindowsProviderExecutable.js";
 import { createYaraMatchesService } from "../../../src/composition/yara.js";
 import { ok } from "../../../src/domain/result.js";
 import { yaraMatchesSchema } from "../../../src/domain/yara/yaraMatches.js";
@@ -26,7 +27,10 @@ import {
 } from "../../support/process/processFixture.js";
 
 const findYr = (): string | undefined => {
-  if (process.platform === "win32") return undefined;
+  if (process.platform === "win32") {
+    const resolved = resolveWindowsProviderExecutable("yr", process.env);
+    return resolved.ok ? resolved.value : undefined;
+  }
   try {
     const path = execFileSync("which", ["yr"], { encoding: "utf8" }).trim();
     return path === "" ? undefined : path;
@@ -200,6 +204,10 @@ it("returns the installed yr's compile error as an input error", async (context)
 });
 
 it("compiles a rule file whose path contains a colon", async (context) => {
+  if (process.platform === "win32")
+    context.skip(
+      "Requires a file system that allows colons in directory names; Windows does not.",
+    );
   const command = requireYr(context);
   const { root, sample } = await sampleFile();
   const directory = join(root, "rea-yara-ns:rea-yara-split");
@@ -220,6 +228,10 @@ it("compiles a rule file whose path contains a colon", async (context) => {
 });
 
 it("fails a scan the installed yr could not complete although it exits 0", async (context) => {
+  if (process.platform === "win32")
+    context.skip(
+      "Requires POSIX permission bits so chmod 000 makes the rule unreadable; Windows ignores them.",
+    );
   const command = requireYr(context);
   if (userInfo().uid === 0)
     context.skip(
@@ -248,7 +260,9 @@ it("selects yr from PATH when no yara is installed", async (context) => {
   const { root, sample, rule } = await sampleFile();
   const bin = join(root, "bin");
   await mkdir(bin);
-  await symlink(command, join(bin, "yr"));
+  if (process.platform === "win32")
+    await copyFile(command, join(bin, "yr.exe"));
+  else await symlink(command, join(bin, "yr"));
   const service = createYaraMatchesService({ PATH: bin });
   const result = await service.inspect({ path: sample, rule_paths: [rule] });
   expect(result.ok, JSON.stringify(result)).toBe(true);
@@ -478,7 +492,7 @@ it("never reports matches for a rule file the include scanner cannot follow", as
     'rule FromInclude { strings: $t = "hello" condition: $t }\n',
   );
   const rule = join(root, "malformed.yar");
-  const text = `rule A { meta: d = """x "" y""" condition: true }\ninclude ${JSON.stringify(included)}\n`;
+  const text = `rule A { meta: d = """x "" y""" condition: true }\ninclude ${JSON.stringify(included.replaceAll(sep, "/"))}\n`;
   await writeFile(rule, text);
   const scanner = createYaraIncludeScanner("yara-x");
   scanner.push(Buffer.from(text, "utf8"));

@@ -21,7 +21,7 @@ from retained Evidence. `rea environment-export` writes the same pair as a
 bundle folder; see [Export a bundle](#export-a-bundle).
 
 ```sh
-rea inspect-web-network-capture /absolute/session.har har --format json > capture.json
+rea inspect-web-network-capture /absolute/session.har har --detail complete --format json > capture.json
 rea inspect-analysis-view view.json --format json > manifest.json
 rea environment-serve manifest.json --evidence capture.json --port 8765
 ```
@@ -41,9 +41,10 @@ it, where `view.json` wraps the capture Evidence as the inline source:
 ```
 
 The third command serves that manifest from the state it derives from the
-capture; see [Serve from the state](#serve-from-the-state). Both served files
-are complete REA Evidence JSON as the commands write it with `--format json`;
-the `evidence` member of `view.json` is the whole of `capture.json`.
+capture; see [Serve from the state](#serve-from-the-state). Both files must
+contain complete Evidence. Use `--detail complete` to save the full capture
+even when it exceeds the output budget. Set `source.evidence` in `view.json`
+to the entire contents of `capture.json`.
 A `view.json` can also name the capture file as
 `{"kind": "evidence-file", "path": "capture.json"}`, which projects it as
 retained Evidence instead of charging the whole capture as inline input.
@@ -230,7 +231,7 @@ same report. Its `source` is capture Evidence the session retained
 `capture_browser_scenario` or `inspect_web_network_capture` result, or a
 capture Evidence file (`{"kind": "evidence-file", "path"}`); inspect a HAR with
 `inspect_web_network_capture` first. Retained Evidence is written into the
-bundle as `--format json` writes it, so the bundle is the one
+bundle as `--detail complete --format json` writes it, so the bundle is the one
 `environment-build` writes from that file. `output_directory` must be an
 absolute path that does not exist yet, whose parent does; the tool creates it
 and refuses an existing directory, empty or not. `name`, `template_rules`,
@@ -310,7 +311,7 @@ kept when the declared secret has at least 12 characters:
 ```
 
 ```sh
-APP_PASSWORD=… rea capture-browser-scenario scenario.json --format json > capture.json
+APP_PASSWORD=… rea capture-browser-scenario scenario.json --detail complete --format json > capture.json
 rea inspect-analysis-view view.json --format json > manifest.json   # view.json wraps capture.json as before
 rea environment-serve manifest.json --evidence capture.json --port 8765
 ```
@@ -762,6 +763,10 @@ every MCP session and `data/get` then see:
 | bulk `update` or `delete` | A `DELETE`, `PUT` or `PATCH` at a collection, or a `POST` to it plus `delete`, `remove` or `destroy`, applies its effect to every entity the body names, as recorded: an array of ids or of objects carrying the id field, at the root or as the body's one array member (`{"IDs": […], "Read": true}`).                                                                                            |
 | `document`                | Merges the body into the plan's document object, or replaces it for `PUT`.                                                                                                                                                                                                                                                                                                                          |
 
+When a document write echoes the request body without returning the full
+updated document, the call must include each recorded member with its
+recorded value. Otherwise the reply would describe a different change.
+
 An update's unsent changes follow the plan's rules. A `held-clock` is a clock
 the client sends back as it read it and the application stamps anew (Ghost's
 `updated_at`): the call must send the entity's value and the field takes the
@@ -777,7 +782,11 @@ there (Miniflux's `PUT /v1/entries/{id}/bookmark` stars and unstars).
 
 Its answer has the status and content type of the plan's recorded response,
 with the written entity or its identity rendered in, no body, or the recorded
-body. A call whose body is not an object, sends a member the capture did not
+body. A bulk write cannot reuse a recorded body that uses target ids as
+object keys (for example, `{"1":"deleted","2":"deleted"}`). A later call
+may name different targets.
+
+A call whose body is not an object, sends a member the capture did not
 show stored, sends a fixed member with another value or a member of another
 JSON type, or lacks a required member is a tool error naming the accepted
 members; so is a call sending query parameters other than the exemplar's (they
@@ -992,7 +1001,7 @@ agent-env run ./grafana-example
 ```text
 grafana-example/
   README.md                                 provenance, what it serves, run command, rights note
-  envs/grafana-example/Dockerfile           pinned image: node:24.22.1-bookworm-slim + rea-agents@<this version>
+  envs/grafana-example/Dockerfile           pinned image: node:24.24.0-bookworm-slim + rea-agents@<this version>
   envs/grafana-example/env.toml             environment_name = "grafana-example"
   envs/grafana-example/manifest.json        byte-exact copy of manifest.json
   envs/grafana-example/evidence.json        byte-exact copy of capture.json
@@ -1027,7 +1036,10 @@ state, in the shape of the serve command's stopped document.
 
 Export uses the shared output-tree owner to check directory identities around
 exclusive creates, verify written bytes, and reject unowned entries before
-reporting success. It does not delete an inspectable partial folder on failure.
+reporting success. Before publication, a failed write attempts to remove the
+partial folder; when that removal is verified the destination can be retried,
+and when it cannot be verified the error reports the incomplete cleanup and
+the destination must be inspected before retrying.
 Node's portable pathname APIs leave a syscall-boundary race, so the output's
 parent directories must be trusted. On POSIX output files use mode `0600`;
 Windows inherits ACLs and REA does not establish owner-only access there. Choose
@@ -1081,7 +1093,7 @@ captured application and must not be published without the rights to it.
 
 ## Measure fidelity against the application
 
-An environment agrees with its own capture by construction. What matters to an agent is how it answers the calls the
+An environment can be compared with the recorded requests and responses. What matters to an agent is how it answers the calls the
 capture did not make, what it shows after a write, and how it fails. `rea environment-compare` measures that against the
 application itself:
 
@@ -1096,6 +1108,8 @@ makes no network call: whoever records the probes drives the application with it
 resets the environment's state, takes the requests in the order they were made (record order when any lacks a start time), matches each to the manifest tool of the
 same method whose path template fits with the most literal segments (a format-rule parameter must fit its format once
 percent-decoded). A path argument is the raw segment, which the environment decodes once.
+For example, `Caf%C3%A9` and `Caf%c3%a9` match the same collection segment.
+Collection selection prefers the exact spelling when both are available.
 It answers the call as the served environment would, and compares that answer with the application's.
 
 A re-seeded application holds the same entities under other ids, so the comparison maps them. Objects in the two answers

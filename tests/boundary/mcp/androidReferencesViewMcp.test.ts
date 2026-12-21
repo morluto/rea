@@ -181,6 +181,42 @@ it("returns a view page in the trace call and refuses a view without summary", a
   expect(refused.isError).toBe(true);
 });
 
+it("pages exact top classes in index order with package and kind filters", async () => {
+  const { call, target } = await connect(300);
+  const summary = await call("trace_android_references", target);
+  const result = await call("inspect_analysis_view", {
+    source: {
+      kind: "retained-evidence",
+      evidence_id: summary.evidence_links[0],
+    },
+    view: {
+      kind: "android-references",
+      facet: "top-classes",
+      top_classes: [
+        "com.example.ui.Owner2",
+        "Owner0",
+        "Missing",
+        "com.example.ui.Owner0",
+        "com.example.ui.Owner2",
+      ],
+      packages: ["", "com.example.ui"],
+      kinds: ["method"],
+      offset: 1,
+      limit: 1,
+    },
+  });
+  expect(result.normalized_result).toMatchObject({
+    items: [
+      {
+        top_class: "com.example.ui.Owner2",
+        package: "com.example.ui",
+        references: 1,
+      },
+    ],
+    coverage: { total: 2, next_offset: null },
+  });
+});
+
 it("returns a small trace inline when detail is omitted", async () => {
   const { call, target } = await connect(3);
   expect(await call("trace_android_references", target)).toMatchObject({

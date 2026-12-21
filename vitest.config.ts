@@ -137,7 +137,7 @@ export default defineConfig({
     },
     maxWorkers: MAX_TEST_WORKERS,
     projects,
-    ...(process.env.REA_CI_TEST_HISTORY
+    ...(process.env.REA_CI_TEST_HISTORY_DIRECTORY
       ? { sequence: { sequencer: CiTestSequencer } }
       : {}),
     retry: 0,

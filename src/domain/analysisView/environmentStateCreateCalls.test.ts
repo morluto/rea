@@ -237,6 +237,25 @@ describe("merging a later create's made object", () => {
     createCollections: Array.from({ length: accepted }, () => "/api/tasks"),
   });
 
+  it("merges wide blank contracts in order with structural equality per member", () => {
+    const held = Array.from({ length: 4096 }, (_, i) => ({
+      member: "key" + i,
+      sent: [],
+    }));
+    const extra = { member: "key0", sent: null };
+    const added = [
+      ...held.map(({ member }) => ({ member, sent: [] })),
+      extra,
+      extra,
+    ];
+    const merged = mergedCreatePlan(
+      { ...plan, body: { ...body, blank: held } },
+      exemplar,
+      { ...later, contract: { ...body, blank: added } },
+      earlier(1),
+    );
+    expect(merged?.body.blank).toEqual([...held, extra]);
+  });
   it("counts a member only the later create shows while the exemplar is the one create accepted", () => {
     expect(
       mergedCreatePlan(plan, exemplar, later, earlier(1))?.rules,

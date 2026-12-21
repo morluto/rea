@@ -253,11 +253,14 @@ The proof producer must document the exact hashed inputs and any canonicalizatio
 so another verifier can reproduce that commitment; a path or symbol name alone
 does not define it.
 
+The example below uses synthetic paths, digests, and verifier output to show
+the manifest shape.
+
 ```json
 {
   "obligation_id": "protocol.rpc.cancel",
   "owner": {
-    "module_path": "src/protocol/requestRouter.ts",
+    "module_path": "example/src/request-router.ts",
     "symbol": "cancelRequest",
     "owner_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
   },
@@ -325,7 +328,7 @@ does not define it.
   "verifier": {
     "verifier_id": "rpc.cancel.conformance",
     "claim_id": "protocol.rpc.cancel.v1",
-    "command": "npm run test:focused -- tests/boundary/mcp/progressMcp.test.ts",
+    "command": "./example/verify-cancellation",
     "authority": "protocol",
     "status": "pass",
     "result_evidence_id": "ev_5555555555555555555555555555555555555555555555555555555555555555",
@@ -360,6 +363,11 @@ the following `normalized_result` shape, defined by
 `reconstructionObligationProofSchema`. REA evaluates retained results; this
 operation label does not expose a proof executor or run the manifest command.
 
+This example uses one proof record for all four fixtures and the verifier in
+the cancellation manifest above. When sharing a record this way, use its
+Evidence ID in each fixture's `evidence_ids` and the verifier's
+`result_evidence_id`.
+
 ```json
 {
   "bindings": [
@@ -369,15 +377,30 @@ operation label does not expose a proof executor or run the manifest command.
       "owner_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
       "fixtures": [
         {
-          "fixture_id": "fixture.cancel.positive",
+          "fixture_id": "rpc.cancel.positive",
           "case_kind": "positive",
+          "passed": true
+        },
+        {
+          "fixture_id": "rpc.cancel.negative",
+          "case_kind": "negative",
+          "passed": true
+        },
+        {
+          "fixture_id": "rpc.cancel.malformed",
+          "case_kind": "malformed",
+          "passed": true
+        },
+        {
+          "fixture_id": "rpc.cancel.cancellation",
+          "case_kind": "cancellation",
           "passed": true
         }
       ],
       "verifiers": [
         {
-          "verifier_id": "verifier.cancel",
-          "claim_id": "claim.cancel",
+          "verifier_id": "rpc.cancel.conformance",
+          "claim_id": "protocol.rpc.cancel.v1",
           "passed": true
         }
       ]

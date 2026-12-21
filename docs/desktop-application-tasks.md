@@ -134,7 +134,15 @@ operation `describe_desktop_application_task` and predicate type
   records share a `type`, `kind`, `format` or `category` field, as `/nodes`
   matching `[format=BOOK]`, and a count guard of the innermost array an edit
   went through, as for XML; SQLite tables gain rows added,
-  changed and removed, by primary key, and their new row count. An XML file,
+  changed and removed, plus their new row count. A primary key identifies
+  a row only when all its columns are non-null. For example, a SQLite
+  table `items(id TEXT PRIMARY KEY, body TEXT NOT NULL)` can contain both
+  `(NULL, 'alpha')` and `(NULL, 'beta')`. Replacing `alpha` with `gamma`
+  produces a removal and an addition. The draft can suggest `row_absent`
+  with `where: {"id":null,"body":"alpha"}` and `row_present` with
+  `where: {"id":null,"body":"gamma"}`. Keep the body in both checks because
+  the surviving `beta` row would match `{"id":null}` in either checkpoint.
+  An XML file,
   and the JSON, key file and XML views of a zip archive's entries, gain checks
   by [selectors](#pointers-and-selectors) and never through an element by
   position: in XML, first [`text_equals`](#whole-text) for each element whose
@@ -888,7 +896,8 @@ that may hold only part of the array.
 `rea export-desktop-application <capture> <directory> --task <task.json>`
 evaluates file checks on the capture's state view: on each file as it was at
 the seed checkpoint, which is the seed, as the bundle ships it with the
-capture host's name and user removed, and at the end checkpoint, the
+[supported capture identity rewrites](desktop-application-export.md#host-name-and-user)
+applied. At the end checkpoint, the
 captured end state. Those are the capture's first and last checkpoints unless
 `--seed-checkpoint` and `--end-checkpoint` name others.
 It refuses a task whose every check passes on the seed, and a check that fails

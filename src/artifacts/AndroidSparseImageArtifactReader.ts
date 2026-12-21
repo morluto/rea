@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { androidParserFailure } from "./AndroidParserFailure.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
 import type { FileHandle } from "node:fs/promises";
@@ -371,7 +372,7 @@ async function* expandRuns(
   cancellationFailure: (reason: unknown) => ArtifactReaderFailure,
 ): AsyncGenerator<Buffer> {
   const assertActive = (): void => {
-    if (signal.aborted) throw cancellationFailure(signal.reason);
+    if (isAborted(signal)) throw cancellationFailure(signal.reason);
   };
   const window = new FileWindow(handle, fileSize, undefined);
   const batch = new OutputBatch();

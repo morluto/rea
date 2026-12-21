@@ -6,6 +6,7 @@ import {
 } from "./devicetree.js";
 import {
   rejectMalformedBinary as malformed,
+  BinaryFormatFailure,
   BinaryReader,
 } from "../binaryContainer.js";
 import { knownCoverage } from "../coverageAccumulator.js";
@@ -35,6 +36,17 @@ const FDT_STRING_PROPERTIES: ReadonlySet<string> = new Set([
   "bootargs",
   "stdout-path",
 ]);
+const countPrintableStrings = (raw: Buffer): number => {
+  if (raw.length === 0 || raw[raw.length - 1] !== 0) return 0;
+  let entries = 0;
+  for (let index = 0; index < raw.length; index += 1) {
+    const byte = raw[index]!;
+    if (byte === 0) entries += 1;
+    else if (byte < 0x20 || byte > 0x7e) return 0;
+  }
+  return entries;
+};
+
 const FDT_CHOSEN_SUMMARY_PROPERTIES: ReadonlySet<string> = new Set([
   "bootargs",
   "stdout-path",
@@ -68,7 +80,16 @@ export const parseDevicetree = (
   } = readDevicetreeHeader(bytes);
   const end = header.totalsize;
   if (end > bytes.length)
-    malformed("Invalid FDT header size or compatibility version");
+    throw new BinaryFormatFailure(
+      "truncated",
+      `FDT totalsize ${String(end)} exceeds the ${String(bytes.length)}-byte file`,
+      {
+        format: DEVICETREE_FORMAT,
+        offset: 0,
+        field: "totalsize",
+        extent: { availableBytes: bytes.length, requiredBytes: end },
+      },
+    );
   const reader = new BinaryReader(bytes, false, DEVICETREE_FORMAT);
   const u32 = (offset: number) => reader.u32(offset);
   let decodedBytes = 0;
@@ -208,14 +229,8 @@ export const parseDevicetree = (
         FDT_STRING_PROPERTIES.has(name) || owner.node.path === "/aliases";
       if (stringProperty) admit(raw.length * 4);
       let strings: string[] | null = null;
-      if (
-        stringProperty &&
-        raw.length > 0 &&
-        raw.at(-1) === 0 &&
-        raw.subarray(0, -1).every((c) => c === 0 || (c >= 0x20 && c <= 0x7e))
-      ) {
-        let entries = 0;
-        for (const byte of raw) if (byte === 0) entries++;
+      const entries = stringProperty ? countPrintableStrings(raw) : 0;
+      if (entries > 0) {
         admit(entries * 32);
         const repeatedInSummary =
           (owner.node.path === "/" && name === "compatible") ||

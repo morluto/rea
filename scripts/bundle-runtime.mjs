@@ -37,7 +37,7 @@ export const bundleRuntime = async (root) => {
         ]),
       ),
       platform: "node",
-      treeshake: false,
+      treeshake: directory === "mcp",
       external: (source) =>
         isMetadataModule(source) ||
         (!source.startsWith(".") && !isAbsolute(source)),

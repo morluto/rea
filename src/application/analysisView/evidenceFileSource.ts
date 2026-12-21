@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import { requireAuthenticationHeadroom } from "../JsonAuthenticationHeadroom.js";
-import { authenticateEvidenceBundleValue } from "../EvidenceBundleFiles.js";
+import { authenticateOwnedEvidenceBundleValue } from "../EvidenceBundleFiles.js";
 import type { ArtifactResourceScope } from "../../resources/index.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
@@ -150,17 +150,15 @@ const boundedContentIssues = (
     },
   ];
 };
-export const readEvidenceFileSource = async (
+type EvidenceFileContents =
+  | { readonly kind: "record"; readonly record: Evidence }
+  | { readonly kind: "bundle"; readonly records: readonly Evidence[] };
+
+const readEvidenceFileContents = async (
   path: string,
-  options: EvidenceFileReadOptions = {},
-  evidenceId?: string,
-  site: EvidenceFileSourceContext = ANALYSIS_VIEW_SOURCE,
-): Promise<Result<Evidence, AnalysisError>> => {
-  const { signal, resources } = options;
-  const { operation } = site;
-  const resolveSelected =
-    site.resolveSelected ?? ((selected: Evidence) => ok(selected));
-  if (signal?.aborted) return err(cancelledBy(operation, signal));
+  { signal, resources }: EvidenceFileReadOptions,
+  operation: string,
+): Promise<Result<EvidenceFileContents, AnalysisError>> => {
   const loaded = await readJsonFile(path, signal, resources, operation);
   if (!loaded.ok) return loaded;
   if (signal?.aborted) return err(cancelledBy(operation, signal));
@@ -169,24 +167,13 @@ export const readEvidenceFileSource = async (
   if (kind === "analysis-snapshot")
     return err(snapshotWrongEvidenceKind(path, operation, "record-or-bundle"));
   if (kind === "evidence-bundle") {
-    const bundle = authenticateEvidenceBundleValue(value, path, {
+    const bundle = authenticateOwnedEvidenceBundleValue(value, path, {
       operation,
       immutable: true,
     });
-    if (!bundle.ok) return bundle;
-    const selected = selectBundleRecord(
-      bundle.value.records,
-      path,
-      evidenceId,
-      site,
-    );
-    if (!selected.ok) return selected;
-    const resolved = await resolveSelected(selected.value, (id) =>
-      bundle.value.records.find((record) => record.evidence_id === id),
-    );
-    if (!resolved.ok) return resolved;
-    if (signal?.aborted) return err(cancelledBy(operation, signal));
-    return resolved;
+    return bundle.ok
+      ? ok({ kind: "bundle", records: bundle.value.records })
+      : bundle;
   }
   const headroom = requireAuthenticationHeadroom(value, {
     operation,
@@ -207,18 +194,81 @@ export const readEvidenceFileSource = async (
               "The selected file does not contain valid Evidence. Repair or recreate the file and try again.",
           }),
     );
-  if (evidenceId !== undefined && parsed.value.evidence_id !== evidenceId)
-    return err(
-      selectionError(
-        site,
-        `Evidence file ${path} holds ${parsed.value.evidence_id}, not selected record ${evidenceId}.`,
-        `Retry with ${evidenceIdField(site)} set to ${parsed.value.evidence_id}, or omit it.`,
-      ),
-    );
-  const resolved = await resolveSelected(parsed.value, (id) =>
-    parsed.value.evidence_id === id ? parsed.value : undefined,
-  );
+  return ok({ kind: "record", record: parsed.value });
+};
+
+const selectEvidenceFileSource = async (
+  readContents: typeof readEvidenceFileContents,
+  path: string,
+  options: EvidenceFileReadOptions = {},
+  evidenceId?: string,
+  site: EvidenceFileSourceContext = ANALYSIS_VIEW_SOURCE,
+): Promise<Result<Evidence, AnalysisError>> => {
+  const { signal } = options;
+  const { operation } = site;
+  if (signal?.aborted) return err(cancelledBy(operation, signal));
+  const loaded = await readContents(path, options, operation);
+  if (!loaded.ok) return loaded;
+  if (signal?.aborted) return err(cancelledBy(operation, signal));
+  const contents = loaded.value;
+  let selected: Result<Evidence, AnalysisError>;
+  if (contents.kind === "bundle") {
+    selected = selectBundleRecord(contents.records, path, evidenceId, site);
+  } else {
+    const record = contents.record;
+    if (evidenceId !== undefined && record.evidence_id !== evidenceId)
+      return err(
+        selectionError(
+          site,
+          `Evidence file ${path} holds ${record.evidence_id}, not selected record ${evidenceId}.`,
+          `Retry with ${evidenceIdField(site)} set to ${record.evidence_id}, or omit it.`,
+        ),
+      );
+    selected = ok(record);
+  }
+  if (!selected.ok) return selected;
+  const resolved = await (site.resolveSelected?.(selected.value, (id) =>
+    contents.kind === "bundle"
+      ? contents.records.find((record) => record.evidence_id === id)
+      : contents.record.evidence_id === id
+        ? contents.record
+        : undefined,
+  ) ?? selected);
   if (!resolved.ok) return resolved;
   if (signal?.aborted) return err(cancelledBy(operation, signal));
   return resolved;
+};
+
+export const readEvidenceFileSource = (
+  path: string,
+  options?: EvidenceFileReadOptions,
+  evidenceId?: string,
+  site?: EvidenceFileSourceContext,
+): Promise<Result<Evidence, AnalysisError>> =>
+  selectEvidenceFileSource(
+    readEvidenceFileContents,
+    path,
+    options,
+    evidenceId,
+    site,
+  );
+
+export const shareEvidenceFileSource = (
+  sharedPath: string,
+): typeof readEvidenceFileSource => {
+  let snapshot: EvidenceFileContents | undefined;
+  const readShared: typeof readEvidenceFileContents = async (
+    path,
+    options,
+    operation,
+  ) => {
+    if (path !== sharedPath)
+      return readEvidenceFileContents(path, options, operation);
+    if (snapshot !== undefined) return ok(snapshot);
+    const loaded = await readEvidenceFileContents(path, options, operation);
+    if (loaded.ok) snapshot = loaded.value;
+    return loaded;
+  };
+  return (path, options, evidenceId, site) =>
+    selectEvidenceFileSource(readShared, path, options, evidenceId, site);
 };

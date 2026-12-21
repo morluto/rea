@@ -102,6 +102,15 @@ that exits at launch reports it.
 | any other text except `stop`                | Record a checkpoint named by that text                      |
 | `stop`, or the end of stdin                 | Record a final checkpoint, close the application and finish |
 
+REA trims leading and trailing whitespace from each line before it
+interprets it. A line whose trimmed text is `stop` ends the session;
+surrounding whitespace does not make it a checkpoint name.
+`checkpoint  saved file` records the name `saved file`, and the text after
+`checkpoint` and its whitespace keeps its internal spaces. A line that is
+empty after trimming takes an unnamed checkpoint. `checkpoint-2` and
+`checkpoints` do not match the `checkpoint <name>` form; each is recorded
+as the whole checkpoint name.
+
 An unnamed checkpoint is named `checkpoint-<ms>` after its time in the
 session. A name that repeats an earlier checkpoint, or is one of the capture's
 own names (`baseline`, `stop`, `time-limit`, `exit`), is refused with a
@@ -132,17 +141,21 @@ Progress lines on stderr are JSON, `{"rea_progress": {"phase":
 "retained_files", "retained_bytes", "changed_files", "more_changed_files"}`
 once a checkpoint has been taken, the baseline, `stop` and `exit` included,
 with the paths walked, the paths changed since the checkpoint before, the
-files retained, and up to ten of the files (not folders) that changed,
-home-relative: those under a `--state-path` or absolute `--argument` first,
-then those the application held open, then those in its state directories,
-then the rest, and last caches (a folder whose name ends in `cache`, such as
-`~/.cache`) and WebKit or Chromium storage, each by path, with a count of the
-rest. An application can rewrite dozens of cache files on a save, and KDE's
-holds its service cache open, so the saved document would otherwise fall past
-the ten;
-and `{"kind": "checkpoint_refused", "name", "reason"}` for a requested name it
-refused. A driver that sends `checkpoint <name>` waits for the event naming it
-rather than for a fixed time.
+files retained, and up to ten changed files, excluding folders. Paths under
+the home directory are shown relative to it. Files named in an application
+window title seen so far come first, then files named exactly by
+`--state-path` or an absolute `--argument`, files the application held open,
+files under a selected folder, files in its state directories, and other
+files. Caches and WebKit, Chromium, or QtWebEngine storage come last unless
+a window title or exact selection gives them higher priority. Within each
+group, REA sorts by full path before shortening paths under the home directory.
+`more_changed_files` counts the files beyond the first ten. Listing caches
+last helps keep a saved document in the list when the application rewrites
+dozens of cache files on save.
+
+The capture emits `{"kind": "checkpoint_refused", "name", "reason"}` for a
+requested name it refuses. A driver that sends `checkpoint <name>` waits for the
+event naming it.
 
 When the session ends the capture sends SIGTERM to the launched process, its
 process group and every process that carries the run token, waits up to five
@@ -199,7 +212,9 @@ The Evidence operation is `capture_desktop_application` and its predicate type
 is `rea.desktop-application-capture`. Its `host` names the platform,
 architecture, display and home directory, and the host's name (`hostname`)
 and the user's (`user`), which captured state can hold, as in a mail
-template's `ada@e81232be457d`; the export removes them from the bundle. A
+template's `ada@e81232be457d`. Export can scrub supported occurrences.
+See [Host name and user](desktop-application-export.md#host-name-and-user)
+for the fields that can remain. A
 capture written before they were recorded has neither, and one is left out
 when the system cannot say, as for a user with no passwd entry. The rest of
 the result has four parts.

@@ -1,6 +1,7 @@
 import { nulTerminatedBytes as cStringBytes } from "../nulTerminatedBytes.js";
 import { createHash } from "node:crypto";
 
+import { truncatedInput, type ParseFailureError } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import { cString, hex, offsetText, u16, u32 } from "./espImageStructures.js";
 
@@ -70,7 +71,7 @@ const partition = (
 
 export const decodeEspPartitionTable = (
   bytes: Uint8Array,
-): Result<EspPartitionTable, string> => {
+): Result<EspPartitionTable, string | ParseFailureError<"truncated">> => {
   const partitions: EspPartition[] = [];
   const limitations: string[] = [];
   let md5: EspPartitionTableMd5 = {
@@ -84,10 +85,23 @@ export const decodeEspPartitionTable = (
   for (let slot = 0; slot < MAX_ENTRIES; slot += 1) {
     const at = slot * ENTRY_BYTES;
     const entry = bytes.subarray(at, at + ENTRY_BYTES);
-    if (entry.length < ENTRY_BYTES)
+    if (entry.length < ENTRY_BYTES) {
+      const detail = `the bytes end at ${offsetText(at + entry.length)}, inside entry ${String(slot)}`;
       return err(
-        `the bytes end at ${offsetText(at + entry.length)}, inside entry ${String(slot)}`,
+        entry.length > 0 &&
+          bytes.length >= 2 &&
+          u16(bytes, 0) === PARTITION_MAGIC
+          ? truncatedInput("esp-flash-image", detail, {
+              offset: at,
+              field: "partition_table",
+              extent: {
+                availableBytes: entry.length,
+                requiredBytes: ENTRY_BYTES,
+              },
+            })
+          : detail,
       );
+    }
     const magic = u16(entry, 0);
     if (magic === PARTITION_MAGIC) {
       if (md5.entryOffset !== null) partitionsAfterMd5 += 1;

@@ -91,6 +91,8 @@ export type UpdateResult = (
     }
 ) & { readonly cleanupFailure?: string };
 
+export const GLOBAL_NPM_OPTIONS = ["--global", "--workspaces=false"] as const;
+
 export const updateInstallCommand = (
   installation: UpdateInstallation,
   version: string,
@@ -102,7 +104,7 @@ export const updateInstallCommand = (
       return [
         "npm",
         "install",
-        "--global",
+        ...GLOBAL_NPM_OPTIONS,
         "--ignore-scripts",
         "--prefix",
         installation.prefix,
@@ -215,7 +217,12 @@ const runUpdateWorkflow = async (
       currentVersion,
       latestVersion: targetVersion,
       reason: "unknown-install-method",
-      remediation: `This copy of REA was not installed with npm or Bun, so rea update cannot upgrade it. If you set up REA with npx, run npx ${PRODUCT_IDENTITY.packageSpecifier} setup to get the latest version and refresh your agents. You can also ask your agent to update REA for you. If you installed REA another way, update it with the tool you used.`,
+      remediation: [
+        "REA could not confirm how this copy was installed. The update stopped before installation.",
+        `If you set up REA with npx, run npx ${PRODUCT_IDENTITY.packageSpecifier} setup to get the latest version and refresh your agents.`,
+        'If you used the Linux curl installer, run npm_config_prefix="$HOME/.local" rea update. Use the prefix you installed REA into if it differs from $HOME/.local.',
+        "You can ask your agent to run the command. For other installations, update with the tool you originally used.",
+      ].join(" "),
     };
   const installed = await host.installVersion(
     installation,

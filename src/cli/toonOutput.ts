@@ -71,7 +71,7 @@ export const toonOutputCancellationStatus = (
     : undefined;
 };
 
-function* toonParts(value: object): Generator<string> {
+function* toonParts(value: object | string): Generator<string> {
   for (const line of encodeLines(value)) {
     yield line;
     yield "\n";
@@ -84,7 +84,10 @@ export const writeToonOutput = async (
   beginOutput: () => void,
   operation: string,
 ): Promise<void> => {
-  if (typeof value !== "object" || value === null) {
+  if (
+    typeof value !== "string" &&
+    (typeof value !== "object" || value === null)
+  ) {
     const text = `${formatCliOutput(value, "toon")}\n`;
     beginOutput();
     await writeOutputText(destination, text);
@@ -158,8 +161,6 @@ export const writeToonOutput = async (
 
         checkCancellation();
         beginOutput();
-        // Early iterator return must not invalidate the descriptor behind its
-        // owner. The lease closes the handle after pending reads settle.
         const chunks: AsyncIterable<string> = file
           .createReadStream({
             start: 0,

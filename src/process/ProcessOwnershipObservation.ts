@@ -1875,7 +1875,7 @@ export class LinuxOwnedProcessPrerequisiteError extends AnalysisCapabilityUnavai
     const remediation =
       admissionCode !== undefined
         ? processOwnershipAdmissionRecovery(admissionCode, "linux")
-        : isMissing
+        : isMissing || typeof rawCode === "number"
           ? LINUX_PROCESS_OWNERSHIP_REMEDIATION
           : processOwnershipAdmissionRecovery(
               "baseline_unavailable",

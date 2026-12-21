@@ -26,8 +26,13 @@ const WINDOWS_PROCESS_INPUTS = [
   "tests/boundary/process/windowsExecutableSelection.test.ts",
 ];
 
+export const PR_CI_HEALTH_INPUTS = [
+  "scripts/ci/pr-ci-health.d.mts",
+  "scripts/ci/pr-ci-health.mjs",
+];
+
 export const SHARED_BOUNDARY =
-  /^(src\/process\/|src\/filesystem\/|src\/contracts\/tool|src\/server\/createServer|src\/cli\.ts|scripts\/ci\/)/;
+  /^(src\/process\/|src\/filesystem\/|src\/contracts\/tool|src\/server\/createServer|src\/cli\.ts|scripts\/ci\/|src\/domain\/json(?:StringByteLength|ValueByteLength|Serialization)\.ts$)/;
 
 const CAPTURE_SHARED_INPUTS = [
   "src/process/LinuxResourceLimits*",
@@ -60,6 +65,21 @@ const PROVIDER_VERIFICATION_PREPARE_ACTION =
   ".github/actions/prepare-provider-verification/action.{yml,yaml}";
 const UBUNTU_ARCHIVE_ACTION =
   ".github/actions/ubuntu-archive/action.{yml,yaml}";
+const HOST_APT_PACKAGES_ACTION =
+  ".github/actions/host-apt-packages/action.{yml,yaml}";
+const CHROME_VERIFICATION_ACTIONS = [
+  PROVIDER_VERIFICATION_PREPARE_ACTION,
+  ".github/actions/prepare-google-chrome/action.{yml,yaml}",
+  UBUNTU_ARCHIVE_ACTION,
+  HOST_APT_PACKAGES_ACTION,
+];
+
+const WEB_SCRIPT_EXPORT_INPUTS = [
+  "src/cli/browserScenarioCommands.ts",
+  "src/cli/webScriptCommands.ts",
+  "src/application/PublishWebScripts.ts",
+  "src/application/WebScriptExportService.ts",
+];
 
 const CLI_LAUNCHER_INPUTS = [
   "scripts/rea.mjs",
@@ -77,7 +97,7 @@ const PATH_SCOPES = {
   ],
   packet_capture: [
     UBUNTU_ARCHIVE_ACTION,
-    ".github/actions/host-apt-packages/action.{yml,yaml}",
+    HOST_APT_PACKAGES_ACTION,
     "tests/boundary/captures/**",
     "tests/boundary/cli/captureCleanup.test.ts",
     "tests/boundary/mcp/packetCaptureMcp.test.ts",
@@ -88,6 +108,7 @@ const PATH_SCOPES = {
     "src/pcap/**",
     "src/domain/pcap/**",
     "src/domain/analysisView/pcapCaptureView.ts",
+    "src/domain/analysisView/summarySchemas/pcapCaptureSummarySchema.ts",
     "src/application/pcap/**",
     "src/contracts/pcap/**",
     "src/domain/captures/**",
@@ -95,7 +116,10 @@ const PATH_SCOPES = {
     "src/ports/captures/**",
     "src/contracts/captures/**",
     "src/composition/captures.ts",
+    "src/composition/pcap.ts",
+    "src/server/captures/**",
     "src/cli/captureCommands.ts",
+    "src/cli/pcapCommands.ts",
     ...CAPTURE_SHARED_INPUTS,
     "scripts/verify-packet-capture.mjs",
     "scripts/verify-pcap.mjs",
@@ -111,12 +135,13 @@ const PATH_SCOPES = {
     "src/ports/signals/**",
     "src/contracts/signals/**",
     "src/composition/signals.ts",
+    "src/server/signals/**",
     "src/cli/signalCommands.ts",
     ...CAPTURE_SHARED_INPUTS,
     "scripts/verify-signal-recording.mjs",
     ".github/workflows/real-signal-recording.yml",
     UBUNTU_ARCHIVE_ACTION,
-    ".github/actions/host-apt-packages/action.{yml,yaml}",
+    HOST_APT_PACKAGES_ACTION,
   ],
   readiness: [
     "tests/conformance/readiness/**",
@@ -197,9 +222,6 @@ const PATH_SCOPES = {
     "src/domain/gbaRomHeader*.ts",
     "src/artifacts/NdsRomArtifactReader*.ts",
     "src/domain/ndsRom*.ts",
-    "src/artifacts/LuaBytecodeArtifactReader*.ts",
-    "src/domain/luaBytecode*.ts",
-    "docs/guides/artifacts/lua-bytecode.md",
     "src/artifacts/Image4ArtifactReader*.ts",
     "src/domain/apple/image4*.ts",
     "docs/guides/apple/image4-containers.md",
@@ -239,6 +261,9 @@ const PATH_SCOPES = {
     "src/domain/managed/dotnetResources*.ts",
     "src/domain/formatMetadata/dotnetResourcesMetadata.ts",
     "docs/guides/managed/dotnet-resources.md",
+    "src/artifacts/WindowsPrefetchArtifactReader*.ts",
+    "src/domain/windows/prefetchFormat*.ts",
+    "docs/guides/native/windows-prefetch.md",
     "src/artifacts/MegaDriveRomArtifactReader*.ts",
     "src/domain/megaDriveRom*.ts",
     "src/artifacts/N64RomArtifactReader*.ts",
@@ -268,6 +293,8 @@ const PATH_SCOPES = {
     "bridge/process/**",
     "scripts/verify/apple/**",
     "scripts/ci/darwin-gated-tests.mjs",
+    "scripts/ci/apple-native-test-inventory.mjs",
+    "scripts/ci/prepare-apple-test-helper.mjs",
     "scripts/ci/darwin-gate-candidates.mjs",
     "tests/boundary/filesystem/ciDarwinGatedTests.test.ts",
     "tests/acceptance/artifactDmgAttachmentRecoveryCli.test.ts",
@@ -363,6 +390,10 @@ const PATH_SCOPES = {
     "scripts/verify/inspector/**",
     "scripts/verify-package.mjs",
     "scripts/verify-package-*",
+    "scripts/lib/verify-package-commands.mjs",
+    "scripts/lib/verifier-cleanup.mjs",
+    "scripts/lib/verifier-fixture.mjs",
+    "scripts/lib/verifier-run.mjs",
     "scripts/verify-packed-bridge.*",
     "scripts/verify-windows-*.mjs",
     "scripts/package-portable-windows.mjs",
@@ -371,7 +402,7 @@ const PATH_SCOPES = {
     "docs/getting-started/portable-windows.md",
     ".github/actions/windows-cross-compiler/action.{yml,yaml}",
     UBUNTU_ARCHIVE_ACTION,
-    ".github/actions/host-apt-packages/action.{yml,yaml}",
+    HOST_APT_PACKAGES_ACTION,
     "scripts/build-windows-native.mjs",
     "scripts/windows-capabilities.mjs",
     "scripts/prepack.mjs",
@@ -391,6 +422,10 @@ const PATH_SCOPES = {
     "src/hopper/HopperProvider.ts",
     "src/domain/native/!(*.test).ts",
     "src/application/Setup*.ts",
+    "src/application/SupportedClients.ts",
+    "src/application/SupportedClientLocations.ts",
+    "src/application/ClientConfigRoots.ts",
+    "src/application/MsixPackageStorage.ts",
     "src/application/Uninstall*.ts",
     "src/application/ClientConfiguration*.ts",
     "src/application/ClientRegistration*.ts",
@@ -443,6 +478,7 @@ const PATH_SCOPES = {
     "tests/boundary/providers/ghidra/ghidraTransport.test.ts",
     "tests/boundary/providers/ghidra/ghidraClientTransport.test.ts",
     "tests/boundary/mcp/ghidraInventoryMcp.test.ts",
+    "tests/boundary/mcp/ghidraStartupCancellationMcp.test.ts",
     "tests/boundary/providers/ghidra/ghidraTargetSnapshot.test.ts",
     "tests/boundary/providers/ghidra/ghidraLauncher.test.ts",
     "tests/boundary/providers/adb/adbInputSnapshotOwnership.test.ts",
@@ -512,7 +548,7 @@ const PATH_SCOPES = {
   ],
   browser: [
     ".github/workflows/real-browser.yml",
-    PROVIDER_VERIFICATION_PREPARE_ACTION,
+    ...CHROME_VERIFICATION_ACTIONS,
     "scripts/verify-real-browser.mjs",
     "scripts/verify-browser-network.mjs",
     "scripts/verify-browser-request.mjs",
@@ -549,13 +585,12 @@ const PATH_SCOPES = {
     "src/composition/webModules.ts",
     "src/resources/readStableArtifact.ts",
     "src/resources/ArtifactPaths.ts",
-    "src/application/WebScriptExportService.ts",
+    ...WEB_SCRIPT_EXPORT_INPUTS,
     "src/contracts/webScriptToolContracts.ts",
     "src/server/serviceToolBindings.ts",
     "src/server/browserToolBindings.ts",
     "src/server/createServer.ts",
     "src/cli/webModuleCommands.ts",
-    "src/cli/browserScenarioCommands.ts",
     "src/application/BrowserEvidence.ts",
     "src/contracts/browserToolContracts.ts",
     "src/cli/browserAdvancedCommands.ts",
@@ -563,13 +598,12 @@ const PATH_SCOPES = {
     "src/cli.ts",
     "src/contracts/cliCommandNames.ts",
     "src/contracts/toolEffects.ts",
-    "src/cli/webScriptCommands.ts",
   ],
   binary_layout: [
     ".github/workflows/real-binary-layout.yml",
     PROVIDER_VERIFICATION_PREPARE_ACTION,
     UBUNTU_ARCHIVE_ACTION,
-    ".github/actions/host-apt-packages/action.{yml,yaml}",
+    HOST_APT_PACKAGES_ACTION,
     "bridge/pwntools/**",
     "src/native/pwntools/**",
     "src/config/pwntoolsInputLimit*.ts",
@@ -704,7 +738,8 @@ const PATH_SCOPES = {
     "src/domain/analysisError*.ts",
     "src/contracts/errorSchemas.ts",
     "src/domain/explicitSensitive*.ts",
-    "src/application/WebNetworkCapture*",
+    "src/application/WebNetworkCaptureService.ts",
+    "src/ports/WebNetworkCapturePort.ts",
     "src/composition/webNetworkCaptures.ts",
     "src/cli/webNetworkCaptureCommands.ts",
     "src/server/serviceToolBindings.ts",
@@ -728,7 +763,7 @@ const PATH_SCOPES = {
   ],
   web_runtime: [
     ".github/workflows/real-web-runtime.yml",
-    PROVIDER_VERIFICATION_PREPARE_ACTION,
+    ...CHROME_VERIFICATION_ACTIONS,
     "scripts/verify-browser-runtime.mjs",
     "scripts/lib/browser-runtime-*.mjs",
     "src/process/ProviderProcess.ts",
@@ -758,7 +793,7 @@ const PATH_SCOPES = {
   ],
   web_source_map: [
     ".github/workflows/real-web-source-map.yml",
-    PROVIDER_VERIFICATION_PREPARE_ACTION,
+    ...CHROME_VERIFICATION_ACTIONS,
     "scripts/verify-browser-source-maps.mjs",
     "scripts/lib/browser-source-map-e2e.mjs",
     "scripts/lib/browser-nested-source-map-e2e.mjs",
@@ -771,7 +806,9 @@ const PATH_SCOPES = {
     "src/application/WebSourceLocation*.ts",
     "src/ports/WebSourceLocation*.ts",
     "src/application/ValidateSelectedWebScript.ts",
+    ...WEB_SCRIPT_EXPORT_INPUTS,
     "src/composition/webSourceLocations.ts",
+    "src/server/webSourceLocationToolBindings.ts",
     "src/server/createServer.ts",
     "src/contracts/webScriptToolContracts.ts",
     "src/process/**",
@@ -910,7 +947,6 @@ export const CI_LANES = {
     testInputs: true,
     earlyInputs: DARWIN_PROCESS_INPUTS,
   }),
-  fixtures: sameJobs([], ["conformance-fixtures"]),
   readiness: sameJobs(PATH_SCOPES.readiness, ["reconstruction-readiness"]),
   docs: sameJobs([], ["docs"]),
   workflows: sameJobs([], ["static"]),

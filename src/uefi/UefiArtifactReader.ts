@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { Readable } from "node:stream";
 
 import { Budget } from "../domain/budget.js";
@@ -17,7 +18,11 @@ import {
   unsupportedVolumeBodyReason,
   type FirmwareVolumeHeader,
 } from "./FirmwareVolume.js";
-import { hexOffset as hex, imageRegion } from "./UefiBytes.js";
+import {
+  hexOffset as hex,
+  imageRegion,
+  nonErasedRangesOutside,
+} from "./UefiBytes.js";
 import {
   ArtifactReaderFailure,
   sameArtifactEntry,
@@ -71,7 +76,7 @@ export class UefiArtifactReader implements ArtifactReader {
         "UEFI flash image reader is closed",
       );
     await this.#verifySource(source);
-    if (signal?.aborted === true)
+    if (isAborted(signal))
       throw new ArtifactReaderFailure(
         "cancelled",
         "UEFI entry scan cancelled",
@@ -183,6 +188,22 @@ export class UefiArtifactReader implements ArtifactReader {
         break;
       }
     }
+    checkpoint();
+    const covered = [
+      ...scan.volumes.map(
+        ({ header }) => [header.absoluteBase, header.declaredLength] as const,
+      ),
+      ...scan.rejected.flatMap(({ absoluteBase, truncation }) =>
+        truncation === undefined
+          ? []
+          : [[absoluteBase, truncation.observedLength] as const],
+      ),
+    ];
+    for (const { start, end } of nonErasedRangesOutside(image, covered))
+      omit(
+        `unknown-region-${hex(start)}`,
+        `Unparsed region outside every located firmware volume at ${hex(start)}: ${end - start} bytes.`,
+      );
     options?.onCoverage?.({
       status: limitations.size === 0 ? "complete" : "unknown",
       limitations: [...limitations],
@@ -284,7 +305,7 @@ export class UefiArtifactReader implements ArtifactReader {
   }
 
   async open(entry: ArtifactEntry, signal?: AbortSignal): Promise<Readable> {
-    if (signal?.aborted === true)
+    if (isAborted(signal))
       return Promise.reject(
         new ArtifactReaderFailure(
           "cancelled",
@@ -350,7 +371,7 @@ export class UefiArtifactReader implements ArtifactReader {
           `UEFI FFS size disagrees with the mapped header: ${entry.path}`,
           { integrityCheck: "declared-size" },
         );
-      if (signal?.aborted)
+      if (isAborted(signal))
         return new ArtifactReaderFailure(
           "cancelled",
           "UEFI flash image read cancelled",
@@ -473,7 +494,7 @@ export class UefiArtifactReader implements ArtifactReader {
     );
     let bytesRead = 0;
     while (bytesRead < buffer.length) {
-      if (signal?.aborted === true)
+      if (isAborted(signal))
         throw new ArtifactReaderFailure(
           "cancelled",
           "UEFI flash image read cancelled",

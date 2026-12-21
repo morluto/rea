@@ -25,7 +25,7 @@ import {
   optionalProviderUnavailable,
   type OptionalProviderLoadFailure,
 } from "../ports/OptionalObservationProviders.js";
-import { browserScenarioSchema } from "../domain/browserScenario.js";
+import { admittedBrowserScenarioSchema } from "../domain/browserScenario.js";
 import type { BrowserScenarioCapturePort } from "../ports/BrowserScenarioCapturePort.js";
 import { captureBrowserScenario } from "../application/BrowserScenarioCaptureService.js";
 import type { JavaScriptRuntimeObservationPort } from "../ports/javascript/JavaScriptRuntimeObservationPort.js";
@@ -238,7 +238,7 @@ export const bindBrowserScenarioTools = ({
   capture_browser_scenario: {
     admission: "sdk",
     summary: async (input, options) => {
-      const scenario = browserScenarioSchema.safeParse(input);
+      const scenario = admittedBrowserScenarioSchema.safeParse(input);
       if (!scenario.success)
         return err(
           analysisInputErrorFromIssues(

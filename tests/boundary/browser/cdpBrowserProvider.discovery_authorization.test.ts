@@ -171,7 +171,7 @@ it("lists only usable direct transports and accounts for exclusions before captu
   const transportNotice =
     "otherwise allowed page target(s) lacked a validated direct CDP WebSocket";
   const requestedScope =
-    "Only page targets with a validated CDP transport whose current URL matches an explicitly requested exact origin are listed.";
+    "HTTP(S) page targets are listed only when their current URL matches an explicitly requested exact origin and they have a validated CDP transport.";
   try {
     for (const scenario of [
       {

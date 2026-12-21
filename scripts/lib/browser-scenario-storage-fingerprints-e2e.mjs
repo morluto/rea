@@ -9,10 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import { parseEvidence } from "../../dist/domain/evidence.js";
 import { artifactCliEvidence, artifactMcpCall } from "./artifact-e2e.mjs";
-import {
-  runScenarioCli,
-  scenarioProfiles,
-} from "./browser-scenario-verifier.mjs";
+import { scenarioProfiles } from "./browser-scenario-verifier.mjs";
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
 import { completeEvidenceToolArguments } from "./complete-evidence.mjs";
 
@@ -131,7 +128,11 @@ const verifyValues = async (capture, compare) => {
   return captures;
 };
 
-export async function verifyScenarioStorageFingerprints(executable, origin) {
+export async function verifyScenarioStorageFingerprints(
+  executable,
+  origin,
+  runScenarioCli,
+) {
   const previousSecret = process.env[secretVariable];
   const profilesBefore = await scenarioProfiles();
   process.env[secretVariable] = secret;

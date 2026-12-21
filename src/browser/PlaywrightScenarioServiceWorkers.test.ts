@@ -1,3 +1,4 @@
+import { browserObservationEndpointSchema } from "../domain/browserObservation.js";
 import { expect, it, vi } from "vitest";
 
 import {
@@ -43,7 +44,7 @@ it.each([
           throw new Error("No frame mutation expected");
         },
       },
-      browser.browserWebSocketUrl,
+      browserObservationEndpointSchema.parse(browser.browserWebSocketUrl),
       "target",
     );
     const close = refuseClose
@@ -110,7 +111,7 @@ const startPolicyFixture = async (
       isClosed: () => false,
       mainFrame: () => ({ evaluate: async () => null }) as never,
     },
-    browser.browserWebSocketUrl,
+    browserObservationEndpointSchema.parse(browser.browserWebSocketUrl),
     "allowed-page",
   );
   return { browser, policy };
