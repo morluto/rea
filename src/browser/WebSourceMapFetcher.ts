@@ -101,7 +101,9 @@ type ParsedSourceMapItem = Extract<
 type ResponseIdentity = {
   readonly sha256: string;
   readonly bytes: number;
-  readonly representation: "fetch-response-body-bytes" | "inline-data-url-bytes";
+  readonly representation:
+    | "fetch-response-body-bytes"
+    | "inline-data-url-bytes";
 };
 interface SourceMapCollectionBudget {
   records: number;

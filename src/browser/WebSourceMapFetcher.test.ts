@@ -1480,9 +1480,7 @@ it("decodes inline data: source maps locally without fetching", async () => {
     expect(item).toMatchObject({
       status: "included",
       effective_url: null,
-      original_sources: [
-        { source: "https://app.example.test/js/src/c.ts" },
-      ],
+      original_sources: [{ source: "https://app.example.test/js/src/c.ts" }],
       mappings: [
         {
           generated_line: 1,
