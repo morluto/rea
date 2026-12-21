@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Decode inline `data:` source maps in web bundle analysis without fetching them, and report only `data:` for them in passive script inventory. [#23275](https://github.com/morluto/rea/pull/23275). Thanks @sx4im.
+
 - Install the shared skill with `rea setup --skill` even when a client is already registered. [#22910](https://github.com/morluto/rea/pull/22910). Thanks @Plastic-time.
 
 - Suggest the existing JVM class, SQLite, EVTX and Python bytecode readers when artifact inspection finds those files in a directory. [#22057](https://github.com/morluto/rea/issues/22057). Thanks @Zarl-prog.

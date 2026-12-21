@@ -194,14 +194,14 @@ const sourceMapForScript = (
     };
   }
   if (/^data:/iu.test(rawUrl)) {
-    if (stringByteLength(rawUrl) * 2 > remainingBytes)
+    if (stringByteLength(rawUrl) + stringByteLength("data:") > remainingBytes)
       return {
         sourceMapUrl: null,
         sourceMapRawUrl: null,
         budgetExhausted: true,
       };
     return {
-      sourceMapUrl: rawUrl,
+      sourceMapUrl: "data:",
       sourceMapRawUrl: rawUrl,
       budgetExhausted: false,
     };

@@ -1622,12 +1622,17 @@ const approvedUrl = (
   }
 };
 
+const reportedDeclaredUrl = (request: WebSourceMapRequest): string =>
+  /^data:/iu.test(request.declaredUrl) || /^data:/iu.test(request.fetchUrl)
+    ? "data:"
+    : request.declaredUrl;
+
 const sourceMapContext = (
   request: WebSourceMapRequest,
   effectiveUrl: string | null = null,
 ) => ({
   script_key: request.scriptKey,
-  declared_url: request.declaredUrl,
+  declared_url: reportedDeclaredUrl(request),
   effective_url: effectiveUrl,
 });
 
@@ -1804,7 +1809,7 @@ const SOURCE_MAP_SUCCESS_ENVELOPE_BYTES =
 
 const sourceMapFailureReservation = (request: WebSourceMapRequest): number =>
   SOURCE_MAP_FAILURE_ENVELOPE_BYTES +
-  jsonByteLength(request.declaredUrl) +
+  jsonByteLength(reportedDeclaredUrl(request)) +
   jsonByteLength(request.scriptKey);
 
 const sourceEntryOverheadBytes = (
