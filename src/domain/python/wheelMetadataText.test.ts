@@ -100,7 +100,6 @@ it("joins a field folded over many lines without copying it per line", () => {
   const summary = pythonWheelHeaderValue(fields, "summary", repeated);
   expect(summary?.split("\n")).toHaveLength(continuations + 1);
   expect(pythonWheelHeaderValue(fields, "name", repeated)).toBe("demo");
-  // Quadratic copying took tens of seconds at this size.
   expect(performance.now() - started).toBeLessThan(5000);
 });
 
@@ -153,8 +152,6 @@ it("reads RECORD rows with quoted paths, empty hashes and padded digests", () =>
   });
 });
 
-// Each expected path is what Python 3.14's csv.reader returns for the row
-// with its default dialect, which is how installers read RECORD.
 it.each([
   ['demo/a"b".py,sha256=AAAA,1', 'demo/a"b".py'],
   ['"demo/a,b ""c"".py",sha256=AAAA,1', 'demo/a,b "c".py'],

@@ -59,9 +59,7 @@ const S_INIT_FUNC_OFFSETS = 0x16;
 const MH_OBJECT = 0x1;
 const CPU_TYPE_ARM = 12;
 const CPU_TYPE_ARM64_32 = 0x0200000c;
-/** nlist records decoded across every LC_SYMTAB together. */
 const SYMBOL_SCAN = 65536;
-/** Object-file section relocation entries read across every initializer section together. */
 const SECTION_RELOCATION_SCAN = 1_048_576;
 
 const CPU_ARCHITECTURE = new Map<
@@ -75,7 +73,6 @@ const CPU_ARCHITECTURE = new Map<
   [0x0200000c, "arm64_32"],
 ]);
 
-/** Thin slice plus its location in the container file. */
 export interface MachoInitializerImage {
   readonly bytes: Buffer;
   readonly fileBase: number;
@@ -86,15 +83,11 @@ interface MachoScan {
   readonly reader: BinaryReader;
   readonly bytes: Buffer;
   readonly notes: InitializerNotes;
-  /** Known gaps (`partial`) and undetermined facts (`unknown`) noted so far. */
   coverage: CoverageStatus;
-  /** Pointer slots whose fixup decode returned no rebase, bind or raw value. */
   undecoded: number;
-  /** Object-file slots whose section relocation this reader does not apply. */
   unappliedObjectRelocations: number;
 }
 
-/** Widen coverage: `partial` for a known gap, `unknown` when it cannot be determined. */
 const widen = (scan: MachoScan, effect: "partial" | "unknown"): void => {
   scan.coverage = joinCoverageStatus([scan.coverage, effect]);
 };
@@ -108,11 +101,6 @@ const note = (
   widen(scan, effect);
 };
 
-/**
- * dyld fixups for a linked little-endian arm64 or x86-64 image. Other images
- * get null, and {@link uncheckedFixupReason} decides whether their stored
- * words can still be trusted.
- */
 const layoutFixups = async (
   scan: MachoScan,
   bits: 32 | 64,
@@ -127,8 +115,6 @@ const layoutFixups = async (
     cpu === 0x0100000c ? "arm64" : cpu === 0x01000007 ? "x86_64" : null;
   if (bits !== 64 || !little || architecture === null)
     return { fixups: null, base: null };
-  // The architecture is the scanned header's own, so the thin image is
-  // selected whole; a refusal is noted like any other undecoded fixup.
   const selected = selectMachoSlice(scan.bytes, {
     mode: "admitted",
     architecture,
@@ -182,7 +168,6 @@ const imageBase = (
 
 type MachoSection = Extract<ImageSection, { format: "macho" }>;
 
-/** Smallest section containing an address; earlier sections win ties. Built once per image. */
 const indexSections = (
   sections: readonly ImageSection[],
 ): AddressRangeIndex<{
@@ -213,7 +198,6 @@ const containing = (
   return name === undefined || name.length === 0 ? null : name;
 };
 
-/** The first admitted LC_SYMTAB, which object-file relocations index by symbol number. */
 interface SymbolTable {
   readonly symoff: number;
   readonly nsyms: number;
@@ -226,11 +210,6 @@ interface MachoSymbols {
   readonly table: SymbolTable | null;
 }
 
-/**
- * Name at `strx`. Index 0 is the empty name; an index outside the table is
- * unreadable, which leaves coverage unknown. A name exceeding the byte
- * budget stays marked until a collected entry uses it.
- */
 const nameAt = (
   scan: MachoScan,
   strings: Buffer,
@@ -243,7 +222,6 @@ const nameAt = (
     MAX_NATIVE_INITIALIZER_NAME_BYTES + 1,
   );
   if (observed.state === "truncated") {
-    // The table's last NUL establishes a terminator beyond the name window.
     if (strings.at(-1) === 0) {
       scan.notes.tally("long-symbol-name");
       return withheldInitializerSymbolName;
@@ -277,7 +255,6 @@ const readSymbols = (
   const header = readMachoLoadCommandTableHeader(scan.bytes, scan.bytes.length);
   if (!header.ok || header.value === null) return done();
   const cursor = new MachoLoadCommandCursor(header.value);
-  // One budget across every LC_SYMTAB, so repeated commands cannot multiply the work.
   let budget = SYMBOL_SCAN;
   const seen = new Set<string>();
   while (cursor.nextOffset !== null) {
@@ -299,7 +276,6 @@ const readSymbols = (
     const { width, stringsEnd } = ranges;
     const range = `${String(table.symoff)}:${String(table.nsyms)}:${String(table.stroff)}:${String(table.strsize)}`;
     if (seen.has(range)) {
-      // Nothing is lost by skipping an identical copy, so coverage stays as it was.
       scan.notes.add(
         "A repeated LC_SYMTAB names the same symbol and string ranges and was ignored.",
       );
@@ -319,8 +295,6 @@ const readSymbols = (
     for (let index = 0; index < count; index += 1) {
       const at = table.symoff + index * width;
       const type = scan.reader.u8(at + 4);
-      // Only N_ABS and N_SECT carry addresses. N_INDR's n_value is a string
-      // table index, and N_PBUD is still undefined in this image.
       const kind = type & 0x0e;
       if ((type & 0xe0) !== 0 || (kind !== 0x02 && kind !== 0x0e)) continue;
       const strx = scan.reader.u32(at);
@@ -346,11 +320,6 @@ const readSymbols = (
   return done();
 };
 
-/**
- * Why a stored pointer word in a linked image cannot be trusted when no fixup
- * decoder covers it, or null when it can. Rebases keep the link-time target in
- * the stored word, so only bind streams and external relocations replace it.
- */
 const uncheckedFixupReason = (
   scan: MachoScan,
   decoded: boolean,
@@ -369,13 +338,11 @@ const uncheckedFixupReason = (
       !decoded &&
       (command === LC.DYLD_INFO || command === LC.DYLD_INFO_ONLY) &&
       size >= 48 &&
-      // bind_size, weak_bind_size and lazy_bind_size.
       (word(commandAt + 20) !== 0 ||
         word(commandAt + 28) !== 0 ||
         word(commandAt + 36) !== 0)
     )
       return "LC_DYLD_INFO bind opcodes are not decoded for this image, so a pointer slot's stored word may be replaced by a bound symbol at load time.";
-    // nextrel: legacy external relocations, which no decoder here applies.
     if (command === LC.DYSYMTAB && size >= 80 && word(commandAt + 68) !== 0)
       return "LC_DYSYMTAB external relocations are not decoded, so a pointer slot's stored word may be replaced by a bound symbol at load time.";
   }
@@ -391,7 +358,6 @@ const pointerResolution = (
   raw: bigint,
 ): SlotRelocation => {
   const resolved = decodePointer(scan, fixups, chained, address, raw);
-  // A stored word is only the target when every fixup source over it was checked.
   return unchecked && resolved.method === "raw" ? UNRESOLVED : resolved;
 };
 
@@ -409,7 +375,6 @@ const decodePointer = (
   address: bigint,
   raw: bigint,
 ): SlotRelocation => {
-  // Without a chained-fixup decoder, a chained slot's stored word is an encoding, not an address.
   if (fixups === null && chained)
     return {
       method: "unresolved",
@@ -422,7 +387,6 @@ const decodePointer = (
   const decoded = fixups.decode(address, raw);
   if (decoded.kind === "rebase")
     return {
-      // The decoder reports both encodings as rebases; its kind names the source.
       method: fixups.kind === "chained" ? "chained_fixup" : "dyld_info_rebase",
       value: decoded.target,
       importName: null,
@@ -436,11 +400,9 @@ const decodePointer = (
       definedName: null,
     };
   if (decoded.kind === "bind") {
-    // The bound name is the only identity of this target, so dropping it is a visible gap.
     const overBudget =
       decoded.symbol.length > MAX_NATIVE_INITIALIZER_NAME_BYTES;
     if (overBudget) {
-      // This entry's own import name is withheld: a known gap.
       scan.notes.tally("long-symbol-name");
       widen(scan, "partial");
     }
@@ -467,22 +429,17 @@ interface SectionWalk {
   readonly fileBase: number;
   readonly fixups: PointerFixups | null;
   readonly chained: boolean;
-  /** A fixup source over pointer slots was not decoded, so a stored word is not a target. */
   readonly unchecked: boolean;
-  /** MH_OBJECT: section relocation entries, not dyld fixups, set slot values. */
   readonly object: boolean;
-  /** CPU_TYPE_ARM: function pointers may carry the Thumb bit. */
   readonly thumb: boolean;
   readonly base: bigint;
   readonly symbols: MachoSymbols;
   readonly sections: ReturnType<typeof indexSections>;
   readonly locate: (address: bigint, size: number) => number | null;
   readonly signal: AbortSignal | undefined;
-  /** Object-file relocation entries still readable across every section. */
   relocationBudget: number;
 }
 
-/** One object-file relocation entry as it bears on the slot it starts in. */
 type ObjectRelocation =
   | {
       readonly kind: "unsigned";
@@ -492,17 +449,10 @@ type ObjectRelocation =
   | { readonly kind: "other" };
 
 interface ObjectRelocations {
-  /** Keyed by slot offset inside the section. */
   readonly bySlot: ReadonlyMap<number, ObjectRelocation>;
-  /** False when some entries were not read, so an unmatched slot may still be relocated. */
   readonly complete: boolean;
 }
 
-/**
- * Read an object file section's own relocation entries. Only a pointer-width,
- * non-PC-relative UNSIGNED (or VANILLA) entry that starts a slot is applied;
- * every other entry over a slot leaves it unresolved.
- */
 const objectRelocations = (
   walk: SectionWalk,
   section: MachoSection,
@@ -551,7 +501,6 @@ const objectRelocations = (
     const at = offset + index * 8;
     const first = walk.scan.reader.u32(at);
     const info = walk.scan.reader.u32(at + 4);
-    // R_SCATTERED: the low 24 bits hold the address in either byte order.
     if ((first & 0x80000000) !== 0) {
       add(first & 0xffffff, 1 << ((first >>> 28) & 3), { kind: "other" });
       continue;
@@ -586,7 +535,6 @@ const objectRelocations = (
   return { bySlot, complete: read === count };
 };
 
-/** `S + A` for an external UNSIGNED entry against nlist `index`. */
 const objectSymbol = (
   walk: SectionWalk,
   index: number,
@@ -601,10 +549,8 @@ const objectSymbol = (
   const strx = reader.u32(at);
   const type = reader.u8(at + 4);
   const value = reader.word(at + 8, width === 16 ? 64 : 32);
-  // Debugger stabs never name a relocation target.
   if ((type & 0xe0) !== 0) return UNRESOLVED;
   const ownName = () => nameAt(walk.scan, table.strings, strx);
-  // N_UNDF: defined in another object or library.
   if ((type & 0x0e) === 0)
     return {
       method: "unresolved_import",
@@ -612,18 +558,15 @@ const objectSymbol = (
       importName: ownName(),
       definedName: null,
     };
-  // Only N_SECT has an address in this object.
   if ((type & 0x0e) !== 0x0e) return UNRESOLVED;
   return {
     method: "symbol_addend",
     value: BigInt.asUintN(walk.image.bits, value + stored),
     importName: null,
-    // A nonzero addend points past the symbol, so its name is not reported.
     definedName: stored === 0n ? ownName() : null,
   };
 };
 
-/** One object-file slot, which only its section relocation entries can change. */
 const objectSlot = (
   walk: SectionWalk,
   relocations: ObjectRelocations,
@@ -643,7 +586,6 @@ const objectSlot = (
   if (relocation === undefined)
     return relocations.complete ? unchanged : UNRESOLVED;
   if (relocation.kind === "other" || offsets) return UNRESOLVED;
-  // A section-ordinal entry keeps the stored object-space address as the target.
   if (!relocation.extern) return unchanged;
   return objectSymbol(walk, relocation.symbol, stored);
 };
@@ -723,7 +665,6 @@ const slotsOf = async (
       if (relocations !== undefined) walk.scan.unappliedObjectRelocations += 1;
       else if (!offsets) walk.scan.undecoded += 1;
     }
-    // 32-bit ARM: bit 0 selects Thumb state, so it is cleared to find the code.
     const code =
       applied.value === null
         ? null
@@ -781,7 +722,6 @@ const SECTIONS = [
   },
 ] as const;
 
-/** Decode Mach-O initializer and finalizer slots for one selected thin slice. */
 export const readMachoInitializers = async (
   image: MachoInitializerImage,
   page: InitializerPage,
@@ -806,13 +746,11 @@ export const readMachoInitializers = async (
     unappliedObjectRelocations: 0,
   };
   const cpu = header.value.identity.cpuType >>> 0;
-  // arm64_32 pointers are four bytes, so slot width cannot follow a 64-bit header.
   if (cpu === CPU_TYPE_ARM64_32 && container.bits === 64)
     throw new BinaryFormatFailure(
       "malformed",
       "arm64_32 Mach-O uses 4-byte pointers but declares a 64-bit header",
     );
-  // Object files carry section relocations, not dyld fixups.
   const object = header.value.fileType === MH_OBJECT;
   const decoded = object
     ? { fixups: null, base: null }
@@ -826,7 +764,6 @@ export const readMachoInitializers = async (
     header.value.wide,
     header.value.littleEndian,
   );
-  // Built once per image, so each slot and target lookup is logarithmic.
   const mappings = createFileMappingIndex(
     container.mappings,
     container.zero_fills,
@@ -884,7 +821,6 @@ export const readMachoInitializers = async (
       "Initializer scanning stopped at 65536 slots. Later slots were not read.",
       "partial",
     );
-  // decode() records failures lazily, so sample them only after every slot was decoded.
   if (
     container.macho_chained_fixups === true &&
     (decoded.fixups === null || decoded.fixups.failures.length > 0)
@@ -915,7 +851,6 @@ export const readMachoInitializers = async (
       slice: image.slice,
     },
     entries,
-    // Mach-O omits no slot it reads, so every read slot is an entry.
     entries.length,
     scan.notes,
     page,

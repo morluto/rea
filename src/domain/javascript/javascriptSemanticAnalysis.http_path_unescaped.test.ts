@@ -65,8 +65,6 @@ it("keeps the request when a spread precedes the options slot", () => {
 });
 
 it("keeps the request when a non-object first argument is the callback", () => {
-  // `ClientRequest` reads the function as the callback and replaces options with defaults,
-  // so the second object is never read. Measured on Node 24.22.1.
   const operations = analyzeJavaScriptSemantics(
     `import http from "node:http";\nfunction f() { http.request(() => {}, { path: "/a b" }); }`,
   ).requestOperations;
@@ -81,8 +79,6 @@ it.each([
 });
 
 it("keeps the request when the URL constructor is replaced", () => {
-  // `new URL()` is not a URL target once `URL` is not the global, so slot 0 is the callback
-  // and the second object is never read. Measured on Node 24.22.1.
   const operations = analyzeJavaScriptSemantics(
     `import http from "node:http";\nconst URL = Function;\nfunction f() { http.request(new URL(), { path: "/a b" }); }`,
   ).requestOperations;

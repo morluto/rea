@@ -135,7 +135,6 @@ describe("discoverCompatibleGhidraJavaCandidates", () => {
           "x64-25.jdk",
           "nameless-25.jdk",
         ],
-        // Unrelated formulae ahead of the JDK must not hide it.
         "/opt/homebrew/opt": [
           ...Array.from(
             { length: 100 },

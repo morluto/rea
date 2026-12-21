@@ -57,8 +57,9 @@ export class UnseenEntities {
   ): StateEntity | undefined {
     const { record, index } = read;
     const { state, lastCheck } = this.facts;
-    if (!succeeded(record) || !this.#unplannedAt.some((write) => write < index))
-      return undefined;
+    if (!succeeded(record)) return undefined;
+    const latest = this.#unplannedAt.findLast((write) => write < index);
+    if (latest === undefined) return undefined;
     const { collection, id } = itemTarget(state, view.type, record);
     const key = entityTarget(view.type, collection, id);
     if (this.#held.has(key) || state.entity(view.type, collection, id))
@@ -67,8 +68,7 @@ export class UnseenEntities {
       lastCheck.get(key) ?? -1,
       lastCheck.get(collectionTarget(view.type, collection)) ?? -1,
     );
-    if (!this.#unplannedAt.some((write) => write > since && write < index))
-      return undefined;
+    if (latest <= since) return undefined;
     const object = this.facts.io.withBody(record.ordinal, (body) =>
       body === undefined || body === null ? undefined : at(body, view.pointer),
     );

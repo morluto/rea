@@ -326,6 +326,7 @@ it("closes the browser and retains failed MCP and session cleanup for retry", as
     .spyOn(session, "close")
     .mockResolvedValueOnce(err(sessionFailure));
   try {
+    expect(browser.isListening()).toBe(true);
     const failure: unknown = await resources
       .retryCleanup()
       .catch((cause: unknown) => cause);
@@ -334,11 +335,7 @@ it("closes the browser and retains failed MCP and session cleanup for retry", as
         errors: expect.arrayContaining([sdkFailure, sessionFailure]),
       }),
     });
-    await expect(
-      fetch(`${browser.endpoint}/json/version`),
-    ).rejects.toMatchObject({
-      cause: { code: "ECONNREFUSED" },
-    });
+    expect(browser.isListening()).toBe(false);
     expect(clientClose).toHaveBeenCalledTimes(1);
     expect(sessionClose).toHaveBeenCalledTimes(1);
     await resources.retryCleanup();

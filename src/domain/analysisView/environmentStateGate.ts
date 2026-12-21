@@ -370,8 +370,8 @@ const listQuery = (
       line.entities,
     )!;
     for (const [name, count] of counts.get(line.ordinal) ?? []) {
-      if (identifierWords(counterPath(name).at(-1)!).includes("number"))
-        continue;
+      const words = identifierWords(counterPath(name).at(-1)!);
+      if (words.includes("number") && !words.includes("total")) continue;
       if (count === total) totals.add(name);
       else contradicted.add(name);
     }

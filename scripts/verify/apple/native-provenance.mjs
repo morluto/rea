@@ -15,13 +15,11 @@ import {
 import { sha256File } from "../../lib/verifier-file-sha256.mjs";
 import { VerifierFixture } from "../../lib/verifier-fixture.mjs";
 
-// dyld_info abbreviates a terminal .dylib suffix; padding is part of the name.
 const INSTALL_NAME_CASES = [
   { installName: "leading.dylib", importSource: "leading" },
   { installName: "  leading.dylib  ", importSource: "  leading.dylib  " },
 ];
 
-/** Inspect the compiled bundle with real native utilities through both adapters. */
 export async function verifyNativeProvenance(app, executable) {
   const original = await readFile(executable);
   const sha256 = createHash("sha256").update(original).digest("hex");
@@ -184,7 +182,6 @@ export async function verifyNativeProvenance(app, executable) {
   };
 }
 
-/** Compile independent inputs; their unusual loader paths are never executed. */
 async function verifyInstallNames() {
   const rootFixture = await VerifierFixture.open({
     prefix: "rea-macho-install-names-",

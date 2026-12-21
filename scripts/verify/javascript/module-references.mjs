@@ -347,17 +347,12 @@ print(json.dumps(dict(tokenizer='cl100k_base',tiktoken_version=tiktoken.__versio
           ],
           cwd: temporary.path,
           runId: `rea-module-token-${randomUUID()}`,
-          // An interpreter wrapper may exec another command. The shared owner
-          // still verifies native identities and the exact inherited run token.
           expectedCommand: null,
           sweepTokenOwnedProcesses: true,
         },
         { timeoutMs: tokenizerTimeoutMs, diagnosticBytes: 1024 * 1024 },
       );
     } catch (cause) {
-      // An incomplete cleanup carries its supervisor and identity resources in
-      // the error. Preserve its private files for that owner instead of erasing
-      // recovery data while a command may still be using it.
       if (
         cause instanceof OwnedCommandFailure &&
         cause.cleanupOwner !== undefined

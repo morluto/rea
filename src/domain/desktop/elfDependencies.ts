@@ -284,7 +284,11 @@ export const readElfDependencies = async (
   const header = Buffer.from(await read(0, 64));
   const facts = readElfHeaderFacts(header, size);
   if (!facts.ok)
-    return err({ kind: "unreadable", identity: null, reason: facts.error });
+    return err({
+      kind: "unreadable",
+      identity: null,
+      reason: facts.error.message,
+    });
   const identity: ElfLibraryIdentity = {
     machine: facts.value.machine,
     bits: facts.value.elfClass,

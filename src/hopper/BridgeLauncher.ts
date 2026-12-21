@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { execFile } from "node:child_process";
 import { chmod, rm, writeFile } from "node:fs/promises";
@@ -357,7 +358,7 @@ export class HopperApplicationLauncher implements BridgeLauncher {
     ];
     let launched = false;
     try {
-      if (signal?.aborted === true) return err(hopperCancelledBySignal(signal));
+      if (isAborted(signal)) return err(hopperCancelledBySignal(signal));
       if (this.#platform === "darwin") {
         const rejected = [
           this.options.launcherPath,
@@ -582,15 +583,14 @@ export class HopperApplicationLauncher implements BridgeLauncher {
               ]),
             ],
           };
-    const error =
-      signal?.aborted === true
-        ? new HopperCancelledError(signal.reason, { cleanup })
-        : selection.ok
-          ? undefined
-          : new HopperProcessError(selection.exitCode, {
-              diagnostic: selection.diagnostic,
-              cleanup,
-            });
+    const error = isAborted(signal)
+      ? new HopperCancelledError(signal.reason, { cleanup })
+      : selection.ok
+        ? undefined
+        : new HopperProcessError(selection.exitCode, {
+            diagnostic: selection.diagnostic,
+            cleanup,
+          });
     if (error === undefined)
       return {
         ok: true,
@@ -735,7 +735,7 @@ const cancelledLauncherVerification = (
   signal: AbortSignal | undefined,
   error: Error,
 ): HopperCancelledError => {
-  if (signal?.aborted === true) return new HopperCancelledError(signal.reason);
+  if (isAborted(signal)) return new HopperCancelledError(signal.reason);
   return Object.hasOwn(error, "cause")
     ? new HopperCancelledError(error.cause)
     : new HopperCancelledError();
@@ -745,7 +745,7 @@ const hopperLaunchFailure = (
   cause: unknown,
   signal: AbortSignal | undefined,
 ): HopperCancelledError | HopperStartError =>
-  signal?.aborted === true
+  isAborted(signal)
     ? new HopperCancelledError(signal.reason)
     : new HopperStartError({ cause });
 
@@ -804,10 +804,10 @@ const prepareHopperApplication = async (
   signal?: AbortSignal,
 ): Promise<boolean> => {
   const appBundle = hopperApplicationBundle(launcherPath);
-  if (appBundle === undefined) return signal?.aborted !== true;
+  if (appBundle === undefined) return isAborted(signal) !== true;
   const executablePath = join(appBundle, "Contents/MacOS/Hopper Disassembler");
   if (await processIsRunning(executablePath, environment))
-    return signal?.aborted !== true;
+    return isAborted(signal) !== true;
   await execFileAsync(
     "/usr/bin/open",
     ["--hide", "--background", "-a", appBundle],

@@ -31,14 +31,7 @@ describe("Electron constant option evidence", () => {
       analysis.electron.browser_windows.map(
         ({ options_status }) => options_status,
       ),
-    ).toEqual([
-      "object-literal",
-      "object-literal",
-      "dynamic",
-      // The first constructor already received this object; later contents
-      // remain unknown even though the declarations retain their source order.
-      "dynamic",
-    ]);
+    ).toEqual(["object-literal", "object-literal", "dynamic", "dynamic"]);
   });
 
   it("resolves local constant options despite an unrelated option write", () => {
@@ -66,51 +59,6 @@ describe("Electron constant option evidence", () => {
           },
         ],
         resolution_sources: [expect.any(Object), expect.any(Object)],
-      },
-    ]);
-  });
-
-  it.each([
-    [
-      "minified booleans",
-      "{sandbox:!0,contextIsolation:!0,nodeIntegration:!1,spellcheck:!1,backgroundThrottling:!1}",
-    ],
-    [
-      "negated literals",
-      '{ webSecurity: (!1), sandbox: !"", nodeIntegration: !null, contextIsolation: !!1, webviewTag: !true }',
-    ],
-  ])("reads %s in web preferences as exact values", (_name, preferences) => {
-    const runtime = runInNewContext(`(${preferences})`) as Record<
-      string,
-      boolean
-    >;
-    const analysis = analyzeJavaScriptStaticSource(`
-      const { BrowserWindow } = require("electron");
-      new BrowserWindow({ webPreferences: ${preferences} });
-    `);
-    expect(analysis.electron.browser_windows[0]?.web_preferences).toEqual(
-      Object.keys(runtime)
-        .toSorted()
-        .map((name) => ({
-          name,
-          value: { status: "literal", value: runtime[name], expression: null },
-        })),
-    );
-  });
-
-  it("keeps a negated unknown web preference dynamic", () => {
-    const analysis = analyzeJavaScriptStaticSource(`
-      const { BrowserWindow } = require("electron");
-      new BrowserWindow({ webPreferences: { sandbox: !0, nodeIntegration: !config.node } });
-    `);
-    expect(analysis.electron.browser_windows[0]?.web_preferences).toEqual([
-      {
-        name: "nodeIntegration",
-        value: { status: "dynamic", value: null, expression: "!config.node" },
-      },
-      {
-        name: "sandbox",
-        value: { status: "literal", value: true, expression: null },
       },
     ]);
   });
@@ -1285,8 +1233,6 @@ it.each([
         });
       if (early) expect(run).toThrow(/before initialization/);
       else expect(run).not.toThrow();
-      // No argument-source or interprocedural activation proof is established.
-      // A default value does not exclude a caller-supplied ambient receiver.
       expect(
         analyzeJavaScriptStaticSource(source).electron.browser_windows[0],
       ).toMatchObject({

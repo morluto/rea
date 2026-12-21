@@ -162,6 +162,7 @@ it.each([
         minItems: 1,
         maxItems: 20,
       },
+      load: { type: "boolean" },
       offset: { type: "integer", minimum: 0 },
       limit: { type: "integer", minimum: 1, maximum: 20 },
     });
@@ -199,6 +200,22 @@ it.each([
       names: ["inspect_sqlite_database", "missing_tool"],
     });
     expect(invalid.isError).toBe(true);
+    expect(await client.listTools()).toEqual(initial);
+    const preview = await call("discover_tools", {
+      query: "sqlite",
+      load: false,
+    });
+    expect(preview.isError).not.toBe(true);
+    const candidates = DISCOVER_TOOLS.outputSchema.parse(
+      preview.structuredContent,
+    );
+    expect(candidates).toMatchObject({
+      loaded_count: initial.tools.length,
+      total_matches: 1,
+      tools: [{ name: "inspect_sqlite_database" }],
+      next_step: expect.stringContaining("exact names"),
+    });
+    expect(candidates.tools[0]).not.toHaveProperty("input_schema");
     expect(await client.listTools()).toEqual(initial);
     const loaded = await call("discover_tools", {
       names: ["list_unknowns", "discover_tools", "list_unknowns"],
@@ -256,6 +273,7 @@ it.each([
 
 const analysisModules = [
   "main/eagerRuntime.js",
+  "application/analysisView/AnalysisViewService.js",
   "server/createServer.js",
   "composition/binary.js",
   "contracts/toolContracts.js",

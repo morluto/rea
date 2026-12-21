@@ -18,7 +18,6 @@ export interface YaraScanRequest {
 
 export interface YaraMatchesPort {
   readonly identity: ProviderIdentity;
-  /** The Evidence provider of a report that `implementation` produced. */
   evidenceProvider(implementation: YaraImplementation): ProviderIdentity;
   close(): Promise<void>;
   inspect(

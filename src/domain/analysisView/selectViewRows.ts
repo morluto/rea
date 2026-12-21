@@ -39,7 +39,11 @@ export const orderedViewRowIndices = (
     if (Number.isInteger(index) && index >= 0 && index < rowCount)
       ordered.push(index);
   }
-  return ordered.sort((left, right) => left - right);
+  for (let index = 1; index < ordered.length; index++) {
+    if (ordered[index]! < ordered[index - 1]!)
+      return ordered.sort((left, right) => left - right);
+  }
+  return ordered;
 };
 
 export const selectViewRows = <Source, Row>(

@@ -262,7 +262,7 @@ it("fails closed when a named section is truncated or lacks the opening marker",
       "truncated",
       denoMachO(Buffer.concat([DENO_FIXTURE_SECTION_MAGIC, Buffer.alloc(4)])),
     ),
-  ).rejects.toMatchObject({ reason: "malformed" });
+  ).rejects.toMatchObject({ reason: "truncated" });
   await expect(
     inventoryOf("unmarked", denoMachO(Buffer.from("not-a-deno-section!!"))),
   ).rejects.toMatchObject({ reason: "unavailable" });

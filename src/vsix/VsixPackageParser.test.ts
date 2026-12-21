@@ -466,6 +466,54 @@ it("counts a single contributed command object as one command", async () => {
   expect(report.contributes.keys).toEqual([{ name: "commands", count: 1 }]);
 });
 
+it("counts a single configuration or keybinding object as one entry", async () => {
+  const configuration = {
+    title: "Demo",
+    order: 1,
+    properties: { "demo.a": { type: "string" }, "demo.b": { type: "string" } },
+  };
+  const keybinding = {
+    command: "demo.run",
+    key: "ctrl+d",
+    when: "editorFocus",
+  };
+  const single = await parseFixtureReport(
+    await vsixPackageFixture({
+      packageJson: JSON.stringify({
+        ...basePackageJsonFields(),
+        contributes: {
+          configuration,
+          keybindings: keybinding,
+          menus: {
+            "editor/title": [{ command: "demo.run" }],
+            commandPalette: [],
+          },
+        },
+      }),
+    }),
+  );
+  expect(single.contributes.keys).toEqual([
+    { name: "configuration", count: 1 },
+    { name: "keybindings", count: 1 },
+    { name: "menus", count: 2 },
+  ]);
+  const listed = await parseFixtureReport(
+    await vsixPackageFixture({
+      packageJson: JSON.stringify({
+        ...basePackageJsonFields(),
+        contributes: {
+          configuration: [configuration, configuration],
+          keybindings: [keybinding],
+        },
+      }),
+    }),
+  );
+  expect(listed.contributes.keys).toEqual([
+    { name: "configuration", count: 2 },
+    { name: "keybindings", count: 1 },
+  ]);
+});
+
 it("reports an empty contributes key as a limitation and keeps the report", async () => {
   const bytes = await vsixPackageFixture({
     packageJson: JSON.stringify({
@@ -515,10 +563,6 @@ it(
 );
 
 it("charges members that inflate past an understated size to the package budget", async () => {
-  // Each member declares one byte but its decoder keeps producing output, so
-  // every read fails after decoding its full 16 KiB allowance. Three such
-  // failures spend the 48 KiB package budget; later members must not get a
-  // fresh allowance.
   const names = Array.from(
     { length: 6 },
     (_, index) => `extension/dist/module-${String(index)}.wasm`,
@@ -581,9 +625,6 @@ it("charges members that inflate past an understated size to the package budget"
 });
 
 it("skips zero-declared members once the package budget is spent", async () => {
-  // Each member declares zero bytes and inflates to its full 16 KiB
-  // allowance. After three members spend the 48 KiB package budget, later
-  // members must not start their decoders at all.
   const names = Array.from(
     { length: 6 },
     (_, index) => `extension/dist/module-${String(index)}.wasm`,
@@ -822,6 +863,42 @@ it("refuses a non-ZIP file without claiming a package inventory", async () => {
       format: "vsix-package",
       detail: "Selected file is not a ZIP archive (VS Code .vsix).",
     },
+  });
+});
+
+it.each(["P", "PK", "PK\x03", "PK\x05"])(
+  "reports a VS Code extension cut inside %j as a truncated ZIP signature header",
+  async (signature) => {
+    const bytes = Buffer.from(signature, "latin1");
+    const failure: unknown = await parseVsixPackage(
+      bytes,
+      artifactOf(bytes),
+      defaults,
+    ).catch((cause: unknown) => cause);
+    expect(failure).toMatchObject({
+      constructor: ParseFailureError,
+      failure: {
+        kind: "truncated",
+        format: "vsix-package",
+        detail: "VS Code extension ends inside its four-byte ZIP signature.",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: bytes.length, requiredBytes: 4 },
+      },
+    });
+  },
+);
+
+it("keeps a longer file beginning with a ZIP signature prefix unrecognized as a VSIX package", async () => {
+  const bytes = Buffer.from("PK example");
+  const failure: unknown = await parseVsixPackage(
+    bytes,
+    artifactOf(bytes),
+    defaults,
+  ).catch((cause: unknown) => cause);
+  expect(failure).toMatchObject({
+    constructor: ParseFailureError,
+    failure: { kind: "unrecognized", format: "vsix-package" },
   });
 });
 
@@ -1828,6 +1905,37 @@ it("matches entry points by exact member case, reporting a case-only match", asy
       "extension/out/web.js",
     ),
   );
+});
+
+it("reports a case-only match for a directory's declared main before its index", async () => {
+  const files = {
+    "extension/out/package.json": JSON.stringify({ main: "./Start" }),
+    "extension/out/start.js": "exports.activate = () => {};",
+    "extension/out/Index.js": "exports.activate = () => {};",
+  };
+  const entry = packageJsonWithMain("./out/");
+  const missing = await parseFixtureReport(
+    await vsixWithMainFiles(entry, files),
+  );
+  expect(missing.entry_points.main).toEqual(missingOutEntryPoint());
+  expect(
+    missing.limitations.filter((line) => line.startsWith("Entry point ")),
+  ).toEqual([
+    VSIX_LIMITATIONS.entryPointCaseOnlyMatch(
+      "extension/out/Start",
+      "extension/out/start.js",
+    ),
+  ]);
+  const fallback = await parseFixtureReport(
+    await vsixWithMainFiles(entry, {
+      ...files,
+      "extension/out/index.js": "exports.activate = () => {};",
+    }),
+  );
+  expectResolvedMain(fallback, "extension/out/index.js");
+  expect(
+    fallback.limitations.filter((line) => line.startsWith("Entry point ")),
+  ).toEqual([]);
 });
 
 it("does not blame case when a malformed directory package.json stops main", async () => {

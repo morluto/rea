@@ -46,9 +46,19 @@ this order:
 2. Otherwise `yara` on `PATH`.
 3. Otherwise `yr` on `PATH`.
 
-`PATH` is the one REA was started with. An MCP client that starts REA without
-the Homebrew directory on `PATH` needs `REA_YARA_COMMAND` set to the
-executable, for example `/opt/homebrew/bin/yr`.
+`PATH` is the one REA was started with. Use absolute directories on
+POSIX systems. REA resolves relative `PATH` entries from `/`, so a shell
+can find `./tools/yr` through `PATH=tools:$PATH` while REA cannot find that
+copy. An explicit relative command containing a slash resolves from the
+caller's working directory instead.
+
+```sh
+REA_YARA_COMMAND=./tools/yr rea inspect-yara-matches ./sample.bin --rule-paths ./packers.yar --json
+```
+
+For an MCP client that may start elsewhere, set `REA_YARA_COMMAND` to
+an absolute path such as `/opt/homebrew/bin/yr`. To restore discovery,
+unset the variable. An empty value returns `capability_unavailable`.
 
 REA chooses the implementation from the executable's file name: a file named
 `yr` (on Windows, `yr` with any extension, in any case) runs as YARA-X, and any
@@ -169,8 +179,9 @@ rather than replaced by the default.
 - `max_file_bytes` bounds the scanned file and each rule file.
 - At most 64 rule files can be passed in one call.
 
-`fast_scan` passes `--fast-scan`, which stops at the first match of each
-string; string match counts are then lower bounds.
+`fast_scan` passes `-f` to YARA 4.x or `--fast-scan` to YARA-X. The engines
+may omit repeat matches when the rule can be evaluated with the matches
+already found. Treat reported string match counts as lower bounds.
 
 ## Errors
 
@@ -227,8 +238,8 @@ differ in:
   differs, yr does not name the rule (`rule` is `null`), and for a syntax
   error at the end of a file yr gives the line where the file ends and yara
   gives line 0.
-- `fast_scan`: both stop early, at different points, so counts may differ;
-  both are lower bounds.
+- `fast_scan`: the engines can omit different repeat matches. Reported counts
+  may differ and are lower bounds.
 - `meta` of type `float` exists only in YARA-X.
 
 ## What the Evidence does not establish

@@ -17,7 +17,6 @@ interface DnsWireFailure {
 const invalidWire = (reason: string): Result<never, DnsWireFailure> =>
   err({ kind: "invalid_dns_wire", reason });
 
-/** DNS wire identities stay separate from Wireshark's potentially lossy labels. */
 export interface DnsWireQuestion {
   readonly query: string;
   readonly labels_hex: readonly string[] | null;
@@ -37,7 +36,6 @@ const DNS_FIELD_KEYS = new Set([
   "dns.id_raw",
 ]);
 
-/** Read named producer fields, retaining occurrence order within one PDU. */
 const fields = (source: unknown): Map<string, unknown[]> => {
   const result = new Map<string, unknown[]>();
   const pending = [source];
@@ -242,8 +240,6 @@ const decodeRecords = (
       const end = at + size;
       if (end > message.length)
         return invalidWire("DNS record data is truncated");
-      // EDNS: an OPT pseudo-RR in the additional section carries the
-      // upper eight bits of the extended RCODE in its TTL field.
       if (section === 2 && type === 41) {
         // RFC 6891 6.1.1: more than one OPT record is a format error, so no
         // later record may choose or clear the extended RCODE.
@@ -303,17 +299,13 @@ const eligibleQuestion = (
   rcode: number = flags & 0x000f,
 ): { question: WireQuestion | null; reason: string | null } => {
   const question = decodedQuestions[0];
-  // QR bit must be set (response, not query).
   if ((flags & 0x8000) === 0)
     return { question: null, reason: "DNS response flag (QR) is not set" };
-  // RCODE must be zero (no error response such as NXDOMAIN or BADVERS).
   if (rcode !== 0)
     return {
       question: null,
       reason: `DNS response RCODE is nonzero (${rcode}); error response such as NXDOMAIN`,
     };
-  // OPCODE must be QUERY (0); unsupported opcodes (STATUS, IQUERY, NOTIFY, ...)
-  // do not establish ordinary successful-query address ownership.
   if ((flags & 0x7800) !== 0)
     return {
       question: null,
@@ -410,11 +402,6 @@ const attributeAddresses = (
   };
 };
 
-/**
- * Parse one complete dns_raw tuple and its matching DNS protocol tree. Offsets
- * may name a reassembled buffer; all compression pointers use message bytes.
- * Expected malformed or unsupported wire data preserves producer observations.
- */
 export const parseDnsMessageRaw = (
   raw: unknown,
   source: unknown,
@@ -450,7 +437,6 @@ export const parseDnsMessageRaw = (
     incomplete: true,
     incomplete_reasons: [reason, ...wireLimitations],
   });
-  // The high class bit has QU/cache-flush semantics only for mDNS.
   const classValue = (value: number): number =>
     family === "mdns" ? value & 0x7fff : value;
   if (!messageResult.ok) return unknown(messageResult.error.reason);

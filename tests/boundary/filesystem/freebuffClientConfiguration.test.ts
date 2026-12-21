@@ -184,10 +184,6 @@ describe("FreeBuff shared-row activation", () => {
   };
 
   it("preserves a shared-row enable:false while repairing FreeBuff", async () => {
-    // The shared file doubles as ZCode's fallback: its `enable: false` binds
-    // every reader, so a FreeBuff repair must not silently re-enable the row
-    // it does not own. Doctor reports the disabled row as stale for FreeBuff;
-    // the repair rewrites the registration but keeps the activation fact.
     const { client } = await clientWithDisabledRegistration();
     expect(["configured", "unchanged"]).toContain(
       (await configureClientConfiguration(client, {}, command)).status,
@@ -201,9 +197,6 @@ describe("FreeBuff shared-row activation", () => {
   });
 
   it("reports a preserved shared disable as a manual conflict, not a setup repair", async () => {
-    // The shared row's `enable: false` survives repair, so a stale doctor
-    // result must not point at an endlessly ineffective setup run: the
-    // status names the manual conflict instead.
     const { home } = await clientWithDisabledRegistration();
     const status = (
       await readClientRegistrationStatuses(home, undefined, {

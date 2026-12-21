@@ -16,7 +16,6 @@ import {
 } from "../../lib/verifier-fixture.mjs";
 import { completeEvidenceClient } from "../../lib/complete-evidence.mjs";
 
-/** Real unusable Java runtimes and selectors must lead to applicable recovery. */
 export async function verifyAndroidFailureRecovery({
   java,
   jvmArguments = [],
@@ -29,8 +28,6 @@ export async function verifyAndroidFailureRecovery({
 }) {
   const rootFixture = await VerifierFixture.open({
     prefix: "rea-android-recovery-",
-    // A plain directory, as before: tools create directories beneath it,
-    // which a private root blocks on Windows.
     private: false,
   });
   const root = rootFixture.path;
@@ -84,7 +81,6 @@ export async function verifyAndroidFailureRecovery({
     const empty = join(root, "empty-path");
     await mkdir(empty);
     if (process.platform === "linux") {
-      // Keep the real ownership prerequisite available while removing Java.
       const { stdout } = await execute("/bin/sh", ["-c", "command -v ps"], {
         env: environment,
         timeout: 10_000,
@@ -141,7 +137,6 @@ export async function verifyAndroidFailureRecovery({
       },
     ];
     if (process.platform === "darwin") {
-      // /usr/bin/java either resolves an installed runtime or reports the actual stub failure.
       try {
         await execute("/usr/bin/java", ["-version"], { timeout: 10_000 });
       } catch {

@@ -36,7 +36,6 @@ if (manifest.platform !== process.platform)
   );
 const root = dirname(manifestPath);
 const fileMarker = manifest.platform === "darwin" ? "Mach-O" : "ELF";
-// Both GNU and LLVM nm define -j as names-only output, one symbol per line.
 const nmArguments =
   manifest.platform === "darwin" ? ["-gU", "-j"] : ["-g", "-j"];
 
@@ -136,8 +135,6 @@ async function verifyFixture(fixture) {
 }
 
 function verifyCount(output, prefix, expected, fixture) {
-  // A fixture that declares neither member has no count to check; admission
-  // rejects a fixture that declares only one of the pair.
   if (prefix === undefined && expected === undefined) return;
   if (prefix === undefined || expected === undefined)
     throw new Error(

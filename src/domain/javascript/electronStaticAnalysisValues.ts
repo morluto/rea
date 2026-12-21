@@ -39,9 +39,11 @@ export const electronCandidateAuthority = (
 export const electronStaticValue = (
   source: string,
   node: t.Node | null | undefined,
+  readLiteral = readExactJavaScriptLiteral,
 ): ElectronStaticValue => {
-  const literal = literalValue(node);
-  return literal.found
+  const literal =
+    node === null || node === undefined ? undefined : readLiteral(node);
+  return literal?.found === true
     ? { status: "literal", value: literal.value, expression: null }
     : {
         status: "dynamic",
@@ -150,19 +152,19 @@ const collectMembersAt = (
   }
 };
 
-const literalValue = (
-  node: t.Node | null | undefined,
-):
-  | { readonly found: true; readonly value: string | number | boolean | null }
-  | { readonly found: false } => {
-  if (node === null || node === undefined) return { found: false };
-  const literal = readExactJavaScriptLiteral(node);
-  if (literal.found) return literal;
-  const negation = unwrapJavaScriptExpression(node).node;
-  if (!t.isUnaryExpression(negation, { operator: "!" }))
-    return { found: false };
-  const operand = literalValue(negation.argument);
-  return operand.found
-    ? { found: true, value: !operand.value }
-    : { found: false };
+export const readExactElectronLiteral = (
+  node: t.Node,
+): ReturnType<typeof readExactJavaScriptLiteral> => {
+  let operand = unwrapJavaScriptExpression(node).node;
+  let negations = 0;
+  while (t.isUnaryExpression(operand, { operator: "!" })) {
+    negations += 1;
+    operand = unwrapJavaScriptExpression(operand.argument).node;
+  }
+  const literal = readExactJavaScriptLiteral(operand);
+  if (negations === 0 || !literal.found) return literal;
+  return {
+    found: true,
+    value: negations % 2 === 0 ? Boolean(literal.value) : !literal.value,
+  };
 };

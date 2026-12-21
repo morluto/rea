@@ -28,7 +28,6 @@ const serveJson = async (
   return JSON.parse(stdout) as unknown;
 };
 
-/** Register only the scenario commands, with a provider that must never run. */
 const registerValidatingCli = () => {
   const cli = createCommandCli();
   const createProvider = vi.fn((): never => {

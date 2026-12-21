@@ -464,8 +464,6 @@ process.stdout.write(JSON.stringify({ application_continued: primary }) + "\\n")
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line) as Record<string, unknown>);
-    // A refused launch belongs to the running instance: application code
-    // after the lock request must not run, and the process stays readable.
     expect(lines).toEqual([
       ...(held ? [{ application_continued: true }] : []),
       {

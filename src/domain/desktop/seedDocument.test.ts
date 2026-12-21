@@ -11,7 +11,6 @@ const AT_HOME = {
   isDocument: (path: string) => path.startsWith("Documents/"),
 };
 
-/** The reason given for a launch that opens no document, which must not be blank. */
 const reasonOf = ({ opens }: ReturnType<typeof openSeedDocument>): string => {
   if (opens.kind !== "none")
     throw new Error(`the launch opens ${opens.kind}, not none`);

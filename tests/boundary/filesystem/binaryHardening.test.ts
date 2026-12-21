@@ -208,9 +208,6 @@ describe("binary hardening stable filesystem boundary", () => {
         gnuRows.find((row) => row.property === "stack_protector")?.state,
       ).toBe("enabled");
 
-      // Multi-bucket DT_GNU_HASH must not double-read 64 KiB windows because
-      // of the end-of-buckets bounds probe: an 87 KiB ELF fits a 100 KiB
-      // max_file_bytes budget.
       const multiBucketBase = elfHardeningFixture({
         stackChk: true,
         sections: false,

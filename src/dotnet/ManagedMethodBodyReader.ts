@@ -74,6 +74,16 @@ const requireMethodBodyBytes = (available: number, required: number): void => {
     );
 };
 
+const admitInstruction = (
+  budget: ManagedDecodeBudget,
+  offset: number,
+  switchCount: number | undefined,
+): void => {
+  budget.admitTransient(256, offset);
+  if (switchCount !== undefined)
+    budget.admitTransient(64 + switchCount * 8, offset);
+};
+
 const readMethodBodyHeader = (reader: BinaryReader): MethodBodyHeader => {
   const first = reader.u8(0);
   if ((first & 3) === 2)
@@ -113,10 +123,9 @@ export const methodInstructions = (
   budget: ManagedDecodeBudget,
 ): {
   readonly instructions: readonly ParsedInstruction[];
-  readonly il: Buffer;
   readonly scanned: boolean;
 } => {
-  const none = { instructions: [], il: Buffer.alloc(0), scanned: true };
+  const none = { instructions: [], scanned: true };
   if (
     rva === 0 ||
     implementation.codeType !== "il" ||
@@ -133,12 +142,11 @@ export const methodInstructions = (
   requireMethodBodyBytes(available, header.size + header.ilSize);
   const il = methodBytes.subarray(header.size, header.size + header.ilSize);
   const ilOffset = offset + header.size;
-  const decoded = decodeInstructions(il, (start) =>
-    budget.admitTransient(256, ilOffset + start),
+  const decoded = decodeInstructions(il, (start, _hasReference, switchCount) =>
+    admitInstruction(budget, ilOffset + start, switchCount),
   );
   return {
     instructions: decoded.parsed,
-    il,
     scanned: decoded.issue === null && decoded.truncated === 0,
   };
 };
@@ -202,8 +210,8 @@ export const methodBody = (
     const il = methodBytes.subarray(header.size, bodySize);
     const decoded = decodeInstructions(
       il,
-      (start, hasReference) => {
-        context.budget.admitTransient(256, ilOffset + start);
+      (start, hasReference, switchCount) => {
+        admitInstruction(context.budget, ilOffset + start, switchCount);
         if (hasReference) context.budget.admitTransient(256, ilOffset + start);
       },
       (token) => context.memberRefKinds.get(token),
@@ -217,6 +225,12 @@ export const methodBody = (
       opcode: instruction.opcode,
       operand_kind: instruction.operandKind,
       operand: instruction.operand,
+      ...(instruction.switchTable === undefined
+        ? {}
+        : {
+            switch_targets: instruction.switchTable.targets,
+            switch_fallthrough: instruction.switchTable.fallthrough,
+          }),
     }));
     const normalized = Buffer.from(
       JSON.stringify(

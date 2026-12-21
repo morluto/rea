@@ -44,8 +44,6 @@ it("gives Cutter compositions independent descriptor ownership without startup w
   try {
     expect(await readdir(directory)).toEqual([]);
     await first.close();
-    // Closing one descriptor owner must not close another server/CLI owner's
-    // read admission. The empty private directory requires no live bridge.
     expect((await first.listSessions()).ok).toBe(false);
     expect(await second.listSessions()).toMatchObject({
       ok: true,

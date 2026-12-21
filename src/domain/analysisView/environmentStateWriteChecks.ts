@@ -70,7 +70,6 @@ export class SimulatedState {
     entities: readonly StateEntity[],
     documents: readonly StateDocument[],
   ) {
-    // Evidence already supplies global order, including interleaved collections.
     const keys: string[] = [];
     for (const entity of entities) {
       if (markedDeleted(entity.fields)) this.#removed.push(entity);

@@ -478,6 +478,82 @@ describe("the reads either side of a POST", () => {
 });
 
 describe("read-only decisions over many calls", () => {
+  it("scans the records once for eligible GETs shared by many lookup paths", () => {
+    const records: StateRecordFacts[] = Array.from(
+      { length: 128 },
+      (_, ordinal) => ({
+        ordinal,
+        method: "POST",
+        path: `/api/projects/${String(ordinal)}/rpc`,
+        query: undefined,
+        status: 200,
+        timing: { start: undefined, end: undefined, endMs: undefined },
+      }),
+    );
+    const tool = {
+      name: "project_status",
+      method: "POST",
+      path_template: "/api/projects/{id}/rpc",
+      record_ordinals: records.map(({ ordinal }) => ordinal),
+    };
+    const chronology = new StateRecordChronology(records, "record-order");
+    let reads = 0;
+    for (const [index, record] of records.entries())
+      Object.defineProperty(records, index, {
+        get() {
+          reads += 1;
+          return record;
+        },
+      });
+    const result = readOnlyTools(
+      [tool],
+      records,
+      {
+        request: () => ({ operation: "getStatus" }),
+        withBody: (_ordinal, use) => use(undefined),
+        retain: () => undefined,
+      },
+      chronology,
+    );
+    expect([...result]).toEqual(["project_status"]);
+    expect(reads).toBeGreaterThanOrEqual(records.length);
+    expect(reads).toBeLessThan(10 * records.length);
+  });
+
+  it("checks later paths in a shared interval without carrying GETs across a write", () => {
+    const lookup = (id: string): Call => ({
+      method: "POST",
+      tool: "post_ids",
+      path: `/api/projects/${id}/ids`,
+      template: "/api/projects/{id}/ids",
+    });
+    const read = (id: string, status: number): Call => ({
+      method: "GET",
+      tool: "get_project",
+      path: `/api/projects/${id}`,
+      status,
+      response: { id },
+    });
+    const write: Call = {
+      method: "PUT",
+      tool: "put_project",
+      path: "/api/projects/b",
+    };
+    const calls = [read("b", 200), lookup("a"), lookup("b")];
+    expect(readOnlyOf([...calls, read("b", 404)])).toEqual([]);
+    expect(readOnlyOf([...calls, read("c", 404)])).toEqual(["post_ids"]);
+    expect(readOnlyOf([...calls, write, read("b", 404)])).toEqual(["post_ids"]);
+    expect(
+      readOnlyOf([
+        lookup("a"),
+        write,
+        read("b", 200),
+        lookup("b"),
+        read("b", 404),
+      ]),
+    ).toEqual([]);
+  });
+
   it.each([
     {
       work: "one write-free stretch traversal",

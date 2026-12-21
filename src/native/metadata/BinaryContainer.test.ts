@@ -180,7 +180,6 @@ const outcome = (translate: () => number): number | string => {
   }
 };
 
-/** Deterministic xorshift so failures replay exactly. */
 const random = (seed: number) => {
   let state = seed;
   return (limit: number): number => {
@@ -200,7 +199,6 @@ it("indexes exactly the spans mappedFileOffset accepts, rejects and translates",
       offset: next(4) === 0 ? 0x400 : next(256),
       size: next(48),
     }));
-    // Some rounds alias one mapping at the same translation to cover consistent overlap.
     if (next(3) === 0 && mappings[0] !== undefined)
       mappings.push({
         address: mappings[0].address + 4n,
@@ -217,7 +215,6 @@ it("indexes exactly the spans mappedFileOffset accepts, rejects and translates",
     const lookup = createFileMappingIndex(mappings, zeroFills).offset;
     const indexed: (number | string)[] = [];
     const scanned: (number | string)[] = [];
-    // Exercise the bytes immediately before and at each backing transition.
     const starts = new Set([0xff8n, 0x10a7n]);
     for (const { address, size } of [...mappings, ...zeroFills]) {
       const end = address + BigInt(size);
@@ -375,16 +372,23 @@ it.each([
   { magic: 0xcefaedfe, bits: 32, headerSize: 28 },
   { magic: 0xcffaedfe, bits: 64, headerSize: 32 },
 ])(
-  "retains thin-header truncation after recognizing magic $magic",
+  "reports a thin header cut before $headerSize bytes as truncated after recognizing magic $magic",
   ({ magic, bits, headerSize }) => {
-    const bytes = Buffer.alloc(4);
-    bytes.writeUInt32BE(magic);
-    expect(() => readBinaryContainer(bytes, "elf-directory")).toThrow(
-      new BinaryFormatFailure(
-        "malformed",
-        `truncated Mach-O header: a ${bits}-bit header needs ${headerSize} bytes; the file has 4`,
-      ),
-    );
+    for (const size of [4, 11, 12, headerSize - 1]) {
+      const bytes = Buffer.alloc(size);
+      bytes.writeUInt32BE(magic);
+      expect(() => readBinaryContainer(bytes, "elf-directory")).toThrow(
+        expect.objectContaining({
+          message: `truncated Mach-O header: a ${bits}-bit header needs ${headerSize} bytes; the file has ${size}`,
+          failure: expect.objectContaining({
+            kind: "truncated",
+            format: "macho",
+            field: "header",
+            offset: 0,
+          }),
+        }),
+      );
+    }
   },
 );
 
@@ -400,7 +404,6 @@ it("keeps a JVM-sized FAT count unconfirmed while rejecting malformed zero-count
   );
   bytes.writeUInt32BE(0, 4);
   expect(() => readBinaryContainer(bytes, "elf-directory")).toThrow(
-    // The universal container's owner names its own format.
     new BinaryFormatFailure(
       "malformed",
       "FAT header declares no architectures",
@@ -432,13 +435,12 @@ it("requires an observed thin slice before identifying a FAT image", () => {
   );
 });
 
-/** An x86-64 ELF executable with one PT_LOAD declaring `fileSize` bytes. */
 const elfWithLoadSegment = (fileSize: bigint): Buffer => {
   const bytes = Buffer.alloc(64 + 56);
   writeMinimalElfHeader(bytes);
-  bytes.writeBigUInt64LE(64n, 32); // e_phoff
+  bytes.writeBigUInt64LE(64n, 32);
   bytes.writeUInt16LE(56, 54);
-  bytes.writeUInt16LE(1, 56); // e_phnum
+  bytes.writeUInt16LE(1, 56);
   bytes.writeUInt16LE(64, 58);
   bytes.writeUInt32LE(1, 64); // PT_LOAD
   bytes.writeUInt32LE(5, 68);

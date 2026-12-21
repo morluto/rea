@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import type { JsonValue } from "../jsonValue.js";
 import { err, ok, type Result } from "../result.js";
 import {
@@ -18,6 +19,7 @@ import { queryKey } from "./environmentStateCheckedLines.js";
 import type { FieldRule } from "./environmentStateWriteRules.js";
 import {
   containsDelimited,
+  someJsonScalar,
   isUuid,
   readClock,
   formatClock,
@@ -142,6 +144,7 @@ const sharedBesides = (
   members: readonly string[],
   others: readonly JsonObject[],
 ): boolean => {
+  const clocks = new Set(members);
   const held = others.flatMap((other) => {
     const value = ownMember(other, field);
     return value !== undefined && isObject(value) ? [value] : [];
@@ -151,7 +154,7 @@ const sharedBesides = (
     held.every((other) =>
       [...new Set([...Object.keys(other), ...Object.keys(object)])].every(
         (key) =>
-          members.includes(key)
+          clocks.has(key)
             ? readClock(ownMember(other, key)) !== undefined &&
               !same(ownMember(other, key), ownMember(object, key))
             : same(ownMember(other, key), ownMember(object, key)),
@@ -501,25 +504,27 @@ export const pairedStamps = (
   evidence: ChangeEvidence,
   rules: readonly FieldRule[],
 ): FieldRule[] => {
+  const stamps = rules.filter((rule) => rule.rule === "stamp");
+  if (stamps.length === 0) return [];
   const ruled = new Set(rules.map((rule) => rule.field));
-  return rules.flatMap((rule) =>
-    rule.rule === "stamp"
-      ? Object.keys(evidence.after).flatMap((sibling): FieldRule[] => {
-          const value = evidence.after[sibling] ?? null;
-          const creator = creatorOf(sibling);
-          return !ruled.has(sibling) &&
-            value !== null &&
-            creator !== undefined &&
-            referentOf(sibling) === referentOf(rule.field) &&
-            Object.entries(evidence.before).some(
-              ([other, held]) =>
-                same(held, value) && wordsOf(other).join(" ") === creator,
-            )
-            ? [{ field: sibling, rule: "stamp", value }]
-            : [];
-        })
-      : [],
-  );
+  const targets = stamps.map((rule) => referentOf(rule.field));
+  const requested = new Set(targets);
+  const creators = new Map<string, JsonValue[]>();
+  for (const [name, value] of Object.entries(evidence.before))
+    appendToMapList(creators, wordsOf(name).join(" "), value);
+  const pairs = new Map<string, FieldRule[]>();
+  for (const [field, value] of Object.entries(evidence.after)) {
+    if (ruled.has(field) || value === null) continue;
+    const creator = creatorOf(field);
+    if (creator === undefined) continue;
+    const key = referentOf(field);
+    if (
+      requested.has(key) &&
+      creators.get(creator)?.some((held) => same(held, value))
+    )
+      appendToMapList(pairs, key, { field, rule: "stamp", value });
+  }
+  return targets.flatMap((key) => pairs.get(key) ?? []);
 };
 
 const textOf = (value: JsonValue | undefined): string | undefined =>
@@ -544,10 +549,9 @@ export const derivedRule = (
   );
   const text =
     unstored.length === 1 ? textOf(ownMember(body, unstored[0]!)) : undefined;
-  const shown = typeof after === "string" ? after : JSON.stringify(after);
   return text !== undefined &&
     text.length >= DERIVED_TEXT_MIN &&
-    shown.includes(text)
+    someJsonScalar(after, (value) => String(value).includes(text))
     ? {
         field,
         rule: "derived",
@@ -676,8 +680,9 @@ export const storedRestamp = (
 ): JsonValue | undefined => {
   if (own === undefined || read === undefined) return undefined;
   if (!isObject(own) || !isObject(read)) return undefined;
+  const clocks = new Set(members);
   for (const key of new Set([...Object.keys(own), ...Object.keys(read)])) {
-    if (!members.includes(key)) {
+    if (!clocks.has(key)) {
       if (!same(ownMember(own, key), ownMember(read, key))) return undefined;
       continue;
     }

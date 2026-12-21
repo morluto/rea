@@ -216,8 +216,6 @@ test("closes retained snapshot handles before removing their runtime root", asyn
   expect(closeAttempts.get(join(runtimePath, "payload.bin"))).toBe(2);
   expect(rootClosedWithHandleOpen).toBe(false);
   if (!result.ok) {
-    // Both close owners failed in the snapshot boundary and recovered in the
-    // immediate runtime-root drain. Their old cleanup flags must not survive.
     expect(result.error.cleanupIncomplete).toBe(false);
     expect(result.error.cleanupResources).toEqual([]);
     expect(result.error.cause).toBeDefined();

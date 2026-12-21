@@ -9,7 +9,7 @@ import {
   retainSemanticAmbientEffect,
 } from "./javascriptSemanticAmbientWrites.js";
 import { isUnmodifiedGlobalReference } from "./javascriptSemanticGlobalReference.js";
-import { isIntrinsicKeyedCollectionLookup } from "./javascriptSemanticIntrinsicInstances.js";
+import { isIntrinsicKeyedCollectionEntryCall } from "./javascriptSemanticIntrinsicInstances.js";
 import { JavaScriptSemanticWorkMeter } from "./javascriptSemanticWorkAllowance.js";
 import {
   isIntrinsicTypedArrayConstruction,
@@ -1398,10 +1398,12 @@ export function* collectSemanticMemberMutationsSteps(
             captureSelectionIdentity,
           ]);
           const previous = selections.get(selectionIdentity);
-          const excludedKeys =
-            previous === undefined
-              ? selector.excludedKeys
-              : previous.filter((key) => selector.excludedKeys.includes(key));
+          let excludedKeys = selector.excludedKeys;
+          if (previous !== undefined) {
+            if (previous.length === 0) continue;
+            const incoming = new Set(selector.excludedKeys);
+            excludedKeys = previous.filter((key) => incoming.has(key));
+          }
           if (previous !== undefined && excludedKeys.length === previous.length)
             continue;
           selections.set(selectionIdentity, excludedKeys);
@@ -2268,9 +2270,9 @@ export function* collectSemanticMemberMutationsSteps(
         });
       else if (argument !== definedTarget) markEscaped(argument, node);
     if (!t.isNewExpression(node)) {
-      const mapLookup = isIntrinsicKeyedCollectionLookup(node, state);
-      if (mapLookup === undefined) deferredMapReceivers.add(node);
-      else if (!mapLookup) markReceiver(node.callee, node);
+      const entryCall = isIntrinsicKeyedCollectionEntryCall(node, state);
+      if (entryCall === undefined) deferredMapReceivers.add(node);
+      else if (!entryCall) markReceiver(node.callee, node);
     }
   };
   const writeOnlyMembers = new WeakSet<t.Node>();
@@ -2624,7 +2626,8 @@ export function* collectSemanticMemberMutationsSteps(
     for (const node of deferredMapReceivers) {
       if (receiverIndex++ % 64 === 0) yield;
       if (
-        isIntrinsicKeyedCollectionLookup(node, state, { mayObserve }) === true
+        isIntrinsicKeyedCollectionEntryCall(node, state, { mayObserve }) ===
+        true
       )
         continue;
       deferredMapReceivers.delete(node);

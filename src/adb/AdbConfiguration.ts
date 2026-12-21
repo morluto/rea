@@ -143,9 +143,10 @@ export interface AdbClientIdentity {
 }
 
 export const parseAdbVersionOutput = (stdout: string): AdbClientIdentity => {
-  const build = /^Version\s+(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)\s*$/mu.exec(
-    stdout,
-  );
+  const build =
+    /^Version\s+((?:\d+:)?\d+\.\d+\.\d+(?:[-+~][0-9A-Za-z.+~-]+)?)\s*$/mu.exec(
+      stdout,
+    );
   const installed = /^Installed as ([^\n]*)$/mu
     .exec(stdout)?.[1]
     ?.replace(/\r$/u, "");

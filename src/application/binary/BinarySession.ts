@@ -907,7 +907,7 @@ export class BinarySession
   ): Promise<Result<ClosedWithSnapshot, AnalysisError>> {
     return this.#serialize(async (admittedThrough) => {
       await this.#drainCalls(admittedThrough);
-      const snapshot = this.exportAnalysisSnapshot();
+      const snapshot = this.exportAnalysisSnapshot("immutable");
       if (!snapshot.ok) return snapshot;
       const written = await this.writeAnalysisSnapshot(
         snapshot.value,
@@ -1032,7 +1032,8 @@ export class BinarySession
       !closed.ok &&
       retry !== undefined &&
       closed.error.cleanupIncomplete &&
-      this.#retainsCloseCleanup()
+      this.#retainsCloseCleanup() &&
+      (this.#pendingCleanup?.run.client.unsavedCloseReport?.() ?? null) === null
     ) {
       closed.error.bindCleanupRetry(retry);
       this.#lastCloseCleanupFailure = closed.error;
@@ -1330,10 +1331,10 @@ export class BinarySession
       : structuredClone(this.#active.target);
   }
 
-  override exportAnalysisSnapshot() {
+  override exportAnalysisSnapshot(ownership?: "immutable") {
     if (this.#activeBundleResources !== undefined)
       return err(new ResourceSnapshotMismatchError("export"));
-    return super.exportAnalysisSnapshot();
+    return super.exportAnalysisSnapshot(ownership);
   }
 
   override importAnalysisSnapshot(snapshot: AnalysisSnapshot) {

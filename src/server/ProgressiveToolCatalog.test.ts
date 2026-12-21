@@ -137,6 +137,28 @@ it("bounds both discovery refusals, then loads the same inventory in fitting pag
     expect(await f.client.listTools()).toEqual(initial);
     expect(f.changed).not.toHaveBeenCalled();
   }
+  const preview = await f.discover({ query: "bulk", limit: 19, load: false });
+  expect(preview.isError).not.toBe(true);
+  expect(Buffer.byteLength(JSON.stringify(preview))).toBeLessThanOrEqual(
+    replyBytes - 1024,
+  );
+  const candidates = DISCOVER_TOOLS.outputSchema.parse(
+    preview.structuredContent,
+  );
+  expect(candidates).toMatchObject({
+    loaded_count: initial.tools.length,
+    total_matches: f.bulkNames.length,
+    next_offset: 19,
+  });
+  expect(candidates.tools.map(({ name }) => name)).toEqual(
+    f.bulkNames.slice(0, 19),
+  );
+  expect(
+    candidates.tools.every((tool) => !Object.hasOwn(tool, "input_schema")),
+  ).toBe(true);
+  expect(await f.client.listTools()).toEqual(initial);
+  expect(f.changed).not.toHaveBeenCalled();
+
   const pageSize = 3;
   for (let offset = 0; offset < f.bulkNames.length; offset += pageSize) {
     const result = await f.discover({ query: "bulk", limit: pageSize, offset });
@@ -171,6 +193,31 @@ it("bounds both discovery refusals, then loads the same inventory in fitting pag
   expect(f.changed).toHaveBeenCalledTimes(
     Math.ceil(f.bulkNames.length / pageSize),
   );
+});
+
+it("keeps browse pages alphabetical across exact and keyword discovery", async () => {
+  const { discover } = await connect({
+    extraTools: [{ name: "aardvark", description: "An extra tool" }],
+  });
+  const browse = async (args: Record<string, unknown>) =>
+    DISCOVER_TOOLS.outputSchema.parse((await discover(args)).structuredContent);
+
+  const first = await browse({ limit: 2 });
+  expect(first.tools.map(({ name }) => name)).toEqual([
+    "aardvark",
+    "alpha_sqlite",
+  ]);
+  expect(first.next_offset).toBe(2);
+
+  await browse({ names: ["beta_sqlite"] });
+  await browse({ query: "sqlite" });
+  const last = await browse({ query: "  ", limit: 2, offset: 2 });
+  expect(last.tools.map(({ name }) => name)).toEqual([
+    "beta_sqlite",
+    "binary_session",
+  ]);
+  expect(last.total_matches).toBe(4);
+  expect(last.next_offset).toBeNull();
 });
 
 it("batches visibility changes, pages searches, and keeps excluded tools outside discovery", async () => {
@@ -305,8 +352,6 @@ it("points unknown tool calls to discover_tools and only suggests currently adve
     throw new Error(`expected unknown tool call ${name} to fail`);
   };
 
-  // Cold tools (alpha_sqlite, beta_sqlite) and excluded tools are disabled and
-  // must not be leaked; remediation points to discover_tools instead of tools/list.
   const coldNoMatch = await callUnknown("unknown_decompile");
   expect(coldNoMatch).toContain(
     "Call discover_tools to find and load an in-scope tool, then retry; do not repeat the unknown tool name.",

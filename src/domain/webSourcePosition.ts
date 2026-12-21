@@ -20,10 +20,17 @@ export const resolveWebSourcePosition = (
     return undefined;
   let line = 1;
   let start = 0;
-  for (const boundary of text.matchAll(/\r\n?|\n|\u2028|\u2029/gu)) {
-    if (line === position.line) return column(start, boundary.index, position);
+  const lineEnding = /\r\n?|[\n\u2028\u2029]/gu;
+  while (lineEnding.test(text)) {
+    const next = lineEnding.lastIndex;
+    if (line === position.line) {
+      const crlf =
+        text.charCodeAt(next - 1) === 0x0a &&
+        text.charCodeAt(next - 2) === 0x0d;
+      return column(start, next - (crlf ? 2 : 1), position);
+    }
     line += 1;
-    start = boundary.index + boundary[0].length;
+    start = next;
   }
   return line === position.line
     ? column(start, text.length, position)

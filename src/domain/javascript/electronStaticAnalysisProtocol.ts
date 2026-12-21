@@ -10,6 +10,7 @@ import {
   electronCandidateAuthority,
   electronCalleePath,
   electronStaticValue,
+  readExactElectronLiteral,
 } from "./electronStaticAnalysisValues.js";
 import {
   isNullishJavaScriptSyntax,
@@ -211,8 +212,8 @@ const enabledPrivileges = (
       context.accumulator.unknownFindings += 1;
       return null;
     }
-    const value = typeless(lookup.value);
-    if (!t.isBooleanLiteral(value)) {
+    const value = readExactElectronLiteral(lookup.value);
+    if (!value.found || typeof value.value !== "boolean") {
       context.accumulator.unknownFindings += 1;
       return null;
     }

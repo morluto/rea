@@ -36,14 +36,12 @@ describe("YaraXMatchOutputParser on recorded yr output", () => {
             rule: "Hello",
             tags: ["tag1", "tag2"],
             meta: [
-              // yr writes a string with escapes as bytes; valid UTF-8 is text.
               {
                 identifier: "author",
                 type: "string",
                 value: 'me "quoted" \\ back',
               },
               { identifier: "num", type: "integer", value: -42 },
-              // Beyond Number.MAX_SAFE_INTEGER, kept exact as decimal text.
               { identifier: "big", type: "integer", value: "9007199254740993" },
               { identifier: "flag", type: "boolean", value: true },
               { identifier: "nflag", type: "boolean", value: false },
@@ -196,7 +194,6 @@ describe("YaraXMatchOutputParser refuses output outside yr's record form", () =>
     ],
     [
       "an unsafe offset",
-      // Raw text: a number literal would round to 2^53 before encoding.
       record([
         rule({ strings: [{ identifier: "$a", offset: 0, match: "a" }] }),
       ]).replace('"offset":0', '"offset":9007199254740993'),
@@ -284,7 +281,6 @@ describe("yaraXMatchLength", () => {
   });
 
   it("reads the suffix only after the printed limit", () => {
-    // A short match whose bytes spell yr's suffix is not shortened.
     expect(yaraXMatchLength(" ... 5 more bytes", 512)).toBe(17);
     expect(yaraXMatchLength("ab ... 5 more bytes", 2)).toBe(7);
     expect(yaraXMatchLength("ab", 2)).toBe(2);
@@ -314,6 +310,56 @@ describe("parseYaraXDiagnostics on recorded yr stderr", () => {
     ]);
     expect(parsed.compileErrors).toEqual([]);
     expect(parsed.reportedErrors).toEqual([]);
+    expect(parsed.unrecognized).toEqual([]);
+  });
+
+  const yr125HelpSuggestion = [
+    "warning[text_as_hex]: hex pattern could be written as text literal",
+    " --> /snapshot/h.yar:1:24",
+    "  |",
+    "1 | rule c { strings: $h = { 0A 77 } condition: $h and foo }",
+    "  |                        --------- this pattern can be written as a text literal",
+    "  |",
+    "help: consider the following change",
+    "  |",
+    "1 - rule c { strings: $h = { 0A 77 } condition: $h and foo }",
+    '1 + rule c { strings: $h = "\\nw" condition: $h and foo }',
+    "  |",
+  ].join("\n");
+
+  it("keeps a help suggestion and its patch lines inside the warning", () => {
+    const parsed = parseYaraXDiagnostics(
+      `${yr125HelpSuggestion}\n`,
+      "/snapshot/t.bin",
+    );
+    expect(parsed.warnings).toEqual([yr125HelpSuggestion]);
+    expect(parsed.unrecognized).toEqual([]);
+    expect(parsed.reportedErrors).toEqual([]);
+  });
+
+  it("still reads the compile error that follows a help suggestion", () => {
+    const error = [
+      "error[E009]: unknown identifier `foo`",
+      " --> /snapshot/h.yar:1:52",
+      "  |",
+      "1 | rule c { strings: $h = { 0A 77 } condition: $h and foo }",
+      "  |                                                    ^^^ this identifier has not been declared",
+    ].join("\n");
+    const parsed = parseYaraXDiagnostics(
+      `${yr125HelpSuggestion}\n${error}\nerror: 1 error(s) found\n`,
+      "/snapshot/t.bin",
+    );
+    expect(parsed.warnings).toEqual([yr125HelpSuggestion]);
+    expect(parsed.compileErrors).toEqual([
+      {
+        kind: "undefined",
+        source: "/snapshot/h.yar",
+        line: 1,
+        rule: null,
+        message:
+          "unknown identifier `foo`: this identifier has not been declared",
+      },
+    ]);
     expect(parsed.unrecognized).toEqual([]);
   });
 
@@ -418,6 +464,16 @@ describe("parseYaraXDiagnostics on recorded yr stderr", () => {
     ]);
   });
 
+  it("keeps every line of a single unknown diagnostic beyond the argument limit", () => {
+    const header = "error: unexpected diagnostic";
+    const count = 160_000;
+    const block = header + "\n  first\n" + "  line\n".repeat(count) + "  last";
+    const result = parseYaraXDiagnostics(block, "/snapshot/t.bin");
+    expect(result.reportedErrors).toEqual([block]);
+    expect(result.unrecognized).toHaveLength(count + 3);
+    expect(result.unrecognized.join("\n")).toBe(block);
+  });
+
   it("keeps an error yr has no documented form for, and still reports it", () => {
     const parsed = parseYaraXDiagnostics(
       "error: something new happened\nthread 'main' panicked at src/x.rs:1:1:\n",
@@ -428,6 +484,20 @@ describe("parseYaraXDiagnostics on recorded yr stderr", () => {
       "error: something new happened",
     ]);
     expect(parsed.reportedErrors).toEqual(["error: something new happened"]);
+  });
+
+  it("does not attach a panic note to the diagnostic before the panic", () => {
+    const warning =
+      "warning[text_as_hex]: hex pattern could be written as text literal";
+    const panic = "thread 'main' panicked at src/x.rs:1:1:";
+    const note =
+      "note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace";
+    const parsed = parseYaraXDiagnostics(
+      `${warning}\n${panic}\n${note}\n`,
+      "/snapshot/t.bin",
+    );
+    expect(parsed.warnings).toEqual([warning]);
+    expect(parsed.unrecognized).toEqual([panic, note]);
   });
 
   it("quotes a scanned path as Rust's debug formatting does", () => {

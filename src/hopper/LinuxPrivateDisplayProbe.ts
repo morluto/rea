@@ -338,7 +338,7 @@ const waitForProbeOutputClose = async (
   timeoutMs: number,
   signal: AbortSignal | undefined,
 ): Promise<"exit" | "timeout" | "cancelled"> => {
-  if (signal?.aborted === true) return "cancelled";
+  if (isAborted(signal)) return "cancelled";
   const closed = await supervisor.waitForOutputClose(
     Math.max(1, timeoutMs),
     signal,

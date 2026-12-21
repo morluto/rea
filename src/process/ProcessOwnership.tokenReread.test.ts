@@ -228,9 +228,6 @@ it.each([
 );
 
 it("keeps a PID reuse found by the first read unresolved across token re-reads", async () => {
-  // Linux reports the vanished token with ESRCH, and the first read's exit
-  // check already sees a zombie replacement. That known change must not be
-  // re-read into the replacement's exited facts.
   let tokenReads = 0;
   let identityReadsAfterToken = 0;
   const signalGroup = vi.fn();
@@ -283,8 +280,6 @@ it("keeps a PID reuse found by the first read unresolved across token re-reads",
 });
 
 it("keeps a readable member that changes groups while another member's token is re-read", async () => {
-  // 101 is readable and owned on the first read; 102 needs one re-read.
-  // While cleanup waits for 102, 101 moves to group 200 and must not escape.
   const MOVED_GROUP = 200;
   const groups = new Map([
     [101, LEADER],

@@ -6,6 +6,74 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { registrationEnvironment } from "../../support/cli/registrationEnvironment.js";
 
+cliTest("rejects JSON Lines before creating a config file", async ({ cli }) => {
+  const home = await createTestTempDirectory("rea-config-jsonl-");
+  const xdg = join(home, ".config");
+  const result = await cli.run({
+    arguments: [
+      "config",
+      "--set",
+      `REA_WABT_BIN_DIRECTORY=${join(home, "bin")}`,
+      "--format=jsonl",
+    ],
+    cwd: home,
+    environment: { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg },
+    freshProcess: true,
+  });
+  expect(result.exitCode).toBe(1);
+  await expect(lstat(join(xdg, "rea", "rea.json"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    type: "error",
+    result: { error: { code: "UNSUPPORTED_OUTPUT_COMBINATION" } },
+  });
+});
+
+cliTest(
+  "rejects table output before removing a saved config setting",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-config-table-");
+    const xdg = join(home, ".config");
+    const file = join(xdg, "rea", "rea.json");
+    const setting = "REA_WABT_BIN_DIRECTORY";
+    const original = JSON.stringify({ [setting]: join(home, "bin") });
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, original);
+    const run = (format: string, ...flags: string[]) =>
+      cli.run({
+        arguments: [
+          "config",
+          "--unset",
+          setting,
+          `--format=${format}`,
+          ...flags,
+        ],
+        cwd: home,
+        environment: { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg },
+        freshProcess: true,
+      });
+    for (const format of ["csv", "tsv"]) {
+      const result = await run(
+        format,
+        "--filter-output",
+        "removed",
+        "--columns",
+        "name",
+      );
+      expect(result.exitCode).toBe(1);
+      expect(await readFile(file, "utf8")).toBe(original);
+      expect(result.json).toMatchObject({
+        error: { code: "UNSUPPORTED_OUTPUT_COMBINATION" },
+        remediation: { action: expect.stringContaining("--format json") },
+      });
+    }
+    const retry = await run("json");
+    expect(retry.exitCode).toBe(0);
+    expect(retry.json).toMatchObject({ removed: [setting] });
+  },
+);
+
 cliTest(
   "persists the WABT directory and reports configuration origins",
   async ({ cli }) => {

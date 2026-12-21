@@ -145,8 +145,6 @@ it("retains labelled-jump and budget semantics when scanning loop children", () 
       { fact: { kind: "branch", consequentExits: false } },
     ],
   });
-  // This count is characterized on the unchanged base: changing child
-  // ordering or budget charging must not silently shift the threshold.
   expect(visits).toBe(35);
   const requiredVisits = 35;
   let remaining = requiredVisits - 1;

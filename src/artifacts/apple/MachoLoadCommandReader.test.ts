@@ -34,7 +34,7 @@ import { hasMachoMagic } from "../../domain/apple/machoContainer.js";
 import { traceDylibResolution } from "./DylibResolutionReader.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { javaClassFile } from "../../../tests/fixtures/javaClassFile.js";
-import { MAX_JVM_CLASS_IDENTITY_BYTES } from "../../domain/apple/jvmClassFile.js";
+import { MAX_JVM_CLASS_IDENTITY_BYTES } from "../../domain/java/jvmClassFile.js";
 import { DirectoryArtifactReader } from "../../resources/index.js";
 
 const MAX_LAZY_INFO_DEPENDENCIES = 1024;
@@ -170,10 +170,6 @@ it("retains unknown executable-root traversal after a complete callback and keep
   }
 });
 
-// Legacy `LC_VERSION_MIN_*` commands carry no simulator flag: per dyld
-// rules Intel images are simulator, ARM images are device (tvOS simulator
-// is x86_64 only). A legacy simulator executable must not fail resolution
-// against a modern simulator dylib.
 it.each([
   { command: LC.VERSION_MIN_IPHONEOS, cpu: CPU.i386, platform: 7 },
   { command: LC.VERSION_MIN_IPHONEOS, cpu: CPU.x86_64, platform: 7 },

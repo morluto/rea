@@ -1,3 +1,4 @@
+import { clientSystemEnvironment } from "./verify/clients/system-environment.mjs";
 import { initializeClientVerifierRepository } from "./verify/clients/workspace.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -82,9 +83,8 @@ await withVerifierCleanup(async () => {
       ),
     ]);
     await initializeClientVerifierRepository(commands, workspace);
-    // OMP's global config root uses native homedir independently of the agent override.
-    // A documented relative PI_CONFIG_DIR redirects it without changing HOME.
     const environment = {
+      ...clientSystemEnvironment,
       PATH: process.env.PATH,
       NODE_OPTIONS: process.env.NODE_OPTIONS,
       USERPROFILE: account,
