@@ -32,7 +32,7 @@ export const ascEnvironmentLimit = (
   defaultValue: number,
   minimum: number,
   maximum: number,
-): AnalysisControlLimit => ({
+): Extract<AnalysisControlLimit, { readonly control_kind: "environment" }> => ({
   control_kind: "environment",
   environment,
   effective_value: effectiveValue,

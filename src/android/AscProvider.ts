@@ -26,7 +26,7 @@ import {
   OwnerCancellation,
   cancelledBy,
   carriedReason,
-  sessionSettingConstraint,
+  environmentLimitConstraint,
 } from "../domain/analysisErrorCore.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import type { AndroidRequest } from "../domain/android/androidAnalysis.js";
@@ -208,7 +208,7 @@ export class AscProvider implements AndroidAnalysisPort {
             active,
             async (deadline) => {
               if ((await stat(target.path)).size > configuration.maxApkBytes)
-                throw sessionSettingConstraint(
+                throw environmentLimitConstraint(
                   request.operation,
                   "file-size",
                   "APK exceeds REA_ASC_MAX_APK_BYTES before ASC admission.",

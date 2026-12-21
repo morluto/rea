@@ -312,6 +312,28 @@ export const sessionSettingConstraint = (
     { ...options, retryable: false },
   );
 
+export const environmentLimitConstraint = (
+  operation: string,
+  resource: (typeof ANALYSIS_RESOURCE_KINDS)[number],
+  reason: string,
+  reportedLimits: Readonly<Record<string, JsonValue>> | null,
+  options: Omit<AnalysisErrorOptions, "limit"> & {
+    readonly limit: Extract<
+      NonNullable<AnalysisErrorOptions["limit"]>,
+      { readonly control_kind: "environment" }
+    >;
+    readonly remediationAction: string;
+    readonly requestSent?: boolean;
+  },
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
+    operation,
+    resource,
+    reason,
+    reportedLimits,
+    { ...options, retryable: false },
+  );
+
 export const resourceConstraintRecovery = (
   error: AnalysisResourceConstraintError,
   text: (value: string) => string = (value) => value,

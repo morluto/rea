@@ -14,7 +14,7 @@ import {
   AnalysisTimeoutError,
   cancelledBy,
   carriedReason,
-  sessionSettingConstraint,
+  environmentLimitConstraint,
 } from "../domain/analysisErrorCore.js";
 import {
   androidResultSchemas,
@@ -195,7 +195,7 @@ export const parseAscProbe = (
           "Select a supported standalone APK/DEX format or use the existing JADX workflow explicitly.",
       });
     if (probe.error?.kind === "capacity")
-      throw sessionSettingConstraint(operation, "capacity", message, null, {
+      throw environmentLimitConstraint(operation, "capacity", message, null, {
         ...options,
         remediationAction:
           "Reduce the requested ASC query scope or raise the named REA_ASC_* budget within the host budget, then retry; repeating the unchanged request fails the same way.",
