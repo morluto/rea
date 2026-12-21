@@ -30,6 +30,11 @@ directly to a compatible comparison tool: complete `analyze_function` Evidence
 can be passed directly to `compare_functions`, and `inspect_artifact` Evidence
 to `compare_artifacts`. Use `get_evidence_bundle` when the task needs broader
 retained session history or an explicit bundle for transfer.
+`export_evidence_bundle` writes the complete retained bundle by default; with
+`evidence_ids`, it writes only those retained records and the transitive
+`evidence_links` closure they reference, omitting residual Unknowns and
+unselected records. An unretained ID or a missing linked record is refused as
+`invalid_request` on `evidence_ids`.
 
 To page through retained Evidence without adding page records to the bundle,
 call `inspect_analysis_view` with a `retained-evidence` source, an
@@ -1225,7 +1230,8 @@ observation's limitations, and an unavailable item keeps the provider's
 from the same `source`: fewer rows, or one body's `pseudocode` pages when a single
 row does not fit. An inline source offers none, because the record cannot be
 repeated in that reply; resend it with a smaller selection.
-`export_evidence_bundle` remains the complete alternative. The CLI has no batch command; save the Evidence and use
+`export_evidence_bundle` remains the complete alternative, or writes a selected
+export with `evidence_ids`. The CLI has no batch command; save the Evidence and use
 `inspect-analysis-view` with an `evidence-file` source or `--evidence-bundle`.
 
 Completed `inspect_artifact` and atomic `inventory_artifact` Evidence also

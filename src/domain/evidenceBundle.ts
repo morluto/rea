@@ -195,6 +195,87 @@ export const groupUnknownHistories = (unknowns: readonly ResidualUnknown[]) => {
   return groups;
 };
 
+const linkedEvidenceClosure = (
+  recordsById: ReadonlyMap<string, Evidence>,
+  seedIds: Iterable<string>,
+): Set<string> => {
+  const selected = new Set<string>();
+  const pending = [...seedIds];
+  for (let index = 0; index < pending.length; index += 1) {
+    const id = pending[index];
+    if (id === undefined || selected.has(id)) continue;
+    const record = recordsById.get(id);
+    if (record === undefined) continue;
+    selected.add(id);
+    for (const linkedId of record.evidence_links)
+      if (!selected.has(linkedId)) pending.push(linkedId);
+  }
+  return selected;
+};
+
+export const evidenceBundleForEvidenceIds = (
+  bundle: EvidenceBundle,
+  evidenceIds: readonly string[],
+): Result<EvidenceBundle, AnalysisInputError> => {
+  const recordsById = indexEvidenceById(bundle.records);
+  const issues: AnalysisInputIssue[] = [];
+  for (const [index, evidenceId] of evidenceIds.entries()) {
+    if (recordsById.has(evidenceId)) continue;
+    issues.push({
+      path: ["evidence_ids", index],
+      reason: "invalid_value",
+      message: `Evidence ${evidenceId} is not retained in this session. Select retained Evidence IDs from get_evidence_bundle detail summary or omit evidence_ids to export the complete session.`,
+      observed: evidenceId,
+    });
+  }
+  if (issues.length > 0)
+    return err(
+      new AnalysisInputError(
+        "export_evidence_bundle",
+        {
+          conformsToInputContract: true,
+          userMessage:
+            "Evidence IDs were not found in this session. Select only retained Evidence IDs, or omit evidence_ids to export the complete session.",
+          remediationAction:
+            "Call get_evidence_bundle to list retained Evidence IDs, retry evidence_ids with IDs from that bundle, or omit evidence_ids to export the complete session.",
+        },
+        issues,
+      ),
+    );
+  const selectedIds = linkedEvidenceClosure(recordsById, evidenceIds);
+  const selectedRecords = bundle.records.filter(({ evidence_id }) =>
+    selectedIds.has(evidence_id),
+  );
+  const missingLinks: AnalysisInputIssue[] = [];
+  for (const record of selectedRecords)
+    for (const linkedId of record.evidence_links)
+      if (!selectedIds.has(linkedId))
+        missingLinks.push({
+          path: ["evidence_ids"],
+          reason: "invalid_value",
+          message: `Selected Evidence ${record.evidence_id} links to ${linkedId}, which is not retained in this session, so its linked closure cannot be completed. Import the missing record or omit evidence_ids to export the complete session.`,
+          observed: {
+            evidence_id: record.evidence_id,
+            linked_evidence_id: linkedId,
+          },
+        });
+  if (missingLinks.length > 0)
+    return err(
+      new AnalysisInputError(
+        "export_evidence_bundle",
+        {
+          conformsToInputContract: true,
+          userMessage:
+            "Selected Evidence links to records that are not retained in this session. Import them, select different Evidence, or omit evidence_ids to export the complete session.",
+          remediationAction:
+            "Call import_evidence_bundle with a bundle containing the missing linked Evidence, select Evidence whose links are retained, or omit evidence_ids to export the complete session.",
+        },
+        missingLinks,
+      ),
+    );
+  return ok(createImmutableEvidenceBundle(selectedRecords, []));
+};
+
 export const evidenceBundleForTarget = (
   bundle: EvidenceBundle,
   sha256: string,
@@ -244,7 +325,8 @@ export const evidenceBundleForTarget = (
   const mutationIds = new Set(
     unknowns.flatMap(({ mutation_evidence_ids: ids }) => ids),
   );
-  const selectedIds = new Set(
+  const selectedIds = linkedEvidenceClosure(
+    recordsById,
     bundle.records
       .filter(
         (record) =>
@@ -253,16 +335,6 @@ export const evidenceBundleForTarget = (
       )
       .map((record) => record.evidence_id),
   );
-  const pendingEvidence = [...selectedIds];
-  for (let index = 0; index < pendingEvidence.length; index += 1) {
-    const record = recordsById.get(pendingEvidence[index] ?? "");
-    for (const id of record?.evidence_links ?? []) {
-      if (!selectedIds.has(id) && recordsById.has(id)) {
-        selectedIds.add(id);
-        pendingEvidence.push(id);
-      }
-    }
-  }
   if (
     ownership === "immutable" &&
     isImmutableEvidenceBundle(bundle) &&
