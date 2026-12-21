@@ -1975,6 +1975,7 @@
 * **ci:** collect workflow job timing attempts concurrently ([#20120](https://github.com/morluto/rea/issues/20120)) ([25bf56f](https://github.com/morluto/rea/commit/25bf56f89d1ec9afeb8044486f0188d44a02a4cd))
 * **ci:** combine pull request triage label reads ([#20206](https://github.com/morluto/rea/issues/20206)) ([156f97d](https://github.com/morluto/rea/commit/156f97d6ec59018effa5b22f8273e38387599fcf))
 * **ci:** compare serial-first packing for mixed test shards ([#20835](https://github.com/morluto/rea/issues/20835)) ([e28eb70](https://github.com/morluto/rea/commit/e28eb70ea5eba2b5a55ab9243292dcfcde414203))
+* **ci:** compress V8 coverage maps in full-suite Vitest reports ([#23280](https://github.com/morluto/rea/issues/23280)) ([8e7f899](https://github.com/morluto/rea/commit/8e7f8997c5c83c70b80bec5c90d8a2a7027e6ec8))
 * **ci:** cross-build Windows controls on Linux ARM64 ([#20254](https://github.com/morluto/rea/issues/20254)) ([7a8e105](https://github.com/morluto/rea/commit/7a8e1054073296347405b510e3fdb8907d514348))
 * **ci:** defer ancestry and checkout requests until static diagnostics match ([#21712](https://github.com/morluto/rea/issues/21712)) ([fce688f](https://github.com/morluto/rea/commit/fce688ff42c6baeb26b9b040a352d2e50663908f))
 * **ci:** defer blob reads until failure diagnostics match ([#20727](https://github.com/morluto/rea/issues/20727)) ([186a5c3](https://github.com/morluto/rea/commit/186a5c328d4216cbc9ef364fda11c0d3039107a2))
