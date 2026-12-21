@@ -53,16 +53,11 @@ export const GHIDRA_RAW_ENTRY_CONTEXT = {
 
 export const GHIDRA_PROCESSOR_LABELS_NOT_APPLIED = "not-applied";
 
-export const ghidraVariantProcessorLabels = (
-  variant: ArchitectureVariant | undefined,
-): typeof GHIDRA_PROCESSOR_LABELS_NOT_APPLIED | undefined =>
-  variant === undefined ? undefined : GHIDRA_PROCESSOR_LABELS_NOT_APPLIED;
-
 export const ghidraRawProcessorLabels = (
   load: RawBinaryLoad,
 ): typeof GHIDRA_PROCESSOR_LABELS_NOT_APPLIED | undefined =>
-  load.providerLanguage === undefined
-    ? ghidraVariantProcessorLabels(load.architectureVariant)
+  load.providerLanguage === undefined && load.architectureVariant === undefined
+    ? undefined
     : GHIDRA_PROCESSOR_LABELS_NOT_APPLIED;
 
 export const ghidraRawBinaryLanguage = (

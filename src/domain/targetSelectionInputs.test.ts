@@ -4,8 +4,39 @@ import {
   openBinaryLoadSelection,
 } from "../contracts/sessionLifecycleInputs.js";
 import type { BinaryTarget } from "./binaryTargetTypes.js";
-import { admittedRawLoad, vectorTableWords } from "./rawBinary.fixture.js";
+import {
+  admittedRawLoad,
+  providerLanguageRawTarget,
+  vectorTableWords,
+} from "./rawBinary.fixture.js";
 import { targetSelectionInputs } from "./targetSelectionInputs.js";
+
+it("reopens the selected Ghidra language at its original base and entry without a family", () => {
+  const target = providerLanguageRawTarget(
+    {
+      provider: "ghidra",
+      languageId: "SuperH4:LE:32:default",
+      compilerSpecId: "default",
+    },
+    { baseAddress: "0x8c000000", entryPoint: "0x8c000010" },
+  );
+  const proposed = targetSelectionInputs(target);
+  expect(proposed).not.toHaveProperty("architecture");
+  const request = openBinaryInputSchema.parse({
+    path: target.path,
+    provider_id: "ghidra",
+    ...proposed,
+  });
+  const reopened = openBinaryLoadSelection(request);
+  expect(
+    admittedRawLoad({
+      ...reopened,
+      architecture: reopened.architecture,
+      entryPoint: reopened.entryPoint,
+      fileBytes: 32,
+    }),
+  ).toEqual(target.rawLoad);
+});
 
 it.each([
   {
