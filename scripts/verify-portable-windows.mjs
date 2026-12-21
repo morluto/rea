@@ -610,7 +610,7 @@ if ($LASTEXITCODE -ne 0 -or -not $piped.healthy) { throw 'Piped doctor failed' }
       assert.deepEqual(result, { captured: true, piped: true });
     }
   });
-  for (const invocation of [
+  const mcpInvocations = [
     { command: node, args: [entry, "mcp"] },
     ...["mcp", "--mcp"].map((mode) => ({
       command: powershellExecutable,
@@ -624,22 +624,29 @@ if ($LASTEXITCODE -ne 0 -or -not $piped.healthy) { throw 'Piped doctor failed' }
         mode,
       ],
     })),
-  ]) {
-    reportStage(`MCP ${invocation.command} ${invocation.args.at(-1)}`);
-    const payload = await runMcpProbe(invocation, "analysis");
-    assert.ok(payload.summary);
-    assert.equal(payload.summary.operation, "inspect_analysis_view");
-    assert.equal(payload.delivery?.kind, "agent-budget-summary");
-    assert.equal(payload.delivery?.budget_bytes, pinnedDeliveryBudgetBytes);
-    assert.equal(
-      payload.summary.normalized_result.parent_operation,
-      "analyze_javascript_application",
-    );
-    assert.deepEqual(
-      payload.summary.normalized_result,
-      cli.summary.normalized_result,
-    );
-  }
+  ];
+  await runSettledConcurrent(mcpInvocations, 2, async (invocation) => {
+    const stage = `MCP ${invocation.command} ${invocation.args.at(-1)}`;
+    reportStage(stage);
+    try {
+      const payload = await runMcpProbe(invocation, "analysis");
+      assert.ok(payload.summary);
+      assert.equal(payload.summary.operation, "inspect_analysis_view");
+      assert.equal(payload.delivery?.kind, "agent-budget-summary");
+      assert.equal(payload.delivery?.budget_bytes, pinnedDeliveryBudgetBytes);
+      assert.equal(
+        payload.summary.normalized_result.parent_operation,
+        "analyze_javascript_application",
+      );
+      assert.deepEqual(
+        payload.summary.normalized_result,
+        cli.summary.normalized_result,
+      );
+    } catch (cause) {
+      reportStage(`Failed ${stage}`);
+      throw cause;
+    }
+  });
   assert.equal(await readFile(join(sample, "app.js"), "utf8"), source);
   reportStage("offline uninstall and cleanup");
   const uninstalled = JSON.parse(
