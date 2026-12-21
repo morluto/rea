@@ -3,6 +3,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { zstdCompressSync } from "node:zlib";
 
 import { expect, it } from "vitest";
 import { parse } from "yaml";
@@ -1439,6 +1440,47 @@ it("preserves Vitest JUnit diagnostics across buffered writes", async () => {
   expect(await xml("merged.xml")).toBe(reference);
 });
 
+it("keeps shard counters independent and refreshes changed coverage locations", async () => {
+  const { default: coverage } =
+    await import("../../../scripts/ci/coverage-merge-provider.mjs");
+  const { default: Reporter } =
+    await import("../../../scripts/ci/coverage-blob-reporter.mjs");
+  const provider = await coverage.getProvider();
+  const file = (line: number, hits: number) => {
+    const map = provider.createCoverageMap();
+    map.addFileCoverage({
+      path: "file.ts",
+      statementMap: {
+        0: { start: { line, column: 0 }, end: { line, column: 1 } },
+      },
+      s: { 0: hits },
+      fnMap: {},
+      branchMap: {},
+      f: {},
+      b: {},
+    });
+    return map;
+  };
+  const shard = (line: number, hits: number) => {
+    const reporter = new Reporter({});
+    reporter.onCoverage(file(line, hits));
+    return reporter.coverage;
+  };
+  const results: Record<string, number>[] = [];
+  provider.generateReports = async (map) => {
+    results.push(map.fileCoverageFor("file.ts").getLineCoverage());
+  };
+  await provider.mergeReports([shard(1, 2), shard(1, 3), shard(2, 7)]);
+  const legacy = zstdCompressSync(JSON.stringify(file(1, 3))).toString(
+    "base64",
+  );
+  await provider.mergeReports([file(1, 2), legacy, shard(2, 7)]);
+  expect(results).toEqual([
+    { 1: 5, 2: 7 },
+    { 1: 5, 2: 7 },
+  ]);
+});
+
 it("stops at invalid coverage before loading another shard", async () => {
   const { default: coverage } =
     await import("../../../scripts/ci/coverage-merge-provider.mjs");
@@ -1455,6 +1497,10 @@ it("stops at invalid coverage before loading another shard", async () => {
     "Invalid file coverage object",
   );
   expect(readNext).toBe(false);
+  const mismatched = zstdCompressSync('{"one.ts":{}}\n{"other.ts":{}}');
+  await expect(
+    provider.mergeReports(["v2:" + mismatched.toString("base64")]),
+  ).rejects.toThrow("Mismatched coverage files");
 });
 
 it("merges coverage from complementary CI shards and enforces global thresholds", async () => {
