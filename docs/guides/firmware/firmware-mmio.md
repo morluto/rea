@@ -1,8 +1,8 @@
 # Firmware MMIO access disassembly
 
 `inspect_firmware_mmio` (`rea inspect-firmware-mmio`) finds the
-memory-mapped peripheral addresses that a raw firmware image or carved code
-slice accesses. It disassembles linearly from a caller-selected
+candidate memory-mapped peripheral addresses in raw firmware or carved code.
+It disassembles linearly from a caller-selected
 `base_address`, without an external disassembler, a session or executing
 target code.
 
@@ -107,8 +107,8 @@ both addresses and the offset unchanged.
   `max_svd_xml_nodes` (default 200000) and `max_svd_expanded_chars` (default
   1 MiB; literal-pool architectures count only peripheral array instance
   names) report typed `details.limit`
-  (`control_kind: "parameter"`) on refusal. The defaults cover a whole MCU
-  application image in one call; larger inputs page with `scan_offset`.
+  (`control_kind: "parameter"`) on refusal. Use `scan_offset` to page through an admitted file when it exceeds the
+  per-scan limit. Each page still checks the whole-file size.
   Misaligned or out-of-range `scan_offset` values and out-of-range
   `base_address` values report field-specific `invalid_request` input errors.
   `arm-thumb` and `arm-a32` also refuse a misaligned `base_address`. The

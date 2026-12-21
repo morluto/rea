@@ -1,13 +1,8 @@
 # Windows Ghidra P0
 
-This guide describes repository main. npm 4.1.0 includes the Windows
-native bundle; check the [release boundary](../getting-started/installation.md#released-package-and-main)
-before applying these instructions to an older published package.
-Native x86 (32-bit) PE support shipped in npm 6.0.0; releases through 5.0.0
-admit x86-64 PE targets on Windows. Check the installed release before
-selecting an x86 target.
-
-Status: experimental Windows x64 support for the read-only P0 boundary. Windows
+This guide describes experimental Windows x64 support for the read-only P0
+boundary. See the [release boundary](../getting-started/installation.md#released-package-and-main)
+when choosing a published REA package. Windows
 package builds bundle native process, filesystem, and DACL controls. REA
 uses them automatically when the analyst selects a Ghidra operation; no
 additional permission flag or degraded mode is required.
@@ -21,7 +16,7 @@ additional permission flag or degraded mode is required.
 - an explicit native, non-managed x86, x86-64, ARMNT (Thumb-2) or ARM64 PE application/DLL, a
   [DOS MZ executable](ghidra-dos.md), or a
   [raw NMOS 6502 image](raw-binary.md#nmos-6502) with a caller-supplied entry; and
-- the 27 read-only Ghidra inventory, memory, and function-analysis operations.
+- read-only Ghidra inventory, memory, and function-analysis operations.
 
 Loaded memory reads and file offsets preserve Ghidra's observed source mappings.
 PE load-image inspection returns an explicit unsupported attestation status.
