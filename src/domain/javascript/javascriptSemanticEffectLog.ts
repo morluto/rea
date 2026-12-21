@@ -397,7 +397,7 @@ export const ambientPathMayObserveAt = (
   read: t.Node,
   path: readonly string[],
   observes: "value" | "contents" = "value",
-  ignoreEscapeAt?: (node: t.Node | undefined) => boolean,
+  ignoreEscape?: (effect: AmbientEffect) => boolean,
 ): boolean => {
   const { writes, escapes } = ambientPathEffects(state, path);
   const mayPrecede = ({ node }: AmbientEffect): boolean =>
@@ -405,9 +405,7 @@ export const ambientPathMayObserveAt = (
   return (
     writes.some(mayPrecede) ||
     (observes === "contents" &&
-      escapes.some(
-        (effect) => !ignoreEscapeAt?.(effect.node) && mayPrecede(effect),
-      ))
+      escapes.some((effect) => !ignoreEscape?.(effect) && mayPrecede(effect)))
   );
 };
 

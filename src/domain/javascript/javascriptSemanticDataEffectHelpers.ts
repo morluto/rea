@@ -971,12 +971,11 @@ export const requiredModuleChanged = (
       depth += 1;
       const slotRead =
         capturedSelections?.find((entry) => entry.depth >= depth)?.at ?? at;
-      aliasSlotChanged = (
-        builtinEffectIndex(state).writesByModule.get(owner) ?? []
-      ).some(
-        ({ path, node, loaderAuthority }) =>
+      aliasSlotChanged = builtinModuleEffects(owner, state).some(
+        ({ path, node, kind, loaderAuthority, receiverEscape }) =>
           !(ignoreCandidateEffects && loaderAuthority === "candidate") &&
           affectsBuiltinPath(path, [slot]) &&
+          (kind === "write" || path.length === 0) &&
           !semanticTopLevelEffectFollowsCapture(
             slotRead,
             node,
@@ -987,7 +986,10 @@ export const requiredModuleChanged = (
               savedObjectCapture,
               node,
               state.parentsByNode,
-            )),
+            )) &&
+          (kind === "write" ||
+            !receiverEscape ||
+            !originalBuiltinReceiver(node, state, allowCandidate)),
       );
     },
   );

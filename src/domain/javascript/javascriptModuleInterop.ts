@@ -14,6 +14,7 @@ import {
   semanticStableInitializer,
   type JavaScriptSemanticAnalysisState,
   type JavaScriptSemanticBindingState,
+  type JavaScriptSemanticMemberEffect,
 } from "./javascriptSemanticState.js";
 import {
   isUnshadowedGlobal,
@@ -40,6 +41,7 @@ import {
 import {
   readExactJavaScriptLiteral,
   runtimeFunctionParameters,
+  semanticStaticPropertyKey,
   unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
 import { semanticKnownArrayIterationAt } from "./javascriptSemanticReferenceSources.js";
@@ -88,6 +90,25 @@ interface IntrinsicDependency {
   readonly path: readonly string[];
   readonly capturedAt?: t.Node;
 }
+
+const isObservedCallReceiver = (
+  { node, path, receiverEscape }: JavaScriptSemanticMemberEffect,
+  selected: readonly string[],
+): boolean => {
+  if (
+    receiverEscape !== true ||
+    path.length !== selected.length ||
+    path.at(-1) !== null ||
+    !path.slice(0, -1).every((key, index) => key === selected[index]) ||
+    (!t.isCallExpression(node) && !t.isOptionalCallExpression(node))
+  )
+    return false;
+  const callee = unwrapJavaScriptExpression(node.callee).node;
+  return (
+    (t.isMemberExpression(callee) || t.isOptionalMemberExpression(callee)) &&
+    semanticStaticPropertyKey(callee.property, callee.computed) === "call"
+  );
+};
 
 interface ConvertedBuiltinExport {
   readonly origin: JavaScriptModuleOrigin;
@@ -882,26 +903,19 @@ export const createSemanticModuleInterop = (
       !semanticDirectEvalRecorded(state) &&
       dependencies.every(({ path, capturedAt = call }) => {
         const [, root = "", ...members] = path;
-        const unchanged = (
-          selected: readonly string[],
-          observes: "value" | "contents",
-        ): boolean =>
-          !ambientPathMayObserveAt(
-            state,
-            capturedAt,
-            ["global", root, ...selected],
-            observes,
-            insideProvenHelper,
-          );
+        const selected = ["global", root, ...members];
         const readsOwnCall =
           members.at(-1) === "call" && members.at(-2) === "hasOwnProperty";
         return (
-          unchanged(
-            members,
-            members.length === 0 || readsOwnCall ? "value" : "contents",
-          ) &&
-          (!readsOwnCall || unchanged(members.slice(0, -1), "contents")) &&
-          !opaqueCodeMayChangeGlobalRead(capturedAt, state, root)
+          !ambientPathMayObserveAt(
+            state,
+            capturedAt,
+            selected,
+            members.length === 0 ? "value" : "contents",
+            (effect) =>
+              insideProvenHelper(effect.node) ||
+              (readsOwnCall && isObservedCallReceiver(effect, selected)),
+          ) && !opaqueCodeMayChangeGlobalRead(capturedAt, state, root)
         );
       })
     );

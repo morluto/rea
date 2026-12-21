@@ -612,6 +612,22 @@ describe("Unproven builtin module interop", () => {
     );
   });
 
+  it("checks the captured call method when its callable escapes", () => {
+    const source = TYPESCRIPT_4_9_IMPORT_STAR;
+    const escape = "patch(Object.prototype.hasOwnProperty);";
+    expect(spawns(`${source} ${convertStar} ${starRead}`)).toBe(1);
+    expect(
+      spawns(`${source} Object.prototype.hasOwnProperty.call(value, "key");
+        ${convertStar} ${starRead}`),
+    ).toBe(1);
+    expect(spawns(`${source} ${escape} ${convertStar} ${starRead}`)).toBe(0);
+    expect(
+      spawns(`${source} const has = Object.prototype.hasOwnProperty; patch(has);
+        ${convertStar} ${starRead}`),
+    ).toBe(0);
+    expect(spawns(`${source} ${convertStar} ${escape} ${starRead}`)).toBe(1);
+  });
+
   it.each([
     "Object.__proto__ = {hasOwnProperty: {call() { return false; }}};",
     "Function.prototype.__proto__ = {hasOwnProperty: {call() { return false; }}};",
@@ -723,6 +739,21 @@ describe("Unproven builtin module interop", () => {
     expect(
       preloads(`${source} const saved = paths.default.posix;
         paths.default.posix = { join: custom }; const join = saved.join; ${capturedJoin}`),
+    ).toEqual(["preload.js"]);
+  });
+
+  it("checks an escaped module owner before selecting its namespace alias", () => {
+    const source = `${TYPESCRIPT_IMPORT_DEFAULT}
+      const paths = __importDefault(require("path"));`;
+    const preload = windowWithPreload("paths.default.posix");
+    expect(preloads(`${source} patch(paths.default); ${preload}`)).toEqual([
+      null,
+    ]);
+    expect(preloads(`${source} ${preload} patch(paths.default);`)).toEqual([
+      "preload.js",
+    ]);
+    expect(
+      preloads(`${source} paths.default.join("one", "two"); ${preload}`),
     ).toEqual(["preload.js"]);
   });
 

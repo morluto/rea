@@ -1352,7 +1352,15 @@ export function* collectSemanticMemberMutationsSteps(
               key === null || typeof key === "object" ? null : String(key),
             ),
           ).paths)
-            if (retainSemanticAmbientEffect(state, effect, path, mutation)) {
+            if (
+              retainSemanticAmbientEffect(
+                state,
+                effect,
+                path,
+                mutation,
+                receiverEscape,
+              )
+            ) {
               recordedEffectCount += 1;
               clearSemanticValueCaches(state);
             }
