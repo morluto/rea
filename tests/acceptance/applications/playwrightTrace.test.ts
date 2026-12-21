@@ -380,6 +380,13 @@ cliTest(
       kind: "retained-evidence",
       evidence_id: parent.evidence_id,
     };
+    const traceStreams = report.streams
+      .filter((row) => row.role === "trace")
+      .map((row) => row.stream_id);
+    const traceConsole = report.events.filter(
+      (row) => row.kind === "console" && traceStreams.includes(row.stream_id),
+    );
+    expect(traceConsole.length).toBeGreaterThan(0);
     const controls = [
       {
         filter: { kinds: ["network"] },
@@ -396,10 +403,18 @@ cliTest(
       {
         filter: {
           kinds: ["network"],
-          stream_ids: report.streams
-            .filter((row) => row.role === "trace")
-            .map((row) => row.stream_id),
+          stream_ids: traceStreams,
         },
+        matches: [],
+        offset: 0,
+      },
+      {
+        filter: { kinds: ["console"], stream_ids: traceStreams },
+        matches: traceConsole,
+        offset: 0,
+      },
+      {
+        filter: { kinds: [], stream_ids: traceStreams },
         matches: [],
         offset: 0,
       },

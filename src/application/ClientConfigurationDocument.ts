@@ -67,7 +67,6 @@ export type ClientRegistrationDialect =
   | ClientConfigurationFormat
   | "opencode_v2";
 
-/** The supported Muse settings format, shared by its reader and writer. */
 export const MUSE_SETTINGS_SCHEMA_VERSION = 1;
 
 export const clientConfigurationEnvironmentKey = (
@@ -88,24 +87,16 @@ export const clientServerRowsReplace = (
 
 export interface ClientConfigurationDocument {
   readonly document: Record<string, unknown>;
-  /** Source syntax or required document metadata needs repair before this
-   * client's strict reader can load the published registration. */
   readonly requiresRewrite?: true;
   readonly servers: Record<string, unknown>;
   readonly serversPath: readonly string[];
   readonly dialect: ClientRegistrationDialect;
   readonly environmentKey: "env" | "environment" | "envs";
-  /**
-   * Rows in a separate legacy table. OpenCode can fall back to these rows;
-   * Muse retains them for ownership-only removal of ambiguous documents.
-   */
   readonly legacyServers: Record<string, unknown>;
-  /** Root table holding physically distinct legacy rows, when present. */
   readonly legacyServersKey?: string;
   readonly duplicateServers?: Readonly<Record<string, readonly unknown[]>>;
 }
 
-/** Required document version metadata is separate from registration ownership. */
 export const clientConfigurationHasRequiredVersion = ({
   dialect,
   document,
@@ -198,7 +189,6 @@ const CLIENT_CONFIGURATION_READERS = {
   // Claude Code loads `.claude.json` with strict JSON.parse after a UTF-8 BOM,
   // so comments and trailing commas it rejects must not be admitted as JSONC.
   claude_code: { ...STRICT_JSON_READER, bom: "accept" },
-  // Muse Code reads `settings.json` with a required numeric `schema_version`.
   muse: STRICT_JSON_READER,
   kimi: STRICT_JSON_READER,
   lm_studio: STRICT_JSON_READER,
@@ -290,6 +280,12 @@ const requireObject = (
   });
 };
 
+const zcodeFallbackKey = clientConfigurationServersKey("zcode_fallback");
+const zcodeServersPath = [
+  clientConfigurationServersKey("zcode"),
+  "servers",
+] as const;
+
 const parseZcodeFallbackConfiguration = (
   text: string,
 ): ClientConfigurationDocument => {
@@ -301,10 +297,13 @@ const parseZcodeFallbackConfiguration = (
   return {
     document,
     servers:
-      document.mcpServers === undefined
+      document[zcodeFallbackKey] === undefined
         ? {}
-        : requireObject(document.mcpServers, "ZCode fallback mcpServers"),
-    serversPath: ["mcpServers"],
+        : requireObject(
+            document[zcodeFallbackKey],
+            "ZCode fallback mcpServers",
+          ),
+    serversPath: [zcodeFallbackKey],
     dialect: "zcode_fallback",
     environmentKey: "env",
     legacyServers: {},
@@ -379,12 +378,6 @@ const readClientDocument = (
           document.mcp_servers !== undefined
         ? "mcp_servers"
         : clientConfigurationServersKey(format);
-  // Muse Code disables MCP for the whole session when both the canonical
-  // `mcpServers` table and the legacy `mcp_servers` table are present, so a
-  // registration written into either one would be ignored without an error the
-  // user could see. Refuse instead of picking a table.
-  // A removal establishes ownership from either table, so it reads the
-  // ambiguous document instead of refusing it; only a write must choose one.
   if (
     format === "muse" &&
     ambiguity === "refuse" &&
@@ -394,8 +387,6 @@ const readClientDocument = (
     throw new ClientConfigurationShapeError(
       `Muse Code holds both "mcpServers" and the legacy "mcp_servers"; it disables MCP for the session when both exist, so REA will not choose one. Keep a single table (preferably "mcpServers") and run setup again.`,
     );
-  // Only version 1 is supported. The writer supplies missing versions;
-  // ownership-only removal still reads unsupported settings without changing them.
   if (
     format === "muse" &&
     ambiguity === "refuse" &&
@@ -409,14 +400,14 @@ const readClientDocument = (
   const servers =
     value === undefined ? {} : requireObject(value, `"${serversKey}"`);
   if (format === "zcode") {
-    const nested = servers.servers;
+    const nested = servers[zcodeServersPath[1]];
     return {
       document,
       servers:
         nested === undefined
           ? {}
           : requireObject(nested, `"${serversKey}.servers"`),
-      serversPath: [serversKey, "servers"],
+      serversPath: zcodeServersPath,
       dialect: format,
       environmentKey,
       legacyServers: {},
@@ -431,8 +422,6 @@ const readClientDocument = (
       "type" in native &&
       typeof native.type === "string")
   ) {
-    // A removal must see a row that lives only in the other table, so a preserved
-    // Muse document exposes the legacy rows too.
     const legacyRows =
       format === "muse" &&
       ambiguity === "preserve" &&
@@ -497,7 +486,6 @@ export type ClientConfigurationParseFailure =
 export const parseClientConfiguration = (
   text: string,
   format: ClientConfigurationFormat | undefined,
-  /** Removal paths keep both tables so an owned row stays removable. */
   ambiguity: "refuse" | "preserve" = "refuse",
 ): Result<ClientConfigurationDocument, ClientConfigurationParseFailure> => {
   if (format === undefined || format === "unsupported")
@@ -606,11 +594,6 @@ const parseVibeConfigurationDocument = (
   };
 };
 
-/**
- * Return `parsed.document` with `servers` at its server table. A separately parsed
- * legacy member named in `removeLegacy` is removed from its own table. The
- * platform names the environment identity a Cordis entry is written with.
- */
 export const withClientServers = (
   parsed: ClientConfigurationDocument,
   servers: Record<string, unknown>,
@@ -765,7 +748,6 @@ const effectiveJsonObject = (
 
 export interface ShadowedClientServers {
   readonly servers: readonly unknown[];
-  /** Repeats in the separately parsed legacy table. */
   readonly legacyServers: readonly unknown[];
 }
 
@@ -911,7 +893,8 @@ const deleteJsonMembers = (
   text: string,
   object: Node,
   properties: readonly Node[],
-): string => applyEdits(text, jsonChildRemovalEdits(text, object, properties));
+): string =>
+  applyJsonValueEdits(text, jsonChildRemovalEdits(text, object, properties));
 
 const jsonValueEdits = (text: string, node: Node, value: unknown): Edit[] => {
   if (node.type === "object") {
@@ -947,8 +930,7 @@ const jsonValueEdits = (text: string, node: Node, value: unknown): Edit[] => {
           offset: node.offset + 1,
           length: 0,
           content:
-            added.join(",") +
-            (members.some((member) => !removed.includes(member)) ? "," : ""),
+            added.join(",") + (removed.length < members.length ? "," : ""),
         });
       return edits;
     }
@@ -1027,13 +1009,31 @@ const strictJsonSyntax = (source: string): string => {
         edits.push({ offset, length: 1, content: "" });
     }
   }
-  return applyEdits(text, edits);
+  return applyJsonValueEdits(text, edits);
 };
 
 export interface ClientConfigurationShadowedMember {
   readonly kind: "shadowed_member";
   readonly path: readonly string[];
 }
+
+const appendJsonMembers = (
+  text: string,
+  object: Node,
+  content: string,
+): string => {
+  const previous = object.children?.at(-1);
+  return applyFormattedJsonEdit(
+    text,
+    previous === undefined
+      ? { offset: object.offset + 1, length: 0, content }
+      : {
+          offset: previous.offset + previous.length,
+          length: 0,
+          content: `,${content}`,
+        },
+  );
+};
 
 const editJsonMember = (
   text: string,
@@ -1054,19 +1054,7 @@ const editJsonMember = (
           .slice(index + 1)
           .reduceRight<unknown>((nested, name) => ({ [name]: nested }), value),
       )}`;
-      const previous = object.children?.at(-1);
-      return ok(
-        applyFormattedJsonEdit(
-          text,
-          previous === undefined
-            ? { offset: object.offset + 1, length: 0, content }
-            : {
-                offset: previous.offset + previous.length,
-                length: 0,
-                content: `,${content}`,
-              },
-        ),
-      );
+      return ok(appendJsonMembers(text, object, content));
     }
     if (index < path.length - 1) {
       object = member;
@@ -1095,8 +1083,56 @@ const editJsonMember = (
   throw new TypeError("JSON edit path is empty");
 };
 
+const copyJsonValue = (text: string, node: Node): string => {
+  if (node.type === "object") return `{${copyJsonMembers(text, node)}}`;
+  if (node.type === "array")
+    return `[${(node.children ?? []).map((item) => copyJsonValue(text, item)).join(",")}]`;
+  return text.slice(node.offset, node.offset + node.length);
+};
+
+const copyJsonMembers = (text: string, object: Node): string => {
+  const effective = new Map<string, Node>();
+  for (const member of object.children ?? []) {
+    const name: unknown = member.children?.[0]?.value;
+    const value = member.children?.[1];
+    if (typeof name !== "string" || value === undefined)
+      throw new TypeError("Invalid JSON configuration member");
+    effective.set(name, value);
+  }
+  return Array.from(
+    effective,
+    ([name, value]) => `${JSON.stringify(name)}:${copyJsonValue(text, value)}`,
+  ).join(",");
+};
+
+const migrateZcodeServers = (
+  original: string | undefined,
+  fallback: string,
+): string => {
+  const source = effectiveJsonObject(parseTree(fallback), [zcodeFallbackKey]);
+  if (source === undefined) throw new TypeError("Missing ZCode fallback table");
+  const native =
+    original === undefined || isEmptyClientConfigurationText(original)
+      ? "{}\n"
+      : original;
+  const root = parseTree(native);
+  if (root?.type !== "object") throw new TypeError("Invalid ZCode document");
+  const [outerKey, tableKey] = zcodeServersPath;
+  const mcp = effectiveJsonObject(root, [outerKey]);
+  const table = effectiveJsonObject(mcp, [tableKey]);
+  if (table?.children?.length)
+    throw new TypeError("ZCode server table is not empty");
+  const content = copyJsonMembers(fallback, source);
+  if (table !== undefined) return appendJsonMembers(native, table, content);
+  const servers = `"${tableKey}":{${content}}`;
+  return mcp === undefined
+    ? appendJsonMembers(native, root, `"${outerKey}":{${servers}}`)
+    : appendJsonMembers(native, mcp, servers);
+};
+
 export interface ClientConfigurationEditOptions {
   readonly removeShadowedMembersAt?: readonly (readonly string[])[];
+  readonly zcodeFallbackSource?: string;
 }
 
 const editClientDocument = (
@@ -1125,12 +1161,12 @@ const editClientDocument = (
     return ok(text);
   }
   if (format === "dsh") return ok(serializeDshDocument(document));
-  if (
-    originalText === undefined ||
-    isEmptyClientConfigurationText(originalText)
-  )
+  let text =
+    format === "zcode" && options.zcodeFallbackSource !== undefined
+      ? migrateZcodeServers(originalText, options.zcodeFallbackSource)
+      : originalText;
+  if (text === undefined || isEmptyClientConfigurationText(text))
     return ok(`${JSON.stringify(document, null, 2)}\n`);
-  let text = originalText;
   if (editedPaths === undefined) {
     const root = parseTree(text, [], { allowTrailingComma: true });
     if (root === undefined) throw new TypeError("JSON document is missing");
@@ -1180,7 +1216,6 @@ export const clientServerPath = (
   name: string,
 ): string[] => [...parsed.serversPath, name];
 
-/** Key path of a present row in the separately parsed legacy table. */
 export const legacyClientServerPath = (
   parsed: ClientConfigurationDocument,
   name: string,
@@ -1225,7 +1260,6 @@ export const clientRegistrationLauncherEntry = (
       return { type: "local", command: [...command] };
     case "goose":
       return { type: "stdio", cmd: executable, args };
-    // Write the canonical selector even though Muse can infer it from command.
     case "muse":
       return { type: "stdio", command: executable, args };
     case "vscode":

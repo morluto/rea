@@ -1,3 +1,4 @@
+import { javaClassFile } from "../../fixtures/javaClassFile.js";
 import {
   fileIdentity,
   fileSubjectDisplay,
@@ -1172,6 +1173,7 @@ it("discovers artifact target prerequisites and preserves typed MCP refusals", a
     join(root, "keyed.plist"),
     "<plist><dict><key>$archiver</key><string>NSKeyedArchiver</string><key>$objects</key><array><string>$null</string><string>hello</string></array><key>$top</key><dict><key>root</key><dict><key>CF$UID</key><integer>1</integer></dict></dict></dict></plist>",
   );
+  await writeFile(join(root, "Hello.class"), javaClassFile());
   const header = Buffer.alloc(32);
   header.writeUInt32LE(0xfeedfacf, 0);
   header.writeUInt32LE(0x01000007, 4);
@@ -1195,6 +1197,7 @@ it("discovers artifact target prerequisites and preserves typed MCP refusals", a
     "decode_interface_builder",
     "inspect_asset_catalog",
     "inspect_keyed_archive",
+    "inspect_jvm_members",
     "trace_dylib_resolution",
   ];
   const availability = async () => {
@@ -1216,6 +1219,7 @@ it("discovers artifact target prerequisites and preserves typed MCP refusals", a
       });
     for (const filename of [
       "sample.zip",
+      "Hello.class",
       "plain.plist",
       "keyed.plist",
       "standalone",
@@ -1233,7 +1237,8 @@ it("discovers artifact target prerequisites and preserves typed MCP refusals", a
       const groups = await availability();
       for (const name of operations) {
         const supported =
-          filename === "Fixture.app" ||
+          (filename === "Fixture.app" && name !== "inspect_jvm_members") ||
+          (filename === "Hello.class" && name === "inspect_jvm_members") ||
           (filename.endsWith(".plist") && name === "inspect_keyed_archive") ||
           (["standalone", "Tool.app"].includes(filename) &&
             name === "trace_dylib_resolution");
@@ -1244,7 +1249,11 @@ it("discovers artifact target prerequisites and preserves typed MCP refusals", a
         });
         if (!supported) {
           expect(group?.remediation).toMatch(/requires an active/);
-          const refused = await client.callTool({ name, arguments: {} });
+          const refused = await client.callTool({
+            name,
+            arguments:
+              name === "inspect_jvm_members" ? { table: "methods" } : {},
+          });
           expect(parseMcpToolError(refused)).toMatchObject({
             error: { code: "unsupported_target" },
           });
@@ -1287,7 +1296,7 @@ it("discovers artifact target prerequisites and preserves typed MCP refusals", a
         expect(
           groups.find((group) => group.names.includes(name)),
           `${format} ${name}`,
-        ).toMatchObject({ available: true });
+        ).toMatchObject({ available: name !== "inspect_jvm_members" });
       const inspected = await client.callTool({
         name: "inspect_keyed_archive",
         arguments: { path: "Contents/state.plist" },

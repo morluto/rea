@@ -177,7 +177,7 @@ for (const bits of [32, 64] as const) {
       fixture.word(fixture.section + (wide ? 32 : 20), outside);
       fixture.word(fixture.program + (wide ? 8 : 4), outside);
       fixture.word(fixture.program + (wide ? 32 : 16), 0n);
-      fixture.word(128 + (wide ? 24 : 16), outside); // Inactive section-zero fields.
+      fixture.word(128 + (wide ? 24 : 16), outside);
       fixture.word(128 + (wide ? 32 : 20), outside);
       expect((await admit(fixture.bytes)).ok).toBe(true);
     });

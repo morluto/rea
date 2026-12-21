@@ -75,29 +75,21 @@ import {
   type ClientDefinitionInput,
 } from "./SupportedClientLocations.js";
 import type { ClientDeadline } from "./ClientDeadlines.js";
-/** One supported client configuration location. */
 export interface SetupClient {
   readonly name: string;
   readonly registrationProfile: ClientRegistrationProfile;
   readonly displayName?: string;
   readonly configPath: string;
-  /** User configuration files in increasing precedence, including the write target. */
   readonly configPaths?: readonly string[];
-  /** User-selected OpenCode files can also occur in the native project walk. */
   readonly openCodeUserOverridePaths?: readonly string[];
-  /** Read-only configuration the client merges over every file layer. */
   readonly inlineConfiguration?: ClientInlineConfiguration;
-  /** Reads file-backed upper layers again, since they can change after selection. */
   readonly readUpperLayers?: (
     resources?: ArtifactResourceScope,
   ) => Promise<
     Result<ClientInlineConfiguration | undefined, ClientPathFailure>
   >;
-  /** Files no write target may reach, whether or not they exist yet. */
   readonly readOnlyFiles?: readonly string[];
-  /** The selected Pi profile's persisted project-trust inputs. */
   readonly piSettings?: PiProjectSettings;
-  /** Read-only Gemini scopes and trust inputs; never setup write targets. */
   readonly geminiSettings?: {
     readonly systemPath: string;
     readonly defaultsPath: string;
@@ -106,49 +98,26 @@ export interface SetupClient {
     readonly trustOverride?: boolean;
     readonly platform: NodeJS.Platform;
   };
-  /** Claude Code machine-level MCP settings, read only. */
   readonly claudeCodeManaged?: ClaudeCodeManagedPaths;
-  /** Qwen Code settings scopes and persisted folder trust. */
   readonly qwenMcpSettings?: QwenMcpPaths;
-  /** Inputs deciding whether Junie loads its default user MCP location. */
   readonly junieSettings?: JunieLocationSettings;
   /** Unresolved path evidence only; consumers must not perform I/O on it. */
   readonly configPathError?: string;
-  /** The access failure behind `configPathError`, when one was observed. */
   readonly configPathFailure?: ConfigurationError;
-  /** Same-scope fallback ZCode stops loading after its first native server. */
   readonly zcodeFallbackPath?: string;
   readonly markerPath?: string;
-  /** Another named client owns this same user registration. */
   readonly registrationOwner?: string;
-  /** Former write targets. Uninstall still cleans up owned entries here. */
   readonly retiredConfigPaths?: readonly string[];
-  /**
-   * Registration storage shared with other products. Its presence never proves
-   * this product is installed; only a recognizable REA-owned row in it proves
-   * ownership of a registration REA wrote.
-   */
   readonly sharedRegistration?: boolean;
-  /**
-   * Only a registration REA wrote makes this client applicable: setup never
-   * detects it, and doctor reports it only when its file holds a `rea` row.
-   */
   readonly registrationApplicability?: true;
   /**
    * The configuration is a private profile: folder 0700, file 0600. `home` is
    * the caller's home folder, which that folder mode must never reach.
    */
   readonly privateProfile?: { readonly home: string };
-  /**
-   * Layers before `configPath` belong to the system or an administrator: REA
-   * reads them for the effective registration but changes only `configPath`.
-   */
   readonly readOnlyLowerLayers?: true;
-  /** MSIX package storage that decides which configuration the client reads. */
   readonly msixPackage?: MsixPackageView;
-  /** A running client can rewrite its configuration from memory. */
   readonly quitBeforeSetup?: boolean;
-  /** Product-specific applicability evidence when configuration storage is shared. */
   readonly discoveryPaths?: readonly string[];
   readonly format?:
     | "json"
@@ -185,7 +154,6 @@ export interface PiProjectSettings {
 
 export interface ClientPathFailure extends ClientRootFailure {
   readonly msixPackage?: MsixPackageView;
-  /** The access failure that left the path unresolved, with its cause. */
   readonly failure?: ConfigurationError;
 }
 
@@ -199,36 +167,23 @@ export interface ClientPathContext {
   readonly platform: NodeJS.Platform;
   readonly env: Readonly<NodeJS.ProcessEnv>;
   readonly systemPaths?: ClientSystemPaths;
-  /** Retains the owner of a layer read whose cleanup fails. */
   readonly resources?: ArtifactResourceScope;
 }
 
-/**
- * Fixed system-wide files a client reads that no environment variable moves.
- * Omitted entries use the client's native location; a caller supplies one only
- * to isolate the host's real file.
- */
 export interface ClientSystemPaths {
   readonly claudeCodeManagedDirectory?: string;
   readonly gooseSystemConfig?: string;
   readonly openCodeSystemDirectory?: string;
-  /** macOS only; replaces `/Library/Managed Preferences`. */
   readonly openCodeManagedPreferencesDirectory?: string;
 }
 
-/**
- * A user-scope location decided by which configuration layers exist, which
- * only an asynchronous probe can observe.
- */
 export interface ClientLayeredLocation extends Pick<
   SetupClient,
   "configPath" | "inlineConfiguration" | "readUpperLayers" | "readOnlyFiles"
 > {
-  /** Every file layer in load order, including `configPath`. */
   readonly configPaths: readonly string[];
 }
 
-/** One resolved configuration location and its detection evidence. */
 export interface ClientLocation {
   readonly configPath: string;
   readonly markerPath: string;
@@ -243,7 +198,6 @@ export type ClientDefinitionLocation =
       readonly location?: undefined;
     }
   | {
-      /** Resolve configuration and marker together when they share probes. */
       readonly location: (
         context: ClientPathContext,
       ) => Result<ClientLocation, ClientPathFailure>;
@@ -251,26 +205,16 @@ export type ClientDefinitionLocation =
       readonly markerPath?: undefined;
     };
 
-/**
- * How `rea mcp add` selects this client beyond its user-scope registration.
- * The registration itself uses this row's location, format, profile and
- * read-scope facts, so both commands share one definition.
- */
 type McpAddExposure = {
-  /** add-mcp agent aliases that select this client. */
   readonly aliases?: readonly string[];
-  /** Dialect of the project document when it differs from the user one. */
   readonly projectFormat?: ClientConfigurationFormat;
-  /** Verify the proposed launcher in this client's native project load order. */
   readonly verifyEffectiveProject?: true;
 } & (
   | {
-      /** Project documents in native precedence; absent means global-only. */
       readonly projectPaths?: readonly [string, ...string[]];
       readonly projectLocation?: undefined;
     }
   | {
-      /** A project location only an asynchronous probe can decide. */
       readonly projectLocation: (
         context: McpRegistrationLocationContext,
       ) => Promise<McpRegistrationLocationResult>;
@@ -282,11 +226,6 @@ export interface ClientDefinitionBase {
   readonly name: string;
   readonly registrationProfile: ClientRegistrationProfile;
   readonly displayName: string;
-  /**
-   * Deadlines this client applies to REA's server, from its own source or
-   * documentation. Setup and doctor derive every timeout decision from them;
-   * a client without verified facts has none.
-   */
   readonly deadlines?: readonly ClientDeadline[];
   readonly mcpAdd?: McpAddExposure;
   readonly discoveryPaths?: (context: ClientPathContext) => readonly string[];
@@ -300,11 +239,6 @@ export interface ClientDefinitionBase {
   readonly readOnlyLowerLayers?: true;
   readonly format: NonNullable<SetupClient["format"]>;
   readonly quitBeforeSetup?: boolean;
-  /**
-   * On macOS the client starts MCP servers through a helper that disclaims TCC
-   * responsibility, so macOS attributes their Apple Events to REA's runtime
-   * rather than to the client.
-   */
   readonly disclaimsMcpServerTccResponsibility?: true;
   readonly zcodeFallbackPath?: (context: ClientPathContext) => string;
   readonly skillPath?: ClientPath;
@@ -313,16 +247,10 @@ export interface ClientDefinitionBase {
     context: ClientPathContext,
   ) => NonNullable<SetupClient["geminiSettings"]>;
   readonly piSettings?: (context: ClientPathContext) => PiProjectSettings;
-  /** Junie's location inputs, from the context and its resolved home. */
   readonly junieSettings?: (
     context: ClientPathContext,
     location: ClientLocation,
   ) => JunieLocationSettings;
-  /**
-   * The write target and layers once present layers are observed.
-   * `resolveSupportedClients` applies it; the synchronous row keeps the
-   * default target and every candidate layer.
-   */
   readonly layeredLocation?: (
     context: ClientPathContext,
   ) => Promise<Result<ClientLayeredLocation, ClientPathFailure>>;
@@ -345,7 +273,6 @@ const traeUserDirectory = ({
   return posix.join(xdgConfigHomeOrDefault({ home, env }), "Trae", "User");
 };
 
-/** Windows packaging decides which file Claude Desktop reads; see its resolver. */
 const claudeDesktopLocation = (
   context: ClientPathContext,
 ): Result<ClientLocation, ClientPathFailure> => {
@@ -387,14 +314,9 @@ const claudeCodeMarkerDirectory = ({ home, env }: ClientPathContext): string =>
 const codexDirectory = ({ home, env }: ClientPathContext): string =>
   env.CODEX_HOME || join(home, ".codex");
 
-/** Kimi Code stores MCP declarations beside the rest of its home data. */
 const kimiDirectory = ({ home, env }: ClientPathContext): string =>
   env.KIMI_CODE_HOME || join(home, ".kimi-code");
 
-/**
- * LM Studio's findLMStudioHome, read-only: a home pointer file wins, then an
- * existing ~/.cache/lm-studio, then ~/.lmstudio. Setup never writes the pointer.
- */
 const lmStudioLocation = ({
   home,
 }: ClientPathContext): Result<ClientLocation, ClientPathFailure> => {
@@ -422,11 +344,9 @@ const lmStudioLocation = ({
 const qoderDirectory = ({ home, env }: ClientPathContext): string =>
   env.QODER_CONFIG_DIR || join(home, ".qoder");
 
-/** Droid's override selects the home containing .factory, including personal skills. */
 const factoryDirectory = ({ home, env }: ClientPathContext): string =>
   join(env.FACTORY_HOME_OVERRIDE || home, ".factory");
 
-/** Match Qwen Code's home override, including tilde and cwd-relative paths. */
 const qwenCodeDirectory = ({ home, env }: ClientPathContext): string => {
   const override = env.QWEN_HOME;
   if (!override) return join(home, ".qwen");
@@ -481,7 +401,6 @@ const qwenMcpPaths = (
 const grokDirectory = ({ home, env }: ClientPathContext): string =>
   env.GROK_HOME || join(home, ".grok");
 
-/** Match Harness home-paths for both independent roots; trim only to detect blanks. */
 const dshDirectory = (
   home: string,
   override: string | undefined,
@@ -509,7 +428,6 @@ const dshPatchDirectory = (context: ClientPathContext): string =>
 const hermesDirectory = ({ home, platform, env }: ClientPathContext): string =>
   resolveHermesClientHome(home, platform, env);
 
-/** Grok Bot uses an absolute SAND_DATA_ROOT; anything else stays ~/.grokbot. */
 const grokBotDirectory = ({ home, env }: ClientPathContext): string => {
   const root = env.SAND_DATA_ROOT;
   return root !== undefined && root !== "" && isAbsolute(root)
@@ -517,14 +435,9 @@ const grokBotDirectory = ({ home, env }: ClientPathContext): string => {
     : join(home, ".grokbot");
 };
 
-/**
- * Grok Bot stores connectors in the signed-in account and runs them on its
- * hosted computer. The data directory is only a detection marker.
- */
 export const GROK_BOT_MANUAL_REGISTRATION_REMEDIATION =
   "Grok Bot keeps connectors in the signed-in account and runs them on its hosted computer. Setup does not write that account store, and a data-directory mcp.json is not a registration. In the Grok Bot chat, add a custom MCP server named rea that runs on the Bot's computer with `npx -y rea-agents@<version> mcp`. Do not put credentials in the command or arguments. A stdio server on this machine is not attached.";
 
-/** Remediation for a client whose connector is not a local configuration file. */
 export const manualRegistrationRemediation = (
   clientName: string,
 ): string | undefined =>
@@ -532,10 +445,6 @@ export const manualRegistrationRemediation = (
     ? GROK_BOT_MANUAL_REGISTRATION_REMEDIATION
     : undefined;
 
-/**
- * Facts a setup plan must disclose so an approved registration persists:
- * which file an MSIX package reads, and that a running client can overwrite it.
- */
 export const registrationPersistenceDetail = (
   client: SetupClient,
 ): string | undefined => {
@@ -559,10 +468,6 @@ export const registrationPersistenceDetail = (
   return details.length === 0 ? undefined : details.join(" ");
 };
 
-/**
- * What a person must do before approving a change to this client's file, in
- * plain words; the action detail keeps the full explanation.
- */
 export const quitBeforeSetupPrerequisite = (
   client: Pick<SetupClient, "name" | "displayName" | "quitBeforeSetup">,
 ): string | undefined => {
@@ -571,10 +476,6 @@ export const quitBeforeSetupPrerequisite = (
   return `Quit ${name} fully before you approve (closing its window isn't enough), then start it again after setup.`;
 };
 
-/**
- * What a direct registration (no approval step) must tell the caller after it
- * wrote a client that can rewrite its configuration from memory.
- */
 export const runningClientRewriteNotice = (
   client: Pick<SetupClient, "name" | "displayName" | "quitBeforeSetup">,
 ): string | undefined => {
@@ -597,7 +498,6 @@ export const registrationWriteBlocker = (
   const name = client.displayName ?? client.name;
   if (msix.processView === "redirected")
     return `This process was started from ${name}'s MSIX package ${msix.packageFamilyName}: its AppData is redirected into that package, so ${name} is running and would overwrite ${msix.dataConfigPath ?? msix.privateConfigPath} from memory. Quit ${name} fully, then rerun ${operation} from a terminal that ${name} did not start.`;
-  // Registration writes the configuration the app reads; uninstall cleans every file it can read.
   const readable = [
     ...(msix.dataConfigPath === undefined ? [] : [msix.dataConfigPath]),
     msix.privateConfigPath,
@@ -610,7 +510,6 @@ export const registrationWriteBlocker = (
   return `REA cannot tell whether ${name}'s MSIX package ${msix.packageFamilyName} started this process, because no private file under ${dirname(dirname(msix.privateConfigPath))} could be compared with ${dirname(dirname(msix.appDataConfigPath))}, and a ${name} that started it would overwrite the change from memory. ${manualEdit} while ${name} is fully quit, or rerun ${operation} from a terminal that ${name} did not start once REA can compare a private file there.`;
 };
 
-/** The MSIX package view, if any, that redirects this process's AppData writes. */
 export const appDataRedirection = (
   clients: readonly SetupClient[],
 ): MsixPackageView | undefined =>
@@ -655,7 +554,6 @@ const cortexMcpConnection = {
 const windsurfDiscoveryDirectory = ({ home }: ClientPathContext): string =>
   join(home, ".codeium", "windsurf");
 
-/** Every Cline client resolves `timeout` through one shared module. */
 const CLINE_DEADLINES = [
   {
     covers: "tool_call",
@@ -693,7 +591,6 @@ const clineEditorClient = <
   });
 };
 
-/** Stable product metadata used to derive setup discovery and documentation. */
 export const SUPPORTED_CLIENT_DEFINITIONS = [
   defineClient({
     name: "claude_code",
@@ -718,7 +615,6 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     displayName: "Claude Desktop",
     location: claudeDesktopLocation,
     quitBeforeSetup: true,
-    // Observed on macOS: Contents/Helpers/disclaimer --pgroup -- <server>.
     disclaimsMcpServerTccResponsibility: true,
     format: "json",
   }),
@@ -727,8 +623,6 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     deadlines: [
       {
         covers: "startup",
-        // Codex reads seconds when present, otherwise milliseconds. Its
-        // built-in value has changed between releases, so none is recorded.
         settings: [
           { key: "startup_timeout_sec", unit: "seconds" },
           { key: "startup_timeout_ms", unit: "milliseconds" },
@@ -780,8 +674,6 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     format: "json",
   }),
   defineClient({
-    // Cline discovers the shared ~/.agents/skills directory. Keep REA's
-    // existing shared destination instead of managing another skill copy.
     name: "cline",
     deadlines: CLINE_DEADLINES,
     mcpAdd: {},
@@ -835,9 +727,6 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
       ),
     markerPath: ({ home, env, platform }: ClientPathContext) =>
       joinClientPath(env.GEMINI_CLI_HOME || home, platform, ".gemini"),
-    // Antigravity keeps its configuration under the same .gemini directory,
-    // so the directory alone does not show Gemini CLI. Its own settings,
-    // trusted-folder records and session state do.
     discoveryPaths: (context: ClientPathContext) => {
       const root = joinClientPath(
         context.env.GEMINI_CLI_HOME || context.home,
@@ -911,8 +800,6 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     name: "antigravity",
     deadlines: [
       {
-        // A positive value replaces both the 180 s tool-call and the 300 s
-        // connection limit.
         covers: "startup_and_tool_call",
         settings: [{ key: "timeoutSeconds", unit: "seconds" }],
         defaultMs: 180_000,
@@ -1030,7 +917,6 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     format: "kimi",
   }),
   defineClient({
-    // Released updaters send --client vscode and require configure_client:vscode.
     name: "vscode",
     mcpAdd: { aliases: ["vscode_local"], projectPaths: [".vscode/mcp.json"] },
     registrationConnection: {
@@ -1145,8 +1031,6 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     },
     displayName: "Pi",
     configPath: (context: ClientPathContext) =>
-      // piAgentDirectory already normalizes overrides (including relative ones)
-      // for the target platform, so join mcp.json with the target rules too.
       (context.platform === "win32" ? win32 : posix).join(
         piAgentDirectory(context),
         "mcp.json",
@@ -1251,8 +1135,6 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
       stdio: [{ kind: "required-enum", field: "transport", values: ["stdio"] }],
     },
     displayName: "DeepSeek Harness",
-    // The home Cordis patch applies to every profile; the skill directory is
-    // shared agent storage Harness discovers.
     skillPath: ({ home, env }: ClientPathContext) =>
       join(dshDirectory(home, env.DSH_AGENTS_HOME, ".agents"), "skills"),
     configPath: dshPatchDirectory,
@@ -1263,17 +1145,13 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     name: "freebuff",
     registrationConnection: typeAndUrlMcpConnection,
     displayName: "FreeBuff",
-    // FreeBuff discovers personal skills in the shared user agents directory.
     skillPath: ({ home }: ClientPathContext) => join(home, ".agents", "skills"),
-    // FreeBuff loads MCP servers from the shared user agents directory.
     configPath: ({ home }: ClientPathContext) =>
       join(home, ".agents", "mcp.json"),
     markerPath: freebuffProfileDirectory,
     discoveryPaths: (context: ClientPathContext) => [
       freebuffProfileDirectory(context),
     ],
-    // The same file doubles as ZCode's user-scope fallback, so its presence
-    // proves neither product is installed; see clientOwnershipEvidencePaths.
     sharedRegistration: true,
     format: "json",
   }),
@@ -1293,7 +1171,6 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     name: "kiro",
     mcpAdd: { aliases: ["kiro"], projectPaths: [".kiro/settings/mcp.json"] },
     registrationConnection: typeAndUrlMcpConnection,
-    // The IDE, CLI and web clients share the user file.
     displayName: "Kiro",
     location: kiroLocation,
     format: "json",
@@ -1359,8 +1236,6 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     },
     displayName: "MCPorter",
     location: mcporterLocation,
-    // MCPorter imports setup-managed clients' registrations by default, so a
-    // registration of its own is opt-in.
     registrationApplicability: true,
     format: "json",
   }),
@@ -1483,9 +1358,6 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     },
     displayName: "Muse Code",
     mcpAdd: { aliases: ["muse-code"], projectPaths: [".mcp.json"] },
-    // Muse Code documents only the XDG location: `$XDG_CONFIG_HOME/muse/settings.json`,
-    // defaulting to `~/.config/muse/settings.json`. Its settings carry `schema_version`,
-    // which the writer preserves.
     configPath: ({ home, env }: ClientPathContext) =>
       join(xdgConfigHomeOrDefault({ home, env }), "muse", "settings.json"),
     markerPath: ({ home, env }: ClientPathContext) =>
@@ -1493,9 +1365,6 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     format: "muse",
   }),
   defineClient({
-    // Mistral Vibe CLI discovers personal skills in the shared ~/.agents/skills
-    // directory (as well as ~/.vibe/skills). Keep REA's existing shared
-    // destination instead of managing another skill copy.
     name: "vibe",
     registrationConnection: {
       kind: "flat",
@@ -1534,7 +1403,6 @@ const definitionsByName: ReadonlyMap<string, ClientDefinition> = new Map(
 export const clientDisplayName = (id: string): string =>
   definitionsByName.get(id)?.displayName ?? id;
 
-/** One client's row, for selection surfaces such as `rea mcp add` that project it. */
 export const supportedClientDefinition = (
   name: SupportedClientName,
 ): Pick<
@@ -1547,16 +1415,11 @@ export const supportedClientDefinition = (
   return definition;
 };
 
-/** The deadlines a client's definition declares; none for an unknown client. */
 export const clientDeadlines = (
   client: Pick<SetupClient, "name">,
 ): readonly ClientDeadline[] =>
   definitionsByName.get(client.name)?.deadlines ?? [];
 
-/**
- * The display name of a client whose MCP servers macOS holds responsible for
- * their own Apple Events, or undefined when the client keeps that responsibility.
- */
 export const tccDisclaimingClientDisplayName = (
   name: string,
 ): string | undefined => {
@@ -1568,13 +1431,6 @@ export const tccDisclaimingClientDisplayName = (
   )?.displayName;
 };
 
-/**
- * Paths whose presence means the product itself is applicable, so doctor and
- * setup should inspect the client. Layered sources count: OpenCode still loads
- * its XDG files when a custom directory override does not exist. Shared
- * registration storage never establishes applicability; see
- * {@link clientOwnershipEvidencePaths}.
- */
 export const clientEvidencePaths = (
   client: Pick<
     SetupClient,
@@ -1592,12 +1448,6 @@ export const clientEvidencePaths = (
   ),
 ];
 
-/**
- * Paths where a recognizable REA-owned row proves ownership of a registration
- * REA wrote, never that the product is installed: shared storage is created by
- * other products and by REA's own skill installs. A client whose registration
- * is product-local declares no shared storage, so this stays empty for it.
- */
 export const clientOwnershipEvidencePaths = (
   client: Pick<
     SetupClient,
@@ -1610,13 +1460,6 @@ export const clientOwnershipEvidencePaths = (
       )
     : [];
 
-/**
- * Registration storage this client shares with another product: its own shared
- * configuration plus any same-scope fallback another client also loads. Only
- * this storage may be retained when product applicability is unproven, because
- * failing closed on it would block REA removals for files REA does not own.
- * Product-local configuration is REA's own boundary and stays fail-closed.
- */
 export const clientSharedRegistrationPaths = (
   client: Pick<
     SetupClient,
@@ -1652,11 +1495,6 @@ const resolveLocation = (
     : marker;
 };
 
-/**
- * Layers in increasing precedence, ending with the writable file unless the
- * row already places it. A file loaded more than once takes effect at its last
- * load, so only that occurrence is kept.
- */
 const layerLoadOrder = (
   paths: readonly string[],
   configPath: string,
@@ -1665,7 +1503,6 @@ const layerLoadOrder = (
   return ordered.filter((path, index) => ordered.lastIndexOf(path) === index);
 };
 
-/** Describe every client location that setup, doctor, or uninstall may inspect. */
 export const supportedClients = (
   home: string,
   platform: NodeJS.Platform,
@@ -1790,10 +1627,6 @@ export const supportedClients = (
   return definition === undefined ? [] : [describe(definition)];
 };
 
-/**
- * The client table with each layered location resolved: the rows setup,
- * doctor, update and uninstall act on.
- */
 export const resolveSupportedClients = async (
   home: string,
   platform: NodeJS.Platform,
@@ -1829,7 +1662,6 @@ export const resolveSupportedClients = async (
   );
 };
 
-/** Resolved destinations and unresolved selections share one path-resolution owner. */
 export const clientSkillDirectories = (
   home: string,
   clientIds: readonly string[] | undefined,

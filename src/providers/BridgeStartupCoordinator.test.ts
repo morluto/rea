@@ -23,10 +23,6 @@ const cancelFailure = (
   reason: aborted !== undefined ? aborted.carried : signal?.reason,
 });
 
-/**
- * `start()` consults `activeClose` on every entry, so counting it bounds a
- * retry loop that a stale startup slot would otherwise spin forever.
- */
 const boundedStartEntries = (limit: number) => {
   let entries = 0;
   return (): undefined => {
@@ -153,7 +149,6 @@ it("clears the abandoned startup slot before a retry waiter wakes up so retry la
     onStartupFailure: (failure, observation) => {
       observations.push({ failure, observation });
     },
-    // Entries: first caller, retry waiter, and exactly one retry re-entry.
     activeClose: boundedStartEntries(3),
   });
 
@@ -162,7 +157,6 @@ it("clears the abandoned startup slot before a retry waiter wakes up so retry la
   firstController.abort("first-aborted");
   await firstAborted.promise;
 
-  // Second caller arrives while attempt #1 is aborted and finishing cleanup.
   const retryWait = coordinator.start();
   expect(launches).toBe(1);
 
@@ -171,8 +165,6 @@ it("clears the abandoned startup slot before a retry waiter wakes up so retry la
 
   await expect(firstWait).resolves.toEqual(err(cleanFailure));
 
-  // Bookkeeping must have cleared the slot BEFORE retryWait woke up, so
-  // retryWait enters runStartup directly without re-entering retry wait.
   expect(launches).toBe(2);
   expect(blocksRestartCalls).toEqual([cleanFailure, cleanFailure]);
   expect(observations).toEqual([
@@ -203,7 +195,6 @@ it("supports retaining or clearing restart-blocking failures according to retain
       onStartupFailure: (_failure, observation) => {
         observations.push(observation);
       },
-      // Entries: first caller, retry waiter, and the final retained check.
       activeClose: boundedStartEntries(3),
     });
 
@@ -253,7 +244,6 @@ it("evaluates beforeNewStartup only when idle and skips it while an attempt is a
   const active = coordinator.start();
   expect(launches).toBe(1);
 
-  // Once an attempt is active, concurrent callers join it instead of short-circuiting.
   memoized = { kind: "memoized" };
   const joined = coordinator.start();
   startup.resolve(ok("live"));
@@ -312,7 +302,6 @@ it("signals active startup on abortForClose, settles cleanly, and guards release
     },
   });
 
-  // Idle abortForClose settles immediately and does not clobber a later attempt.
   const idleHandoff = coordinator.abortForClose();
   await expect(idleHandoff.settle()).resolves.toBeUndefined();
 
@@ -324,7 +313,6 @@ it("signals active startup on abortForClose, settles cleanly, and guards release
   idleHandoff.release();
   expect(coordinator.hasStartupAttempt).toBe(true);
 
-  // Attempt #1 fails cleanly so bookkeeping clears the slot.
   attempts[0]?.resolve(err({ kind: "failed", blocked: false }));
   await expect(firstHandoff.settle()).resolves.toBeUndefined();
   await expect(firstStart).resolves.toEqual(
@@ -332,7 +320,6 @@ it("signals active startup on abortForClose, settles cleanly, and guards release
   );
   expect(coordinator.hasStartupAttempt).toBe(false);
 
-  // Attempt #2 starts while firstHandoff.release() has not yet run.
   const secondStart = coordinator.start();
   expect(launches).toBe(2);
   expect(coordinator.hasStartupAttempt).toBe(true);
@@ -343,7 +330,6 @@ it("signals active startup on abortForClose, settles cleanly, and guards release
   expect(coordinator.hasStartupAttempt).toBe(true);
   expect(coordinator.startupPending).toBe(true);
 
-  // A concurrent caller must still join attempt #2 rather than launching #3.
   const joinedSecond = coordinator.start();
   expect(launches).toBe(2);
 
@@ -353,7 +339,6 @@ it("signals active startup on abortForClose, settles cleanly, and guards release
     ok("second-ready"),
   ]);
 
-  // Matching handoff release clears attempt #2 cleanly.
   const secondHandoff = coordinator.abortForClose();
   secondHandoff.release();
   expect(coordinator.hasStartupAttempt).toBe(false);
@@ -384,7 +369,6 @@ it("swallows unexpected startup rejection in abortForClose.settle and protects a
     },
   });
 
-  // Start attempt #1, release its slot early via close handoff, then start #2.
   const firstStart = coordinator.start();
   const firstHandoff = coordinator.abortForClose();
   firstHandoff.release();
@@ -394,8 +378,6 @@ it("swallows unexpected startup rejection in abortForClose.settle and protects a
   expect(launches).toBe(2);
   expect(coordinator.startupPending).toBe(true);
 
-  // Stale attempt #1 rejects unexpectedly: settle() swallows it, observer runs,
-  // and attempt #2 remains the active slot untouched.
   const unexpected = new TypeError("startup exploded");
   attempts[0]?.reject(unexpected);
   await expect(firstHandoff.settle()).resolves.toBeUndefined();
@@ -414,7 +396,6 @@ it("swallows unexpected startup rejection in abortForClose.settle and protects a
     ok("attempt-2-ok"),
   ]);
 
-  // Also verify stale non-current err(failure) reports isCurrent=false, cleared=false.
   const thirdDeferred = deferred<Result<string, TestFailure>>();
   const fourthDeferred = deferred<Result<string, TestFailure>>();
   const staleAttempts = [thirdDeferred, fourthDeferred];

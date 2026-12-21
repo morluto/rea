@@ -27,7 +27,7 @@ describe("foreignHeaderPrefix", () => {
       false,
     );
     const corruptedSignature = Buffer.from(SQLITE_HEADER, "latin1");
-    corruptedSignature[0] = 0x58; // "XQLite format 3\0"
+    corruptedSignature[0] = 0x58;
     expect(foreignHeaderPrefix(corruptedSignature)).toBe(true);
   });
 });

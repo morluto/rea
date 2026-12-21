@@ -29,7 +29,6 @@ it.each([
   "/artifacts/demo.zip",
   "/artifacts/demo-1.0.whl",
   "/artifacts/demo-1.0-py3-none.whl",
-  // A sixth component is a build tag only when it starts with a digit.
   "/artifacts/demo-1.0-local-py3-none-any.whl",
   "/artifacts/demo-1.0-py3..py2-none-any.whl",
   "/artifacts/a-b-c-d-e-f-g.whl",
@@ -63,10 +62,8 @@ it.each([
   ["demo.libs/libgomp-a34b3233.so.1.0.0", "native-extension"],
   ["demo/.dylibs/libz.1.dylib", "native-extension"],
   ["demo-1.0.data/scripts/tool", "data"],
-  // A native library staged under .data is still native code.
   ["demo-1.0.data/platlib/demo/_ext.so", "native-extension"],
   ["demo/py.typed", "other"],
-  // Only a top-level directory is the metadata directory.
   ["vendor/other-2.0.dist-info/METADATA", "other"],
   ["notes.so.txt", "other"],
 ] as const)("assigns %s the %s role", (path, role) => {

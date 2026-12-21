@@ -1,4 +1,10 @@
 import {
+  isAborted,
+  AnalysisCapabilityUnavailableError,
+  cancelledBy,
+  carriedReason,
+} from "../domain/analysisErrorCore.js";
+import {
   AnalysisCleanupLease,
   bindArtifactFileCleanup,
   ArtifactResourceRetryFailure,
@@ -33,11 +39,6 @@ import {
   type BinaryArchitecture,
   type BinaryTarget,
 } from "../domain/binaryTargetTypes.js";
-import {
-  AnalysisCapabilityUnavailableError,
-  cancelledBy,
-  carriedReason,
-} from "../domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { jsonValueSchema } from "../domain/jsonValue.js";
@@ -306,7 +307,7 @@ const sha256File = async (
   if (cached !== undefined) {
     const current = await stat(path).catch(() => undefined);
     if (
-      signal?.aborted !== true &&
+      !isAborted(signal) &&
       current !== undefined &&
       sameRegularFileState(cached.state, current)
     )

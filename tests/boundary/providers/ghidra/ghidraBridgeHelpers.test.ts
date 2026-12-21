@@ -646,7 +646,6 @@ describe.skipIf(jdk === undefined)(
         readonly unsignedValue: bigint;
         readonly expected: boolean;
       }[] = [
-        // 0xffffffffffffffff must NOT match a 32-bit 0xffffffff immediate (signed -1, unsigned 4294967295)
         {
           query: 0xffffffffffffffffn,
           mask: null,

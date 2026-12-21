@@ -281,7 +281,6 @@ it.each(cases)(
       }
       const reason = reasonKind === "null" ? null : { stop: "idle member" };
       controller.abort(reason);
-      // Cancellation must not require a consumer to resume the iterator first.
       expect(output.destroyed).toBe(true);
       expect(await settled).toMatchObject({
         reason: "cancelled",

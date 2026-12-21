@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { isAborted } from "../domain/analysisErrorCore.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
 import { Readable } from "node:stream";
@@ -13,6 +14,7 @@ import {
   assertArtifactReadActive,
   ArtifactEntryContentUnavailable,
   ArtifactReaderFailure,
+  artifactFormatFailure,
   copyArtifactEntry,
   malformedArtifactFor,
   assertProducedEntry,
@@ -256,9 +258,11 @@ function volumeStream(
     });
     void abortFailure.then((failure) => source.destroy(failure));
   };
-  signal.addEventListener("abort", onAbort, { once: true });
-  source.once("close", () => signal.removeEventListener("abort", onAbort));
   if (isAborted(signal)) onAbort();
+  else {
+    const subscription = addAbortListener(signal, onAbort);
+    source.once("close", () => subscription[Symbol.dispose]());
+  }
   return source;
 }
 
@@ -285,6 +289,8 @@ const parseFailure = (failure: UbiImageParseError): ArtifactReaderFailure => {
       return new ArtifactReaderFailure("unavailable", failure.message, {
         cause: failure,
       });
+    case "truncated":
+      return artifactFormatFailure(failure.failure, { cause: failure });
     case "malformed":
       return formatFailure(failure.message, { cause: failure });
   }

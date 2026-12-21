@@ -2096,9 +2096,6 @@ it.each([
     ).toEqual([{ channel: "rhs", conditions: [condition] }]);
   },
 );
-// A synthetic module record establishes identity, not the value of its mutable
-// exports slot. These are guarded candidates, including when runtime evaluation
-// might skip the RHS; they must not claim execution or select a stale value.
 const expectGuardedRoot = (
   source: string,
   operator: string,

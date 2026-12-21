@@ -868,6 +868,91 @@ describe("binary keyed archive post-table objects", () => {
   });
 });
 
+describe("keyed archive exact integers", () => {
+  it("keeps distinct binary integers exact when they round to the same number", () => {
+    const first = 3458783209544750624n;
+    const second = 3458783209544750632n;
+    expect(Number(first)).toBe(Number(second));
+    const bytes = Buffer.from(
+      buildBinary({
+        $archiver: "NSKeyedArchiver",
+        $version: 100000,
+        $top: { root: { UID: 1 } },
+        $objects: ["$null", 1.5, 2.5, 3.5],
+      }),
+    );
+    for (const [placeholder, value] of [
+      [1.5, first],
+      [2.5, second],
+      [3.5, Number(first)],
+    ] as const) {
+      const real = Buffer.alloc(9);
+      real[0] = 0x23;
+      real.writeDoubleBE(placeholder, 1);
+      const offset = bytes.indexOf(real);
+      expect(offset).toBeGreaterThan(0);
+      if (typeof value === "number") bytes.writeDoubleBE(value, offset + 1);
+      else {
+        bytes[offset] = 0x13;
+        bytes.writeBigInt64BE(value, offset + 1);
+      }
+    }
+
+    const graph = decodeKeyedArchiveBytes(bytes, { offset: 0, limit: 10 });
+
+    expect(graph.objects.map(({ kind, value }) => ({ kind, value }))).toEqual([
+      { kind: "nil", value: "$null" },
+      {
+        kind: "scalar",
+        value: { $plist_type: "integer", decimal: "3458783209544750624" },
+      },
+      {
+        kind: "scalar",
+        value: { $plist_type: "integer", decimal: "3458783209544750632" },
+      },
+      { kind: "scalar", value: Number(first) },
+    ]);
+    expect(graph.limitations).toContainEqual(
+      expect.stringContaining("2 unambiguous integer value(s)"),
+    );
+    expect(graph.limitations).not.toContainEqual(
+      expect.stringContaining("cannot be associated unambiguously"),
+    );
+    expect(
+      decodeKeyedArchiveBytes(bytes, { offset: 2, limit: 1 }).limitations,
+    ).toContainEqual(expect.stringContaining("1 unambiguous integer value(s)"));
+  });
+
+  it("leaves XML integer counts to literal matching", () => {
+    const digits = "9".repeat(400);
+    const xml = build({
+      $archiver: "NSKeyedArchiver",
+      $version: 100000,
+      $top: { root: { CF$UID: 1 } },
+      $objects: ["$null", "__POSITIVE__", "__NEGATIVE__"],
+    })
+      .replace("<string>__POSITIVE__</string>", `<integer>${digits}</integer>`)
+      .replace(
+        "<string>__NEGATIVE__</string>",
+        `<integer>-${digits}</integer>`,
+      );
+
+    const graph = decodeKeyedArchiveBytes(Buffer.from(xml), {
+      offset: 0,
+      limit: 10,
+    });
+
+    expect(graph.objects.map(({ value }) => value)).toEqual([
+      "$null",
+      { $plist_type: "integer", decimal: digits },
+      { $plist_type: "integer", decimal: `-${digits}` },
+    ]);
+    expect(
+      graph.limitations.filter((note) => note.includes("integer")),
+    ).toEqual([expect.stringMatching(/^2 observed integer literal\(s\)/u)]);
+  });
+});
+
 describe("binary plist date object region", () => {
   it("refuses a binary date that extends past the object region", () => {
     const bytes = Buffer.alloc(8 + 5 + 1 + 32);

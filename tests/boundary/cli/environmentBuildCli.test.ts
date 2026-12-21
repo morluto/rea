@@ -183,7 +183,6 @@ cliTest(
         "environment-export",
       ] as const) {
         const parent = join(root, `${command}-refused`);
-        // Do not use join for the last segment: the caller's spelling matters.
         const destination = `${join(parent, "a", "b", "c")}${sep}..`;
         const args =
           command === "environment-build"

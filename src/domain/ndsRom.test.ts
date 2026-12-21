@@ -137,6 +137,22 @@ describe("DS cartridge header", () => {
     );
   });
 
+  it("reports a cartridge header cut before its 0x200-byte extent as truncated", () => {
+    const rom = ndsRomFixture();
+    for (const size of [0x160, 0x1ff])
+      expect(() => parseNdsHeader(rom.subarray(0, size))).toThrow(
+        expect.objectContaining({
+          failure: expect.objectContaining({
+            kind: "truncated",
+            format: "nds",
+            offset: 0,
+            field: "header",
+            extent: { availableBytes: size, requiredBytes: 0x200 },
+          }),
+        }),
+      );
+  });
+
   it("refuses an unknown unit code as malformed", () => {
     const rom = ndsRomFixture();
     rom[0x12] = 1;
@@ -194,7 +210,6 @@ describe("DS ROM layout", () => {
 
   it("reports a payload appended past the declared cartridge capacity", () => {
     const base = ndsRomFixture();
-    // The fixture declares device capacity 0: a 128 KiB chip.
     const capacity = 128 * 1024;
     const payload = Buffer.from("REA-APPENDED-PAYLOAD", "latin1");
     const rom = Buffer.concat([
@@ -207,7 +222,6 @@ describe("DS ROM layout", () => {
     expect(layout.limitations).toEqual([
       `${String(payload.length)} byte(s) after the declared ${String(capacity)}-byte cartridge capacity, starting at offset ${String(capacity)}, were not exposed as entries.`,
     ]);
-    // The declared regions still list exactly as before the appended bytes.
     expect(layout.regions.map(({ path }) => path)).toEqual([
       "arm9.bin",
       "arm7.bin",
@@ -249,7 +263,6 @@ describe("DS ROM layout", () => {
   it.each([
     // Untrimmed: 0xFF from the used size up to the 128 KiB chip.
     ["an untrimmed dump padded to the cartridge capacity", 128 * 1024],
-    // Trimmed, keeping the 0x88-byte signature after the used size.
     ["a trimmed dump that keeps the signature after the used area", null],
   ])("keeps %s complete", (_name, size) => {
     const base = ndsRomFixture();

@@ -29,32 +29,15 @@ const SHARED_SECTION_FLAGS = 0x6f;
 const FLAG_HIDDEN = 0x01;
 const FLAG_ASSOCIATED = 0x04;
 
-/**
- * A section whose big-endian data length copy disagrees with its
- * little-endian half.
- */
 export interface Iso9660DataLengthDisagreement {
-  /** Absolute image offset of the section's directory record. */
   readonly recordOffset: number;
   readonly littleEndian: number;
   readonly bigEndian: number;
 }
 
-/**
- * One directory member: a single record, or every record of a multi-extent
- * file. `identifier`, `flags`, `recordingDate`, `fileUnitSize` and
- * `interleaveGapSize` are observed in the first record, at `recordOffset`;
- * the other sections must repeat its identifier and its flags apart from the
- * protection and multi-extent bits. `dataLengthDisagreements` is observed in
- * each section's record. `name`, `directory`, `dataLength`, `layout` and
- * `identifierCharset` are derived.
- */
 export interface Iso9660Member {
-  /** Absolute image offset of the member's first directory record. */
   readonly recordOffset: number;
-  /** The stored identifier, including any `;version` suffix. */
   readonly identifier: string;
-  /** The identifier without its version suffix or empty extension dot. */
   readonly name: string;
   readonly rockRidgeName?: string;
   readonly directory: boolean;
@@ -64,10 +47,6 @@ export interface Iso9660Member {
   readonly interleaveGapSize: number;
   readonly extents: readonly Iso9660Extent[];
   readonly dataLength: number;
-  /**
-   * Sections whose big-endian data length copy disagrees with the
-   * little-endian half that `extents` and `dataLength` use.
-   */
   readonly dataLengthDisagreements: readonly Iso9660DataLengthDisagreement[];
   readonly layout: Iso9660ExtentLayout;
   /**
@@ -78,11 +57,6 @@ export interface Iso9660Member {
   readonly identifierCharset: "ascii" | "ucs-2" | "undeclared";
 }
 
-/**
- * Joliet names are big-endian UCS-2. A well-formed surrogate pair is read as
- * the UTF-16 character mastering tools write for it; an unpaired surrogate
- * names no character, so the record is malformed at that code unit.
- */
 const decodeJolietIdentifier = (record: Iso9660DirectoryRecord): string => {
   const { identifier } = record;
   if (identifier.length % 2 !== 0)
@@ -110,11 +84,6 @@ const memberName = (identifier: string, directory: boolean): string => {
     : unversioned;
 };
 
-/**
- * Contiguous extents form one carrier range; separate extents need a
- * concatenation this reader does not perform, and interleaved file units
- * need a file-unit walk. A record parser admits a gap only with a file unit.
- */
 const extentLayout = (
   layout: Iso9660ExtentLayout,
   previous: Iso9660Extent | undefined,
@@ -134,7 +103,6 @@ const extentLayout = (
 
 const SUSP_SP = Buffer.from([0x53, 0x50, 7, 1, 0xbe, 0xef]);
 
-/** XA discs can reserve 14 bytes before SP in the primary root self record. */
 const iso9660SuspSkip = (systemUse: Buffer): number | undefined => {
   for (const offset of [0, 14]) {
     if (
@@ -212,21 +180,6 @@ const memberOf = (
   };
 };
 
-/**
- * Group a directory's records into members. The opening `.` and `..` pair,
- * validated by {@link parseIso9660DirectoryExtent}, is skipped by position;
- * the records of a multi-extent file share one identifier and every flag
- * except protection and multi-extent, and end with the record whose multi-extent flag is
- * clear. An associated file and the ordinary file that shares its identifier
- * therefore stay separate members.
- *
- * One value is yielded per step: the member that step completed, or
- * `undefined` for padding, the opening pair, and a section that continues a
- * multi-extent file. A long chain or padding run therefore never completes
- * inside a single `next()`.
- * Disagreements in the opening pair are observed separately because those
- * records describe directory links rather than listed members.
- */
 export function* groupIso9660Members(
   steps: Iterable<Iso9660DirectoryStep>,
   joliet: boolean,
@@ -312,7 +265,6 @@ export function* groupIso9660Members(
   return suspSkip;
 }
 
-/** The last section read still sets the multi-extent flag. */
 const unterminatedMultiExtent = (
   recordOffset: number,
 ): ParseFailureError<"malformed"> =>
@@ -336,11 +288,6 @@ const unsafeSegment = (name: string): boolean =>
   name.includes("\\") ||
   hasControlCharacter(name);
 
-/**
- * A path segment for one member. Names with a separator, NUL or control
- * character, `.` or `..` become `entry-<index>`; repeated names gain a
- * numeric suffix. Uniqueness is checked in the NFC spelling inventory keys by.
- */
 export const iso9660PathSegment = (
   name: string,
   index: number,

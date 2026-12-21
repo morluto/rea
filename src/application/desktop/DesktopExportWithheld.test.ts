@@ -10,6 +10,7 @@ import {
   type ArtifactCleanupAttempt,
 } from "../../resources/ArtifactResourceScope.js";
 import type { DesktopApplicationCapture } from "../../domain/desktop/desktopCapture.js";
+import * as selection from "../../domain/desktop/appWithheld.js";
 import type { Evidence } from "../../domain/evidence.js";
 import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -608,6 +609,52 @@ describe("exportDesktopApplication of withheld sign-in state", () => {
     expect(
       String((result as Error & { userMessage?: string }).userMessage),
     ).toContain("withholds");
+  });
+
+  it("withholds an exact file and a folder's children but keeps a sibling with the same prefix in both plans", async () => {
+    const file = "Documents/e-test.kdbx";
+    const backup = file + ".bak";
+    const content = ["current database", "earlier database"];
+    const recorded = withBackup(content[0]!, content[1]!);
+    const folder = await writeCaptureFolder(recorded, undefined, content);
+    const withhold = { paths: [file, ".config/notes/"] };
+    let reads = 0;
+    const resolve = selection.withheldFiles;
+    vi.spyOn(selection, "withheldFiles").mockImplementation((...args) => {
+      const result = resolve(...args);
+      if (result.ok) {
+        const first = result.value[0];
+        Object.defineProperty(result.value, 0, {
+          get() {
+            reads += 1;
+            return first;
+          },
+        });
+      }
+      return result;
+    });
+    const draft = evidence(
+      await draftDesktopApplicationTask(folder, readers, undefined, {
+        withhold,
+      }),
+    );
+    expect(draft.normalized_result).toMatchObject({
+      withheld_files: [SETTINGS, file],
+    });
+    const draftReads = reads;
+    reads = 0;
+    const { result } = await exportWithheld({ withhold }, [], {
+      capture: recorded,
+      content,
+    });
+    expect(evidence(result).normalized_result).toMatchObject({
+      withheld_files: [{ file: SETTINGS }, { file }],
+      seed_files: [".local/share/notes/notes.db", backup],
+    });
+    expect({ draft: draftReads, export: reads }).toEqual({
+      draft: 1,
+      export: 1,
+    });
   });
 
   it("withholds the files changed in a sign-in window, and the draft leaves them out", async () => {

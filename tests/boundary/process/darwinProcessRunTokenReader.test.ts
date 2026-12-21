@@ -1467,6 +1467,13 @@ it.skipIf(!onDarwin)(
         },
         { state: "unavailable", reason },
       ]),
+      nativeReadFailures: [false, true].map(() => [
+        "platform_binary_environment_withheld",
+        "restricted_process_environment_withheld",
+        "sysctl_failed_22",
+      ]),
+      shortNativeHeader: "malformed_procargs_header",
+      unexpectedNativeError: "sysctl_failed_5",
       signedReadableTokens: [true, true],
       invalidTokens: ["duplicate_run_token", "invalid_run_token_encoding"].map(
         (reason) => [

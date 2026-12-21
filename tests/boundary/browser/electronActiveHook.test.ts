@@ -450,10 +450,16 @@ module.exports.systemPreferences = {
 (async () => {
   const ask = systemPreferences.askForMediaAccess;
   const requests = typeof ask === "function" ? [ask("microphone"), ask("camera")] : [];
+  const invalid = typeof ask === "function" ? await Promise.allSettled([ask("screen")]) : [];
   console.log(JSON.stringify({
     present: typeof ask === "function",
     promises: requests.map(request => request instanceof Promise),
     granted: await Promise.all(requests),
+    invalid: invalid.map(outcome => ({
+      status: outcome.status,
+      name: outcome.status === "rejected" ? outcome.reason.name : null,
+      message: outcome.status === "rejected" ? outcome.reason.message : null,
+    })),
     status: systemPreferences.getMediaAccessStatus("microphone"),
     nativeCalls: globalThis.__nativeMediaAccess,
     snapshot: globalThis.__reaElectronActiveSnapshot(),
@@ -470,6 +476,9 @@ module.exports.systemPreferences = {
       present: macOS,
       promises: macOS ? [true, true] : [],
       granted: macOS ? [false, false] : [],
+      invalid: macOS
+        ? [{ status: "rejected", name: "Error", message: "Invalid media type" }]
+        : [],
       status: "granted",
       nativeCalls: [],
     });
@@ -478,7 +487,7 @@ module.exports.systemPreferences = {
       .array()
       .parse(snapshot.events);
     expect(events.filter(({ kind }) => kind === "permission")).toEqual(
-      Array.from({ length: macOS ? 2 : 0 }, () =>
+      Array.from({ length: macOS ? 3 : 0 }, () =>
         expect.objectContaining({
           event: "askForMediaAccess",
           phase: "blocked",
@@ -487,7 +496,7 @@ module.exports.systemPreferences = {
         }),
       ),
     );
-    expect(JSON.stringify(snapshot)).not.toMatch(/microphone|camera/);
+    expect(JSON.stringify(snapshot)).not.toMatch(/microphone|camera|screen/);
   },
 );
 
@@ -527,8 +536,6 @@ process.stdout.write(JSON.stringify({ application_continued: primary }) + "\\n")
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line) as Record<string, unknown>);
-    // A refused launch belongs to the running instance: application code
-    // after the lock request must not run, and the process stays readable.
     expect(lines).toEqual([
       ...(held ? [{ application_continued: true }] : []),
       {

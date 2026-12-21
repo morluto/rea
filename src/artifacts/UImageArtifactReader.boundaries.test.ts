@@ -165,6 +165,43 @@ it("rejects a source changed after its header and CRC were prepared", async () =
   }
 });
 
+it("verifies CRC through short positional reads into reused storage", async () => {
+  const payload = Buffer.alloc(640 * 1024 + 3, 0x61);
+  payload.set([0x62, 0x63, 0x64], payload.length - 3);
+  const path = await fixture(buildUImage({ payload }));
+  const admitted = await openRegularFile(path, { symlinks: "reject" });
+  const reader = new UImageArtifactReader(path, admitted);
+  const nativeRead = admitted.handle.read.bind(admitted.handle);
+  const storage = new Set<ArrayBufferLike>();
+  const reads = vi.spyOn(admitted.handle, "read").mockImplementation((async (
+    bytes: Buffer,
+    offset: number,
+    length: number,
+    position: number,
+  ) => {
+    if (position >= UIMAGE_HEADER_SIZE) storage.add(bytes.buffer);
+    return nativeRead(
+      bytes,
+      offset,
+      position === UIMAGE_HEADER_SIZE ? Math.min(length, 17) : length,
+      position,
+    );
+  }) as typeof admitted.handle.read);
+  try {
+    expect(await collectEntries(reader)).toHaveLength(1);
+    expect(reader.formatMetadata()?.crc_verified).toBe(true);
+    expect(storage.size).toBe(1);
+    expect(reads.mock.calls.length).toBeGreaterThan(3);
+  } finally {
+    reads.mockRestore();
+    try {
+      await reader.close();
+    } finally {
+      await admitted.handle.close();
+    }
+  }
+});
+
 it("checks a multi-chunk stored payload incrementally and preserves read cancellation", async () => {
   const bytes = buildUImage({ payload: Buffer.alloc(2 * 1024 * 1024, 0x61) });
   const path = await fixture(bytes);
@@ -208,6 +245,26 @@ it("reports impossible over-cap component extents as malformed", async () => {
   try {
     await expect(collectEntries(reader)).rejects.toMatchObject({
       reason: "malformed",
+    });
+  } finally {
+    await reader.close();
+  }
+});
+
+it("reports a uImage header cut short after its magic as truncated", async () => {
+  const reader = new UImageArtifactReader(
+    await fixture(buildUImage().subarray(0, 12)),
+  );
+  try {
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "uimage",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: 12, requiredBytes: UIMAGE_HEADER_SIZE },
+      },
     });
   } finally {
     await reader.close();

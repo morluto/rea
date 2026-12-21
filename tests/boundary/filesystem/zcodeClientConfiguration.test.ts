@@ -170,6 +170,55 @@ describe("ZCode JSON registration", () => {
 const fallbackPath = (home: string) => join(home, ".agents", "mcp.json");
 
 describe("ZCode .agents fallback preservation", () => {
+  it.each([
+    [undefined, "1e+03"],
+    ['{"ui":9007199254740995}', "1e+03"],
+    ['{"mcp":{"theme":"night"}}', "-0"],
+    ['{"mcp":{"servers":{}}}', "-0"],
+  ] as const)(
+    "preserves effective fallback number tokens with native config %s",
+    async (original, token) => {
+      const { home, client } = await zcodeClient();
+      if (original !== undefined) await writeFile(client.configPath, original);
+      await mkdir(join(home, ".agents"), { recursive: true });
+      const fallback = `{"mcpServers":{"ignored":{"command":"shadowed"}},"mcpServers":{
+        "rea":{"command":"shadowed"},
+        "other":{"command":"shadowed"},
+        "oth\\u0065r":{"command":"shadowed","command":"peer","metadata":[9007199254740993,${token}]},
+        "rea":{"command":"npx","args":["-y","rea-agents@6.6.0","mcp"],"id":9007199254740997}
+      }}`;
+      await writeFile(fallbackPath(home), fallback);
+
+      expect(
+        await configureClientConfiguration(client, {}, command),
+      ).toMatchObject({
+        status: "configured",
+      });
+      const native = await readFile(client.configPath, "utf8");
+      expect(native).toContain("9007199254740993");
+      expect(native).toContain(token);
+      expect(native).toContain("9007199254740997");
+      expect(native).not.toContain("shadowed");
+      if (original !== undefined) {
+        expect(await readFile(`${client.configPath}.rea.backup`, "utf8")).toBe(
+          original,
+        );
+        if (original.includes("ui"))
+          expect(native).toContain("9007199254740995");
+        if (original.includes("theme"))
+          expect(JSON.parse(native).mcp.theme).toBe("night");
+      }
+      const servers = JSON.parse(native).mcp.servers;
+      expect(servers.other.command).toBe("peer");
+      expect(servers.other.metadata[1]).toBe(Number(token));
+      expect(servers.rea.command).toBe(command[0]);
+      expect(await readFile(fallbackPath(home), "utf8")).toBe(fallback);
+      expect(await configureClientConfiguration(client, {}, command)).toEqual({
+        status: "unchanged",
+      });
+    },
+  );
+
   it.each([undefined, '{"ui":{"theme":"dark"}}\n', '{"mcp":{"servers":{}}}\n'])(
     "migrates fallback servers with native config %s",
     async (original) => {
@@ -278,9 +327,6 @@ describe("ZCode fallback uninstall", () => {
   it.each(["comment", "trailing-comma", "bom"])(
     "edits the owner's dialect instead of ZCode's strict fallback syntax: %s",
     async (mode) => {
-      // ~/.agents/mcp.json is FreeBuff's own configuration, so FreeBuff's
-      // dialect decides whether it is editable. ZCode's stricter fallback view
-      // must not block a removal the file's owner can perform.
       const { home } = await zcodeClient();
       const valid = await writeFallback(home, {
         rea: owned,
@@ -452,6 +498,27 @@ describe("ZCode fallback admission", () => {
       expect(await readFile(fallbackPath(home), "utf8")).toBe(original);
     },
   );
+
+  it.each([
+    '{"mcpServers":{/* comment */"peer":{}}}',
+    '{"mcpServers":{"peer":{},}}',
+    '\uFEFF{"mcpServers":{"peer":{}}}',
+    '{"mcpServers":{"rea":{"command":"foreign"}}}',
+  ])("leaves an inadmissible fallback untouched: %s", async (text) => {
+    const { home, client } = await zcodeClient();
+    await mkdir(join(home, ".agents"), { recursive: true });
+    await writeFile(fallbackPath(home), text);
+    expect(await inspectClientConfiguration(client, {}, command)).toMatchObject(
+      { status: "invalid" },
+    );
+    expect(
+      await configureClientConfiguration(client, {}, command),
+    ).toMatchObject({ status: "failed" });
+    await expect(readFile(client.configPath)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    expect(await readFile(fallbackPath(home), "utf8")).toBe(text);
+  });
 
   it("fails closed when the fallback configuration is malformed", async () => {
     const { home, client } = await zcodeClient();

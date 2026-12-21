@@ -7,7 +7,6 @@ const sourceWindowsProcess = new URL(
   import.meta.url,
 ).href;
 
-/** Load the source owner without requiring a generated dist tree. */
 export async function loadWindowsOwnedProcessClass() {
   const { importVerifierSource } = await import("./verifier-source-loader.mjs");
   const source = await importVerifierSource(
@@ -17,13 +16,6 @@ export async function loadWindowsOwnedProcessClass() {
   return source.WindowsOwnedProcess;
 }
 
-/**
- * Start an owned Windows command while preserving cross-spawn's shim rules.
- *
- * `verbatimArguments` preserves a caller-supplied command line exactly, for a
- * pre-quoted `cmd /s /c` invocation that cross-spawn does not recognise as a
- * shim (so it does not set the flag itself).
- */
 export function createWindowsOwnedCommand(options) {
   const {
     WindowsOwnedProcess,
@@ -35,8 +27,6 @@ export function createWindowsOwnedCommand(options) {
     verbatimArguments,
     stdin,
   } = options;
-  // This pinned private parser is cross-spawn's own resolution and cmd-shim
-  // boundary. Keep its compatibility coupling here instead of copying its rules.
   const { parse } = require(
     join(dirname(require.resolve("cross-spawn")), "parse.js"),
   );
@@ -55,12 +45,7 @@ export function createWindowsOwnedCommand(options) {
     throw new TypeError(
       "cross-spawn returned an unsupported Windows command shape",
     );
-  // For a cmd shim the parser selects the shell. Otherwise its resolved file
-  // identifies the native executable, including a shebang's interpreter.
   const verbatim = parsed.options.windowsVerbatimArguments === true;
-  // The parser leaves a command that resolves to no file unchanged so that
-  // Node's spawn reports ENOENT. The native owner starts only absolute paths,
-  // so that refusal is raised here with the code, syscall and path of Node's.
   if (
     !verbatim &&
     typeof parsed.executableFile !== "string" &&
@@ -89,7 +74,6 @@ export function createWindowsOwnedCommand(options) {
   );
 }
 
-/** Own a native command until its exact Job Object close event. */
 export function superviseWindowsOwnedProcess(
   child,
   { retryIntervalMs = 1_000, onCleanupDiagnostic = () => {} } = {},
@@ -145,8 +129,6 @@ export function superviseWindowsOwnedProcess(
 
   function scheduleRetry() {
     if (jobClosed || retryTimer !== undefined) return;
-    // Keep this timer referenced: until Job Object close, it is the supervisor's
-    // live ownership observer even after IPC disconnect or stdin EOF.
     retryTimer = setTimeout(() => {
       retryTimer = undefined;
       requestCleanup();

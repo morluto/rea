@@ -24,15 +24,12 @@ import {
 } from "./contractCommand.js";
 import type { CliInstance } from "./types.js";
 
-/** Register CLI equivalents of passive V8 Inspector tools. */
 export const registerJavaScriptRuntimeObservationCommands = (
   cli: CliInstance,
   logger: Logger,
   environment: Readonly<Record<string, string | undefined>>,
 ): void => {
   const admission = new V8InspectorAdmission();
-  // Admit the contract input, then observe through a disposable Inspector
-  // provider whose close the command awaits.
   const observe =
     <Schema extends z.ZodType>(
       contract: { readonly name: string; readonly inputSchema: Schema },

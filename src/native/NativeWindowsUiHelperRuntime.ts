@@ -1,7 +1,11 @@
+import { addAbortListener } from "node:events";
 import { fileURLToPath } from "node:url";
 
 import type { NativeUiToolName } from "../contracts/native/nativeToolContracts.js";
-import { AnalysisCapabilityUnavailableError } from "../domain/analysisErrorCore.js";
+import {
+  AnalysisCapabilityUnavailableError,
+  isAborted,
+} from "../domain/analysisErrorCore.js";
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { Deadline } from "../domain/deadline.js";
 import { DEFAULT_NATIVE_UI_DEADLINE_MS } from "../domain/native/nativeDeadlines.js";
@@ -259,7 +263,8 @@ export const createWindowsNativeUiHelperRuntime = (
         callerSignal === undefined
           ? deadlineSignal
           : AbortSignal.any([callerSignal, deadlineSignal]);
-      if (signal.aborted) throw new ExecFileOutputCancelledError(signal.reason);
+      if (isAborted(signal))
+        throw new ExecFileOutputCancelledError(signal.reason);
       authority ??= resolveAuthority(operation, getAuthority);
       const remainingMs = Math.max(
         1,
@@ -283,7 +288,9 @@ export const createWindowsNativeUiHelperRuntime = (
         abortCleanup ??= cleanupWorker(worker);
         resolveAbort?.();
       };
-      signal.addEventListener("abort", onAbort, { once: true });
+      const subscription = isAborted(signal)
+        ? (onAbort(), undefined)
+        : addAbortListener(signal, onAbort);
       try {
         const raced = await Promise.race([
           worker.result.then((outcome) => ({
@@ -310,7 +317,7 @@ export const createWindowsNativeUiHelperRuntime = (
             `Windows native UI worker cleanup incomplete: ${cleanupReason}`,
           );
         if (outcome.exitCode !== 0) {
-          if (signal.aborted)
+          if (isAborted(signal))
             throw new ExecFileOutputCancelledError(signal.reason);
           throw new WindowsNativeUiWorkerError(
             `Windows native UI worker exited with code ${String(outcome.exitCode)}: ${outcome.stderr.trim() || "no stderr"}`,
@@ -318,7 +325,7 @@ export const createWindowsNativeUiHelperRuntime = (
         }
         const parsed = safeParseJson(outcome.stdout);
         if (!parsed.ok) {
-          if (signal.aborted)
+          if (isAborted(signal))
             throw new ExecFileOutputCancelledError(signal.reason);
           throw malformedInput(
             "native-ui-helper-output",
@@ -329,12 +336,15 @@ export const createWindowsNativeUiHelperRuntime = (
         return parsed.value;
       } catch (cause: unknown) {
         await (abortCleanup ?? cleanupWorker(worker)).catch(() => undefined);
-        if (signal.aborted && !(cause instanceof ExecFileOutputCancelledError))
+        if (
+          isAborted(signal) &&
+          !(cause instanceof ExecFileOutputCancelledError)
+        )
           throw new ExecFileOutputCancelledError(signal.reason);
         if (cause instanceof Error) throw cause;
         throw new WindowsNativeUiWorkerError(errorMessage(cause), { cause });
       } finally {
-        signal.removeEventListener("abort", onAbort);
+        subscription?.[Symbol.dispose]();
       }
     });
 

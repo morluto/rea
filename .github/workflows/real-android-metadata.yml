@@ -7,19 +7,56 @@ on:
         description: Exercise the REA CLI and MCP on native arm64 runners
         type: boolean
         default: false
+      verify_x64:
+        description: Exercise real JADX through CLI and MCP on Linux and Windows x64
+        type: boolean
+        default: false
+      verify_additional_x64:
+        description: Verify real JADX with x64 Node on Intel macOS and Windows 11 Arm
+        type: boolean
+        default: false
   workflow_call:
 
 permissions:
   contents: read
 
 jobs:
+  windows-native:
+    if: inputs.verify_x64 || inputs.verify_additional_x64
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions
+            native/windows
+            scripts/lib
+            src/domain
+            src/kernel
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          package-manager-cache: false
+          node-version-file: .nvmrc
+      - uses: ./.github/actions/windows-cross-compiler
+      - run: npm run build:windows-native
+      - run: npm run verify:windows-native:artifact
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-windows-native
+          path: native/windows/build/
+          if-no-files-found: error
+          retention-days: 1
+
   android-metadata:
+    needs: windows-native
+    if: ${{ !cancelled() && (!inputs.verify_additional_x64 || inputs.verify_arm || inputs.verify_x64) }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - { os: ubuntu-24.04, architecture: x64, jdk: JAVA_HOME_21_X64 }
-          # Ubuntu's arm64 image also names its native JDK JAVA_HOME_21_X64.
           - { os: ubuntu-24.04-arm, architecture: arm64, jdk: JAVA_HOME_21_X64 }
           - { os: macos-15, architecture: arm64, jdk: JAVA_HOME_21_arm64 }
           - { os: windows-2025, architecture: x64, jdk: JAVA_HOME_21_X64 }
@@ -29,16 +66,18 @@ jobs:
               jdk: JAVA_HOME_21_AARCH64,
             }
     runs-on: ${{ matrix.os }}
-    defaults:
+    defaults: &android-defaults
       run:
         shell: bash
     env:
       EXPECTED_ARCH: ${{ matrix.architecture }}
+      JDK_ARCH: ${{ matrix.architecture }}
       JDK_VARIABLE: ${{ matrix.jdk }}
       TURBO_TOKEN: ""
       TURBO_CACHE: local:rw
-    timeout-minutes: ${{ inputs.verify_arm && matrix.architecture == 'arm64' && 30 || 10 }}
-    steps:
+      VERIFY_REA: ${{ (inputs.verify_arm && matrix.architecture == 'arm64') || (inputs.verify_x64 && matrix.architecture == 'x64') }}
+    timeout-minutes: ${{ ((inputs.verify_arm && matrix.architecture == 'arm64') || (inputs.verify_x64 && matrix.architecture == 'x64')) && 30 || 10 }}
+    steps: &android-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: |
@@ -53,14 +92,14 @@ jobs:
           package-manager-cache: false
           node-version-file: .nvmrc
           architecture: ${{ matrix.architecture }}
-      - name: Check native Node and JDK 21
+      - name: Check Node architecture and native JDK 21
         run: |
           node -e 'require("node:assert/strict").equal(process.arch, process.env.EXPECTED_ARCH)'
           jdk="${!JDK_VARIABLE:?missing JDK 21}"
           if [[ "$RUNNER_OS" == Windows ]]; then jdk="$(cygpath -u "$jdk")"; fi
           "$jdk/bin/java" -XshowSettings:properties -version 2>&1 | tee "$RUNNER_TEMP/jvm.txt"
           grep -E 'java\.specification\.version = 21[[:space:]]*$' "$RUNNER_TEMP/jvm.txt"
-          case "$EXPECTED_ARCH" in
+          case "$JDK_ARCH" in
             x64)   arch='(amd64|x86_64)' ;;
             arm64) arch='aarch64' ;;
             *) exit 1 ;;
@@ -76,9 +115,16 @@ jobs:
           # Derive the fixture's file name from the pinned release identity so an
           # engine upgrade cannot leave this workflow pointing at a stale path.
           jar="$android_root/$(node --input-type=module -e 'import { JADX_RELEASE } from "./src/android/JadxRelease.ts"; console.log("jadx-headless-mcp-" + JADX_RELEASE.version + "-all.jar");')"
-          if [[ "$RUNNER_OS" != Windows ]]; then
-            echo "REA_JADX_MCP_JAR=$jar" >> "$GITHUB_ENV"
-            echo "REA_ANDROID_TEST_APK=$android_root/ApiDemos-debug.apk" >> "$GITHUB_ENV"
+          if [[ "$VERIFY_REA" == true && ("$RUNNER_OS" != Windows || "$EXPECTED_ARCH" == x64) ]]; then
+            apk="$android_root/ApiDemos-debug.apk"
+            if [[ "$RUNNER_OS" == Windows ]]; then
+              echo "JAVA_HOME=$(cygpath -w "$JAVA_HOME")" >> "$GITHUB_ENV"
+              echo "REA_JADX_MCP_JAR=$(cygpath -w "$jar")" >> "$GITHUB_ENV"
+              echo "REA_ANDROID_TEST_APK=$(cygpath -w "$apk")" >> "$GITHUB_ENV"
+            else
+              echo "REA_JADX_MCP_JAR=$jar" >> "$GITHUB_ENV"
+              echo "REA_ANDROID_TEST_APK=$apk" >> "$GITHUB_ENV"
+            fi
           fi
           mkdir -p "$classes"
           classpath="$classes:$jar"
@@ -104,18 +150,55 @@ jobs:
             | tee "$android_root/external-references.log"
           grep -F 'EXTERNAL_REFERENCE_REGRESSION_PASS prototypes=2 using_nodes=3 sites=4' \
             "$android_root/external-references.log"
-      - name: Prepare REA for arm64 checks
-        if: inputs.verify_arm && matrix.architecture == 'arm64'
+      - name: Prepare REA for the selected hosts
+        if: env.VERIFY_REA == 'true'
         run: |
           git sparse-checkout disable
           npm ci
-      - name: Verify real JADX CLI and MCP on arm64
-        if: inputs.verify_arm && matrix.architecture == 'arm64' && runner.os != 'Windows'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: env.VERIFY_REA == 'true' && runner.os == 'Windows' && matrix.architecture == 'x64'
+        with:
+          name: android-windows-native
+          path: native/windows/build/
+      - name: Verify the matching Windows x64 controls
+        if: env.VERIFY_REA == 'true' && runner.os == 'Windows' && matrix.architecture == 'x64'
+        run: npm run verify:windows-native:artifact
+      - name: Verify real JADX CLI and MCP
+        if: env.VERIFY_REA == 'true' && (runner.os != 'Windows' || matrix.architecture == 'x64')
         run: npm run verify:android
       - name: Verify built-in APK inspection on Windows arm64
-        if: inputs.verify_arm && matrix.os == 'windows-11-arm'
-        # The isolated runner has one build writer. test:focused would first
-        # require the x64-only Job Object helper to lock shared build output.
+        if: inputs.verify_arm && runner.os == 'Windows' && matrix.architecture == 'arm64'
         run: |
           npm run compile
           node scripts/run-exact-tests.mjs run tests/acceptance/apkSignatureViewsCliMcp.test.ts
+
+  android-additional-x64:
+    needs: windows-native
+    if: inputs.verify_additional_x64 && !cancelled()
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {
+              os: macos-15-intel,
+              architecture: x64,
+              jdk: JAVA_HOME_21_X64,
+              jdk_arch: x64,
+            }
+          - {
+              os: windows-11-arm,
+              architecture: x64,
+              jdk: JAVA_HOME_21_AARCH64,
+              jdk_arch: arm64,
+            }
+    defaults: *android-defaults
+    env:
+      EXPECTED_ARCH: ${{ matrix.architecture }}
+      JDK_ARCH: ${{ matrix.jdk_arch }}
+      JDK_VARIABLE: ${{ matrix.jdk }}
+      TURBO_TOKEN: ""
+      TURBO_CACHE: local:rw
+      VERIFY_REA: "true"
+    steps: *android-steps

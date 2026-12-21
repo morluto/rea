@@ -255,6 +255,9 @@ const createElectronActiveBoundaryPatches = ({
         argument_shape_values: args,
         error: true,
       });
+      const mediaType = args[0];
+      if (mediaType !== "microphone" && mediaType !== "camera")
+        return Promise.reject(new Error("Invalid media type"));
       return Promise.resolve(false);
     };
   };
@@ -362,8 +365,6 @@ const createElectronActiveBoundaryPatches = ({
     };
   };
 
-  // Each blocked method keeps the return contract of the Electron API it
-  // replaces, so a target that checks the result sees an ordinary refusal.
   const blockedShellResults = {
     openExternal: () =>
       Promise.reject(new Error("External shell effects are blocked")),
@@ -371,9 +372,7 @@ const createElectronActiveBoundaryPatches = ({
       Promise.reject(new Error("External shell effects are blocked")),
     trashItem: () =>
       Promise.reject(new Error("External shell effects are blocked")),
-    // Synchronous `void`: reveals a path in the host file manager.
     showItemInFolder: () => undefined,
-    // Synchronous `boolean`: creates or replaces a Windows shortcut file.
     writeShortcutLink: () => false,
   };
 

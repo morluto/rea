@@ -17,7 +17,6 @@ import {
 import type { IdaConfiguration } from "./IdaConfiguration.js";
 import { AnalysisProtocolError } from "../domain/analysisErrorCore.js";
 
-// Diagnostic text is bounded before decoding or replacement expansion.
 export const IDA_DIAGNOSTIC_SOURCE_BYTES = 64 * 1024;
 const omittedDiagnostic = "[IDA diagnostic omitted: exceeds 65536 UTF-8 bytes]";
 
@@ -33,30 +32,21 @@ const basicPayloads = (payload: string): readonly string[] => {
   if (!/^[A-Za-z\d+/]+={0,2}$/u.test(payload)) return [];
   const octets = Buffer.from(payload, "base64");
   const canonical = octets.toString("base64");
-  // Match the supported padded/unpadded policy without accepting Buffer's
-  // permissive alphabet or discarding nonzero pad bits.
   if (
     canonical.replace(/=+$/u, "") !== payload.replace(/=+$/u, "") ||
     octets.indexOf(0x3a) < 0
   )
     return [];
-  // Basic user-id and password exclude ASCII control characters.
   if (octets.some((value) => value < 0x20 || value === 0x7f)) return [];
   const candidates = [octets.toString("latin1")];
   try {
     candidates.push(decodeStrictUtf8(octets, "preserve"));
-  } catch {
-    // Invalid UTF-8 has no decoded Unicode candidate. Exact Latin-1 preserves
-    // each octet; do not invent a replacement-character credential.
-  }
-  // The default charset is unknown. Retain both supported interpretations
-  // rather than selecting one or normalizing their configured source bytes.
+  } catch {}
   return [
     canonical,
     canonical.replace(/=+$/u, ""),
     ...candidates.flatMap((pair) => {
       const separator = pair.indexOf(":");
-      // The complete pair and password are credentials; a bare user-id is not.
       return [pair, pair.slice(separator + 1)].filter(
         (value) => value.length > 0,
       );
@@ -74,9 +64,6 @@ const authorizationPayloads = (header: string): readonly string[] => {
   if (credentials?.[1]?.toLowerCase() === "basic")
     return [payload, ...basicPayloads(payload)];
   const values = [payload];
-  // A sticky parse cannot reinterpret commas inside an incomplete quoted value.
-  // Keep complete parameters preceding malformed input; the opaque payload above
-  // remains a known credential even when the parameter grammar is not satisfied.
   const parameter =
     /[ \t,]*[!#$%&'*+.^_`|~\dA-Za-z-]+[ \t]*=[ \t]*("(?:[^"\\\r\n]|\\[^\r\n])*"|[!#$%&'*+.^_`|~\dA-Za-z-]+)[ \t]*(?:,|$)/uy;
   let cursor = 0;
@@ -106,16 +93,12 @@ const cookiePayloads = (header: string): readonly string[] =>
     if (value === undefined) return [];
     const payload =
       value.startsWith('"') && value.endsWith('"') ? value.slice(1, -1) : value;
-    // Cookie quotes wrap cookie-octets; they do not introduce escape syntax.
     if (!/^[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]+$/u.test(payload))
       return [];
     return [value, payload];
   });
 
-/** Choose one marker for this credential owner, including replacement boundaries. */
 const redactionMarker = (secrets: readonly string[]): string => {
-  // Crossing either edge of the default marker requires a square bracket.
-  // A credential wholly inside the marker must also be excluded.
   if (
     secrets.every(
       (secret) =>
@@ -128,8 +111,6 @@ const redactionMarker = (secrets: readonly string[]): string => {
   const characters = new Set<string>();
   for (const secret of secrets)
     for (const character of secret) characters.add(character);
-  // A graphic scalar absent from every credential cannot contain or connect
-  // a credential, and can be written verbatim inside a JSON string.
   const graphic = /[\p{L}\p{N}\p{P}\p{S}]/u;
   for (let point = 0x241f; point <= 0x10ffff; point++) {
     if (point >= 0xd800 && point <= 0xdfff) continue;
@@ -141,7 +122,6 @@ const redactionMarker = (secrets: readonly string[]): string => {
   );
 };
 
-/** Own configured credential interpretation for all IDA error diagnostics. */
 export const createIdaDiagnosticRedactor = (
   config?: IdaConfiguration,
 ): Readonly<{
@@ -157,7 +137,6 @@ export const createIdaDiagnosticRedactor = (
       : [];
   const values = headers.flatMap(([name, value]) => {
     if (!isTransportCredentialHeader(name)) return [];
-    // Fetch normalizes surrounding HTTP whitespace before sending headers.
     const normalized = value.replace(/^[ \t\r\n]+|[ \t\r\n]+$/gu, "");
     if (normalized.length === 0) return [];
     const field = name.toLowerCase();
@@ -188,9 +167,6 @@ export const createIdaDiagnosticRedactor = (
       ? message
       : redactIdaJsonDiagnostic(message, matches, replacement),
   );
-  // A URL may carry the same known credential in percent-encoded form. Map
-  // decoded characters back to their original spans so unrelated spelling is
-  // preserved, including mixed encoded and literal characters.
   const url = boundedDiagnostic((message) => {
     let decoded = "";
     const spans: IdaDiagnosticMatch[] = [];
@@ -279,8 +255,6 @@ export const createIdaDiagnosticRedactor = (
       return joinIdaDiagnosticParts(parts(), sourceUnits);
     },
     message(prefix, ownedBody) {
-      // Normalized wire headers and supported decoded candidates have no LF.
-      // Preserve the already-owned body without inspecting its replacement text.
       return joinIdaDiagnosticParts(
         [text(prefix), "\n", ownedBody],
         prefix.length + 1 + ownedBody.length,

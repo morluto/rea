@@ -41,7 +41,6 @@ if (!isAbsolute(process.env.REA_SIGROK_COMMAND ?? ""))
   );
 const entrypoint =
   process.argv[2] ?? fileURLToPath(new URL("./rea.mjs", import.meta.url));
-// Read host limits before acquiring the root so a failure cannot leak it.
 const verifyAddressSpace = await captureAddressSpaceVerifier(
   process.env.REA_SIGROK_COMMAND,
   process.env.REA_SIGROK_PRLIMIT_COMMAND,
@@ -62,7 +61,6 @@ const environment = {
 const client = completeEvidenceClient(
   new Client({ name: "signal-recording-verifier", version: "1" }),
 );
-// Real sigrok refusals of an unknown decoder ID must name the caller's field.
 const assertRejectedSelector = (
   response,
   operation,
@@ -80,7 +78,6 @@ const assertRejectedSelector = (
   return error;
 };
 let transport;
-// The MCP server child reads files under the root until it has exited.
 root.releaseAfter(() => client.close());
 root.releaseAfter(() => transport?.close());
 root.releaseAfter(() => commands.close());
@@ -89,7 +86,6 @@ root.releaseAfter(async () => {
   verifier = await completeVerifierRun(run);
   assertVerifierCleanupComplete(verifier.process_lineage);
 });
-// Independently synthesize 9600-baud 8N1 samples at 1 MHz.
 const uartRecording = (bytes) => {
   const lines = [
     "$timescale 1 us $end",
@@ -313,7 +309,6 @@ await withVerifierFixture(root, async () => {
   ).stdout;
   const catalogHeading = "Supported protocol decoders:\n";
   assert.ok(nativeCatalogText.includes(catalogHeading));
-  // Independent native-output oracle, without importing the production parser.
   const nativeCatalog = nativeCatalogText
     .split(catalogHeading)[1]
     .trim()
@@ -382,7 +377,6 @@ await withVerifierFixture(root, async () => {
       matching: matched.length,
       returned: page.length,
       has_more: offset + page.length < matched.length,
-      // Verified selections fit one page; the page budget is covered by boundary tests.
       record_budget_reached: false,
     });
     const flags = Object.entries(input).flatMap(([key, value]) =>

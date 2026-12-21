@@ -228,6 +228,16 @@ describe("Electron privileged scheme spreads", () => {
       "{ secure: true, notAPrivilege: true }",
       ["secure"],
     ],
+    [
+      "minified booleans",
+      "{ standard: !0, secure: !0, stream: !1, codeCache: (!0) }",
+      ["codeCache", "secure", "standard"],
+    ],
+    [
+      "negated literals",
+      '{ secure: !"", bypassCSP: !null, stream: !true, standard: !!1 }',
+      ["bypassCSP", "secure", "standard"],
+    ],
   ])("reads %s", (_name, privileges, expected) => {
     expect(privilegesOf(privileges)).toEqual(expected);
   });
@@ -242,6 +252,8 @@ describe("Electron privileged scheme spreads", () => {
       "a spread containing a getter",
       "{ ...{ get secure() { return true; } } }",
     ],
+    ["a negated unknown value", "{ secure: !0, standard: !config.plain }"],
+    ["a truthy number that is not a boolean", "{ secure: !0, standard: 1 }"],
   ])("keeps %s unknown", (_name, privileges) => {
     expect(privilegesOf(privileges)).toBeNull();
   });

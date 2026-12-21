@@ -12,14 +12,8 @@ checks them against the ITS declarations and U-Boot's printed addresses.
 `dumpimage` extracts every payload, which must equal its input before its size
 and SHA-256 enter the oracle. Each image also has SHA-256 and CRC32 hash nodes.
 
-Current REA production decodes these files correctly. The protection gap is
-specific: changing `FitStructure.fitAddress`'s accumulation from
-`(value << 32n) | BigInt(...)` to `0n | BigInt(...)` drops earlier cells. All 86
-existing tests across the structure, reader, public CLI, stdio MCP, and artifact
-comparison suites still pass: their valid two-cell address has a zero high word.
-The new compiled CLI regression fails for all three producer storage forms at
-the load/entry metadata assertions. Restoring the original source restores the
-expected addresses. This is a test contribution, not a production fix.
+The CLI regression checks load and entry addresses across all three
+producer storage forms. It catches a dropped high address cell.
 
 ## Reproduce
 

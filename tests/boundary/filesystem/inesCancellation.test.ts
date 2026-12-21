@@ -53,7 +53,6 @@ it.each(["close", "cancel"] as const)(
       await expect(entries.next()).rejects.toMatchObject({
         reason: interruption === "close" ? "unavailable" : "cancelled",
       });
-      // Close leaves the borrowed inventory descriptor with its owner.
       if (interruption === "close")
         await expect(handle.stat()).resolves.toBeDefined();
     } finally {
@@ -63,7 +62,6 @@ it.each(["close", "cancel"] as const)(
   },
 );
 
-// Complete the real I/O, then cancel while its caller is still awaiting it.
 const cancelAfterNextStat = (
   handle: FileHandle,
   controller: AbortController,
@@ -83,7 +81,6 @@ const cancelAfterNextStat = (
 
 const malformed = (format: string) => {
   if (format === "UNIF") return Buffer.from("UNIF");
-  // PRG-ROM MSB nibble 1 declares more bytes than the file holds.
   if (format === "NES 2.0") return nes2Fixture({ header: { 9: 0x01 } });
   return inesFixture().subarray(0, 20);
 };
@@ -803,8 +800,6 @@ it.each(["close", "cancel"] as const)(
         .spyOn(regularFile, "assertStableRegularFileIdentity")
         .mockImplementationOnce(async (...args) => {
           await original(...args);
-          // Let #verifySource complete its final state check, then retire the
-          // reader/caller before the awaiting open operation resumes.
           queueMicrotask(() =>
             queueMicrotask(() => {
               if (action === "close") closing = reader.close();

@@ -195,7 +195,7 @@ export const readIdaConfiguration = (
             },
           );
           if (bytes === undefined) return err(registrationTooLarge());
-          return ok(bytes.toString("utf8"));
+          return ok(bytes.toString("utf8").replace(/^\uFEFF/u, ""));
         },
       );
       if (!text.ok) return text;
