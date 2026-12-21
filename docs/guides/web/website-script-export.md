@@ -11,8 +11,13 @@ For passive MCP inspection, select `include_script_sources: true`. For scenarios
 select `capture.network.response_body: true`. When saving a passive CLI capture,
 request complete Evidence so the file contains the records needed by the exporter.
 
+Connect an existing page through [CDP](browser-observation.md). Replace
+`TARGET_ID` with a page ID from `list-browser-targets`.
+
 ```sh
-rea inspect-web-page https://example.org/ --include-script-sources --detail complete --json > capture.json
+rea list-browser-targets http://127.0.0.1:9222 --json
+rea inspect-web-page http://127.0.0.1:9222 TARGET_ID \
+  --include-script-sources --detail complete --json > capture.json
 ```
 
 In MCP, pass the capture as `capture`: the complete Evidence record, or a
