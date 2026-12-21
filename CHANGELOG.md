@@ -828,6 +828,8 @@
 
 - Run the relative path and output capture checks together in separate PowerShell sessions during Windows portable verification.
 
+- Start isolated Windows capability tests earlier to reduce idle time while keeping serial process checks in their own group.
+
 - Speed up architecture checks by skipping comment parsing in files with no comment openers.
 
 - Speed up affected-test selection by recognizing single-character punctuation directly in the source scanner.
