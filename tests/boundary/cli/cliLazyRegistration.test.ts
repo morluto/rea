@@ -299,6 +299,11 @@ const assertRootIndex = (stdout: string): void => {
 
 const LAZY_DISCOVERY_CASES: readonly LazyDiscoveryCase[] = [
   {
+    label: "root without arguments",
+    arguments: [],
+    assertOutput: assertRootHelp,
+  },
+  {
     label: "root --help",
     arguments: ["--help"],
     assertOutput: assertRootHelp,
