@@ -523,6 +523,33 @@ describe("Unproven builtin module interop", () => {
   );
 
   it.each(["__importDefault", "__importStar"])(
+    "keeps a possibly marked promise after an instance prototype change in %s",
+    (convert) => {
+      const count = (before: string, after = "") =>
+        spawns(`${TYPESCRIPT_IMPORT_DEFAULT} ${TYPESCRIPT_5_9_IMPORT_STAR}
+          async function read() {
+            const promise = import("child_process");
+            const alias = promise;
+            ${before}
+            const cp = await ${convert}(alias);
+            ${after}
+            cp.default.spawn = other;
+            require("child_process").spawn("tool");
+          }
+          read();`);
+      expect(count("")).toBe(1);
+      const replace =
+        "promise.__proto__ = {__proto__: promise.__proto__, __esModule: true};";
+      const setPrototype =
+        "Object.setPrototypeOf(promise, {__proto__: promise.__proto__, __esModule: true});";
+      expect(count(replace)).toBe(0);
+      expect(count(setPrototype)).toBe(0);
+      expect(count("", replace)).toBe(1);
+      expect(count("promise.unrelated = true;")).toBe(1);
+    },
+  );
+
+  it.each(["__importDefault", "__importStar"])(
     "settles the marked promise selected by an inline expression passed to %s",
     (convert) => {
       const source = (marker: boolean) =>
@@ -768,6 +795,22 @@ describe("Unproven builtin module interop", () => {
         `${TYPESCRIPT_4_9_IMPORT_STAR} ${change} ${convertStar} ${starRead}`,
       ),
     ).toBe(1);
+  });
+
+  it("checks a selected hasOwnProperty function's own prototype before reading call", () => {
+    const read = (before: string, after = "") =>
+      spawns(`${TYPESCRIPT_4_9_IMPORT_STAR} ${before}
+        const ns = __importStar(require("child_process"));
+        ${after} ns.spawn("tool");`);
+    expect(read("")).toBe(1);
+    const replace =
+      "Object.prototype.hasOwnProperty.__proto__ = {call() { return false; }};";
+    const setPrototype =
+      "Object.setPrototypeOf(Object.prototype.hasOwnProperty, {call() { return false; }});";
+    expect(read(replace)).toBe(0);
+    expect(read(setPrototype)).toBe(0);
+    expect(read("", replace)).toBe(1);
+    expect(read("Object.prototype.hasOwnProperty.unrelated = true;")).toBe(1);
   });
 
   it("uses the marker at conversion for binding and export provenance", () => {

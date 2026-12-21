@@ -905,16 +905,21 @@ export const createSemanticModuleInterop = (
         const selected = ["global", root, ...members];
         const readsOwnCall =
           members.at(-1) === "call" && members.at(-2) === "hasOwnProperty";
-        return (
-          !ambientPathMayObserveAt(
+        const mayObserve = (dependency: readonly string[]) =>
+          ambientPathMayObserveAt(
             state,
             capturedAt,
-            selected,
+            dependency,
             members.length === 0 ? "value" : "contents",
             (effect) =>
               insideProvenHelper(effect.node) ||
               (readsOwnCall && isObservedCallReceiver(effect, selected)),
-          ) && !opaqueCodeMayChangeGlobalRead(capturedAt, state, root)
+          );
+        return (
+          !mayObserve(selected) &&
+          (!readsOwnCall ||
+            !mayObserve([...selected.slice(0, -1), "__proto__", "call"])) &&
+          !opaqueCodeMayChangeGlobalRead(capturedAt, state, root)
         );
       })
     );
@@ -1149,13 +1154,32 @@ export const createSemanticModuleInterop = (
       return false;
     };
     for (const { binding, reference } of inputs.values()) {
-      const effects = memberSlotEffects(binding, reference, ["__esModule"], {
+      const read = {
         at: root,
-        ...(freshInScope ? { freshWithinActivation: true } : {}),
-      });
+        ...(freshInScope ? { freshWithinActivation: true as const } : {}),
+      };
+      const effects = memberSlotEffects(
+        binding,
+        reference,
+        ["__esModule"],
+        read,
+      );
+      const inherited = memberSlotEffects(
+        binding,
+        reference,
+        ["__proto__", "__esModule"],
+        read,
+      );
+      const escapesBeforeConversion = (
+        effect: JavaScriptSemanticMemberEffect,
+      ) => effect.node !== call && !settlesConversion(effect.node);
       if (
-        effects.escapeMayPrecede(
-          (effect) => effect.node !== call && !settlesConversion(effect.node),
+        effects.escapeMayPrecede(escapesBeforeConversion) ||
+        inherited.escapeMayPrecede(escapesBeforeConversion) ||
+        inherited.writes.some(
+          (effect) =>
+            !inherited.superseded(effect) &&
+            !t.isUnaryExpression(effect.node, { operator: "delete" }),
         )
       )
         return true;
