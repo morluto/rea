@@ -47,6 +47,7 @@ export const jsonByteLength = (
 ): number => {
   const text = scalarText(value);
   if (text !== undefined) return Buffer.byteLength(text, "utf8");
+  if (typeof value === "string") return measureString(value, "bytes", maximum);
   return measureJson(value, "bytes", maximum);
 };
 
@@ -73,6 +74,18 @@ const measureString = (
   return size;
 };
 
+const measureMemberString = (
+  value: string,
+  unit: "bytes" | "units",
+  remaining: number,
+): number => {
+  if (unit !== "bytes" || remaining === Number.POSITIVE_INFINITY)
+    return measureString(value, unit, remaining);
+  return value.length + 2 > remaining
+    ? value.length + 2
+    : jsonStringByteLength(value, remaining);
+};
+
 const measureJson = (
   root: unknown,
   unit: "bytes" | "units",
@@ -84,7 +97,7 @@ const measureJson = (
   let pending = root;
   while (true) {
     if (typeof pending === "string")
-      size += measureString(pending, unit, maximum - size);
+      size += measureMemberString(pending, unit, maximum - size);
     else if (isValidJsonScalar(pending)) size += String(pending).length;
     else {
       frames.push(openContainer(pending, frames.length, ancestors, false));
@@ -96,7 +109,8 @@ const measureJson = (
       if (advanceMember(frame)) {
         if (frame.written++ > 0) size++;
         if (frame.memberKey !== undefined)
-          size += measureString(frame.memberKey, unit, maximum - size) + 1;
+          size +=
+            measureMemberString(frame.memberKey, unit, maximum - size) + 1;
         if (size > maximum) return size;
         pending = frame.memberItem;
         break;

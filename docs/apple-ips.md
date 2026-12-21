@@ -132,8 +132,9 @@ there is no row at index 42. Check `coverage.type_mismatches` for
 
 ## Joining frames to the crashed Mach-O or dSYM
 
-Pass `join_path` (`--join-path` in the CLI) to select one local Mach-O
-executable or dSYM. UUID bytes in the report and the artifact's `LC_UUID` load
+Pass `join_path` (`--join-path` in the CLI) to select a local Mach-O file.
+For a dSYM bundle, select the file under `Contents/Resources/DWARF/`.
+UUID bytes in the report and the artifact's `LC_UUID` load
 commands are compared in hexadecimal, so an uppercase `dwarfdump --uuid` value
 and a lowercase report `uuid` match.
 
@@ -185,8 +186,7 @@ intact. Symbol names printed inside the report stay recorded claims. Function
 or symbol lookup at a joined static address, and matching dSYM symbol tables,
 are not performed by this step.
 
-Symbol names printed inside the report are recorded claims and are not
-verified. Linux ELF cores use the separate
+Linux ELF cores use the
 [recorded crash](guides/native/recorded-crashes.md) workflow.
 
 ## Limits and failures

@@ -195,6 +195,25 @@ that begins before the dump's first byte has no entry and is listed in
 others: partitions outside the dump or overlapping another are each reported
 while the rest stay readable.
 
+### Check how much of a partition was captured
+
+Compare the occurrence's `declared_size` with `format_metadata.size`
+before treating a slot as empty. The first counts captured bytes. The
+second comes from the partition table. For example, suppose a dump starts
+at flash address zero and the table places a 65536-byte `ota_1` partition
+at `0x30000`. All captured bytes in that partition are `0xFF`.
+
+| Dump length | `declared_size` for `partitions/ota_1.bin` | `written_bytes` | App facts  |
+| ----------- | ------------------------------------------ | --------------- | ---------- |
+| `0x30000`   | 0                                          | `null`          | No app row |
+| `0x30100`   | 256                                        | 0               | `erased`   |
+| `0x40000`   | 65536                                      | 0               | `erased`   |
+
+All three occurrences have `hash_status: "verified"` and the same
+`format_metadata.size` of 65536. Only the last dump establishes that
+the whole partition contains erased bytes. Check the entry's `limitations`
+for missing bytes before comparing slot contents across dumps.
+
 ### App partitions and the bootloader
 
 Each app partition and the bootloader region carry their entry's `path`
@@ -328,8 +347,10 @@ NVS.
 
 Artifact comparison uses each partition's `label`, `label_hex`, `type`,
 `subtype`, `flash_address`, `size` and flags as its declaration, so a
-partition that moves, changes type or flags, or is renamed with unchanged
-bytes is `changed` in `metadata`. Partitions pair by path. The root facts
+partition paired by path can report `changed` in `metadata` when those
+fields change. A rename that changes the path produces a removal and
+addition when both inventories have complete coverage. An index-based path
+can stay the same and report the new label as changed metadata. The root facts
 are not compared as a declaration: they derive from the dump's bytes, which
 content comparison covers, and from the caller's `flash_offset` and
 `partition_table_offset`, which are part of the target's identity and

@@ -27,6 +27,9 @@ set to `ines`, `failure_kind` set to `truncated` and `field` set to `header`.
 The reported offset of 0 marks the start of the header. Obtain a complete
 dump before interpreting mapper flags or extracting PRG and CHR regions.
 
+Selecting a `.nes` path reports a truncated header if the file ends after
+`N`, `NE`, or `NES`. The selected name can come from a symlink.
+
 With `detail` omitted, a successful CLI inspection can return a summary
 when the complete Evidence exceeds the
 [agent result budget](reference/limits-and-recovery.md#agent-result-budget).
@@ -86,6 +89,25 @@ After extraction, concatenate the materialized files in
 `ines.reconstruction.region_order` from the inspection inventory. Their bytes
 reproduce the input exactly. Graph path order is lexical and is not physical
 file order; use the explicit region order or source offsets.
+
+## Check memory declarations when there is no CHR file
+
+For NES 2.0, a missing CHR region tells you how much CHR-ROM was
+stored. To find the declared writable memory, run
+`rea inspect-artifact ./cartridge.nes --detail complete --json` and
+read both fields in `ines.header`. Byte 11 encodes CHR-RAM in the low
+nibble and CHR-NVRAM in the high nibble.
+
+| Byte 11 | `chr_ram_bytes` | `chr_nvram_bytes` |
+| ------- | --------------- | ----------------- |
+| `0x00`  | 0               | 0                 |
+| `0x07`  | 8192            | 0                 |
+| `0x70`  | 0               | 8192              |
+
+With one 16 KiB PRG unit, no CHR-ROM, trainer or trailing bytes, all
+three files reconstruct from `header.bin` and `prg/000.bin` alone.
+Even `verified: true` only confirms the stored bytes. The 8192-byte
+declarations add no bytes to the 16,400-byte dump.
 
 ## Diagnose a reserved-bit error at byte 13
 

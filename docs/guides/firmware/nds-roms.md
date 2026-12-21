@@ -81,6 +81,13 @@ changes, even if its stored bytes are identical. For overlays it compares
 The role repeats the member path, and the FAT file ID and overlay ID are
 layout fields excluded from metadata comparison.
 
+Compare the `sha256` of the `banner.bin` nodes even when both inventories
+report `complete` coverage. In a version `0x103` banner, bytes from
+`0x0A40` through `0x123F` inclusive fall between the CRC ranges. Changing
+one of those bytes changes the member digest without a CRC diagnostic.
+To find the digest in `rea inspect-artifact game.nds --detail complete --json`,
+match the `banner.bin` occurrence to its inventory node by `artifact_id`.
+
 ## Ranges that disagree with the file
 
 Coverage is `complete` only when the stored checksums agree, every table

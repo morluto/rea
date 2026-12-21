@@ -216,6 +216,59 @@ describe("learning a list's query", () => {
     });
   });
 
+  it.each([
+    ["作者", "分类"],
+    ["作者ID", "分类ID"],
+    ["著者名", "書名"],
+    ["क", "का"],
+    ["卷१", "卷२"],
+    ["📚", "📖"],
+    ["€", "¥"],
+    ["€_id", "¥_id"],
+    ["!", "?"],
+  ])("requires two values to connect %s with %s", (field, key) => {
+    const entities = ["red", "blue"].map((value, id) =>
+      entity({ id, [field]: value }),
+    );
+    const recorded = (name: string, ordinal: number): QueryLine => {
+      const row = entities[ordinal]!;
+      const values = new Map([[name, String(row.fields[field])]]);
+      return {
+        ordinal,
+        values,
+        listed: [row.id],
+        choices: lineChoices(values, [row.fields]),
+        entities,
+      };
+    };
+    const filter = { role: "filter", field };
+    expect(learnQuery([recorded(key, 0)])?.parameters[key]).toBeUndefined();
+    expect(
+      learnQuery([recorded(key, 0), recorded(key, 1)])?.parameters[key],
+    ).toEqual(filter);
+    expect(learnQuery([recorded(field, 0)])?.parameters[field]).toEqual(filter);
+    const alias = `${field}_id`;
+    expect(learnQuery([recorded(alias, 0)])?.parameters[alias]).toEqual(filter);
+  });
+
+  it.each([
+    ["作者", "分类"],
+    ["!", "?"],
+  ])("does not resolve a sort on %s to %s", (key, field) => {
+    const books = [
+      entity({ id: 1, [field]: "Z" }),
+      entity({ id: 2, [field]: "A" }),
+    ];
+    const sorted = (name: string) =>
+      evaluateQuery(
+        { sort: { role: "sort" } },
+        new Map([["sort", name]]),
+        books,
+      )?.page.map((row) => row.id);
+    expect(sorted(field)).toEqual(["2", "1"]);
+    expect(sorted(key)).toBeUndefined();
+  });
+
   it("adopts a filter on a field named unlike its parameter only once lines with two values agree on it", () => {
     const owner = (...lines: QueryLine[]) =>
       learnQuery(lines)?.parameters["owner"];

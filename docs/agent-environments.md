@@ -21,18 +21,16 @@ from retained Evidence. `rea environment-export` writes the same pair as a
 bundle folder; see [Export a bundle](#export-a-bundle).
 
 ```sh
-rea inspect-web-network-capture /absolute/session.har har --detail complete --format json > capture.json
-rea inspect-analysis-view view.json --format json > manifest.json
-rea environment-serve manifest.json --evidence capture.json --port 8765
+rea inspect-web-network-capture /absolute/session.har har --detail complete --format json > /absolute/capture.json
 ```
 
-The first command inspects the capture; the second projects the
-[environment manifest](guides/web/web-network-captures.md#environment-manifest) view from
-it, where `view.json` wraps the capture Evidence as the inline source:
+The first command saves complete capture Evidence. Save the following
+request as `/absolute/view.json` before projecting the
+[environment manifest](guides/web/web-network-captures.md#environment-manifest).
 
 ```json
 {
-  "source": { "kind": "inline", "evidence": { "evidence_id": "ev_…" } },
+  "source": { "kind": "evidence-file", "path": "/absolute/capture.json" },
   "view": {
     "kind": "environment-manifest",
     "template_rules": ["after-uid-literal", "opaque-token", "sibling-variance"]
@@ -40,14 +38,15 @@ it, where `view.json` wraps the capture Evidence as the inline source:
 }
 ```
 
-The third command serves that manifest from the state it derives from the
-capture; see [Serve from the state](#serve-from-the-state). Both files must
-contain complete Evidence. Use `--detail complete` to save the full capture
-even when it exceeds the output budget. Set `source.evidence` in `view.json`
-to the entire contents of `capture.json`.
-A `view.json` can also name the capture file as
-`{"kind": "evidence-file", "path": "capture.json"}`, which projects it as
-retained Evidence instead of charging the whole capture as inline input.
+Project the manifest and start the server:
+
+```sh
+rea inspect-analysis-view /absolute/view.json --format json > /absolute/manifest.json
+rea environment-serve /absolute/manifest.json --evidence /absolute/capture.json --port 8765
+```
+
+The server derives its state from the capture. See
+[Serve from the state](#serve-from-the-state).
 
 ## Build a bundle in one step
 
@@ -961,11 +960,11 @@ The state starts as a projection of recorded reads and changes only through
 served write tools and the data plane. List and document calls answer from the
 state only for the lines their views checked, and every recorded view answers
 from recordings; item calls answer for any held entity but render only the
-envelope one recording carried. Values copied outside entity objects, derived
-values and counters other than those that count a list stay as recorded, and a
-served write changes only the one entity or document it writes: side effects
-on counters, relations and copies of entities in other collections, reordering
-after an update and referential rules on delete are not modelled. An exported
+envelope one recording carried. Values copied outside entity objects, derived values and counters other than
+list counts stay as recorded. A write updates the entities or documents covered
+by that tool. The model omits secondary effects on counters, relations and
+copies in other collections. It also omits reordering after an update and
+referential rules on delete. An exported
 bundle carries no state file: its server derives the state at startup, as the
 export does to predict what it serves.
 
@@ -1093,7 +1092,7 @@ captured application and must not be published without the rights to it.
 
 ## Measure fidelity against the application
 
-An environment agrees with its own capture by construction. What matters to an agent is how it answers the calls the
+An environment can be compared with the recorded requests and responses. What matters to an agent is how it answers the calls the
 capture did not make, what it shows after a write, and how it fails. `rea environment-compare` measures that against the
 application itself:
 

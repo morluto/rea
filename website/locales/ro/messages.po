@@ -5408,16 +5408,6 @@ msgctxt "page:get-started/index.html"
 msgid "All supported clients and setup IDs"
 msgstr "Toți clienții acceptați și ID-urile lor de configurare"
 
-#: website/public/get-started/index.html:686
-msgctxt "page:get-started/index.html"
-msgid "Client"
-msgstr "Client"
-
-#: website/public/get-started/index.html:687
-msgctxt "page:get-started/index.html"
-msgid "Setup ID"
-msgstr "ID de configurare"
-
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/client-configuration.md" >
 #. {ph1}: </a >
@@ -6012,48 +6002,6 @@ msgstr ""
 " Alege o interfață grafică atașată, cu fișierul binar original deschis, sau "
 "un supervizor headless care deschide o bază de date privată."
 
-#: website/public/get-started/index.html:1348
-msgctxt "page:get-started/index.html"
-msgid ""
-"Verified profiles include the Windows legacy GUI and headless supervisor, "
-"plus a macOS arm64 headless supervisor with IDA Professional 9.1. The "
-"optional native GUI bridge has its own version and platform requirements."
-msgstr ""
-"Profilurile verificate includ interfața grafică legacy pentru Windows și "
-"supervizorul headless, plus un supervizor headless pentru macOS arm64 cu IDA"
-" Professional 9.1. Puntea opțională pentru interfața grafică nativă are "
-"propriile cerințe de versiune și platformă."
-
-#. {ph0}: <a
-#. href="https://github.com/morluto/rea/blob/main/CONTRIBUTING.md#development-
-#. setup" >
-#. {ph1}: </a >
-#. {ph2}: <code>6.4.0</code>
-#: website/public/get-started/index.html:1354
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"The macOS headless profile and native GUI bridge require a {ph0}REA source "
-"build{ph1} or a release containing those changes. npm {ph2} does not include"
-" them."
-msgstr ""
-"Profilul headless pentru macOS și puntea pentru interfața grafică nativă "
-"necesită o {ph0}compilare REA din sursă{ph1} sau o versiune care include "
-"aceste modificări. Pachetul npm {ph2} nu le include."
-
-#. {ph0}: <code>node scripts/rea.mjs doctor --provider ida --json</code>
-#. {ph1}: <code>node scripts/rea.mjs setup</code>
-#. {ph2}: <code>npx</code>
-#: website/public/get-started/index.html:1363
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"From the built checkout, run {ph0} and {ph1} instead of the {ph2} commands "
-"below."
-msgstr ""
-"Din copia locală compilată, rulează {ph0} și {ph1} în loc de comenzile {ph2}"
-" de mai jos."
-
 #: website/public/get-started/index.html:1370
 msgctxt "page:get-started/index.html"
 msgid "Prepare the IDA registration file"
@@ -6085,22 +6033,6 @@ msgid ""
 msgstr ""
 "Pentru un supervizor headless care oferă {ph0}, {ph1} și {ph2}, fișierul "
 "poate arăta așa:"
-
-#. {ph0}: <code>command</code>
-#. {ph1}: <code>args</code>
-#. {ph2}: <code>env</code>
-#: website/public/get-started/index.html:1401
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"For an attached legacy 1.4.0 GUI server, copy its working {ph0}, {ph1} and "
-"optional {ph2} into the file. Open the original binary in IDA and start its "
-"upstream plugin before asking REA to inspect it."
-msgstr ""
-"Pentru un server GUI legacy 1.4.0 atașat, copiază în fișier valorile "
-"funcționale {ph0}, {ph1} și, opțional, {ph2}. Deschide fișierul binar "
-"original în IDA și pornește pluginul upstream înainte de a-i cere lui REA "
-"să-l inspecteze."
 
 #: website/public/get-started/index.html:1443
 msgctxt "page:get-started/index.html"
@@ -14654,7 +14586,7 @@ msgstr ""
 
 #. {ph0}: <a href="https://github.com/scaleapi/agentenv-framework#install" >
 #. {ph1}: </a >
-#. {ph2}: <code>0.9.1334</code>
+#. {ph2}: <code>0.9.1431</code>
 #: website/public/guides/rl-environments/index.html:315
 #, python-brace-format
 msgctxt "page:guides/rl-environments/index.html"
@@ -15291,35 +15223,6 @@ msgstr ""
 "Înregistrat cu REA 4.1.0 pe o versiune anterioară a exemplului de mai jos. "
 "Renderer-ul s-a schimbat între timp; locațiile în sursă înregistrate "
 "însoțesc constatările despre API, canal și handler."
-
-#. {ph0}: <code>--client</code>
-#: website/public/get-started/index.html:678
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"Use the ID with {ph0} when choosing a client explicitly. These clients are "
-"supported in npm 6.8.0 and later."
-msgstr ""
-"Folosește ID-ul cu {ph0} când alegi explicit un client. Acești clienți sunt "
-"acceptați în npm 6.8.0 și versiunile ulterioare."
-
-#. {ph0}: <code>droid</code>
-#. {ph1}: <code>dsh</code>
-#. {ph2}: <code>kimi</code>
-#. {ph3}: <code>qoder</code>
-#. {ph4}: <code>trae</code>
-#. {ph5}: <code>workbuddy</code>
-#. {ph6}: <code>zcode</code>
-#. {ph7}: <code>freebuff</code>
-#: website/public/get-started/index.html:794
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or "
-"later. {ph7} requires npm 6.8.0 or later."
-msgstr ""
-"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} și {ph6} necesită npm 6.5.0 sau o "
-"versiune ulterioară. {ph7} necesită npm 6.8.0 sau o versiune ulterioară."
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
@@ -18651,6 +18554,75 @@ msgstr ""
 msgctxt "page:guides/javascript/index.html"
 msgid "Trace the export channel"
 msgstr "Urmărește canalul de export"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid "Client"
+#~ msgstr "Client"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid "Setup ID"
+#~ msgstr "ID de configurare"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "Verified profiles include the Windows legacy GUI and headless supervisor, "
+#~ "plus a macOS arm64 headless supervisor with IDA Professional 9.1. The "
+#~ "optional native GUI bridge has its own version and platform requirements."
+#~ msgstr ""
+#~ "Profilurile verificate includ interfața grafică legacy pentru Windows și "
+#~ "supervizorul headless, plus un supervizor headless pentru macOS arm64 cu IDA"
+#~ " Professional 9.1. Puntea opțională pentru interfața grafică nativă are "
+#~ "propriile cerințe de versiune și platformă."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "The macOS headless profile and native GUI bridge require a {ph0}REA source "
+#~ "build{ph1} or a release containing those changes. npm {ph2} does not include"
+#~ " them."
+#~ msgstr ""
+#~ "Profilul headless pentru macOS și puntea pentru interfața grafică nativă "
+#~ "necesită o {ph0}compilare REA din sursă{ph1} sau o versiune care include "
+#~ "aceste modificări. Pachetul npm {ph2} nu le include."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "From the built checkout, run {ph0} and {ph1} instead of the {ph2} commands "
+#~ "below."
+#~ msgstr ""
+#~ "Din copia locală compilată, rulează {ph0} și {ph1} în loc de comenzile {ph2}"
+#~ " de mai jos."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "For an attached legacy 1.4.0 GUI server, copy its working {ph0}, {ph1} and "
+#~ "optional {ph2} into the file. Open the original binary in IDA and start its "
+#~ "upstream plugin before asking REA to inspect it."
+#~ msgstr ""
+#~ "Pentru un server GUI legacy 1.4.0 atașat, copiază în fișier valorile "
+#~ "funcționale {ph0}, {ph1} și, opțional, {ph2}. Deschide fișierul binar "
+#~ "original în IDA și pornește pluginul upstream înainte de a-i cere lui REA "
+#~ "să-l inspecteze."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "Use the ID with {ph0} when choosing a client explicitly. These clients are "
+#~ "supported in npm 6.8.0 and later."
+#~ msgstr ""
+#~ "Folosește ID-ul cu {ph0} când alegi explicit un client. Acești clienți sunt "
+#~ "acceptați în npm 6.8.0 și versiunile ulterioare."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or "
+#~ "later. {ph7} requires npm 6.8.0 or later."
+#~ msgstr ""
+#~ "{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} și {ph6} necesită npm 6.5.0 sau o "
+#~ "versiune ulterioară. {ph7} necesită npm 6.8.0 sau o versiune ulterioară."
 
 #, python-brace-format
 #~ msgctxt "page:guides/javascript/index.html"

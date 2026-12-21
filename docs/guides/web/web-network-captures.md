@@ -72,6 +72,16 @@ to `null`. Check the row's `redactions` for `/request/url` and
 `/request/queryString/0/value` to distinguish these exclusions from
 missing data.
 
+Check how each field spells the value. If the query array stores
+`sample phrase` and the URL contains `?q=sample%20phrase`, passing only
+`--sensitive-value 'sample phrase'` clears the array value and leaves
+the encoded URL visible. Supply both spellings and verify both pointers
+before sharing the result.
+
+```sh
+rea inspect-web-network-capture session.har har --sensitive-value 'sample phrase' --sensitive-value 'sample%20phrase' --detail complete --json
+```
+
 Views do not reopen the file or rerun its decoder. They remain historical
 Evidence if the source changes or disappears; inspect the capture again to
 observe new bytes.
@@ -159,8 +169,16 @@ adds a record limitation that the server address is unknown. Other producers'
 empty addresses remain validation failures.
 The observed Playwright 1.64.1 and 1.65.1 profiles can retain `-1` for mandatory
 timings on failed requests. REA keeps those values and the failure, replacing
-`-1` with zero only in the disposable validation copy when `_failureText` is
-nonempty.
+`-1` with zero only in the disposable validation copy when
+`response._failureText` is nonempty.
+
+A request can fail after the headers arrive. For example, a Playwright
+1.65.1 entry can report `response.status: 200` alongside
+`response._failureText: "net::ERR_CONTENT_LENGTH_MISMATCH"` and
+`timings.receive: -1`. Check the record's `limitations` before treating the
+transfer as complete or counting the receive time as zero. With an empty
+failure string, the same timing fails validation at
+`/log/entries/0/timings/receive` for the first entry.
 
 Native mitmproxy decoding requires a caller-supplied **mitmdump 12.3.1 on
 Linux**. Set its absolute executable path:
@@ -488,6 +506,16 @@ them by record and side. Names do not establish sensitivity, so nothing is exclu
 them; declare the values as sensitive to exclude them. Other capture formats
 are not scanned.
 
+When a HAR request records both `postData.text` and `postData.params`,
+the name scan uses one representation. For example, suppose the first
+request has `mimeType: "application/json"` and a parameter named
+`api_key` with a nonempty value. With `text: ""`, the scan falls back
+to the parameter list and reports `record 0 request /api_key`. With
+`text: "{}"`, it scans the JSON object instead. The parameter remains
+in `normalized_result.records[0].reported.request.postData.params`
+even though it no longer triggers a warning. Review both representations
+before sharing a capture.
+
 Historical evidence does not prove runtime attribution, execution or deployment
 authenticity. Mitmproxy messages are upstream-assembled messages, not recovered
 wire fragments. Native dictionary duplicate keys have the unchanged upstream
@@ -700,13 +728,6 @@ CLI uses the same comparison and standard Evidence publication. Put
 `application`, `capture` and optional `origin` in the input JSON; delivery uses
 flags.
 
-MCP defaults to `detail: "summary"`. It retains the complete comparison and
-returns counts and source coverage instead of the full report; page the
-retained parent through `inspect_analysis_view` kind `endpoint-comparison`
-collections `static-endpoints`, `observed-groups` and `matches`. An explicit
-`view` overrides `detail` and returns that page in the first call.
-`detail: "complete"` returns all facts inline.
-
 On the CLI, omitting `--detail` applies the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
 Complete Evidence returns inline when it fits. A larger result returns
@@ -874,9 +895,9 @@ accompanies so tool names match; the view groups records the same way.
 }
 ```
 
-Records on the primary origin are ordered by recorded start time, or by record
-order when any start time is missing (`timeline`), as for a
-`capture_browser_scenario` parent. A `POST`, `PUT`, `PATCH` or `DELETE` with a
+The `timeline` field reports which order REA used for the primary origin.
+HAR and browser scenario captures use recorded start times when all relevant
+records have one. Otherwise REA uses record order. A `POST`, `PUT`, `PATCH` or `DELETE` with a
 2xx or 3xx status, or no status, may change state, unless it is a `POST` whose
 path has a segment such as `search`, `query`, `list`, `find`, `fuzzy`,
 `count` or `stats`, which queries state instead. A type's state comes from its
@@ -1112,6 +1133,12 @@ entity the plan rebuilds, whether or not it sent the reference member, is
 `unexplained-change`. So is a create that left out an echoed member yet shows a
 value different from the learned default, or that stored a field no rule writes
 otherwise than the plan keeps it.
+
+If several request fields produce the same slug after conversion, their
+order cannot establish which one supplied it. When no higher-priority rule
+explains the value, a create keeps all candidate inputs fixed. An update
+that needs the ambiguous rule stays unexplained.
+
 A `composed` string is literal text and parts read from the fields other rules
 write: a field's value, its slug, or a clock's calendar digits
 (`YYYYMMDDhhmmss`, `YYYYMMDD`, `YYYY-MM-DD` or `YYYY/MM/DD`, in the clock's
@@ -1203,7 +1230,13 @@ the writes that changed its entity or collection since it was last read, less
 those whose entity a read since showed absent, which no longer count for the
 collection; a mismatch contradicts them, or, when an unmodelled write came after them, is
 checked only on the members they sent; a mismatch no write explains marks the related writes since as
-`side-effect`. A plan is `served` when a read confirmed it and none
+`side-effect`. A numeric response member that happens to equal the target ID
+of a single-item update or delete could also be a count. To use it as an
+ID, the simulator needs matching values for at least two distinct targets
+and no conflicting reply among the single-item writes it applied.
+Without that evidence, an otherwise eligible plan stays `unconfirmed`.
+
+A plan is `served` when a read confirmed it and none
 contradicted it; otherwise its `reason` is the first of its build reason
 (`no-call`, `body-unusable`, `no-observation`, `unexplained-change`),
 `contradicted` (with `contradicted_by`), `side-effect`, `unconfirmed` and `incomplete-entities` (an update or delete that answers with the entity, when no initial entity holds every field its recorded answer shows but those only later reads showed, counting for an update the fields its rules write, so it could answer only for entities the environment created). An otherwise served plan whose learned rules generate clock values is withheld with `unknown-clock` when no global clock start is established; its learned rules and confirming reads remain retained.
@@ -1377,6 +1410,15 @@ by null; there is no single events pointer shared by all traces.
 | FIN final sizes                     | Reported offset plus length where FIN is true; multiple conflicting sizes remain visible. A final size does not establish complete coverage or a received body.                                                                                                               |
 | Incomplete fact records             | Ordinals with omitted/redacted interpretable frame metadata, including an unknown STREAM FIN; usable fields such as known ranges in that record survive. An empty list does not establish complete logging or capture.                                                        |
 | HTTP bodies and causality           | `body_bytes: "not-reported"`; lengths and headers are metadata, with no reconstructed body, hash, timing causality or live process attribution.                                                                                                                               |
+
+When comparing `qlog.traces[].loss_declarations` within one trace,
+check `packet_number_space` alongside `packet_number.value`. For example,
+the same number `"7"` can occur in an Initial, a Handshake and a 0-RTT
+loss declaration. Their spaces are `initial`, `handshake` and
+`application`, respectively. Grouping by number alone would collapse
+three distinct packets. Grouping by `packet_type` would split the
+`application` space because both `0RTT` and `1RTT` use it. Keep
+`record_ordinal` to locate each original declaration.
 
 If a STREAM frame appears in an event but its stream is missing from
 `qlog.traces[].streams`, check the event ordinal in `incomplete_fact_records`.

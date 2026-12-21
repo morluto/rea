@@ -889,3 +889,116 @@ it("keeps decoded descriptors when a later descriptor is malformed", () => {
   expect(metadata.signatures_verified).toBe(false);
   expect(metadata.rollback_index).toBe("0");
 });
+
+it("reports overlapping hash and signature ranges inside the authentication block", () => {
+  const bytes = Buffer.concat([
+    androidVbmetaHeader({
+      authenticationDataBlockSize: 64,
+      hashOffset: 0,
+      hashSize: 32,
+      signatureOffset: 16,
+      signatureSize: 32,
+    }),
+    Buffer.alloc(64, 0xab),
+  ]);
+  const overlapping = parsed(bytes);
+  expect(overlapping.authenticationAccounted).toBe(false);
+  expect(overlapping.auxiliaryAccounted).toBe(true);
+  expect(overlapping.limitations).toContain(
+    "1 declared vbmeta authentication range(s), the first at file offset 272, overlap bytes already claimed by another declared authentication range.",
+  );
+  expect(overlapping.limitations).toContain(
+    "16 byte(s) in 1 range(s), the first at file offset 304, inside the vbmeta authentication block belong to neither the declared hash nor signature range and contain non-NUL data.",
+  );
+
+  const zeroTail = Buffer.from(bytes);
+  zeroTail.fill(0, 256 + 48, 256 + 64);
+  const overlapOnly = parsed(zeroTail);
+  expect(overlapOnly.authenticationAccounted).toBe(false);
+  expect(overlapOnly.limitations).toContain(
+    "1 declared vbmeta authentication range(s), the first at file offset 272, overlap bytes already claimed by another declared authentication range.",
+  );
+  expect(
+    overlapOnly.limitations.some((line) => line.includes("non-NUL data")),
+  ).toBe(false);
+});
+
+it("reports undeclared nonzero gap and trailing bytes inside the authentication block", () => {
+  const auth = Buffer.alloc(128, 0);
+  auth.fill(0x11, 0, 32);
+  auth.fill(0x5a, 32, 48);
+  auth.fill(0x22, 48, 64);
+  auth.fill(0x7e, 64, 128);
+  const bytes = Buffer.concat([
+    androidVbmetaHeader({
+      authenticationDataBlockSize: 128,
+      hashOffset: 0,
+      hashSize: 32,
+      signatureOffset: 48,
+      signatureSize: 16,
+    }),
+    auth,
+  ]);
+  const image = parsed(bytes);
+  expect(image.authenticationAccounted).toBe(false);
+  expect(image.auxiliaryAccounted).toBe(true);
+  expect(image.limitations).toContain(
+    "80 byte(s) in 2 range(s), the first at file offset 288, inside the vbmeta authentication block belong to neither the declared hash nor signature range and contain non-NUL data.",
+  );
+});
+
+it("keeps zero-padded authentication blocks and zero-size ranges accounted", () => {
+  const padded = parsed(
+    buildAndroidVbmeta({
+      hash: Buffer.alloc(32, 0x11),
+      signature: Buffer.alloc(16, 0x22),
+    }),
+  );
+  expect(padded.authenticationAccounted).toBe(true);
+  expect(padded.limitations).toEqual([
+    ANDROID_VBMETA_LIMITATIONS.unverified,
+    ANDROID_VBMETA_LIMITATIONS.untrusted,
+  ]);
+
+  const emptySignatureInsideHash = parsed(
+    buildAndroidVbmeta({
+      hash: Buffer.alloc(32, 0x11),
+      header: { signatureOffset: 16, signatureSize: 0 },
+    }),
+  );
+  expect(emptySignatureInsideHash.authenticationAccounted).toBe(true);
+  expect(emptySignatureInsideHash.limitations).toEqual([
+    ANDROID_VBMETA_LIMITATIONS.unverified,
+    ANDROID_VBMETA_LIMITATIONS.untrusted,
+  ]);
+
+  const allZeroBlock = parsed(
+    Buffer.concat([
+      androidVbmetaHeader({ authenticationDataBlockSize: 64 }),
+      Buffer.alloc(64, 0),
+    ]),
+  );
+  expect(allZeroBlock.authenticationAccounted).toBe(true);
+  expect(allZeroBlock.limitations).toEqual([
+    ANDROID_VBMETA_LIMITATIONS.unverified,
+    ANDROID_VBMETA_LIMITATIONS.untrusted,
+  ]);
+
+  const reversedAdjacent = parsed(
+    Buffer.concat([
+      androidVbmetaHeader({
+        authenticationDataBlockSize: 64,
+        hashOffset: 32,
+        hashSize: 32,
+        signatureOffset: 0,
+        signatureSize: 32,
+      }),
+      Buffer.alloc(64, 0xaa),
+    ]),
+  );
+  expect(reversedAdjacent.authenticationAccounted).toBe(true);
+  expect(reversedAdjacent.limitations).toEqual([
+    ANDROID_VBMETA_LIMITATIONS.unverified,
+    ANDROID_VBMETA_LIMITATIONS.untrusted,
+  ]);
+});

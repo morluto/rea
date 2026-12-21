@@ -105,6 +105,14 @@ V8 Inspector targets whose protocol type is `node` use JavaScript asset/module
 candidates for their verified entry location. A target-only correspondence does
 not mark that script loaded; load-state evidence requires a script observation.
 
+For example, observe a Node target waiting at `--inspect-brk` before
+the entry script runs. Even with `summary.runtime_scripts` above zero,
+`summary.static_loaded` can be zero. Check `normalized_result.reconciliations`
+for a `matched` row with `entity_kind: "script"` for the entry asset.
+A `matched` row with `entity_kind: "target"` alone identifies the entry
+location. To observe the running script, start the same example with
+`--inspect` and reconcile a fresh observation.
+
 1. A captured-source SHA-256 plus one matching mapped location yields
    a content-and-location match.
 2. When no static candidate exists at a mapped location, one unique exact
@@ -153,6 +161,15 @@ classification:
   unknown even when another prefix in the same static layer was observed.
   Nodes beneath a mapped artifact prefix also stay unknown when a runtime
   script or worker under that mapping has no artifact path.
+
+Before attributing a `loaded` asset to a particular build, check the
+corresponding `script` row in `normalized_result.reconciliations`. For
+example, capture a Node process with `observe-javascript-runtime`, then
+replace `main.mjs` at the same path before static analysis. The new asset
+can still appear as `loaded` in `static_load_states`. A row with
+`basis: "artifact-path"`, `reason: "unique-location-match"` and
+`confidence: "medium"` establishes only the path correspondence. The
+Inspector observation does not establish which file contents ran.
 
 Script inventory completeness remains a separate reported fact. Unavailable,
 truncated, or attach-limited worker inventory prevents negative code-presence

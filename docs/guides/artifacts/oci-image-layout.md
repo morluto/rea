@@ -11,22 +11,29 @@ registry.
 rea inspect-oci-image-layout /absolute/path/to/busybox.oci --json
 ```
 
-With `detail` omitted, the CLI returns the complete report inline when it
-fits the [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
-MCP uses the same budget when the session retains Evidence and offers
-`inspect_analysis_view` for paging. Other MCP sessions return complete
-Evidence subject to the transport limit.
-
-If the complete report exceeds the budget, a summary can be returned when it
-fits and can be retained. It includes layout identity, coverage, and counts
-of indexes, images, blobs, findings and limitations. If the summary is withheld,
-the CLI prints the delivery facts and MCP returns `resource_constraint` with
-the paging call at `details.reported_limits.agent_budget.next`.
+The summary includes layout identity, coverage, and counts of indexes,
+images, blobs, findings and limitations. The
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
+controls automatic delivery on the CLI and on MCP sessions with retention
+and paging.
 
 Follow `delivery.next` when present to page the retained report. If the CLI
 returns `delivery.retained: "not-retained"`, use `delivery.rerun.retained` to
-rerun and save the report, or `delivery.rerun.complete` to rerun and print it
-inline.
+rerun and save a new report, or `delivery.rerun.complete` to rerun and print
+it inline. Both commands read the layout again.
+
+If you saved the original JSON reply as `reply.json`, check whether a
+complete rerun produced the same Evidence before combining the results.
+
+```sh
+rea inspect-oci-image-layout ./busybox.oci --detail complete --json > rerun.json &&
+  jq -e --slurpfile original reply.json '.evidence_id == $original[0].delivery.evidence_id' rerun.json
+```
+
+A changed layer can leave `normalized_result.artifact.snapshot_sha256`
+unchanged. For example, replacing one byte of a verified layer while
+keeping its original filename and descriptors produces a `digest_mismatch`
+finding and a different Evidence ID. The check above then prints `false`.
 
 For explicit CLI summary delivery, combine `--detail summary` with
 `--evidence_output` to save the complete report as a bundle. Read it later

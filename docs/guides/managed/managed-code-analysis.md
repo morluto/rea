@@ -6,13 +6,16 @@ builds, and connect declared native calls to supplied native-analysis evidence.
 CIL is Common Intermediate Language, the instruction format used by managed
 assemblies.
 
-The seven shipped tools are:
+The canonical tool inventory is the
+[build-generated catalog](../../reference/mcp-contracts.md#generated-catalog).
 
 | Task                                                                        | MCP tool                            |
 | --------------------------------------------------------------------------- | ----------------------------------- |
 | Identify an artifact and its managed deployment form                        | `inspect_managed_artifact`          |
 | Inspect types, signatures, method bodies, calls, and field access           | `inspect_managed_members`           |
 | List declared native calls and native implementation indicators             | `inspect_managed_native_boundaries` |
+| Inventory enums, enum arguments, and GUID literals                          | `inventory_managed_features`        |
+| Recover embedded Protobuf descriptors                                       | `recover_protobuf_descriptors`      |
 | Compare members across builds and map build-local tokens                    | `compare_managed_members`           |
 | Check native call declarations against supplied export or function evidence | `verify_managed_native_boundaries`  |
 | Import decompiled code against verified static member identities            | `import_managed_reconstruction`     |
@@ -22,9 +25,6 @@ Each has a matching CLI command: replace underscores with hyphens and prefix
 the name with `rea`, for example `rea inspect-managed-artifact`.
 Native-body bridge mapping and managed runtime execution are outside the
 current tool set.
-
-The canonical tool inventory is the
-[build-generated catalog](../../reference/mcp-contracts.md#generated-catalog).
 
 ## Inspect an assembly
 
@@ -173,9 +173,9 @@ rejects selected summary before analysis; complete delivery remains available.
 
 ### Member summary and retained member rows
 
-`type_names` narrows every collection: `member_refs` to the MemberRef rows the
-selected method bodies use, and `exported_types` to rows whose full name was
-selected. Complete delivery of a whole assembly can still be megabytes, so an
+`type_names` narrows the member inventory. It keeps MemberRef rows used by
+selected method bodies and exported types with a selected full name.
+Unresolved TypeDef coordinates still cover the assembly-wide name scan. Complete delivery of a whole assembly can still be megabytes, so an
 omitted `detail` uses the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
 described above. In MCP, select
@@ -201,7 +201,8 @@ rows with view kind `managed-members`:
 ```
 
 Collections are `types`, `exported_types`, `fields`, `methods`, `member_refs`,
-`call_edges`, `field_accesses` and `user_strings` (the literals). Each page names
+`call_edges`, `field_accesses`, `user_strings` and `unresolved_definitions`.
+Use only `offset` and `limit` to page `unresolved_definitions`. Each page names
 its collection, retains original rows, order, tokens, signatures and body facts,
 and carries the source selection and coverage; `user_strings` pages carry the
 literal pool's own coverage. Evidence whose member decoding exceeded capacity
@@ -328,11 +329,12 @@ is retained in the classification evidence list.
 
 The static provider defaults to a 128 MiB eagerly retained PE snapshot and a
 separate conservative 64 MiB budget for metadata, CIL decoding and projected
-inspection records. All three static inspection tools accept
-`max_snapshot_bytes` and `max_metadata_representation_bytes` as positive safe
-integers in bytes. CLI inspection and path comparison expose
-`--max-snapshot-bytes` and `--max-metadata-representation-bytes`. An omitted
-value keeps its default; explicit values apply to that call without a restart.
+inspection records. The static inspection tools and Protobuf descriptor
+recovery accept `max_snapshot_bytes` and `max_metadata_representation_bytes`
+as positive safe integers in bytes. Their CLI commands and path comparison
+expose `--max-snapshot-bytes` and `--max-metadata-representation-bytes`.
+An omitted value keeps its default. Explicit values apply to that call without
+a restart.
 
 Snapshot refusal names its selected byte budget and tells the caller to raise
 it for the same complete file. Representation exhaustion retains partial or
@@ -678,12 +680,11 @@ score and remains ambiguous when the evidence does not distinguish them. The
 digest does not itself remap metadata tokens.
 
 Matched methods also compare aligned references. `call-shape` and
-`field-shape` report opcode and operand-kind differences; `call-target` and
-`field-target` report differences in the observed target declaring type or
-name from `call_edges` and `field_accesses`. Target tokens remain build-local
-and are not compared across artifacts. Missing or unaligned edges and missing
-target names leave that facet unknown; equal names do not establish overload
-identity or runtime dispatch. `exception-shape` compares clause flags and
+`field-shape` report opcode and operand-kind differences. `call-target`
+and `field-target` compare resolved member identities from `call_edges` and
+`field_accesses`. Within the same artifact they can also match the same
+metadata row. Across artifacts, tokens and display names alone cannot
+establish target identity. Missing or unaligned edges leave it unknown. `exception-shape` compares clause flags and
 ranges. `exception-target` compares the nested nominal catch-type name digest;
 for resolved TypeDefs it also compares the enclosing assembly identity. A
 different known name or assembly scope establishes a change. Equal TypeRef

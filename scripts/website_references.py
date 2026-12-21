@@ -12,6 +12,9 @@ import yaml
 from website import HeadTitleParser, is_css_style, link_relations
 
 
+HTML_IDREF_TOKENS = re.compile(r"[^ \t\n\r\f]+")
+
+
 def valid_html_id(identifier):
     return bool(identifier) and not re.search(r"[ \t\n\r\f]", identifier)
 
@@ -236,7 +239,10 @@ def render_markdown(tokens):
     return _MARKDOWN.renderer.render(tokens, _MARKDOWN.options, {})
 
 
-SVG_FRAGMENT_ELEMENTS = ("use", "linearGradient", "radialGradient", "pattern", "textPath", "mpath", "feImage")
+SVG_FRAGMENT_ELEMENTS = (
+    "use", "linearGradient", "radialGradient", "pattern", "textPath", "mpath", "feImage",
+    "animate", "animateMotion", "animateTransform", "set", "filter",
+)
 SVG_FRAGMENT_TAGS = frozenset(f"{{http://www.w3.org/2000/svg}}{tag}" for tag in SVG_FRAGMENT_ELEMENTS)
 
 SVG_FILE_ELEMENTS = ("image", "feImage", "script")
@@ -327,16 +333,17 @@ def svg_presentation_urls(attributes):
 
 def svg_css_targets(root):
     namespace = "{http://www.w3.org/2000/svg}"
+    html_style = "{http://www.w3.org/1999/xhtml}style"
     for element in root.iter():
-        if not element.tag.startswith(namespace):
-            continue
-        if element.tag == namespace + "style" and is_css_style(element.attrib):
+        in_svg = element.tag.startswith(namespace)
+        if element.tag in (namespace + "style", html_style) and is_css_style(element.attrib):
             yield from css_targets("".join(element.itertext()))
         if style := element.get("style"):
             for reference, fragment in svg_style_targets(style):
                 yield reference, fragment, False
-        for reference, fragment in svg_presentation_targets(element.attrib):
-            yield reference, fragment, False
+        if in_svg:
+            for reference, fragment in svg_presentation_targets(element.attrib):
+                yield reference, fragment, False
 
 
 def svg_css_references(root):

@@ -20,6 +20,27 @@ requires an absolute filesystem path and preserves that exact selection:
 }
 ```
 
+## Locate a renamed bytecode file
+
+If directory inspection suggests `inspect_python_pyc`, use the member's
+inventory path even if it lacks a `.pyc` suffix. For example, suppose a
+build recorded `build/old_name.py` in a module's code objects and the
+compiled file was later saved as `cache/renamed.data`.
+
+```sh
+rea inspect-artifact ./cache --detail complete --json |
+  jq -r '.normalized_result.substeps[] | select(.operation == "inventory_artifact")
+    | .evidence.normalized_result.occurrences[]
+    | select(.artifact_format == "python-pyc") | .logical_path'
+rea inspect-python-pyc ./cache/renamed.data --detail complete --json |
+  jq '.normalized_result | {path: .artifact.path, recorded: .code_objects[0].filename}'
+```
+
+The first command lists `renamed.data` relative to the inspected directory.
+The second shows the selected file's path alongside `build/old_name.py`.
+The recorded filename comes from the compiler and need not exist on the
+machine where you inspect the file.
+
 ## Selected code objects
 
 With `detail` omitted, the CLI returns complete Evidence inline when it fits the
@@ -137,6 +158,23 @@ filename, the signed 32-bit `co_firstlineno` value, argument counts, flags,
 names, locals (or `localsplusnames` on 3.11+), const
 summaries, and bytecode length plus SHA-256.
 
+A matching `bytecode.sha256` can hide a change in a function's return
+value. For example, compile two versions of `color.py` with CPython
+3.12.15. The only function, `color()`, returns `"red"` in the first
+version and `"blue"` in the second. Save the two compiled files under
+different names.
+
+```sh
+rea inspect-python-pyc red.pyc --detail complete --json
+rea inspect-python-pyc blue.pyc --detail complete --json
+```
+
+Find `color` in `normalized_result.code_objects`. Both rows have
+`bytecode.bytes: 4` and the same `bytecode.sha256`. The instructions
+reference the same constant slot, but `consts[1].value` changes from
+`"red"` to `"blue"`. Compare the constants alongside the bytecode
+before treating two implementations as equivalent.
+
 CPython 3.14 marshals folded slice subscripts such as `a[1:10:2]` as slice
 constants. They are summarized as `slice`, walked for nested code like other
 containers, and compare as CPython slices do: through their start, stop, and
@@ -182,6 +220,17 @@ allowance and its effective bound in `details.reported_limits.boundary` and
 `details.reported_limits.maximum`. A derived budget reports its own name and
 maximum. For example, `nested_code_steps` reports the product of
 `max_objects` and `max_depth`, and recovery names both caller controls.
+
+For a `--max-objects` refusal, distinguish the two maxima. With
+`--max-objects 12`, `details.reported_limits.maximum` is 12, the bound
+used for that inspection. `details.limit.maximum` is 65536, the largest
+setting the command accepts. Neither tells you the total object count
+when `details.limit.required_value` is absent.
+
+The budget counts marshal objects, including those inside a single code
+object. For example, a CPython 3.9.6 cache compiled from `x=42` failed
+at 12 but succeeded at 13. Its `normalized_result.coverage` reported
+`objects: 13` and `code_objects: 1`.
 
 Decode-limit failures are deterministic:
 the recovery action names the selected field and CLI option, its effective

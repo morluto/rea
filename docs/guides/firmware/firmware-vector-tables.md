@@ -43,7 +43,8 @@ reset, fault, timer, and peripheral interrupt vectors rather than a hosted
 - Decode Atmel AVR (`avr`) flash interrupt vectors with 2-byte or 4-byte slots.
   A padded `RJMP` can look like two short slots with an empty interrupt.
   When the width is ambiguous, REA reports only RESET. Use the device layout
-  to set both `avr_slot_bytes` and `max_entries` (including RESET). This also
+  to set both `avr_slot_bytes` (CLI `--avr-slot-bytes`) and `max_entries`
+  (including RESET). This also
   keeps trailing startup code out of the interrupt table.
   Use the byte address of file offset zero for `base_address`. REA also reports
   `slot_address`, `reset_code_address` and `target_code_address` in bytes.
@@ -78,9 +79,9 @@ rea inspect-firmware-vector-table firmware.bin \
 ```
 
 In MCP, call `inspect_firmware_vector_table` with `path`, `architecture`, and
-`base_address`, plus optional `vector_table_offset`, `max_entries`, `svd_xml`,
-`max_svd_xml_nodes`, `max_svd_expanded_chars`, `max_file_bytes`, and `detail`
-(`"complete"` or `"summary"`).
+`base_address`, plus optional `vector_table_offset`, `avr_slot_bytes`,
+`max_entries`, `svd_xml`, `max_svd_xml_nodes`, `max_svd_expanded_chars`,
+`max_file_bytes`, and `detail` (`"complete"` or `"summary"`).
 
 `inspect_firmware_vector_table` is an agent-budget operation. With `detail`
 omitted, the CLI and an MCP session that retains Evidence and offers
@@ -151,8 +152,9 @@ changes `slot_count` from 2 to 3.
   In vectored mode slot 0 also receives every synchronous exception. A CLIC
   table (`mtvt`) holds handler addresses rather than jumps, so its slots decode
   as `unrecognized`.
-- CMSIS-SVD `<interrupt>` values are bound as ARM IRQ numbers, or as RISC-V
-  `mcause` codes 16 and up. A declaration without a name or with a value that
+- CMSIS-SVD `<interrupt>` values are bound as ARM IRQ numbers, M68000
+  user-device `irq_number` values (value `n` names slot `64 + n`, through slot
+  255), or RISC-V `mcause` codes 16 and up. A declaration without a name or with a value that
   is not a non-negative integer is reported in `anomalies` rather than dropped.
 - Slots that would lie past the end of the 32-bit address space are not
   decoded, and coverage is `partial`.

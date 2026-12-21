@@ -39,7 +39,11 @@ An uncompressed Prefetch file starts with a little-endian version DWORD and the
 four-byte `SCCA` signature. Recognition reads that prefix only, so the file name
 does not matter. A compressed container replaces the whole header with `MAM` at
 offset 0. If a fourth byte is present, it must be `0x04` (8-byte header)
-or `0x84` (12-byte header including a checksum).
+or `0x84` (12-byte header including a checksum). A file containing only the
+three `MAM` bytes is also recognized: `inspect-artifact --json` reports
+`windows-prefetch` with `details.failure_kind: "truncated"`,
+`details.field: "mam_header"` and `details.required_bytes: 8`. The missing
+version byte is an incomplete header, not an unknown container.
 
 For example, an 8-byte file starting with `MAM` and `0x84` returns
 `details.failure_kind: "truncated"` with `details.field: "mam_header"` and

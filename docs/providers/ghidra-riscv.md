@@ -61,6 +61,12 @@ guessing a compatible profile:
 | The same reservation in a position-independent executable (PIE)                       | refused; REA verifies that preparation for `ET_EXEC` images only                                                                |
 | Any other section overlap involving executable code                                   | refused; the reason names the two sections that cause the refusal, with their ranges                                            |
 | A section table that cannot be read, or with more than 65,280 allocated sections      | refused with the read failure or the count; REA rejects most malformed tables when it opens the file                            |
+| A direct `e_shnum` of `0xFF00` (65,280) or more                                       | refused as a reserved direct section count before any header is read, regardless of allocated sections                          |
+
+Extended numbering sets `e_shnum` to zero and stores the section count in
+section zero's `sh_size`. The reserved direct-count refusal is separate from the
+[overlap check](#load-layout), which keeps at most 65,280 allocated sections and
+refuses a table with more, even when the extended count itself is valid.
 
 `e_type`, program headers and, for executables, the
 [section overlaps](#load-layout) decide the load model this lane reads. A

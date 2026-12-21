@@ -166,11 +166,9 @@ and `8051`, and `base_address` is available only with an ARM M-profile
 Ghidra language is the open design in
 [#5657](https://github.com/morluto/rea/issues/5657).
 
-`program.z64` is the whole cartridge in big-endian order. `boot_address` is
-the RDRAM address IPL3 jumps to, often `0x80000400`. IPL3 copies the cartridge
-bytes starting at file offset `0x1000` into RDRAM at `boot_address` and then
-jumps there. The reader reports that address with the other header facts. It
-does not apply it as a load base.
+`program.z64` is the whole cartridge in big-endian order. REA reports the
+header's `boot_address`, often `0x80000400`. Confirm where the loader maps
+the code before using that address to place it in a disassembler.
 
 To read the game code in a loader that accepts a raw big-endian MIPS image:
 
@@ -183,8 +181,9 @@ To read the game code in a loader that accepts a raw big-endian MIPS image:
 3. Check the size of `program.z64` before mapping it. Reading the first
    four-byte instruction at offset `0x1000` requires at least `0x1004`
    bytes. Obtain a longer capture if the file ends earlier.
-4. Open `program.z64` as big-endian 32-bit MIPS (VR4300).
-5. Map file offset `0x1000` at `boot_address`, and start disassembly there.
+4. Use a big-endian MIPS III decoder for the VR4300.
+5. If the loader maps the byte at file offset `0x1000` to `boot_address`, map
+   the file using those coordinates and start disassembly there.
 
 For example, a 4,098-byte z64 capture can report a boot address and yield
 all three members, including a complete `ipl3.bin`. Its extracted

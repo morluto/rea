@@ -1,3 +1,4 @@
+import { createPackage } from "@electron/asar";
 import type { Client } from "@modelcontextprotocol/client";
 import {
   isCallToolResult,
@@ -11,8 +12,12 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 
 import * as canonicalInventory from "../../../src/artifacts/inventory/scanCanonical.js";
+import { AsarArtifactReader } from "../../../src/artifacts/AsarArtifactReader.js";
 import { JavaScriptJsonDocuments } from "../../../src/application/javascript/JavaScriptJsonDocuments.js";
-import { DirectoryArtifactReader } from "../../../src/resources/index.js";
+import {
+  ArtifactResourceScope,
+  DirectoryArtifactReader,
+} from "../../../src/resources/index.js";
 import { JavaScriptAnalysisWorker } from "../../../src/javascript/analysis/JavaScriptAnalysisWorker.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
@@ -33,9 +38,12 @@ const TERMINAL_PROGRESS = `${TOOL}: Application graph and Electron boundaries re
 
 const SERVER_SIDE: Promise<never> = new Promise<never>(() => undefined);
 
-const analysisCall = (root: string) => ({
+const analysisCall = (
+  root: string,
+  format: "directory" | "asar" = "directory",
+) => ({
   name: TOOL,
-  arguments: { input_path: root, format: "directory" },
+  arguments: { input_path: root, format },
 });
 
 const writeFunctions = (path: string, count: number, prefix: string) =>
@@ -164,9 +172,13 @@ const startCall = (
   client: Client,
   root: string,
   signal: AbortSignal,
+  format?: "asar",
 ): Promise<unknown> =>
   client
-    .callTool(analysisCall(root), { signal, onprogress: () => undefined })
+    .callTool(analysisCall(root, format), {
+      signal,
+      onprogress: () => undefined,
+    })
     .then(
       (reply) => reply,
       (cause: unknown) => cause,
@@ -367,6 +379,65 @@ it("stops indexing inventoried sources before reopening the directory traversal"
   }
 });
 
+it("reports cancellation during ASAR reader close before classifying an empty source set", async () => {
+  const test = await fixture();
+  const root = await createTestTempDirectory("rea-js-mcp-cancel-close-");
+  const source = join(root, "source");
+  const archive = join(root, "notes.asar");
+  await mkdir(source);
+  await writeFile(join(source, "notes.txt"), "No application sources.");
+  await createPackage(source, archive);
+
+  const observed = observeToolCall(TOOL, { kind: "none" });
+  const closing = phaseGate();
+  const close = AsarArtifactReader.prototype.close;
+  let closes = 0;
+  const intercepted = vi
+    .spyOn(AsarArtifactReader.prototype, "close")
+    .mockImplementation(async function (this: AsarArtifactReader) {
+      if (
+        observed.progress.some((message) =>
+          message.startsWith("read_javascript_artifacts:"),
+        )
+      ) {
+        closes += 1;
+        await closing.hold();
+      }
+      await close.call(this);
+    });
+  const controller = new AbortController();
+  const reason = new Error("cancel while releasing the source reader");
+  const call = startCall(test.client, archive, controller.signal, "asar");
+  try {
+    await closing.reached(call, "source reader close");
+    controller.abort(reason);
+    await observed.cancelled(
+      SERVER_SIDE,
+      "source reader close cancellation delivery",
+    );
+    closing.release();
+    expect(await call).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    await observed.settled(SERVER_SIDE, "source reader close settlement");
+    expect(parseMcpToolError(await test.delivered()).error.code).toBe(
+      "cancelled",
+    );
+    expect(closes).toBe(1);
+    expect(test.roots).toEqual([]);
+    expect(observed.replies).toEqual([]);
+    await expect(test.client.ping()).resolves.toEqual({});
+  } finally {
+    closing.release();
+    await teardown(controller, observed, call);
+    intercepted.mockRestore();
+  }
+
+  const control = await test.client.callTool(analysisCall(archive, "asar"));
+  expect(parseMcpToolError(control).error.code).toBe("unsupported_target");
+});
+
 it("stops scanning preload package scopes before acquiring a source worker", async () => {
   const test = await fixture();
   const root = await createTestTempDirectory("rea-js-mcp-cancel-preloads-");
@@ -413,6 +484,64 @@ it("stops scanning preload package scopes before acquiring a source worker", asy
   } finally {
     await teardown(controller, observed, call);
   }
+});
+
+it("cancels after preload analyzer cleanup without acquiring the main analyzer", async () => {
+  const test = await fixture();
+  const root = await oneFileApplication();
+  await writeFile(join(root, "package.json"), '{"type":"module"}');
+  const closing = phaseGate();
+  const release = ArtifactResourceScope.prototype.release;
+  const releases: Array<{ resource: string; outcome: string }> = [];
+  vi.spyOn(ArtifactResourceScope.prototype, "release").mockImplementation(
+    async function (this: ArtifactResourceScope, owner) {
+      if (owner.kind !== "javascript-source-analysis")
+        return release.call(this, owner);
+      if (releases.length === 0) await closing.hold();
+      const outcome = await release.call(this, owner);
+      releases.push({ resource: owner.resource, outcome: outcome.kind });
+      return outcome;
+    },
+  );
+  const observed = observeToolCall(TOOL, { kind: "none" });
+  const controller = new AbortController();
+  const reason = new Error("cancel during preload analyzer cleanup");
+  const call = startCall(test.client, root, controller.signal);
+  try {
+    await closing.reached(call, "preload analyzer cleanup");
+    controller.abort(reason);
+    await observed.cancelled(
+      SERVER_SIDE,
+      "preload cleanup cancellation delivery",
+    );
+    closing.release();
+    expect(await call).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    await observed.settled(SERVER_SIDE, "preload cleanup settlement");
+    expect(parseMcpToolError(await test.delivered()).error.code).toBe(
+      "cancelled",
+    );
+    expect(releases).toEqual([
+      { resource: "JavaScript preload discovery", outcome: "released" },
+    ]);
+    expect(observed.replies).toEqual([]);
+    await expect(test.client.ping()).resolves.toEqual({});
+  } finally {
+    closing.release();
+    await teardown(controller, observed, call);
+  }
+
+  const control = await test.client.callTool(analysisCall(root));
+  expect(parseEvidence(control.structuredContent).operation).toBe(TOOL);
+  expect(releases.slice(1)).toEqual([
+    { resource: "JavaScript preload discovery", outcome: "released" },
+    {
+      resource: expect.stringMatching(/^JavaScript source analyzer for /u),
+      outcome: "released",
+    },
+  ]);
 });
 
 it("cancels between files of a multi-file application, keeping the parsed files", async () => {
