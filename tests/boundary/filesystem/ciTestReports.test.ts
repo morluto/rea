@@ -10,6 +10,7 @@ import { z } from "zod";
 
 import { parseTestDurations } from "../../ciTestSequencer.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { runningTestDeadline } from "../../support/runningTestDeadline.js";
 import { scopeFlags, workflowGit } from "../../support/workflowGit.js";
 import {
   conditionValue,
@@ -505,6 +506,7 @@ it("downloads trusted reports into distinct paths and carries them to test shard
     CI_REPOSITORY_ID: "${{ github.repository_id }}",
     CI_DEFAULT_BRANCH: "${{ github.event.repository.default_branch }}",
     CI_TIMING_TIER: "${{ needs.changes.outputs.tier }}",
+    CI_TEST_MODE: "${{ needs.changes.outputs.test_mode }}",
   });
   const downloads = buildSteps.filter(
     (step) => step.with?.name === "${{ steps.history.outputs.artifact-name }}",
@@ -1384,6 +1386,71 @@ it("renders selection reasons with line breaks on one summary line", async () =>
   );
 });
 
+it("merges coverage from complementary CI shards and enforces global thresholds", async () => {
+  const root = await createTestTempDirectory("rea-ci-coverage-");
+  const vitest = fileURLToPath(
+    new URL("../../../node_modules/vitest/vitest.mjs", import.meta.url),
+  );
+  const blob = fileURLToPath(
+    new URL("../../../scripts/ci/coverage-blob-reporter.mjs", import.meta.url),
+  );
+  const provider = fileURLToPath(
+    new URL("../../../scripts/ci/coverage-merge-provider.mjs", import.meta.url),
+  );
+  await writeFile(
+    join(root, "vitest.config.mjs"),
+    'export default { test: { globals: true, fsModuleCache: false, coverage: { include: ["logic.js", "unused.js"] } } };',
+  );
+  await writeFile(
+    join(root, "logic.js"),
+    "export const sign = x => x > 0 ? 1 : -1;",
+  );
+  await writeFile(join(root, "unused.js"), "export const unused = () => 0;");
+  for (const value of [1, -1]) {
+    await writeFile(
+      join(root, `sign${value}.test.js`),
+      `import { sign } from "./logic.js"; it("checks ${value}", () => expect(sign(${value})).toBe(${value}));`,
+    );
+  }
+  const run = (args: string[]) =>
+    execute(process.execPath, [vitest, ...args, "--coverage.enabled"], {
+      cwd: root,
+      timeout: runningTestDeadline(),
+    });
+  for (const shard of [1, 2]) {
+    await run([
+      "run",
+      `--shard=${shard}/2`,
+      "--coverage.provider=v8",
+      "--coverage.reporter=text-summary",
+      `--reporter=${blob}`,
+    ]);
+  }
+  const merge = [
+    "--merge-reports",
+    "--coverage.provider=custom",
+    `--coverage.customProviderModule=${provider}`,
+    "--coverage.reporter=json-summary",
+  ];
+  await run([...merge, "--coverage.thresholds.branches=100"]);
+  const summary = JSON.parse(
+    await readFile(join(root, "coverage/coverage-summary.json"), "utf8"),
+  ) as unknown;
+  expect(summary).toMatchObject({
+    [join(root, "logic.js")]: {
+      branches: { pct: 100 },
+      functions: { covered: 1 },
+    },
+    [join(root, "unused.js")]: { functions: { covered: 0, total: 1 } },
+  });
+  await expect(
+    run([...merge, "--coverage.thresholds.functions=100"]),
+  ).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining("threshold"),
+  });
+});
+
 it("recovers complete module costs from real blob reports without executing tests again", async () => {
   const root = await createTestTempDirectory("rea-ci-module-timing-");
   const config = join(root, "vitest.config.mjs");
@@ -1410,7 +1477,7 @@ it("recovers complete module costs from real blob reports without executing test
     execute(process.execPath, [vitest, ...args, "--config", config], {
       cwd: root,
       env: process.env,
-      timeout: 20_000,
+      timeout: runningTestDeadline(),
     });
   await run(["run", "--reporter=blob"]);
   expect(await readFile(join(root, "executed"), "utf8")).toBe("yes");

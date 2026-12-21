@@ -12,8 +12,8 @@ import {
 
 const TIER_EVENTS = ["push", "schedule", "workflow_dispatch"];
 const TIER_PROFILES = {
-  fast: { artifactName: "test-timings-fast", events: TIER_EVENTS, limit: 1 },
-  full: { artifactName: "test-timings-full", events: TIER_EVENTS, limit: 3 },
+  fast: { artifactName: "test-timings-fast", events: TIER_EVENTS },
+  full: { artifactName: "test-timings-full", events: TIER_EVENTS },
 };
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_CANDIDATES = 5;
@@ -30,6 +30,7 @@ function findTimingRuns({
   branch,
   repositoryId,
   tier,
+  testMode,
   now = Date.now(),
 }) {
   if (
@@ -63,7 +64,7 @@ function findTimingRuns({
       throw cause;
     }
   };
-  const { artifactName, events, limit } = profile;
+  const { artifactName, events } = profile;
   const runIds = verifyTimingRuns({
     api,
     pages: timingArtifactPages({
@@ -76,7 +77,7 @@ function findTimingRuns({
     }),
     branch,
     events,
-    limit,
+    limit: tier === "fast" && testMode !== "full" ? 1 : 3,
     now,
     repository,
   });
@@ -314,6 +315,7 @@ if (
       branch: process.env.CI_DEFAULT_BRANCH,
       repositoryId: process.env.CI_REPOSITORY_ID,
       tier: process.env.CI_TIMING_TIER,
+      testMode: process.env.CI_TEST_MODE,
     });
   } catch {
     // History improves shard ordering but must never block CI.

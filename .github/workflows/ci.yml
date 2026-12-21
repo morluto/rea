@@ -659,6 +659,7 @@ jobs:
           CI_REPOSITORY_ID: ${{ github.repository_id }}
           CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           CI_TIMING_TIER: ${{ needs.changes.outputs.tier }}
+          CI_TEST_MODE: ${{ needs.changes.outputs.test_mode }}
         run: node scripts/ci/test-history.mjs
       - name: Download previous timing report
         if: fromJSON(steps.history.outputs.run-ids || '[]')[0] != null
