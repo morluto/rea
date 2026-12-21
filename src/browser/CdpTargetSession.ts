@@ -267,15 +267,9 @@ export const openCdpTargetSession = async (
     readonly maxPayloadBytes?: number;
   },
 ): Promise<CdpTargetSession> => {
-  // A socket borrowed from discovery stays with the caller on attachment failure.
-  if (endpoint.connection !== undefined)
-    return attachCdpTargetSession(
-      endpoint.connection,
-      target,
-      operation,
-      signal,
-      owner,
-    );
+  const borrowed = endpoint.connection;
+  if (borrowed !== undefined)
+    return attachCdpTargetSession(borrowed, target, operation, signal, owner);
   const webSocket = cdpTargetWebSocket(endpoint.discovery, target, operation);
   const connection = await owner.connect(
     webSocket.url,
