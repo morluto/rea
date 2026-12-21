@@ -10,16 +10,23 @@ import {
   compareParsedProcessEvidence,
   readProcessComparisonSource,
 } from "../application/process/ProcessComparisonService.js";
-import { SESSION_TOOL_CONTRACTS } from "../contracts/sessionToolContracts.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import { registerCliCommand } from "./commandRegistry.js";
 import { logProjected } from "../cliLogging.js";
 import type { Logger } from "pino";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
+import { processComparisonInputSchema } from "../contracts/processComparisonContracts.js";
+import { evidenceEffects } from "../contracts/toolEffects.js";
 import { localPathStringSchema } from "../domain/localPath.js";
 import { withCommandCancellation } from "./commandCancellation.js";
+
+const processComparisonContract = {
+  name: "compare_process_captures",
+  cli: true,
+  inputSchema: processComparisonInputSchema,
+  effects: evidenceEffects,
+} as const;
 
 export const registerProcessCommands = (
   cli: CliInstance,
@@ -52,7 +59,7 @@ export const registerProcessCommands = (
   registerContractCommand(
     cli as CliInstance,
     logger,
-    contractNamed(SESSION_TOOL_CONTRACTS, "compare_process_captures"),
+    processComparisonContract,
     {
       description: "Compare two process capture Evidence JSON files",
       positionals: ["left", "right", "trace_spec"],
