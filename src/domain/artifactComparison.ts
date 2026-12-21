@@ -76,6 +76,9 @@ const artifactChangeSchema = z.object({
     .string()
     .regex(/^art_[a-f0-9]{64}$/u)
     .nullable(),
+  // optional-fact-default: comparisons recorded before these facts existed omit them.
+  left_executable: z.boolean().nullable().optional(),
+  right_executable: z.boolean().nullable().optional(),
   evidence_links: z.array(evidenceIdSchema).min(2),
 });
 
@@ -400,6 +403,8 @@ const compareOccurrences = (
         right_occurrence_id: null,
         left_artifact_id: null,
         right_artifact_id: null,
+        left_executable: null,
+        right_executable: null,
         evidence_links: [...evidenceLinks],
       });
       continue;
@@ -484,6 +489,8 @@ const buildArtifactChangeBase = (input: ClassifyPathInput) => ({
   right_occurrence_id: input.rightOccurrence?.occurrence_id ?? null,
   left_artifact_id: input.leftOccurrence?.artifact_id ?? null,
   right_artifact_id: input.rightOccurrence?.artifact_id ?? null,
+  left_executable: input.leftOccurrence?.executable ?? null,
+  right_executable: input.rightOccurrence?.executable ?? null,
   evidence_links: [...input.evidenceLinks],
 });
 
@@ -1012,6 +1019,8 @@ const applyRootHashChange = (
     right_occurrence_id: rightRoot?.occurrence_id ?? null,
     left_artifact_id: leftRoot?.artifact_id ?? null,
     right_artifact_id: rightRoot?.artifact_id ?? null,
+    left_executable: leftRoot?.executable ?? null,
+    right_executable: rightRoot?.executable ?? null,
     evidence_links: [...evidenceLinks],
   });
 };

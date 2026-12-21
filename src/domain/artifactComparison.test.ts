@@ -1389,6 +1389,33 @@ it("compares a node-less record's occurrence fields but not its limitations", ()
   });
 });
 
+it("records both executable facts on a change row", () => {
+  const changed = compareArtifacts(
+    recordObservation(runtimeOption, { executable: true }),
+    recordObservation(runtimeOption, { executable: false }),
+  );
+  expect(changed.changes).toEqual([
+    expect.objectContaining({
+      logical_path: "record",
+      classification: "changed",
+      dimensions: ["executable"],
+      left_executable: true,
+      right_executable: false,
+    }),
+  ]);
+  const unknown = compareArtifacts(
+    recordObservation(runtimeOption, { executable: null }),
+    recordObservation(runtimeOption, { executable: true }),
+  );
+  expect(unknown.changes).toEqual([
+    expect.objectContaining({
+      logical_path: "record",
+      left_executable: null,
+      right_executable: true,
+    }),
+  ]);
+});
+
 it("compares a node-less record's recorded ASAR storage", () => {
   expect(
     compareArtifacts(
