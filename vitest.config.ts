@@ -199,5 +199,6 @@ export default defineConfig({
 declare module "vitest" {
   export interface ProvidedContext {
     readonly testDeadlineScale: number;
+    readonly cliDetailCommands?: readonly string[];
   }
 }

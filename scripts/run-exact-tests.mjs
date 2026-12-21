@@ -123,6 +123,18 @@ try {
         specifications,
       );
     }
+    if (ciFastBuilt && shutdownSignal === undefined) {
+      // Isolated acceptance workers all invoke the same built CLI. Share only
+      // schema facts, leaving path-dependent routing to the calling worker.
+      const acceptance = specifications.find(
+        ({ project }) => project.name === "acceptance",
+      )?.project;
+      if (acceptance) {
+        const { completeDetailCommands } =
+          await import("./lib/complete-evidence.mjs");
+        acceptance.provide("cliDetailCommands", await completeDetailCommands());
+      }
+    }
     if (shutdownSignal === undefined)
       await vitest.runTestSpecifications(specifications);
   }
