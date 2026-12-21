@@ -116,7 +116,8 @@ handler and one paired transmission, with zero ambiguous transmissions.
 - Evidence ID: `ev_3958d870ecd27c202e5decc97161f2ea19db8cc88f9f39ed0449bf1581df2f2a`.
 - Root artifact SHA-256: `0ee325d4eaf7f94b62b2962044995fe1efe9f1d31411eb035118b19b1f56f7bb`.
 - Current Electron HTML SHA-256: `457b22543aa956fe2cd005fc6bda42d2798eb05040b75c4cb4957e3b66d0ea09`.
-- Current browser HTML SHA-256: `3b24b3307ded48055ce5a48f907544195bfde3285f82df919c54a6415ac11070`.
+- Browser HTML SHA-256 on 9 October 2026:
+  `3b24b3307ded48055ce5a48f907544195bfde3285f82df919c54a6415ac11070`.
 
 The JavaScript and data files retain their original digests. The generated ZIP
 contains the updated HTML and the same JavaScript. Local browser checks exercise
@@ -127,18 +128,16 @@ Full local outputs and the browser verification harness are under
 
 ## Example source digests
 
-These digests identify the files used for the recorded analyses. The browser
-page later gained the site's shared `↑ Top` navigation; its `export.js` and
-`notes.json` retain the versions below.
+These digests identify the current files under `website/public/examples/`.
 
 | File                                   | SHA-256                                                            |
 | -------------------------------------- | ------------------------------------------------------------------ |
 | `examples/notes-electron/csv.js`       | `6875aeecc1d3e6c1ff5b888a199c26b377d812d5b10e5fb4025e192a206b0018` |
-| `examples/notes-electron/index.html`   | `a31df9b29eb9d479f913c7806364609019eedd1d19cda386cc24706d5068082d` |
+| `examples/notes-electron/index.html`   | `457b22543aa956fe2cd005fc6bda42d2798eb05040b75c4cb4957e3b66d0ea09` |
 | `examples/notes-electron/main.js`      | `cc5b00911bfe428754d94ca40e8c0f354cfaae86f716873423aa5a62b9e0379a` |
 | `examples/notes-electron/package.json` | `bfef2a7cba39a989715f56e304ca2578807159f28bdb040b75893bb341caaee7` |
 | `examples/notes-electron/preload.js`   | `3cb814f2a0822c2fef437ba722374a2eabf6c6795905f41656d9c33fe8d5d9c4` |
-| `examples/notes-electron/renderer.js`  | `b24aa22ed969c0849dd9da1102935a6b36b96bae46870234bdea10039dd9a5a0` |
+| `examples/notes-electron/renderer.js`  | `95db830a86cf8ea7ae95f273568e6cde3072c9992ce99394b7507ba13d2dcc42` |
 | `examples/notes-web/export.js`         | `66f5c2501bfca72eb743a1fffbdce9a58d295e69ca66f19562e9b0fa9fc189a6` |
-| `examples/notes-web/index.html`        | `97bb4729dcd838de8adae7a00eb49df0dbe8a7b73becc1c7d2a6662825013064` |
+| `examples/notes-web/index.html`        | `4951e56df562fd060b6d95f56158fccce863c6741d117828c688b4b2da718715` |
 | `examples/notes-web/notes.json`        | `9fc1155e251cfbed09dadca6b195507072fffe3f602564812d644ab27c422282` |
