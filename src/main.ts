@@ -106,6 +106,7 @@ export const run = async (
     dependencies.transport !== "http" &&
     environment.REA_MCP_TOOL_FAMILIES === "pcap" &&
     environment.REA_ANALYSIS_PROVIDER === undefined &&
+    environment.REA_GHIDRA_CHECKPOINT_DIR === undefined &&
     environment.REA_GHIDRA_PROGRAM_NAME === undefined &&
     environment.HOPPER_TARGET_PATH === undefined &&
     config.error.settings.length === 1 &&
