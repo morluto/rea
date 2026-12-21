@@ -22,10 +22,10 @@ const minimaxCodePath = (
 
 describe("MiniMax Code configuration paths", () => {
   it("resolves the global mcp.json under the home root", () => {
-    expect(minimaxCodePath("/home/a")?.configPath).toBe(
+    expect(minimaxCodePath("/home/a", "linux")?.configPath).toBe(
       posix.join("/home/a", ".minimax", "mcp.json"),
     );
-    expect(minimaxCodePath("/Users/a")?.markerPath).toBe(
+    expect(minimaxCodePath("/Users/a", "darwin")?.markerPath).toBe(
       posix.join("/Users/a", ".minimax"),
     );
     expect(minimaxCodePath("C:\\Users\\a", "win32")?.configPath).toBe(
@@ -34,7 +34,7 @@ describe("MiniMax Code configuration paths", () => {
   });
 
   it("resolves the registration format as the plain mcpServers JSON dialect", () => {
-    expect(minimaxCodePath("/home/a")?.format).toBe("json");
+    expect(minimaxCodePath("/home/a", "linux")?.format).toBe("json");
   });
 
   it("honors MINIMAX_DATA_DIR before MAVIS_DATA_DIR and the home default", () => {
