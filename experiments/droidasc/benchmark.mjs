@@ -15,6 +15,7 @@ import {
 import {
   measuredWorker,
   nextRoundAllowed,
+  retainedCleanupOwners,
   processCpuSeconds,
   profileSelfTest,
 } from "./benchmark-profile.mjs";
@@ -484,6 +485,43 @@ async function recordRun(config, summary, output, independent) {
   return observation;
 }
 
+export async function settleRetainedCleanup(retained, summary) {
+  const record = {
+    round: retained.round,
+    backend: retained.backend,
+    owners: [],
+  };
+  summary.retained_cleanup = record;
+  for (const [kind, owner, action] of retained.owners) {
+    try {
+      const result = await owner[action]();
+      const incomplete = action === "stop" && result.status === "incomplete";
+      record.owners.push({
+        kind,
+        status: incomplete ? "incomplete" : "closed",
+        reason: action === "stop" ? (result.reason ?? null) : null,
+      });
+      if (incomplete)
+        summary.failures.push({
+          round: retained.round,
+          backend: retained.backend,
+          failure: `Owned benchmark ${kind} cleanup remains incomplete.`,
+        });
+    } catch (cause) {
+      record.owners.push({ kind, status: "failed", reason: String(cause) });
+      summary.failures.push({
+        round: retained.round,
+        backend: retained.backend,
+        failure: `Owned benchmark ${kind} cleanup failed: ${String(cause)}`,
+      });
+    }
+  }
+  record.status = record.owners.some((owner) => owner.status !== "closed")
+    ? "incomplete"
+    : "closed";
+  return record;
+}
+
 async function main(selected) {
   assert(
     selected.apk && selected.query && selected.output,
@@ -546,26 +584,14 @@ async function main(selected) {
         retained = {
           round: round + 1,
           backend,
-          owner: observation.cleanup_owner,
+          owners: retainedCleanupOwners(observation),
         };
         break;
       }
     }
   }
   if (retained !== null) {
-    const stopped = await retained.owner.stop();
-    summary.retained_cleanup = {
-      round: retained.round,
-      backend: retained.backend,
-      status: stopped.status,
-      reason: stopped.reason ?? null,
-    };
-    if (stopped.status === "incomplete")
-      summary.failures.push({
-        round: retained.round,
-        backend: retained.backend,
-        failure: "Owned benchmark worker cleanup remains incomplete.",
-      });
+    await settleRetainedCleanup(retained, summary);
     await writeFile(join(output, "summary.json"), json(summary));
   }
   assert.equal(
@@ -933,6 +959,68 @@ async function selfTest() {
     )[0].exact_hits,
     ["fixture.Page1"],
     "Exact hits are selected from the paged matches",
+  );
+  const ownersSummary = () => ({ failures: [], complete: true });
+  const failingWorker = {
+    stop: async () => ({ status: "incomplete", reason: "busy" }),
+  };
+  const throwingSampler = {
+    close: async () => {
+      throw new Error("sampler-cleanup-failed");
+    },
+  };
+  const both = ownersSummary();
+  const bothRecord = await settleRetainedCleanup(
+    {
+      round: 2,
+      backend: "asc",
+      owners: [
+        ["sampler", throwingSampler, "close"],
+        ["worker", failingWorker, "stop"],
+      ],
+    },
+    both,
+  );
+  assert.deepEqual(
+    bothRecord.owners.map(({ kind, status }) => ({ kind, status })),
+    [
+      { kind: "sampler", status: "failed" },
+      { kind: "worker", status: "incomplete" },
+    ],
+    "Each failing owner is settled and recorded on its own",
+  );
+  assert.equal(bothRecord.status, "incomplete");
+  assert.equal(both.failures.length, 2, "Each failed cleanup is reported");
+  const samplerOnly = ownersSummary();
+  let laterCloses = 0;
+  const recoverableSampler = {
+    close: async () => {
+      laterCloses += 1;
+    },
+  };
+  const samplerRecord = await settleRetainedCleanup(
+    {
+      round: 1,
+      backend: "jadx",
+      owners: retainedCleanupOwners({ sampler_owner: recoverableSampler }),
+    },
+    samplerOnly,
+  );
+  assert.deepEqual(samplerRecord, {
+    round: 1,
+    backend: "jadx",
+    owners: [{ kind: "sampler", status: "closed", reason: null }],
+    status: "closed",
+  });
+  assert.equal(
+    samplerOnly.failures.length,
+    0,
+    "A recovered sampler owner adds no failure",
+  );
+  assert.equal(
+    laterCloses,
+    1,
+    "The retained sampler owner is closed once more",
   );
   process.stdout.write("benchmark self-test passed\n");
 }

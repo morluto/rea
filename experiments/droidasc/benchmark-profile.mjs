@@ -88,7 +88,14 @@ export function keepsCleanupOwner(failure, cleanupFailure) {
 }
 
 export function nextRoundAllowed(observation) {
-  return observation.cleanup_owner === undefined;
+  return retainedCleanupOwners(observation).length === 0;
+}
+
+export function retainedCleanupOwners(observation) {
+  return [
+    ["worker", observation.cleanup_owner, "stop"],
+    ["sampler", observation.sampler_owner, "close"],
+  ].filter(([, owner]) => owner !== undefined);
 }
 
 export async function measuredWorker(
@@ -204,19 +211,20 @@ export async function measuredWorker(
     sampler.abort();
     await sampling;
   }
-  let cleanupFailure = null;
+  const cleanupFailures = [];
   if (failure?.cleanupOwner !== undefined) {
     try {
       const result = await failure.cleanupOwner.stop();
-      cleanupFailure =
-        result.status === "incomplete"
-          ? (result.reason ?? result.status)
-          : null;
+      if (result.status === "incomplete")
+        cleanupFailures.push(result.reason ?? result.status);
     } catch (cause) {
-      cleanupFailure = String(cause);
+      cleanupFailures.push(String(cause));
     }
   }
-  const retainedOwner = keepsCleanupOwner(failure, cleanupFailure)
+  const retainedOwner = keepsCleanupOwner(
+    failure,
+    cleanupFailures.length === 0 ? null : cleanupFailures[0],
+  )
     ? failure.cleanupOwner
     : null;
   if (failure !== null && guard === null)
@@ -234,11 +242,15 @@ export async function measuredWorker(
   } catch (error) {
     samplingError ??= String(error);
   }
+  let retainedSampler = null;
   try {
     await commands.close();
   } catch (error) {
-    cleanupFailure ??= `sampler: ${String(error)}`;
+    cleanupFailures.push(`sampler: ${String(error)}`);
+    retainedSampler = commands;
   }
+  const cleanupFailure =
+    cleanupFailures.length === 0 ? null : cleanupFailures.join("; ");
   const elapsed = now() - started;
   let result = null,
     parseError = null;
@@ -265,11 +277,15 @@ export async function measuredWorker(
     stderr_truncated: snapshot?.diagnosticTruncated === true,
     profile: profileSnapshot(config, samples, cpu, remaining),
   };
-  if (retainedOwner !== null)
-    Object.defineProperty(observation, "cleanup_owner", {
-      value: retainedOwner,
-      enumerable: false,
-    });
+  for (const [name, owner] of [
+    ["cleanup_owner", retainedOwner],
+    ["sampler_owner", retainedSampler],
+  ])
+    if (owner !== null)
+      Object.defineProperty(observation, name, {
+        value: owner,
+        enumerable: false,
+      });
   return observation;
 }
 
@@ -388,6 +404,51 @@ export async function profileSelfTest() {
       slow.sampling_error,
       null,
       "An aborted slow sample is not a sampler failure",
+    );
+    assert.equal(
+      slow.sampler_owner,
+      undefined,
+      "A closed sampler owner is not retained",
+    );
+    let failedCloses = 0;
+    const failingClose = {
+      exec: slowSampler.exec,
+      close: async () => {
+        failedCloses += 1;
+        throw new Error("sampler-cleanup-failed");
+      },
+    };
+    const samplerFailure = await measuredWorker(
+      { ...config, timeout_ms: 5000 },
+      completing,
+      directory,
+      { createCommands: async () => failingClose },
+    );
+    assert.match(
+      samplerFailure.cleanup_failure,
+      /sampler: Error: sampler-cleanup-failed/u,
+      "A failed sampler close is reported",
+    );
+    assert.equal(
+      samplerFailure.sampler_owner,
+      failingClose,
+      "A failed sampler close keeps its owner",
+    );
+    assert.equal(
+      samplerFailure.cleanup_owner,
+      undefined,
+      "A cleaned worker keeps no owner",
+    );
+    assert.equal(
+      nextRoundAllowed(samplerFailure),
+      false,
+      "An unclosed sampler owner stops further rounds",
+    );
+    assert.equal(failedCloses, 1, "The sampler owner is closed once per round");
+    assert.equal(
+      JSON.parse(JSON.stringify(samplerFailure)).sampler_owner,
+      undefined,
+      "A retained sampler owner is not serialized",
     );
     assert.equal(
       stalled.profile.remaining_observed_processes.length,
