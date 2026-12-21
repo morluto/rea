@@ -13,8 +13,9 @@ incomplete structure.
 ## Find every log behind one directory suggestion
 
 If a directory contains two logs, `next_probes` lists `inspect_evtx_archive`
-once. It names the reader to run, not a file count. Directory inspection
-has not read either log's records.
+once. See [directory reader suggestions](../../reference/directory-identity.md#reader-suggestions)
+for the shared contract; directory inspection has not read either log's
+records.
 
 ```sh
 rea inspect-artifact ./logs --detail complete --json |

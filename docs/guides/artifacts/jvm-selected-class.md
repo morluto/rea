@@ -19,6 +19,33 @@ A JAR can contain Android DEX instead of JVM classes. For an APK with
 An Android library can also contain a `classes.jar` with ordinary JVM classes.
 Check the bytes of the member you selected.
 
+### Find class files in a directory
+
+`rea inspect-artifact ./classes --json` inventories a directory instead of
+selecting a class. When a member is recognized as `jvm-class`,
+`normalized_result.next_probes` includes `inspect_jvm_members` once, however
+many classes the directory contains. The
+[directory reader suggestion](../../reference/directory-identity.md#reader-suggestions)
+names the reader, not a file.
+
+```sh
+rea inspect-artifact ./classes --detail complete --json |
+  jq -r '.normalized_result.substeps[] | select(.operation == "inventory_artifact")
+    | .evidence.normalized_result.occurrences[]
+    | select(.artifact_format == "jvm-class") | .logical_path'
+```
+
+Suppose this prints `sample/Example.class`. Inspect that member with:
+
+```sh
+rea inspect-jvm-members ./classes/sample/Example.class --table methods --json
+```
+
+The member path remains usable when the file name does not end in `.class`.
+A class inside an archive is an occurrence of the archive; extract it first
+as shown below. In MCP, open the standalone file with `open_binary`, then
+call `inspect_jvm_members`.
+
 ### Recover one readable class from a JAR
 
 A damaged class can stop a whole-JAR export. Keep the diagnostics and the

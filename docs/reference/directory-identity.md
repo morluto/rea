@@ -104,6 +104,33 @@ unreadable path can share it while their hidden subtrees differ, and different
 omissions alone can change it. Read `root_digest.status` and the Evidence
 subject before comparing directory identities.
 
+## Reader suggestions
+
+Directory inspection also reports `normalized_result.next_probes`. When a
+member format has dedicated readers, the list names each suggested operation
+once, even when several members match. A suggestion identifies an operation,
+not a file; directory inspection has not read the member's records or schema.
+
+Recognized member formats include `asar`, `javascript-bundle`,
+`hermes-bytecode`, `mach-o-universal`, `mach-o`, `elf`, `pe`, `plist`,
+`jvm-class`, `sqlite`, `evtx`, and `python-pyc`. For example, any number of
+recognized JVM classes produces one `inspect_jvm_members` suggestion.
+
+```sh
+rea inspect-artifact ./classes --detail complete --json |
+  jq -r '.normalized_result.substeps[] | select(.operation == "inventory_artifact")
+    | .evidence.normalized_result.occurrences[]
+    | select(.artifact_format == "jvm-class") | .logical_path'
+```
+
+The printed `logical_path` values are relative to the inspected directory.
+Select each returned path with the dedicated reader. A path such as
+`app.jar/sample/Example.class` names a member inside an archive; extract
+that member to a local file before inspection. In MCP, open the selected
+file with `open_binary`, then call the reader. The
+[JVM class workflow](../guides/artifacts/jvm-selected-class.md#find-class-files-in-a-directory)
+shows the full step.
+
 ## Encoding, version 1
 
 The root digest is SHA-256 over one canonical byte string:
