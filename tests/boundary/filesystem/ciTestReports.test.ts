@@ -1398,7 +1398,9 @@ it("stops at invalid coverage before loading another shard", async () => {
       return {};
     },
   });
-  await expect(provider.mergeReports(reports)).rejects.toThrow();
+  await expect(provider.mergeReports(reports)).rejects.toThrow(
+    "Invalid file coverage object",
+  );
   expect(readNext).toBe(false);
 });
 
