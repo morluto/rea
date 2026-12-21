@@ -2,16 +2,25 @@ import { create } from "@vitest/istanbul-lib-report";
 
 const BATCH_CHARACTERS = 64 * 1024;
 
-export default class BatchedLcovReporter {
+export default class CoverageFilesReporter {
   constructor(options) {
-    this.report = create("lcov", options);
+    this.options = options;
   }
 
   execute(context) {
+    this.writeReport(
+      context,
+      create("json-summary", this.options),
+      "coverage-summary.json",
+    );
+    this.writeReport(context, create("lcov", this.options), "lcov.info");
+  }
+
+  writeReport(context, report, file) {
     const writer = Object.create(context.writer);
     let output;
     writer.writeFile = (name) => {
-      if (name !== "lcov.info") return context.writer.writeFile(name);
+      if (name !== file) return context.writer.writeFile(name);
       output = context.writer.writeFile(name);
       const buffered = Object.create(output);
       let pending = "";
@@ -27,9 +36,7 @@ export default class BatchedLcovReporter {
       return buffered;
     };
     try {
-      this.report.execute(
-        Object.create(context, { writer: { value: writer } }),
-      );
+      report.execute(Object.create(context, { writer: { value: writer } }));
     } finally {
       output?.close();
     }
