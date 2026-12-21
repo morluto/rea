@@ -482,6 +482,21 @@ const creatorOf = (field: string): string | undefined => {
 const stampReferent = (name: string): string =>
   referentOf(name).replace(/^last /u, "");
 
+export const staleActorFields = (
+  unchanged: readonly string[],
+  accepted: readonly string[],
+): string[] => {
+  const actors = new Set<string>();
+  for (const member of accepted) {
+    const actor = stampReferent(member);
+    if (creatorOf(member) !== undefined || actor === "created by")
+      actors.add(actor);
+  }
+  return actors.size === 0
+    ? []
+    : unchanged.filter((field) => actors.has(stampReferent(field)));
+};
+
 export const stampRule = (
   evidence: ChangeEvidence,
   field: string,

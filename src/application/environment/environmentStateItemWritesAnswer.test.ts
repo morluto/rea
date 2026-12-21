@@ -108,12 +108,12 @@ describe("served item writes", () => {
     ).toMatchObject({ message: expect.stringContaining("tagIds") });
   });
 
-  it("does not assign the recorded editor's name to a different editor", () => {
+  it.each([null, "Ada"])("rejects a stale editor (was %s)", (prior) => {
     const before = {
       id: 1,
       title: "Sun",
       createdByName: "Ada",
-      lastModifiedByName: null,
+      lastModifiedByName: prior,
       modifiedById: "2",
     };
     const body = { title: "Moon", modifiedById: "7" };

@@ -63,6 +63,7 @@ import {
   isClockNear,
   pairedStamps,
   pinnedEchoes,
+  staleActorFields,
 } from "./environmentStateWriteStamps.js";
 import {
   changeRule,
@@ -583,6 +584,7 @@ export const explainUpdate = (
     if (!references.has(rule.field)) references.set(rule.field, rule);
   const shownFields = new Set(evidence.shown);
   const slugs = echoedSlugs(body, echoed);
+  const unchanged: string[] = [];
   for (const field of Object.keys(evidence.after)) {
     if (
       Object.hasOwn(body, field) ||
@@ -594,6 +596,7 @@ export const explainUpdate = (
     ) {
       const kept = keptReference(evidence, field, references.get(field));
       if (kept !== undefined) rules.push(kept);
+      else if (!isBlankValue(evidence.after[field])) unchanged.push(field);
       continue;
     }
     if (
@@ -639,7 +642,10 @@ export const explainUpdate = (
       identity,
       ...(defaults.length === 0 ? {} : { defaults }),
     },
-    unexplained,
+    unexplained: [
+      ...unexplained,
+      ...staleActorFields(unchanged, shaped.accepted),
+    ],
     unstamped: sameSecondClocks(evidence),
   };
 };
