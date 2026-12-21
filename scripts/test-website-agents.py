@@ -255,17 +255,24 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertIn("Variant", page.with_suffix(".md").read_text())
 
     def test_inline_code_breaks_do_not_leak_markdown_padding(self):
+        from website_agents import ReadingMarkdown
+
+        converter = ReadingMarkdown(heading_style="ATX")
+        for tag in ("code", "kbd", "samp"):
+            self.assertEqual(converter.convert_br(None, "", {"h2", tag, "_inline"}), " ")
+
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
             page = site / "guides/demo/index.html"
             page.parent.mkdir(parents=True)
             page.write_text('<head></head><main><section class="article-section" id="demo">'
-                            '<h2>Run</h2><p><code>read<br>file</code> or <kbd>Ctrl<br>Enter</kbd>'
+                            '<h2><code> read<br>file </code></h2><p><code>read<br>file</code> or <kbd>Ctrl<br>Enter</kbd>'
                             ' and <samp>one<br>two</samp></p></section></main>')
             prepare_markdown(site)
             payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
             for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
                 rendered = BeautifulSoup(MarkdownIt().render(content), "html.parser")
+                self.assertEqual([code.text.strip() for code in rendered.select("h2 code")], ["read file"])
                 self.assertEqual([code.text for code in rendered.select("p code")],
                                  ["read file", "Ctrl Enter", "one two"])
 
