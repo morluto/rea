@@ -22,9 +22,24 @@ including those reached through same-document Path Item references. These facts
 describe declarations. AsyncAPI, callbacks/webhooks, schema graphs, contract
 diffs and traffic correlation are outside this version.
 
-YAML is composed into the same JSON-compatible shape before inventory, so
-anchors, aliases, recognised tags and comments change nothing in the reported
-facts. A local tag the parser cannot resolve (for example `!custom`) is refused
+YAML is composed into a JSON-compatible shape before inventory. Anchors,
+aliases and recognised tags are interpreted during composition. Comments
+leave the declarations unchanged but contribute to the artifact digest.
+
+For example, inspect a YAML document declaring `GET /notes` with
+`operationId: listNotes`, then add a comment above the document and
+inspect the same path again.
+
+```sh
+rea inspect-api-contract spec.yaml --contract-format openapi-yaml --detail complete --json
+```
+
+The `contract_id` and `operation_id` change. Filtering the new inventory
+by the earlier `operation_ids` value returns no rows. Use the earlier
+`operation_key` in the `operation_keys` filter to locate the same method
+and path, then compare `declared_id` and the other reported fields.
+
+A local tag the parser cannot resolve (for example `!custom`) is refused
 with an `AnalysisInputError` instead of being inventoried: the tag may define
 the value's meaning, so composing the document without it would report facts
 the author did not write. Remove the tag or use a recognised one to inventory
@@ -86,7 +101,20 @@ rea inspect-api-contract ./openapi.json --detail summary \
 
 Later `rea inspect-analysis-view` can read that bundle through an exact
 `evidence-file` source selection, even after the original specification is
-unavailable. Publication never overwrites an existing file. CLI preserves its
+unavailable. The CLI bundle contains the complete contract, so selecting
+`summary.evidence_id` returns `invalid_request` on `source.evidence_id`.
+If you saved the CLI reply as `reply.json`, use the parent ID to read
+the GET operations again.
+
+```sh
+rea inspect-analysis-view "$(jq -c '{
+  source: {kind: "evidence-file", path: .evidence_bundle.path,
+           evidence_id: .summary.normalized_result.parent_evidence_id},
+  view: {kind: "api-contract", collection: "operations", methods: ["GET"], limit: 20}
+}' reply.json)" --json
+```
+
+Publication never overwrites an existing file. CLI preserves its
 original path spelling in `caller_input_path`; analysis locations and MCP inputs
 use absolute filesystem paths.
 

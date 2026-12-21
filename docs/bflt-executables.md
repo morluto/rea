@@ -66,17 +66,70 @@ Run `rea extract-artifact ./app.bflt --json` and locate
 long. The word at byte offset 256 is `00 00 00 24`, or 36 in big-endian
 order. This offset is relative to the extracted table.
 
+### Account for gaps between segments
+
+All three entries can be present even when their bytes cannot reproduce
+the file. Run `rea inspect-artifact ./app.bflt --detail complete --json`
+and check the inventory substep's `coverage` and `limitations`.
+
+Consider an uncompressed revision 4 file with `data_start: 80`,
+`data_end: 88` and one relocation. Both layouts below yield 80 bytes of
+text, 8 bytes of data and a 4-byte relocation table.
+
+| `reloc_start` | File bytes | Container entry coverage |
+| ------------- | ---------- | ------------------------ |
+| 88            | 92         | `complete`               |
+| 92            | 96         | `unknown`                |
+
+In the second file the limitation reports four unmapped bytes at
+`0x58`. Preserve bytes 88 through 91 from the original file before
+appending `relocations.bin` to the text and data. Concatenating the three
+entries alone moves the table four bytes earlier than the header says.
+
 ## Compressed bodies
 
+Read `compression` to identify the stream REA tried to decode.
+`flag_names` lists all stored bits. For example, flags `0x0D` at offset
+36 report `ram`, `gzip` and `gzdata` together.
+
+- In revision 4, `gzip` takes precedence. REA starts at byte 64. If that
+  stream is unreadable, the reader exposes `compressed-body.gz` without
+  retrying at `data_start`. Check `inflated_bytes` and the limitations
+  before treating `compression: "gzip"` as a successful decode.
+- In revision 2, the same bits give `compression: "none"`. A stored body
+  can yield both `text.bin` and `data.bin` with complete inventory coverage.
+
 With `gzip`, everything after the header is one gzip stream. With `gzdata`,
-text is stored and the stream starts at `data_start`. Revision 2 loaders
-ignore these flags, so a revision 2 body is always read as stored. The reader
+text is stored and the stream starts at `data_start`. The reader
 inflates the stream in memory under `artifact_limits.expanded_bytes` (by
 default 500 times the file size, at least 256 MiB), capped at a fixed 128 MiB
 in-memory inflation ceiling. When the stream exceeds the active limit or cannot
 be inflated, the header facts are still reported, coverage is `unknown`, a
 limitation names the cause, and the stored bytes are served as
 `compressed-body.gz` (plus `text.bin` for `gzdata`).
+
+Use `inflated_bytes` to measure the output of the compressed stream.
+To size the extracted files, check the segment lengths instead. For
+example, consider a revision 4 executable with 16 bytes of code after
+the header, eight bytes of data and one four-byte relocation.
+
+| Compression | Stream starts at | `inflated_bytes` | `text.bin` length |
+| ----------- | ---------------- | ---------------- | ----------------- |
+| `gzip`      | 64               | 28               | 80                |
+| `gzdata`    | 80               | 12               | 80                |
+
+Both versions yield 92 bytes across the three extracted files. In both,
+`data.bin` starts at `image_offset: 80` and has a null `source_location`.
+Seeking to byte 80 of the original `gzdata` file reaches the gzip header.
+Read the extracted `data.bin` from byte zero for the data itself.
+
+For revision 4 `gzdata`, check `data_start` before looking for the stored
+stream. For example, with 16 bytes of text after the 64-byte header, the
+stream starts at offset 80. Damage to its gzip magic leaves `text.bin` and
+`compressed-body.gz` available. If the header instead declares
+`data_start: 16`, the offset falls inside the header. REA skips inflation
+and lists no segments. Both cases report `inflated_bytes: null` and
+`unknown` coverage, so read the limitations to distinguish them.
 
 ## Limits and limitations
 

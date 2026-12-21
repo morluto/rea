@@ -39,6 +39,32 @@ stop the writer or obtain a consistent database/WAL pair using the application's
 backup workflow before inspection. A file copy of a live pair does not establish
 an atomic SQLite snapshot, even if no change is detected during inspection.
 
+## Find all SQLite snapshots in a directory
+
+A single `inspect_sqlite_database` suggestion in `normalized_result.next_probes`
+can cover several files. Directory inspection lists each suggested operation
+once. To find the recognized databases, read the inventory occurrences.
+
+```sh
+rea inspect-artifact ./snapshots --detail complete --json |
+  jq -r '.normalized_result.substeps[].evidence.normalized_result.occurrences[]?
+    | select(.artifact_format == "sqlite") | .logical_path'
+```
+
+For ordinary files, these paths are relative to the inspected directory. A path
+such as `app.asar/data/cache.db` identifies a member inside an archive. Extract
+the member to a local file, then pass that file to `inspect-sqlite-database`.
+
+For example, a directory containing `a.db` with an `accounts` table and
+`b.db` with a `messages` table yields both paths and one suggestion.
+Directory inspection has not queried either schema. Select each snapshot
+separately to see which tables it contains.
+
+```sh
+rea inspect-sqlite-database ./snapshots/a.db --json
+rea inspect-sqlite-database ./snapshots/b.db --json
+```
+
 ## Returned evidence
 
 Without a table selection, the default `schema_scope` is `inventory`: compact
@@ -95,6 +121,28 @@ malformed; request fewer columns per call instead. `row_limit`
 requires `table`, defaults to 20 and accepts positive safe integers. Samples
 remain subject to the byte and worker resource limits below, regardless of row count. The result reports
 the selected limit, returned count and whether more rows were observed.
+
+On the CLI, use decimal digits for both `--row-limit` and
+`--worker-timeout-ms`. For example, `--row-limit 02` requests two rows.
+With `--json`, `--row-limit 0x2` and `--worker-timeout-ms 1e4` each
+produce `VALIDATION_ERROR` before sampling. Look for `rowLimit` or
+`workerTimeoutMs` in `fieldErrors[].path` and retry with `2` or `10000`,
+respectively.
+
+Use `normalized_result.rows.columns` to label each position in
+`rows.values`. The table's schema can have a different column order or
+even a different count. For example, given `scores(key TEXT PRIMARY KEY,
+value INT)`, try this projection.
+
+```sh
+rea inspect-sqlite-database ./app.sqlite --schema-scope inventory \
+  --table scores --column value --column key --column value --json
+```
+
+The schema entry for `scores` reports `column_count: 2` and `columns: []`
+because column details were not requested. The row result still lists
+`["value", "key", "value"]` and returns three cells per row. Converting
+each row to an object keyed by column name would lose the repeated position.
 
 Rows are read in a stated unique order reported as `rows.order`: `rowid` for
 rowid tables, and `primary_key` for `WITHOUT ROWID` tables, reusing the
@@ -176,13 +224,45 @@ serialization. Real values retain their numbers; `"Infinity"`, `"-Infinity"`
 and `"-0"` explicitly preserve infinities and negative zero through JSON.
 Text returns the decoded string together with its bytes as hex and the database
 encoding, preserving malformed text that the SQLite binding may replace for
-display. Blobs are hex, and SQL NULL is a distinct tagged value.
+display. Blobs use `hex`, while SQL NULL is a distinct tagged value.
+
+Before grouping rows by text, compare `type`, `encoding` and `bytes_hex`.
+For example, these three cells in a UTF-8 database demonstrate why neither
+the displayed value nor the bytes alone identify a cell.
+
+| SQLite expression         | Reported type | Displayed `value` | Stored bytes          |
+| ------------------------- | ------------- | ----------------- | --------------------- |
+| `CAST(X'FF' AS TEXT)`     | `text`        | `�`               | `bytes_hex: "ff"`     |
+| `CAST(X'EFBFBD' AS TEXT)` | `text`        | `�`               | `bytes_hex: "efbfbd"` |
+| `X'FF'`                   | `blob`        | No `value` field  | `hex: "ff"`           |
+
+Only the second cell stores the literal replacement character U+FFFD.
+The first contains malformed UTF-8, while the third holds the same byte
+as binary data.
 
 Database and existing sibling `-wal` files have separate original SHA-256 and
 byte counts. The Evidence subject identifies the original database file;
 the WAL identity is also necessary to interpret pending committed data. The
 SQLite engine version is reported with the observed result. Neither digest is
 a claim that the database is healthy, complete or trusted.
+
+### When identical database files return different rows
+
+Suppose a checkpoint saved an empty `settings` table and a later commit
+inserted one row into the WAL. Two copies of the main file can have the
+same `subject.identity.sha256` while only `paired.sqlite` has its matching
+`paired.sqlite-wal` sibling.
+
+```sh
+rea inspect-sqlite-database main.sqlite --table settings --detail complete --json
+rea inspect-sqlite-database paired.sqlite --table settings --detail complete --json
+```
+
+In the first result, `normalized_result.wal` is `null` and
+`normalized_result.rows.returned_rows` is 0. The second reports a WAL
+digest and returns one row. Both samples have `truncated: false`. Before
+concluding that a row disappeared, check the WAL identity and whether
+the acquisition included the matching sibling under the database's name.
 
 ## Source files and failures
 
@@ -319,9 +399,3 @@ owns the exact versions. The repository-pinned runtime also runs the full
 suite. CI's required gate waits for every selected
 SQLite matrix job; a failed, cancelled, skipped or missing selected lane blocks
 the gate. Workflow changes themselves select the build and compatibility lane.
-
-PR checks run against GitHub's merge with the current base branch. A later
-change to `main` can introduce failures outside SQLite; inspect the failing
-job and recheck the updated merge before treating an earlier green run as
-current verification. Compatibility checks detect regressions, but cannot
-guarantee that an arbitrary future upstream change remains compatible.

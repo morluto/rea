@@ -47,12 +47,31 @@ compatible cannot be distinguished. Invalid pointers and truncated claimed secti
 are malformed. A named Mach-O section is also malformed when it declares zero-fill
 or falls outside its containing segment's file or virtual address range. A confirmed
 section graph requires a complete Mach-O load command table. An absent
-trailer without a named section does not establish a Bun graph. Unknown enum values
+trailer without a named section does not establish a Bun graph. When the appended-trailer
+probe finds no complete sentinel, it reports a truncated trailer if the final
+16-byte window ends with 10 through 15 bytes that match the start of the
+sentinel. A file shorter than 16 bytes or a window with no qualifying suffix
+leaves the appended trailer absent. Unknown enum values
 remain raw, with a null name. Bytes inside the declared graph data that no module
 region, the module table, or `compile_exec_argv` references are reported with
 unknown coverage and a limitation naming their count and first offset, while the
 referenced modules remain available. This includes zero-filled alignment padding
 written before bytecode, which no pointer references.
+
+When two modules have the same `artifact_id`, compare their
+`source_location` ranges before counting the bytes they occupy. For
+example, two modules named `a.js` and `b.js` can each contain the four
+bytes `body` and have the same content identity in both layouts below.
+
+| Contents offsets in the executable | Stored bytes referenced by the two contents entries |
+| ---------------------------------- | --------------------------------------------------- |
+| 69 and 79                          | Eight bytes in two separate ranges                  |
+| 79 and 79                          | Four bytes in a shared range                        |
+
+If the first module now points to offset 79 but its original bytes remain
+at 69, both names still appear. Check the inventory limitations for an
+unreferenced range starting at 69. Inventory coverage becomes `unknown`
+even though both modules are readable.
 
 Bun 1.4.3 and later can write one linked bytecode payload for all modules
 (`flags` bit 13, `HAS_LINKED_BYTECODE_PAYLOAD`). Each module's bytecode pointer

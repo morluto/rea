@@ -76,20 +76,17 @@ in the component lists. Their JavaScript and native candidates are grouped with
 other unrooted components, preserving the inventory projection's path pairing
 semantics without attributing them to an application bundle.
 
-Coverage is `complete-within-inventory` when the supplied pages reconstruct the
-complete authenticated inventory, and `partial` otherwise. A partial result
-states that absence is unknown. Component arrays remain complete when candidate
-hypotheses are omitted; component arrays still include every component from
-the supplied inventory pages, and overall coverage is `partial` in that case.
+Check `inventory_complete` and `coverage.status` separately. A complete
+authenticated inventory can still produce `partial` coverage when some
+candidate hypotheses or component contents are unavailable. Component
+arrays still list the components identified in the supplied pages. A
+partial result leaves component absence unknown.
 
-Inventoried files whose bytes were not read, such as encrypted archive members,
-are listed in `unavailable_components` with their original path, format,
-encryption flag, limitations, and null content identity. The same application-root
-and AppleDouble attribution rules apply. These files make overall coverage
-`partial`; component absence is unknown even when `inventory_complete` is true.
-Directories have no file bytes and symlinks remain in `symlinks`, so neither is
-an unavailable file component. The additive field participates in `projection_id`,
-including when empty, so Apple projection identifiers change.
+`unavailable_components` lists unread files, such as encrypted archive
+members. It preserves their path, format, encryption flag and limitations,
+with a null content identity. Application-root and AppleDouble attribution
+still apply. Directory identities remain in the inventory, and links appear
+in `symlinks`.
 
 ## Application roots
 

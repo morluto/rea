@@ -123,10 +123,16 @@ a five-byte file starting with `37 80 40 12` reports `field: "header"`,
 `available_bytes: 5` and `required_bytes: 64`. Obtain the complete dump
 before checking its swap alignment.
 
-With a complete header, an odd `.v64` length or an `.n64` length that is
-not a multiple of 4 is malformed because its byte order cannot be normalized.
-A `.z64` image needs no swap. A boot address outside KSEG0/KSEG1, or one
-that is not 4-byte aligned, is malformed.
+With a complete header, `inspect-artifact --json` rejects an odd v64
+length or an n64 length that is not a multiple of 4 during format
+selection. Check for `code: "target_unavailable"` and
+`details.constraint: "file_format_rejected"`. The same refusal applies
+to a boot address outside KSEG0/KSEG1 or without four-byte alignment.
+
+For example, a 63-byte v64 capture reports a truncated header, while
+a 65-byte capture with an otherwise valid header fails the swap alignment
+check. Read `details.reason` to identify the failed check. A 65-byte z64
+capture needs no swap and can reach inventory.
 
 Retail cartridge masks stop at 64 MiB (512 Mbit, 67,108,864 bytes). A larger
 file is refused before its bytes are swapped. The refusal is the fixed
@@ -160,11 +166,9 @@ and `8051`, and `base_address` is available only with an ARM M-profile
 Ghidra language is the open design in
 [#5657](https://github.com/morluto/rea/issues/5657).
 
-`program.z64` is the whole cartridge in big-endian order. `boot_address` is
-the RDRAM address IPL3 jumps to, often `0x80000400`. IPL3 copies the cartridge
-bytes starting at file offset `0x1000` into RDRAM at `boot_address` and then
-jumps there. The reader reports that address with the other header facts. It
-does not apply it as a load base.
+`program.z64` is the whole cartridge in big-endian order. REA reports the
+header's `boot_address`, often `0x80000400`. Confirm where the loader maps
+the code before using that address to place it in a disassembler.
 
 To read the game code in a loader that accepts a raw big-endian MIPS image:
 
@@ -177,8 +181,9 @@ To read the game code in a loader that accepts a raw big-endian MIPS image:
 3. Check the size of `program.z64` before mapping it. Reading the first
    four-byte instruction at offset `0x1000` requires at least `0x1004`
    bytes. Obtain a longer capture if the file ends earlier.
-4. Open `program.z64` as big-endian 32-bit MIPS (VR4300).
-5. Map file offset `0x1000` at `boot_address`, and start disassembly there.
+4. Use a big-endian MIPS III decoder for the VR4300.
+5. If the loader maps the byte at file offset `0x1000` to `boot_address`, map
+   the file using those coordinates and start disassembly there.
 
 For example, a 4,098-byte z64 capture can report a boot address and yield
 all three members, including a complete `ipl3.bin`. Its extracted

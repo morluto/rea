@@ -55,6 +55,22 @@ other provider tools for a database at the file's base. For a rebased database,
 such as an IDA database moved before REA attached, add `iat_rva` to the base
 that provider reports for the image instead; REA does not observe that base
 from the file.
+
+For example, compare two PE32+ files that differ only in the optional
+header's image base. Run `rea inspect-pe-imports sample.exe --json`
+on each and find the second function in the first DLL. In this example
+its lookup entry is at RVA 4144 and its IAT slot is at RVA 4168.
+
+| `image_base`  | `ilt_rva` | `iat_rva` | `iat_va`      |
+| ------------- | --------- | --------- | ------------- |
+| `0x140000000` | 4144      | 4168      | `0x140001048` |
+| `0x180000000` | 4144      | 4168      | `0x180001048` |
+
+The JSON RVAs are decimal numbers. Convert 4168 to `0x1048` when
+checking the sum in hexadecimal. Using 4144 (`0x1030`) would locate
+the lookup entry instead. In these files, the change in `iat_va` comes
+entirely from the declared base.
+
 `import_directory` and `delay_import_directory` report the data directory RVA
 and size, or `null` when a directory is absent or zero. Their `locations` are
 the file spans actually read for the descriptor array and its terminator. When
@@ -68,6 +84,22 @@ PE32+ images. Like the Windows loader, descriptor walks continue to the null
 descriptor past a short declared directory `Size`; that `Size` is reported in
 `header_anomalies`. See
 [PE header admission](guides/native/binary-diagnostics.md#pe-header-admission).
+
+To locate the descriptors in a hex editor, use
+`import_directory.locations`. For example, run
+`rea inspect-pe-imports sample.exe --json` on a PE32+ image with one
+20-byte DLL descriptor at file offset 1024 followed by a 20-byte null
+descriptor. Compare two copies that differ only in the directory size.
+
+| `import_directory.size` | `locations[0].offset` | `locations[0].bytes` | `header_anomalies`               |
+| ----------------------- | --------------------- | -------------------- | -------------------------------- |
+| 40                      | 1024                  | 40                   | Empty                            |
+| 1                       | 1024                  | 40                   | `directory_size_below_structure` |
+
+Both reads can have `coverage.status: "complete"`. Using the declared
+size to copy the second table would keep only the first byte. The
+40-byte span covers the descriptor and terminator. The function names
+and thunks can lie elsewhere.
 
 `machine` retains the original unsigned COFF value. `architecture` decodes
 known machines, including ReadyToRun OS overrides when a CLI directory is
@@ -95,6 +127,22 @@ pefile's hash of this image: the standard import table is partial, or pefile
 would read a different row sequence (names it treats as invalid or truncates,
 ordinal 0, descriptors without functions, or tables its bounds and import
 symbol cap truncate). Delay-load issues do not withhold the hash.
+
+`coverage.delay_imports` counts decoded functions. Check the
+`delay_imports` array for DLL descriptors even when that count is zero.
+For example, run `rea inspect-pe-imports sample.exe --detail complete --json`
+on an image with two ordinary imports from one DLL and one delay-loaded
+function from `ADVAPI32.dll`. Clearing only the delay descriptor's
+`import_name_table_rva` changes the result as follows.
+
+| Delay name table | `coverage.status` | `coverage.examined_dlls` | `coverage.imports` | `coverage.delay_imports` |
+| ---------------- | ----------------- | ------------------------ | ------------------ | ------------------------ |
+| Valid            | `complete`        | 2                        | 2                  | 1                        |
+| Zero RVA         | `partial`         | 2                        | 2                  | 0                        |
+
+In the second result, `delay_imports[0]` still names `ADVAPI32.dll` with
+`functions: []`. The `malformed_entry` issue explains why REA cannot
+decode the functions. The standard imports and `imphash.md5` stay unchanged.
 
 Import inspection uses a forensic file-backed RVA mapping that can include raw
 alignment bytes beyond a section's `VirtualSize`. The hash compatibility check

@@ -31,8 +31,23 @@ is not a child. Each entry is at least the 108-byte v4 structure: size,
 offset, type, a 32-byte name, and 16 board-id words. A larger
 `entry_size` keeps those fields and leaves the trailing bytes undecoded.
 Entry names that are empty, `.`, `..`, or contain `/` become
-`ramdisk-<index>`. A repeated name gains `-<index>`. If that name is
-already used, the suffix gains another number until the path is unique.
+`ramdisk-<index>`. A name that repeats after Unicode normalization gains
+`-<index>`. If that name is already used, the suffix gains another number
+until the path is unique.
+
+When different vendor_boot v4 names normalize to the same path, compare
+the children's `format_metadata.name_bytes_hex`. For example, two names can start with
+`c3 a9` (é) and `65 cc 81` (e plus a combining acute accent), each padded
+with zeros to 32 bytes. In either order the first fragment gets
+`vendor_ramdisk/é` and the second gets `vendor_ramdisk/é-1`. The suffix
+identifies the collision in this table. The raw field tells you
+which spelling that entry used.
+
+Entries with identical stored names share the same `name_bytes_hex`.
+Within one image, use `format_metadata.index` to match a child to its
+table row and `source_location.offset` and `source_location.length` to
+match its stored fragment range. The index and generated path follow
+the order of that image's entries.
 
 OS version and security patch level are decoded from the packed `os_version`
 word. A month outside 1 through 12 leaves the patch level null and keeps

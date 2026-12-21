@@ -1,4 +1,4 @@
-async function initializeGitHubStars(t) {
+async function initializeGitHubStars(t, pendingLabels) {
   const link = document.querySelector(".nav-github");
   const count = link?.querySelector(".nav-github-count");
   if (count === null || count === undefined) return;
@@ -7,11 +7,15 @@ async function initializeGitHubStars(t) {
     const formatted = new Intl.NumberFormat(
       document.documentElement.lang || undefined,
     ).format(stars);
-    const label = t("REA on GitHub ({count})", { count: formatted });
     count.textContent = formatted;
     count.hidden = false;
-    link.setAttribute("aria-label", label);
-    link.setAttribute("title", label);
+    const renderLabel = () => {
+      const label = t("REA on GitHub ({count})", { count: formatted });
+      link.setAttribute("aria-label", label);
+      link.setAttribute("title", label);
+    };
+    renderLabel();
+    pendingLabels.set(link, renderLabel);
   };
   const valid = (stars) => Number.isSafeInteger(stars) && stars >= 0;
   let savedStars = null;
@@ -51,7 +55,18 @@ async function initializeGitHubStars(t) {
 }
 
 async function initializeWebsite() {
-  const { t } = await import("./i18n.js").catch(englishLabels);
+  let translate = (message, { count } = {}) =>
+    message.replace("{count}", () => count);
+  const t = (message, values) => translate(message, values);
+  let pendingLabels = new Map();
+  function setCopyLabel(element, getText, property = "textContent") {
+    const render = () => {
+      element[property] = getText();
+    };
+    render();
+    pendingLabels?.set(element, render);
+    return () => pendingLabels?.delete(element);
+  }
 
   function selectionState() {
     const selection = window.getSelection();
@@ -80,12 +95,14 @@ async function initializeWebsite() {
   }
 
   function initializeCopyButtons() {
+    distinguishCopyCommands();
     document.querySelectorAll("[data-copy]").forEach((button) => {
       const label = button.textContent;
       // Each click restarts the label's lifetime; an earlier timer must not
       // reset the label of a later click.
       let restoreLabel;
-      button.addEventListener("click", async () => {
+      button.addEventListener("click", async (event) => {
+        if (event.defaultPrevented) return;
         const target = document.getElementById(
           button.getAttribute("data-copy"),
         );
@@ -101,9 +118,9 @@ async function initializeWebsite() {
         try {
           await navigator.clipboard.writeText(text);
           if (!isCurrent()) return;
-          button.textContent = t("Copied");
+          setCopyLabel(button, () => t("Copied"));
           if (status !== null)
-            status.textContent = t("Code copied to clipboard.");
+            setCopyLabel(status, () => t("Code copied to clipboard."));
         } catch {
           if (!canSelect()) return;
           const range = document.createRange();
@@ -113,23 +130,23 @@ async function initializeWebsite() {
             selection.removeAllRanges();
             selection.addRange(range);
           }
-          button.textContent = t("Selected");
+          setCopyLabel(button, () => t("Selected"));
           if (status !== null)
-            status.textContent = t(
-              "Code selected. Use your keyboard to copy it.",
+            setCopyLabel(status, () =>
+              t("Code selected. Use your keyboard to copy it."),
             );
         }
 
         window.clearTimeout(restoreLabel);
         restoreLabel = window.setTimeout(() => {
-          button.textContent = label;
+          setCopyLabel(button, () => label);
         }, 2000);
       });
     });
   }
 
   initializeCopyButtons();
-  initializeSectionCopy(t, beginCopy);
+  initializeSectionCopy(t, beginCopy, setCopyLabel);
 
   function initializeStepComparisons() {
     document
@@ -155,7 +172,9 @@ async function initializeWebsite() {
           });
         };
         buttons.forEach((button) => {
-          button.addEventListener("click", () => selectStep(button));
+          button.addEventListener("click", (event) => {
+            if (!event.defaultPrevented) selectStep(button);
+          });
         });
         const initial = Array.from(buttons).find(
           (button) => button.getAttribute("aria-pressed") === "true",
@@ -165,19 +184,6 @@ async function initializeWebsite() {
   }
 
   initializeStepComparisons();
-
-  const isPlainClick = (event) =>
-    !event.currentTarget.hasAttribute("download") &&
-    !event.defaultPrevented &&
-    (
-      event.currentTarget.getAttribute("target") ??
-      document.querySelector("base[target]")?.target
-    )?.toLowerCase() !== "_blank" &&
-    event.button === 0 &&
-    !event.metaKey &&
-    !event.ctrlKey &&
-    !event.shiftKey &&
-    !event.altKey;
 
   function initializeLinkedDetails() {
     const findTarget = (name) =>
@@ -211,7 +217,7 @@ async function initializeWebsite() {
     );
     document.querySelectorAll('a[href^="#"]').forEach((link) => {
       link.addEventListener("click", (event) => {
-        if (isPlainClick(event)) revealTarget(link.hash);
+        if (isPlainFragmentClick(event)) revealTarget(link.hash);
       });
     });
     revealTarget(window.location.hash);
@@ -230,8 +236,13 @@ async function initializeWebsite() {
     updateVisibility();
 
     link.addEventListener("click", (event) => {
-      if (!isPlainClick(event)) return;
+      if (!isPlainFragmentClick(event)) return;
       event.preventDefault();
+      if (window.location.hash) {
+        const page = new URL(window.location.href);
+        page.hash = "";
+        window.history.replaceState(window.history.state, "", page);
+      }
       const reduceMotion = window.matchMedia(
         "(prefers-reduced-motion: reduce)",
       ).matches;
@@ -243,48 +254,104 @@ async function initializeWebsite() {
   }
 
   initializeBackToTop();
+  const stars = initializeGitHubStars(t, pendingLabels);
 
-  return initializeGitHubStars(t);
+  try {
+    ({ t: translate } = await import("./i18n.js"));
+    for (const render of pendingLabels.values()) render();
+  } catch (cause) {
+    console.error("Website label translation failed", cause);
+  } finally {
+    pendingLabels = undefined;
+  }
+  return stars;
 }
 
-function initializeSectionCopy(t, beginCopy) {
+function isPlainFragmentClick(event) {
+  const link = event.currentTarget;
+  const target =
+    link.getAttribute("target") ||
+    document.querySelector("base[target]")?.target;
+  return (
+    !link.hasAttribute("download") &&
+    !event.defaultPrevented &&
+    (!target || ["_self", "_top", "_parent"].includes(target.toLowerCase())) &&
+    event.button === 0 &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.shiftKey &&
+    !event.altKey &&
+    isSameDocumentFragment(link)
+  );
+}
+
+function initializeSectionCopy(t, beginCopy, setCopyLabel) {
   const data = document.getElementById("section-markdown");
   if (!data) return;
   const sections = JSON.parse(data.textContent);
+  const labels = import("./heading-text.js").catch((cause) => {
+    console.error("Section heading labels unavailable", cause);
+  });
   for (const [id, markdown] of Object.entries(sections)) {
     const heading = document.getElementById(id)?.querySelector(":scope > h2");
     if (!heading) continue;
     const button = document.createElement("button");
     button.type = "button";
     button.className = "section-copy";
-    const label = t("Copy section as Markdown");
-    button.textContent = label;
+    let title;
+    const updateName = (action) => {
+      if (title) button.setAttribute("aria-label", `${action}: ${title}`);
+    };
+    labels.then((module) => {
+      if (!module) return;
+      title = module.headingText(heading, (node) =>
+        node.matches("button, .anchor-btn"),
+      );
+      updateName(button.textContent);
+    });
+    const setLabel = (getText) => {
+      setCopyLabel(button, () => {
+        const action = getText();
+        updateName(action);
+        return action;
+      });
+    };
+    const idleLabel = () => t("Copy section as Markdown");
+    setLabel(idleLabel);
     button.setAttribute("aria-live", "polite");
     heading.after(button);
 
     let reset;
-    button.addEventListener("click", async () => {
+    button.addEventListener("click", async (event) => {
+      if (event.defaultPrevented) return;
       const { isCurrent, canSelect } = beginCopy();
       try {
         await navigator.clipboard.writeText(markdown);
         if (!isCurrent()) return;
-        button.textContent = t("Copied");
+        setLabel(() => t("Copied"));
         window.clearTimeout(reset);
         reset = window.setTimeout(() => {
-          button.textContent = label;
+          setLabel(idleLabel);
         }, 2000);
       } catch {
         if (!canSelect()) return;
         window.clearTimeout(reset);
-        button.textContent = label;
+        setLabel(idleLabel);
         const field = document.createElement("textarea");
         field.className = "section-selection";
         field.readOnly = true;
         field.value = markdown;
-        field.setAttribute("aria-label", t("Copy manually"));
-        field.addEventListener("blur", () => field.remove());
+        const forgetLabel = setCopyLabel(
+          field,
+          () => t("Copy manually"),
+          "ariaLabel",
+        );
+        field.addEventListener("blur", () => {
+          forgetLabel();
+          field.remove();
+        });
         field.addEventListener("keydown", (event) => {
-          if (event.key === "Escape") button.focus();
+          if (!event.defaultPrevented && event.key === "Escape") button.focus();
         });
         button.after(field);
         field.focus();
@@ -298,9 +365,24 @@ initializeWebsite().catch((cause) => {
   console.error("Website initialization failed", cause);
 });
 
-function englishLabels(cause) {
-  console.error("Website label translation failed", cause);
-  return {
-    t: (message, { count } = {}) => message.replace("{count}", () => count),
-  };
+function isSameDocumentFragment(link) {
+  return link.href.split("#", 1)[0] === window.location.href.split("#", 1)[0];
+}
+
+function distinguishCopyCommands() {
+  const groups = new Map();
+  for (const button of document.querySelectorAll(
+    ".code-header > span + button[data-copy][aria-label]",
+  )) {
+    const name = button.getAttribute("aria-label");
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(button);
+  }
+  for (const [name, buttons] of groups) {
+    if (buttons.length < 2) continue;
+    for (const button of buttons) {
+      const context = button.previousElementSibling?.textContent.trim();
+      if (context) button.setAttribute("aria-label", `${name}: ${context}`);
+    }
+  }
 }

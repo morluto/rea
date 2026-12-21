@@ -3,8 +3,8 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import { z } from "zod";
 import { expect, it } from "vitest";
 
-import { decimalTokenPattern } from "./cli/decimalTokenPattern.js";
-import { cliDecimalField } from "./cli/options.js";
+import { decimalTokenPattern } from "./decimalTokenPattern.js";
+import { cliDecimalField } from "./options.js";
 
 it("keeps advertised decimal bounds aligned across decimal-width transitions", () => {
   const ajv = new Ajv2020({ strict: false });

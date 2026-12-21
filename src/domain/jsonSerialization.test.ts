@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import canonicalize from "canonicalize";
 
 import {
@@ -72,6 +72,24 @@ describe("streamed JSON representation", () => {
     const budget = Buffer.byteLength('{"rows":[{"label":"雪😀"}]');
     expect(jsonByteLength(value, budget)).toBeGreaterThan(budget);
     expect(() => jsonByteLength(value)).toThrow("unexpected read past budget");
+  });
+
+  it("bounds escaping work for long keys and values by the remaining bytes", () => {
+    const block = "\u0000".repeat(8192);
+    const long = block + "😀";
+    for (const value of [{ name: long }, { [long]: true }]) {
+      const exact = Buffer.byteLength(JSON.stringify(value));
+      const stringify = vi.spyOn(JSON, "stringify");
+      try {
+        for (const budget of [32, 9000])
+          expect(jsonByteLength(value, budget)).toBeGreaterThan(budget);
+        expect(stringify).not.toHaveBeenCalledWith(block);
+      } finally {
+        stringify.mockRestore();
+      }
+      expect(jsonByteLength(value, exact)).toBe(exact);
+      expect(jsonByteLength(value, exact - 1)).toBeGreaterThan(exact - 1);
+    }
   });
 
   it("counts punctuation, escapes and repeated subtrees at the exact cutoff", () => {

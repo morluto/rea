@@ -17,8 +17,8 @@ it.each([
     "\tx-);-)\r\n&);(\rB-)\nY-) ; ",
     "&#9;x-&#41;&#59;-)<br>&amp;)&#59;(<br>B-&#41;<br>Y-) ;&#32;",
   ],
-  ["\v \u00a0x\u202f \f", "\v \u00a0x&#8239;&#32;&#12;"],
-  [" \v\u00a0x\u202f\f ", "&#32;\v\u00a0x&#8239;&#12;&#32;"],
+  ["\v \u00a0x\u202f \f", "&#11;&#32;&#160;x&#8239;&#32;&#12;"],
+  [" \v\u00a0x\u202f\f ", "&#32;&#11;&#160;x&#8239;&#12;&#32;"],
   ["\fleft\fright", "&#12;left\fright"],
 ])(
   "preserves Markdown table edge spacing in the header and cell for %j",

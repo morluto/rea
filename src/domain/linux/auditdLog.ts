@@ -89,11 +89,6 @@ const decodeHeaderBytes = (bytes: Uint8Array): string => {
   return text;
 };
 
-export const isTruncatedAuditdRecordHeader = (bytes: Uint8Array): boolean => {
-  if (bytes.includes(0x0a)) return false;
-  return TRUNCATED_RECORD_HEADER.test(decodeHeaderBytes(bytes));
-};
-
 const headerBytes = (text: string): Buffer =>
   Buffer.from(
     Array.from(text, (character) => {
@@ -466,14 +461,21 @@ const occurrenceKey = (
 ) =>
   `${node ?? ""}\u0000${String(seconds)}.${String(millis)}:${String(serial)}`;
 
-export const hasAuditdLogRecord = (prefix: Uint8Array): boolean => {
+export const hasAuditdLogRecord = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean => {
   if (!matchesMagic(prefix, TYPE_PREFIX) && !matchesMagic(prefix, NODE_PREFIX))
     return false;
   const newline = prefix.indexOf(0x0a);
   const firstLine = decodeHeaderBytes(
     newline < 0 ? prefix : prefix.subarray(0, newline),
   );
-  return RECORD_HEADER.test(firstLine);
+  return (
+    RECORD_HEADER.test(firstLine) ||
+    ((newline >= 0 || prefix.length >= fileSize) &&
+      TRUNCATED_RECORD_HEADER.test(firstLine))
+  );
 };
 
 export const createAuditdLogDecoder = (

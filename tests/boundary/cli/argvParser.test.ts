@@ -76,6 +76,33 @@ describe("parseCliArgv", () => {
     });
   });
 
+  it.each([
+    ["--no-block-size", "--block-size=8", "blockSize"],
+    ["--no-column", "--column=a", "column"],
+    ["--no-mode", "-m", "mode"],
+  ])("keeps the invalid negation %s when repeated", (flag, next, path) => {
+    const repeat = next === "-m" ? [next, "a"] : [next];
+    expect(failure(["file", flag, ...repeat])).toEqual(failure(["file", flag]));
+    expect(failure(["file", flag])).toMatchObject({
+      kind: "validation",
+      fieldErrors: [{ path }],
+    });
+  });
+
+  it("keeps an invalid enum literal across long and short repeats", () => {
+    const invalid = failure(["file", "--mode=unknown"]);
+    expect(failure(["file", "--mode=unknown", "-m", "a"])).toEqual(invalid);
+    expect(failure(["file", "-m", "unknown", "--mode=b"])).toEqual(invalid);
+    expect(bound(["file", "--mode=a", "-m", "b"]).options.mode).toBe("b");
+  });
+
+  it("allows a later value when the schema accepts false", () => {
+    const options = z.object({ mode: z.union([z.literal(false), z.string()]) });
+    expect(bound(["--no-mode", "--mode=a"], { options }).options).toEqual({
+      mode: "a",
+    });
+  });
+
   it("keeps a rejected boolean or number literal when a later occurrence is valid", () => {
     const rejectedBoolean = {
       kind: "validation",

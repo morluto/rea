@@ -106,6 +106,10 @@ or running tests. Check the include and exclude patterns for the intended
 project and move the new file to a matching directory.
 
 Use `--dry-run` to inspect the plan without building or running tests.
+
+`npm run check:changed -- --base upstream/main --dry-run` still runs the
+fast checks first, then prints the changed-test plan for the specified base
+without running those tests.
 For `test:focused`, check both `needsBuild` and `artifactTasks`. Source-only
 selections skip the build. Selecting any boundary, acceptance or process-global
 test sets `needsBuild` to `true`, so the runner prepares `artifacts:skills`
@@ -643,6 +647,25 @@ pre-workspace toolchain probe is `requireLaneToolchain`, which runs each probe
 through `runOwnedCommand` so the tool starts under an owner. Scripts that still
 call `execFile` directly are known debt. Migrate them separately; a new or
 touched verifier uses these helpers.
+
+### Snapshot rollback fixture controls
+
+Run `npm run --silent verify:rollback-fixture` on macOS or Linux with the
+pinned Node.js version. It writes a JSON manifest to stdout after fixture
+cleanup. Redirect stdout to a location outside the fixture when keeping the
+manifest.
+
+The control checks one declared marker file and one owned process before and
+after teardown. It checks the same captured process identity both times and
+reports an unknown state when inspection cannot establish whether that
+process is present. The control passes only when both resources are present
+before teardown and absent afterward.
+
+The manifest records the host OS build source and version. Its
+`local_fixture_cleanup` scope leaves the snapshot ID and guest permission,
+Keychain, quarantine, and credential results unknown. Guest rollback
+qualification needs two restores of the declared snapshot and observations
+of those fixture states after each restore.
 
 ## CodeQL production scope
 
@@ -1423,8 +1446,10 @@ publish `test-timings-full`. The build job accepts only verified artifacts from
 successful default-branch CI runs that match its tier. It lists one page of
 matching artifacts and checks up to five producer runs individually. When
 eligible artifacts remain, it can check them against up to three pages of
-successful CI runs within the shared 20-second lookup budget. A tier with no qualifying artifact leaves history unset. The build
-downloads the small, checkout-relative timing file. Timing weights come from Vitest module
+successful CI runs within the shared 20-second lookup budget. Complete fast
+and full suites use each file's median duration from up to three verified
+reports for their tier. Selected fast runs use one report. A tier with no
+qualifying artifact leaves history unset. Timing weights come from Vitest module
 diagnostics and include tests and hooks, worker preparation, environment,
 imports, and setup. Import timings already include transform waits, which are
 not added again. The weights describe file costs under the measured worker and

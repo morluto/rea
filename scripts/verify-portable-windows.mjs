@@ -590,15 +590,17 @@ if ($LASTEXITCODE -ne 0 -or -not $piped.healthy) { throw 'Piped doctor failed' }
     );
   });
   reportStage("PowerShell session working directory and output capture");
-  const relative = JSON.parse((await sessionPowerShell("relative")).stdout);
-  assert.ok(relative.summary?.normalized_result);
-  assert.deepEqual(
-    relative.summary.normalized_result,
-    cli.summary.normalized_result,
-  );
-  assert.deepEqual(JSON.parse((await sessionPowerShell("capture")).stdout), {
-    captured: true,
-    piped: true,
+  await runSettledConcurrent(["relative", "capture"], 2, async (mode) => {
+    const result = JSON.parse((await sessionPowerShell(mode)).stdout);
+    if (mode === "relative") {
+      assert.ok(result.summary?.normalized_result);
+      assert.deepEqual(
+        result.summary.normalized_result,
+        cli.summary.normalized_result,
+      );
+    } else {
+      assert.deepEqual(result, { captured: true, piped: true });
+    }
   });
   for (const invocation of [
     { command: node, args: [entry, "mcp"] },

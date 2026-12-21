@@ -133,6 +133,7 @@ const normalizeCliArguments = (
       if (argument === "--update") updates.add(normalized.length);
       else if (
         !OUTPUT_SWITCHES.has(argument) &&
+        !VALUED_OUTPUT_FLAGS.has(argument) &&
         cliTimingFlagValue(argument) === undefined
       )
         rootUpdate = false;

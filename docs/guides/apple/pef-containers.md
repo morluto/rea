@@ -64,6 +64,23 @@ Each entry in `sections` describes one 28-byte `PEFSectionHeader`:
 Out-of-range sections remain listed in metadata and entries with a truncation
 limitation and are refused on `open()`.
 
+### Interpret an in-bounds section with conflicting sizes
+
+`in_bounds` checks whether the stored bytes fit in the file. Check the
+section kind and the size fields separately before using those bytes as
+a memory image.
+
+For example, these sections all have `packed_size: 4` at file offset 80.
+Each has `in_bounds: true` in an 84-byte container and supplies a four-byte
+member. The other sizes explain why the limitations differ.
+
+| Section kind               | `unpacked_size` | `total_size` | Interpretation                                                                         |
+| -------------------------- | --------------- | ------------ | -------------------------------------------------------------------------------------- |
+| `code`                     | 4               | 8            | The extra virtual space alone causes no limitation.                                    |
+| `code`                     | 8               | 8            | The stored and initialized lengths disagree.                                           |
+| `pattern-initialized-data` | 8               | 8            | A shorter stored length is allowed. REA reports that it leaves the opcodes unexpanded. |
+| `pattern-initialized-data` | 8               | 4            | REA also reports that the initialized data exceeds the declared virtual size.          |
+
 ## CFM loader tables
 
 Find the first section with `section_kind: "loader"` or

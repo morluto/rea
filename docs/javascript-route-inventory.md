@@ -37,7 +37,17 @@ general summary from either tool, request summary detail and omit the view.
 On MCP, use the returned `normalized_result.parent_evidence_id` with
 `inspect_analysis_view` on the same connection. The CLI's exported bundle can be
 reopened with `inspect-evidence-bundle`. Its `records` contain the complete
-Evidence. The `evidence-file` source for `inspect_analysis_view` accepts either
+Evidence. This command requires an absolute path even when the export used
+`--evidence_output routes.json`. Passing `{"path":"routes.json"}` returns
+`invalid_request`. If you saved the CLI reply as `reply.json`, use the
+absolute path in the receipt.
+
+```sh
+rea inspect-evidence-bundle "$(jq -c '{path: .evidence_bundle.path}' reply.json)" --json
+```
+
+For a selected page, the CLI's `inspect-analysis-view` accepts the relative
+path `routes.json` from the export directory. Its `evidence-file` source accepts either
 one Evidence record or an exported bundle with the selected `evidence_id`.
 Views read retained or exported Evidence. A parent without `route_inventory`
 has unmeasured routes.

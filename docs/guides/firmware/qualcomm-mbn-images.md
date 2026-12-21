@@ -8,9 +8,6 @@ equals the sum of the payload region sizes, and the whole code region lies
 inside the file. Version 3 also checks the signature and certificate-chain
 pointers against the derived layout. Every signature-based format is tried first.
 
-A file named `.mbn` with a known version and a short fixed header reports
-the available and required header byte counts.
-
 REA reads the header offline. It locates the signature and certificate
 chain and reports their sizes; it does not verify signatures, check
 certificates, recompute hashes, or bypass secure boot.
@@ -58,6 +55,42 @@ A region that extends past the end of the file is not listed and is not
 clamped. Its range is reported as a limitation, for example
 `signature range 240+256 exceeds the 400-byte file`, and inventory coverage
 is `unknown`.
+
+### Diagnose a short legacy capture
+
+The `.mbn` extension matters for a partial header. For example, take a
+version 3 image with a 40-byte header, 16 bytes of code, a 32-byte
+signature and no certificate chain. Compare the following cuts with
+`rea inspect-artifact ./sbl1.mbn --json`.
+
+| Bytes available | Result                                                                                                                                             |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 39              | `unsupported_target` with `details.failure_kind: "truncated"` and `required_bytes: 40`. The same bytes named `sbl1.bin` give `target_unavailable`. |
+| 40–55           | The header is complete but the code is short. Even with `.mbn`, inspection returns `target_unavailable`.                                           |
+| 56              | The code fits. Inventory reports `unknown` coverage and omits `signature.bin`.                                                                     |
+| 88              | All regions fit. This image also gives `complete` coverage as `sbl1.bin`.                                                                          |
+
+If a longer capture changes the error from `truncated` to
+`target_unavailable`, check how much code the header declares before
+ruling out MBN.
+
+### Locate version 6 code and signatures
+
+Read `header.ranges.code.offset` before carving a legacy v6 payload.
+The 48-byte fixed header ends where metadata begins. For example, two
+images containing identical 16-byte code regions can have different
+file offsets even with the same header version.
+
+| `metadata0_size` | `metadata1_size` | Start of `code.bin` | Start of `signature.bin` |
+| ---------------- | ---------------- | ------------------- | ------------------------ |
+| 0                | 0                | 48                  | 64                       |
+| 4                | 8                | 60                  | 76                       |
+
+Both examples omit the QTI signature and certificate chain. If those
+regions are present, they shift the OEM signature further. Use
+`header.ranges.signature.offset` to locate it. A stored
+`signature_pointer` of `0xffffffff` can coexist with a readable
+`signature.bin` at offset 76.
 
 ### Account for bytes after a legacy image
 

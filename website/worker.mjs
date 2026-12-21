@@ -35,12 +35,14 @@ function prefersMarkdown(accept) {
       for (const parameter of parameters) {
         const separator = parameter.indexOf("=");
         if (separator < 0) {
-          if (parameter.trim() && quality === undefined) return null;
+          const token = parameter.trim();
+          if (token === "q" || (token && quality === undefined)) return null;
           continue;
         }
         const name = parameter.slice(0, separator).trim();
         const value = parameter.slice(separator + 1).trim();
-        if (name === "q" && quality === undefined) {
+        if (name === "q") {
+          if (quality !== undefined) return null;
           if (!/^(?:0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?)$/u.test(value))
             return null;
           quality = Number(value);
@@ -182,7 +184,10 @@ export default {
       }
     }
     const original = await env.ASSETS.fetch(probe);
-    if (multipartRanges(original) && !probeChanged)
+    if (
+      !probeChanged &&
+      (multipartRanges(original) || [412, 416].includes(original.status))
+    )
       return varyOnAccept(new Response(original.body, original));
     const originalType = mediaType(original);
     const isHtml =
