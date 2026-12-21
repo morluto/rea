@@ -1,3 +1,7 @@
+import {
+  renderFailure,
+  cliFailurePresentation,
+} from "../../../src/cli/outputEnvelope.js";
 import { CliOutcome } from "../../../src/cliLogging.js";
 import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
@@ -72,6 +76,78 @@ const runFilteredCli = (
     ],
     expectedExitCode,
   );
+
+it.each([
+  "report\n",
+  "report\n\n",
+  "\n",
+  "report\n  \n",
+  "  first\nnext",
+  "\n  first\n",
+  "\ufeffreport",
+])(
+  "preserves whitespace and leading byte order marks in YAML text %j",
+  async (text) => {
+    const result = await runFilteredCli({ text }, "yaml", "text");
+    expect(parseAllDocuments(result).map((doc) => doc.toJSON())).toEqual([
+      text,
+    ]);
+  },
+);
+
+it.each([
+  "This diagnostic has a single space on the next line.\n \nend",
+  "a".repeat(77) + "📁archive.txt\nend",
+])("round-trips long quoted YAML text through UTF-8: %j", async (text) => {
+  const result = await runFilteredCli({ text }, "yaml", "text");
+  const [document] = parseAllDocuments(Buffer.from(result).toString("utf8"));
+  expect(document?.errors).toEqual([]);
+  expect(document?.toJSON()).toBe(text);
+});
+
+it.each([" \n", "  \n \n", " \t\n", " \n\t\n"])(
+  "preserves spaces on otherwise blank YAML lines in nested values %j",
+  async (text) => {
+    const value = { rows: [{ text }], lines: [text, "\n", "  first\nnext\n"] };
+    const result = await runFilteredCli(value, "yaml");
+    const documents = parseAllDocuments(result);
+    expect(documents.flatMap((doc) => doc.errors)).toEqual([]);
+    expect(documents.map((doc) => doc.toJSON())).toEqual([value]);
+  },
+);
+
+it("preserves a leading byte order mark in the first YAML key", async () => {
+  const value = { "\ufeffname": "file", name: "other" };
+  const result = await runFilteredCli(value, "yaml");
+  const [document] = parseAllDocuments(result);
+  expect(document?.errors).toEqual([]);
+  expect(document?.toJSON()).toEqual(value);
+});
+
+it("preserves the last YAML field in a result and a standalone document", async () => {
+  const value = { text: "report\n\n" };
+  const result = await runFilteredCli(value, "yaml");
+  const standalone = renderCliDocument(value, "yaml", false);
+  for (const yaml of [result, standalone])
+    expect(parseAllDocuments(yaml).map((doc) => doc.toJSON())).toEqual([value]);
+});
+
+it("preserves trailing blank lines in a YAML failure message", () => {
+  const failure = { code: "UNKNOWN", message: "report\n\n" };
+  const result = renderFailure(
+    failure,
+    { command: "rows", duration: "1ms" },
+    undefined,
+    cliFailurePresentation(
+      parseCliOutputArguments(["--format", "yaml"]),
+      false,
+    ),
+    false,
+  );
+  expect(parseAllDocuments(result).map((doc) => doc.toJSON())).toEqual([
+    failure,
+  ]);
+});
 
 const namedRowsDocument = freezeRecursively({
   rows: [{ name: "first" }, { name: "second" }, { name: "third" }],
@@ -546,6 +622,49 @@ it("projects sibling fields over the same open slice without losing empty rows",
   });
 });
 
+it("expires whole-row and field selections at shared boundaries and skips gaps", async () => {
+  const rows = Array.from({ length: 8 }, (_, id) => ({
+    id,
+    name: String(id),
+    extra: true,
+  }));
+  const selectors = [
+    "rows[0,3].id",
+    "rows[1,2]",
+    "rows[2,4].name",
+    "rows[3].id",
+    "rows[5,5]",
+    "rows[-2,].id",
+  ];
+  for (const order of [selectors, selectors.toReversed()]) {
+    const output = await runFilteredCli({ rows }, "json", order.join(","));
+    expect(JSON.parse(output)).toEqual({
+      rows: [
+        { id: 0 },
+        rows[1],
+        { id: 2, name: "2" },
+        { id: 3, name: "3" },
+        { id: 6 },
+        { id: 7 },
+      ],
+    });
+  }
+});
+
+it("reports conflicting nested properties in selector order even when their slices start later", async () => {
+  const rows = [{}, Object.assign([1], { label: "one" })];
+  const { output } = captureResultOutput([
+    "--json",
+    "--filter-output",
+    "rows[1,2].label,rows[0,2].length,rows[1,2][0]",
+  ]);
+  await output?.write({ rows }, { command: "rows", duration: "0ms" });
+  expect(output?.error).toMatchObject({
+    code: "invalid_request",
+    message: expect.stringContaining('non-index property "label"'),
+  });
+});
+
 it("projects consecutive slices through nested root arrays and merges cell fields", async () => {
   const value = freezeRecursively([
     [
@@ -605,9 +724,7 @@ it.each(["json", "jsonl", "yaml", "toon", "md"] as const)(
     if (format === "json") expect(JSON.parse(outputs[0]!)).toEqual(expected);
     else if (format === "jsonl")
       expect(parseJsonLines(outputs[0]!)).toEqual(expected);
-    else if (format === "md")
-      expect(outputs[0]).toBe(renderCliDocument(expected, format, false));
-    else expect(outputs[0]).toBe(`${formatCliOutput(expected, format)}\n`);
+    else expect(outputs[0]).toBe(renderCliDocument(expected, format, false));
     expect(projectionSource[0]?.rows[0]?.retained).toEqual([0, 10]);
   },
 );
@@ -627,7 +744,7 @@ it.each(["json", "jsonl", "yaml", "toon", "md"] as const)(
     else if (format === "jsonl")
       expect(parseJsonLines(output)).toEqual([1, null, null]);
     else if (format === "md") expect(output).toBe("\\[1,null,null\\]\n");
-    else expect(output).toBe(`${formatCliOutput(selected, format)}\n`);
+    else expect(output).toBe(renderCliDocument(selected, format, false));
     expect(value).toEqual([{ selected: 1 }, {}, { selected: null }]);
   },
 );
@@ -654,9 +771,7 @@ it.each(["json", "jsonl", "yaml", "toon", "md"] as const)(
     if (format === "json") expect(JSON.parse(outputs[0]!)).toEqual(expected);
     else if (format === "jsonl")
       expect(parseJsonLines(outputs[0]!)).toEqual(expected);
-    else if (format === "md")
-      expect(outputs[0]).toBe(renderCliDocument(expected, format, false));
-    else expect(outputs[0]).toBe(`${formatCliOutput(expected, format)}\n`);
+    else expect(outputs[0]).toBe(renderCliDocument(expected, format, false));
     expect(projectionSource).toEqual(before);
   },
 );

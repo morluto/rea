@@ -34,9 +34,17 @@ export const ZIP_APPLICATION_PACKAGE_FORMATS = [
   "app-pack",
 ] as const;
 
+export const ZIP_JVM_ARCHIVE_FORMATS = ["jar", "war", "ear"] as const;
+
+export const isZipJvmArchiveFormat = (
+  format: string,
+): format is (typeof ZIP_JVM_ARCHIVE_FORMATS)[number] =>
+  ZIP_JVM_ARCHIVE_FORMATS.some((candidate) => candidate === format);
+
 export const ZIP_PACKAGE_FORMATS = [
   "zip",
   ...ZIP_APPLICATION_PACKAGE_FORMATS,
+  ...ZIP_JVM_ARCHIVE_FORMATS,
 ] as const;
 export type ZipPackageFormat = (typeof ZIP_PACKAGE_FORMATS)[number];
 
@@ -52,14 +60,104 @@ export const ZIP_SIGNATURES = [
   [0x50, 0x4b, 0x07, 0x08],
 ] as const;
 
+const ZIP_SIGNATURE_BYTES = ZIP_SIGNATURES[0].length;
+
 export const hasZipLocalHeader = (bytes: Uint8Array): boolean =>
   ZIP_SIGNATURES[0].every((byte, index) => bytes[index] === byte);
 
 export const hasZipSignature = (bytes: Uint8Array): boolean =>
-  bytes.length >= 4 &&
+  bytes.length >= ZIP_SIGNATURE_BYTES &&
   ZIP_SIGNATURES.some((signature) =>
     signature.every((byte, index) => bytes[index] === byte),
   );
+
+export const zipSignatureShortfall = (prefix: Uint8Array, fileSize: number) => {
+  if (
+    prefix.length !== fileSize ||
+    prefix.length === 0 ||
+    prefix.length >= ZIP_SIGNATURE_BYTES ||
+    !ZIP_SIGNATURES.some((signature) =>
+      signature
+        .slice(0, prefix.length)
+        .every((byte, index) => byte === prefix[index]),
+    )
+  )
+    return undefined;
+  return { availableBytes: prefix.length, requiredBytes: ZIP_SIGNATURE_BYTES };
+};
+
+const ZIP_DATA_DESCRIPTOR_BYTES = 16;
+
+const ZIP_RECORD_HEADERS = [
+  [ZIP_SIGNATURES[0], ZIP_LOCAL_HEADER_BYTES, "ZIP local file header"],
+  [ZIP_SIGNATURES[1], ZIP_EOCD_BYTES, "ZIP EOCD record"],
+  [ZIP_SIGNATURES[2], ZIP64_END.fixedBytes, "ZIP64 EOCD record"],
+  [ZIP_SIGNATURES[3], ZIP_DATA_DESCRIPTOR_BYTES, "ZIP data descriptor"],
+] as const;
+
+const ZIP_MAX_FIXED_RECORD_BYTES = Math.max(
+  ...ZIP_RECORD_HEADERS.map(([, requiredBytes]) => requiredBytes),
+);
+
+export const zipRecordShortfall = async (
+  fileSize: number,
+  read: PositionalRead,
+): Promise<
+  | {
+      readonly label: string;
+      readonly availableBytes: number;
+      readonly requiredBytes: number;
+    }
+  | undefined
+> => {
+  if (
+    !Number.isSafeInteger(fileSize) ||
+    fileSize < ZIP_SIGNATURE_BYTES ||
+    fileSize >= ZIP_MAX_FIXED_RECORD_BYTES
+  )
+    return undefined;
+  const prefix = await read(0, ZIP_SIGNATURE_BYTES);
+  for (const [signature, requiredBytes, label] of ZIP_RECORD_HEADERS)
+    if (signature.every((byte, index) => prefix[index] === byte))
+      return fileSize < requiredBytes
+        ? { label, availableBytes: fileSize, requiredBytes }
+        : undefined;
+  return undefined;
+};
+
+export const zipPackageTruncation = async (
+  prefix: Uint8Array,
+  fileSize: number,
+): Promise<
+  | {
+      readonly reason: string;
+      readonly extent: {
+        readonly availableBytes: number;
+        readonly requiredBytes: number;
+      };
+    }
+  | undefined
+> => {
+  const signature = zipSignatureShortfall(prefix, fileSize);
+  if (signature !== undefined)
+    return {
+      reason: "ends inside its four-byte ZIP signature",
+      extent: signature,
+    };
+  if (!hasZipSignature(prefix)) return undefined;
+  const record = await zipRecordShortfall(fileSize, (position, length) =>
+    Promise.resolve(prefix.subarray(position, position + length)),
+  );
+  return record === undefined
+    ? undefined
+    : {
+        reason: `ends inside its ${String(record.requiredBytes)}-byte ${record.label}`,
+        extent: {
+          availableBytes: record.availableBytes,
+          requiredBytes: record.requiredBytes,
+        },
+      };
+};
 
 export type PositionalRead = (
   position: number,
@@ -207,25 +305,54 @@ export const hasTrailingZipArchive = async (
   return false;
 };
 
-export const zipPackageFormatForPath = (
-  path: string,
-): ZipPackageFormat | undefined => {
+type ZipPackageName = ZipPackageFormat | "aar" | "aab";
+const zipPackageName = (path: string): ZipPackageName | undefined => {
   const lower = path.toLowerCase();
   if (lower.endsWith(".zip")) return "zip";
   if (lower.endsWith(".ipa")) return "ipa";
-  if (lower.endsWith(".aab")) return "zip";
+  if (lower.endsWith(".aab")) return "aab";
+  if (lower.endsWith(".aar")) return "aar";
   if (lower.endsWith(".apk")) return "apk";
   if (lower.endsWith(".msix") || lower.endsWith(".msixbundle")) return "msix";
   if (lower.endsWith(".appx") || lower.endsWith(".appxbundle")) return "appx";
   if (lower.endsWith(".hap")) return "hap";
   if (lower.endsWith(".hsp")) return "hsp";
-  return undefined;
+  return ZIP_JVM_ARCHIVE_FORMATS.find((format) => lower.endsWith(`.${format}`));
+};
+
+const inventoryFormat = (name: ZipPackageName): ZipPackageFormat =>
+  name === "aab" || name === "aar" ? "zip" : name;
+
+export const zipPackageFormatForPath = (
+  path: string,
+): ZipPackageFormat | undefined => {
+  const name = zipPackageName(path);
+  return name === undefined ? undefined : inventoryFormat(name);
+};
+
+export type AndroidZipProbe = "manifest-or-dex" | "dex-only";
+
+export const zipRootPackageSelection = (
+  path: string,
+): {
+  readonly format: ZipPackageFormat;
+  readonly androidProbe: AndroidZipProbe | null;
+} => {
+  const name =
+    path.slice(-4).toLowerCase() === ".app"
+      ? "app-pack"
+      : (zipPackageName(path) ?? "zip");
+  const androidProbe =
+    name === "aar"
+      ? "dex-only"
+      : name === "zip" || isZipJvmArchiveFormat(name)
+        ? "manifest-or-dex"
+        : null;
+  return { format: inventoryFormat(name), androidProbe };
 };
 
 export const zipRootPackageFormat = (path: string): ZipPackageFormat =>
-  path.slice(-4).toLowerCase() === ".app"
-    ? "app-pack"
-    : (zipPackageFormatForPath(path) ?? "zip");
+  zipRootPackageSelection(path).format;
 
 export const ZIP_NON_ENTRY_LIMITATION =
   "ZIP inventory lists central-directory entries only. Non-entry bytes, including leading bytes before the first entry such as a self-extractor stub, an APK Signing Block before the central directory or a ZIP comment after it, are not occurrences.";

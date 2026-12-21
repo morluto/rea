@@ -17,6 +17,31 @@ import { lineGuards } from "./appTaskDraftLineGuards.js";
 
 const FILE = "Documents/doc.xml";
 
+it("ranks added rows without rebuilding the sibling id set for each candidate", () => {
+  const rows = Array.from(
+    { length: 200 },
+    (_, index) =>
+      `<row a="1" b="2" id="seed-id-${String(index)}"><title>old ${String(index)}</title></row>`,
+  ).join("");
+  const before = `<doc>${rows}</doc>`;
+  const added = Array.from(
+    { length: 10 },
+    (_, index) =>
+      `<row a="1" b="2" c="${String(index + 4)}" id="new-id-${String(index)}"><title>new ${String(index)}</title></row>`,
+  ).join("");
+  const adds = vi.spyOn(Set.prototype, "add");
+  let seedAdds: number;
+  try {
+    xmlDraft(before, before.replace("</doc>", `${added}</doc>`));
+    seedAdds = adds.mock.calls.filter(
+      ([value]) => typeof value === "string" && value.startsWith("seed-id-"),
+    ).length;
+  } finally {
+    adds.mockRestore();
+  }
+  expect(seedAdds).toBe(0);
+});
+
 it.each([
   ["timestamp", "<modified>2026-11-01T10:12:00Z</modified>"],
   ["generated UUID", "<session>123e4567-e89b-12d3-a456-426614174000</session>"],

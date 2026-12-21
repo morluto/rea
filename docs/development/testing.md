@@ -105,11 +105,24 @@ If `test:focused` reports `No test project owns`, it stopped before building
 or running tests. Check the include and exclude patterns for the intended
 project and move the new file to a matching directory.
 
-Use `--dry-run` to check the selection and `needsBuild` without building or
-running tests. Source-only selections skip the build. Selecting any boundary,
-acceptance or process-global test requires a build. For `test:changed`,
-the plan also reports the merge base. A missing Git base reports how to fetch
-it or select another revision.
+Use `--dry-run` to inspect the plan without building or running tests.
+
+`npm run check:changed -- --base upstream/main --dry-run` still runs the
+fast checks first, then prints the changed-test plan for the specified base
+without running those tests.
+For `test:focused`, check both `needsBuild` and `artifactTasks`. Source-only
+selections skip the build. Selecting any boundary, acceptance or process-global
+test sets `needsBuild` to `true`, so the runner prepares `artifacts:skills`
+even when `artifactTasks` is empty. That list names tasks requested by specific
+test files. For example, to see why a focused run prepares the product catalog,
+inspect this plan for `artifacts:product-catalog`:
+
+```bash
+npm run test:focused -- tests/boundary/filesystem/documentationFacts.test.ts --dry-run
+```
+
+For `test:changed`, the plan also reports the merge base. A missing Git base
+reports how to fetch it or select another revision.
 
 Tests use Vitest concurrency and isolated workspaces. Commands do not hold a
 broad test lock. Build and documentation writers retain checkout-local locks
@@ -142,6 +155,8 @@ live process-lineage checks remain required.
 
 The Rust compiler defaults to at most two checker threads. For `--noEmit` checks,
 `--maxMemory 3G` also sets a soft memory target; emit builds do not use that target.
+In project build mode (`--build` or `-b`), the launcher keeps the mode flag first
+and supplies the checker-thread default.
 Explicit compiler arguments can override the defaults. These controls do not
 impose a process-family memory limit. Termux's explicit build, Stryker's compiler
 API dependency, and independent fixture compiler oracles keep their existing
@@ -190,6 +205,9 @@ no compiled-runtime prerequisite, not a fixed time budget.
 
 `npm run lint` prints errors and a warning summary; `npm run jscpd` prints
 duplication statistics. Complete reports remain in `.cache/static-checks/`.
+To check the installed version or see the available options without scanning,
+run `npm run jscpd -- --version` or `npm run lint:typed -- --help`. Neither
+command creates or refreshes a report; an existing report is from the last scan.
 The fast gate uploads them as `static-check-reports`. Full qualification
 uploads duplication diagnostics from the deep job as
 `static-deep-check-reports`, including after that gate fails. On reruns, both
@@ -199,6 +217,11 @@ without the artifacts lock, so it can record hashes while `check:pr` or
 `check:test` already holds that lock. The CI jobs still run the locked
 `check:ci:fast` and `check:ci:deep:job` commands.
 Use `npm run lint:details` or `npm run jscpd:details` for all console diagnostics.
+Use `npm run jscpd -- --list` to list supported formats without replacing the
+last report. Use `--semantic-models` instead for the model list, or `--debug`
+for the merged configuration. To scan a directory named `--list` instead, use
+`npm run jscpd -- -- --list`: npm consumes the first `--`, and jscpd treats
+everything after the second as a path.
 Both duplicate commands scan production and test code using the limit in
 [`.jscpd.json`](https://github.com/morluto/rea/blob/main/.jscpd.json).
 The summary commands preserve checker failures and restore reports from cached
@@ -624,6 +647,25 @@ pre-workspace toolchain probe is `requireLaneToolchain`, which runs each probe
 through `runOwnedCommand` so the tool starts under an owner. Scripts that still
 call `execFile` directly are known debt. Migrate them separately; a new or
 touched verifier uses these helpers.
+
+### Snapshot rollback fixture controls
+
+Run `npm run --silent verify:rollback-fixture` on macOS or Linux with the
+pinned Node.js version. It writes a JSON manifest to stdout after fixture
+cleanup. Redirect stdout to a location outside the fixture when keeping the
+manifest.
+
+The control checks one declared marker file and one owned process before and
+after teardown. It checks the same captured process identity both times and
+reports an unknown state when inspection cannot establish whether that
+process is present. The control passes only when both resources are present
+before teardown and absent afterward.
+
+The manifest records the host OS build source and version. Its
+`local_fixture_cleanup` scope leaves the snapshot ID and guest permission,
+Keychain, quarantine, and credential results unknown. Guest rollback
+qualification needs two restores of the declared snapshot and observations
+of those fixture states after each restore.
 
 ## CodeQL production scope
 
@@ -1370,10 +1412,10 @@ attempt. A successful sweep requires both jobs and their nonempty reports;
 partial diagnostics and preflights do not establish complete mutation outcomes
 or qualify the release revision for mutation coverage.
 
-Fast CI starts the source-only projects after classification, independently of
-build and static checks, and runs ten built-dependent shards after the build.
-These jobs select every portable test. Full qualification keeps twelve complete
-Vitest shards with coverage. Neither tier retries tests. Canonical
+When fast CI runs the complete portable suite, the source-only projects start
+after classification, independently of build and static checks. Ten shards run
+the built-dependent tests after the build. Full qualification keeps twelve
+complete Vitest shards with coverage. Neither tier retries tests. Canonical
 project ownership lives in `scripts/lib/test-projects.mjs`, shared by Vitest,
 CI group execution, and development-test preparation. A test importing compiled
 verifier code belongs to the built group even if its directory is conformance.
@@ -1429,9 +1471,14 @@ built process modules. Bridge tests are discovered from the source tree. The
 mitmproxy, native, and pwndbg families must each contain a test module and
 execute at least one non-skipped case or subtest. A parent case with only skipped
 subtests does not satisfy this requirement. A newly added failing test fails the job.
-Portable test shards and documentation checks remain independent of static results, so they can still provide
-diagnostic feedback. The required gate rejects skipped selected lanes when
-static checks fail; on the full tier it also requires the deep static job.
+
+When a fast PR falls back to the complete suite, its ten built-dependent shards
+(`test-shard-broad`) also wait for static checks to pass. If those checks fail,
+the source tests can still provide diagnostics. Selected PR shards and the
+shards on other runs (`test-shard`) wait for classification and build only.
+Documentation checks also run independently of static results. The required
+gate rejects skipped selected lanes when static checks fail. On the full tier
+it also requires the deep static job.
 Passing revisions retain all selected coverage. This ordering reduces peak
 demand on invalid revisions but can add static-check waiting to otherwise
 passing runs; it is not a measured reduction in end-to-end latency.
@@ -1463,9 +1510,9 @@ are retained in `ci-health-diagnostics`; its ten-minute job limit covers the
 existing four-minute timing collection plus the bounded diagnostic stages.
 
 Fast built shards target under ten minutes of uncontended shard-job execution.
-That figure is the `test-shard` job. The job waits for classification and the
-build, and the portable-test merge runs after the slowest shard. Runner queue is
-separate and grows when more shard jobs compete for runners. The npm download
+This target excludes time waiting for dependencies and the portable-test
+merge after the slowest shard. Queue time grows when more shard jobs compete
+for runners. The npm download
 cache stays the setup cache rather than a shared `node_modules` artifact.
 `process-boundary` stays serial because process-tree sampling shares the host.
 Hosted CI jobs use four workers; other hosts stay at two
@@ -1474,14 +1521,19 @@ shards; its longer instrumentation is outside this fast budget.
 
 The separate `CI timings` workflow batches recent completed CI and Release runs
 every six hours or on manual dispatch, and snapshots pull-request CI health across
-the preceding twelve hours using full ISO 8601 timestamps within a ten-page
-(1,000-run) API budget. It uploads `ci-job-timings-batch` with raw API pages and
+the preceding twelve hours using full ISO 8601 timestamps within a twenty-page
+request budget. If a search exceeds GitHub's 1,000-run limit, the reporter
+partitions the same time window and reconciles the distinct run IDs against
+the original count and observations. Incomplete coverage stays partial.
+The workflow uploads `ci-job-timings-batch` with raw API pages and
 a normalized point-in-time report for each collected workflow attempt, plus a
 batch manifest describing examined coverage, failures, and limits. Overlapping
 lookback windows may collect an attempt again; identify records by run ID and
-attempt. Each batch examines at most 100 completed runs per workflow created in
-the preceding 24 hours, with a four-minute API collection budget. It collects the
-latest attempt of each selected run and does not claim an exhaustive archive.
+attempt. Each batch examines at most 100 recent completed mixed-event runs per
+workflow plus up to 24 completed scheduled CI runs from the same 24-hour
+window. Scheduled runs have a separate listing so recent pull request and push
+activity cannot fill their page. The collector selects the latest observed
+attempt for each run and applies a shared four-minute API collection budget.
 It runs the reporter from the trusted default branch with read-only permissions,
 treating workflow runs as API data. It does not allocate a new reporter job for
 every completed, cancelled, or skipped workflow. Reports separate queue
@@ -1493,7 +1545,9 @@ placeholder start times, skipped jobs, and missing or invalid timestamps remain
 unknown. The reporter targets each selected run and attempt explicitly.
 Summed job elapsed time is parallel work, not workflow wall time, CPU time,
 memory usage, or billing. Step names identify samples, not complete transfer
-costs. Its queue, execution, and failures are independent of the required gate
+costs. A named install step that starts with `npm ci` contributes its whole
+duration, including any later commands in the same step. The timing collector's
+queue, execution, and failures are independent of the required gate
 and publication. CPU time and peak process-family memory are not measured by this API.
 
 The build job saves portable Turbo outputs across runs. Linux real-system lanes
@@ -1607,6 +1661,10 @@ jobs check them. `EXPLICIT_TEST_OWNERS` binds inputs with a known test suite the
 selector cannot reach by imports or file names. These include non-module CLI
 parity fixtures and the managed pointer rows integration test. Selection falls
 back to the complete suite if a declared owner is missing.
+
+The read-only PR CI health reporter and its type declaration use their declared
+tests on fast pull requests. A change that also touches a shared CI input
+runs the full suite.
 
 The PR falls back to the complete fast suite when it cannot decide:
 

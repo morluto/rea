@@ -8,6 +8,7 @@ import { z } from "zod";
 
 import { inspectAnalysisView } from "../../../src/application/analysisView/AnalysisViewService.js";
 import { registerCoreBinaryCommands } from "../../../src/cli/coreBinaryCommands.js";
+import { withCliEvidencePublication } from "../../../src/cli/cliEvidencePublication.js";
 import type { CliInstance } from "../../../src/cli/types.js";
 import { CLI_COMMANDS } from "../../../src/contracts/cliCommandNames.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
@@ -16,22 +17,22 @@ import { ghidraFunctionDossier } from "../../../src/domain/ghidraValues.fixture.
 import { ok } from "../../../src/domain/result.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-const cannedCompleteEvidence = () =>
+const cannedCompleteEvidence = (dossier = ghidraFunctionDossier()) =>
   createEvidence(
     { path: "/fixtures/native.exe", format: "pe", sha256: "a".repeat(64) },
     { id: "ghidra", name: "Ghidra", version: "12.1.4" },
     {
       operation: "analyze_function",
       parameters: { procedure: "main" },
-      result: functionDossierSchema.parse(ghidraFunctionDossier()),
+      result: functionDossierSchema.parse(dossier),
       rawResult: null,
     },
   );
 
-const harness = () => {
+const harness = (evidence = cannedCompleteEvidence()) => {
   const runDirectAnalysis = vi.fn<
     Parameters<typeof registerCoreBinaryCommands>[2]
-  >(async () => ok(cannedCompleteEvidence()));
+  >(async () => ok(evidence));
   const cli = createCommandCli();
   registerCoreBinaryCommands(
     cli as unknown as CliInstance,
@@ -72,6 +73,33 @@ it("defaults to the complete dossier and runs analysis", async () => {
   expect(
     (out as { normalized_result?: unknown }).normalized_result,
   ).toBeDefined();
+});
+
+it("summarizes an over-budget dossier when CLI detail is omitted", async () => {
+  const dossier = ghidraFunctionDossier() as Record<string, unknown>;
+  const h = harness(
+    cannedCompleteEvidence({
+      ...dossier,
+      pseudocode: "x".repeat(40_000),
+    }),
+  );
+  const out = (await withCliEvidencePublication(() => h.invoke({}), {
+    agentBudgetSeed: "8192",
+  })) as {
+    summary?: { normalized_result?: { kind?: string } };
+    delivery?: { kind?: string; budget_bytes?: number };
+  };
+  expect(out.summary?.normalized_result?.kind).toBe("summary");
+  expect(out.delivery).toMatchObject({
+    kind: "agent-budget-summary",
+    budget_bytes: 8192,
+  });
+  const complete = await withCliEvidencePublication(
+    () => h.invoke({ detail: "complete" }),
+    { agentBudgetSeed: "8192" },
+  );
+  expect(complete).toMatchObject({ operation: "analyze_function" });
+  expect(complete).not.toHaveProperty("delivery");
 });
 
 it("rejects summary delivery without --evidence_output before any analysis", async () => {

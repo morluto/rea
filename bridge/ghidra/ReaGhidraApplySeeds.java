@@ -14,14 +14,6 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 
-/**
- * Apply caller-declared analysis seeds before default auto-analysis.
- *
- * The single argument is REA's canonical seed snapshot: one
- * {@code 0x<hex>\t(function|code|label)[\tname]} line per seed. Code seeds are
- * applied after functions (highest address first), then labels. The outcome is stored as a
- * program property that the bridge reports during its handshake.
- */
 public final class ReaGhidraApplySeeds extends GhidraScript {
     static final String REPORT_OPTION = "REA analysis seeds";
 

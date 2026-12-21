@@ -270,7 +270,7 @@ export const readSafetensorsHeader = async (
       MODEL_FORMAT,
       "File does not contain a GGUF or safetensors header",
     );
-  reader.requireFileExtent(8, length);
+  reader.requireFileExtent(8, length, { offset: 0, field: "header" });
   const size = Number(length);
   reader.guarantee(size - 1);
   budget.charge(2 * size);
@@ -337,7 +337,10 @@ export const readSafetensorsHeader = async (
     const rawEnd = offsets[1] ?? 0n;
     if (rawStart < 0n || rawEnd < rawStart)
       rejectModel(`Safetensors tensor ${name} has an invalid data range`);
-    reader.requireFileExtent(tensor_data_offset, rawEnd);
+    reader.requireFileExtent(tensor_data_offset, rawEnd, {
+      offset: tensor_data_offset,
+      field: `tensors.${name}.data_offsets`,
+    });
     const start = exactOffset(rawStart);
     const end = exactOffset(rawEnd);
     let parameters = 1n;

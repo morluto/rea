@@ -1,15 +1,23 @@
 import { matchesGlob } from "node:path";
 import { verifiedCommentRemovals } from "./comment-removals.mjs";
 import { isLivingProsePath } from "../lib/docs-facts.mjs";
-import { mayGateTestToDarwin } from "./darwin-gate-candidates.mjs";
+import {
+  mayGateTestToDarwin,
+  mayGateTestToWindows,
+} from "./darwin-gate-candidates.mjs";
 import {
   CI_FLAGS as flags,
   MANUAL_VERIFIERS,
   AUTOMATIC_VERIFIERS,
   CI_LANES,
+  PR_CI_HEALTH_INPUTS,
   SHARED_BOUNDARY,
 } from "./scopes.mjs";
-import { planTestSelection, testShards } from "./test-selection.mjs";
+import {
+  SELECTION_CAP,
+  planTestSelection,
+  testShards,
+} from "./test-selection.mjs";
 
 const GUARDED_WORKFLOWS = new Set([
   ".github/workflows/codeql.yml",
@@ -43,14 +51,18 @@ const PORTABLE_CI_REPORTERS = new Set([
   "scripts/ci/github-api.mjs",
   "scripts/ci/job-timings.mjs",
   "scripts/ci/job-timings-batch.mjs",
-  "scripts/ci/pr-ci-health.d.mts",
-  "scripts/ci/pr-ci-health.mjs",
+  ...PR_CI_HEALTH_INPUTS,
+  "scripts/ci/summary-text.mjs",
   "scripts/ci/test-progress-reporter.mjs",
   "scripts/ci/test-report.mjs",
   "scripts/ci/test-timing-reporter.mjs",
   "scripts/ci/test-history.mjs",
 ]);
 const STATIC_CODE_ONLY_INPUTS = [
+  "scripts/ci/duplicate-report-path.mjs",
+  "scripts/ci/static-check-report.mjs",
+  "scripts/ci/static-task-context.d.mts",
+  "scripts/ci/static-task-context.mjs",
   "scripts/lib/module-layers.baseline.json",
   "scripts/lib/module-layers.*",
   "scripts/lib/module-boundaries.*",
@@ -122,25 +134,24 @@ const selectTypedLintFiles = (files, listCheckedOutFiles) => {
     : null;
 };
 
-const changedTestMayGateDarwin = (repository, head, files) => {
+const changedDarwinCandidates = (repository, head, files) => {
   const changedTests = files.filter((file) =>
     /^(src|tests)\/.*\.test\.ts$/u.test(file),
   );
-  if (changedTests.length === 0) return undefined;
+  if (changedTests.length === 0) return [];
   const present = new Set(repository.listFiles(head, []));
-  return firstDarwinCandidate(
-    repository,
-    head,
-    changedTests.filter((file) => present.has(file)),
+  return darwinCandidates(
+    repository.readFiles(
+      head,
+      changedTests.filter((file) => present.has(file)),
+    ),
   );
 };
 
-const firstDarwinCandidate = (repository, revision, files) => {
-  const sources = repository.readFiles(revision, files);
-  for (const [file, source] of sources)
-    if (mayGateTestToDarwin(source)) return file;
-  return undefined;
-};
+const darwinCandidates = (sources) =>
+  [...sources]
+    .filter(([, source]) => mayGateTestToDarwin(source))
+    .map(([file]) => file);
 
 const owningLanes = (file, namedOnly = false) =>
   Object.entries(CI_LANES)
@@ -219,7 +230,10 @@ export function planChanges(request, repository) {
       ]),
     ].filter((key) => beforeScripts?.[key] !== afterScripts?.[key]);
     for (const script of changed) {
-      const lifecycleTarget = script.replace(/^(?:pre|post)(?=test:)/u, "");
+      const lifecycleTarget = script.replace(
+        /^(?:pre|post)(?=(?:test|check|lint|format|knip)(?::|$)|jscpd(?::details)?$)/u,
+        "",
+      );
       if (/^test:(coverage|mutation):reverse-tools$/.test(lifecycleTarget)) {
         selected.reverse_tools = true;
         continue;
@@ -236,13 +250,13 @@ export function planChanges(request, repository) {
         continue;
       }
       if (
-        /^(test(?::|$)|check(?::|$)|lint(?::|$)|format(?::|$)|knip(?::|$)|jscpd$)/.test(
-          script,
+        /^(?:(?:test|check|lint|format|knip)(?::|$)|jscpd(?::details)?$)/u.test(
+          lifecycleTarget,
         )
       )
         continue;
       if (
-        ["compile:termux", "build:termux", "build:termux:run"].includes(script)
+        /^(?:pre|post)?(?:compile:termux|build:termux(?::run)?)$/u.test(script)
       ) {
         selected.workflows = true;
         reasons.push(
@@ -401,7 +415,7 @@ export function planChanges(request, repository) {
     }
   };
   let files = [];
-  let appleFromTestGates = false;
+  let changedAppleTests = [];
   if (tier === "reused") {
     reasons.push(
       "Recent exact-SHA qualification reused; no fresh provider observation",
@@ -448,15 +462,8 @@ export function planChanges(request, repository) {
       if (commentsOnly)
         reasons.push("Verified standalone TypeScript comment removals");
       else for (const file of files) classifyFile(file, base, head);
-      const gated =
-        commentsOnly || selected.apple
-          ? undefined
-          : changedTestMayGateDarwin(repository, head, files);
-      if (gated !== undefined) {
-        selected.apple = true;
-        appleFromTestGates = true;
-        reasons.push(`Changed test may be gated to macOS: ${gated}`);
-      }
+      if (!commentsOnly && !selected.apple)
+        changedAppleTests = changedDarwinCandidates(repository, head, files);
     }
     if (event === "schedule") selected.code = true;
   }
@@ -489,14 +496,32 @@ export function planChanges(request, repository) {
       read: (paths) => repository.readFiles("HEAD", paths),
     },
   });
-  if (!selected.apple && testSelection.mode === "selected") {
-    const gated = firstDarwinCandidate(repository, "HEAD", testSelection.files);
-    if (gated !== undefined) {
-      selected.apple = true;
-      appleFromTestGates = true;
-      reasons.push(`Selected test may be gated to macOS: ${gated}`);
-    }
+  const selectedSources =
+    testSelection.mode === "selected" && (!selected.apple || !selected.package)
+      ? repository.readFiles("HEAD", testSelection.files)
+      : new Map();
+  const appleCandidates = selected.apple
+    ? []
+    : [
+        ...new Set([
+          ...changedAppleTests,
+          ...darwinCandidates(selectedSources),
+        ]),
+      ];
+  if (appleCandidates.length > 0) {
+    selected.apple = true;
+    reasons.push(`Test may be gated to macOS: ${appleCandidates[0]}`);
   }
+  const windowsTestFiles = selected.package
+    ? []
+    : [...selectedSources]
+        .filter(([, source]) => mayGateTestToWindows(source))
+        .map(([file]) => file)
+        .sort();
+  if (windowsTestFiles.length > 0)
+    reasons.push(
+      `Affected Windows test candidates: ${windowsTestFiles.length}`,
+    );
   const fastPullRequest = event === "pull_request" && tier === "fast";
   const typedLintFiles =
     fastPullRequest && selected.code
@@ -516,13 +541,10 @@ export function planChanges(request, repository) {
         files.length > 0 &&
         files.every(isTestFileExcludedFromBuild)
       ),
-    confirmAppleTests:
-      appleFromTestGates &&
-      testSelection.mode === "selected" &&
-      files.every(
-        (path) =>
-          !path.endsWith(".test.ts") || testSelection.files.includes(path),
-      ),
+    appleTestFiles:
+      fastPullRequest && appleCandidates.length <= SELECTION_CAP
+        ? appleCandidates
+        : [],
     appleSuites:
       selected.apple &&
       fastPullRequest &&
@@ -533,6 +555,7 @@ export function planChanges(request, repository) {
       )
         ? ["selected"]
         : ["tests", "formats"],
+    windowsTestFiles,
     testShards: testShards(tier, testSelection),
     typedLintFiles,
   };

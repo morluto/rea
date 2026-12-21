@@ -3,9 +3,10 @@ import type { TargetFailureOf, TruncatedExtent } from "../targetFailure.js";
 import type { UnaccountedBytes } from "../unaccountedBytes.js";
 import {
   hasJvmClassHeader,
-  isJvmClassFile,
+  parseJvmClassMetadata,
   JVM_CLASS_IDENTITY_LIMIT_REASON,
-} from "./jvmClassFile.js";
+} from "../java/jvmClassFile.js";
+import type { JvmClassMetadata } from "../formatMetadata/jvmClassMetadata.js";
 
 export const machoLoadCommandAlignment = (wide: boolean): 4 | 8 =>
   wide ? 8 : 4;
@@ -80,7 +81,8 @@ export interface FatContainerTruncation {
 }
 
 export type FatContainerHeader =
-  | Exclude<FatContainerTable, { readonly state: "parsed" }>
+  | Exclude<FatContainerTable, { readonly state: "parsed" | "not-fat" }>
+  | { readonly state: "not-fat"; readonly jvmClass?: JvmClassMetadata }
   | FatContainerTruncation
   | (Extract<FatContainerTable, { readonly state: "parsed" }> & {
       readonly rangeIssues: readonly (FatSliceRangeFailure | null)[];
@@ -269,6 +271,10 @@ export const readFatContainerHeader = (
       state: "malformed",
       reason: "FAT file size is invalid or contradicts retained bytes",
     };
+  if (bytes.byteLength === fileSize) {
+    const jvmClass = parseJvmClassMetadata(bytes);
+    if (jvmClass !== null) return { state: "not-fat", jvmClass };
+  }
   const table = decodeFatContainerTable(bytes, prefix);
   if (table.state !== "parsed") {
     if (table.state === "needs-data" && table.requiredBytes > fileSize) {
@@ -280,8 +286,6 @@ export const readFatContainerHeader = (
     }
     return table;
   }
-  if (bytes.byteLength === fileSize && isJvmClassFile(bytes))
-    return { state: "not-fat" };
   if (table.tableEnd > fileSize) return { state: "not-fat" };
   return {
     ...table,

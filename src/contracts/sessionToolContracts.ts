@@ -171,7 +171,7 @@ export const SESSION_TOOL_CONTRACTS = [
   session(
     "cluster_artifacts",
     evidenceEffects,
-    'Cluster two or more labelled artifact inventories by exact root bytes and shared byte-identified content. Each member supplies inline inventory/inspection Evidence or {kind:"retained-evidence",evidence_id}; summaries resolve to their complete retained parent. Incomplete, contradictory or incompatible-scope inventories remain unplaced; singleton content is unresolved unless every inventory establishes absence. Adjustable max_members, max_index_nodes and max_working_bytes bound processing. Retains complete Evidence and sources; detail selects summary/complete delivery, and offset/limit page families only.',
+    'Cluster two or more labelled artifact inventories by exact root bytes and shared byte-identified content. Each member supplies inline inventory/inspection Evidence or {kind:"retained-evidence",evidence_id}; summaries resolve to their complete retained parent. Incomplete, contradictory or incompatible-scope inventories remain unplaced; singleton content is unresolved unless every inventory establishes absence. Adjustable max_members, max_index_nodes and max_working_bytes bound processing. Retains complete Evidence and sources. Omitted detail follows the agent result budget when the session retains Evidence and offers inspect_analysis_view. Oversized results return a retained summary when it fits and can be retained, or paging instructions. Sessions without retention or paging return complete Evidence within the transport limit. detail complete requests the full Evidence inline. detail summary retains complete Evidence and returns its inspect_analysis_view summary. offset/limit page families only.',
     artifactFamilyClusteringInputSchema,
   ),
   session(
@@ -183,7 +183,7 @@ export const SESSION_TOOL_CONTRACTS = [
   session(
     "compare_functions",
     evidenceEffects,
-    "Compare two analyze_function records or exact retained references. Across files, calls and references can match by procedure name even when addresses differ. Check the linked records for addresses and compare bytes separately. Dimensions include identity, exact provider text, calls, references, strings and address-normalized CFG topology. The same authenticated Evidence record or compatible same-artifact entry coordinates establish correspondence independently of symbol origin. Metadata and text changes remain separate. Missing or provider-incompatible facets remain truncated or unknown. Every conclusion cites both Evidence sets.",
+    "Compare two analyze_function records or exact retained references. Across files, calls and references can match by procedure name even when addresses differ. Check the linked records for addresses and compare bytes separately. Dimensions include identity, exact provider text, calls, references, strings and address-normalized CFG topology. The same authenticated Evidence record or compatible same-artifact entry coordinates establish correspondence independently of symbol origin. Metadata and text changes remain separate. Missing or provider-incompatible facets remain truncated or unknown. Set include_normalized_views for separate address-normalized pseudocode and assembly with explicit masking rules. Every conclusion cites both Evidence sets.",
     functionComparisonInputSchema,
   ),
   session(

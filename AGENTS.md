@@ -46,9 +46,11 @@ Use names, types, checks and tests to explain behavior. Do not add prose comment
 
 When removing a note, check its claim against the owner and callers. If it describes a required rule the code misses, demonstrate the gap with a failing regression and fix the owner. Drop stale claims. Preserve the evidence and flag unresolved claims for review before deleting them.
 
-Run `npm run lint:comments -- --audit [path]` to locate existing prose in JavaScript, TypeScript, YAML, Python, C, C++, Objective-C, C#, Java and Swift. Keep version tags on pinned GitHub Actions and tool directives such as `# noqa`. Text inside strings and YAML block scalars is data.
+Run `npm run lint:comments -- --audit [path]` to locate existing prose in JavaScript, TypeScript, YAML, TOML, Python, Ruby, Go, Solidity, C, C++, Objective-C, C#, Java, Swift, shell scripts, Husky hooks, PowerShell, Windows batch files and CSS. The guard also checks C-style comments in preprocessed assembly (`.S`) and linker scripts (`.ld`). Check plain assembly (`.s`) using the source dialect.
 
-`npm run lint:comments` checks local changes against HEAD. Pre-commit checks the index and PR CI compares the tested merge with its first parent.
+Keep shebangs, version tags on pinned GitHub Actions, Ghidra script category headers, Ruby magic comments, Go build constraints and tool directives such as `# noqa`, `# shellcheck` and `#Requires`. Preserve literal data in strings, heredocs and YAML block scalars.
+
+`npm run lint:comments` checks local changes against HEAD. Pre-commit checks the index and PR CI compares the tested merge with its first parent. On a push to `main`, CI checks the landed tree against the previous tip. If an earlier push missed CI, it also compares against the last verified successful push to catch comments still present. A warning indicates when only the current push could be checked.
 
 ## Performance
 

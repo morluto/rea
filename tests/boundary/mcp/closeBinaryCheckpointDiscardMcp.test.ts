@@ -32,7 +32,9 @@ const discarded: EngineCloseReport = {
   },
 };
 
-const discardingProvider = (): AnalysisProvider => {
+const discardingProvider = (
+  refusal?: ProviderCleanupError,
+): AnalysisProvider => {
   const provider = createCacheProvider([]);
   return {
     ...provider,
@@ -43,6 +45,11 @@ const discardingProvider = (): AnalysisProvider => {
         ...client,
         unsavedCloseReport: () => (reported ? null : discarded),
         close: () => {
+          if (refusal !== undefined) {
+            const failure = refusal;
+            refusal = undefined;
+            return Promise.resolve(err(failure));
+          }
           const report = reported ? null : discarded;
           reported = true;
           return Promise.resolve(ok(report));
@@ -135,6 +142,37 @@ const connected = async (provider: AnalysisProvider) => {
       Promise.allSettled([client.close(), server.close(), session.close()]),
   };
 };
+
+it("does not offer a cleanup retry that would discard unsaved edits", async () => {
+  const { targets, call, dispose } = await connected(
+    discardingProvider(
+      new ProviderCleanupError("ghidra", ["/runtime/root"], {
+        reason: "checkpoint superseded",
+      }),
+    ),
+  );
+  try {
+    await call("open_binary", { path: targets[0] });
+    await call("address_name", { address: "0x1000" });
+    const failed = await call("close_binary", {});
+    const { error } = parseMcpToolError(failed);
+    expect(error.code).toBe("cleanup_incomplete");
+    expect(error.recovery).toBeUndefined();
+    const status = await call("binary_session", {});
+    expect(status.structuredContent).toMatchObject({
+      result: { cleanup_pending: true },
+    });
+    expect(status.structuredContent).not.toHaveProperty("result.cleanup_retry");
+    const released = await call("close_binary", {});
+    expect(
+      toolContract("close_binary").outputSchema.parse(
+        released.structuredContent,
+      ).result,
+    ).toEqual(discarded);
+  } finally {
+    await dispose();
+  }
+});
 
 it("refuses to replace a session whose edits would be released unsaved, until close_binary reports it", async () => {
   const { targets, call, dispose } = await connected(discardingProvider());

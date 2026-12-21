@@ -130,6 +130,7 @@
         ".jscpd.json",
         "package.json",
         "package-lock.json",
+        "scripts/ci/duplicate-report-path.mjs",
         "scripts/ci/static-check-report.mjs",
         "src/**",
         "tests/**"
@@ -202,6 +203,7 @@
         "package-lock.json",
         "scripts/generate-skill-metadata.mjs",
         "scripts/lib/generated-file.mjs",
+        "scripts/lib/packaged-skill.mjs",
         "scripts/lib/verifier-source-loader.mjs",
         ".agents/skills/reverse-engineer-anything/**"
       ],

@@ -71,6 +71,21 @@ retained rows does not establish complete runtime dependencies or string
 coverage. Original bytes, unknown lines and all complete metadata remain in the
 parent and can be exported as an Evidence bundle.
 
+The dependency `paths` filter matches the original module path. For
+example, suppose the only dependency is `example.com/dependency` at
+`v1.2.3` and the build replaces it with `../dependency`. Compare these
+filters in the view above.
+
+| `paths`                      | `coverage.status` | `page.rows`                                              |
+| ---------------------------- | ----------------- | -------------------------------------------------------- |
+| `["../dependency"]`          | `empty`           | No matches                                               |
+| `["example.com/dependency"]` | `page`            | One row with `replacement.path` equal to `../dependency` |
+
+If you know only the replacement path, omit `paths`, request
+`fields: ["path", "version", "replacement"]` and check `replacement.path`
+on each returned page. The original version describes the dependency
+declaration and does not identify the contents of the local directory.
+
 The same parent projects a CycloneDX 1.6 document with
 `view: { "kind": "cyclonedx" }`. It reads no target bytes. See
 [CycloneDX dependencies](cyclonedx-view.md).
@@ -85,8 +100,16 @@ rea inspect-go-binary ./application --detail summary --evidence_output ./go-evid
 existing file. With `detail` omitted, the CLI and MCP return complete Evidence
 inline when it fits the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
-Larger results can return a summary with `delivery` metadata. For the full
-result, pass `--detail complete` in the CLI or `detail: "complete"` in MCP.
+Above it, the CLI returns `delivery` facts for the saved complete result, with a
+summary only when it fits. Follow `delivery.next` to page a saved result; if no
+copy was saved, use `--evidence_output` with a new path from
+`delivery.rerun.retained`. A retaining MCP session that offers
+`inspect_analysis_view` returns the retained summary when it fits and can be
+retained; when the summary is withheld, follow
+`details.reported_limits.agent_budget.next` from the `resource_constraint` error
+to page the retained complete record. Sessions without retention return complete
+Evidence within the transport limit, as does explicit `detail: "complete"`.
+`detail: "summary"` retains the complete result and returns its summary.
 
 [Measured workflows](https://github.com/morluto/rea/blob/42e1a17d6e6c0487f17be0bae248553c4caba7f7/experiments/analysis-efficiency/go-build-views.md) include
 catalog repetition and extra calls. Identity/count questions benefit from a
@@ -105,8 +128,8 @@ container format, architecture, word size and byte order. A recognized
 - `go_version`, preserved as embedded UTF-8 text rather than forced into a
   semantic version, or `null` when the embedded bytes are not UTF-8;
 - `go_version_bytes_base64`, preserving the exact compiler-string bytes;
-- exact file offsets and byte lengths for the header, compiler string and module
-  string;
+- the header's exact file offset, and exact file offsets and byte lengths for the
+  compiler string and module string;
 - `module_text`, the decoded module-information body, or `null` when the complete
   body cannot be represented as UTF-8;
 - `module_bytes_base64`, the original module-string bytes including Go framing;
@@ -137,7 +160,7 @@ module record and no dependency records has an observed empty dependency list.
 When `include_string_literals: true` (CLI `--include-string-literals`, optional
 `max_string_literals` / `--max-string-literals`, default `2000`)
 is selected, `string_literals` reports `evidence_kind: "inferred"` alongside
-deduplicated printable UTF-8 literals referenced by word-aligned two-word
+printable UTF-8 literals referenced by word-aligned two-word
 `(ptr, len)` string headers in non-executable initialized data. Because Go packs
 read-only string data contiguously without NUL terminators, slicing by `(ptr, len)`
 recovers exact literal boundaries instead of concatenated C-string runs. Each
@@ -155,6 +178,20 @@ retained-candidate budget. Their CLI flags use hyphens, for example
 increase those controls for a new inspection of the same complete artifact. Compiler-inlined or
 stack-constructed strings without static headers, unapplied relocation addends
 and Mach-O `LC_DYLD_CHAINED_FIXUPS` pointer encodings are noted in `limitations`.
+
+### Count string locations and references
+
+REA groups headers by the file offset and byte length of the referenced
+slice. Equal text can therefore appear in several rows. For example, suppose
+two headers point to the four bytes `ping` at offset 8192 and a third points
+to another copy at offset 8196. The result has two `items` with the same
+`value` and respective `reference_count` values of 2 and 1.
+
+Check `limits_reached` when `truncated` is true. In this example,
+`--max-string-literals 1` returns one row with `discovered_count: 2`.
+Using `--max-string-candidates 1` instead also returns one row, but
+`discovered_count` is 1 because the second location was excluded during
+discovery. Raise the candidate limit before comparing location counts.
 
 ## Supported boundary
 
@@ -248,9 +285,18 @@ file-backed reads.
 
 `build_info: null` means no recognized record was found in the inspected image.
 It does not prove that the binary is not Go. Stripping, old builds, deliberate
-removal and obfuscation can limit metadata. A malformed supported container or
-recognized build-info record returns an input-format failure. Unsupported
-containers receive a separate unsupported-target failure.
+removal and obfuscation can limit metadata.
+
+When `inspect-go-binary --json` returns `unsupported_target`, check
+`details.failure_kind` and `details.format` before selecting another file.
+
+- Plain text without a recognized image signature returns `unrecognized`
+  with format `native-binary`.
+- An ELF header with an invalid class byte returns `malformed` with format
+  `elf`, even though the reason reads `unsupported ELF class`.
+- A recognized Go build-info section that ends before its 32-byte header
+  is complete returns `truncated`. Compare `details.available_bytes` with
+  `details.required_bytes` and obtain a complete image.
 
 Symlinks and nonregular files are rejected. The shared stable reader detects
 replacement and observed in-place changes during acquisition. Missing files,

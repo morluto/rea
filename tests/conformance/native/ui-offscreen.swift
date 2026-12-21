@@ -1,7 +1,5 @@
 import AppKit
 
-// A real window that exists and is never ordered in, so it stays off screen and
-// never appears on the desktop. It expires in case its launcher loses track of it.
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let window = NSWindow(contentRect: NSRect(x: 120, y: 120, width: 240, height: 80), styleMask: [.titled], backing: .buffered, defer: false)

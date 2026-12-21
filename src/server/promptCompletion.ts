@@ -1,10 +1,7 @@
 import { isAborted } from "../domain/analysisErrorCore.js";
 import { z } from "zod";
 
-import {
-  compareUtf16Strings,
-  uniqueSorted,
-} from "../domain/canonicalOrdering.js";
+import { uniqueSorted } from "../domain/canonicalOrdering.js";
 import type { Evidence } from "../domain/evidence.js";
 import { cachedImmutableJsonIndex } from "../domain/immutableJson.js";
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -217,7 +214,7 @@ const inventoryCandidates = (
     for (const id of readIds(evidence))
       if (id.startsWith(prefix)) matches.add(id);
   }
-  return [...matches].sort(compareUtf16Strings);
+  return [...matches].sort();
 };
 
 const inventoryIdReader = (kind: "manifest" | "occurrence") => {

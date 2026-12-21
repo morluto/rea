@@ -34,6 +34,7 @@ import type { WindowsShortcutService } from "../application/binaryDiagnostics/Wi
 import type { DebPackageService } from "../application/deb/DebPackageService.js";
 import type { BeamService } from "../application/erlang/BeamService.js";
 import type { EvmInterfaceService } from "../application/evm/EvmInterfaceService.js";
+import type { SolidityMetadataBindingService } from "../application/evm/SolidityMetadataBindingService.js";
 import type { GoBinaryService } from "../application/go/GoBinaryService.js";
 import type { GpuCodeObjectsService } from "../application/gpu/GpuCodeObjectsService.js";
 import type { Il2cppMetadataService } from "../application/il2cpp/Il2cppMetadataService.js";
@@ -124,7 +125,7 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
   })) satisfies Bind<NativeInitializersService>,
   elfUnwindRanges: ((service) => ({
     inspect_elf_unwind_ranges: {
-      admission: "sdk",
+      admission: "application",
       run: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<ElfUnwindRangesService>,
@@ -227,6 +228,12 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       run: (input, options) => service.inspect(input, options, retention),
     },
   })) satisfies Bind<GpuCodeObjectsService>,
+  solidityMetadata: ((service) => ({
+    verify_solidity_metadata: {
+      admission: "application",
+      run: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<SolidityMetadataBindingService>,
   evmInterface: ((service) => ({
     inspect_evm_interface: applicationSummary(service),
   })) satisfies Bind<EvmInterfaceService>,

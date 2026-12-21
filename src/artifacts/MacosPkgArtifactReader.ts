@@ -16,6 +16,7 @@ import {
   MACOS_PKG_MAX_TOC_UNCOMPRESSED_BYTES,
   XAR_HEADER_MIN_BYTES,
   XAR_MAGIC_TEXT,
+  hasTruncatedXarMagicPrefix,
   XAR_VERSION,
   macosPkgCpioBudget,
   macosPkgLimitFailure,
@@ -229,6 +230,7 @@ const refusalFromParse = (
   else if (error.kind === "unsupported")
     code =
       field === "encoding" ? "unsupported-encoding" : "unsupported-compression";
+  else if (field === "gzip") code = "gzip-inflate";
   else if (error.kind === "truncated") {
     if (field === "header") code = "truncated-header";
     else if (field === "toc" || field === "toc_length_compressed")
@@ -236,7 +238,6 @@ const refusalFromParse = (
     else if (cpioField) code = "cpio-malformed";
     else code = "heap-out-of-bounds";
   } else if (field === "extracted-size") code = "extracted-size-mismatch";
-  else if (field === "gzip") code = "gzip-inflate";
   else if (cpioField) code = "cpio-malformed";
   else if (field === "toc") code = "toc-xml";
   else code = "cpio-malformed";
@@ -387,7 +388,11 @@ export class MacosPkgArtifactReader implements ArtifactReader {
           signal,
           cancellationFailure,
         });
-        decode = createBoundedXarInflate(budget, stored.path);
+        decode = createBoundedXarInflate(
+          budget,
+          stored.path,
+          stored.origin.archivedLength,
+        );
       } else
         throw new ArtifactEntryContentUnavailable(
           `XAR member encoding ${stored.origin.encoding} is unsupported`,
@@ -465,13 +470,16 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       initial.size,
       signal,
     );
-    if (!hasXarMagic(prefix))
+    if (
+      !hasXarMagic(prefix) &&
+      !hasTruncatedXarMagicPrefix(prefix, initial.size)
+    )
       throw malformedArtifact(
         MACOS_PKG_FORMAT,
         "Installer package magic is not xar!",
         { field: "magic" },
       );
-    metadata.xar.magic = XAR_MAGIC_TEXT;
+    metadata.xar.magic = prefix.toString("latin1", 0, XAR_MAGIC_TEXT.length);
     if (prefix.length < XAR_HEADER_MIN_BYTES) {
       metadata.refusals.push({
         code: "truncated-header",
@@ -670,6 +678,11 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       signal,
     });
     metadata.stapled_ticket = heap.stapledTicket;
+    limitations.push(
+      heap.stapledTicket === null
+        ? "No stapled notarization ticket was found; an absent staple does not prove the package was not notarized."
+        : "Stapled notarization ticket cryptographic validity and revocation are not checked against Apple online services.",
+    );
     limitations.push(...unexposedExtents, ...heap.limitations);
     const skipped = await this.#decodeInstallerDocuments(
       handle,

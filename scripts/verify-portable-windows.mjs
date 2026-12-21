@@ -388,15 +388,28 @@ try {
     },
   );
   const atomicInput = "Write-Output -NoEnumerate @('first-中文', 'second-é')";
-  const direct = await runPipelineProbe(
-    "atomic-direct",
-    `$OutputEncoding = [Text.UTF8Encoding]::new($false)\n${atomicInput} | & '${quotedProbe}\\runtime\\node.exe' '${quotedProbe}\\runtime\\launch.mjs' inspect -`,
+  const atomicResults = new Map();
+  await runSettledConcurrent(
+    [
+      [
+        "atomic-direct",
+        `$OutputEncoding = [Text.UTF8Encoding]::new($false)\n${atomicInput} | & '${quotedProbe}\\runtime\\node.exe' '${quotedProbe}\\runtime\\launch.mjs' inspect -`,
+      ],
+      [
+        "atomic-wrapper",
+        `${atomicInput} | & '${quotedProbe}\\rea.ps1' inspect -`,
+      ],
+    ],
+    2,
+    async ([name, script]) => {
+      atomicResults.set(name, await runPipelineProbe(name, script));
+    },
   );
-  const wrapped = await runPipelineProbe(
-    "atomic-wrapper",
-    `${atomicInput} | & '${quotedProbe}\\rea.ps1' inspect -`,
+  assert.equal(atomicResults.size, 2);
+  assert.deepEqual(
+    atomicResults.get("atomic-wrapper"),
+    atomicResults.get("atomic-direct"),
   );
-  assert.deepEqual(wrapped, direct);
   reportStage("CLI help and offline setup/doctor");
   assert.match(
     (
@@ -568,14 +581,14 @@ if ($LASTEXITCODE -ne 0 -or -not $piped.healthy) { throw 'Piped doctor failed' }
     );
   const goldenPath = join(workspace, "argv.json");
   await writeFile(goldenPath, JSON.stringify(capturedArgs), "utf8");
-  for (const passing of ["", "Legacy"]) {
+  await runSettledConcurrent(["", "Legacy"], 2, async (passing) => {
     assert.deepEqual(
       JSON.parse(
         (await sessionPowerShell("argv", capture, goldenPath, passing)).stdout,
       ),
       { args: capturedArgs, npm: null },
     );
-  }
+  });
   reportStage("PowerShell session working directory and output capture");
   const relative = JSON.parse((await sessionPowerShell("relative")).stdout);
   assert.ok(relative.summary?.normalized_result);

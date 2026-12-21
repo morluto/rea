@@ -1,9 +1,10 @@
+import { setImmediate } from "node:timers/promises";
+
 import {
   ProtocolError,
   ProtocolErrorCode,
   ResourceNotFoundError,
   ResourceTemplate,
-  type McpServer,
   type ReadResourceResult,
   type ResourceLink,
 } from "@modelcontextprotocol/server";
@@ -13,6 +14,7 @@ import { nodeStringCeilingRecovery } from "../config/mcpResponseBudget.js";
 import type { Evidence } from "../domain/evidence.js";
 import { jsonParts } from "../domain/jsonSerialization.js";
 import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysisViewErrors.js";
+import type { RequestTrackingMcpServer } from "./RequestTrackingMcpServer.js";
 import {
   MCP_RESULT_STRING_LIMIT,
   NODE_MAX_STRING_LENGTH,
@@ -27,8 +29,9 @@ export const retainedEvidenceUri = (evidenceId: string): string =>
   `${URI_PREFIX}${encodeURIComponent(evidenceId)}`;
 
 const READ_ENVELOPE_BYTES = 1_024;
+const READ_YIELD_BYTES = 64 * 1_024;
 
-const pagingCall = (evidenceId: string) => ({
+export const retainedEvidencePagingCall = (evidenceId: string) => ({
   operation: INSPECT_ANALYSIS_VIEW_OPERATION,
   arguments: {
     source: { kind: "retained-evidence", evidence_id: evidenceId },
@@ -37,14 +40,15 @@ const pagingCall = (evidenceId: string) => ({
   },
 });
 
-const measureRetainedEvidenceRead = (
+function* measureRetainedEvidenceRead(
   evidence: Evidence,
   budgetBytes: number,
   stringLimit: number,
   parts?: string[],
-): "receive-buffer" | "string-length" | undefined => {
+): Generator<void, "receive-buffer" | "string-length" | undefined> {
   let bytes = READ_ENVELOPE_BYTES;
   let codeUnits = READ_ENVELOPE_BYTES;
+  let nextYield = bytes + READ_YIELD_BYTES;
   for (const part of jsonParts(evidence)) {
     if (part.includes('"') || part.includes("\\")) {
       const escaped = JSON.stringify(part);
@@ -57,24 +61,44 @@ const measureRetainedEvidenceRead = (
     if (codeUnits > stringLimit) return "string-length";
     if (bytes > budgetBytes) return "receive-buffer";
     parts?.push(part);
+    if (bytes >= nextYield) {
+      nextYield = bytes + READ_YIELD_BYTES;
+      yield;
+    }
   }
   return undefined;
-};
+}
 
 export const retainedEvidenceReadFits = (
   evidence: Evidence,
   budgetBytes: number,
   stringLimit = MCP_RESULT_STRING_LIMIT,
-): boolean =>
-  measureRetainedEvidenceRead(evidence, budgetBytes, stringLimit) === undefined;
+): boolean => {
+  const measurement = measureRetainedEvidenceRead(
+    evidence,
+    budgetBytes,
+    stringLimit,
+  );
+  let step = measurement.next();
+  while (!step.done) step = measurement.next();
+  return step.value === undefined;
+};
 
-export const readRetainedEvidenceResource = (
+export const readRetainedEvidenceResource = async (
   uri: URL,
   evidenceId: string,
-  lookup: EvidenceLookup | undefined,
-  budgetBytes: number,
-  stringLimit = MCP_RESULT_STRING_LIMIT,
-): ReadResourceResult => {
+  {
+    lookup,
+    budgetBytes,
+    stringLimit = MCP_RESULT_STRING_LIMIT,
+  }: {
+    readonly lookup: EvidenceLookup | undefined;
+    readonly budgetBytes: number;
+    readonly stringLimit?: number | undefined;
+  },
+  signal: AbortSignal,
+): Promise<ReadResourceResult> => {
+  signal.throwIfAborted();
   const evidence = lookup?.(evidenceId);
   if (evidence === undefined)
     throw new ResourceNotFoundError(
@@ -82,12 +106,23 @@ export const readRetainedEvidenceResource = (
       `Evidence ${evidenceId} is not retained in this MCP session. Only Evidence retained by this session can be read, and a session reset clears it; call get_evidence_bundle with detail summary to list what is retained.`,
     );
   const parts: string[] = [];
-  const constraint = measureRetainedEvidenceRead(
+  const measurement = measureRetainedEvidenceRead(
     evidence,
     budgetBytes,
     stringLimit,
     parts,
   );
+  let step = measurement.next();
+  try {
+    while (!step.done) {
+      await setImmediate();
+      signal.throwIfAborted();
+      step = measurement.next();
+    }
+  } finally {
+    measurement.return(undefined);
+  }
+  const constraint = step.value;
   if (constraint !== undefined)
     throw new ProtocolError(
       ProtocolErrorCode.InvalidRequest,
@@ -101,7 +136,7 @@ export const readRetainedEvidenceResource = (
         reason: "response-budget",
         constraint,
         result_budget_bytes: budgetBytes,
-        next: pagingCall(evidenceId),
+        next: retainedEvidencePagingCall(evidenceId),
       },
     );
   const text = parts.join("");
@@ -122,7 +157,7 @@ const decodeEvidenceId = (uri: URL, raw: string): string => {
 };
 
 export const registerRetainedEvidenceResource = (
-  server: McpServer,
+  server: RequestTrackingMcpServer,
   read: () => {
     readonly lookup: EvidenceLookup | undefined;
     readonly budgetBytes: number;
@@ -137,14 +172,15 @@ export const registerRetainedEvidenceResource = (
         "The exact JSON of one Evidence record this session retains. Tool results link the complete record they summarized; inspect_analysis_view pages the same record.",
       mimeType: MIME_TYPE,
     },
-    (uri, variables) => {
-      const { lookup, budgetBytes } = read();
+    (uri, variables, { mcpReq: { signal } }) => {
       const id = variables.evidence_id;
-      return readRetainedEvidenceResource(
-        uri,
-        typeof id === "string" ? decodeEvidenceId(uri, id) : "",
-        lookup,
-        budgetBytes,
+      return server.runRequest(signal, () =>
+        readRetainedEvidenceResource(
+          uri,
+          typeof id === "string" ? decodeEvidenceId(uri, id) : "",
+          read(),
+          signal,
+        ),
       );
     },
   );

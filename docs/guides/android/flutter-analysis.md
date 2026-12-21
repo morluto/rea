@@ -36,8 +36,15 @@ On an MCP server that retains Evidence and offers `inspect_analysis_view`,
 `inspect_dart_aot` with `detail` omitted returns complete Evidence inline
 when it fits the [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
 For larger results, the server returns a summary with `delivery.next` for
-paging the retained Evidence. To request the full result inline, set
-`detail: "complete"`.
+paging the retained Evidence when that summary also fits and can be retained.
+Follow `delivery.next` when present. When the summary is withheld, MCP returns
+`resource_constraint` with the paging call under
+`details.reported_limits.agent_budget.next`; the complete Evidence remains
+retained. `details.reported_limits.agent_budget` also reports the effective
+budget and complete size. Page the retained record with that call instead of
+rerunning `inspect_dart_aot`. Other MCP sessions return complete Evidence within the transport
+limit. To request the full result inline, set `detail: "complete"`; the MCP
+transport limit still applies.
 
 Explicit `detail: "summary"` returns the selected target/ABI/library
 identity, all snapshot headers, structural coverage, string-pool coverage and
@@ -61,13 +68,15 @@ server; older servers keep the complete request after schema discovery.
 
 `inspect_dart_aot` reads one ABI's `libapp.so` in full and reports:
 
-- **Snapshot sections** — the four `_kDart*Snapshot*` symbols located
-  through the ELF **dynamic symbol table** (ELF32 and ELF64, little-endian,
-  every read bounds-checked), each with file offset, size, and — for data
-  sections, which carry the `f5f5dcdc` magic — the parsed header kind and
-  length (the stored length excludes the four magic bytes). Data headers
-  whose declared snapshot length does not fit their symbol retain their
-  observed fields and report partial coverage. `libapp.snapshot_profile`
+- **Snapshot sections** — recognized `_kDart*Snapshot*` symbols from the ELF
+  **dynamic symbol table** (ELF32 and ELF64, little-endian, every read
+  bounds-checked). The legacy-split profile uses four symbols and the unified
+  profile uses two. The `sections` list also retains observed aliases and
+  exports from the other profile. Each entry reports its file offset, size,
+  and — for data sections, which carry the `f5f5dcdc` magic — the parsed
+  header kind and length (the stored length excludes the four magic bytes).
+  Data headers whose declared snapshot length does not fit their symbol
+  retain their observed fields and report partial coverage. `libapp.snapshot_profile`
   identifies `legacy-split` for the kind 3 FullAOT layout in Dart 2.14 or
   `unified` for the kind 2 FullAOT layout from the VM-isolate removal. It is
   `null` when the data headers leave the profile unresolved. Older Evidence
@@ -99,8 +108,12 @@ server; older servers keep the complete request after schema discovery.
 
 ## Interpret the result
 
-- **`flutter_detected`** is true when any `lib/<abi>/libapp.so` exists. A
-  negative answer reports complete coverage: absence is an answer.
+- **`flutter_detected`** is true when any `lib/<abi>/libapp.so` exists.
+  If `identify-flutter-build` returns `false`, check `normalized_result.abis`.
+  An APK with neither library returns an empty list and complete coverage.
+  An APK with only `lib/x86_64/libflutter.so` still returns `false`, but
+  coverage is partial. The `x86_64` entry retains the engine digest under
+  `libflutter.sha256`.
 - **`snapshot_hash`** is the Dart build hash observed 20 bytes after the
   snapshot magic (`f5 f5 dc dc`) inside `libapp.so`. Identification scans
   byte patterns, while AOT inspection reads headers at the exported data boundaries.

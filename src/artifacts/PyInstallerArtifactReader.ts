@@ -426,6 +426,21 @@ export class PyInstallerArtifactReader implements ArtifactReader {
         : [
             `The PyInstaller CArchive table of contents does not account for ${String(gaps.bytes)} byte(s) in ${String(gaps.ranges)} range(s) before it, first at offset ${String(cookie.archiveStart + gaps.firstOffset)}; members it does not list may exist there.`,
           ]),
+      ...(cookie.trailingBytes === 0
+        ? []
+        : [
+            `The PyInstaller CArchive cookie does not account for ${String(cookie.trailingBytes)} trailing byte(s) after it at offset ${String(size - cookie.trailingBytes)}; they may include a code signature or carrier metadata, and members it does not list may exist there.`,
+          ]),
+      ...(cookie.precedingCookieOffset === null
+        ? []
+        : [
+            `Another valid PyInstaller CArchive cookie at offset ${String(cookie.precedingCookieOffset)} precedes the selected archive; members it lists may exist there.`,
+          ]),
+      ...(cookie.unsearchedPrecedingBytes === 0
+        ? []
+        : [
+            `The PyInstaller CArchive cookie search did not cover ${String(cookie.unsearchedPrecedingBytes)} byte(s) before the selected archive; another archive may exist there.`,
+          ]),
     ];
     return {
       state,

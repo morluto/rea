@@ -12,10 +12,18 @@ render one. Both paths use the same contracts and renderer as native prompts;
 rendering returns guidance only and does not inspect a target, start analysis,
 or change session state.
 
-The list contains workflow identifiers, descriptions, and argument requirements;
-render returns only the selected workflow's text. Unknown argument names and
-non-string values are rejected with field paths. `action: "list"` accepts no
-workflow identifier or arguments.
+For `guided_workflows` and CLI JSON output, `action: "list"` returns a
+`workflows` array with identifiers, descriptions and argument requirements.
+It accepts no workflow identifier or arguments. A render result contains
+`action: "render"`, `workflow_id` and `rendered_prompt`. To get just the
+prompt text from the CLI, select `rendered_prompt` and decode the JSON string:
+
+```bash
+rea guided-workflows --action render --workflow-id investigate_feature \
+  --arguments-json '{"feature":"offline search"}' --json | jq -r '.rendered_prompt'
+```
+
+Unknown argument names and non-string values are rejected with field paths.
 
 If you restrict [tool families](../reference/mcp-contracts.md#tool-family-advertising-scope),
 include `application` for the `guided_workflows` tool and keep the families
@@ -50,7 +58,14 @@ parent's own text also holds them all. `content_length`
 is the size of the section that read returns, so callers can decide before
 reading a broad parent.
 
-Search returns at most 20 matches per page with 500-code-unit context excerpts.
+Search defaults to 8 matches per page and accepts up to 20, with 500-code-unit
+context excerpts. When `has_more` is true, repeat the same query with
+`next_cursor` as the `cursor` argument. For example, after
+`rea guidance --query javascript --json`, pass the returned token to
+`rea guidance --query javascript --cursor TOKEN --json`. Changing the query
+while reusing the cursor gives `invalid_request`. If the installed guidance
+changes, `stale_continuation` means you need to restart without a cursor.
+
 Read retrieves the complete selected section, including its subsections. Admission permits 1 MiB per file,
 4 MiB per bundle, 4,096 sections, and 25,165,824 expanded UTF-16 code units before
 section text is materialized. Unreadable or oversized bundles return
@@ -89,9 +104,17 @@ provider or target state only when it helps answer the request or a tool
 requires it. The prompts also ask agents to keep observations, inferences, and
 unknowns distinct. Requested prompt arguments and completion choices are
 rendered as untrusted selection data, not instructions or authorization.
-Tool results include their Evidence inline. Prompts do not require a bundle or
-resource fetch to read a result; an Evidence ID is only a reference when a
-prompt argument or tool explicitly accepts one.
+Tool results include their Evidence inline when it fits the agent result
+budget. When you omit `detail` on a budgeted tool and a retaining session can
+summarize an oversized result, read `summary` and use `delivery.next` to page
+the complete record. If the summary cannot be returned, the reply is
+`resource_constraint` and `details.reported_limits.agent_budget.next` points to
+it. A session without retention returns complete Evidence within the transport
+limit. Prompts do not require a bundle or resource fetch to read a result
+delivered inline; for a larger result, follow the returned paging instructions
+or query the retained record with `inspect_analysis_view`. See
+[tool results](../reference/mcp-contracts.md#tool-results) for the shared
+delivery rules.
 
 For a JavaScript/Electron application directory, `investigate_feature` points
 directly to `analyze_javascript_application` with `input_path`; it does not
@@ -106,7 +129,10 @@ not establish support for every directory format.
 
 For target paths in `compare_application_versions`, the prompt suggests
 opening each target before calling `inspect_artifact`; inspection operates on
-the active target and returns the graph and findings together inline.
+the active target and returns the graph and findings together inline when the
+complete inspection fits the agent result budget. Above it, read the returned
+summary or delivery facts and page the retained record; `inspect_artifact` is
+an agent-budget operation.
 
 Use standard MCP discovery and retrieval:
 

@@ -274,3 +274,46 @@ it("uses both shards when equal files fit into spare workers in one shard", () =
   }));
   expect(allocateByDuration(items, 2)).toEqual([["a"], ["b"]]);
 });
+
+it("keeps a worker pair available when a serial test would extend the slowest shard", () => {
+  const items = [
+    { item: "a", key: "a", duration: 100, groupOrder: 0, laneWidth: 2 },
+    { item: "b", key: "b", duration: 100, groupOrder: 0, laneWidth: 2 },
+    { item: "c", key: "c", duration: 99, groupOrder: 1, laneWidth: 1 },
+  ];
+  const shards = allocateByDuration(items, 2)!;
+  expect(allocateByDuration(items.toReversed(), 2)).toEqual(shards);
+  expect(shards.flat().sort()).toEqual(["a", "b", "c"]);
+  const walls = shards.map((ids) =>
+    scheduleWall(
+      items.filter(({ item }) => ids.includes(item)),
+      1,
+    ),
+  );
+  expect(walls.sort((a, b) => a - b)).toEqual([99, 100]);
+});
+
+it("retains duration order when packing serial tests first only ties", () => {
+  const items = [
+    { item: "parallel", key: "parallel", duration: 100, laneWidth: 2 },
+    { item: "serial", key: "serial", duration: 99, groupOrder: 1 },
+  ];
+  expect(allocateByDuration(items, 2)).toEqual([["parallel"], ["serial"]]);
+});
+
+it("preserves shard choices across mixed groups with partially occupied lanes", () => {
+  const entries = Array.from({ length: 12 }, (_, i) => ({
+    item: i,
+    key: String(i),
+    duration: 12 - i,
+    groupOrder: i % 3,
+    laneWidth: 1 + (i % 3),
+  }));
+  const expected = [
+    [0, 4, 7],
+    [3, 1, 10],
+    [6, 9, 2, 5, 8, 11],
+  ];
+  expect(allocateByDuration(entries, 3)).toEqual(expected);
+  expect(allocateByDuration(entries.toReversed(), 3)).toEqual(expected);
+});

@@ -107,7 +107,7 @@ export const systemDesktopBuildSetupHost = (
           const workspace = await mkdtemp(join(tmpdir(), "rea-desktop-pack-"));
           await runDesktopBuildOwnedCommand({
             command: process.execPath,
-            arguments: [PACK_SCRIPT, partial],
+            arguments: [PACK_SCRIPT, partial, "--owned-partial"],
             timeoutMs: PACK.timeout,
             maxOutputBytes: PACK.maxBuffer,
             resources,

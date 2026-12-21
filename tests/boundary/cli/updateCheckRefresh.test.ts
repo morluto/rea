@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -47,6 +48,9 @@ cliTest(
         await readFile(cacheFile(workspace.path("cache")), "utf8"),
       ) as { readonly checkedAt: unknown; readonly latest: unknown };
       expect(cache).toEqual({
+        registryKey: createHash("sha256")
+          .update(`http://127.0.0.1:${port}/`)
+          .digest("hex"),
         checkedAt: expect.any(Number),
         latest: "999.1.0",
       });
