@@ -256,7 +256,10 @@ cliTest(
       "A possible MetadataRegistration has unresolved candidate fields",
     );
 
-    const unresolved = await inspect(FIXTURE_BINARY_BASE + 0xe00n, [0x8d0, 0x8e0]);
+    const unresolved = await inspect(
+      FIXTURE_BINARY_BASE + 0xe00n,
+      [0x8d0, 0x8e0],
+    );
     expect(unresolved.exitCode).toBe(1);
     expect(JSON.stringify(unresolved.json)).toContain(
       "A possible MetadataRegistration has unresolved candidate fields",
