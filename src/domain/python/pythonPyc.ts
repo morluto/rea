@@ -284,7 +284,7 @@ export const pythonPycSchema = z
       objects: uint,
       code_objects: uint,
       marshal_bytes: uint,
-      trailing_bytes: uint,
+      trailing_bytes: uint.default(0),
       marshal_depth: uint,
     }),
     limitations: z.array(z.string().min(1)).min(1),

@@ -728,13 +728,6 @@ CLI uses the same comparison and standard Evidence publication. Put
 `application`, `capture` and optional `origin` in the input JSON; delivery uses
 flags.
 
-MCP defaults to `detail: "summary"`. It retains the complete comparison and
-returns counts and source coverage instead of the full report; page the
-retained parent through `inspect_analysis_view` kind `endpoint-comparison`
-collections `static-endpoints`, `observed-groups` and `matches`. An explicit
-`view` overrides `detail` and returns that page in the first call.
-`detail: "complete"` returns all facts inline.
-
 On the CLI, omitting `--detail` applies the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
 Complete Evidence returns inline when it fits. A larger result returns
@@ -902,9 +895,9 @@ accompanies so tool names match; the view groups records the same way.
 }
 ```
 
-Records on the primary origin are ordered by recorded start time, or by record
-order when any start time is missing (`timeline`), as for a
-`capture_browser_scenario` parent. A `POST`, `PUT`, `PATCH` or `DELETE` with a
+The `timeline` field reports which order REA used for the primary origin.
+HAR and browser scenario captures use recorded start times when all relevant
+records have one. Otherwise REA uses record order. A `POST`, `PUT`, `PATCH` or `DELETE` with a
 2xx or 3xx status, or no status, may change state, unless it is a `POST` whose
 path has a segment such as `search`, `query`, `list`, `find`, `fuzzy`,
 `count` or `stats`, which queries state instead. A type's state comes from its
