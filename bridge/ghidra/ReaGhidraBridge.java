@@ -85,6 +85,7 @@ import ghidra.framework.options.Options;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.address.AddressFactory;
 import ghidra.program.model.address.AddressIterator;
+import ghidra.program.model.address.AddressOverflowException;
 import ghidra.program.model.address.AddressSet;
 import ghidra.program.model.address.AddressSetView;
 import ghidra.program.model.address.AddressSpace;
@@ -122,11 +123,14 @@ import ghidra.program.model.listing.Listing;
 import ghidra.program.model.listing.Variable;
 import ghidra.program.model.listing.VariableStorage;
 import ghidra.program.model.mem.MemoryBlock;
+import ghidra.program.model.mem.MemoryAccessException;
 import ghidra.program.model.mem.MemoryBlockSourceInfo;
 import ghidra.program.database.mem.FileBytes;
 import ghidra.program.model.address.SegmentedAddress;
 import ghidra.program.model.reloc.Relocation;
 import ghidra.program.model.symbol.Namespace;
+import ghidra.program.model.symbol.ExternalLocation;
+import ghidra.program.model.symbol.ExternalReference;
 import ghidra.program.model.symbol.FlowType;
 import ghidra.program.model.symbol.RefType;
 import ghidra.program.model.symbol.Reference;
@@ -2096,7 +2100,108 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 "operand_index", "data", "read", "write", "primary", "provenance"))
             item.add(field, kind.get(field));
         item.addProperty("source", normalizedSource(reference.getSource()));
+        addObjectiveCDispatch(item, reference);
         return item;
+    }
+
+    private void addObjectiveCDispatch(JsonObject result, Reference reference) {
+        RefType kind = reference.getReferenceType();
+        Address stub = reference.getToAddress();
+        if (!kind.isCall() || kind.isComputed() || kind.isIndirect() ||
+            !currentProgram.getExecutableFormat().equals("Mac OS X Mach-O") ||
+            !currentProgram.getLanguageID().getIdAsString().startsWith("AARCH64:LE:64:") ||
+            !stub.getAddressSpace().equals(sessionDefaultAddressSpace) ||
+            (stub.getOffset() & 3) != 0) return;
+        try {
+            if (!isObjectiveCSection(stub, 20, "__objc_stubs") ||
+                !currentProgram.getMemory().getBlock(stub).isExecute()) return;
+            Instruction caller = currentProgram.getListing().getInstructionAt(reference.getFromAddress());
+            if (caller == null || !caller.getMnemonicString().equalsIgnoreCase("bl") ||
+                !Arrays.asList(caller.getDefaultFlows()).contains(stub)) return;
+            var memory = currentProgram.getMemory();
+            Address selectorSlot = arm64PageLoadSlot(stub, 1);
+            Address dispatcherSlot = arm64PageLoadSlot(stub.addNoWrap(8), 16);
+            if (selectorSlot == null || dispatcherSlot == null ||
+                memory.getInt(stub.addNoWrap(16)) != 0xd61f0200 ||
+                !isObjectiveCSection(selectorSlot, 8, "__objc_selrefs") ||
+                !isObjectiveCSection(dispatcherSlot, 8, "__got") ||
+                !hasObjectiveCDispatcher(dispatcherSlot)) return;
+            Address nameAddress = sessionDefaultAddressSpace.getAddress(memory.getLong(selectorSlot));
+            if (!isObjectiveCSection(nameAddress, 1, "__objc_methname")) return;
+            String selector = objectiveCSelectorAt(nameAddress);
+            if (selector == null) return;
+            JsonObject observation = new JsonObject();
+            observation.addProperty("selector", selector);
+            observation.addProperty("stub_address", canonicalAddress(stub));
+            observation.addProperty("selector_reference_address", canonicalAddress(selectorSlot));
+            observation.addProperty("selector_string_address", canonicalAddress(nameAddress));
+            observation.addProperty("dispatcher_slot_address", canonicalAddress(dispatcherSlot));
+            observation.addProperty("dispatcher", "objc_msgSend");
+            observation.addProperty("provenance", "ghidra-arm64-macho-objc-stub-bytes");
+            result.add("objective_c_dispatch", observation);
+        } catch (AddressOverflowException | MemoryAccessException unavailable) {
+            return;
+        }
+    }
+
+    private boolean isObjectiveCSection(Address start, int size, String name)
+            throws AddressOverflowException {
+        MemoryBlock block = currentProgram.getMemory().getBlock(start);
+        return block != null && block.isInitialized() && block.getName().equals(name) &&
+            block.contains(start.addNoWrap(size - 1));
+    }
+
+    private Address arm64PageLoadSlot(Address start, int register)
+            throws AddressOverflowException, MemoryAccessException {
+        var memory = currentProgram.getMemory();
+        int page = memory.getInt(start);
+        int load = memory.getInt(start.addNoWrap(4));
+        if ((page & 0x9f00001f) != (0x90000000 | register) ||
+            (load & 0xffc003ff) != (0xf9400000 | register << 5 | register)) return null;
+        int pageDelta = ((page >>> 5 & 0x7ffff) << 2) | (page >>> 29 & 3);
+        long relative = (long) (pageDelta << 11 >> 11) << 12;
+        long displacement = (long) (load >>> 10 & 0xfff) << 3;
+        Address base = sessionDefaultAddressSpace.getAddress(start.getOffset() & ~0xfffL);
+        return base.addNoWrap(relative + displacement);
+    }
+
+    private boolean hasObjectiveCDispatcher(Address slot) throws MemoryAccessException {
+        for (Reference binding : currentProgram.getReferenceManager().getReferencesFrom(slot)) {
+            if (binding instanceof ExternalReference external &&
+                isObjectiveCDispatcher(external.getExternalLocation())) return true;
+        }
+        long target = currentProgram.getMemory().getLong(slot);
+        Function function = getFunctionAt(sessionDefaultAddressSpace.getAddress(target));
+        if (function != null && function.isThunk()) function = function.getThunkedFunction(true);
+        return function != null && function.isExternal() &&
+            isObjectiveCDispatcher(function.getExternalLocation());
+    }
+
+    private static boolean isObjectiveCDispatcher(ExternalLocation location) {
+        if (location == null) return false;
+        String name = location.getOriginalImportedName();
+        if (name == null) name = location.getLabel();
+        String library = location.getLibraryName();
+        return ("_objc_msgSend".equals(name) || "objc_msgSend".equals(name)) && library != null &&
+            (library.equals("libobjc.A.dylib") || library.endsWith("/libobjc.A.dylib"));
+    }
+
+    private String objectiveCSelectorAt(Address start)
+            throws AddressOverflowException, MemoryAccessException {
+        var memory = currentProgram.getMemory();
+        MemoryBlock block = memory.getBlock(start);
+        StringBuilder name = new StringBuilder();
+        for (int offset = 0; offset <= 1024; offset++) {
+            Address address = start.addNoWrap(offset);
+            if (!block.contains(address)) return null;
+            int ch = memory.getByte(address) & 0xff;
+            if (ch == 0) return name.isEmpty() ? null : name.toString();
+            boolean letter = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z');
+            if (!letter && ch != '_' && ch != '$' &&
+                (offset == 0 || (ch != ':' && (ch < '0' || ch > '9')))) return null;
+            name.append((char) ch);
+        }
+        return null;
     }
 
     private JsonObject inspectNativeInstruction(JsonObject params, boolean includeIncoming) throws Exception {
@@ -2265,23 +2370,72 @@ public final class ReaGhidraBridge extends HeadlessScript {
         result.addProperty("status", !decoded ? "unavailable" : !call ? "not-call" : ambiguous ? "ambiguous" : targets.size() == 0 ? "unresolved" : computed ? "resolved-indirect" : "direct");
         result.addProperty("mechanism", !call ? "unavailable" : computed ? "computed" : "direct");
         result.add("targets", targets);
-        result.add("limitations", GSON.toJsonTree(List.of("Targets are static Ghidra ReferenceManager call-reference observations. Computed calls without call references remain unresolved; a resolved reference is not proof of runtime execution.", "Objective-C, Swift, vtable and closure mechanisms are not identified by this reference-only boundary.")));
+        result.add("limitations", GSON.toJsonTree(List.of("Targets are static Ghidra ReferenceManager call-reference observations. Computed calls without call references remain unresolved; a resolved reference is not proof of runtime execution.", "When available, Objective-C selector evidence identifies the encoded selector of a verified ARM64 Mach-O message stub. Receiver, runtime implementation, and other dispatch mechanisms remain unknown.")));
         return result;
     }
 
-    private JsonArray xrefs(JsonObject params) throws Exception {
+    private JsonElement xrefs(JsonObject params) throws Exception {
         requireKeys(params, Set.of("document", "address"));
         requireDocument(params);
         Address address = requireAddress(params, "address");
         Set<Address> sources = new HashSet<>();
         visitObservedReferencesTo(address, reference -> sources.add(reference.getFromAddress()));
+        List<Address> constructions = sources.isEmpty() ? literalAddressConstructions(address) : List.of();
+        sources.addAll(constructions);
         List<Address> ordered = new ArrayList<>(sources);
         ordered.sort(Address::compareTo);
         JsonArray result = new JsonArray();
         for (Address source : ordered) {
             result.add(canonicalAddress(source));
         }
-        return result;
+        if (constructions.isEmpty()) return result;
+        JsonObject observation = functionObservation(result, List.of(
+            "Sources are Apple ARM64 ADRP/ADD literal address formations. Memory reads, subsequent uses, and Swift-specific encodings remain unverified."
+        ));
+        observation.add("literal_address_constructions", GSON.toJsonTree(constructions.stream()
+            .map(ReaGhidraBridge::canonicalAddress).toList()));
+        return observation;
+    }
+
+    private List<Address> literalAddressConstructions(Address literal) throws Exception {
+        if (!currentProgram.getLanguageID().getIdAsString().startsWith("AARCH64:LE:64:") ||
+                !currentProgram.getExecutableFormat().contains("Mach-O") ||
+                !literal.getAddressSpace().equals(currentProgram.getAddressFactory().getDefaultAddressSpace())) {
+            return List.of();
+        }
+        MemoryBlock data = currentProgram.getMemory().getBlock(literal);
+        Data defined = currentProgram.getListing().getDefinedDataAt(literal);
+        if (data == null || data.isExecute() || !data.getName().equals("__cstring") ||
+                defined == null || !defined.hasStringValue() ||
+                StringDataInstance.getStringDataInstance(defined).getStringValue() == null) {
+            return List.of();
+        }
+        List<Address> matches = new ArrayList<>();
+        InstructionIterator code = currentProgram.getListing().getInstructions(true);
+        Instruction previous = null;
+        while (code.hasNext()) {
+            monitor.checkCancelled();
+            Instruction instruction = code.next();
+            if (previous != null && previous.getMnemonicString().equalsIgnoreCase("adrp") &&
+                    instruction.getMnemonicString().equalsIgnoreCase("add") &&
+                    previous.getLength() == 4 && instruction.getLength() == 4 &&
+                    instruction.getAddress().equals(previous.getFallThrough()) &&
+                    instruction.getAddress().getAddressSpace().equals(literal.getAddressSpace())) {
+                int adrp = ByteBuffer.wrap(previous.getBytes()).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt();
+                int add = ByteBuffer.wrap(instruction.getBytes()).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt();
+                int register = adrp & 31;
+                if ((adrp & 0x9f000000) == 0x90000000 && (add & 0xffc00000) == 0x91000000 &&
+                        register != 31 && (add & 31) != 31 && ((add >>> 5) & 31) == register) {
+                    int pageDelta = ((adrp >>> 29) & 3) | (((adrp >>> 5) & 0x7ffff) << 2);
+                    long signedPages = (pageDelta << 11) >> 11;
+                    long formed = (previous.getAddress().getOffset() & ~0xfffL) +
+                        (signedPages << 12) + ((add >>> 10) & 0xfff);
+                    if (formed == literal.getOffset()) matches.add(instruction.getAddress());
+                }
+            }
+            previous = instruction;
+        }
+        return matches;
     }
 
     private void invalidateSymbolAndDecompilerCaches() {
@@ -6949,6 +7103,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             target == null ? JsonNull.INSTANCE : cachedProcedureIdentity(procedureIdentities, target)
         );
         result.add("kind", referenceKind(reference));
+        addObjectiveCDispatch(result, reference);
         return result;
     }
 

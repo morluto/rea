@@ -39,6 +39,7 @@ import {
   availableReferenceKindSchema,
   unresolvedCallSchema,
 } from "../domain/native/nativeReference.js";
+import { objectiveCDispatchSchema } from "../domain/native/nativeCallReference.js";
 import {
   swiftSmallStringLiteralSchema,
   swiftLargeStringLiteralSchema,
@@ -152,6 +153,7 @@ const referenceEdge = z
     source_procedure: procedureIdentity.nullable(),
     target_procedure: procedureIdentity.nullable(),
     kind: referenceKind,
+    objective_c_dispatch: objectiveCDispatchSchema.exactOptional(),
   })
   .strict();
 const nonFunctionTarget = z.strictObject({
@@ -396,6 +398,10 @@ const functionObservationEnvelope = z.strictObject({
   limitations: z.array(z.string()),
   cache_policy: z.literal("live").exactOptional(),
   relationship_coverage: relationshipCoverageSchema.exactOptional(),
+  literal_address_constructions: z
+    .array(nativeAddressObservationSchema)
+    .min(1)
+    .exactOptional(),
   selection: z
     .strictObject({
       file_offset: z.int().min(0).max(Number.MAX_SAFE_INTEGER),
@@ -423,11 +429,15 @@ export const parseGhidraFunctionResult = (
     readonly limitations: readonly string[];
     readonly cache_policy?: "live";
     readonly relationship_coverage?: RelationshipCoverage;
+    readonly literal_address_constructions?: readonly string[];
     readonly selection?: z.infer<
       typeof functionObservationEnvelope
     >["selection"];
   };
-  if (functionBoundaryObservationOperations.has(operation)) {
+  if (
+    functionBoundaryObservationOperations.has(operation) ||
+    (operation === "xrefs" && !Array.isArray(value))
+  ) {
     const envelope = functionObservationEnvelope.safeParse(value);
     if (
       !envelope.success ||
@@ -438,7 +448,9 @@ export const parseGhidraFunctionResult = (
         operation !== "procedure_callees" &&
         envelope.data.relationship_coverage !== undefined) ||
       (operation !== "procedure_pseudo_code" &&
-        envelope.data.selection !== undefined)
+        envelope.data.selection !== undefined) ||
+      (operation === "xrefs") !==
+        (envelope.data.literal_address_constructions !== undefined)
     )
       return err(
         new AnalysisOutputError(
@@ -461,6 +473,9 @@ export const parseGhidraFunctionResult = (
     ? ok({
         value: parsed.data as JsonValue,
         limitations: observation.limitations,
+        ...(observation.literal_address_constructions === undefined
+          ? {}
+          : { rawResult: value }),
         ...(observation.cache_policy === undefined
           ? {}
           : { cachePolicy: observation.cache_policy }),
