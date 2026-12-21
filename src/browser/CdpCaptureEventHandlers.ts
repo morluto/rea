@@ -193,6 +193,21 @@ const sourceMapForScript = (
       budgetExhausted: false,
     };
   }
+  // An inline map needs no fetch: retain the declaration so bundle
+  // analysis can decode it locally under the source-map limits.
+  if (/^data:/iu.test(rawUrl)) {
+    if (stringByteLength(rawUrl) * 2 > remainingBytes)
+      return {
+        sourceMapUrl: null,
+        sourceMapRawUrl: null,
+        budgetExhausted: true,
+      };
+    return {
+      sourceMapUrl: rawUrl,
+      sourceMapRawUrl: rawUrl,
+      budgetExhausted: false,
+    };
+  }
   const sanitized = allowedSanitizedUrl(rawUrl, state.allowedOrigins);
   if (sanitized !== undefined) {
     if (

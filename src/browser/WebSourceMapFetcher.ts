@@ -74,11 +74,15 @@ import {
 } from "../domain/sourceMapLimits.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
+import { percentDecodeBytes } from "../domain/artifactPathSyntax.js";
 
 export interface WebSourceMapRequest {
   readonly scriptKey: string;
   readonly declaredUrl: string;
   readonly fetchUrl: string;
+  // Original sources in an inline map resolve against the script URL,
+  // since the data: declaration itself has no path to resolve against.
+  readonly scriptUrl?: string;
 }
 
 interface SourceMapFetchHost {
@@ -99,7 +103,7 @@ type ParsedSourceMapItem = Extract<
 type ResponseIdentity = {
   readonly sha256: string;
   readonly bytes: number;
-  readonly representation: "fetch-response-body-bytes";
+  readonly representation: "fetch-response-body-bytes" | "inline-data-url-bytes";
 };
 interface SourceMapCollectionBudget {
   records: number;
@@ -780,6 +784,84 @@ const prefetchSourceMap = async (
   }
 };
 
+// Inline maps are decoded locally: no request leaves the collector, and
+// the decoded bytes count against the same fetch_bytes admission as a
+// fetched response body.
+const inlineSourceMap = (
+  request: WebSourceMapRequest,
+  signal: AbortSignal | undefined,
+  budget: {
+    retainedBytes: number;
+    deadlineAt: number;
+    deadlineLimitation: string;
+    decodedRecords: SourceMapCollectionBudget;
+  },
+): WebSourceMapItem => {
+  checkOperation(signal, budget.deadlineAt, budget.deadlineLimitation);
+  let decoded: Buffer;
+  try {
+    const url = new URL(request.fetchUrl);
+    url.hash = "";
+    const serialized = url.href;
+    const comma = serialized.indexOf(",");
+    if (comma < 0) throw new Error("inline source map has no data");
+    const metadata = serialized.slice(0, comma);
+    const body = percentDecodeBytes(serialized.slice(comma + 1));
+    // Data URLs use forgiving base64: ASCII whitespace and omitted padding
+    // are valid, but other characters must not be silently dropped.
+    decoded = /;base64$/iu.test(metadata)
+      ? Buffer.from(atob(body.toString("latin1")), "latin1")
+      : body;
+  } catch (cause: unknown) {
+    void cause;
+    return emptySourceMapItem(
+      request,
+      "fetch_failed",
+      "Inline source-map data URL could not be decoded.",
+      null,
+    );
+  }
+  const maxBytes = budget.decodedRecords.limits.fetchBytes;
+  if (budget.retainedBytes + decoded.length > maxBytes)
+    return emptySourceMapItem(
+      request,
+      "fetch_failed",
+      sourceMapSizeLimitError(maxBytes).message,
+      null,
+    );
+  budget.retainedBytes += decoded.length;
+  const identity: ResponseIdentity = {
+    sha256: sha256Hex(decoded),
+    bytes: decoded.length,
+    representation: "inline-data-url-bytes",
+  };
+  let text: string;
+  try {
+    text = decodeStrictUtf8(decoded, "preserve");
+  } catch (cause: unknown) {
+    void cause;
+    return invalidSourceMapItem(
+      request,
+      "Inline source map is not valid UTF-8.",
+      null,
+      identity,
+    );
+  }
+  return normalizeSourceMap(
+    request,
+    text,
+    identity,
+    request.scriptUrl ?? request.fetchUrl,
+    {
+      signal,
+      deadlineAt: budget.deadlineAt,
+      deadlineLimitation: budget.deadlineLimitation,
+      budget: budget.decodedRecords,
+    },
+    null,
+  );
+};
+
 const fetchOne = async (
   request: WebSourceMapRequest,
   input: AnalyzeWebBundleInput,
@@ -794,6 +876,8 @@ const fetchOne = async (
   prefetched?: PrefetchedSourceMap,
   onBodyReady?: () => void,
 ): Promise<WebSourceMapItem> => {
+  if (/^data:/iu.test(request.fetchUrl))
+    return inlineSourceMap(request, signal, budget);
   if (!approvedUrl(request.fetchUrl, input.allowed_origins))
     return emptySourceMapItem(
       request,
@@ -1228,8 +1312,9 @@ const normalizeSourceMap = (
   request: WebSourceMapRequest,
   text: string,
   responseIdentity: ResponseIdentity,
-  fetchedUrl: string,
+  resolutionUrl: string,
   context: SourceMapDecodeContext,
+  effectiveUrl: string | null = resolutionUrl,
 ): WebSourceMapItem => {
   const retainedBytesBeforeMap = context.budget.expandedBytes;
   const recordsBeforeMap = context.budget.records;
@@ -1248,7 +1333,7 @@ const normalizeSourceMap = (
       request,
       "fetch_failed",
       `JSON-escaped response text and map metadata exceed the remaining source-map output budget; JSON parsing and decoding were not attempted. ${sourceMapLimitRecovery("output_bytes", context.budget.limits.outputBytes)}`,
-      fetchedUrl,
+      effectiveUrl,
       responseIdentity,
     );
   const parsedJson = safeParseJson(sourceMapJsonText(text));
@@ -1256,7 +1341,7 @@ const normalizeSourceMap = (
     return invalidSourceMapItem(
       request,
       "Source-map JSON is not a version 3 map.",
-      fetchedUrl,
+      effectiveUrl,
       responseIdentity,
     );
   context.budget.expandedBytes = successBytes;
@@ -1276,7 +1361,7 @@ const normalizeSourceMap = (
     const sourcesByRaw = new Map<string, string>();
     const resolvedByRoot = prepareResolvedSources(
       inspected.leaves,
-      fetchedUrl,
+      resolutionUrl,
       context.budget,
       sourcesByRaw,
       check,
@@ -1284,7 +1369,7 @@ const normalizeSourceMap = (
     check();
     const decoded = decodeValidatedSourceMapLeaves(
       inspected.leaves,
-      fetchedUrl,
+      resolutionUrl,
       check,
     );
     const sourceJsonBytes = new Map<string, number>();
@@ -1388,7 +1473,7 @@ const normalizeSourceMap = (
         ) - 4,
       );
     const parsed = {
-      ...sourceMapContext(request, fetchedUrl),
+      ...sourceMapContext(request, effectiveUrl),
       artifact: sourceMapTextArtifact(text, responseIdentity),
       original_sources: originalSources,
       original_module_edges: modules.edges,
@@ -1411,7 +1496,7 @@ const normalizeSourceMap = (
         request,
         "fetch_failed",
         cause.message,
-        fetchedUrl,
+        effectiveUrl,
         responseIdentity,
       );
     }
@@ -1425,7 +1510,7 @@ const normalizeSourceMap = (
       isSourceMapSectionOverlap(cause)
         ? cause.message
         : "Source-map JSON mappings could not be decoded safely.",
-      fetchedUrl,
+      effectiveUrl,
       responseIdentity,
     );
   }

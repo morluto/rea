@@ -73,6 +73,7 @@ it("distinguishes unrequested maps, map exclusions, and usable map evidence", as
     "excluded",
     "mixed",
     "redirect",
+    "inline",
   ] as const;
   let mode: (typeof modes)[number] = modes[0];
   const localMap = "/app.js.map?token=map-secret";
@@ -107,6 +108,21 @@ it("distinguishes unrequested maps, map exclusions, and usable map evidence", as
         },
       });
       if (mode === "none") return [script("main")];
+      if (mode === "inline")
+        return [
+          script(
+            "main",
+            `data:application/json;base64,${Buffer.from(
+              JSON.stringify({
+                version: 3,
+                names: [],
+                sources: ["src/main.ts"],
+                sourcesContent: ["export const original = true;"],
+                mappings: "AAAA",
+              }),
+            ).toString("base64")}`,
+          ),
+        ];
       if (mode === "mixed")
         return [script("main", foreignMap), script("second", localMap)];
       return [script("main", mode === "excluded" ? foreignMap : localMap)];
@@ -143,6 +159,30 @@ it("distinguishes unrequested maps, map exclusions, and usable map evidence", as
         expect(result.value.completeness.status, mode).toBe("complete");
         expect(result.value.unknowns, mode).toEqual([]);
         if (mode === "none") expectMaplessCoverageRefusals(result.value);
+      } else if (mode === "inline") {
+        expect(result.value.completeness.status, mode).toBe("complete");
+        expect(maps.excluded, mode).toBeUndefined();
+        expect(maps, mode).toMatchObject({
+          status: "included",
+          requested: 1,
+          processed: 1,
+          items: [
+            {
+              status: "included",
+              effective_url: null,
+              original_sources: [{ source: originalSource }],
+              mappings: [
+                {
+                  generated_line: 1,
+                  generated_column: 0,
+                  source: originalSource,
+                  original_line: 1,
+                  original_column: 0,
+                },
+              ],
+            },
+          ],
+        });
       } else {
         expect(result.value.completeness.status, mode).toBe("partial");
         if (mode === "redirect") {

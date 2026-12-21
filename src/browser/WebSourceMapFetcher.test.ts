@@ -1428,3 +1428,73 @@ it("cancels a stalled source-map request when the fetch host stops abort propaga
     await pending;
   }
 });
+
+it("decodes inline data: source maps locally without fetching", async () => {
+  const mapText = JSON.stringify({
+    version: 3,
+    file: "c.js",
+    sources: ["src/c.ts"],
+    names: [],
+    mappings: "AAAA",
+    sourcesContent: ["// original src/c.ts"],
+  });
+  const inline = `data:application/json;base64,${Buffer.from(mapText).toString("base64")}`;
+  const percent = `data:application/json,${encodeURIComponent(mapText)}`;
+  let fetches = 0;
+  const result = await fetchWebSourceMaps(
+    [
+      {
+        ...request,
+        declaredUrl: inline,
+        fetchUrl: inline,
+        scriptUrl: "https://app.example.test/js/c.js",
+      },
+      {
+        ...request,
+        scriptKey: `scr_${"2".repeat(64)}`,
+        declaredUrl: percent,
+        fetchUrl: percent,
+        scriptUrl: "https://app.example.test/js/c.js",
+      },
+      {
+        ...request,
+        scriptKey: `scr_${"3".repeat(64)}`,
+        declaredUrl: "data:application/json;base64,%%%",
+        fetchUrl: "data:application/json;base64,%%%",
+        scriptUrl: "https://app.example.test/js/c.js",
+      },
+    ],
+    approvedInput,
+    undefined,
+    {
+      fetch: async () => {
+        fetches += 1;
+        throw new Error("inline maps must not be fetched");
+      },
+    },
+  );
+  if (!result.ok) throw result.error;
+  expect(fetches).toBe(0);
+  expect(result.value).toMatchObject({ requested: 3, processed: 3 });
+  for (const item of result.value.items.slice(0, 2))
+    expect(item).toMatchObject({
+      status: "included",
+      effective_url: null,
+      original_sources: [
+        { source: "https://app.example.test/js/src/c.ts" },
+      ],
+      mappings: [
+        {
+          generated_line: 1,
+          generated_column: 0,
+          source: "https://app.example.test/js/src/c.ts",
+          original_line: 1,
+          original_column: 0,
+        },
+      ],
+    });
+  expect(result.value.items[2]).toMatchObject({
+    status: "fetch_failed",
+    effective_url: null,
+  });
+});
