@@ -128,9 +128,11 @@ and another directory is reported with an available analysis action; this does
 not establish support for every directory format.
 
 For target paths in `compare_application_versions`, the prompt suggests
-opening each target before calling `inspect_artifact`; inspection operates on
-the active target and returns the graph and findings together inline when the
-complete inspection fits the agent result budget. Above it, read the returned
+opening each target before calling `inspect_artifact`; inspection returns the
+graph and findings together inline when the complete inspection fits the agent
+result budget. `inspect_artifact` also accepts an optional absolute `path` to
+inspect a file or directory independently of the open target, so opening a
+target first is not required by the tool. Above the budget, read the returned
 summary or delivery facts and page the retained record; `inspect_artifact` is
 an agent-budget operation.
 
