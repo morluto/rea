@@ -332,8 +332,16 @@ class DirectoryBudgetTests(unittest.TestCase):
             with patch.object(zipfile.ZipFile, '__init__', lambda archive, *a, **k: self.fail('entry objects constructed')):
                 result = self.run_probe(max_dex_bytes=10)
         self.assertEqual(result['error']['kind'], 'capacity')
+        self.assertEqual(result['error']['budget'],
+                         {'name': 'REA_ASC_MAX_DEX_BYTES', 'effective_bytes': max(10, cost - 1),
+                          'floor_bytes': cost - 1})
         self.assertEqual(result['dexes'], [])
         self.assertEqual(probe.admit_directory(io.BytesIO(self.data), len(self.data), 0), 3)
+
+    def test_other_capacity_errors_carry_no_directory_budget(self):
+        for changes in [dict(max_apk_bytes=1), dict(max_dex_bytes=10), dict(max_output_bytes=1)]:
+            with self.subTest(changes=changes):
+                self.assertNotIn('budget', self.run_probe(**changes)['error'])
 
     def test_small_zip64_directory_is_read_like_the_standard_library(self):
         entries, size, offset = probe.directory_record(io.BytesIO(self.data), len(self.data))

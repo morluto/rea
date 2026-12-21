@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { expect, it as test, onTestFinished, vi } from "vitest";
 
 import { AscProvider } from "../../../src/android/AscProvider.js";
+import { parseAscProbe } from "../../../src/android/AscProtocol.js";
+import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { AndroidAnalysisService } from "../../../src/application/android/AndroidAnalysisService.js";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { EvidenceIntegrityError } from "../../../src/domain/evidenceErrors.js";
@@ -755,3 +757,96 @@ it.each([false, true])(
     }
   },
 );
+
+test("a directory metadata capacity names the budget that actually applied", () => {
+  const snapshot = {
+    exitCode: 1,
+    signal: null,
+    stdout: { text: "", bytes: 0, observedBytes: 0 },
+    stderr: { text: "", bytes: 0, observedBytes: 0 },
+  } as never;
+  const limits = {
+    maxApkBytes: 1_000_000,
+    maxDexBytes: 500,
+    maxOutputBytes: 1_000_000,
+  };
+  const refused = (error: JsonValue) => {
+    try {
+      parseAscProbe(
+        { complete: false, provider: null, error },
+        snapshot,
+        "search_android_classes",
+        limits,
+      );
+    } catch (failure) {
+      return failure as { limit?: Record<string, unknown> };
+    }
+    throw new Error("expected a refusal");
+  };
+  expect(
+    refused({
+      kind: "capacity",
+      message:
+        "ZIP central directory metadata exceeds its budget before entries are constructed.",
+      budget: {
+        name: "REA_ASC_MAX_DEX_BYTES",
+        effective_bytes: 16_777_216,
+        floor_bytes: 16_777_216,
+      },
+    }).limit,
+  ).toMatchObject({
+    environment: "REA_ASC_MAX_DEX_BYTES",
+    effective_value: 16_777_216,
+    minimum: 16_777_216,
+    unit: "bytes",
+  });
+  expect(
+    refused({
+      kind: "capacity",
+      message:
+        "Expanded DEX bytes exceed the remaining max-dex-bytes during decompression.",
+    }).limit,
+  ).toMatchObject({
+    environment: "REA_ASC_MAX_DEX_BYTES",
+    effective_value: 500,
+  });
+  expect(
+    refused({
+      kind: "capacity",
+      message: "APK exceeds max-apk-bytes before hashing or parsing.",
+    }).limit,
+  ).toMatchObject({
+    environment: "REA_ASC_MAX_APK_BYTES",
+    effective_value: 1_000_000,
+  });
+  expect(
+    refused({
+      kind: "capacity",
+      message:
+        "Successful evidence exceeds max-output-bytes; no complete result was truncated.",
+    }).limit,
+  ).toMatchObject({
+    environment: "REA_ASC_MAX_OUTPUT_BYTES",
+    effective_value: 1_000_000,
+  });
+  expect(() =>
+    parseAscProbe(
+      {
+        complete: false,
+        provider: null,
+        error: {
+          kind: "capacity",
+          message: "unexpected",
+          budget: {
+            name: "REA_ASC_MAX_OUTPUT_BYTES",
+            effective_bytes: 1,
+            floor_bytes: 1,
+          },
+        },
+      },
+      snapshot,
+      "search_android_classes",
+      limits,
+    ),
+  ).toThrow(/REA_ASC_MAX_DEX_BYTES/u);
+});

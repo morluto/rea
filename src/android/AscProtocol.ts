@@ -91,6 +91,13 @@ const providerSchema = z.object({
 const failureSchema = z.object({
   kind: z.string().min(1),
   message: z.string(),
+  budget: z
+    .object({
+      name: z.literal("REA_ASC_MAX_DEX_BYTES"),
+      effective_bytes: count,
+      floor_bytes: count,
+    })
+    .optional(),
 });
 const probeSchema = z.object({
   complete: z.boolean(),
@@ -197,32 +204,42 @@ export const parseAscProbe = (
         ...options,
         remediationAction:
           "Reduce the requested ASC query scope or raise the named REA_ASC_* budget within the host budget, then retry; repeating the unchanged request fails the same way.",
-        limit: message.includes("max-apk-bytes")
-          ? ascEnvironmentLimit(
-              "REA_ASC_MAX_APK_BYTES",
-              limits?.maxApkBytes ?? DEFAULT_ASC_MAX_APK_BYTES,
-              "bytes",
-              DEFAULT_ASC_MAX_APK_BYTES,
-              MINIMUM_ASC_MAX_APK_BYTES,
-              MAXIMUM_ASC_MAX_APK_BYTES,
-            )
-          : message.includes("max-dex-bytes")
+        limit:
+          probe.error.budget !== undefined
             ? ascEnvironmentLimit(
-                "REA_ASC_MAX_DEX_BYTES",
-                limits?.maxDexBytes ?? DEFAULT_ASC_MAX_DEX_BYTES,
+                probe.error.budget.name,
+                probe.error.budget.effective_bytes,
                 "bytes",
                 DEFAULT_ASC_MAX_DEX_BYTES,
-                MINIMUM_ASC_MAX_DEX_BYTES,
+                probe.error.budget.floor_bytes,
                 MAXIMUM_ASC_MAX_DEX_BYTES,
               )
-            : ascEnvironmentLimit(
-                "REA_ASC_MAX_OUTPUT_BYTES",
-                limits?.maxOutputBytes ?? DEFAULT_ASC_MAX_OUTPUT_BYTES,
-                "bytes",
-                DEFAULT_ASC_MAX_OUTPUT_BYTES,
-                MINIMUM_ASC_MAX_OUTPUT_BYTES,
-                MAXIMUM_ASC_MAX_OUTPUT_BYTES,
-              ),
+            : message.includes("max-apk-bytes")
+              ? ascEnvironmentLimit(
+                  "REA_ASC_MAX_APK_BYTES",
+                  limits?.maxApkBytes ?? DEFAULT_ASC_MAX_APK_BYTES,
+                  "bytes",
+                  DEFAULT_ASC_MAX_APK_BYTES,
+                  MINIMUM_ASC_MAX_APK_BYTES,
+                  MAXIMUM_ASC_MAX_APK_BYTES,
+                )
+              : message.includes("max-dex-bytes")
+                ? ascEnvironmentLimit(
+                    "REA_ASC_MAX_DEX_BYTES",
+                    limits?.maxDexBytes ?? DEFAULT_ASC_MAX_DEX_BYTES,
+                    "bytes",
+                    DEFAULT_ASC_MAX_DEX_BYTES,
+                    MINIMUM_ASC_MAX_DEX_BYTES,
+                    MAXIMUM_ASC_MAX_DEX_BYTES,
+                  )
+                : ascEnvironmentLimit(
+                    "REA_ASC_MAX_OUTPUT_BYTES",
+                    limits?.maxOutputBytes ?? DEFAULT_ASC_MAX_OUTPUT_BYTES,
+                    "bytes",
+                    DEFAULT_ASC_MAX_OUTPUT_BYTES,
+                    MINIMUM_ASC_MAX_OUTPUT_BYTES,
+                    MAXIMUM_ASC_MAX_OUTPUT_BYTES,
+                  ),
       });
     if (probe.error?.kind === "identity" || probe.error?.kind === "input")
       throw new AnalysisInputError(operation, options, [

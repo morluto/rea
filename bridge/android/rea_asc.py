@@ -17,9 +17,10 @@ import zlib
 
 
 class ProbeError(Exception):
-    def __init__(self, kind, message):
+    def __init__(self, kind, message, budget=None):
         super().__init__(message)
         self.kind = kind
+        self.budget = budget
 
 
 def digest(stream):
@@ -222,7 +223,8 @@ def admit_directory(source, file_size, dex_budget):
             continue
         cost += ENTRY_OVERHEAD + 4 * name + extra + comment
         if cost > budget:
-            raise ProbeError('capacity', 'ZIP central directory metadata exceeds its budget before entries are constructed.')
+            raise ProbeError('capacity', 'ZIP central directory metadata exceeds its budget before entries are constructed.',
+                             {'name': 'REA_ASC_MAX_DEX_BYTES', 'effective_bytes': budget, 'floor_bytes': MIN_METADATA_BUDGET})
         count += 1
         pending = pending[total:]
     if count != entries:
@@ -421,6 +423,8 @@ def run(apk, operation, query, *, expected_sha256, max_apk_bytes, max_dex_bytes,
         result['error'] = {'kind': 'cancelled', 'message': 'Cancelled; retained evidence is partial.'}
     except ProbeError as error:
         result['error'] = {'kind': error.kind, 'message': str(error)}
+        if error.budget is not None:
+            result['error']['budget'] = error.budget
     except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile) as error:
         result['error'] = {'kind': 'input', 'message': str(error)}
     except Exception as error:
