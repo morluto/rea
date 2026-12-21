@@ -310,8 +310,7 @@ Retrieve retained rows through `inspect_analysis_view` with
 `view: {kind: "evidence-json"}`. Delivery size never changes the computed facts.
 A family asserts byte identity at the inspected root, so it needs a producer
 digest of that root's own bytes. A root whose digest is derived from its
-inventory graph instead (a directory root, whose digest covers member names and
-child identities, with unread entries such as symlink targets uncommitted) is
+inventory graph instead (for example, a directory root) is
 compared and counted but excluded from the member index, and never placed in a
 family;
 `coverage.members_without_byte_root_digest` reports how many, counted over every
@@ -1461,10 +1460,10 @@ A standalone CLI invocation cannot resolve another MCP connection's ledger
 without that exported bundle. See [CLI Evidence reuse](../getting-started/cli.md#import-export-and-compare-evidence)
 for the supported commands. No additional lookup call, provider selection, or
 approval step is required for a same-session follow-up.
-CLI `inspect-artifact` continues to return complete portable Evidence. Save that
-JSON to a file and use `inspect-analysis-view` with inline source Evidence for
-later inventory summaries or pages; a one-shot CLI session cannot retain a
-parent for another invocation.
+CLI `inspect-artifact` can return a summary for large results. Use
+`--detail complete` to write the full Evidence record to a file, or
+`--evidence_output` to save an Evidence bundle. Use an `evidence-file` source
+with `inspect-analysis-view` to page the saved result in a later invocation.
 
 ## Identity and discovery
 
@@ -1750,7 +1749,8 @@ unresolvable. `binary_session` reports `session_kind: "bundle_resources"` and th
 caller and canonical resource-root paths; it does not report a binary target or
 deep-provider binding. `inspect_plist`, `decode_interface_builder`,
 `inspect_asset_catalog`, and `inspect_keyed_archive` retain resource-root
-provenance and use a null Evidence subject when executable identity is unknown.
+provenance. When executable identity is unknown, the Evidence subject identity
+has `kind: "unknown"` and `reason: "not-observed"`.
 Binary-only operations and binary analysis snapshots do not apply in this
 session. `open_binary` can switch back to executable analysis, and
 `close_binary` retires either session kind.
@@ -1765,8 +1765,8 @@ resource readers remain read-only within the selected bundle.
 `binary_session` reports `target_required` while neither session is open.
 `source_sha256` records the SHA-256 of the plist bytes read. While an
 executable is open, the Evidence subject names that plist by `source_path` and
-`source_sha256` with format `plist`; a resource-only session keeps a null
-subject.
+`source_sha256` with format `plist`. A resource-only session reports an
+unknown subject identity and a null `resource_root.executable_sha256`.
 REA writes a private temporary copy for the native commands and leaves the
 selected plist untouched. The tool advertises the temporary filesystem write.
 An app-bundle or resource-only session accepts only plists that resolve inside
@@ -2157,8 +2157,8 @@ the bridge error code and diagnostic type when available. Reattribution
 preserves the failure class, captured output, and live cleanup ownership.
 
 Evidence bundles, snapshots, and extraction use the paths and output behavior
-declared by their tools. Artifact extraction materializes the selected regular
-files into a fresh REA-chosen temporary directory and reports its path.
+declared by their tools. Artifact extraction writes to a new directory and
+reports its path. Set `output_root` to choose the destination.
 
 `analyze_javascript_application` reads the supplied local directory or ASAR path
 and returns its result and Evidence inline. Its owned analysis worker and private
@@ -2270,11 +2270,12 @@ These deadlines have different owners:
 | Individual tool call | The client bounds its wait, including cold engine startup. The pinned client SDK 2.4.0 defaults to 60,000 ms and can cancel earlier than REA's startup deadline.                                                                                                                                                    |
 
 For [Codex and Kimi registrations](../getting-started/client-configuration.md), setup supplies
-missing tool deadlines from the known provider allowance plus 120 seconds of
-operation headroom: 450 seconds with the default Ghidra allowance, or 2820
-seconds with `REA_GHIDRA_STARTUP_TIMEOUT_MS=2700000`. Positive caller-selected
-deadlines remain unchanged. Doctor reports an informational recommendation
-when a configured deadline is shorter than the known provider allowance. An
+a minimum tool deadline using the known provider allowance plus 120 seconds of
+operation headroom. For example, setup uses 450 seconds with Ghidra's default
+startup allowance and 2820 seconds with `REA_GHIDRA_STARTUP_TIMEOUT_MS=2700000`.
+Setup raises recognized shorter deadlines and preserves values that meet the
+minimum. Doctor reports an informational recommendation when it finds a
+deadline below the known provider allowance. An
 explicit JEB upstream deadline (`REA_JEB_MCP_TIMEOUT_MS`, shared by catalog
 discovery and each tools/call) also contributes to that allowance.
 An explicit `REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS` is added to the Ghidra startup
@@ -2282,8 +2283,7 @@ allowance as a single-decompile estimate. A multi-function call needs a client
 deadline covering every attempted decompile plus other work; the static
 registration value does not bound an arbitrary batch or `trace_native_values`
 traversal. Split batches, use `decompile_all` limit/resume, or reduce the trace
-`max_functions` to select work for the whole-call deadline. Existing caller
-deadlines remain unchanged.
+`max_functions` to select work for the whole-call deadline.
 
 For an already connected client using the pinned SDK, request options are the
 **second** argument of `callTool`:
@@ -2653,10 +2653,10 @@ the declared digest stays an ordinary unexplained contradiction.
 ## Schema advertisement
 
 Advertised input and output schemas contain no reachable recursive references.
-Input schemas inline repeated definitions before applying the selected
-presentation profile. Both `full` and `compact` start from this self-contained
-projection; output schemas can share schema-local definitions. Analyst-authored
-full inputs retain nested fields, descriptions and valid literal examples. The compatibility
+The `compact` input profile inlines repeated definitions. Output schemas can
+share schema-local definitions. Analyst-authored inputs retain nested fields,
+descriptions, and valid literal examples where the advertised schema includes
+them. The compatibility
 projections below can relax advertised constraints; canonical runtime validation
 still enforces the complete input contract.
 
@@ -3113,8 +3113,9 @@ cannot establish equality from matching labels.
 
 A call or reference can therefore remain `unchanged` when a procedure moves
 between builds. Check the endpoint addresses in both linked `analyze_function`
-records. To compare the bytes, use `read_bytes` on the corresponding range in
-each file.
+records. To compare provider-observed analysis memory, use `read_bytes` at the
+corresponding address in each target. A provider can include loader fixups in
+those bytes. Compare the files directly if you need the literal on-disk bytes.
 
 Pairing preserves duplicate counts and considers alternative compatible
 pairings; array order never identifies an edge. Compatible records with unknown
@@ -3147,11 +3148,10 @@ comparison result and parameters are the same as for the same captures sent
 inline. A reference to other Evidence, or to Evidence the session does not
 retain, is refused.
 
-The advertised schema includes complete nested capture fields and rejects
-incomplete pairs and structurally malformed captures. Mixed comparison families,
-and `normalization` without both scenario captures, can pass advertised
-validation; the SDK rejects them against the canonical input schema before
-invoking the handler. Domain validation additionally checks
+The advertised schema treats capture payloads as objects. The canonical input
+schema validates their structure, checks that comparison operands belong to the
+same family, and requires both scenario captures when `normalization` is set.
+Domain validation additionally checks
 relationships such as event sequence references and retained counts; JSON
 Schema does not express those cross-field invariants.
 
