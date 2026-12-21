@@ -41,8 +41,6 @@ describe("incremental canonical digest", () => {
     }
     expect(new Set(digests)).toEqual(new Set([strictDigest(value)]));
     expect(new Set(serialized)).toEqual(new Set([canonicalize(value)]));
-    // Re-encoding the four member keys on every call would double the
-    // stringify count from about 404 to about 800.
     expect(stringifyCalls).toBeLessThan(600);
   });
 

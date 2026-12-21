@@ -5,10 +5,6 @@ import { sha256Hex } from "../kernel/sha256Hex.js";
 export const createCanonicalKeyEncoder = (): JsonKeyEncoder =>
   new JsonKeyEncoder(":");
 
-// Canonical key encoding and sorted key orders depend only on the string
-// inputs. Keep one bounded cache so repeated small canonical ids (Evidence
-// records, semantic nodes and relations) do not re-sort and re-escape the same
-// fixed key shapes on every call.
 let sharedKeyEncoder: JsonKeyEncoder | undefined;
 
 const canonicalKeyEncoder = (): JsonKeyEncoder =>
