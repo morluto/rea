@@ -10,9 +10,11 @@ import { Client } from "@modelcontextprotocol/client";
 import { TOOL_CONTRACTS } from "../../../dist/contracts/toolContracts.js";
 import { analysisErrorProjectionSchema } from "../../../dist/domain/analysisErrorProjectionSchema.js";
 import {
+  onceConfirmed,
   VerifierFixture,
   withVerifierFixture,
 } from "../../lib/verifier-fixture.mjs";
+import { withVerifierCleanup } from "../../lib/verifier-cleanup.mjs";
 import { completeEvidenceClient } from "../../lib/complete-evidence.mjs";
 import { createOwnedMcpStdioTransport } from "../../lib/owned-mcp-stdio.mjs";
 
@@ -37,6 +39,7 @@ export async function verifyAndroidFailureRecovery({
     const withoutJar = { ...environment };
     delete withoutJar.REA_JADX_MCP_JAR;
     await verifyAndroidReadiness({
+      fixture: rootFixture,
       entrypoint,
       environment: withoutJar,
       repository,
@@ -194,6 +197,7 @@ export async function verifyAndroidFailureRecovery({
         assert.doesNotMatch(failure.message, scenario.forbiddenGuidance);
       assert.doesNotMatch(JSON.stringify(failure), /rea doctor/u);
       await verifyAndroidReadiness({
+        fixture: rootFixture,
         entrypoint,
         environment: scenario.env,
         repository,
@@ -204,6 +208,7 @@ export async function verifyAndroidFailureRecovery({
       console.log(`PASS CLI applicable recovery: ${scenario.label}`);
     }
     await verifyAndroidReadiness({
+      fixture: rootFixture,
       entrypoint,
       environment,
       repository,
@@ -223,7 +228,13 @@ export async function verifyAndroidFailureRecovery({
         version: "1",
       }),
     );
-    try {
+    const closeClient = rootFixture.releaseAfter(
+      onceConfirmed(() => client.close()),
+    );
+    const closeTransport = rootFixture.releaseAfter(
+      onceConfirmed(() => transport.close()),
+    );
+    await withVerifierCleanup(async () => {
       await client.connect(transport);
       for (const name of [
         "inspect_android_class",
@@ -285,14 +296,12 @@ export async function verifyAndroidFailureRecovery({
         fixture.package,
       );
       console.log("PASS MCP valid package after selector failures");
-    } finally {
-      await client.close();
-      await transport.close();
-    }
+    }, [closeClient, closeTransport]);
   });
 }
 
 const verifyAndroidReadiness = async ({
+  fixture,
   entrypoint,
   environment,
   repository,
@@ -311,7 +320,13 @@ const verifyAndroidReadiness = async ({
   const client = completeEvidenceClient(
     new Client({ name: "rea-android-readiness", version: "1" }),
   );
-  try {
+  const closeClient = fixture.releaseAfter(
+    onceConfirmed(() => client.close()),
+  );
+  const closeTransport = fixture.releaseAfter(
+    onceConfirmed(() => transport.close()),
+  );
+  await withVerifierCleanup(async () => {
     await client.connect(transport);
     const catalog = await client.listTools();
     const catalogNames = sortVerifierNames(
@@ -360,8 +375,5 @@ const verifyAndroidReadiness = async ({
     console.log(
       `PASS stdio Android readiness: ${available ? "ready" : "unavailable"}`,
     );
-  } finally {
-    await client.close();
-    await transport.close();
-  }
+  }, [closeClient, closeTransport]);
 };

@@ -301,3 +301,41 @@ it("rejects sends when the owned child exited before transport adoption", async 
     await owned.close();
   }
 });
+
+it("retains the stderr tail when diagnostic retention is tail", async () => {
+  const stdout = new PassThrough();
+  const stderr = new PassThrough();
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(),
+    stdout,
+    stderr,
+    pid: 99999,
+    exitCode: null as number | null,
+    signalCode: null as NodeJS.Signals | null,
+    killed: false,
+    kill: () => true,
+  });
+  const owned = new OwnedMcpStdioTransport(
+    { command: "/fixture/server", arguments: [] },
+    {
+      provider: "fixture",
+      label: "Fixture MCP",
+      maxFrameBytes: 4096,
+      maxDiagnosticBytes: { stdout: 0, stderr: 8 },
+      diagnosticRetention: "tail",
+    },
+    async () => ({
+      process: child as never,
+      ownership: { runId: "run-1", leaderPid: 99999, processGroupId: 99999 },
+      cleanup: async () => ({ cleaned: true, signaled: false }),
+    }),
+  );
+  await owned.start();
+  stderr.push("0123456789abcdef");
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(owned.diagnostics()?.stderr).toBe("89abcdef");
+  stdout.end();
+  stderr.end();
+  child.emit("close", 0, null);
+  await owned.close();
+});

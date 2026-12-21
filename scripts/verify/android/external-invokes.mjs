@@ -16,6 +16,7 @@ import {
   completeEvidenceToolArguments,
 } from "../../lib/complete-evidence.mjs";
 import { createOwnedMcpStdioTransport } from "../../lib/owned-mcp-stdio.mjs";
+import { onceConfirmed } from "../../lib/verifier-fixture.mjs";
 
 const operation = "trace_android_references";
 const className = "android.app.NotificationManager";
@@ -124,6 +125,12 @@ const verifyApk = async (options, path, dexEntry) => {
       version: "1",
     }),
   );
+  const closeClient = options.fixture.releaseAfter(
+    onceConfirmed(() => client.close()),
+  );
+  const closeTransport = options.fixture.releaseAfter(
+    onceConfirmed(() => transport.close()),
+  );
   await withVerifierCleanup(async () => {
     await client.connect(transport, { timeout: 30_000 });
     const call = (name, args) =>
@@ -183,7 +190,7 @@ const verifyApk = async (options, path, dexEntry) => {
       dexEntry,
     );
     assert.deepEqual(replay.normalized_result, cliResults[0].normalized_result);
-  }, [() => client.close(), () => transport.close()]);
+  }, [closeClient, closeTransport]);
   assert.equal(
     await sha256File(path),
     digest,
@@ -276,6 +283,12 @@ const verifySiteBudget = async (options, path, control) => {
   const client = completeEvidenceClient(
     new Client({ name: "rea-external-site-budget", version: "1" }),
   );
+  const closeClient = options.fixture.releaseAfter(
+    onceConfirmed(() => client.close()),
+  );
+  const closeTransport = options.fixture.releaseAfter(
+    onceConfirmed(() => transport.close()),
+  );
   await withVerifierCleanup(async () => {
     await client.connect(transport, { timeout: 30_000 });
     const call = (args) =>
@@ -323,7 +336,7 @@ const verifySiteBudget = async (options, path, control) => {
       digest,
     );
     assert.deepEqual(replay.normalized_result, first.normalized_result);
-  }, [() => client.close(), () => transport.close()]);
+  }, [closeClient, closeTransport]);
   assert.equal(await sha256File(path), digest);
   console.log(
     "PASS site-heavy CLI/MCP complete11 callers, partial positions, bounded output, target replacement/recovery and awaited cleanup",

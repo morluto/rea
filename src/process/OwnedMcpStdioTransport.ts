@@ -90,6 +90,7 @@ export class OwnedMcpStdioTransport implements Transport {
       readonly maxOperationBytes?: number;
       readonly gracefulInputCloseMs?: number;
       readonly maxDiagnosticBytes?: ProcessDiagnosticBudget;
+      readonly diagnosticRetention?: "head" | "tail";
       readonly onStderr?: (chunk: unknown) => void;
       readonly capturedOutput?: () => AnalysisCapturedOutput;
       readonly notifyOnExit?: boolean;
@@ -135,6 +136,9 @@ export class OwnedMcpStdioTransport implements Transport {
         ...(this.settings.maxDiagnosticBytes === undefined
           ? {}
           : { maxDiagnosticBytes: this.settings.maxDiagnosticBytes }),
+        ...(this.settings.diagnosticRetention === undefined
+          ? {}
+          : { diagnosticRetention: this.settings.diagnosticRetention }),
       },
     );
     if (
