@@ -2,7 +2,10 @@ import {
   parseCliGlobalArguments,
   type CliGlobalArguments,
 } from "./cliBuiltinArguments.js";
-import { RECORDED_CLI_COMMAND_REGISTRATIONS } from "./recordedCliCommandRegistrations.js";
+import {
+  RECORDED_CLI_COMMAND_REGISTRATIONS,
+  recordedRootHelp,
+} from "./recordedCliCommandRegistrations.js";
 import {
   CLI_COMMAND_REGISTRATIONS,
   type CliCommandRegistrationId,
@@ -76,10 +79,18 @@ export const loadCliRuntime = async (
   savedDefaults: ReadonlySet<string> | undefined,
   options: { readonly finalizeJavaScriptAnalysis?: boolean } = {},
 ): Promise<CliRuntime> => {
-  const ids = selectCliRegistrations(
-    request,
-    RECORDED_CLI_COMMAND_REGISTRATIONS,
-  );
+  const rootHelp =
+    request !== undefined &&
+    !("kind" in request) &&
+    request.command.length === 0 &&
+    request.flags.size === 1 &&
+    (request.flags.has("--help") || request.flags.has("-h"))
+      ? recordedRootHelp?.()
+      : undefined;
+  const ids =
+    rootHelp === undefined
+      ? selectCliRegistrations(request, RECORDED_CLI_COMMAND_REGISTRATIONS)
+      : [];
   const javascriptAnalysis =
     options.finalizeJavaScriptAnalysis === true &&
     (ids === undefined ||
@@ -124,6 +135,7 @@ export const loadCliRuntime = async (
     createCli: (resultOutput) =>
       createCliShell({
         selectedEnvironment: environment,
+        rootHelp,
         savedDefaults,
         resultOutput,
         javascriptAnalysis,
