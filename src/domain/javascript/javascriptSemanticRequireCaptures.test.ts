@@ -84,6 +84,11 @@ it.each([
   ["__dirname", "", ""],
   ["globalThis.__filename", "", ""],
   ["__filename", "__filename='/elsewhere/main.js';", ""],
+  [
+    "__filename",
+    "const wrapperArguments=arguments;wrapperArguments[3]='/elsewhere/main.cjs';",
+    "",
+  ],
   ["__filename", "{let __filename='/elsewhere/main.js';", "}"],
 ])("keeps createRequire(%s) unknown with %j", (base, before, after) => {
   expect(commonJsCreateRequireLoads(base, before, after)).toEqual([
@@ -91,6 +96,32 @@ it.each([
     { kind: "require", operation: "resolve", specifier: null },
   ]);
 });
+
+it.each([
+  [
+    "a strict wrapper",
+    "'use strict';",
+    "arguments[3]='/elsewhere/entry.cjs';",
+    "",
+  ],
+  ["a different parameter", "", "arguments[4]='/elsewhere';", ""],
+  ["a write after capture", "", "", "arguments[3]='/elsewhere/entry.cjs';"],
+])(
+  "preserves the filename base with %s",
+  (_label, directive, before, after) => {
+    const { references } = analyzeCommonJsStaticFixture(
+      `${directive}const{createRequire}=require('node:module');${before}const load=createRequire(__filename);${after}load('./dep.cjs');load.resolve('./dep.cjs');`,
+    );
+    expect(
+      references
+        .filter(({ specifier }) => specifier !== "node:module")
+        .map(({ operation, specifier }) => ({ operation, specifier })),
+    ).toEqual([
+      { operation: "load", specifier: "./dep.cjs" },
+      { operation: "resolve", specifier: "./dep.cjs" },
+    ]);
+  },
+);
 
 it.each([
   ['const h={require:module.require};h.require("./shared.cjs");', true],

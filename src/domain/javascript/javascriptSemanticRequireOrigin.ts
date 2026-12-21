@@ -344,7 +344,8 @@ const sourceRelativeCreateRequireBaseAt = (
     isUnmodifiedImportMetaUrl(base, state) ||
     (t.isIdentifier(base, { name: "__filename" }) &&
       javaScriptRuntimeContext(state.program) === "commonjs" &&
-      isUnmodifiedGlobalReference(base, state, "__filename"))
+      isUnmodifiedGlobalReference(base, state, "__filename") &&
+      !ambientBindingMayObserveWriteAt(state, base, "__filename"))
   )
     return { kind: "source-file" };
   if (!t.isNewExpression(value) || value.arguments.length !== 2)
