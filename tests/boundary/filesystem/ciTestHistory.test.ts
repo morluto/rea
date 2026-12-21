@@ -88,6 +88,7 @@ async function invoke(
     repository?: string;
     repositoryId?: string;
     tier?: string;
+    testMode?: string;
     successfulRuns?: unknown[];
     successfulRunPages?: unknown[][];
     artifactPages?: (unknown[] | null | "rate-limited")[];
@@ -151,6 +152,7 @@ async function invoke(
       CI_REPOSITORY_ID: options.repositoryId ?? String(repositoryId),
       CI_DEFAULT_BRANCH: "main",
       CI_TIMING_TIER: options.tier ?? "",
+      CI_TEST_MODE: options.testMode ?? "",
       GITHUB_OUTPUT: output,
     },
   });
@@ -437,6 +439,31 @@ it.each([
     expect(JSON.parse(result.stdout)).toEqual(noHistorySelection);
     expect(output).toBe("run-ids=[]\nartifact-name=\n");
     expect(calls).toBe("");
+  },
+);
+
+it.each([
+  { testMode: "full", expected: ["34", "33", "32"] },
+  { testMode: "selected", expected: ["34"] },
+])(
+  "uses fast timing history for $testMode runs",
+  async ({ testMode, expected }) => {
+    const ids = [31, 32, 33, 34];
+    const { result, calls } = await invoke(
+      ids.map((id) =>
+        artifact(id, {
+          name: "test-timings-fast",
+          created_at: new Date(now - (60 - id) * 1000).toISOString(),
+        }),
+      ),
+      Object.fromEntries(ids.map((id) => [id, run(id)])),
+      { tier: "fast", testMode },
+    );
+    expect(JSON.parse(result.stdout)).toEqual({
+      run_ids: expected,
+      artifact_name: "test-timings-fast",
+    });
+    expect(calls.match(/actions\/runs\//gu)).toHaveLength(expected.length);
   },
 );
 
