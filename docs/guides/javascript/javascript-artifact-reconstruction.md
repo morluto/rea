@@ -971,8 +971,8 @@ seed such as `desktop.copy` can trace an exposed member through a unique IPC
 pairing to an external API call. `addListener` is normalized to `on`. Semantic
 projection retains these boundary paths before bulk function definitions, within
 the existing per-file node budget; omitted general semantics remain explicitly
-partial. Wrapper expansion is bounded by one million visits/substitutions and
-128 nested substitutions, with exhaustion reported as unknown coverage.
+partial. The [semantic precision settings](#bounds-and-coverage) set the
+wrapper visit and nesting budgets. Exhaustion leaves coverage unknown.
 
 Electron API identity follows proven lexical module aliases. Namespace interop
 also preserves identity when the complete Rolldown helper operations, lexical
