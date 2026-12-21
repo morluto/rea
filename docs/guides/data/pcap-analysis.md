@@ -157,10 +157,11 @@ Each TShark JSON pass is bounded by `producer_limits.output_bytes`, which counts
 8 MiB, at most 128 MiB). Its known five-level selected-field shape and the fixed
 128 MiB graph-expansion estimate across both passes are checked before
 allocation, so raising the output budget does not raise that estimate. Retained
-facts have a separate fixed 16 MiB estimate. A refusal at either producer limit
-reports `details.limit` with `parameter: "producer_limits.<field>"`, the
-effective value, default and range; raise it on the next call. Capinfos output
-and version probes are limited to 64 KiB. Command
+facts have a separate fixed 16 MiB estimate. A refusal at the configurable
+input or output limit reports `details.limit` with the `producer_limits` field,
+effective value, default, and range. Raise that field on the next call if
+needed. For a fixed graph or retained-facts limit, select a smaller capture.
+Capinfos output and version probes are limited to 64 KiB. Command
 wall deadlines are 300 s for dissection, 60 s for metadata and 20 s for probes.
 Native ownership preparation has its own bounded lifecycle.
 

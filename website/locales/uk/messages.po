@@ -12925,16 +12925,6 @@ msgctxt "page:get-started/index.html"
 msgid "All supported clients and setup IDs"
 msgstr "Усі підтримувані клієнти та їхні ідентифікатори для налаштування"
 
-#: website/public/get-started/index.html:686
-msgctxt "page:get-started/index.html"
-msgid "Client"
-msgstr "Клієнт"
-
-#: website/public/get-started/index.html:687
-msgctxt "page:get-started/index.html"
-msgid "Setup ID"
-msgstr "Ідентифікатор для налаштування"
-
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/client-configuration.md" >
 #. {ph1}: </a >
@@ -13312,18 +13302,6 @@ msgstr ""
 "Виберіть підключення до графічного інтерфейсу з відкритим оригінальним "
 "бінарним файлом або до супервізора без графічного інтерфейсу, який відкриває"
 " окрему базу даних."
-
-#: website/public/get-started/index.html:1348
-msgctxt "page:get-started/index.html"
-msgid ""
-"Verified profiles include the Windows legacy GUI and headless supervisor, "
-"plus a macOS arm64 headless supervisor with IDA Professional 9.1. The "
-"optional native GUI bridge has its own version and platform requirements."
-msgstr ""
-"Перевірені профілі охоплюють попереднє підключення до GUI у Windows і "
-"супервізор без графічного інтерфейсу, а також супервізор без графічного "
-"інтерфейсу в macOS arm64 з IDA Professional 9.1. Необов’язковий нативний "
-"міст до GUI має власні вимоги до версій і платформ."
 
 #: website/public/get-started/index.html:1443
 msgctxt "page:get-started/index.html"
@@ -13703,22 +13681,6 @@ msgid ""
 msgstr ""
 "Для супервізора без графічного інтерфейсу з інструментами {ph0}, {ph1} і "
 "{ph2} файл може виглядати так:"
-
-#. {ph0}: <code>command</code>
-#. {ph1}: <code>args</code>
-#. {ph2}: <code>env</code>
-#: website/public/get-started/index.html:1401
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"For an attached legacy 1.4.0 GUI server, copy its working {ph0}, {ph1} and "
-"optional {ph2} into the file. Open the original binary in IDA and start its "
-"upstream plugin before asking REA to inspect it."
-msgstr ""
-"Для підключеного попереднього GUI-сервера версії 1.4.0 скопіюйте у файл його"
-" робочі значення {ph0}, {ph1} і, за наявності, {ph2}. Відкрийте оригінальний"
-" бінарний файл у IDA та запустіть плагін на боці IDA, перш ніж просити REA "
-"його дослідити."
 
 #: website/public/get-started/index.html:1576
 msgctxt "page:get-started/index.html"
@@ -14228,35 +14190,6 @@ msgstr ""
 "Дотримуйтеся підказок налаштування, щоб підключити агента. Якщо вони не "
 "з'явилися, запустіть {ph0}."
 
-#. {ph0}: <a
-#. href="https://github.com/morluto/rea/blob/main/CONTRIBUTING.md#development-
-#. setup" >
-#. {ph1}: </a >
-#. {ph2}: <code>6.4.0</code>
-#: website/public/get-started/index.html:1354
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"The macOS headless profile and native GUI bridge require a {ph0}REA source "
-"build{ph1} or a release containing those changes. npm {ph2} does not include"
-" them."
-msgstr ""
-"Для headless-профілю macOS і нативного GUI-моста потрібна {ph0}збірка REA з "
-"вихідного коду{ph1} або випуск із цими змінами. У npm {ph2} їх немає."
-
-#. {ph0}: <code>node scripts/rea.mjs doctor --provider ida --json</code>
-#. {ph1}: <code>node scripts/rea.mjs setup</code>
-#. {ph2}: <code>npx</code>
-#: website/public/get-started/index.html:1363
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"From the built checkout, run {ph0} and {ph1} instead of the {ph2} commands "
-"below."
-msgstr ""
-"Із каталогу зібраного вихідного коду запустіть {ph0} і {ph1} замість "
-"наведених нижче команд {ph2}."
-
 #. {ph0}: <code>rea</code>
 #. {ph1}: <code>"$HOME/.local/bin/rea" setup</code>
 #: website/public/get-started/index.html:1798
@@ -14611,7 +14544,7 @@ msgstr ""
 
 #. {ph0}: <a href="https://github.com/scaleapi/agentenv-framework#install" >
 #. {ph1}: </a >
-#. {ph2}: <code>0.9.1334</code>
+#. {ph2}: <code>0.9.1431</code>
 #: website/public/guides/rl-environments/index.html:315
 #, python-brace-format
 msgctxt "page:guides/rl-environments/index.html"
@@ -15241,35 +15174,6 @@ msgstr ""
 "Записано REA 4.1.0 на ранішій версії прикладу нижче. Відтоді рендерер "
 "змінився; записані розташування у вихідному коді наведено разом із "
 "результатами щодо API, каналу й обробника."
-
-#. {ph0}: <code>--client</code>
-#: website/public/get-started/index.html:678
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"Use the ID with {ph0} when choosing a client explicitly. These clients are "
-"supported in npm 6.8.0 and later."
-msgstr ""
-"Використовуйте цей ідентифікатор із {ph0}, щоб явно вибрати клієнт. Ці "
-"клієнти підтримуються починаючи з npm 6.8.0."
-
-#. {ph0}: <code>droid</code>
-#. {ph1}: <code>dsh</code>
-#. {ph2}: <code>kimi</code>
-#. {ph3}: <code>qoder</code>
-#. {ph4}: <code>trae</code>
-#. {ph5}: <code>workbuddy</code>
-#. {ph6}: <code>zcode</code>
-#. {ph7}: <code>freebuff</code>
-#: website/public/get-started/index.html:794
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or "
-"later. {ph7} requires npm 6.8.0 or later."
-msgstr ""
-"Для {ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} і {ph6} потрібен npm 6.5.0 або "
-"новіший, для {ph7} — npm 6.8.0 або новіший."
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
@@ -18578,6 +18482,74 @@ msgstr ""
 msgctxt "page:guides/javascript/index.html"
 msgid "Trace the export channel"
 msgstr "Трасування каналу експорту"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid "Client"
+#~ msgstr "Клієнт"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid "Setup ID"
+#~ msgstr "Ідентифікатор для налаштування"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "Verified profiles include the Windows legacy GUI and headless supervisor, "
+#~ "plus a macOS arm64 headless supervisor with IDA Professional 9.1. The "
+#~ "optional native GUI bridge has its own version and platform requirements."
+#~ msgstr ""
+#~ "Перевірені профілі охоплюють попереднє підключення до GUI у Windows і "
+#~ "супервізор без графічного інтерфейсу, а також супервізор без графічного "
+#~ "інтерфейсу в macOS arm64 з IDA Professional 9.1. Необов’язковий нативний "
+#~ "міст до GUI має власні вимоги до версій і платформ."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "For an attached legacy 1.4.0 GUI server, copy its working {ph0}, {ph1} and "
+#~ "optional {ph2} into the file. Open the original binary in IDA and start its "
+#~ "upstream plugin before asking REA to inspect it."
+#~ msgstr ""
+#~ "Для підключеного попереднього GUI-сервера версії 1.4.0 скопіюйте у файл його"
+#~ " робочі значення {ph0}, {ph1} і, за наявності, {ph2}. Відкрийте оригінальний"
+#~ " бінарний файл у IDA та запустіть плагін на боці IDA, перш ніж просити REA "
+#~ "його дослідити."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "The macOS headless profile and native GUI bridge require a {ph0}REA source "
+#~ "build{ph1} or a release containing those changes. npm {ph2} does not include"
+#~ " them."
+#~ msgstr ""
+#~ "Для headless-профілю macOS і нативного GUI-моста потрібна {ph0}збірка REA з "
+#~ "вихідного коду{ph1} або випуск із цими змінами. У npm {ph2} їх немає."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "From the built checkout, run {ph0} and {ph1} instead of the {ph2} commands "
+#~ "below."
+#~ msgstr ""
+#~ "Із каталогу зібраного вихідного коду запустіть {ph0} і {ph1} замість "
+#~ "наведених нижче команд {ph2}."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "Use the ID with {ph0} when choosing a client explicitly. These clients are "
+#~ "supported in npm 6.8.0 and later."
+#~ msgstr ""
+#~ "Використовуйте цей ідентифікатор із {ph0}, щоб явно вибрати клієнт. Ці "
+#~ "клієнти підтримуються починаючи з npm 6.8.0."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or "
+#~ "later. {ph7} requires npm 6.8.0 or later."
+#~ msgstr ""
+#~ "Для {ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} і {ph6} потрібен npm 6.5.0 або "
+#~ "новіший, для {ph7} — npm 6.8.0 або новіший."
 
 #, python-brace-format
 #~ msgctxt "page:guides/javascript/index.html"

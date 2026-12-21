@@ -193,65 +193,52 @@ const inputGroups = (
 
 const omitNestedDefaults = (
   schema: unknown,
-  kept: ReadonlySet<string> = new Set(),
-  path: readonly string[] = [],
+  referencedOwners: ReadonlySet<object>,
 ): unknown => {
-  const trackPaths = kept.size > 0;
   if (Array.isArray(schema))
-    return schema.map((child, index) =>
-      omitNestedDefaults(
-        child,
-        kept,
-        trackPaths ? [...path, String(index)] : path,
-      ),
-    );
+    return schema.map((child) => omitNestedDefaults(child, referencedOwners));
   if (!isObject(schema)) return schema;
   const output: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(schema)) {
-    const childPath = trackPaths ? [...path, key] : path;
-    if (trackPaths && kept.has(JSON.stringify(childPath))) {
-      setJsonProperty(output, key, value);
-      continue;
-    }
-    if (key === "default") continue;
+    if (key === "default" && !referencedOwners.has(schema)) continue;
     let projected = value;
     if (schemaMaps.has(key) && isObject(value)) {
       const mapped: Record<string, unknown> = {};
-      for (const [name, child] of Object.entries(value)) {
+      for (const [name, child] of Object.entries(value))
         setJsonProperty(
           mapped,
           name,
-          omitNestedDefaults(
-            child,
-            kept,
-            trackPaths ? [...childPath, name] : path,
-          ),
+          omitNestedDefaults(child, referencedOwners),
         );
-      }
       projected = mapped;
     } else if (
       (schemaArrays.has(key) && Array.isArray(value)) ||
       schemaChildren.has(key)
     ) {
-      projected = omitNestedDefaults(value, kept, childPath);
+      projected = omitNestedDefaults(value, referencedOwners);
     }
     setJsonProperty(output, key, projected);
   }
   return output;
 };
 
-const referencedDefaultPaths = (
-  schema: Readonly<Record<string, unknown>>,
-): ReadonlySet<string> => {
-  const kept = new Set<string>();
-  for (const { target } of new JsonSchemaReferences(schema).references()) {
+const referencedDefaultOwners = (
+  references: JsonSchemaReferences,
+): ReadonlySet<object> => {
+  const owners = new Set<object>();
+  for (const { scope, target } of references.references()) {
     if (target.kind !== "target") continue;
     const steps = schemaPointerSteps(target.path);
     const last = steps.at(-1);
     if (last?.kind !== "value" || last.keyword !== "default") continue;
-    kept.add(JSON.stringify(target.path.slice(0, steps.length)));
+    let owner: unknown = scope.root;
+    for (const key of target.path.slice(0, steps.length - 1)) {
+      if (owner === null || typeof owner !== "object") break;
+      owner = Reflect.get(owner, key);
+    }
+    if (isObject(owner)) owners.add(owner);
   }
-  return kept;
+  return owners;
 };
 
 const flattenRootObjectUnion = (
@@ -289,6 +276,7 @@ const flattenRootObjectUnion = (
       variants.set(name, known);
     }
   const required = sharedRequiredProperties(branches);
+  const referencedOwners = referencedDefaultOwners(references);
   for (const [name, schemas] of variants) {
     const properties = branches.map((branch) =>
       isObject(branch.properties) ? branch.properties[name] : undefined,
@@ -306,15 +294,14 @@ const flattenRootObjectUnion = (
     const withoutDefaults: unknown[] = [];
     for (const schema of schemas) {
       const withoutDefault = ownedByEveryGroup
-        ? isObject(schema) && Object.hasOwn(schema, "default")
+        ? isObject(schema) &&
+          Object.hasOwn(schema, "default") &&
+          !referencedOwners.has(schema)
           ? Object.fromEntries(
               Object.entries(schema).filter(([key]) => key !== "default"),
             )
           : schema
-        : omitNestedDefaults(
-            schema,
-            isObject(schema) ? referencedDefaultPaths(schema) : new Set(),
-          );
+        : omitNestedDefaults(schema, referencedOwners);
       if (
         !withoutDefaults.some((known) =>
           isDeepStrictEqual(known, withoutDefault),
