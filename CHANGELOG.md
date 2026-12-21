@@ -10,6 +10,8 @@
 
 - Require a numeric response member to track different item IDs before replaying it as the ID of an update or delete. [#22873](https://github.com/morluto/rea/pull/22873). Thanks @Plastic-time.
 
+- Keep the next page cursor, continuation flag and match count in CSV and TSV export metadata. Thanks @Plastic-time.
+
 - Preserve spaces in YAML fields that contain only blank lines. [#22860](https://github.com/morluto/rea/pull/22860). Thanks @Plastic-time.
 
 - Reject a doubled opening bracket in a single `--filter-output` index before running the command. [#22827](https://github.com/morluto/rea/pull/22827). Thanks @Plastic-time.
