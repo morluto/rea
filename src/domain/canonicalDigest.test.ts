@@ -19,7 +19,9 @@ const strictDigest = (value: unknown): string => {
 };
 
 describe("incremental canonical digest", () => {
-  it("reuses encoded member keys across independent digests", () => {
+  it("reuses encoded member keys across independent digests", async () => {
+    vi.resetModules();
+    const fresh = await import("./canonicalDigest.js");
     const value = {
       sharedAlpha: "one",
       sharedBeta: "two",
@@ -32,8 +34,8 @@ describe("incremental canonical digest", () => {
     const stringify = vi.spyOn(JSON, "stringify");
     try {
       for (let index = 0; index < 50; index += 1) {
-        digests.push(digestCanonicalValue(value));
-        serialized.push(serializeCanonicalValue(value));
+        digests.push(fresh.digestCanonicalValue(value));
+        serialized.push(fresh.serializeCanonicalValue(value));
       }
       stringifyCalls = stringify.mock.calls.length;
     } finally {
