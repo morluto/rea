@@ -491,13 +491,9 @@ same effective setting so readiness changes along with repair and reset.
 
 ## Agent result budget
 
-`delivery.agent_result_budget_bytes` is a delivery budget, not an admission
-limit. It defaults to 32,768 compact JSON bytes. Claude Code moves MCP
-results above 25,000 tokens out of context, and dense JSON (addresses,
-digests, identifiers) measured about 2.9 bytes per token there, so the
-default is about 11,000 tokens: under half the cap, with room for the
-delivery facts. Token figures in delivery facts use an estimate of 3 bytes
-per token, not a tokenizer measurement. The budget applies to tools with a
+`delivery.agent_result_budget_bytes` sizes the inline result. It defaults to
+32,768 compact JSON bytes. Delivery facts estimate token counts at three
+bytes per token. The budget applies to tools with a
 `detail` selector when the caller omits `detail`, on MCP and the CLI; it is
 the only size that chooses between complete and summary delivery. An MCP
 session summarizes only when it retains Evidence and advertises
@@ -584,10 +580,7 @@ the delivery facts describe how to recover the complete result:
   `data.next`, the cursor. `data.constraint` names the limit it crossed:
   `receive-buffer` for the response budget, or `string-length` for REA's
   single-string limit, which no response budget raises. The link and the
-  read use the same check. Claude Code 2.1 shows the link
-  to the model as one line, about 70 tokens, and never reads it by itself;
-  when the model reads it, Claude Code saves a large read to a file and
-  shows a preview.
+  read use the same check.
 - On the CLI, an over-budget result can include `summary` and `delivery`.
   When the summary exceeds the budget, the output omits `summary` and keeps
   the delivery facts and any bundle receipt. Follow `delivery.next` when

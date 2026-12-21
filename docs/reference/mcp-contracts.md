@@ -1206,10 +1206,12 @@ reachability. The CLI keeps complete trace JSON; save it and use
 
 ### Selected batch decompile results
 
-`batch_decompile` returns every pseudocode body inline when the batch Evidence
-fits the agent result budget; an omitted `detail` summarizes a larger batch, and
-`detail: "complete"` always returns every body. `detail: "summary"`
-retains the complete batch in the session first and returns its producer counts,
+`batch_decompile` returns bodies inline when the batch Evidence fits the
+[delivery and transport budgets](limits-and-recovery.md#agent-result-budget).
+With `detail` omitted, a larger batch can return a summary. Use
+`detail: "complete"` to skip the agent result budget. If the complete reply
+exceeds the transport limit, follow the retained Evidence continuation when
+available. `detail: "summary"` retains the complete batch in the session first and returns its producer counts,
 `source_provider` (the composing workflow), `source_analysis_profile_digest`,
 `decompiling_provider`, procedure identity counts, total and largest
 `pseudocode` size, and `limitation_count`. A server that retains no Evidence
@@ -2160,8 +2162,9 @@ Evidence bundles, snapshots, and extraction use the paths and output behavior
 declared by their tools. Artifact extraction writes to a new directory and
 reports its path. Set `output_root` to choose the destination.
 
-`analyze_javascript_application` reads the supplied local directory or ASAR path
-and returns its result and Evidence inline. Its owned analysis worker and private
+`analyze_javascript_application` reads the supplied local directory or ASAR path.
+See [agent result delivery](limits-and-recovery.md#agent-result-budget) for
+inline, summary, and retained results. Its owned analysis worker and private
 temporary source files are declared as `launchesProcess` and `writesFilesystem`,
 including for a single JavaScript source. This internal analysis does not execute
 the supplied application code.
