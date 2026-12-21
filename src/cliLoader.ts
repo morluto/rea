@@ -84,10 +84,12 @@ export const loadCliRuntime = async (
     ("kind" in request
       ? request.kind === "words" && request.before.length === 0
       : request.command.length === 0 &&
-        request.flags.size === 1 &&
-        (request.flags.has("--help") ||
-          request.flags.has("-h") ||
-          (request.flags.has("--llms") && request.arguments.length === 1)))
+        (request.arguments.length === 0 ||
+          (request.flags.size === 1 &&
+            (request.flags.has("--help") ||
+              request.flags.has("-h") ||
+              (request.flags.has("--llms") &&
+                request.arguments.length === 1)))))
       ? recordedRootHelp?.()
       : undefined;
   const ids =
