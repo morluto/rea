@@ -224,6 +224,30 @@ function checkedResult(observation, query, expected, independent) {
   return checked;
 }
 
+export function mergedPageCoverage(pages, requested) {
+  const last = pages.length - 1;
+  const results = pages.map((page) => page.normalized_result);
+  if (results[last].next_offset !== null || pages.length < 2) {
+    return {
+      coverage: results[last].coverage,
+      reason: results[last].next_offset !== null ? "unfinished" : "single-page",
+    };
+  }
+  const reason = results.some(
+    (result, index) =>
+      result.total_classes !== results[0].total_classes ||
+      (index < last &&
+        (result.next_offset <= requested[index] ||
+          result.next_offset !== requested[index] + result.matches.length)),
+  )
+    ? "discontinuous"
+    : null;
+  return {
+    coverage: reason === null ? "complete" : results[last].coverage,
+    reason,
+  };
+}
+
 export async function searchClassPages(service, config, signal) {
   const request = (offset) =>
     service.execute(
@@ -241,6 +265,7 @@ export async function searchClassPages(service, config, signal) {
   const first = await request();
   if (!first.ok) return first;
   const pages = [first.value];
+  const requested = [0];
   const matches = [...first.value.normalized_result.matches];
   let page = first.value;
   let previous = 0;
@@ -250,6 +275,7 @@ export async function searchClassPages(service, config, signal) {
     const next = await request(offset);
     if (!next.ok) return next;
     pages.push(next.value);
+    requested.push(offset);
     matches.push(...next.value.normalized_result.matches);
     previous = offset;
     page = next.value;
@@ -260,6 +286,7 @@ export async function searchClassPages(service, config, signal) {
       ...first.value,
       normalized_result: {
         ...page.normalized_result,
+        ...mergedPageCoverage(pages, requested),
         matches,
         next_offset: page.normalized_result.next_offset,
       },
@@ -742,7 +769,7 @@ async function selfTest() {
                   next_offset: start,
                 }
               : {
-                  coverage: end < rows.length ? "partial" : "complete",
+                  coverage: end - start < rows.length ? "partial" : "complete",
                   matches: rows.slice(start, end),
                   total_classes: rows.length,
                   next_offset: end < rows.length ? end : null,
@@ -765,11 +792,86 @@ async function selfTest() {
     threePages.value.normalized_result,
     {
       coverage: "complete",
+      reason: null,
       matches: names,
       total_classes: names.length,
       next_offset: null,
     },
     "More than 256 matches are paged to completion in order",
+  );
+  assert.ok(
+    threePages.value.pages.every((page) => page.coverage === "partial"),
+    "Every real page stays partial while the merged result is complete",
+  );
+  const shape = (plan) =>
+    plan.map(([rows, next, total = names.length]) => ({
+      normalized_result: {
+        matches: names.slice(0, rows),
+        total_classes: total,
+        coverage: "partial",
+        next_offset: next,
+      },
+    }));
+  const paged = (plan, offsets = plan.map((_, index) => index * 256)) => ({
+    ...mergedPageCoverage(shape(plan), offsets),
+  });
+  assert.deepEqual(
+    paged([
+      [256, 256],
+      [256, 512],
+      [88, null],
+    ]),
+    { coverage: "complete", reason: null },
+    "Contiguous pages that advance by their row count are complete",
+  );
+  assert.equal(
+    paged([
+      [256, 512],
+      [88, null],
+    ]).reason,
+    "discontinuous",
+    "A cursor that skips rows leaves the merged result incomplete",
+  );
+  assert.equal(
+    paged([
+      [200, 256],
+      [88, null],
+    ]).reason,
+    "discontinuous",
+    "A short page followed by a further offset leaves the merged result incomplete",
+  );
+  assert.equal(
+    paged(
+      [
+        [256, 256],
+        [256, 256],
+        [88, null],
+      ],
+      [0, 256, 512],
+    ).reason,
+    "discontinuous",
+    "A cursor that does not advance leaves the merged result incomplete",
+  );
+  assert.equal(
+    paged([
+      [256, 256],
+      [88, null, names.length - 1],
+    ]).reason,
+    "discontinuous",
+    "A changed inventory total between pages leaves the merged result incomplete",
+  );
+  assert.equal(
+    paged([[88, null]]).reason,
+    "single-page",
+    "A single partial page is never promoted to complete",
+  );
+  assert.equal(
+    paged([
+      [256, 256],
+      [88, 512],
+    ]).reason,
+    "unfinished",
+    "An unfinished page sequence stays incomplete",
   );
   assert.equal(threePages.value.pages.length, 3, "Three pages were requested");
   const single = await searchClassPages(
