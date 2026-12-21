@@ -1358,7 +1358,6 @@ if (direct) {
       await listFiles(join(root, "src")),
       async (path) => {
         const source = await readFile(path, "utf8");
-        // Release unrelated text before the remaining reads finish.
         return {
           path: relative(root, path),
           source: mayContainNumericLimit(source) ? source : "",
