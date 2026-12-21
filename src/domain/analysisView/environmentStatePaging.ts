@@ -2,29 +2,10 @@ import {
   iterateUrlQueryParameters,
   parseUrlQueryParameterNames,
 } from "../recordedTransportUrl.js";
-
-const PAGE_SIZE_PARAMETERS = new Set([
-  "limit",
-  "max_results",
-  "maxresults",
-  "maxsize",
-  "per_page",
-  "perpage",
-  "page_size",
-  "pagesize",
-  "size",
-]);
-
-const PAGE_POSITION_PARAMETERS = new Set(["offset", "start", "_start", "page"]);
-
-const PAGING_PARAMETERS = new Set([
-  ...PAGE_SIZE_PARAMETERS,
-  ...PAGE_POSITION_PARAMETERS,
-  "_end",
-]);
+import { pagingRole } from "./environmentStateListQuery.js";
 
 export const isPagingParameter = (name: string): boolean =>
-  PAGING_PARAMETERS.has(name.toLowerCase());
+  pagingRole(name) !== undefined || name.toLowerCase() === "_end";
 
 export const pagesOnly = (query: string | undefined): boolean =>
   query === undefined ||
@@ -35,8 +16,8 @@ export const startsAtBeginning = (query: string | undefined): boolean => {
   for (const [name, value] of iterateUrlQueryParameters(query ?? "")) {
     const number = Number(value);
     if (!/^\d+$/u.test(value) || !Number.isSafeInteger(number)) return false;
-    if (PAGE_POSITION_PARAMETERS.has(name.toLowerCase()) && number !== 0)
-      return false;
+    const role = pagingRole(name);
+    if ((role === "offset" || role === "page") && number !== 0) return false;
   }
   return true;
 };
@@ -57,7 +38,7 @@ export const pageBound = (
       unsafeNumber = true;
       continue;
     }
-    if (PAGE_SIZE_PARAMETERS.has(key)) {
+    if (pagingRole(key) === "limit") {
       if (number > 0 || !unboundedZero) size = Math.min(size, number);
     } else if (key === "_start") range.start = number;
     else if (key === "_end") range.end = number;

@@ -1680,7 +1680,7 @@ describe("paged lines", () => {
     });
   });
 
-  it.each(["offset", "start", "_start"])(
+  it.each(["offset", "start", "_start", "skip"])(
     "does not list an entity a confirmed create adds on an empty ?%s=1 page",
     (name) => {
       const alpha = { id: 1, name: "Alpha", org: "1" };
@@ -1710,24 +1710,34 @@ describe("paged lines", () => {
     },
   );
 
-  it("answers a zero limit a whole line recorded empty from that recording once a create fills its collection", () => {
-    const alpha = { id: 1, name: "Alpha", org: "1" };
-    const beta = { id: 2, name: "Beta", org: "2" };
-    const books = servedFrom([
-      ["GET", "/api/orgs/1/books", [alpha]],
-      ["GET", "/api/orgs/1/books/1", alpha],
-      ["GET", "/api/orgs/2/books?limit=0", []],
-      ["POST", "/api/orgs/2/books", beta, 201, { name: "Beta" }],
-      ["GET", "/api/orgs/2/books/2", beta],
-    ]);
-    books.answer("post_orgs_books_by_id", { id: "2", body: { name: "Gamma" } });
-    expect(
-      books.answer("get_orgs_books_by_id", { id: "2", limit: "0" }),
-    ).toMatchObject({
-      body: [],
-      state: { source: "recording", reason: "page-exceeded" },
-    });
-  });
+  it.each(["limit", "take", "itemsPerPage", "count"])(
+    "replays an empty %s=0 page after a create fills the collection",
+    (name) => {
+      const alpha = { id: 1, name: "Alpha", org: "1" };
+      const beta = { id: 2, name: "Beta", org: "2" };
+      const books = servedFrom([
+        ["GET", "/api/orgs/1/books", [alpha]],
+        ["GET", "/api/orgs/1/books/1", alpha],
+        ["GET", `/api/orgs/2/books?${name}=0`, []],
+        ["POST", "/api/orgs/2/books", beta, 201, { name: "Beta" }],
+        ["GET", "/api/orgs/2/books/2", beta],
+      ]);
+      books.answer("post_orgs_books_by_id", {
+        id: "2",
+        body: { name: "Gamma" },
+      });
+      expect(
+        books.answer("get_orgs_books_by_id", { id: "2", [name]: "0" }),
+      ).toMatchObject({
+        body: [],
+        state: { source: "recording", reason: "page-exceeded" },
+      });
+      expect(books.answer("get_orgs_books_by_id", { id: "2" })).toMatchObject({
+        body: [{ name: "Gamma" }],
+        state: { source: "state", membership: "all" },
+      });
+    },
+  );
 
   it("keeps a range's bound beside a zero size its recording shows unbounded", () => {
     const books = servedFrom([

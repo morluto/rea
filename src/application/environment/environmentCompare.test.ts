@@ -548,6 +548,31 @@ describe("what the comparison translates and learns", () => {
     });
   });
 
+  it.each(["take", "count", "itemsPerPage", "skip"])(
+    "leaves %s unchanged when its value matches a mapped id",
+    (key) => {
+      const paged = environmentServeSource(
+        environmentStateServeFixture(
+          timedCaptureEvidence([
+            ["GET", `/api/books?${key}=2&author=7`, [FIRST_BOOK, SECOND_BOOK]],
+          ]),
+        ),
+      );
+      const call = matchProbeRequest(paged.manifest, {
+        method: "GET",
+        path: "/api/books",
+        query: `?${key}=101&author=101`,
+        body: undefined,
+      });
+      const map = new IdMap();
+      map.learn(101, 1);
+      expect(call && environmentArguments(call, map)).toEqual({
+        [key]: "101",
+        author: "1",
+      });
+    },
+  );
+
   it("learns no ids from another call's recording replayed in place of an answer", async () => {
     const report = await compareEnvironment({
       source: extraSource,
