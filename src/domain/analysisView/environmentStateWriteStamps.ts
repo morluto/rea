@@ -483,7 +483,7 @@ const stampReferent = (name: string): string =>
   referentOf(name).replace(/^last /u, "");
 
 export const staleActorFields = (
-  unchanged: readonly string[],
+  fields: readonly string[],
   accepted: readonly string[],
 ): string[] => {
   const actors = new Set<string>();
@@ -494,7 +494,7 @@ export const staleActorFields = (
   }
   return actors.size === 0
     ? []
-    : unchanged.filter((field) => actors.has(stampReferent(field)));
+    : fields.filter((field) => actors.has(stampReferent(field)));
 };
 
 export const stampRule = (
@@ -504,13 +504,6 @@ export const stampRule = (
   const after = ownMember(evidence.after, field);
   const creator = creatorOf(field);
   if (typeof after !== "string" || after.length === 0 || creator === undefined)
-    return undefined;
-  const editor = stampReferent(field);
-  if (
-    Object.keys(evidence.call.body).some(
-      (member) => stampReferent(member) === editor,
-    )
-  )
     return undefined;
   return Object.entries(evidence.before).some(
     ([other, value]) => value === after && wordsOf(other).join(" ") === creator,

@@ -108,6 +108,38 @@ describe("served item writes", () => {
     ).toMatchObject({ message: expect.stringContaining("tagIds") });
   });
 
+  it("stamps the editor when the request ID is fixed and never stored", () => {
+    const before = {
+      id: 1,
+      title: "Sun",
+      createdByName: "Ada",
+      lastModifiedByName: null,
+    };
+    const body = { title: "Moon", modifiedById: "7" };
+    const after = { ...before, title: body.title, lastModifiedByName: "Ada" };
+    const books = servedFrom([
+      ["GET", "/api/books", [before]],
+      ["GET", "/api/books/1", before],
+      ["PATCH", "/api/books/1", after, 200, body],
+      ["GET", "/api/books/1", after],
+      ["GET", "/api/books", [after]],
+    ]);
+    books.answer("patch_books_by_id", {
+      id: "1",
+      body: { title: "Star", modifiedById: "7" },
+    });
+    expect(books.answer("get_books_by_id", { id: "1" }).body).toEqual({
+      ...after,
+      title: "Star",
+    });
+    expect(
+      books.refusal("patch_books_by_id", {
+        id: "1",
+        body: { title: "Sky", modifiedById: "8" },
+      }),
+    ).toMatchObject({ message: expect.stringContaining("modifiedById") });
+  });
+
   it.each([null, "Ada"])("rejects a stale editor (was %s)", (prior) => {
     const before = {
       id: 1,
