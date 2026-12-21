@@ -458,6 +458,11 @@ class JournalScanner {
       this.#emptyChainDeclared || rawTailObjectOffset === 0n
         ? null
         : rawTailObjectOffset;
+    const unmodeledHeaderBytes = declared - JOURNAL_HEADER_BYTES;
+    if (unmodeledHeaderBytes > 0)
+      this.#limitations.push(
+        `the header declares ${String(declared)} bytes; ${String(unmodeledHeaderBytes)} byte(s) after the modeled ${String(JOURNAL_HEADER_BYTES)}-byte header were not interpreted`,
+      );
     const unknownFlags = header.incompatible_flags & ~INCOMPATIBLE_FLAGS_KNOWN;
     if (unknownFlags !== 0) {
       this.#refusal = unsupported(
