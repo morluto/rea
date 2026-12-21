@@ -17,7 +17,7 @@ it.each(["compact"] as const)(
           operation === "list_names"
             ? ok(ghidraFixtureResult(operation, input))
             : err(
-                new GhidraSessionError(
+                GhidraSessionError.create(
                   "remote",
                   message,
                   {},
@@ -90,7 +90,7 @@ it.each(["compact"] as const)(
           operation === "list_names"
             ? ok(ghidraFixtureResult(operation, input))
             : err(
-                new GhidraSessionError(
+                GhidraSessionError.create(
                   "remote",
                   message,
                   {},
@@ -165,7 +165,7 @@ it("answers a leaf name Ghidra finds ambiguous by its unique exact name", async 
       }
       return Promise.resolve(
         err(
-          new GhidraSessionError(
+          GhidraSessionError.create(
             "remote",
             message,
             {},

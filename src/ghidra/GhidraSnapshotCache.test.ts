@@ -90,11 +90,11 @@ const fixture = (version = "12.2", coverage?: RelationshipCoverage) => {
             });
           }
           name = "original";
-          return err(new GhidraSessionError("cancelled", "Cancelled"));
+          return err(GhidraSessionError.create("cancelled", "Cancelled"));
         }
         if (operation === "define_native_data_types")
           return err(
-            new GhidraSessionError(
+            GhidraSessionError.create(
               "remote",
               "The database already holds types with these names: session",
               {},
@@ -106,7 +106,7 @@ const fixture = (version = "12.2", coverage?: RelationshipCoverage) => {
           parameters.signature !== undefined
         )
           return err(
-            new GhidraSessionError(
+            GhidraSessionError.create(
               "remote",
               "signature repeats parameter name a",
               {},

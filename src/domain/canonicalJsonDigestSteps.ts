@@ -140,15 +140,16 @@ export function* canonicalJsonDigestSteps(
         } else {
           emit("{");
           const keys = Object.keys(item);
+          let ordered: readonly string[] = keys;
           for (let index = 1; index < keys.length; index++) {
             if (keys[index - 1]! <= keys[index]!) continue;
-            keys.sort();
+            ordered = encodedKeys.order(keys);
             break;
           }
           stack.push({
             kind: "object",
             value: item,
-            keys,
+            keys: ordered,
             index: 0,
             written: 0,
           });

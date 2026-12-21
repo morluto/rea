@@ -462,16 +462,36 @@ cliTest(
     );
   },
 );
-cliTest("reports malformed DTB input", async ({ cli }) => {
-  const root = await createTestTempDirectory("rea-dtb-cli-errors-");
-  const path = join(root, "board.dtb");
-  await writeFile(path, devicetreeFixture().subarray(0, 30));
-  const result = await cli.run({
-    arguments: ["inspect-devicetree", path, "--json"],
-  });
-  expect(result.exitCode).toBe(1);
-  expect(result.json).toMatchObject({ code: "unsupported_target" });
-});
+cliTest(
+  "reports truncated DTB headers through both adapters",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-dtb-cli-errors-");
+    const path = join(root, "board.dtb");
+    await writeFile(path, devicetreeFixture().subarray(0, 30));
+    const result = await cli.run({
+      arguments: ["inspect-devicetree", path, "--json"],
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.json).toMatchObject({
+      code: "unsupported_target",
+      details: {
+        failure_kind: "truncated",
+        format: "devicetree",
+        field: "header",
+        available_bytes: 30,
+        required_bytes: 40,
+      },
+    });
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
+    const response = await call("inspect_devicetree", { path });
+    expectAdapterErrorParity(
+      parseMcpToolError(response).error,
+      result.json,
+      "inspect_devicetree",
+    );
+  },
+);
 
 cliTest(
   "refuses an unsupported DTB version through CLI and MCP",

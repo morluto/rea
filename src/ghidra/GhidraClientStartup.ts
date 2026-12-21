@@ -68,9 +68,9 @@ export async function completeGhidraStartupHandshake(
         { remoteCode: failure.remoteCode },
       );
       return err(
-        failure.cleanupFailure === undefined
-          ? admitted
-          : admitted.withCleanupFailure(failure.cleanupFailure),
+        failure.cleanupIncomplete
+          ? admitted.withCleanupFailure(failure)
+          : admitted,
       );
     }
     return err(failure);

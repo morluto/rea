@@ -7,7 +7,6 @@ import ghidra.util.exception.CancelledException;
 import ghidra.util.task.TaskMonitor;
 import nativeaot.objectmodel.MethodTableManager;
 
-/** Execute the actual producer against controlled APIs, not a real Ghidra runtime. */
 public final class NativeAotProducerProbe {
     private static void require(boolean value, String message) {
         if (!value) throw new AssertionError(message);

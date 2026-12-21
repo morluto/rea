@@ -149,7 +149,10 @@ if (!(await compiledRuntimeExists(packageRoot, runtimeFiles))) {
       stdoutClosed = true;
       process.exitCode = SIGPIPE_EXIT_STATUS;
     }
-    dispatchFailure = cause;
+    dispatchFailure =
+      cause === undefined
+        ? new Error("CLI dispatch failed without a rejection reason")
+        : cause;
   } finally {
     try {
       await closeCliResources?.();

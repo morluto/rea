@@ -358,6 +358,28 @@ describe("executable dispatcher", () => {
     },
   );
 
+  workspaceCliTest.for(["directory", "parent file"] as const)(
+    "reports a malformed compiled runtime with a %s",
+    async (kind, { processes, workspace }) => {
+      await copyScriptsWithImports(["scripts/rea.mjs"], workspace.root);
+      await workspace.write(
+        "package.json",
+        JSON.stringify({ type: "module", version: "1.0.0" }),
+      );
+      if (kind === "directory")
+        await workspace.mkdir("dist/cli-runtime/cliBuiltinArguments.js");
+      else await workspace.write("dist/cli-runtime", "incomplete");
+      const result = await processes.run(
+        process.execPath,
+        [workspace.path("scripts/rea.mjs"), "--help"],
+        { cwd: workspace.root },
+      );
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain("reinstall rea-agents");
+      expect(result.stderr).not.toContain("ERR_UNSUPPORTED_DIR_IMPORT");
+    },
+  );
+
   workspaceCliTest(
     "explains how to restore a missing compiled runtime",
     async ({ processes, workspace }) => {
@@ -391,6 +413,31 @@ describe("executable dispatcher", () => {
 });
 
 describe("executable dispatcher JavaScript shutdown", () => {
+  workspaceCliTest(
+    "fails when dispatch rejects without a reason after writing output",
+    async ({ processes, workspace }) => {
+      await installCliRuntime(
+        workspace,
+        `export const closeCliResources = async () => { process.stderr.write("closed"); };
+export const createCli = () => ({
+  serve: (_args, options) => {
+    options.stdout("partial");
+    return Promise.reject();
+  },
+});`,
+      );
+      const result = await processes.run(
+        process.execPath,
+        [workspace.path("scripts/rea.mjs"), "fixture"],
+        { cwd: workspace.root },
+      );
+      expect(result.exitCode).toBe(1);
+      expect(result.stdout).toBe("partial");
+      expect(result.stderr).toContain("without a rejection reason");
+      expect(result.stderr).toContain("closed");
+    },
+  );
+
   workspaceCliTest.for([undefined, 0, 1, 130] as const)(
     "preserves a returned result when final cleanup fails at status %s",
     async (status, { processes, workspace }) => {

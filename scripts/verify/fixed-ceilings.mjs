@@ -58,7 +58,12 @@ export const compareFixedCeilings = (declarations, registry) => {
         );
       if (typeof entry.reason !== "string" || entry.reason.trim() === "")
         failures.push(`${path}: ${allowance} states no reason.`);
-      if (entry.class === "pending" && !Number.isSafeInteger(entry.issue))
+      if (
+        entry.class === "pending" &&
+        (typeof entry.issue !== "number" ||
+          !Number.isSafeInteger(entry.issue) ||
+          entry.issue < 1)
+      )
         failures.push(
           `${path}: pending ceiling ${allowance} names no tracking issue.`,
         );
@@ -67,12 +72,20 @@ export const compareFixedCeilings = (declarations, registry) => {
           `${path}: ${allowance} is ${String(entry.class)} and cannot name a pending issue.`,
         );
     }
-  for (const [path, entries] of Object.entries(registry))
-    for (const allowance of Object.keys(entries))
+  for (const [path, entries] of Object.entries(registry)) {
+    const allowances = Object.keys(entries);
+    if (allowances.length === 0) {
+      failures.push(
+        `scripts/verify/fixed-ceiling-registry.json lists ${path} with no fixed ceilings; remove the stale entry.`,
+      );
+      continue;
+    }
+    for (const allowance of allowances)
       if (!declarations.get(path)?.has(allowance))
         failures.push(
           `scripts/verify/fixed-ceiling-registry.json lists ${path}: ${allowance}, which no longer declares a fixed ceiling; remove the stale entry.`,
         );
+  }
   return failures;
 };
 

@@ -622,6 +622,19 @@ it("retains exact integer settings through a parsed Hermes launcher refresh", ()
   });
 });
 
+it("matches aliased argument annotations by resolved value during a refresh", () => {
+  const source =
+    "protocol: &protocol mcp\nmcp_servers:\n  rea:\n    args:\n      - *protocol # protocol note\n      - old # removed note\n";
+  const updated = editReaRegistration(source, { args: ["script", "mcp"] });
+  expect(parseHermesConfigurationYaml(updated)).toEqual({
+    protocol: "mcp",
+    mcp_servers: { rea: { args: ["script", "mcp"] } },
+  });
+  expect(updated).toMatch(/- mcp # protocol note/u);
+  expect(updated.split("# protocol note")).toHaveLength(2);
+  expect(updated.split("# removed note")).toHaveLength(2);
+});
+
 it("keeps argument annotations with unique values and retains removed annotations on the list", () => {
   const source =
     "mcp_servers:\n  rea:\n    args:\n      - mcp # mcp note\n      - old # removed note\n      - dup # first duplicate\n      - dup # second duplicate\n";
@@ -836,5 +849,28 @@ describe("Hermes registration refresh through inherited merges", () => {
     expect(parseHermesConfigurationYaml(changed)).toMatchObject({
       mcp_servers: { rea: { metadata: { marker: "new" }, env: { A: "1" } } },
     });
+  });
+});
+
+it("preserves aliased keys when a refresh renames their surviving anchor", () => {
+  const source = [
+    "field: &field env",
+    "mcp_servers:",
+    "  rea: &server",
+    "    command: old",
+    "    *field : {A: '1'}",
+    "later: &field other",
+    "observer: *server",
+    "",
+  ].join("\n");
+  const updated = editReaRegistration(source, {
+    command: "new",
+    env: { A: "2" },
+  });
+  expect(parseHermesConfigurationYaml(updated)).toEqual({
+    field: "env",
+    mcp_servers: { rea: { command: "new", env: { A: "2" } } },
+    later: "other",
+    observer: { command: "old", env: { A: "1" } },
   });
 });

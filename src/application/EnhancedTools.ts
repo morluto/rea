@@ -112,13 +112,17 @@ const missingPseudocodeError = (pseudocode: JsonValue): AnalysisError =>
       : "provider returned non-text pseudocode",
   );
 
-const batchDecompileResult = (items: BatchDecompileItem[]) => {
+const batchDecompileResult = (
+  items: BatchDecompileItem[],
+  requested: number,
+) => {
   const succeeded = items.filter(({ status }) => status === "ok").length;
   return {
     items,
-    total: items.length,
+    total: requested,
     succeeded,
     failed: items.length - succeeded,
+    remaining: requested - items.length,
   };
 };
 
@@ -368,7 +372,7 @@ export class EnhancedTools {
           return items.length > 0 || observed.error.cleanupIncomplete
             ? failedWithPartialResult(
                 observed.error,
-                batchDecompileResult(items),
+                batchDecompileResult(items, ready.length),
               )
             : err(observed.error);
         items.push({
@@ -413,7 +417,7 @@ export class EnhancedTools {
         ...itemLimitations,
       });
     }
-    return ok(batchDecompileResult(items));
+    return ok(batchDecompileResult(items, ready.length));
   }
 
   async #batchProcedureIdentity(

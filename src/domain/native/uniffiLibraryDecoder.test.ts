@@ -193,6 +193,259 @@ it("keeps constants it cannot read null and says so", () => {
   });
   expect(decoded.coverage.status).toBe("partial");
   expect(decoded.limitations[0]).toMatch(/^5 contract version or checksum/u);
+  expect(decoded.namespaces[0]?.metadata).toMatchObject([
+    {
+      kind: "namespace",
+      fields: { crate_name: "engine", name: "engine" },
+    },
+    {
+      kind: "udl_file",
+      fields: {
+        module_path: "engine",
+        namespace: "engine",
+        file_stub: "engine",
+      },
+    },
+  ]);
+  expect(decoded.limitations).not.toContainEqual(
+    expect.stringMatching(/UNIFFI_META symbol/u),
+  );
+});
+
+it("files NAMESPACE and UDL_FILE buffers under their crate when the UDL namespace differs", () => {
+  const { exports, read } = library([
+    {
+      name: "UNIFFI_META_NAMESPACE_ARITHMETIC",
+      bytes: metadata(6, "arithmetical", "arithmetic"),
+    },
+    {
+      name: "UNIFFI_META_ARITHMETICAL_UDL_ARITHMETIC",
+      bytes: metadata(8, "arithmetical", "arithmetic", "arithmetic"),
+    },
+    {
+      name: "ffi_arithmetical_uniffi_contract_version",
+      bytes: x86Return32(26),
+    },
+    { name: "uniffi_arithmetical_fn_func_add" },
+  ]);
+  const decoded = decodeUniffiLibrary(exports, read, "amd64", 1 << 20);
+  expect(decoded.namespaces.map(({ name }) => name)).toEqual(["arithmetical"]);
+  expect(decoded.namespaces[0]?.metadata).toEqual([
+    {
+      symbol: "UNIFFI_META_NAMESPACE_ARITHMETIC",
+      kind_code: 6,
+      kind: "namespace",
+      fields: { crate_name: "arithmetical", name: "arithmetic" },
+    },
+    {
+      symbol: "UNIFFI_META_ARITHMETICAL_UDL_ARITHMETIC",
+      kind_code: 8,
+      kind: "udl_file",
+      fields: {
+        module_path: "arithmetical",
+        namespace: "arithmetic",
+        file_stub: "arithmetic",
+      },
+    },
+  ]);
+  expect(decoded.coverage.status).toBe("complete");
+  expect(decoded.limitations).toEqual([]);
+});
+
+it.each([
+  [22, false, "arithmetic"],
+  [22, true, "arithmetic"],
+  [24, true, "arithmetical"],
+] as const)(
+  "resolves a legacy UDL name with crate contract %i and scaffold present %s",
+  (crateContract, hasCrate, expectedOwner) => {
+    const { exports, read } = library([
+      {
+        name: "UNIFFI_META_NAMESPACE_ARITHMETIC",
+        bytes: metadata(6, "arithmetical", "arithmetic"),
+      },
+      {
+        name: "ffi_arithmetic_uniffi_contract_version",
+        bytes: x86Return32(22),
+      },
+      ...(hasCrate
+        ? [
+            {
+              name: "ffi_arithmetical_uniffi_contract_version",
+              bytes: x86Return32(crateContract),
+            },
+          ]
+        : []),
+    ]);
+    const decoded = decodeUniffiLibrary(exports, read, "amd64", 1 << 20);
+    const owners = decoded.namespaces.filter(
+      (namespace) => namespace.metadata.length > 0,
+    );
+    expect(owners.map(({ name }) => name)).toEqual([expectedOwner]);
+    expect(owners[0]?.metadata[0]?.fields).toEqual({
+      crate_name: "arithmetical",
+      name: "arithmetic",
+    });
+    expect(decoded.coverage.status).toBe("complete");
+  },
+);
+
+it("leaves metadata unassigned when a competing crate contract is unreadable", () => {
+  const { exports, read } = library([
+    {
+      name: "UNIFFI_META_NAMESPACE_ARITHMETIC",
+      bytes: metadata(6, "arithmetical", "arithmetic"),
+    },
+    {
+      name: "UNIFFI_META_ARITHMETICAL_UDL_ARITHMETIC",
+      bytes: metadata(8, "arithmetical", "arithmetic", "arithmetic_file"),
+    },
+    { name: "ffi_arithmetic_uniffi_contract_version", bytes: x86Return32(22) },
+    { name: "ffi_arithmetical_uniffi_contract_version" },
+  ]);
+  const decoded = decodeUniffiLibrary(exports, read, "amd64", 1 << 20);
+  expect(decoded.namespaces).toMatchObject([
+    { name: "arithmetic", contract_version: 22, metadata: [] },
+    { name: "arithmetical", contract_version: null, metadata: [] },
+  ]);
+  expect(decoded.coverage.status).toBe("partial");
+  expect(decoded.limitations).toContainEqual(
+    expect.stringContaining(
+      "2 UNIFFI_META symbol(s) could belong to either of two namespaces",
+    ),
+  );
+});
+
+it("keeps legacy metadata under its namespace when that contract is unreadable and no crate competes", () => {
+  const { exports, read } = library([
+    {
+      name: "UNIFFI_META_NAMESPACE_ARITHMETIC",
+      bytes: metadata(6, "arithmetical", "arithmetic"),
+    },
+    {
+      name: "UNIFFI_META_ARITHMETICAL_UDL_ARITHMETIC",
+      bytes: metadata(8, "arithmetical", "arithmetic"),
+    },
+    { name: "ffi_arithmetic_uniffi_contract_version" },
+  ]);
+  const decoded = decodeUniffiLibrary(exports, read, "amd64", 1 << 20);
+  expect(decoded.namespaces).toMatchObject([
+    {
+      name: "arithmetic",
+      contract_version: null,
+      metadata: [
+        {
+          kind: "namespace",
+          fields: { crate_name: "arithmetical", name: "arithmetic" },
+        },
+        {
+          kind: "udl_file",
+          fields: { module_path: "arithmetical", file_stub: "arithmetic" },
+        },
+      ],
+    },
+  ]);
+  expect(decoded.limitations).not.toContainEqual(
+    expect.stringMatching(/UNIFFI_META symbol/u),
+  );
+});
+
+it.each([
+  ["unreadable", undefined],
+  ["legacy", x86Return32(22)],
+] as const)(
+  "withholds metadata from a namespace with a %s contract when a crate appears only in scaffolding",
+  (_label, namespaceContract) => {
+    const { exports, read } = library([
+      {
+        name: "UNIFFI_META_NAMESPACE_ARITHMETIC",
+        bytes: metadata(6, "arithmetical", "arithmetic"),
+      },
+      {
+        name: "UNIFFI_META_ARITHMETICAL_UDL_ARITHMETIC",
+        bytes: metadata(8, "arithmetical", "arithmetic", "arithmetic_file"),
+      },
+      {
+        name: "ffi_arithmetic_uniffi_contract_version",
+        ...(namespaceContract === undefined
+          ? {}
+          : { bytes: namespaceContract }),
+      },
+      { name: "uniffi_arithmetical_fn_func_add" },
+    ]);
+    const decoded = decodeUniffiLibrary(exports, read, "amd64", 1 << 20);
+    expect(decoded.namespaces).toMatchObject([
+      { name: "arithmetic", metadata: [] },
+      { name: "arithmetical", metadata: [] },
+    ]);
+    expect(decoded.limitations).toContainEqual(
+      expect.stringContaining(
+        "2 UNIFFI_META symbol(s) could belong to either of two namespaces",
+      ),
+    );
+  },
+);
+
+it("retains an older two-field UDL file under its verified namespace", () => {
+  const { exports, read } = library([
+    {
+      name: "UNIFFI_META_ARITHMETICAL_UDL_ARITHMETIC",
+      bytes: metadata(8, "arithmetical", "arithmetic"),
+    },
+    {
+      name: "UNIFFI_META_NAMESPACE_ARITHMETIC",
+      bytes: metadata(6, "arithmetical", "arithmetic"),
+    },
+    { name: "ffi_arithmetic_uniffi_contract_version", bytes: x86Return32(22) },
+  ]);
+  const decoded = decodeUniffiLibrary(exports, read, "amd64", 1 << 20);
+  expect(decoded.namespaces[0]?.metadata).toMatchObject([
+    {
+      kind: "udl_file",
+      fields: { module_path: "arithmetical", file_stub: "arithmetic" },
+    },
+    { kind: "namespace" },
+  ]);
+  expect(decoded.namespaces[0]?.metadata[0]?.fields).not.toHaveProperty(
+    "namespace",
+  );
+  expect(decoded.coverage.status).toBe("complete");
+});
+
+it("retains an older two-field UDL file when the crate shares its verified namespace's name", () => {
+  const { exports, read } = library([
+    {
+      name: "UNIFFI_META_NAMESPACE_ENGINE",
+      bytes: metadata(6, "engine", "engine"),
+    },
+    {
+      name: "UNIFFI_META_ENGINE_UDL_ENGINE",
+      bytes: metadata(8, "engine", "engine"),
+    },
+    { name: "ffi_engine_uniffi_contract_version", bytes: x86Return32(22) },
+  ]);
+  const decoded = decodeUniffiLibrary(exports, read, "amd64", 1 << 20);
+  expect(decoded.namespaces).toMatchObject([
+    {
+      name: "engine",
+      contract_version: 22,
+      metadata: [
+        {
+          kind: "namespace",
+          fields: { crate_name: "engine", name: "engine" },
+        },
+        {
+          kind: "udl_file",
+          fields: { module_path: "engine", file_stub: "engine" },
+        },
+      ],
+    },
+  ]);
+  expect(decoded.namespaces[0]?.metadata[1]?.fields).not.toHaveProperty(
+    "namespace",
+  );
+  expect(decoded.coverage.status).toBe("complete");
+  expect(decoded.limitations).toEqual([]);
 });
 
 it("lists unknown shapes and other metadata kinds without guessing", () => {

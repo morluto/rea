@@ -9,6 +9,7 @@ import { joinCoverageStatus } from "../domain/coverage.js";
 import {
   decodeLimit,
   malformedInput,
+  truncatedInput,
   unrecognizedInput,
 } from "../domain/parseFailure.js";
 import {
@@ -33,7 +34,10 @@ import {
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import { zipLogicalPath } from "../domain/zipLogicalPath.js";
-import { hasZipSignature } from "../domain/zipPackageFormat.js";
+import {
+  hasZipSignature,
+  zipPackageTruncation,
+} from "../domain/zipPackageFormat.js";
 import {
   ArtifactReaderFailure,
   assertArtifactReadActive,
@@ -189,6 +193,17 @@ export const parsePythonWheel = async (
     throw malformedInput(
       PYTHON_WHEEL_FORMAT,
       "Selected artifact length disagrees with the retained bytes.",
+    );
+  const truncation = await zipPackageTruncation(source.prefix, source.size);
+  if (truncation !== undefined)
+    throw truncatedInput(
+      PYTHON_WHEEL_FORMAT,
+      `Python wheel ${truncation.reason}.`,
+      {
+        offset: 0,
+        field: "header",
+        extent: truncation.extent,
+      },
     );
   if (!hasZipSignature(source.prefix))
     throw unrecognizedInput(
