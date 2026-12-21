@@ -561,8 +561,8 @@ it("collects basic CI telemetry independently of optional failure attribution", 
   expect(steps.indexOf(report)).toBeGreaterThan(steps.indexOf(install));
   expect(steps.indexOf(diagnostics)).toBeGreaterThan(steps.indexOf(report));
   expect(
-    steps.find((step) => step.id === "npm-cache")?.["continue-on-error"],
-  ).toBe(true);
+    steps.some((step) => step.uses === "./.github/actions/npm-cache"),
+  ).toBe(false);
   for (const step of [install, report])
     expect(step["continue-on-error"]).toBe(true);
 
