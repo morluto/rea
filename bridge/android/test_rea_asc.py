@@ -374,6 +374,27 @@ class DirectoryBudgetTests(unittest.TestCase):
                 with zipfile.ZipFile(io.BytesIO(zip64)) as archive:
                     self.assertEqual(len(archive.infolist()), 3)
 
+    def test_prefixed_archives_scan_the_directory_the_standard_library_reads(self):
+        end_at = self.data.rfind(b'PK\x05\x06')
+        body = self.data[:end_at]
+        entries, size, offset = probe.directory_record(io.BytesIO(self.data), len(self.data))
+        record = b'PK\x06\x06' + struct.pack('<QHHIIQQQQ', 44, 45, 45, 0, 0, entries, entries, size, offset)
+        locator = b'PK\x06\x07' + struct.pack('<IQI', 0, len(body), 1)
+        plain = self.data
+        zip64 = body + record + locator + self.data[end_at:]
+        for label, archive, prefix in [('plain', plain, b'PREFIX'), ('plain-long', plain, b'P' * 70000),
+                                       ('zip64', zip64, b'PREFIX'), ('zip64-long', zip64, b'P' * 70000)]:
+            with self.subTest(label=label):
+                prefixed = prefix + archive
+                with patch.object(probe, 'MIN_METADATA_BUDGET', probe.ENTRY_OVERHEAD):
+                    with self.assertRaises(probe.ProbeError) as rejected:
+                        probe.admit_directory(io.BytesIO(prefixed), len(prefixed), 0)
+                    self.assertEqual(rejected.exception.kind, 'capacity')
+                    self.assertEqual(probe.admit_directory(io.BytesIO(prefixed), len(prefixed), 10 ** 6), 3)
+                with zipfile.ZipFile(io.BytesIO(prefixed)) as opened:
+                    self.assertEqual([info.filename for info in opened.infolist()][:1], ['classes.dex'])
+                    opened.read('classes.dex')
+
     def test_signature_in_the_last_bytes_without_a_full_record_is_an_input_error(self):
         end_at = self.data.rfind(b'PK\x05\x06')
         for cut in (10, 21):

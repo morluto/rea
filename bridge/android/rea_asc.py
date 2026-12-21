@@ -177,18 +177,22 @@ def directory_record(source, file_size):
     if start < 0 or start + 22 > len(data):
         raise ProbeError('input', 'ZIP end-of-central-directory record is missing or not last.')
     entries, size, offset = fields[3], fields[4], fields[5]
+    end_position = file_size - (len(data) - start)
+    zip64 = 0
     if start >= 20 and data[start - 20:start - 16] == b'PK\x06\x07':
+        zip64 = 56 + 20
         located = struct.unpack_from('<Q', data, start - 12)[0]
-        for position in (located, file_size - (len(data) - start - 20) - 56):
+        for position in (located, end_position - zip64):
             source.seek(position)
             record = source.read(56)
             if len(record) == 56 and record[:4] == b'PK\x06\x06':
-                zip64 = struct.unpack_from('<QHHIIQQQQ', record, 4)
-                return zip64[6], zip64[7], zip64[8]
-        raise ProbeError('input', 'ZIP64 end-of-central-directory record is missing.')
-    if 0xffff in fields[2:4] or 0xffffffff in fields[4:6]:
+                entries, size, offset = struct.unpack_from('<QHHIIQQQQ', record, 4)[6:9]
+                break
+        else:
+            raise ProbeError('input', 'ZIP64 end-of-central-directory record is missing.')
+    elif 0xffff in fields[2:4] or 0xffffffff in fields[4:6]:
         raise ProbeError('input', 'ZIP64 end-of-central-directory locator is missing.')
-    return entries, size, offset
+    return entries, size, end_position - zip64 - size
 
 
 def admit_directory(source, file_size, dex_budget):
