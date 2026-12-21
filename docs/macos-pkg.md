@@ -115,6 +115,15 @@ cpio headers become named refusals on the root metadata rather than silent
 zeros. Counts above the fixed TOC and cpio allowances fail as a capacity
 limit.
 
+Check the refusal path before diagnosing a `gzip-inflate` error. For
+example, an XAR `Distribution` member encoded as `application/x-gzip`
+can contain a complete zlib stream followed by a single NUL byte
+inside its declared extent. Even when the TOC accounts for the whole
+heap, that byte leaves coverage `unknown`. The refusal names
+`Distribution` and reports a trailing byte after the zlib stream.
+Check the member's stored length before investigating the XML or
+the package's `Payload`.
+
 If a raw `Payload` ends partway through the odc magic (for example, `07070`),
 the reader keeps the stored member and reports `unknown` coverage. Check
 `format_metadata.refusals` on the root for `cpio-malformed` with the message
