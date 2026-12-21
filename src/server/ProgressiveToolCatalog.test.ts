@@ -471,3 +471,23 @@ it("returns ranked matches for multi-word task queries when not every word appea
   expect(unmatched.total_matches).toBe(0);
   expect(unmatched.tools).toEqual([]);
 });
+
+it("truncates a discovery description on a whole Unicode character boundary", async () => {
+  const prefix = "a".repeat(239);
+  const f = await connect({
+    extraTools: [
+      {
+        name: "unicode_description",
+        description: `${prefix}😀 trailing description`,
+      },
+    ],
+  });
+  const page = DISCOVER_TOOLS.outputSchema.parse(
+    (await f.discover({ query: "unicode_description" })).structuredContent,
+  );
+  const description = page.tools.find(
+    (tool) => tool.name === "unicode_description",
+  )?.description;
+  expect(description).toBe(prefix);
+  expect(description).not.toMatch(/[\uD800-\uDFFF]/u);
+});
