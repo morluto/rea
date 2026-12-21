@@ -1316,3 +1316,23 @@ it("resolves bare relative fixture URLs only against the module URL", () => {
   };
   expect(selectedFiles(plan([fixture], sources))).toEqual([direct, indirect]);
 });
+
+it("follows compiled module references back to their TypeScript sources", () => {
+  const source = "src/application/HopperReleaseFeed.ts";
+  const direct = "src/application/HopperReleaseFeed.test.ts";
+  const indirect = "tests/boundary/cli/doctorHopperDiscovery.test.ts";
+  const built = "tests/boundary/process/lease.test.ts";
+  const result = plan([source], {
+    [source]: "",
+    [direct]: 'import "./HopperReleaseFeed.js";',
+    [indirect]:
+      'new URL("../../fixtures/hopperRejectionFeed.mjs", import.meta.url);',
+    "tests/fixtures/hopperRejectionFeed.mjs":
+      'import { HOPPER_RELEASES_URL } from "../../dist/application/HopperReleaseFeed.js";',
+    [built]:
+      'new URL("../../../dist/application/HopperReleaseFeed.js", import.meta.url);',
+    "tests/boundary/process/other.test.ts":
+      'import "../../fixtures/dist/application/HopperReleaseFeed.js";',
+  });
+  expect(selectedFiles(result)).toEqual([direct, indirect, built]);
+});

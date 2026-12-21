@@ -468,6 +468,8 @@ const referencesOf = (path, source) => {
       const target = posix.normalize(
         posix.join(posix.dirname(path), specifier),
       );
+      if (target.startsWith("dist/") && target.endsWith(".js"))
+        return [target, `src/${target.slice(5, -3)}.ts`];
       return [target, target.replace(/\.(m?)js$/u, ".$1ts")];
     });
   return {
