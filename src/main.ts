@@ -100,7 +100,33 @@ export const run = async (
     dependencies.env,
     HOST_PLATFORM.platform,
   );
-  const config = parseConfig(environment);
+  let config = parseConfig(environment);
+  if (
+    !config.ok &&
+    dependencies.transport !== "http" &&
+    environment.REA_MCP_TOOL_FAMILIES === "pcap" &&
+    environment.REA_ANALYSIS_PROVIDER === undefined &&
+    environment.REA_GHIDRA_PROGRAM_NAME === undefined &&
+    environment.HOPPER_TARGET_PATH === undefined &&
+    config.error.settings.length === 1 &&
+    config.error.settings[0]?.setting === "REA_GHIDRA_PROJECT_PATH"
+  ) {
+    const scoped = parseConfig({
+      ...environment,
+      REA_GHIDRA_PROJECT_PATH: undefined,
+    });
+    if (
+      scoped.ok &&
+      scoped.value.mcpToolFamilies?.length === 1 &&
+      scoped.value.mcpToolFamilies[0] === "pcap" &&
+      scoped.value.mcpToolCatalogProfile !== "hot-cold"
+    ) {
+      dependencies.writeStderr(
+        `Starting only the pcap tools. Ghidra is unavailable. ${projectAnalysisError(config.error).message}\n`,
+      );
+      config = scoped;
+    }
+  }
   if (!config.ok) {
     dependencies.writeStderr(`${projectAnalysisError(config.error).message}\n`);
     return 1;
