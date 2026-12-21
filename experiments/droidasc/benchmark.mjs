@@ -120,12 +120,7 @@ async function worker(config) {
     for (let index = 0; index <= config.warm_runs; index++) {
       const value = await phase(
         index === 0 ? "first-query-in-fresh-worker" : `repeat-query-${index}`,
-        () =>
-          service.execute(
-            "search_android_classes",
-            { path: config.apk, query: config.query, backend: config.backend },
-            { signal: cancellation.signal },
-          ),
+        () => searchClassPages(service, config, cancellation.signal),
       );
       results.push(value);
       if (!value.ok) break;
@@ -227,6 +222,54 @@ function checkedResult(observation, query, expected, independent) {
     "All requested repeats completed",
   );
   return checked;
+}
+
+export async function searchClassPages(service, config, signal) {
+  const request = (offset) =>
+    service.execute(
+      "search_android_classes",
+      offset === undefined
+        ? { path: config.apk, query: config.query, backend: config.backend }
+        : {
+            path: config.apk,
+            query: config.query,
+            backend: config.backend,
+            offset,
+          },
+      { signal },
+    );
+  const first = await request();
+  if (!first.ok) return first;
+  const pages = [first.value];
+  const matches = [...first.value.normalized_result.matches];
+  let page = first.value;
+  let previous = 0;
+  while (page.normalized_result.next_offset !== null) {
+    const offset = page.normalized_result.next_offset;
+    if (offset <= previous || pages.length >= 4096) break;
+    const next = await request(offset);
+    if (!next.ok) return next;
+    pages.push(next.value);
+    matches.push(...next.value.normalized_result.matches);
+    previous = offset;
+    page = next.value;
+  }
+  return {
+    ok: true,
+    value: {
+      ...first.value,
+      normalized_result: {
+        ...page.normalized_result,
+        matches,
+        next_offset: page.normalized_result.next_offset,
+      },
+      pages: pages.map(({ normalized_result: result }) => ({
+        matches: result.matches.length,
+        coverage: result.coverage,
+        next_offset: result.next_offset,
+      })),
+    },
+  };
 }
 
 export function resolveBenchmarkPython(selected, environment, backends) {
@@ -659,6 +702,135 @@ async function selfTest() {
       ]),
     /independent DEX class_def oracle/u,
     "An unexpected exact hit is still detected",
+  );
+  assert.throws(
+    () =>
+      checkedResult(currentSchema(evidence), "fixture.Target", [
+        "fixture.Target$Inner",
+      ]),
+    /independent DEX class_def oracle/u,
+    "An unexpected exact hit is still detected",
+  );
+  const names = Array.from(
+    { length: 600 },
+    (_, index) => `fixture.Page${index}`,
+  );
+  const pagedService = (plan, total = names.length) => ({
+    execute: async (_operation, input) => {
+      const rows = names.slice(0, total);
+      const step =
+        plan[
+          Math.min(
+            plan.length - 1,
+            input.offset === undefined ? 0 : input.offset / 256,
+          )
+        ];
+      if (step instanceof Error)
+        return { ok: false, error: { reason: String(step) } };
+      const start = input.offset ?? 0;
+      const end = Math.min(rows.length, start + 256);
+      return {
+        ok: true,
+        value: {
+          ...evidence,
+          normalized_result:
+            step === "stall"
+              ? {
+                  coverage: "partial",
+                  matches: [],
+                  total_classes: rows.length,
+                  next_offset: start,
+                }
+              : {
+                  coverage: end < rows.length ? "partial" : "complete",
+                  matches: rows.slice(start, end),
+                  total_classes: rows.length,
+                  next_offset: end < rows.length ? end : null,
+                },
+        },
+      };
+    },
+  });
+  const pagedConfig = {
+    apk: "/fixture/sample.apk",
+    query: "fixture.Page",
+    backend: "jadx",
+  };
+  const threePages = await searchClassPages(
+    pagedService([]),
+    pagedConfig,
+    new AbortController().signal,
+  );
+  assert.deepEqual(
+    threePages.value.normalized_result,
+    {
+      coverage: "complete",
+      matches: names,
+      total_classes: names.length,
+      next_offset: null,
+    },
+    "More than 256 matches are paged to completion in order",
+  );
+  assert.equal(threePages.value.pages.length, 3, "Three pages were requested");
+  const single = await searchClassPages(
+    pagedService([], 10),
+    { ...pagedConfig, query: "fixture.Target" },
+    new AbortController().signal,
+  );
+  assert.equal(
+    single.value.pages.length,
+    1,
+    "A single complete page is not paged further",
+  );
+  const stalled = await searchClassPages(
+    pagedService([null, "stall"]),
+    pagedConfig,
+    new AbortController().signal,
+  );
+  assert.equal(
+    stalled.value.normalized_result.coverage,
+    "partial",
+    "A page that makes no offset progress stays incomplete",
+  );
+  assert.equal(
+    stalled.value.pages.length,
+    2,
+    "No further page is requested without progress",
+  );
+  const failed = await searchClassPages(
+    pagedService([null, new Error("page-two-failed")]),
+    pagedConfig,
+    new AbortController().signal,
+  );
+  assert.equal(failed.ok, false, "A failure between pages fails the query");
+  assert.throws(
+    () =>
+      checkedResult(
+        {
+          ...currentSchema(evidence),
+          backend: "jadx",
+          sha256: "b".repeat(64),
+          result: { failure: null, close_error: null, results: [stalled] },
+        },
+        "fixture.Page",
+        [],
+      ),
+    /coverage|complete/u,
+    "An incomplete paged result is still rejected",
+  );
+  assert.deepEqual(
+    checkedResult(
+      {
+        ...currentSchema(evidence),
+        backend: "jadx",
+        sha256: "b".repeat(64),
+        result: { failure: null, close_error: null, results: [threePages] },
+      },
+      "fixture.Page1",
+      ["fixture.Page1"],
+    )[0].exact_hits,
+    ["fixture.Page1"],
+    "Exact hits are selected from the paged matches",
   );
   process.stdout.write("benchmark self-test passed\n");
 }
