@@ -2055,6 +2055,7 @@
 * **ci:** skip unrelated source files in numeric limit discovery ([#22176](https://github.com/morluto/rea/issues/22176)) ([29f0299](https://github.com/morluto/rea/commit/29f02993ff765b62c74ab5823c0dc8353442cea4))
 * **ci:** skip unrelated TypeScript work in the named enum guard ([#22122](https://github.com/morluto/rea/issues/22122)) ([2c525ce](https://github.com/morluto/rea/commit/2c525ce83c06132f82341e55de8b33374039a0bf))
 * **ci:** speed up repository skill snapshots ([#21195](https://github.com/morluto/rea/issues/21195)) ([7156f54](https://github.com/morluto/rea/commit/7156f54931c18d961a1e4dd915053de389e212c4))
+* **ci:** start isolated Windows capability tests earlier ([#23305](https://github.com/morluto/rea/issues/23305)) ([4f28b3c](https://github.com/morluto/rea/commit/4f28b3ce9636e3df0436b43110c81693b4c8b930))
 * **ci:** stop carrying old npm downloads across macOS ARM64 lockfiles ([#20622](https://github.com/morluto/rea/issues/20622)) ([976850b](https://github.com/morluto/rea/commit/976850bdfaac6233f768cb6acf81db4408b95ae6))
 * **ci:** stop reading diagnostic files once source identity differs ([#20834](https://github.com/morluto/rea/issues/20834)) ([5966789](https://github.com/morluto/rea/commit/59667892f91c0e4808a173b773a4c4b0cc413d25))
 * **ci:** use the runner temp directory for Windows package verification ([#20945](https://github.com/morluto/rea/issues/20945)) ([98bd3a3](https://github.com/morluto/rea/commit/98bd3a392708ed987244bc16cff627e49fb06210))
