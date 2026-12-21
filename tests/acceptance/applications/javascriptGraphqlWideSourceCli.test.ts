@@ -12,8 +12,6 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
   async (surface, { cli }) => {
     const root = await createTestTempDirectory("rea-graphql-wide-source-");
     const path = join(root, "main.mjs");
-    // This exceeds the worker's 2 MiB V8 argument stack while staying within
-    // admitted source/AST limits. Duplicate properties are valid inert JS.
     const source = `const source = {
       locationOffset: { line: 1, column: 1 },
       ...{locationOffset: { line: 1, column: 1 },
@@ -33,8 +31,6 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       .filter((node) => node.kind === "endpoint")
       .flatMap((node) => node.observations)
       .filter(({ properties }) => properties.mechanism === "graphql:query");
-    // Overwritten body copies stay owned by the Source; its unrelated string
-    // remains independently scannable, and the final body supplies the query.
     expect(operations.map(({ properties }) => properties.value).sort()).toEqual(
       ["Active", "Unrelated"],
     );

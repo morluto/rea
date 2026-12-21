@@ -1,5 +1,8 @@
 import { appendToMapList } from "../appendToMapList.js";
-import type { StateRecordChronology } from "./StateRecordChronology.js";
+import type {
+  StateRecordChronology,
+  StateRecordFacts,
+} from "../environment/StateRecordChronology.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import { identifierWords } from "./environmentStateWords.js";
 import type { JsonValue } from "../jsonValue.js";
@@ -11,26 +14,21 @@ import {
   isStateWrite,
   QUERY_SEGMENTS,
   segmentsOf,
-  type StateRecordFacts,
   type StateToolFacts,
 } from "./environmentStateRules.js";
 import { isAbsence } from "./environmentStateWriteChecks.js";
 import { prefixRelated } from "./environmentStateWriteRules.js";
 import { ENTRY_BYTES, textBytes } from "./webNetworkRouteTemplates.js";
 
-/** The words of a segment or operation name. */
 const words = identifierWords;
 
-/** Path words that name a lookup rather than a change. */
 const QUERY_WORDS = new Set([
   ...[...QUERY_SEGMENTS].flatMap(words),
   "ids",
   "selection",
   "discover",
 ]);
-/** Trailing words that only qualify what a segment names, so the word before them decides. */
 const NEUTRAL_WORDS = new Set(["data", "info", "results"]);
-/** Whole path segments that renew or open a session rather than change state. */
 const SESSION_SEGMENTS = new Set([
   "auth-refresh",
   "auth-with-password",
@@ -83,13 +81,10 @@ const WRITE_OPERATION_WORDS = new Set([
   "archive",
   "restore",
 ]);
-/** Operation names that only wrap the operations a request body names. */
 const OPERATION_CONTAINERS = new Set(["batch", "bulk", "multi"]);
 const OPERATION_PARAMETERS = ["operation", "op", "action"];
 
-/** What deciding read-only calls reads besides the tools and the timeline. */
 export interface QueryCallIo {
-  /** Parse one response body and hand it to `use` while its parse is charged; unusable bodies arrive undefined. */
   readonly withBody: <T>(
     ordinal: number,
     use: (body: JsonValue | undefined) => T,
@@ -98,7 +93,6 @@ export interface QueryCallIo {
   readonly retain: (bytes: number) => void;
 }
 
-/** Each response body's canonical digest, taken once while its parse is charged and charged itself once kept; undefined when unusable. */
 const responseDigests = (
   io: QueryCallIo,
 ): ((ordinal: number) => string | undefined) => {
@@ -116,23 +110,15 @@ const responseDigests = (
   };
 };
 
-/** A call that may have changed state without a 2xx answer saying what it did: redirected or unanswered. */
 const unresolved = (record: StateRecordFacts): boolean =>
   isStateWrite(record) && !succeeded(record);
 
-/** Whether a name is an operation's: a string that is no container wrapping others. */
 const isOperation = (name: JsonValue | undefined): name is string =>
   typeof name === "string" && !OPERATION_CONTAINERS.has(name.toLowerCase());
 
-/** The names among these that are operations rather than containers wrapping them. */
 const realOperations = (names: readonly (JsonValue | undefined)[]): string[] =>
   names.filter(isOperation);
 
-/**
- * The operations an RPC call names: its body's `operation` or `operations[].operation`, else its
- * query's, containers aside. Undefined when `operations` is no list or one of its entries names no
- * operation of its own: no string, or another container.
- */
 const operationsOf = (
   record: StateRecordFacts,
   body: JsonValue | undefined,
@@ -156,7 +142,6 @@ const operationsOf = (
   );
 };
 
-/** An operation that reads: it names a read word and no write word. */
 const readsOnly = (operation: string): boolean => {
   const named = words(operation);
   return (
@@ -165,13 +150,6 @@ const readsOnly = (operation: string): boolean => {
   );
 };
 
-/**
- * POST tools whose recorded calls read state rather than change it, by the strongest evidence that
- * applies: a response repeating the latest read of the same path finished before it, with no write
- * between, an RPC tunnel naming only read operations, a last path word naming a lookup, or a session
- * segment. A tool with a redirected or unanswered call stays a write, as does one a read line its
- * path relates to changes across or finds gone after, no write but the other read-only tools' calls between.
- */
 export const readOnlyTools = (
   tools: readonly StateToolFacts[],
   records: readonly StateRecordFacts[],
@@ -180,7 +158,6 @@ export const readOnlyTools = (
 ): Set<string> => {
   const position = chronology.positions;
   const response = responseDigests(io);
-  /** The timeline indexes of the nearest state writes either side of an index, the skipped calls aside: -1 and the length when none, found in one pass each way. */
   const nearestWrites = (
     skip: ReadonlySet<number>,
   ): Pick<Timeline, "writes" | "isWrite"> => {
@@ -230,7 +207,6 @@ export const readOnlyTools = (
     )
       candidates.set(tool.name, calls);
   }
-  // No candidate's call explains a read change across another's, so drop vetoed candidates until none is.
   for (let vetoed = true; vetoed;) {
     const timeline = {
       position,
@@ -253,18 +229,14 @@ export const readOnlyTools = (
 interface Timeline {
   readonly chronology: StateRecordChronology;
   readonly position: ReadonlyMap<number, number>;
-  /** The nearest other writes either side of a timeline index. */
   readonly writes: (at: number) => {
     readonly before: number;
     readonly after: number;
   };
-  /** Whether the record at a timeline index is another write. */
   readonly isWrite: (index: number) => boolean;
-  /** A response body's canonical digest; undefined when unusable. */
   readonly response: (ordinal: number) => string | undefined;
 }
 
-/** Of these reads, the one that finished last before `call` began, a later one on a tie; records come in start order. */
 const lastFinishedBefore = (
   reads: readonly StateRecordFacts[],
   call: StateRecordFacts,
@@ -281,7 +253,6 @@ const lastFinishedBefore = (
   return latest;
 };
 
-/** Every successful call answers as the successful GET of its path that finished last before it began, of those since the last other write, did. */
 const repeatsRead = (
   calls: readonly StateRecordFacts[],
   records: readonly StateRecordFacts[],
@@ -297,10 +268,6 @@ const repeatsRead = (
   });
 };
 
-/**
- * Each call's successful GET of its path that finished last before it began, of those since the last
- * other write, in one sweep: a path's reads wait by end time until a call's start passes them.
- */
 const lastReads = (
   calls: readonly StateRecordFacts[],
   records: readonly StateRecordFacts[],
@@ -350,7 +317,6 @@ const lastReads = (
   return found;
 };
 
-/** Reads in a binary heap by end time, then timeline position, so the one that finished first comes out first. */
 class ReadsByEnd {
   readonly #reads: StateRecordFacts[] = [];
 
@@ -378,7 +344,6 @@ class ReadsByEnd {
     }
   }
 
-  /** The read that finished first, when it finished by `time`. */
   popEndedBy(time: number): StateRecordFacts | undefined {
     const reads = this.#reads;
     const first = reads[0];
@@ -403,7 +368,6 @@ class ReadsByEnd {
   }
 }
 
-/** Every call names only read operations. */
 const namesReadOperations = (
   calls: readonly StateRecordFacts[],
   io: QueryCallIo,
@@ -417,7 +381,6 @@ const namesReadOperations = (
     );
   });
 
-/** The path's last literal segment is a session segment, or names a lookup by its last meaningful word and no write word. */
 const namesLookup = (template: string): boolean => {
   const last = segmentsOf(template).findLast((segment) => !isParam(segment));
   if (last === undefined) return false;
@@ -428,17 +391,9 @@ const namesLookup = (template: string): boolean => {
   );
 };
 
-/** A segment's last word that is not a trailing neutral word: `selection_data` names a selection, `query-history` a history. */
 const lastMeaningfulWord = (segment: string): string | undefined =>
   words(segment).findLast((word) => !NEUTRAL_WORDS.has(word));
 
-/**
- * A GET line whose path a call's path relates to reads differently, or finds its entity present on one
- * side only, just before and just after it, with no other write between: the read that finished last
- * before it began and the first begun after it ended, since one overlapping it may show either state.
- * Calls in one write-free stretch under one path share a pass over it, and only lines whose reads
- * there disagree can change across a call.
- */
 const changesReadsAcross = (
   calls: readonly StateRecordFacts[],
   records: readonly StateRecordFacts[],
@@ -461,21 +416,34 @@ const changesReadsAcross = (
       });
     else stretch.calls.push(call);
   }
-  for (const stretch of stretches.values())
-    if (changesInStretch(stretch, records, { position, response, chronology }))
+  const readsByInterval = new Map<string, StateRecordFacts[]>();
+  for (const stretch of stretches.values()) {
+    const interval = JSON.stringify([stretch.from, stretch.to]);
+    let reads = readsByInterval.get(interval);
+    if (reads === undefined) {
+      reads = [];
+      for (let index = stretch.from + 1; index < stretch.to; index += 1) {
+        const record = records[index]!;
+        if (
+          record.method === "GET" &&
+          (succeeded(record) || isAbsence(record.status))
+        )
+          reads.push(record);
+      }
+      readsByInterval.set(interval, reads);
+    }
+    if (changesInStretch(stretch, reads, { position, response, chronology }))
       return true;
+  }
   return false;
 };
 
-/** Whether a related line changes across one of these calls, all between the same two writes under one path. */
 const changesInStretch = (
   stretch: {
-    readonly from: number;
-    readonly to: number;
     readonly path: string;
     readonly calls: readonly StateRecordFacts[];
   },
-  records: readonly StateRecordFacts[],
+  candidates: readonly StateRecordFacts[],
   {
     position,
     response,
@@ -485,18 +453,11 @@ const changesInStretch = (
   const shown = (record: StateRecordFacts): string | symbol =>
     succeeded(record) ? (response(record.ordinal) ?? UNKNOWN) : ABSENT;
   const lines = new Map<string, StateRecordFacts[]>();
-  for (let index = stretch.from + 1; index < stretch.to; index += 1) {
-    const record = records[index]!;
-    if (
-      record.method !== "GET" ||
-      !(succeeded(record) || isAbsence(record.status)) ||
-      !prefixRelated(stretch.path, record.path)
-    )
-      continue;
+  for (const record of candidates) {
+    if (!prefixRelated(stretch.path, record.path)) continue;
     const line = `${record.path}${record.query ?? ""}`;
     appendToMapList(lines, line, record);
   }
-  // A line whose reads all show one thing cannot change across any call.
   const changing = [...lines.values()].filter((reads) => {
     const first = shown(reads[0]!);
     return reads.some((read) => shown(read) !== first);
@@ -516,18 +477,15 @@ const changesInStretch = (
       );
       if (earlier === undefined || later === undefined) return false;
       const [was, now] = [shown(earlier), shown(later)];
-      // Presence on one side only is a change even when a body is unusable.
       if ((was === ABSENT) !== (now === ABSENT)) return true;
       return was !== UNKNOWN && now !== UNKNOWN && was !== now;
     });
   });
 };
 
-/** A read that found its entity gone, and one whose body is unusable. */
 const ABSENT = Symbol("absent");
 const UNKNOWN = Symbol("unknown");
 
-/** The timeline's state writes, less the calls of tools whose calls only read, and those tools. */
 export const stateWritesOf = (
   tools: readonly StateToolFacts[],
   records: readonly StateRecordFacts[],

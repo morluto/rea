@@ -1,16 +1,19 @@
-import { unescapeJsonPointerToken } from "../domain/jsonPointer.js";
+import {
+  jsonPointerSyntaxProblem,
+  jsonPointerTokens,
+} from "../domain/jsonPointer.js";
 import { isRecord } from "../kernel/isRecord.js";
 import {
   schemaArrays,
   schemaChildren,
   schemaMaps,
+  schemaPointerSteps,
 } from "./jsonSchemaKeywords.js";
 
 type SchemaObject = Readonly<Record<string, unknown>>;
 type Dialect = "draft-07" | "draft-2020-12";
 const referenceKeywords = ["$ref", "$dynamicRef", "$recursiveRef"] as const;
 
-/** A fragment's resource and URI base are distinct facts. */
 export interface JsonSchemaScope {
   readonly root: SchemaObject;
   readonly baseUri: string | undefined;
@@ -49,11 +52,6 @@ const dialectOf = (
         ? "draft-2020-12"
         : undefined;
 
-/**
- * The fragment of a reference into the current resource: a bare fragment, or
- * a URI whose resolution against the resource's absolute base names that same
- * resource. Other resources are external.
- */
 const sameResourceFragment = (
   reference: string,
   baseUri: string | undefined,
@@ -105,7 +103,6 @@ const enqueueSchemaChildren = (
   }
 };
 
-/** Per-projection scope ownership; no external resource loading or dynamic-reference evaluation. */
 export class JsonSchemaReferences {
   readonly rootScope: JsonSchemaScope;
   readonly #scopes = new WeakMap<
@@ -141,8 +138,6 @@ export class JsonSchemaReferences {
       dialect: dialectOf(root, "draft-2020-12"),
     };
     if (baseUri !== undefined) this.#identities.set(baseUri, this.rootScope);
-    // Index resources before consumers resolve anything, so later duplicate IDs
-    // cannot invalidate facts that have already escaped from the owner.
     const pending: { value: unknown; scope: JsonSchemaScope }[] = [
       { value: root as unknown, scope: this.rootScope },
     ];
@@ -245,8 +240,6 @@ export class JsonSchemaReferences {
         // An opaque or unknown URI base must not be replaced with a guessed scope.
       }
     }
-    // Empty/fragment IDs can alias a resource or be legacy anchors. Keep them
-    // unresolved rather than resetting the pointer root to that subschema.
     cached.set(parent, scope);
     return scope;
   }
@@ -269,8 +262,6 @@ export class JsonSchemaReferences {
     scope: JsonSchemaScope | undefined,
     reference: string,
   ): LocalReference {
-    // Re-check ambiguity before reading #resolved: a scope resolved during
-    // construction may later be marked ambiguous when a sibling ID collides.
     if (scope === undefined || this.enter(scope.root, scope) === undefined)
       return { kind: "unresolved", reason: "scope" };
     let cachedByRef = this.#resolved.get(scope);
@@ -302,11 +293,11 @@ const resolveLocalReference = (
   if (fragment === "") return { kind: "target", value: scope.root, path: [] };
   if (!fragment.startsWith("/")) return { kind: "anchor" };
   let value: unknown = scope.root;
-  const path: string[] = [];
-  for (const token of fragment.slice(1).split("/")) {
-    if (/~(?:[^01]|$)/u.test(token))
-      return { kind: "unresolved", reason: "pointer" };
-    const key = unescapeJsonPointerToken(token);
+  if (jsonPointerSyntaxProblem(fragment) !== null)
+    return { kind: "unresolved", reason: "pointer" };
+  const path = jsonPointerTokens(fragment);
+  let steps: ReturnType<typeof schemaPointerSteps> | undefined;
+  for (const [index, key] of path.entries()) {
     if (
       value === null ||
       typeof value !== "object" ||
@@ -314,9 +305,12 @@ const resolveLocalReference = (
       (Array.isArray(value) && !/^(?:0|[1-9][0-9]*)$/u.test(key))
     )
       return { kind: "unresolved", reason: "pointer" };
-    if (value !== scope.root && isRecord(value) && "$id" in value)
-      return { kind: "unresolved", reason: "resource-boundary" };
-    path.push(key);
+    if (value !== scope.root && isRecord(value) && "$id" in value) {
+      steps ??= schemaPointerSteps(path);
+      const step = steps[index - 1];
+      if (step?.kind !== "keyword" || !schemaMaps.has(step.keyword))
+        return { kind: "unresolved", reason: "resource-boundary" };
+    }
     value = Reflect.get(value, key);
   }
   return { kind: "target", value, path };

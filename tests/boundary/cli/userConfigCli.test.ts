@@ -6,6 +6,74 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { registrationEnvironment } from "../../support/cli/registrationEnvironment.js";
 
+cliTest("rejects JSON Lines before creating a config file", async ({ cli }) => {
+  const home = await createTestTempDirectory("rea-config-jsonl-");
+  const xdg = join(home, ".config");
+  const result = await cli.run({
+    arguments: [
+      "config",
+      "--set",
+      `REA_WABT_BIN_DIRECTORY=${join(home, "bin")}`,
+      "--format=jsonl",
+    ],
+    cwd: home,
+    environment: { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg },
+    freshProcess: true,
+  });
+  expect(result.exitCode).toBe(1);
+  await expect(lstat(join(xdg, "rea", "rea.json"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    type: "error",
+    result: { error: { code: "UNSUPPORTED_OUTPUT_COMBINATION" } },
+  });
+});
+
+cliTest(
+  "rejects table output before removing a saved config setting",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-config-table-");
+    const xdg = join(home, ".config");
+    const file = join(xdg, "rea", "rea.json");
+    const setting = "REA_WABT_BIN_DIRECTORY";
+    const original = JSON.stringify({ [setting]: join(home, "bin") });
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, original);
+    const run = (format: string, ...flags: string[]) =>
+      cli.run({
+        arguments: [
+          "config",
+          "--unset",
+          setting,
+          `--format=${format}`,
+          ...flags,
+        ],
+        cwd: home,
+        environment: { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg },
+        freshProcess: true,
+      });
+    for (const format of ["csv", "tsv"]) {
+      const result = await run(
+        format,
+        "--filter-output",
+        "removed",
+        "--columns",
+        "name",
+      );
+      expect(result.exitCode).toBe(1);
+      expect(await readFile(file, "utf8")).toBe(original);
+      expect(result.json).toMatchObject({
+        error: { code: "UNSUPPORTED_OUTPUT_COMBINATION" },
+        remediation: { action: expect.stringContaining("--format json") },
+      });
+    }
+    const retry = await run("json");
+    expect(retry.exitCode).toBe(0);
+    expect(retry.json).toMatchObject({ removed: [setting] });
+  },
+);
+
 cliTest(
   "persists the WABT directory and reports configuration origins",
   async ({ cli }) => {
@@ -63,6 +131,55 @@ cliTest(
 );
 
 cliTest(
+  "persists the Kuna command and reports its origin to the Kuna probe",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-kuna-config-");
+    const xdg = join(home, ".config");
+    const saved = join(home, "saved", "kuna");
+    const override = join(home, "override", "kuna");
+    const setting = "REA_KUNA_COMMAND";
+    const run = (args: readonly string[], kuna?: string) =>
+      cli.run({
+        arguments: [...args, "--json"],
+        cwd: home,
+        environment: {
+          HOME: home,
+          USERPROFILE: home,
+          XDG_CONFIG_HOME: xdg,
+          [setting]: kuna,
+        },
+        freshProcess: true,
+      });
+
+    const set = await run(["config", "--set", `${setting}=${saved}`]);
+    expect(set.exitCode, set.stdout + set.stderr).toBe(0);
+    expect(
+      JSON.parse(await readFile(join(xdg, "rea", "rea.json"), "utf8")),
+    ).toMatchObject({ [setting]: saved });
+
+    for (const [kuna, value, source] of [
+      [undefined, saved, "config"],
+      [override, override, "env"],
+    ] as const) {
+      expect(
+        (await run(["config", "--get", setting], kuna)).json,
+      ).toMatchObject({ setting, value, source });
+      expect(
+        (await run(["doctor", "--provider", "kuna"], kuna)).json,
+      ).toMatchObject({
+        providerInspections: expect.arrayContaining([
+          expect.objectContaining({
+            id: "kuna",
+            configured: true,
+            providerSettings: { [setting]: { value, source } },
+          }),
+        ]),
+      });
+    }
+  },
+);
+
+cliTest(
   "reports persisted setting origins and keeps startup recovery actionable",
   async ({ cli }) => {
     const home = await createTestTempDirectory("rea-user-config-cli-");
@@ -75,6 +192,7 @@ cliTest(
       USERPROFILE: home,
       XDG_CONFIG_HOME: xdg,
       JAVA_HOME: undefined,
+      GHIDRA_INSTALL_DIR: undefined,
       HOPPER_LAUNCHER_PATH: undefined,
     };
     const run = (
@@ -100,6 +218,18 @@ cliTest(
     ).toMatchObject({
       value: override,
       source: "env",
+    });
+
+    const unsetGhidra = await run([
+      "config",
+      "--get",
+      "GHIDRA_INSTALL_DIR",
+      "--json",
+    ]);
+    expect(unsetGhidra.json).toEqual({
+      setting: "GHIDRA_INSTALL_DIR",
+      value: null,
+      source: "none",
     });
 
     const emptyOverride = { ...environment, JAVA_HOME: "" };
@@ -436,8 +566,6 @@ cliTest.skipIf(process.platform === "win32")(
   },
 );
 
-// Linux verifies a launcher against authenticated publisher metadata. The macOS
-// fixture can exercise selection with a local executable and no publisher access.
 cliTest.runIf(process.platform === "darwin")(
   "doctor uses the selected client file for Hopper and ILSpy probes",
   async ({ cli }) => {

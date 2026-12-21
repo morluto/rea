@@ -26,9 +26,6 @@ cliTest(
     const metadataPath = join(root, "global-metadata.dat");
     await writeFile(metadataPath, createLinkedIl2cppMetadataFixture().bytes);
     const { call } = await connectLocalToolsMcp();
-    // A defined symbol derives its link-image value. An undefined one with no
-    // value, like an Android import, binds another object, so its unknown
-    // value cannot name a competing module.
     for (const [machine, symbol, definition] of [
       [183, "defined", { value: FIXTURE_BINARY_BASE + 0xe00n }],
       [62, "defined", { value: FIXTURE_BINARY_BASE + 0xe00n }],
@@ -88,8 +85,6 @@ cliTest(
       expect((await readFile(binaryPath)).equals(bytes)).toBe(true);
     }
 
-    // An undefined symbol with a value, an executable's canonical PLT address,
-    // can bind inside the image, so it still cannot disprove a competing module.
     const unresolved = createElfFixture(createIl2cppBinaryFixture(), {
       symbolDefinition: { value: FIXTURE_BINARY_BASE + 0xe00n, section: 0 },
       unresolvedRelocations: [0xe00, 0xe08, 0xe10].map((offset) => ({
@@ -183,8 +178,6 @@ cliTest.for([
     await writeFile(metadataPath, createLinkedIl2cppMetadataFixture().bytes);
 
     const image = createIl2cppBinaryFixture(fixture);
-    // Replace the duplicate's local pointer without emitting a second relocation
-    // at the same address. Its matching counts and other pointers stay intact.
     image.writeBigUInt64LE(0n, pointerOffset);
     const inspect = async (value: bigint) => {
       await writeFile(

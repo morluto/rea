@@ -378,7 +378,6 @@ describe("analyzeProcedureHardwareInstructions Xtensa, MIPS, x86, address spaces
       target: null,
       target_basis: "unresolved_operand",
     });
-    // Only out dx, in dx, and rdmsr are register-selected; symbolic PORT_DIAG is unresolved_operand.
     expect(x86.summary.unresolved_dynamic_count).toBe(3);
     expect(
       x86.limitations.some((l) => l.includes("general-purpose register")),

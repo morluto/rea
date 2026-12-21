@@ -503,7 +503,6 @@ it("preserves WebSocket stream correlation and compares only shared payload evid
       streams([numberShape, numberShape], [stringShape, stringShape]),
     ).status,
   ).toBe("unchanged");
-  // Both positions have the same marginal shapes, but the pairing within each connection changed.
   expect(
     compareNetwork(
       correlated,
@@ -663,8 +662,16 @@ const expectScriptMembershipCoverage = (complete: WebPageInspection): void => {
 
     const retained = structuredClone(revise);
     limit(retained);
-    expect(compareScripts(complete, retained).changes).toEqual(added);
-    expect(compareScripts(retained, complete).changes).toEqual(removed);
+    expect(compareScripts(complete, retained)).toMatchObject({
+      status: "changed",
+      changes: added,
+      reason: expect.stringContaining("Script inventory"),
+    });
+    expect(compareScripts(retained, complete)).toMatchObject({
+      status: "changed",
+      changes: removed,
+      reason: expect.stringContaining("Script inventory"),
+    });
   }
 };
 
@@ -879,7 +886,6 @@ it("compares partial source-map declarations against compatible script occurrenc
   ]);
   expect(compareScripts(omitted, absent)).toMatchObject(modified);
 
-  // The flexible declaration can use either slot. The second declaration must use the matching hash.
   const needs = capture([
     script(null, map("flexible")),
     script(hashA, map("constrained")),

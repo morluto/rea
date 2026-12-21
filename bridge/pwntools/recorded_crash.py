@@ -14,7 +14,6 @@ def resource_exit(status, marker):
             os.write(descriptor, marker)
             os.close(descriptor)
     except (OSError, MemoryError):
-        # Without a complete marker the parent keeps this failure unclassified.
         pass
     os._exit(status)
 
@@ -27,13 +26,10 @@ try:
         "__name__": "__main__",
     })
 except MemoryError:
-    # Reserved status: an observed allocation failure, including imports/compile.
     resource_exit(75, b"M")
 except OSError as error:
-    # Linux ENOMEM is an observed allocation failure, independent of error text.
     if error.errno == 12:
         resource_exit(75, b"M")
-    # Linux EFBIG is observed directly, including a partial limits/reply write.
     if error.errno == 27:
         resource_exit(76, b"F")
     raise

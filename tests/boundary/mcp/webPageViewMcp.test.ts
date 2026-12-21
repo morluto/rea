@@ -13,7 +13,6 @@ import { consoleEvents } from "../../fixtures/fakeCdpBrowserEvents.js";
 
 const consoleMessage = (index: number, textBytes: number) =>
   `fixture-log-${index}:${"a".repeat(textBytes)}`;
-/** A page whose console emits `count` events, one error among them. */
 const consolePage = (count: number, textBytes: number) =>
   startFakeCdpBrowser({
     commandEvents:
@@ -55,7 +54,6 @@ const connect = async (count: number, textBytes = 0) => {
   onTestFinished(() => browser.close());
   const { client } = await createApplicationMcpHarness({
     serverOptions: { browserObservation: new CdpBrowserProvider() },
-    // These cases cover the budget's choice for an omitted detail.
     testDelivery: "budgeted",
   });
   const { call } = await listedEvidenceCaller(client);
@@ -103,8 +101,6 @@ it("summarizes a large page capture and pages its console through the web-page v
   expect(firstPage.normalized_result).toMatchObject({
     items: [{ timestamp: 1 }, { timestamp: 2 }],
     coverage: { total: 400, next_offset: 2 },
-    // The capture's completeness and the section's own context travel with
-    // every page, apart from the page's coverage.
     completeness: { status: expect.any(String) },
     section: { console: { prior_activity_available: false } },
   });

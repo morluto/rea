@@ -3,15 +3,19 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isGitHubId, isRecent, normalizeWorkflowRun } from "./workflow-run.mjs";
-import { sameGitHubRepository } from "./github-api.mjs";
+import {
+  isGhRateLimitError,
+  parseGitHubTimestamp,
+  sameGitHubRepository,
+} from "./github-api.mjs";
 
 const ARTIFACT_NAME = "ci-full-qualification-v1";
 const FAST_ARTIFACT_NAME = "ci-fast-sweep-v1";
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const ARTIFACT_PAGE_SIZE = 100;
 const commitSha = (value) =>
   typeof value === "string" && /^[0-9a-f]{40}$/.test(value);
 
-/** Record only after the required gate has verified every tier obligation. */
 export function recordQualification(directory, tier = "full") {
   if (tier !== "full" && tier !== "fast")
     throw new Error(`Unsupported qualification receipt tier: ${tier}`);
@@ -59,6 +63,30 @@ export function recordQualification(directory, tier = "full") {
     );
 }
 
+function* listQualificationArtifacts(api, repository, artifactName) {
+  let seen = 0;
+  for (let page = 1; ; page += 1) {
+    const listing = api(
+      `repos/${repository}/actions/artifacts`,
+      "-f",
+      `name=${artifactName}`,
+      "-F",
+      `per_page=${ARTIFACT_PAGE_SIZE}`,
+      "-F",
+      `page=${page}`,
+    );
+    if (!Array.isArray(listing?.artifacts))
+      throw new Error("Missing qualification artifact inventory");
+    yield* listing.artifacts;
+    seen += listing.artifacts.length;
+    if (
+      listing.artifacts.length < ARTIFACT_PAGE_SIZE ||
+      (Number.isSafeInteger(listing.total_count) && seen >= listing.total_count)
+    )
+      return;
+  }
+}
+
 function admit() {
   if (process.env.CI_FORCE_FULL === "true")
     return {
@@ -66,15 +94,22 @@ function admit() {
       reason: "Forced daily runner and dependency refresh",
     };
   const repository = process.env.CI_REPOSITORY;
-  const repositoryId = Number(process.env.CI_REPOSITORY_ID);
+  const rawRepositoryId = process.env.CI_REPOSITORY_ID;
   const branch = process.env.CI_DEFAULT_BRANCH;
   const head = process.env.HEAD_SHA;
-  if (!repository || !isGitHubId(repositoryId) || !branch || !commitSha(head))
+  if (
+    !repository ||
+    !isGitHubId(process.env.GITHUB_RUN_ID) ||
+    !isGitHubId(rawRepositoryId) ||
+    !branch ||
+    !commitSha(head)
+  )
     return {
       run_full: true,
       reason: "Qualification lookup identity is incomplete",
     };
 
+  const repositoryId = Number(rawRepositoryId);
   const now = Date.now();
   const deadline = now + 20_000;
   const api = (...arguments_) => {
@@ -98,42 +133,55 @@ function admit() {
       : [ARTIFACT_NAME];
   try {
     for (const artifactName of acceptedArtifactNames) {
-      const { artifacts } = api(
-        `repos/${repository}/actions/artifacts`,
-        "-f",
-        `name=${artifactName}`,
-        "-F",
-        "per_page=100",
-      );
-      if (!Array.isArray(artifacts))
-        throw new Error("Missing qualification artifact inventory");
-      const candidates = artifacts.filter((artifact) => {
-        const lineage = artifact?.workflow_run;
-        const recent = isRecent(artifact?.created_at, now, MAX_AGE_MS);
-        return (
-          artifact?.name === artifactName &&
-          artifact?.expired === false &&
-          recent &&
-          isGitHubId(lineage?.id) &&
-          String(lineage.id) !== process.env.GITHUB_RUN_ID &&
-          lineage?.repository_id === repositoryId &&
-          lineage?.head_repository_id === repositoryId &&
-          lineage?.head_branch === branch &&
-          lineage?.head_sha === head
-        );
-      });
-      // Artifact metadata narrows the search before run lookups. Never scan an
-      // unbounded history or treat a missing receipt as a successful qualification.
-      for (const artifact of candidates.slice(0, 3)) {
+      const seenArtifacts = new Set();
+      const candidates = listQualificationArtifacts(
+        api,
+        repository,
+        artifactName,
+      )
+        .filter((artifact) => {
+          const lineage = artifact?.workflow_run;
+          const recent = isRecent(artifact?.created_at, now, MAX_AGE_MS);
+          return (
+            artifact?.name === artifactName &&
+            artifact?.expired === false &&
+            recent &&
+            isGitHubId(lineage?.id) &&
+            String(lineage.id) !== process.env.GITHUB_RUN_ID &&
+            lineage?.repository_id === repositoryId &&
+            lineage?.head_repository_id === repositoryId &&
+            lineage?.head_branch === branch &&
+            lineage?.head_sha === head
+          );
+        })
+        .filter(({ id, workflow_run: lineage }) => {
+          if (!isGitHubId(id)) return true;
+          const key = `${String(lineage.id)}:${String(id)}`;
+          if (seenArtifacts.has(key)) return false;
+          seenArtifacts.add(key);
+          return true;
+        })
+        .take(3);
+      for (const artifact of candidates) {
         let run;
         try {
           run = normalizeWorkflowRun(
             api(`repos/${repository}/actions/runs/${artifact.workflow_run.id}`),
           );
-        } catch {
-          // A listed artifact is not proof that its run can still be verified.
+        } catch (cause) {
+          if (isGhRateLimitError(cause)) throw cause;
           continue;
         }
+        // A rerun keeps the run ID, so an older attempt may have left a receipt.
+        const uploaded = parseGitHubTimestamp(artifact.created_at);
+        const attempt = run.run_attempt;
+        if (
+          !isGitHubId(attempt) ||
+          !(uploaded >= parseGitHubTimestamp(run.created_at)) ||
+          ((Number(attempt) > 1 || run.run_started_at !== undefined) &&
+            !(uploaded >= parseGitHubTimestamp(run.run_started_at)))
+        )
+          continue;
         // An old run can upload a new artifact when only its gate is rerun.
         // Bound the original run age as well so retries cannot renew stale proof.
         if (
@@ -145,6 +193,11 @@ function admit() {
           ["schedule", "workflow_dispatch"].includes(run.event) &&
           run.head_sha === head &&
           run.head_branch === branch &&
+          (run.repository === undefined ||
+            (run.repository?.id === repositoryId &&
+              sameGitHubRepository(run.repository?.full_name, repository))) &&
+          (run.head_repository?.id === undefined ||
+            run.head_repository.id === repositoryId) &&
           sameGitHubRepository(run.head_repository?.full_name, repository)
         ) {
           return {

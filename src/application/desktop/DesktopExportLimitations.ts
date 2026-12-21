@@ -14,13 +14,11 @@ import type { DesktopApplicationState } from "../../domain/desktop/desktopState.
 import type { HostIdentity } from "../../domain/desktop/hostIdentity.js";
 import { recoveryListLimitation } from "../../domain/desktop/seedRecoveryList.js";
 
-/** The limitation naming files the desktop Trash held at the seed; none when it held none. */
 const trashedFilesLimitation = (files: readonly string[]): string | undefined =>
   files.length === 0
     ? undefined
     : `The desktop Trash held ${String(files.length)} file(s) at the seed checkpoint, which are not seeded: ${files.map((home) => `~/${home}`).join(", ")}. Restore one the task needs and capture again.`;
 
-/** The limitation on where the seed came from: made for the task, or the user's real state, kept local. */
 const seedLimitation = (syntheticSeed: boolean): string =>
   syntheticSeed
     ? "The seed was made for the task, not taken from a user's own data; read it before publishing the bundle."
@@ -29,7 +27,6 @@ const seedLimitation = (syntheticSeed: boolean): string =>
 const SCRUB_LIMITATION =
   "Binary state files are seeded as captured; only text files, UTF-8 or UTF-16 with a byte-order mark, and gzip documents, scrubbed inside, have the capture host's name, user@host and home path replaced. A gzip document so rewritten is compressed again as one member with no extra field, so a BGZF or dictzip file loses the blocks its index names.";
 
-/** What the export says the bundle leaves out or cannot promise, in the order a reader needs it. */
 export const exportLimitations = (
   capture: DesktopApplicationCapture,
   plan: DesktopAppExportPlan,
@@ -39,7 +36,6 @@ export const exportLimitations = (
     readonly identity: HostIdentity;
     readonly trashed: readonly string[];
     readonly recovered: readonly string[];
-    /** What the export says about the task, such as a prompt that does not name the app. */
     readonly task: readonly string[];
     readonly files: ReadonlyMap<
       string,

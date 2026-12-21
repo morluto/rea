@@ -2,11 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import { parseTarListing } from "../../../scripts/lib/verify-package-listing.mjs";
 
-/**
- * `verify-packed-bridge.mjs` compares these members exactly
- * (`packedFiles.includes(path)`), so a retained `\r` reports a shipped bridge
- * as omitted. See issue #4128.
- */
 const packedBridges = [
   "package/bridge/hopper_bridge.py",
   "package/bridge/cutter/rea_bridge.py",
@@ -45,7 +40,6 @@ describe("packed tar listing", () => {
   });
 
   it("keeps a literal CR at the end of a filename in an LF listing", () => {
-    // One listing has one separator; a bare LF makes CR bytes filename bytes.
     expect(parseTarListing("package/a\r\npackage/b\n")).toEqual([
       "package/a\r",
       "package/b",

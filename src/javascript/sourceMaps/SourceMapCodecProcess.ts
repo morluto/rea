@@ -20,7 +20,6 @@ import {
 import { z } from "zod";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 
-/** Dedicated process entrypoint invoked only for an explicitly selected map. */
 const execute = async (
   path: string | undefined,
   selection: unknown,

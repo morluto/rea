@@ -1,3 +1,4 @@
+import type { HostPlatform } from "../platform/HostPlatform.js";
 import type { SetupNextStep } from "./SetupNextStep.js";
 import type { ClientConfigurationWriteProblem } from "./ClientConfigurationPublication.js";
 import type { McpToolCatalogProfile } from "../config/mcpToolCatalogProfile.js";
@@ -22,21 +23,16 @@ import type {
   SetupHopperInstallResult,
 } from "./SetupInstallFailure.js";
 
-/** Exact non-secret provider variables propagated into managed registrations. */
 export type SetupProviderEnvironment = Readonly<Record<string, string>>;
 
-/** Read-only host facts shared by the initial setup plan. */
 export interface SetupInitialState {
   readonly hopperPath?: string;
-  /** Whether the caller explicitly selected a Hopper launcher in its environment. */
   readonly hopperLauncherConfigured?: boolean;
-  /** Whether the caller or host has an analysis provider configuration. */
   readonly providerConfigured: boolean;
   readonly providerEnvironment: SetupProviderEnvironment;
   readonly doctor: DoctorReport;
 }
 
-/** Result of one backup/write/readback transaction. */
 export type ClientConfigurationResult =
   | {
       readonly status: "failed";
@@ -45,7 +41,6 @@ export type ClientConfigurationResult =
     }
   | {
       readonly status: "failed";
-      /** A read-only layer above the write target overrides REA's entry. */
       readonly reason: "read_only_override";
       readonly detail: string;
     }
@@ -70,14 +65,12 @@ export type ClientConfigurationResult =
     }
   | {
       readonly status: "failed";
-      /** Removing the member a client reads would activate an earlier duplicate. */
       readonly reason: "shadowed_member";
       readonly path: readonly string[];
     }
   | {
       readonly status: "failed";
       readonly reason: "readback";
-      /** Snapshot of the restored original, when this transaction made one. */
       readonly backupPath?: string;
     }
   | {
@@ -100,7 +93,6 @@ export type ClientConfigurationResult =
       };
     };
 
-/** Read-only state used to block unsafe setup plans before any mutation. */
 export type ClientConfigurationInspection =
   | {
       readonly status: "already_current";
@@ -115,27 +107,20 @@ export type ClientConfigurationInspection =
       readonly status: "invalid";
       readonly remediation: string;
     };
-/** Effects required by the idempotent, non-blocking setup workflow. */
-export interface SetupHost {
-  readonly platform: NodeJS.Platform;
+export interface SetupHost extends HostPlatform {
   readonly homeDirectory: string;
   readonly linuxHopperReleaseCache?: Result<string, HopperReleaseError>;
   skillDestinations(clientIds: readonly string[]): readonly SkillDestination[];
   readonly registrationCommand: readonly string[];
-  /** Why client registration cannot proceed from this host. */
   readonly registrationCommandBlocker?: string;
   readonly nodeVersion: string;
   macosVersion(): Promise<string | undefined>;
   linuxDistribution(): Promise<LinuxDistribution | undefined>;
   initialSetupState(scope?: DoctorScope): Promise<SetupInitialState>;
-  /** Cancellation stops downloads and later steps; a started package transaction finishes. */
   installHopper(
     replaceExisting: boolean,
     signal?: AbortSignal,
   ): Promise<SetupHopperInstallResult>;
-  /** Retry retained owners. Returned or thrown errors with explicit cleanup
-   * owners follow live release state; ownerless failures remain unconfirmed.
-   * runSetup does not observe later direct calls to a caller-supplied host. */
   close?(): Promise<AnalysisError | undefined>;
   detectedClients(): Promise<readonly SetupClient[]>;
   supportedClients(): Promise<readonly SetupClient[]>;
@@ -160,10 +145,8 @@ export interface SetupHost {
   ): Promise<Result<void, SetupSkillInstallError>>;
   installSkill(clientIds: readonly string[]): Promise<SkillInstallResult>;
   doctor(scope?: DoctorScope): Promise<Awaited<ReturnType<typeof runDoctor>>>;
-  /** Present where setup can prepare this host for desktop builds. */
   readonly desktopBuild?: DesktopBuildSetupHost;
 }
-/** Structured setup outcome carrying remediation instead of prompting. */
 export interface SetupResult {
   readonly status:
     | "planned"
@@ -175,19 +158,14 @@ export interface SetupResult {
   readonly appliedActions: readonly string[];
   readonly clients: Readonly<Record<string, ClientConfigurationResult>>;
   readonly doctor: SetupDoctorSummary;
-  /** Supported-client discovery state captured before setup mutations. */
   readonly clientStates: readonly SetupClientState[];
   readonly remediation?: string;
-  /** Present when setup is ready: what the person does next. */
   readonly nextStep?: SetupNextStep;
   readonly code?: SetupFailureCode;
-  /** The Hopper vendor request (stage, URL and observed outcome) whose failure stopped installation. */
   readonly download?: HopperRequestFailure;
-  /** Identified resources still retained after finalization; absent after confirmed release. */
   readonly cleanup?: AnalysisCleanupObservation | undefined;
 }
 
-/** Whether the requested setup actions still need approval or human repair. */
 export const isSetupFailure = (result: SetupResult): boolean => {
   const status = result.status;
   switch (status) {
@@ -207,7 +185,6 @@ export const isSetupFailure = (result: SetupResult): boolean => {
   }
 };
 
-/** Relevant health and identity evidence for the selected setup scope. */
 export interface SetupDoctorSummary {
   readonly healthy: boolean;
   readonly environment_healthy: boolean;
@@ -221,7 +198,6 @@ export interface SetupDoctorSummary {
   >;
 }
 
-/** Read-only state for one supported client location. */
 export interface SetupClientState {
   readonly client: SetupClient;
   readonly detected: boolean;
@@ -230,16 +206,13 @@ export interface SetupClientState {
     | "configured"
     | "missing"
     | "needs_configuration"
-    /** Its "rea" entry launches another program; setup will not replace it. */
     | "foreign"
     | "invalid"
     | "unknown";
 }
 
-/** Hopper's Linux install target: packages, not a single path. */
 export const SYSTEM_PACKAGE_MANAGER_TARGET = "system package manager";
 
-/** One concrete setup mutation disclosed before approval. */
 export interface SetupAction {
   readonly id: string;
   readonly kind:
@@ -257,37 +230,28 @@ export interface SetupAction {
   readonly networkOrigins?: readonly string[];
   readonly commands?: readonly string[];
   readonly integrity?: string;
-  /** A short action the person must take before approving. */
   readonly prerequisite?: string;
 }
 
-/** Explicit authorization supplied by an interactive or unattended CLI adapter. */
 export interface SetupOptions {
-  /** Caller cancellation, carried through approved effects and cleanup. */
   readonly signal?: AbortSignal;
   readonly approved: boolean;
   readonly installHopper: boolean;
   readonly structured: boolean;
   readonly proposeHopper?: boolean;
   readonly clientIds?: readonly string[];
-  /** Skill roots to update independently of MCP registrations (maintenance). */
   readonly skillClientIds?: readonly string[];
   readonly installSkill?: boolean;
-  /** Comma-separated tool families the MCP registration advertises. */
   readonly toolFamilies?: string;
-  /** Explicit catalog loading policy; omitted preserves the saved selection. */
   readonly toolCatalogProfile?: McpToolCatalogProfile;
   readonly readinessScope?: DoctorScope;
   readonly dryRun?: boolean;
   readonly allDetectedClients?: boolean;
-  /** Pack the build-computer runtime and record the build settings in the selected registrations. */
   readonly desktopBuild?: boolean;
-  /** With desktopBuild, install the pinned agentenv-framework with uv. */
   readonly installAgentenv?: boolean;
   readonly onProgress?: (event: SetupProgressEvent) => void;
 }
 
-/** One settled or active setup operation projected to the interactive adapter. */
 export interface SetupProgressEvent {
   readonly actionId: string;
   readonly label: string;
@@ -295,24 +259,20 @@ export interface SetupProgressEvent {
   readonly detail?: string;
 }
 
-/** Interactive selection and final consent returned by the CLI adapter. */
 export interface SetupConfirmationDecision {
   readonly approved: boolean;
   readonly selectedActionIds: readonly string[];
   readonly cancelled?: boolean;
 }
 
-/** Read-only context shown while selecting clients or reviewing exact actions. */
 export interface SetupConfirmationContext {
   readonly stage: "select" | "confirm";
   readonly clientStates: readonly SetupClientState[];
   readonly selectedClientIds: readonly string[];
   readonly clientSelectionAllowed: boolean;
-  /** Known manual completion required after the approved local changes. */
   readonly remediation?: string;
 }
 
-/** Adapter-owned selection and confirmation for the setup workflow. */
 export type SetupConfirmation = (
   actions: readonly SetupAction[],
   context?: SetupConfirmationContext,

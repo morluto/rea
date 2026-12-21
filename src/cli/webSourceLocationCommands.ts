@@ -6,7 +6,6 @@ import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import type { CliInstance } from "./types.js";
 
-/** Expose the same explicit selected map/point contract through the CLI. */
 export const registerWebSourceLocationCommands = (
   cli: CliInstance,
   logger: Logger,

@@ -45,7 +45,6 @@ it.each([
     message: "Invalid .NET bundle string length",
   },
   {
-    // A valid length that runs past the file is a truncated manifest.
     length: [0xff, 0xff, 0xff, 0xff, 0x07],
     reason: "truncated",
     message: "Truncated .NET bundle manifest",
@@ -58,7 +57,6 @@ it.each([
     const fixture = dotnetBundleFixture([
       { path: "member", bytes: Buffer.from("x") },
     ]);
-    // The fixed manifest prefix contains two version fields and a file count.
     fixture.bytes.set(length, fixture.headerOffset + 12);
     await writeFile(path, fixture.bytes);
     const handle = await open(path, "r");
@@ -72,6 +70,68 @@ it.each([
   },
 );
 
+it.each([
+  {
+    position: "after the entry count",
+    cut: 12,
+    offset: 12,
+    availableBytes: 0,
+    requiredBytes: 1,
+  },
+  {
+    position: "inside the bundle ID",
+    cut: 20,
+    offset: 13,
+    availableBytes: 7,
+    requiredBytes: 13,
+  },
+])(
+  "reports a manifest cut $position as truncated",
+  async ({ cut, offset, availableBytes, requiredBytes }) => {
+    const root = await createTestTempDirectory("rea-dotnet-short-manifest-");
+    const path = join(root, "host.exe");
+    const fixture = dotnetBundleFixture();
+    const bytes = fixture.bytes.subarray(0, fixture.headerOffset + cut);
+    await writeFile(path, bytes);
+    const handle = await open(path, "r");
+    try {
+      await expect(
+        readDotnetBundle(handle, bytes.length, fixture.headerOffset),
+      ).rejects.toMatchObject({
+        reason: "truncated",
+        message: "Truncated .NET bundle manifest",
+        parseFailure: {
+          kind: "truncated",
+          format: "dotnet-bundle",
+          offset: fixture.headerOffset + offset,
+          extent: { availableBytes, requiredBytes },
+        },
+      });
+    } finally {
+      await handle.close();
+    }
+  },
+);
+
+it("reports a truncated bundle host through inventory", async () => {
+  const root = await createTestTempDirectory("rea-dotnet-short-host-");
+  const path = join(root, "host.exe");
+  const fixture = dotnetBundleFixture();
+  const bytes = fixture.bytes.subarray(0, fixture.headerOffset + 12);
+  await writeFile(path, bytes);
+  await expect(
+    inventoryArtifact(path, { resourceScope: new ArtifactResourceScope() }),
+  ).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      format: "dotnet-bundle",
+      offset: fixture.headerOffset + 12,
+      extent: { availableBytes: 0, requiredBytes: 1 },
+    },
+  });
+});
+
 it("reports a truncated manifest before the metadata budget", async () => {
   const root = await createTestTempDirectory("rea-dotnet-truncated-field-");
   const path = join(root, "host.exe");
@@ -81,7 +141,6 @@ it("reports a truncated manifest before the metadata budget", async () => {
     "owner-layout-id",
   );
   const rowStart = fixture.fields.entries[0]!.offset;
-  // The valid bundle ID leaves only three bytes of the first eight-byte field.
   const bytes = fixture.bytes.subarray(0, rowStart + 3);
   await writeFile(path, bytes);
   const handle = await open(path, "r");
@@ -487,6 +546,46 @@ it.each([1, 2, 6])(
   },
 );
 
+it("downgrades coverage for bytes after the manifest and keeps members extractable", async () => {
+  const root = await createTestTempDirectory("rea-dotnet-trailing-");
+  const fixture = dotnetBundleFixture();
+  const cleanPath = join(root, "clean.exe");
+  await writeFile(cleanPath, fixture.bytes);
+  const clean = await inventoryArtifact(cleanPath, {
+    resourceScope: new ArtifactResourceScope(),
+  });
+  expect(clean.coverage).toEqual({
+    scope: "container-entries",
+    status: "complete",
+  });
+  expect(clean.limitations).toEqual([]);
+
+  const trailing = Buffer.from("HIDDEN-TRAILING-PAYLOAD");
+  const appendedPath = join(root, "appended.exe");
+  await writeFile(appendedPath, Buffer.concat([fixture.bytes, trailing]));
+  const appended = await inventoryArtifact(appendedPath, {
+    resourceScope: new ArtifactResourceScope(),
+  });
+  expect(appended.coverage).toEqual({
+    scope: "container-entries",
+    status: "unknown",
+  });
+  expect(appended.limitations).toEqual([
+    `${String(trailing.length)} byte(s) follow the .NET bundle manifest at offset ${String(fixture.bytes.length)} and were not examined.`,
+  ]);
+  expect(
+    appended.occurrences.some((item) => item.logical_path === "App.dll"),
+  ).toBe(true);
+  const outputRoot = join(root, "output");
+  const result = await extractFixture(appendedPath, "pe", outputRoot);
+  expect(result.containment_verified).toBe(true);
+  expect(
+    (await readFile(join(outputRoot, "App.dll"))).equals(
+      Buffer.from("owned assembly bytes"),
+    ),
+  ).toBe(true);
+});
+
 it.each([
   [
     "one deeply nested path",
@@ -590,6 +689,15 @@ it.each([
     "unknown version",
     () => dotnetBundleFixture(undefined, 7).bytes,
     "unavailable",
+  ],
+  [
+    "entry count within the limit with no room for its manifest rows",
+    () => {
+      const fixture = dotnetBundleFixture();
+      fixture.bytes.writeInt32LE(1_000, fixture.fields.entryCount);
+      return fixture.bytes;
+    },
+    "malformed",
   ],
   [
     "entry count with no room for its manifest rows",
@@ -787,7 +895,6 @@ it("rejects a replaced host even when its inventoried members are unchanged", as
   await writeFile(path, original);
   const snapshot = await scanArtifactInventory(path);
   const changed = Buffer.from(original);
-  // Change native host bytes without changing the inventoried member.
   changed[400] = changed[400]! ^ 1;
   await rename(path, join(root, "original.exe"));
   await writeFile(path, changed);
@@ -865,7 +972,6 @@ it("finds a split marker and uses the first apphost marker, including offset zer
   const handle = await open(path, "r");
   try {
     expect(await findDotnetBundleHeader(handle, padded.length)).toBe(header);
-    // Manifest reads may be shorter than requested on a regular file descriptor.
     const original = handle.read.bind(handle);
     handle.read = ((
       buffer: Buffer,
@@ -925,7 +1031,6 @@ it("finds a split marker and uses the first apphost marker, including offset zer
   } finally {
     await handle.close();
   }
-  // A template's zero pointer wins even if a later embedded host has a marker.
   padded.writeBigUInt64LE(0n, 65536 - 10);
   await writeFile(path, padded);
   const template = await open(path, "r");
@@ -941,7 +1046,6 @@ it("finds a split marker and uses the first apphost marker, including offset zer
 it("reads the next member offset when it straddles a manifest read window", async () => {
   const root = await createTestTempDirectory("rea-dotnet-numeric-window-");
   const path = join(root, "host.exe");
-  // The second row starts four bytes before the first 64 KiB window ends.
   const firstPath = "a".repeat(65_449);
   const fixture = dotnetBundleFixture(
     [
@@ -991,8 +1095,6 @@ it("preserves source I/O failures while reading a manifest string across the cac
   const failure = Object.assign(new Error("manifest source read failed"), {
     code: "EIO",
   });
-  // The first cache fills successfully. Reading the long path then needs a
-  // new positional read, so this exercises string acquisition, not decoding.
   handle.read = ((
     buffer: Buffer,
     offset: number,

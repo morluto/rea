@@ -34,41 +34,21 @@ import { err, ok, type Result } from "../domain/result.js";
 import type { AnalysisCapturedOutput } from "../domain/analysisErrorBase.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/**
- * Bound the Java version probe so a chatty or hostile JVM cannot force an
- * unbounded in-memory capture. Well-behaved JVMs print a few kilobytes for
- * `-XshowSettings:properties`; the same 1 MiB budget used for other Java
- * listings leaves ample headroom. A probe that exceeds the budget yields no
- * observation and is reported through the existing failed-probe path.
- */
 const JAVA_PROBE_MAX_OUTPUT_BYTES = 1024 * 1024;
 
-/** Parsed identity of the JDK selected for Ghidra. */
 export interface GhidraJavaObservation {
   readonly version: string;
   readonly major: number;
   readonly home: string;
   readonly bits: number | null;
-  /** Present when Java reported a bitness value that could not be parsed exactly. */
   readonly unparsedBits?: string;
   readonly runtime: "jdk" | "jre";
   readonly vmName?: string;
-  /**
-   * Observed JVM os.arch property, which Ghidra uses to select its native
-   * decompiler directory. Omitted when the probe cannot establish it.
-   */
   readonly osArch?: string;
-  /**
-   * Observed JVM os.name property, which Ghidra uses with os.arch to select
-   * its native decompiler OS directory. Omitted when the probe cannot
-   * establish it.
-   */
   readonly osName?: string;
 }
 
-/** Expected probe failures retain their producing process facts. */
 export interface GhidraJavaProbeFailure {
-  /** Actual preparation record; retained without changing timeout or fallback policy. */
   readonly inspectionFailure?: ProcessInspectionFailure;
   readonly _tag: "GhidraJavaProbeFailure";
   readonly code:
@@ -76,7 +56,6 @@ export interface GhidraJavaProbeFailure {
     | "runtime_unavailable"
     | "version_unresolved";
   readonly detail: string;
-  /** Non-enumerable caller reason observed during finalization; the probe failure stays primary. */
   readonly cancellation?: { readonly reason: unknown };
   readonly processErrorCode?: string;
   readonly output?: AnalysisCapturedOutput;
@@ -123,11 +102,9 @@ export interface GhidraJavaProbeOptions {
   readonly launcher?: NonNullable<
     Parameters<typeof runOwnedCommand>[2]
   >["launcher"];
-  /** Tests can shorten the production five-second deadline. */
   readonly timeoutMs?: number;
 }
 
-/** Admit one complete probe into its caller's durable cleanup scope. */
 export const probeGhidraJava = async (
   command: string,
   environment: NodeJS.ProcessEnv,
@@ -146,7 +123,6 @@ export const probeGhidraJava = async (
   }
 };
 
-/** Own a bounded prerequisite process, its interpretation, and exact cleanup retries. */
 const observeGhidraJava = async (
   command: string,
   environment: NodeJS.ProcessEnv,
@@ -225,7 +201,6 @@ const observeGhidraJava = async (
     );
     let primary: AnalysisError | undefined;
     if (interpreted !== undefined && !interpreted.ok) {
-      // A completed, invalid report remains the primary fact across cleanup-time cancellation.
       if (cleanups.length === 0) return interpreted;
       primary = probeFailureError(interpreted.error, cause);
     } else if (
@@ -286,7 +261,6 @@ const observeGhidraJava = async (
       primary === undefined &&
       (launch?.kind === "host-exhausted" || launch?.kind === "argument-list")
     )
-      // The host, not the selected Java runtime, refused this launch.
       primary = classifyLaunchFailure(launch, {
         providerId: "ghidra",
         operation: "ghidra:java",
@@ -351,7 +325,6 @@ const probeFailureError = (
   });
 };
 
-/** Parse only complete command output; callers retain interruption separately. */
 export const parseGhidraJavaOutput = (
   command: string,
   observed: ProviderProcessSnapshot,
@@ -407,9 +380,6 @@ export const parseGhidraJavaOutput = (
       : "jre",
   });
 };
-// OpenJDK LauncherHelper prints indentation, the property name, " = ", then
-// the scalar value verbatim. Only the one separator space belongs to framing;
-// further whitespace is part of the value, including for filesystem paths.
 const javaProperty = (output: string, name: string): string | null =>
   new RegExp(
     `^[ \\t]*${name.replaceAll(".", "\\.")} = ([^\\r\\n]*)\\r?$`,
@@ -430,7 +400,6 @@ const javaMajor = (version: string): number | undefined => {
   if (number === undefined) return undefined;
   const parts = number.split(".").map(Number);
   const build = modern?.groups?.build;
-  // Runtime.Version parses numeric components and the build as Java integers.
   if (
     [...parts, ...(build === undefined ? [] : [Number(build)])].some(
       (value) => !Number.isSafeInteger(value) || value > 0x7fffffff,

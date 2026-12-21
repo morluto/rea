@@ -58,16 +58,6 @@ type TarParse<E> = {
   undecodableNames: number;
   trailingNonZeroBytes: number;
 };
-const ascii = (bytes: Uint8Array): string =>
-  Buffer.from(bytes).toString("ascii");
-/**
- * A fixed-width ar or tar header field: text up to the first NUL, trimmed.
- * A single `indexOf` keeps this linear for any input.
- */
-const trimField = (value: string): string => {
-  const nul = value.indexOf("\0");
-  return (nul === -1 ? value : value.slice(0, nul)).trim();
-};
 const nonempty = (value: string | undefined): string | null => {
   if (value === undefined) return null;
   const trimmed = value.trim();
@@ -207,6 +197,7 @@ export const parseTar = <E>(
   const pax: Partial<Record<(typeof PAX_KEYS)[number], string>> = {};
   let extensionHeaders = 0;
   let pendingMemberHeader: number | undefined;
+  const pendingExtensionTypes = new Set<number>();
   const finish = (): TarParse<E> =>
     pendingMemberHeader === undefined
       ? result
@@ -288,6 +279,14 @@ export const parseTar = <E>(
       typeFlag === TAR_TYPEFLAGS.gnuLongLink ||
       typeFlag === TAR_TYPEFLAGS.paxLocal ||
       typeFlag === TAR_TYPEFLAGS.paxGlobal;
+    if (pendingExtensionTypes.has(typeFlag))
+      return {
+        ...result,
+        error: options.formatFailure(
+          "malformed",
+          `Tar per-file extension at offset ${String(offset)} in ${memberName} follows another of the same type before its member.`,
+        ),
+      };
     // A PAX size record (local `x` overriding inherited global `g`) overrides
     // the following entry's header size field; reading or skipping by the
     // header field would desynchronize the stream.
@@ -349,7 +348,10 @@ export const parseTar = <E>(
       };
     const payload = bytes.subarray(dataStart, dataStart + storedSize);
     if (extension) {
-      if (typeFlag !== TAR_TYPEFLAGS.paxGlobal) pendingMemberHeader ??= offset;
+      if (typeFlag !== TAR_TYPEFLAGS.paxGlobal) {
+        pendingExtensionTypes.add(typeFlag);
+        pendingMemberHeader ??= offset;
+      }
       extensionHeaders += 1;
       if (extensionHeaders > MAX_TAR_EXTENSION_HEADERS)
         return {
@@ -488,10 +490,10 @@ export const parseTar = <E>(
       (pax.gid === undefined ? globalGid : paxId(pax.gid)) ??
       nonNegativeTarNumber(header.subarray(116, 124));
     const user = nonempty(
-      paxText("uname") ?? trimField(ascii(header.subarray(265, 297))),
+      paxText("uname") ?? tarText(header.subarray(265, 297)).text,
     );
     const group = nonempty(
-      paxText("gname") ?? trimField(ascii(header.subarray(297, 329))),
+      paxText("gname") ?? tarText(header.subarray(297, 329)).text,
     );
     const type = isTarDirectoryHeader(typeFlag, rawPath)
       ? "directory"
@@ -524,6 +526,7 @@ export const parseTar = <E>(
     for (const key of PAX_KEYS) delete pax[key];
     extensionHeaders = 0;
     pendingMemberHeader = undefined;
+    pendingExtensionTypes.clear();
     paxUndecodable.clear();
     offset = dataStart + tarPaddedSize(storedSize);
   }

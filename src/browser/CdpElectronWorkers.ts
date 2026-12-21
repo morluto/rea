@@ -23,7 +23,6 @@ export const electronFrameSections = [
   "resources",
 ] as const;
 
-/** Inventory local worker targets without attaching to them. */
 export const captureElectronWorkers = async (input: {
   readonly connection: CdpConnection;
   readonly signal?: AbortSignal;
@@ -44,7 +43,6 @@ export const captureElectronWorkers = async (input: {
     electronFrameSections,
   );
   if (!result.ok) {
-    // A malformed target list is unreadable, not empty.
     if (result.error._tag === "CdpMalformedReply")
       input.completeness.exclude("workers", "invalid_protocol_value", null);
     else input.completeness.unavailable("workers");

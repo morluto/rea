@@ -106,7 +106,7 @@ it.each([
     artifact: () => {
       const headers = Array.from({ length: 9 }, (_, index) => ({
         name: `PaxHeaders/${String(index)}`,
-        type: "x",
+        type: "g",
         content: paxRecord(`key${String(index)}`, "value"),
       }));
       return arArchive(

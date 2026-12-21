@@ -216,7 +216,7 @@ it.each([false, true])(
   "records the session close on a late remote failure (cleanup failed: %s)",
   async (cleanupFailed) => {
     const execution = phaseGate<void, ExecutionResult>();
-    const original = new GhidraSessionError(
+    const original = GhidraSessionError.create(
       "remote",
       "decompile limit reached",
       { remote_code: "decompile_timed_out" },
@@ -241,7 +241,6 @@ it.each([false, true])(
     execution.release(err(original));
     const result = await pending;
     if (result.ok) throw new Error("Expected the remote failure");
-    // The observed failure stays primary; only the session close is added.
     expect(result.error).toMatchObject({
       kind: "remote",
       remoteCode: "decompile_timed_out",
@@ -390,7 +389,7 @@ it.each([
       ["cancellation-owner"],
       {},
     );
-    const primary = new GhidraSessionError(
+    const primary = GhidraSessionError.create(
       "remote",
       "Operation failed",
       {},
@@ -457,13 +456,12 @@ it("does not admit a read-ahead request removed while it is queued", async () =>
 
 describe("Ghidra request queue interruptible cancellation", () => {
   const cancelledReply = (): GhidraSessionError =>
-    new GhidraSessionError(
+    GhidraSessionError.create(
       "remote",
       "Ghidra decompilation was cancelled",
       {},
       { remoteCode: "decompile_cancelled" },
     );
-  /** One interruptible queue whose first execution is held by the test. */
   const interruptibleQueue = (
     graceMs: number,
     source: "default" | "setting" = "setting",
@@ -504,7 +502,6 @@ describe("Ghidra request queue interruptible cancellation", () => {
       const completed = reply === "success" ? ok(null) : err(cancelledReply());
       if (order === "reply-first") execution.release(completed);
       controller.abort(reason);
-      // The request is asked to stop while its reply is still awaited.
       expect(executed[0]?.options.interrupt?.aborted).toBe(true);
       expect(executed[0]?.options.signal?.aborted).toBe(false);
       execution.release(completed);
@@ -528,7 +525,7 @@ describe("Ghidra request queue interruptible cancellation", () => {
   it("keeps an unrelated bridge failure primary without recording a session close", async () => {
     const { queue, execution, stop } = interruptibleQueue(60_000);
     const controller = new AbortController();
-    const original = new GhidraSessionError(
+    const original = GhidraSessionError.create(
       "remote",
       "decompile limit reached",
       {},
@@ -559,20 +556,16 @@ describe("Ghidra request queue interruptible cancellation", () => {
     const queued = queue.run("queued", {}, {});
     controller.abort(reason);
     await cleanup.reached(active, "active cancellation cleanup");
-    // The fallback is the closure used before: the reply is abandoned with
-    // the caller's reason and queued work fails with the session.
     expect(executed[0]?.options.signal?.aborted).toBe(true);
     expect(executed[0]?.options.signal?.reason).toBe(reason);
     await expect(queued).resolves.toMatchObject({
       ok: false,
       error: {
         kind: "process",
-        // The expired grace is the control that closed the session.
         message:
           "Ghidra session closed after active request cancellation: Ghidra did not answer the cancelled request within the cancel grace (REA_GHIDRA_CANCEL_GRACE_MS is 5 ms (source launch environment; default 2000, floor 100, maximum 60000); set in the environment that starts REA)",
       },
     });
-    // A reply that arrives during the final cleanup does not revive the session.
     execution.release(err(cancelledReply()));
     await nextTurn();
     expect(settled).toBe(false);
@@ -616,11 +609,9 @@ describe("Ghidra request queue interruptible cancellation", () => {
         expect(stop).toHaveBeenCalledOnce();
         const refused = await queued;
         if (refused.ok) throw new Error("Expected the session close");
-        // The refusal reports the grace that applied, through its owning formatter.
         expect(refused.error.message).toContain(
           ghidraCancelGraceFacts({ graceMs, source }),
         );
-        // The abandoned wire wait settles, then the forced close finishes.
         execution.release(err(failure("cancelled", "abandoned")));
         cleanup.release(ok(null));
         await expect(active).resolves.toMatchObject({ ok: false });
@@ -737,7 +728,6 @@ describe("Ghidra request queue interruptible cancellation", () => {
     await cleanup.reached(active, "active cancellation cleanup");
     expect(executed[0]?.options.interrupt).toBeUndefined();
     expect(executed[0]?.options.signal).toBe(controller.signal);
-    // A reply that raced the cancel does not keep the edit's session.
     execution.release(ok(null));
     cleanup.release(ok(null));
     await expect(active).resolves.toMatchObject({

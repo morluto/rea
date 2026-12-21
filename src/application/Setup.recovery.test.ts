@@ -10,6 +10,8 @@ import {
   FakeSetupHost,
   options,
 } from "./Setup.fixture.js";
+import { runDoctor } from "./Doctor.js";
+import { createDoctorHostFixture } from "./Doctor.fixture.js";
 import { runSetup } from "./Setup.js";
 import { discoverSetupState } from "./SetupPlan.js";
 import { macHopperInstallDisclosure } from "./MacHopper.js";
@@ -18,6 +20,7 @@ import {
   unsupportedLinuxHopperSetupRemediation,
   type LinuxDistribution,
 } from "./LinuxHopper.js";
+import type { DoctorProviderInspection } from "../ports/DoctorProviderInspection.js";
 import type { SetupProgressEvent } from "./SetupTypes.js";
 import { setupCleanupError, SetupCleanupOwner } from "./SetupCleanupOwner.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
@@ -52,19 +55,16 @@ describe("setup workflow", () => {
     host.clients = [
       {
         name: "first",
-        // Source-only recovery actors model Cursor JSON registration.
         registrationProfile: supportedClientRegistrationProfile("cursor"),
         configPath: "/first.json",
       },
       {
         name: "second",
-        // Source-only recovery actor models Cursor JSON registration.
         registrationProfile: supportedClientRegistrationProfile("cursor"),
         configPath: "/second.json",
       },
       {
         name: "third",
-        // Source-only recovery actor models Cursor JSON registration.
         registrationProfile: supportedClientRegistrationProfile("cursor"),
         configPath: "/third.json",
       },
@@ -303,8 +303,6 @@ describe("setup failure cleanup projection", () => {
       const projected = await projectConfigurationFailure(
         new HostWithRetainedResource(),
       );
-      // The host still owns a resource the primary failure never saw; the
-      // projection must list it, not bury it in a free-text reason.
       expect(projected).toMatchObject({
         code: "cleanup_incomplete",
         details: {
@@ -320,6 +318,106 @@ describe("setup failure cleanup projection", () => {
 });
 
 describe("setup next step", () => {
+  const ghidra = (
+    classification: "missing_analysis_engine" | "unsupported_host" | "unknown",
+  ): DoctorProviderInspection => ({
+    id: "ghidra",
+    configured: classification === "unknown" ? null : false,
+    available: classification === "unknown" ? null : false,
+    providerVersion: null,
+    registrationEnvironment: {},
+    checks: [
+      {
+        name:
+          classification === "unsupported_host"
+            ? "architecture"
+            : "configuration",
+        ok: false,
+        code: null,
+        classification,
+        detail: classification,
+        remediation: null,
+      },
+    ],
+  });
+  const missing = ghidra("missing_analysis_engine");
+  const readyIda: DoctorProviderInspection = {
+    ...missing,
+    id: "ida",
+    configured: true,
+    available: true,
+    checks: [],
+  };
+  const setupAdvice = async (
+    host: FakeSetupHost,
+    inspections: readonly DoctorProviderInspection[] = [missing],
+  ) => {
+    if (host.platform === "linux")
+      host.distribution = parseLinuxDistribution(
+        "ID=ubuntu\nVERSION_ID=24.04",
+        host.architecture,
+      );
+    host.doctor = (scope) =>
+      runDoctor(
+        undefined,
+        createDoctorHostFixture({
+          platform: host.platform,
+          architecture: host.architecture,
+          linuxDistribution: host.linuxDistribution,
+          macosVersion: host.macosVersion,
+          executable: async () => false,
+          providerInspections: async () => inspections,
+        }),
+        scope,
+      );
+    const result = await runSetup(
+      { ...options(true), installSkill: false },
+      host,
+    );
+    expect(result.status).toBe("ready");
+    expect(result.nextStep?.action).toBe("connect_client");
+    return result.nextStep?.addAnalysisTool;
+  };
+
+  it.each([
+    ["linux", "arm64", ["Ghidra"]],
+    ["linux", "x64", ["Hopper", "Ghidra"]],
+    ["darwin", "arm64", ["Hopper", "Ghidra"]],
+    ["win32", "x64", ["Ghidra"]],
+    ["win32", "arm64", []],
+    ["freebsd", "x64", []],
+  ] as const)(
+    "uses the host check and install plan for %s %s",
+    async (platform, architecture, tools) => {
+      const advice = await setupAdvice(
+        new FakeSetupHost(platform, architecture),
+      );
+      expect(advice?.match(/Hopper|Ghidra/gu) ?? []).toEqual(tools);
+    },
+  );
+
+  it.each([
+    ["unsupported host", [ghidra("unsupported_host")]],
+    ["unresolved client settings", [ghidra("unknown")]],
+    ["no provider inspection", []],
+    ["a ready provider", [missing, readyIda]],
+  ] as const)(
+    "keeps client instructions without an installation suggestion for %s",
+    async (_, inspections) => {
+      const host = new FakeSetupHost("linux", "arm");
+      expect(await setupAdvice(host, inspections)).toBeUndefined();
+    },
+  );
+
+  it.each(["11.7", undefined])(
+    "keeps the client step when macOS %s cannot be qualified",
+    async (version) => {
+      const host = new FakeSetupHost("darwin", "arm64");
+      host.version = version;
+      expect(await setupAdvice(host)).toBeUndefined();
+    },
+  );
+
   it.each([
     { closeFails: false, status: "ready", nextStep: true },
     { closeFails: true, status: "needs_human", nextStep: false },
@@ -626,6 +724,17 @@ const proposesHopper = async (host: FakeSetupHost) =>
   ).plannedActions.some(({ kind }) => kind === "install_hopper");
 
 describe("setup Hopper install eligibility", () => {
+  it("does not send Windows arm64 users to a Windows x64 provider", async () => {
+    const host = new FakeSetupHost("win32", "arm64");
+    const result = await runSetup(options(true, true), host);
+    expect(result.status).toBe("needs_human");
+    expect(result.remediation).toContain(
+      "Run rea setup without --install-hopper",
+    );
+    expect(result.remediation).not.toMatch(/GHIDRA_INSTALL_DIR|IDA/);
+    expect(host.hopperInstalls).toBe(0);
+  });
+
   it.each([
     {
       label: "Windows",
@@ -688,8 +797,6 @@ describe("setup Hopper install eligibility", () => {
       });
       expect(host.hopperInstalls).toBe(0);
 
-      // A dry run refuses before planning, so it shows no installer built
-      // for another host.
       const previewed = await runSetup(
         { ...manualClientSetup, installHopper: true, dryRun: true },
         host,
@@ -738,8 +845,6 @@ describe("setup Hopper install eligibility", () => {
     { version: "14.", installs: false },
     { version: "14.0\n", installs: false },
     { version: "99999999999999999", installs: false },
-    // REA's own floor admits these; the selected release's minimum is
-    // compared by the installer, which this recording host replaces.
     { version: "12", installs: true },
     { version: "12.0", installs: true },
   ])(
@@ -782,7 +887,6 @@ describe("setup Hopper install eligibility", () => {
         { ...options(false, true), dryRun: true },
         host,
       );
-      // The installer owns the disclosed check; its refusal is tested there.
       expect(
         plan.plannedActions.find(({ kind }) => kind === "install_hopper")
           ?.detail,
@@ -1048,7 +1152,6 @@ describe("setup cancellation during final cleanup", () => {
     expect(failure).toBeInstanceOf(AnalysisCancelledError);
     if (!(failure instanceof AnalysisCancelledError))
       throw new Error("Expected setup to report its cancellation");
-    // A cancelled setup reports its result without a next step.
     const { nextStep, ...settled } = control;
     expect(nextStep?.action).toBe("restart_clients");
     expect(failure).toMatchObject({

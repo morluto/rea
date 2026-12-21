@@ -36,11 +36,11 @@ import { PRODUCT_IDENTITY } from "../identity.js";
 import { logCliCommand } from "../cliLogging.js";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
 import type { Logger } from "pino";
+import { CLI_REPORT_WITH_TABLES_FORMATS } from "./cliOutput.js";
 import { registerCliCommand } from "./commandRegistry.js";
 import type { CliInstance } from "./types.js";
 import { skillClientSchema, supportedClientSchema } from "./clientNameInput.js";
 
-/** Register setup, doctor, uninstall, and update CLI commands. */
 export const registerSetupCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -131,6 +131,8 @@ const registerSetupCommand = (
         .describe("Use sequential accessible setup prompts"),
     }),
     alias: { yes: "y" },
+    reportFormats: ({ yes, dryRun }) =>
+      yes && !dryRun ? CLI_REPORT_WITH_TABLES_FORMATS : undefined,
     run: ({ options, structuredOutput, stdoutIsTerminal }) =>
       withCommandCancellation((signal) =>
         logCliCommand(
@@ -178,23 +180,28 @@ const registerDoctorCommand = (
     }),
     run: ({ options }) =>
       withCommandCancellation((signal) =>
-        logCliCommand(logger, "doctor", async () => {
-          const [{ runDoctorOwned }, { createSystemDoctorHost }] =
-            await Promise.all([
-              import("../application/Doctor.js"),
-              import("../doctorRuntime.js"),
-            ]);
-          return runDoctorOwned(
-            options.target,
-            createSystemDoctorHost(
-              environment,
-              signal,
-              HOST_PLATFORM,
-              savedDefaults,
-            ),
-            doctorScope(options),
-          );
-        }),
+        logCliCommand(
+          logger,
+          "doctor",
+          async () => {
+            const [{ runDoctorOwned }, { createSystemDoctorHost }] =
+              await Promise.all([
+                import("../application/Doctor.js"),
+                import("../doctorRuntime.js"),
+              ]);
+            return runDoctorOwned(
+              options.target,
+              createSystemDoctorHost(
+                environment,
+                signal,
+                HOST_PLATFORM,
+                savedDefaults,
+              ),
+              doctorScope(options),
+            );
+          },
+          (report) => (report.healthy ? false : "completedReport"),
+        ),
       ),
   });
 };
@@ -210,7 +217,7 @@ const registerMaintenanceCommands = (
       project: localPathStringSchema
         .optional()
         .describe(
-          "Remove owned Pi and OpenCode registrations in this directory only",
+          "Remove owned registrations from supported project configuration files in this directory only",
         ),
       purgeData: z
         .boolean()
@@ -246,6 +253,7 @@ const registerMaintenanceCommands = (
   registerCliCommand(cli, CLI_COMMANDS.update, {
     description:
       "Update this REA installation and verify the installed release",
+    reportFormats: CLI_REPORT_WITH_TABLES_FORMATS,
     run: ({ structuredOutput }) =>
       logCliCommand(
         logger,
@@ -334,10 +342,6 @@ const runSetupCommand = async (
       : undefined,
   );
   if (interactive) renderInteractiveSetupResult(result, environment, journey);
-  // Setup's output is agent-only, which the CLI hides when stdout is a
-  // terminal and no document was requested, so that terminal gets a rendered
-  // summary instead. A plan that was not applied is shown in full, because
-  // its remediation asks the reader to review it.
   else if (!input.structuredOutput && input.stdoutIsTerminal) {
     if (result.status === "planned")
       renderSetupPlan(
@@ -364,9 +368,18 @@ const setupRunOptions = (
   interactive: boolean,
 ): SetupOptions => {
   const { options } = input;
-  // --install-agentenv implies --desktop-build.
   const desktopBuild = options.desktopBuild || options.installAgentenv;
-  const hasSkillClients = options.skillClient.length > 0;
+  const skillClients =
+    options.skill === true &&
+    !options.allDetected &&
+    !desktopBuild &&
+    options.client.length === 0 &&
+    options.skillClient.length === 0 &&
+    options.toolFamilies === undefined &&
+    options.toolCatalogProfile === undefined
+      ? ["shared"]
+      : options.skillClient;
+  const hasSkillClients = skillClients.length > 0;
   const hasSelectedClients = options.client.length > 0 || hasSkillClients;
   const agentIntegrationSelected =
     options.allDetected || hasSelectedClients || desktopBuild;
@@ -386,7 +399,7 @@ const setupRunOptions = (
       ? { desktopBuild: true, installAgentenv: options.installAgentenv }
       : {}),
     ...(hasSelectedClients ? { clientIds: options.client } : {}),
-    ...(hasSkillClients ? { skillClientIds: options.skillClient } : {}),
+    ...(hasSkillClients ? { skillClientIds: skillClients } : {}),
     ...(hasExplicitScope ? { installSkill } : {}),
     ...(options.toolFamilies === undefined
       ? {}
@@ -399,7 +412,7 @@ const setupRunOptions = (
       ? {
           readinessScope: {
             clients: options.client,
-            ...(hasSkillClients ? { skillClients: options.skillClient } : {}),
+            ...(hasSkillClients ? { skillClients } : {}),
             providers: [
               ...(options.installHopper ? ["hopper"] : []),
               ...(desktopBuild ? [DESKTOP_BUILD_PROVIDER_ID] : []),

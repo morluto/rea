@@ -1,7 +1,6 @@
 import * as t from "@babel/types";
 import { semanticWriteTargets } from "./javascriptAstValues.js";
 
-/** Declaration syntax that establishes no runtime value, regardless of export form. */
 export const isErasedJavaScriptDeclaration = (node: t.Node): boolean =>
   t.isTSInterfaceDeclaration(node) ||
   t.isTSTypeAliasDeclaration(node) ||
@@ -12,20 +11,16 @@ export const isErasedJavaScriptDeclaration = (node: t.Node): boolean =>
     t.isTSModuleDeclaration(node)) &&
     node.declare === true);
 
-/** Namespace/enum lowering introduces runtime scopes absent from this source index. */
 export const isUnmodeledJavaScriptRuntimeScope = (node: t.Node): boolean =>
   t.isTSModuleDeclaration(node) || t.isTSEnumDeclaration(node);
 
-/** Compiler options determine whether an inline type-only declaration retains a side effect. */
 export const TYPE_ONLY_MODULE_SIDE_EFFECT_LIMITATION =
   "Compiler options are unavailable; inline type-only imports or re-exports may preserve a module side-effect dependency.";
 
-/** Whether an import declaration or binding is explicitly type-only. */
 export const isTypeOnlyImport = (
   node: t.ImportDeclaration | t.ImportSpecifier,
 ): boolean => node.importKind === "type" || node.importKind === "typeof";
 
-/** Whether TypeScript explicitly erases this entire export declaration. */
 export const isTypeOnlyExportDeclaration = (
   node: t.ExportNamedDeclaration | t.ExportAllDeclaration,
 ): boolean =>
@@ -34,7 +29,6 @@ export const isTypeOnlyExportDeclaration = (
     node.declaration != null &&
     isErasedJavaScriptDeclaration(node.declaration));
 
-/** Runtime static module source, shared by source and captured-script consumers. */
 export const semanticStaticModuleSource = (
   node: t.Node,
 ): t.StringLiteral | null => {
@@ -45,10 +39,6 @@ export const semanticStaticModuleSource = (
   return null;
 };
 
-/**
- * Runtime external-module target for a value import-equals declaration;
- * `import type X = require("m")` is erased and declares no dependency.
- */
 export const semanticImportEqualsSpecifier = (
   node: t.TSImportEqualsDeclaration,
 ): string | null =>
@@ -58,11 +48,9 @@ export const semanticImportEqualsSpecifier = (
     ? node.moduleReference.expression.value
     : null;
 
-/** Whether this exported binding is explicitly type-only. */
 export const isTypeOnlyExportSpecifier = (node: t.ExportSpecifier): boolean =>
   node.exportKind === "type";
 
-/** Runtime values published by a local ESM export; source re-exports have no local value. */
 export const semanticRuntimeExportValueSources = (
   node: t.Node,
 ): readonly t.Node[] => {
@@ -93,7 +81,6 @@ export const semanticRuntimeExportValueSources = (
   return values;
 };
 
-/** A regular import whose bindings are all erased but may retain side effects. */
 export const hasOnlyInlineTypeImportSpecifiers = (
   node: t.ImportDeclaration,
 ): boolean =>
@@ -104,7 +91,6 @@ export const hasOnlyInlineTypeImportSpecifiers = (
       t.isImportSpecifier(specifier) && isTypeOnlyImport(specifier),
   );
 
-/** A regular re-export whose bindings are all erased but may retain side effects. */
 export const hasOnlyInlineTypeExportSpecifiers = (
   node: t.ExportNamedDeclaration,
 ): boolean =>
@@ -116,7 +102,6 @@ export const hasOnlyInlineTypeExportSpecifiers = (
       t.isExportSpecifier(specifier) && isTypeOnlyExportSpecifier(specifier),
   );
 
-/** Whether compiler options leave an inline type-only declaration's side effect unknown. */
 export const hasUncertainTypeOnlyModuleSideEffect = (
   program: t.Program,
 ): boolean =>

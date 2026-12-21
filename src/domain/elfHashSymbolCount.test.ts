@@ -21,7 +21,6 @@ const finish = (walk: ElfGnuHashCountWalk) => {
     if (step.done === true) return step.value;
 };
 
-/** nbuckets, symoffset, bloom words, shift, one 8-byte bloom word, buckets, chain. */
 const gnuTable = (
   buckets: readonly number[],
   chain: readonly number[],
@@ -115,7 +114,6 @@ it("applies a caller budget before walking each table", () => {
       kind: "budget",
       label: "DT_GNU_HASH symbol table",
       count: 4,
-      // The chain walk stops at the budget, so 4 is a lower bound.
       lowerBound: true,
     }),
   );

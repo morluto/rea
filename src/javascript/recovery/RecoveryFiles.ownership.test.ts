@@ -289,7 +289,6 @@ it.each([
     expect(resources.hasPending).toBe(true);
     expect(directoryFault.closeAttempts).toBe(1);
     await expect(resources.retryCleanup()).rejects.toBeDefined();
-    // Node has no public directory validity signal, so an unconfirmed close cannot be retried as if it were open.
     expect(directoryFault.closeAttempts).toBe(1);
     expect(resources.hasPending).toBe(true);
   },

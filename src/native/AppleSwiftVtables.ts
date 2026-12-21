@@ -24,7 +24,6 @@ import type {
 } from "./AppleSwiftNominalTypes.js";
 import { expectedAppleMetadataReadFailure } from "./AppleMetadataReadFailure.js";
 
-/** Byte readers shared with the validated Mach-O metadata boundary. */
 export interface SwiftMetadataReaders {
   u32(address: bigint): number;
   relative(address: bigint, kind: SwiftRelativeField): SwiftRelativeValue;
@@ -34,19 +33,12 @@ export interface SwiftMetadataReaders {
   admit(): boolean;
 }
 
-/**
- * Decode non-generic, non-resilient Swift class vtables from the shared
- * nominal descriptors as each is read. A record whose kind or name is unknown
- * may be a class, so it keeps vtable coverage partial.
- */
 export const createSwiftClassVtableDecoder = (input: {
   readers: SwiftMetadataReaders;
   result: ObjcSwiftMetadata;
 }): { visitor: SwiftNominalVisitor; facts(): FacetDecodeFacts } => {
   const { readers: read, result } = input;
   const issues = [] as ReturnType<typeof issue>[];
-  // Coverage counts vtable slots, matching `decoded`; descriptor entries are
-  // a discovery input and are not slot records.
   let examined = 0;
   let decoded = 0;
   const failure = ({ record, message }: SwiftNominalRecordFailure): void => {
@@ -112,7 +104,6 @@ export const createSwiftClassVtableDecoder = (input: {
         }
         examined++;
         const methodFlags = read.u32(entry);
-        // Async slots reference async descriptors; coroutine and future kinds need separate decoders.
         const synchronous =
           (methodFlags & 0x40) === 0 && (methodFlags & 15) <= 3;
         const implementationValue = read.relative(

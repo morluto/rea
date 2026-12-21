@@ -52,6 +52,7 @@ import {
   parseEvidenceBundle,
 } from "../../../src/domain/evidenceBundle.js";
 import { inspectEvidenceBundle } from "../../../src/application/investigation/InspectEvidenceBundle.js";
+// distinct-adapter: CLI checks source agreement before treating HAR responses as empty, saved scalar pseudocode without engine, batch/body pages from a saved bundle, portable parent authentication, native relationship coverage, typed module references and query-name projection. MCP boundary checks retained layout symbol bytes across ordinary and oversized pages, model artifact metadata rows across byte-bounded pages and IL2CPP native type references with stable row identity.
 
 const inspectViewFile = async (
   cli: TestCli,
@@ -311,8 +312,6 @@ cliTest(
       expect(rejected.exitCode).toBe(1);
       expect(rejected.json).toMatchObject({ code: expectedCode });
       expect(rejected.json).not.toHaveProperty("evidence_id");
-      // The service names the field it refuses; option spellings belong to
-      // the CLI layer.
       if (source.kind === "inline")
         expect(rejected.json).toMatchObject({
           details: {
@@ -350,8 +349,6 @@ cliTest(
           "--json",
         ],
       };
-      // Keep a fresh-process integrity check for the altered bundle while the
-      // worker must reread the same path for the other invalid inputs.
       const rejected = await cli.run({
         ...invocation,
         freshProcess: freshProcess,
@@ -631,8 +628,6 @@ cliTest(
         const invocation = {
           arguments: ["inspect-analysis-view", path, "--json"],
         };
-        // Exercise a valid and a malformed parent in fresh processes as well
-        // as the shared worker's repeated reads of the rewritten input path.
         const reply = await cli.run({
           ...invocation,
           freshProcess: group === "manifest" && variant !== "missing",
@@ -791,6 +786,13 @@ cliTest(
 cliTest(
   "discovers native records from a complete portable bundle using the shared workflow",
   async ({ cli }) => {
+    const help = await cli.run({
+      arguments: ["inspect-evidence-bundle", "--help"],
+    });
+    expect(help.exitCode).toBe(0);
+    expect(help.stdout.replace(/\s+/gu, " ")).toContain(
+      "procedure_address matches only analyze_function and annotate_native_function. Copy native_dossier.procedure_address exactly.",
+    );
     const root = await createTestTempDirectory("rea-evidence-discovery-cli-");
     const parent = createEvidence(
       { path: "/fixtures/native.exe", format: "pe", sha256: "a".repeat(64) },
@@ -841,7 +843,6 @@ cliTest(
         page: { offset, limit: 1, next_offset: null },
       });
     }
-    // The same shared owner selects the complete record from the portable file.
     const records = await cli.run({
       arguments: [
         "inspect-evidence-bundle",
@@ -1470,7 +1471,6 @@ cliTest(
     expect(evidence.parameters).toMatchObject({
       parent_evidence_id: parent.evidence_id,
     });
-    // The file source projects exactly what the same Evidence projects inline.
     const inline = await inspectAnalysisView({
       source: { kind: "inline", evidence: parent },
       view,

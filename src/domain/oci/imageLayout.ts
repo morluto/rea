@@ -9,34 +9,20 @@ import {
   type ParameterBudget,
 } from "../parameterBudget.js";
 
-/** Format identity for typed OCI image-layout parse failures. */
 export const OCI_IMAGE_LAYOUT_FORMAT = "oci-image-layout";
 
 const uint = z.number().int().min(0).max(0xffffffff);
-/** Declared and observed blob sizes; the hash budget bounds reading, not reporting. */
 const byteSize = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
-/**
- * Cumulative bytes across every JSON document read; the service bounds it by
- * max_json_bytes * (2 + 2 * max_descriptors), which can exceed 32 bits.
- */
 const cumulativeByteCount = z.number().int().nonnegative().safe();
 
-/** Hard ceiling on one JSON document (oci-layout, index, manifest, or config). */
 export const MAX_INSPECT_OCI_IMAGE_LAYOUT_JSON_BYTES = 16 * 1024 * 1024;
-/** Hard ceiling on one hashed blob. */
 export const MAX_INSPECT_OCI_IMAGE_LAYOUT_BLOB_BYTES = 512 * 1024 * 1024;
-/** Hard ceiling on directory entries examined in one layout. */
 export const MAX_INSPECT_OCI_IMAGE_LAYOUT_ENTRIES = 65536;
-/** Hard ceiling on decoded index, manifest and layer descriptors in one layout. */
 export const MAX_INSPECT_OCI_IMAGE_LAYOUT_DESCRIPTORS = 1048576;
-/** Hard ceiling on config bytes expanded into image facts across one layout. */
 export const MAX_INSPECT_OCI_IMAGE_LAYOUT_CONFIG_BYTES = 512 * 1024 * 1024;
-/** Hard ceiling on descriptor text retained in the report across one layout. */
 export const MAX_INSPECT_OCI_IMAGE_LAYOUT_DESCRIPTOR_BYTES = 512 * 1024 * 1024;
-/** Hard ceiling on nested index depth. */
 export const MAX_INSPECT_OCI_IMAGE_LAYOUT_INDEX_DEPTH = 8;
 
-/** The per-call budgets of `inspect_oci_image_layout`. */
 export const OCI_IMAGE_LAYOUT_BUDGETS = {
   max_json_bytes: {
     minimum: 16,
@@ -83,11 +69,9 @@ export const OCI_IMAGE_LAYOUT_BUDGETS = {
 } as const satisfies Record<string, ParameterBudget>;
 export type OciImageLayoutBudget = keyof typeof OCI_IMAGE_LAYOUT_BUDGETS;
 
-/** The per-call budget that stopped an OCI image-layout inspection. */
 export const ociImageLayoutBudgetLimit =
   parameterBudgetLimitFor<OciImageLayoutBudget>(OCI_IMAGE_LAYOUT_BUDGETS);
 
-/** Descriptor media types this reader inventories without treating as unknown. */
 export const OCI_KNOWN_MEDIA_TYPES = [
   "application/vnd.oci.image.index.v1+json",
   "application/vnd.oci.image.manifest.v1+json",
@@ -124,19 +108,15 @@ const CONFIG_MEDIA_TYPES = new Set([
 
 const KNOWN_MEDIA_TYPES = new Set<string>(OCI_KNOWN_MEDIA_TYPES);
 
-/** Whether a descriptor media type is an image index (possibly nested). */
 export const isOciIndexMediaType = (mediaType: string): boolean =>
   INDEX_MEDIA_TYPES.has(mediaType);
 
-/** Whether a descriptor media type is an image manifest. */
 export const isOciManifestMediaType = (mediaType: string): boolean =>
   MANIFEST_MEDIA_TYPES.has(mediaType);
 
-/** Whether a descriptor media type is an image config. */
 export const isOciConfigMediaType = (mediaType: string): boolean =>
   CONFIG_MEDIA_TYPES.has(mediaType);
 
-/** Whether a descriptor media type is in this reader's known set. */
 export const isOciKnownMediaType = (mediaType: string): boolean =>
   KNOWN_MEDIA_TYPES.has(mediaType);
 
@@ -144,7 +124,6 @@ const SHA512_HEX_PATTERN = /^[a-f0-9]{128}$/u;
 
 type OciDigestAlgorithm = "sha256" | "sha512";
 
-/** Parsed descriptor digest, or undefined when the spelling is unsupported. */
 export const parseOciDigest = (
   value: string,
 ):
@@ -161,7 +140,6 @@ export const parseOciDigest = (
   return undefined;
 };
 
-/** Layout-relative blob path for a parsed digest. */
 export const ociBlobPath = (
   digest: Readonly<{ algorithm: string; hex: string }>,
 ): string => `blobs/${digest.algorithm}/${digest.hex}`;
@@ -179,7 +157,6 @@ export const OCI_IMAGE_LAYOUT_FINDING_KINDS = [
   "blob_oversize",
 ] as const;
 
-/** Bounded inspection of one OCI image-layout directory. */
 export const inspectOciImageLayoutInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to an OCI image-layout directory",
@@ -325,7 +302,6 @@ const findingSchema = z.strictObject({
   message: z.string().min(1),
 });
 
-/** Observed OCI image-layout inventory; digest mismatches stay findings. */
 export const ociImageLayoutSchema = z.strictObject({
   artifact: z.strictObject({
     path: z.string().min(1),

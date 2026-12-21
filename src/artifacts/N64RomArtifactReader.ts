@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import type { Readable } from "node:stream";
 
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
@@ -11,7 +12,7 @@ import {
   n64RomMemberBytes,
   n64RomSizeFailure,
   parseN64Rom,
-  swapN64Bytes,
+  swapOwnedN64Bytes,
   type N64ByteOrder,
   type N64RomMetadata,
 } from "../domain/n64Rom.js";
@@ -38,16 +39,8 @@ import {
   type PositionalArtifactEntry,
 } from "./PositionalArtifactReader.js";
 
-// A 64 KiB read holds whole v64 pairs and n64 words.
 const NORMALIZED_CHUNK_BYTES = 64 * 1024;
 
-/**
- * Nintendo 64 cartridge ROM. Header facts come from the domain parser.
- * `header.bin`, `ipl3.bin` and `program.z64` are stored ranges when the dump
- * is already big-endian. v64 and n64 dumps serve those same ranges after a
- * chunked byte-order swap so every entry is big-endian. Nothing is executed or
- * patched. A CRC mismatch stays a limitation.
- */
 export class N64RomArtifactReader extends PositionalArtifactReader<N64RomMetadata> {
   override readonly format = N64_FORMAT;
 
@@ -75,9 +68,6 @@ export class N64RomArtifactReader extends PositionalArtifactReader<N64RomMetadat
         initial.size,
         signal,
       );
-      // The member layout depends only on the size and byte order, so the
-      // allowance is charged from the first word before the checksum window
-      // is read and normalized.
       const magic = await readBytes(0, 4);
       this.assertOpen(signal);
       const order = n64ByteOrder(magic);
@@ -125,7 +115,6 @@ export class N64RomArtifactReader extends PositionalArtifactReader<N64RomMetadat
     };
   }
 
-  /** Refuse before allocation when the served members exceed the allowance. */
   #admitMembers(fileSize: number, order: N64ByteOrder): void {
     const expansionBudget =
       this.expandedBytes ?? artifactExpansionBudgetBytes(fileSize);
@@ -133,11 +122,6 @@ export class N64RomArtifactReader extends PositionalArtifactReader<N64RomMetadat
     admitArtifactExpansion(required, expansionBudget);
   }
 
-  /**
-   * Big-endian bytes for a v64 or n64 member. z64 members stay on the stored
-   * range. Header, IPL3 and `program.z64` each normalize their stored slice
-   * in aligned chunks.
-   */
   protected override entrySource(
     entry: PositionalArtifactEntry,
     carrier: StableRegularFileDescriptor,
@@ -160,9 +144,9 @@ export class N64RomArtifactReader extends PositionalArtifactReader<N64RomMetadat
     for (let position = entry.byteOffset; position < end;) {
       const length = Math.min(NORMALIZED_CHUNK_BYTES, end - position);
       onStateChange("pending");
-      let normalized: Uint8Array;
+      let normalized: Buffer;
       try {
-        if (signal.aborted) throw cancellationFailure(signal.reason);
+        if (isAborted(signal)) throw cancellationFailure(signal.reason);
         const stored = await readArtifactFileBytes(
           N64_FORMAT,
           handle,
@@ -171,7 +155,7 @@ export class N64RomArtifactReader extends PositionalArtifactReader<N64RomMetadat
           initial.size,
           signal,
         );
-        normalized = swapN64Bytes(stored, this.#order);
+        normalized = swapOwnedN64Bytes(stored, this.#order);
         onStateChange("idle");
       } catch (cause: unknown) {
         onStateChange("failed");
@@ -181,13 +165,9 @@ export class N64RomArtifactReader extends PositionalArtifactReader<N64RomMetadat
           throw artifactParseFailure(cause, signal);
         throw cause;
       }
-      if (signal.aborted) throw cancellationFailure(signal.reason);
+      if (isAborted(signal)) throw cancellationFailure(signal.reason);
       position += length;
-      yield Buffer.from(
-        normalized.buffer,
-        normalized.byteOffset,
-        normalized.length,
-      );
+      yield normalized;
     }
   }
 }

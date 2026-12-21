@@ -2,7 +2,6 @@ import { z } from "zod";
 
 import {
   browserAllowedOriginsSchema,
-  browserEndpointSchema,
   inspectorEndpointSchema,
   recordedBrowserObservationEndpointSchema,
 } from "../browserObservation.js";
@@ -105,7 +104,6 @@ export type ParsedRuntimeCapture =
       };
     });
 
-/** Authenticate one source before interpreting its runtime capture. */
 export const parseRuntimeCapture = (
   input: unknown,
   evidencePath: readonly (string | number)[],
@@ -327,8 +325,6 @@ const normalizeV8Inspection = (
     })),
   },
   workers: [],
-  // Route exclusions as CdpCaptureCompleteness does: denied locations are
-  // policy filtered, while invalid protocol values leave scripts unavailable.
   completeness: classifyBrowserCompleteness({
     policyFilteredSections: new Set(
       result.scripts.excluded.unsupported_location > 0 ? ["scripts"] : [],
@@ -426,10 +422,7 @@ const assertRuntimeParameters = (
       .object({
         target_id: z.string().min(1),
         include_script_sources: z.boolean(),
-        cdp_endpoint:
-          expected.kind === "browser"
-            ? recordedBrowserObservationEndpointSchema
-            : browserEndpointSchema,
+        cdp_endpoint: recordedBrowserObservationEndpointSchema,
         ...(expected.kind === "browser"
           ? { allowed_origins: browserAllowedOriginsSchema }
           : {}),
@@ -470,8 +463,6 @@ const scriptsComplete = (completeness: {
   !completeness.unavailable_sections.includes("scripts") &&
   completeness.dropped_events.scripts === 0;
 
-// Missing worker inventory cannot establish absence of a worker code asset,
-// even when the selected page's own script inventory is complete.
 const codeInventoryComplete = (completeness: BrowserCompleteness): boolean =>
   scriptsComplete(completeness) &&
   !completeness.unavailable_sections.includes("workers") &&

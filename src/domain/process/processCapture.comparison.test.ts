@@ -281,8 +281,6 @@ it("does not report timing ignored by one terminal trace source", () => {
       dimension: "terminal",
       left_at_ms: 50,
       right_at_ms: 60,
-      // The trace made the raw at_ms part of the question, so the field list
-      // names exactly that timing value and nothing else.
       fields: ["at_ms"],
       left: { kind: "raw" },
       right: { kind: "raw" },

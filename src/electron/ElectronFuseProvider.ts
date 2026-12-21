@@ -26,12 +26,10 @@ import { ELECTRON_FUSE_PROVIDER_IDENTITY } from "./ElectronFuseProviderIdentity.
 
 const OPERATION = "inspect_electron_fuses";
 
-/** Read packaged Electron fuse wires from one selected local file or app bundle. */
 export class ElectronFuseProvider implements ElectronFusePort {
   readonly identity = ELECTRON_FUSE_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
 
-  /** Retry the same failed descriptor owners, awaiting active reads first. */
   async close(): Promise<void> {
     try {
       await this.#resources.close();
@@ -75,7 +73,6 @@ export class ElectronFuseProvider implements ElectronFusePort {
       return ok(completed);
     } catch (cause: unknown) {
       const failure = electronFuseFailure(cause, input.path);
-      // Only this reader's completed physical outcome supplies partial fuse facts.
       const completion = artifactFileCompletion(cause);
       const report =
         completed ??

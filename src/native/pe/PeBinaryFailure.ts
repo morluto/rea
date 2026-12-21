@@ -25,28 +25,17 @@ interface PeBinaryInput {
 interface PeBinaryFailureOptions<Limit extends string> {
   readonly operation: string;
   readonly providerId: string;
-  /**
-   * The whole-file ceiling of the identity pass (`max_file_bytes` does not
-   * raise it), or an adjustable `max_file_bytes` parameter limit when
-   * `max_file_bytes` directly bounds the whole-file read.
-   */
   readonly fileCeiling:
     | { readonly name: string; readonly bytes: number }
     | { readonly parameterLimit: AnalysisParameterLimit };
-  /** The allowances the parser names in its `BinaryResourceFailure`; no other reaches these readers. */
   readonly limits?: readonly Limit[];
-  /** The control or recovery of the named allowance. */
   readonly limitRecovery?: (
     limit: Limit,
     failure: BinaryResourceFailure,
-  ) => ResourceConstraintRecovery & {
-    readonly limit?: AnalysisErrorOptions["limit"];
-  };
-  /** A verified report the failure keeps, such as one completed before final cleanup failed. */
+  ) => Parameters<typeof parseLimitConstraint>[3];
   readonly completed?: AnalysisPartialObservation;
 }
 
-/** Keep one PE error interpretation while preserving the provider's cleanup and partial facts. */
 export const projectPeBinaryFailure = <Limit extends string = never>(
   cause: unknown,
   input: PeBinaryInput,

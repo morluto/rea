@@ -93,7 +93,6 @@ export const resultFor = (
   }
 };
 
-/** Chrome's browser-socket reply shape, mirroring the fake's `/json/version`. */
 const browserVersionResult = () => ({
   protocolVersion: "1.3",
   product: "FakeChrome/1.0",

@@ -23,7 +23,6 @@ import { applicationGraphSummaryProducers } from "./JavaScriptApplicationEvidenc
 
 const OPERATION = "reconcile_javascript_runtime" as const;
 
-/** Derive a combined JAG from verified static and passive-runtime Evidence. */
 export const reconcileJavaScriptRuntimeEvidence = (
   rawInput: unknown,
   lookup?: EvidenceLookup,

@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import type { FileHandle } from "node:fs/promises";
 
 import { OwnedFileHandle } from "./OwnedFileHandle.js";
@@ -18,7 +19,6 @@ type CompletedRegularFileOutcome<Value> = Extract<
   { readonly kind: "completed" }
 >;
 
-/** Physical operation origin kept separate from caller-provided error values. */
 export class OwnedRegularFileOperationFailure extends Error {
   readonly _tag: string = "OwnedRegularFileOperationFailure";
 
@@ -28,7 +28,6 @@ export class OwnedRegularFileOperationFailure extends Error {
   }
 }
 
-/** Cancellation after confirmed close, retaining the completed physical read. */
 export class RegularFileCancelled<Value = unknown> extends Error {
   readonly _tag = "RegularFileCancelled";
   readonly outcome: CompletedRegularFileOutcome<Value>;
@@ -51,7 +50,6 @@ export class RegularFileCancelled<Value = unknown> extends Error {
   }
 }
 
-/** A failed close transfers its exact descriptor owner and operation outcome. */
 export interface RegularFileCleanupFacts<Value = unknown> {
   readonly path: string;
   readonly owner: OwnedFileHandle;
@@ -64,7 +62,6 @@ export interface RegularFileCleanupFacts<Value = unknown> {
     | undefined;
   readonly completionCancellation?: { readonly reason: unknown } | undefined;
   readonly operationFailure?: OwnedRegularFileOperationFailure | undefined;
-  /** Lease returned by the close hook, when the hook retained one. */
   readonly retainedClose?: unknown;
 }
 
@@ -76,7 +73,6 @@ export class RegularFileCleanupFailure<Value = unknown> extends Error {
   readonly retention: NonNullable<RegularFileCleanupFacts["retention"]>;
   readonly completionCancellation: { readonly reason: unknown } | undefined;
   readonly operationFailure: OwnedRegularFileOperationFailure | undefined;
-  /** Lease returned by the close hook, when the hook retained one. */
   readonly retainedClose: unknown;
 
   constructor(facts: RegularFileCleanupFacts<Value>) {
@@ -113,11 +109,9 @@ export class RegularFileCleanupFailure<Value = unknown> extends Error {
 
 export interface OwnedFileOperationOptions {
   readonly signal?: AbortSignal;
-  /** Return the lease this owner retains so the failure can clear with it. */
   readonly retainFailedClose?: (owner: OwnedFileHandle) => unknown;
 }
 
-/** Read only cancellation facts recorded by the operation or its final close. */
 export const regularFileCancellation = (
   cause: unknown,
 ): { readonly reason: unknown } | undefined => {
@@ -148,7 +142,6 @@ export interface OwnedRegularFileOptions extends OwnedFileOperationOptions {
   readonly symlinks?: "follow" | "reject";
 }
 
-/** Run an operation while one admitted descriptor and its cleanup owner stay together. */
 export const withOwnedRegularFile = async <Value>(
   path: string,
   options: OwnedRegularFileOptions,
@@ -177,7 +170,6 @@ export const withOwnedRegularFile = async <Value>(
   );
 };
 
-/** Own an already admitted descriptor through its operation and final close. */
 export const withOwnedFileHandle = async <Value>(
   path: string,
   owner: OwnedFileHandle,
@@ -208,11 +200,9 @@ export const withOwnedFileHandle = async <Value>(
             cause: operationFailure.operationCause,
           };
     const completionCancellation =
-      outcome.kind === "completed" && options.signal?.aborted === true
+      outcome.kind === "completed" && isAborted(options.signal)
         ? { reason: options.signal.reason }
         : undefined;
-    // Retain the physical read outcome even if the caller cancelled during
-    // close: consumers may need completed observations such as a file digest.
     const retention = retainOwner(options.retainFailedClose, owner);
     throw new RegularFileCleanupFailure({
       path,
@@ -226,7 +216,7 @@ export const withOwnedFileHandle = async <Value>(
     });
   }
   if (outcome.kind === "failed") throw outcome.cause;
-  if (options.signal?.aborted === true)
+  if (isAborted(options.signal))
     throw new RegularFileCancelled(path, owner, {
       outcome,
       reason: options.signal.reason,

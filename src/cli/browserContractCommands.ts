@@ -1,7 +1,6 @@
 import type { z } from "zod";
 
 import type { BrowserObservationPort } from "../ports/BrowserObservationPort.js";
-import { createBrowserObservationProvider } from "../composition/browserObservation.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { Evidence } from "../domain/evidence.js";
 import type { Result } from "../domain/result.js";
@@ -13,11 +12,6 @@ import {
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
 import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
 
-/**
- * The CLI spelling shared by browser commands that select one CDP page
- * target: `<endpoint> <targetId>`, then the contract's scope and deadline
- * options.
- */
 export const browserTargetProjection = {
   positionals: ["cdp_endpoint", "target_id"],
   fields: {
@@ -27,10 +21,14 @@ export const browserTargetProjection = {
   },
 } as const;
 
-/**
- * Admit the contract input, then run one browser observation with a
- * disposable provider whose close the command awaits.
- */
+export const createCliBrowserProvider = async (
+  environment?: Readonly<Record<string, string | undefined>>,
+): Promise<BrowserObservationPort> => {
+  const { createBrowserObservationProvider } =
+    await import("../composition/browserObservation.js");
+  return createBrowserObservationProvider(undefined, environment);
+};
+
 export const observeThroughBrowser =
   <Schema extends z.ZodType>(
     contract: { readonly name: string; readonly inputSchema: Schema },
@@ -45,7 +43,7 @@ export const observeThroughBrowser =
     if (!admitted.ok) return browserCliError(admitted.error);
     const input = admitted.value as z.output<Schema>;
     const { signal } = context;
-    const provider = createBrowserObservationProvider();
+    const provider = await createCliBrowserProvider();
     return finishAnalysisCommand(
       () => run(provider, input, { signal }),
       {

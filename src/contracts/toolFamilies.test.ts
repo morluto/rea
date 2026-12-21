@@ -16,7 +16,6 @@ import type {
   managedWorkflowOutputSchemas,
 } from "./toolOutputSchemaGroups.js";
 
-// Catalog resolution must retain the exact schema owned by each named family.
 expectTypeOf(
   toolContract("inspect_native_instruction").outputSchema,
 ).toEqualTypeOf<typeof officialOutputSchemas.inspect_native_instruction>();

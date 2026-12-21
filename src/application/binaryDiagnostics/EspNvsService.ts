@@ -72,7 +72,6 @@ const createNvsEvidence = (
     },
   );
 
-/** Shared caller validation, output parsing, and Evidence provenance for CLI/MCP. */
 export class EspNvsService extends BinaryDiagnosticService<EspNvsPort> {
   async inspect(
     rawInput: unknown,

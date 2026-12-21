@@ -33,8 +33,6 @@ it("delivers typed tool failures without violating the advertised success schema
       expect(JSON.stringify(diagnostic), request.name).toContain(
         JSON.stringify(missing).slice(1, -1),
       );
-    // The diagnostic travels once, as text, so the advertised success schema
-    // never sees it.
     expect(reply.isError, request.name).toBe(true);
     expect(reply.structuredContent, request.name).toBeUndefined();
   }

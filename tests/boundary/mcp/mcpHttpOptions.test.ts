@@ -227,6 +227,40 @@ processTest(
 );
 
 describe("MCP_HOST and MCP_PORT", () => {
+  it.each([
+    "https://localhost",
+    "localhost:3000",
+    "user@host",
+    "local host",
+    "[::1]",
+  ])("rejects a malformed listener host %j in both input paths", (host) => {
+    expect(parseMcpHttpEndpoint({ MCP_HOST: host })).toMatchObject({
+      ok: false,
+      error: { settings: [{ setting: "MCP_HOST" }] },
+    });
+    expect(parseMcpHttpArguments(["--http", "--host", host])).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("--host"),
+    });
+  });
+
+  it.each([
+    "::1",
+    "REA.LAN",
+    "bücher.example",
+    "0:0:0:0:0:0:0:1",
+    "fe80::1%eth0",
+  ])("preserves the listener spelling of %j", (host) => {
+    expect(parseMcpHttpEndpoint({ MCP_HOST: ` ${host} ` })).toMatchObject({
+      ok: true,
+      value: { host },
+    });
+    expect(parseMcpHttpArguments(["--http", "--host", ` ${host} `])).toEqual({
+      ok: true,
+      host,
+    });
+  });
+
   it("defaults to loopback and an ephemeral port", () => {
     expect(parseMcpHttpEndpoint({})).toEqual({
       ok: true,

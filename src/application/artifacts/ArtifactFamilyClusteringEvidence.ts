@@ -23,7 +23,6 @@ import {
   resolveArtifactInventoryEvidence,
 } from "./ArtifactInventorySources.js";
 
-/** Resolve and authenticate the inventory selected by one labelled member. */
 export const resolveArtifactFamilyClusteringEvidence = async (
   input: EvidenceInput,
   lookup: EvidenceLookup | undefined,
@@ -63,7 +62,6 @@ export interface ArtifactFamilyClusteringSources {
   readonly parameters: Readonly<Record<string, number>>;
 }
 
-/** Admit the roster once, then resolve every member through the shared source owner. */
 export const resolveArtifactFamilyClusteringSources = async (
   input: unknown,
   lookup: EvidenceLookup | undefined,
@@ -125,7 +123,6 @@ export const resolveArtifactFamilyClusteringSources = async (
   }
 };
 
-/** Retain the complete selected result and source closure before delivery projection. */
 export const artifactFamilyClusteringExecution = (
   sources: ArtifactFamilyClusteringSources,
 ): Result<InvestigationWorkflowExecution, AnalysisError> => {

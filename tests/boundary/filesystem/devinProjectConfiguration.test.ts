@@ -85,7 +85,6 @@ it("selects the highest Devin file and replaces the whole server definition (#15
     server("shared"),
   );
 
-  // The nested shared file outranks the repository root’s local file.
   await writeConfiguration(rootLocal, {
     mcpServers: { rea: server("root-local") },
   });

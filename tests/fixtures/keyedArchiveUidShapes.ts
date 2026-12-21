@@ -4,11 +4,7 @@ import {
   readBinaryPlistObjectTableLayout,
 } from "./binaryPlistObjectTable.js";
 
-/** Authored UID-shaped dictionaries coexist with actual binary type-8 records. */
 export const binaryKeyedArchiveUidShapes = (): Buffer => {
-  // plist's builder treats a sole UID key as a typed record. Encode ordinary
-  // dictionaries under same-width placeholder keys, then change only those
-  // serialized string records; dictionary markers and references stay intact.
   const bytes = Buffer.from(
     buildBinary({
       $archiver: "NSKeyedArchiver",

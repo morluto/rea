@@ -24,7 +24,12 @@ const command = vi.hoisted(() => {
   const events: string[] = [];
   let helpers = new Map<
     string,
-    HelperRequest & { gate: Promise<void>; release: () => void }
+    HelperRequest & {
+      gate: Promise<void>;
+      release: () => void;
+      finalized: Promise<void>;
+      finalize: () => void;
+    }
   >();
   let started: Promise<void>;
   let acknowledge: () => void;
@@ -45,9 +50,19 @@ const command = vi.hoisted(() => {
           const gate = new Promise<void>((resolve) => {
             release = resolve;
           });
+          let finalize!: () => void;
+          const finalized = new Promise<void>((resolve) => {
+            finalize = resolve;
+          });
           return [
             JSON.stringify(request.arguments),
-            { ...request, gate, release },
+            {
+              ...request,
+              gate,
+              release,
+              finalized,
+              finalize,
+            },
           ];
         }),
       );
@@ -56,10 +71,13 @@ const command = vi.hoisted(() => {
     release() {
       for (const helper of helpers.values()) helper.release();
     },
-    releaseHelper(pid: number) {
-      const helper = helpers.get(JSON.stringify([String(pid)]));
-      if (helper === undefined) throw new Error(`Unexpected helper PID ${pid}`);
+    releaseRequest(args: readonly string[]) {
+      const key = JSON.stringify(args);
+      const helper = helpers.get(key);
+      if (helper === undefined)
+        throw new Error(`Unexpected helper request ${key}`);
       helper.release();
+      return helper.finalized;
     },
     remove(path: string) {
       if (path.includes("rea-process-token-")) {
@@ -103,6 +121,7 @@ const command = vi.hoisted(() => {
         };
       } finally {
         events.push(`finalized:${request}`);
+        helper.finalize();
       }
     },
   };
@@ -134,7 +153,10 @@ vi.mock("./ExecFileOutput.js", async (importOriginal) => ({
 }));
 
 import { ProcessOwnershipInspectionCancelled } from "./ProcessInspectionCancellation.js";
-import { createDarwinProcessRunTokenReader } from "./DarwinProcessRunTokenReader.js";
+import {
+  createDarwinProcessRunTokenReader,
+  DarwinProcessOwnershipInspectionError,
+} from "./DarwinProcessRunTokenReader.js";
 
 const createReader = () =>
   createDarwinProcessRunTokenReader({
@@ -145,6 +167,27 @@ const createReader = () =>
     },
     environment: {},
   });
+
+it("checks the packaged reader again after a repair without invoking Swift", async () => {
+  const unavailable = new PackagedDarwinHelperError(
+    "rea-process-token-reader",
+    new Error("missing execute permission"),
+  );
+  vi.mocked(findPackagedDarwinHelper)
+    .mockImplementationOnce(() => {
+      throw unavailable;
+    })
+    .mockImplementationOnce((path) => path);
+  command.configure([]);
+  const reader = createDarwinProcessRunTokenReader({ environment: {} });
+  try {
+    await expect(reader.checkPrerequisites()).rejects.toBe(unavailable);
+    await reader.checkPrerequisites();
+    expect(command.events).toEqual([]);
+  } finally {
+    await reader.close();
+  }
+});
 
 it("uses the packaged reader without compiling or cleaning up the package file", async () => {
   const executable = fileURLToPath(
@@ -177,6 +220,64 @@ it("uses the packaged reader without compiling or cleaning up the package file",
     await Promise.allSettled([reading, reader.close()]);
   }
 });
+
+it.each(["Swift compiler", "macOS SDK"] as const)(
+  "keeps the %s lookup failure when cancellation stops the other lookup",
+  async (failedLookup) => {
+    const compilerArgs = ["--find", "swiftc"];
+    const sdkArgs = ["--show-sdk-path"];
+    const [failedArgs, cancelledArgs] =
+      failedLookup === "Swift compiler"
+        ? [compilerArgs, sdkArgs]
+        : [sdkArgs, compilerArgs];
+    const diagnostic = `fixture ${failedLookup} lookup failed`;
+    const failure = Object.assign(new Error("xcrun exited"), {
+      stdout: "",
+      stderr: diagnostic,
+      code: 1,
+    });
+    const reason = { source: "caller" };
+    const controller = new AbortController();
+    command.configure([
+      { arguments: failedArgs, failure },
+      {
+        arguments: cancelledArgs,
+        failure: new ProcessOwnershipInspectionCancelled(reason),
+      },
+    ]);
+    const reader = createDarwinProcessRunTokenReader({
+      compiler: { kind: "xcrun", executable: "/usr/bin/xcrun" },
+      environment: {},
+    });
+    const discovery = reader.checkPrerequisites(controller.signal);
+    try {
+      await awaitAcknowledgement(
+        command.waitUntilStarted(),
+        discovery,
+        "both toolchain lookups",
+      );
+      await awaitAcknowledgement(
+        command.releaseRequest(failedArgs),
+        discovery,
+        "failed lookup finalization",
+      );
+      controller.abort(reason);
+      await command.releaseRequest(cancelledArgs);
+      await expect(discovery).rejects.toBeInstanceOf(
+        DarwinProcessOwnershipInspectionError,
+      );
+      await expect(discovery).rejects.toMatchObject({
+        origin: "physical",
+        cause: failure,
+        capturedOutput: { stderr: diagnostic, exit_code: 1 },
+        cancellation: { reason },
+      });
+    } finally {
+      command.release();
+      await Promise.allSettled([discovery, reader.close()]);
+    }
+  },
+);
 
 it.each(["queued", "prepared"])(
   "cancels a %s packaged read before launch during close",
@@ -320,13 +421,13 @@ it("drains mixed token read outcomes and retries only the failed root removal", 
     );
     closing = reader.close();
     void closing.catch(() => undefined);
-    command.releaseHelper(124);
+    await command.releaseRequest(["124"]);
     await expect(failed).rejects.toBe(helperFailure);
     expect(command.events).not.toContainEqual(
       expect.stringMatching(/^remove:/u),
     );
 
-    command.releaseHelper(123);
+    await command.releaseRequest(["123"]);
     await expect(successful).resolves.toEqual(
       new Map([[123, { state: "readable", runId: "run" }]]),
     );

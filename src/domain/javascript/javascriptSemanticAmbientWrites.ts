@@ -63,11 +63,6 @@ import {
 } from "./javascriptSemanticProjectedSources.js";
 import { isIntrinsicTypedArrayConstruction } from "./javascriptSemanticTypedArrays.js";
 
-/**
- * Own static methods of `Object` and `Reflect` in the language. A native one
- * ignores its receiver; any other member, including one `Object` inherits
- * from `Function.prototype`, may be user code that receives the constructor.
- */
 const NATIVE_STATIC_METHODS: ReadonlyMap<string, ReadonlySet<string>> = new Map(
   [
     [
@@ -119,7 +114,6 @@ const NATIVE_STATIC_METHODS: ReadonlyMap<string, ReadonlySet<string>> = new Map(
   ],
 );
 
-/** Global self references retain object identity, rather than adding a property. */
 const canonicalAmbientPath = (
   path: readonly (string | null)[],
 ): readonly (string | null)[] => {
@@ -147,7 +141,6 @@ const intrinsicPrototypeRead = (
   return t.isNode(target) && !t.isSpreadElement(target) ? target : undefined;
 };
 
-/** A normalized native inspection neither retains its target nor uses extra arguments. */
 const isReadOnlyPrototypeInspection = (
   invocation: JavaScriptIntrinsicInvocation | undefined,
 ): boolean =>
@@ -161,7 +154,6 @@ const retainedAmbientEffects = new WeakMap<
   Map<t.Node | undefined, Set<string>>
 >();
 
-/** Retain canonical ambient effects once, whether discovered by syntax or receiver expansion. */
 export const retainSemanticAmbientEffect = (
   state: JavaScriptSemanticAnalysisState,
   kind: "write" | "escape",
@@ -186,14 +178,8 @@ export const retainSemanticAmbientEffect = (
   return true;
 };
 
-/** Undefined means a cyclic or conflicting projection can select any depth. */
 type AmbientProjection = AmbientPath | undefined;
 
-/**
- * Select the stored value an object's reference store exposes to a projection,
- * or null when the store cannot reach it. A shorter projection only reaches
- * stored children when the query covers escaped contents.
- */
 const storedValueProjection = (
   suffix: AmbientProjection,
   source: SemanticIterationSource,
@@ -246,7 +232,6 @@ type AmbientIdentityUnknownReason =
 
 interface AmbientResolution {
   readonly paths: readonly AmbientPath[];
-  /** Tentative identities usable only to guard native iteration. */
   readonly spreadEffectPaths?: readonly AmbientPath[];
   readonly callerPaths: readonly AmbientPath[];
   readonly ownership: "local" | "ambient" | "unknown";
@@ -302,7 +287,6 @@ interface WidenedSummarySlot {
   readonly bit: number;
 }
 
-/** Index covered roots in the direction queried by the live walk. */
 class WidenedSummaryCoverage {
   readonly #roots = new WeakMap<t.Node, Map<number, number>>();
   #nextSlot = 0;
@@ -371,26 +355,17 @@ type ReceiverWalk =
       readonly initializers: QueuedInitializersByBinding;
     };
 
-/**
- * Follow local object identities without equating shallow copies with their
- * sources. Writes select aliases at their capture; uncertain execution order
- * retains possible initializers. Intrinsic reads stay strict.
- */
 export const createAmbientPathResolver = (
   state: JavaScriptSemanticAnalysisState,
   possibleWrites: boolean,
   facts?: AmbientReferenceFacts,
 ) => {
   const cached = new WeakMap<t.Node, AmbientResolution>();
-  // Member syntax is fixed for this AST across reference-store worklist
-  // rounds. Identity resolution still uses the current store facts.
   const memberPaths = new WeakMap<
     t.Node,
     ReturnType<typeof electronMemberPath>
   >();
   const returnedReferences = createSemanticReturnedReferences(state);
-  // Group values are read at their own sites. Once reference stores settle,
-  // their any-depth effects are independent of the outer capture and suffix.
   const coverage = new WidenedSummaryCoverage();
   const widenedEffects = new WeakMap<WidenedStoreGroup, WidenedStoreEffects>();
   const widenedEscapes = new WeakMap<WidenedStoreGroup, WidenedStoreEffects>();
@@ -425,10 +400,6 @@ export const createAmbientPathResolver = (
     let hasLocalIdentity = false;
     let projectedSpread = false;
     const unknownReasons = new Set<AmbientIdentityUnknownReason>();
-    // The caller's write site selects initializers for the written target.
-    // Reads reached through an initializer occur at their own position.
-    // Initializers sharing a binding and projection are taken once, even
-    // when a cycle reaches that binding at many different reads.
     type PendingGroup = { readonly group: WidenedStoreGroup };
     const pending: (Pending | QueuedInitializers | PendingGroup)[] = [];
     if (summary === undefined)
@@ -459,16 +430,8 @@ export const createAmbientPathResolver = (
         return next.items[next.remaining];
       }
     };
-    // A receiver query reports the objects a write to `node` mutates, as
-    // projections that still end at the written key. Once a step consumes that
-    // key, the item denotes the value read from the written slot. Replacing
-    // the slot does not mutate that value or the containers it was read from.
     const admitted = (suffix: AmbientProjection): boolean =>
       receiver === undefined || suffix?.length !== 0;
-    // Join projections at their producing expression, rather than enumerating
-    // alias histories. Each key can only widen to a wildcard, and conflicting
-    // depths widen to unknown, so diamonds and cycles have finite state.
-    // Null marks a fully widened root. An absent entry has not been visited.
     const expanded =
       receiver?.kind === "widened"
         ? receiver.expanded
@@ -478,11 +441,7 @@ export const createAmbientPathResolver = (
         ? new WeakMap<t.Node, AmbientPath | null>()
         : expanded;
     const queuedGroups = new Set<WidenedStoreGroup>();
-    // Apply summaries in worklist order. A completed summary dominates later
-    // visits to its roots just as expanding them at any depth would.
     const activeSummaries = new Map<number, number>();
-    // Array-receiver reads filter stores at their capture. Tentative spread
-    // reads can restore a finite prototype path from an any-depth projection.
     const summarizeGroups =
       summary === undefined &&
       observes !== "array-receiver" &&
@@ -500,8 +459,6 @@ export const createAmbientPathResolver = (
     ): void => {
       if (!admitted(suffix)) return;
       continued = true;
-      // A fully widened root cannot gain a new fact from another widened read.
-      // Keep the continuation for coverage even when no expansion is needed.
       if (suffix === undefined) {
         const root = memberPaths.get(node)?.root;
         if (
@@ -526,8 +483,6 @@ export const createAmbientPathResolver = (
           canonical = ["global", canonical[1] ?? null, ...canonical.slice(4)];
           continue;
         }
-        // An unknown key may select a global self reference as well as a
-        // distinct property. Retain both possible object identities for writes.
         if (
           !possibleWrites ||
           canonical[0] !== "global" ||
@@ -587,9 +542,6 @@ export const createAmbientPathResolver = (
           memberPaths.set(current.node, memberPath);
         }
         const { root, members } = memberPath;
-        // A settled dispatch and source-local return graph can be folded
-        // into the shared traversal. Keep effect-sensitive captures on the
-        // live frontier, including the array-receiver check of iterator calls.
         const isCall =
           t.isCallExpression(root) || t.isOptionalCallExpression(root);
         const callee = possibleWrites
@@ -632,9 +584,6 @@ export const createAmbientPathResolver = (
           : expansions.get(root);
         if (previous !== undefined) {
           const previousCaptures = expansionCaptures?.get(root);
-          // Multiple aliases may choose the same slot at different reads.
-          // Widen the timing once to the factory read instead of keeping paths
-          // for each alias history. Widened projections drop earlier bounds.
           if (!sameCaptures(previousCaptures, capturedSelections))
             capturedSelections = undefined;
           const captureWidened =
@@ -671,7 +620,6 @@ export const createAmbientPathResolver = (
         expansionCaptures?.set(root, capturedSelections);
         if (suffix === undefined || suffix.includes(null))
           unknownReasons.add("widened-projection");
-        // A widened projection is a possible write, never proof of an intrinsic.
         if (suffix === undefined && !possibleWrites) continue;
         const continueWith = (node: t.Node, path: AmbientProjection = suffix) =>
           queue(
@@ -689,8 +637,6 @@ export const createAmbientPathResolver = (
           );
         const continueReturned = (callee: t.Node, path: AmbientProjection) => {
           const returned = returnedReferences(callee);
-          // Returned references retain possible source-local values, not a
-          // completeness proof for every runtime callable alternative.
           unknownReasons.add("unresolved-call");
           for (const source of returned.references)
             continueWith(
@@ -723,7 +669,6 @@ export const createAmbientPathResolver = (
           if (receiver?.kind === "widened") receiver.visit(root);
           if (receiver?.kind === "finite" && suffix !== undefined)
             receiver.visit(root, suffix);
-          // The allocation owns itself; a projected child needs its own proof.
           if (suffix?.length === 0) {
             hasLocalIdentity = true;
             resolvedIdentity = true;
@@ -751,8 +696,6 @@ export const createAmbientPathResolver = (
               );
               if (stored !== null) queue(source.node, stored, true);
             }
-            // Receiver indexing subscribes to these values' shared traversal.
-            // Other queries still apply their own timing and observation mode.
             if (receiver === undefined)
               for (const group of widened) {
                 if (queuedGroups.has(group)) continue;
@@ -800,8 +743,6 @@ export const createAmbientPathResolver = (
           }
         }
         if (t.isIdentifier(root)) {
-          // The wrapper module object is distinct from globalThis.module. Keep
-          // its identity through the same alias/projection owner used for writes.
           if (isUnshadowedGlobal(root, state, "module")) {
             retain(["commonjs-module", ...(suffix ?? [])]);
             resolvedIdentity = true;
@@ -827,10 +768,6 @@ export const createAmbientPathResolver = (
           const selected = atRead?.binding ?? binding;
           if (possibleWrites && atRead?.hasDefiniteInitializer === false)
             unknownReasons.add("unresolved-value");
-          // A directly invoked function's parameter starts as its argument,
-          // which therefore did not escape at the call. It depends on this
-          // read, so it is queued here rather than with the binding's
-          // initializers.
           const argument = possibleWrites
             ? semanticDirectInvocationArgument(root, binding, state)
             : undefined;
@@ -878,8 +815,6 @@ export const createAmbientPathResolver = (
             for (const initializer of initializers) {
               if (semanticReferenceSourcesInactive(initializer, state))
                 continue;
-              // Pattern assignments share the source selection owner with member
-              // effects: copying a container preserves its children, not itself.
               const path = semanticCopiedReferencePath(
                 initializer,
                 suffix ?? [null],
@@ -931,8 +866,6 @@ export const createAmbientPathResolver = (
             queued = { items, capturedSelections, remaining: items.length };
             bySuffix.set(suffixKey, queued);
           }
-          // Taken items still count as queued for this read: requeued, they
-          // would have been the same no-op revisits.
           if (queued.items.length > 0) {
             continued = true;
             pending.push(queued);
@@ -965,9 +898,6 @@ export const createAmbientPathResolver = (
           );
           continue;
         }
-        // A call that may return a native array iterator can reach the
-        // shared prototype through a prototype projection. Its ordinary
-        // return alternatives still pass through the same alias walk.
         if (
           receiver === undefined &&
           observes !== "array-receiver" &&
@@ -1020,12 +950,10 @@ export const createAmbientPathResolver = (
           continue;
         }
         const key = suffix?.[0];
-        // Container escapes reuse the finite worklist, including alias cycles.
         if (escapedContents && suffix?.length === 0) {
           if (t.isObjectExpression(root)) {
             for (const property of root.properties)
               if (t.isSpreadElement(property))
-                // A fresh copy exposes selected children, not its source container.
                 continueWith(property.argument, [null]);
               else if (
                 t.isObjectProperty(property) &&
@@ -1117,8 +1045,6 @@ export const createAmbientPathResolver = (
                   unwrapJavaScriptExpression(source.node).node,
                 )
               ) {
-                // Follow the selected source slot of a fresh array. A
-                // borrowed iterator can still expose the source itself.
                 const path = [
                   ...source.path.map((part) =>
                     part === null || typeof part === "object"
@@ -1142,8 +1068,6 @@ export const createAmbientPathResolver = (
                 continue;
               }
               continueWith(source.node, remaining);
-              // Native iteration depends on the effects being collected here.
-              // A spread may expose its receiver or any of its children.
               if (source.iterableFallbackPath !== undefined)
                 continueWith(source.node, [null, ...remaining]);
             }
@@ -1162,13 +1086,10 @@ export const createAmbientPathResolver = (
       }
     }
     const paths = [...result.values()];
-    // A separate walk cannot let a tentative selection mask an ordinary one
-    // in the identity cache, or publish unrelated tentative ambient paths.
     if (summaryWalk !== undefined)
       summary?.retain({
         frontier: summaryWalk.frontier,
         slot: coverage.register(summaryWalk.roots.keys()),
-        // The summary owns the canonical keys produced by retain().
         paths: result,
         unknownReasons: [...unknownReasons],
         projectedSpread,
@@ -1211,7 +1132,6 @@ interface WidenedReceivers {
   readonly successors: Set<WidenedReceivers>;
   readonly expanded: WeakMap<t.Node, AmbientPath | null>;
   readonly initializers: QueuedInitializersByBinding;
-  /** Store values are seeds of a separate traversal from the receivers. */
   readonly values?: WidenedReceivers;
   readonly seeded: Set<SemanticIterationSource>;
   active: boolean;
@@ -1232,16 +1152,6 @@ const widenedReceivers = (values?: WidenedReceivers): WidenedReceivers => ({
   active: false,
 });
 
-/**
- * An any-depth receiver selects every stored value at each allocation it
- * reaches. Resolve that traversal once and attach a shared set of stores to
- * the reached allocations. Publish only new sources and new reachability.
- *
- * A region is seeded either by a receiver that widened at a particular read
- * or by the values of a group of widened stores. When a region reads another
- * group, only its subscribers flow into that group's value traversal. The
- * group's original receiver seed may be upstream and is not read back.
- */
 function* indexAmbientReferenceStoresSteps(
   sources: readonly SemanticIterationSource[],
   stores: WeakMap<t.Node, AmbientStoredReferences>,
@@ -1320,8 +1230,6 @@ function* indexAmbientReferenceStoresSteps(
       region.active = true;
       for (const source of region.sources) seed(values, source);
     }
-    // A read at this root selects the group's stored values. It does not
-    // traverse the seed that originally widened, which may be upstream.
     for (const dependent of users.finite.keys()) add(values, dependent);
     for (const dependent of users.widened) link(dependent, values);
   };
@@ -1373,8 +1281,6 @@ function* indexAmbientReferenceStoresSteps(
           ? path
           : joinSemanticPropertyPaths(previous, path);
       if (joined === undefined) {
-        // Conflicting projections across fixpoint rounds widen this store
-        // slot, without asserting that its target read this allocation wide.
         let region = widenedAtSlot.get(node);
         if (region === undefined) {
           region = widenedReceivers(widenedReceivers());
@@ -1400,12 +1306,6 @@ function* indexAmbientReferenceStoresSteps(
   }
 }
 
-/**
- * Index source-local writes through ambient identities and stable aliases.
- * The shared invocation owner resolves intrinsic aliases, bind/call/apply and
- * literal argument spreads. Runtime reachability and arbitrary call effects
- * remain unevaluated; a visible possible write is sufficient.
- */
 export function* indexJavaScriptAmbientWritesSteps(
   program: t.Program,
   state: JavaScriptSemanticAnalysisState,
@@ -1428,7 +1328,6 @@ export function* indexJavaScriptAmbientWritesSteps(
     readonly node: t.CallExpression | t.OptionalCallExpression;
     readonly arguments: readonly t.Node[];
   }[] = [];
-  // Object/Reflect static calls, settled once every ambient write is known.
   const staticReceivers: {
     node: t.Node;
     target: t.Node;
@@ -1444,9 +1343,6 @@ export function* indexJavaScriptAmbientWritesSteps(
         : undefined;
     },
   });
-  // Resolve captures after the scan has observed every opaque site. Unlike
-  // invocation classification, interpreting the ambient return form is only
-  // needed by the post-scan walk.
   const settledCalls = new WeakMap<
     t.CallExpression | t.OptionalCallExpression,
     ReturnType<AmbientReferenceFacts["callResult"]>
@@ -1505,7 +1401,6 @@ export function* indexJavaScriptAmbientWritesSteps(
     (root, kind, writeSite) => {
       if (kind === "opaque-call") return [];
       observeWriteSite?.(writeSite);
-      // Reassigning a local alias changes the binding, not the referenced object.
       if (kind === "binding")
         return t.isIdentifier(root) &&
           isUnshadowedGlobal(root, state, root.name)
@@ -1520,7 +1415,6 @@ export function* indexJavaScriptAmbientWritesSteps(
           if (source.kind === "reference-store") storedReferences.push(source);
         }
       }
-      // Resolve identities after the traversal has collected every local store.
       const id = targets.push({ node: root, capture: writeSite }) - 1;
       return [["pending-target", String(id)]];
     },
@@ -1532,7 +1426,6 @@ export function* indexJavaScriptAmbientWritesSteps(
     },
     (node, invocation) => {
       observeOpaqueInvocation?.(node);
-      // Escaping objects can change contents without replacing their identity.
       const retainEscape = (target: t.Node, browserReceiver = false) => {
         escapes.push({ target, node, browserReceiver });
       };
@@ -1594,8 +1487,6 @@ export function* indexJavaScriptAmbientWritesSteps(
   );
   for (const node of state.escapingThrows)
     escapes.push({ node, target: node.argument, browserReceiver: false });
-  // Keep publication ordered and allow the worker to observe cancellation
-  // between sites even after the reference-store worklist has settled.
   for (const source of storedReferences) {
     yield;
     if (source.target === undefined) continue;
@@ -1652,9 +1543,6 @@ export function* indexJavaScriptAmbientWritesSteps(
         retainSemanticAmbientEffect(state, "write", prototype, node);
     }
   }
-  // Settle other ambient effects first. A syntactic resolver call is safe only
-  // if no write or opaque escape can replace its native member before this
-  // invocation; ambiguous execution order remains conservative.
   const resolverReceivers: typeof escapes = [];
   for (const effect of escapes) {
     yield;
@@ -1709,21 +1597,12 @@ export function* indexJavaScriptAmbientWritesSteps(
       continue;
     retainEscapeEffect(effect);
   }
-  // A native static method ignores its receiver. A source write or escape
-  // that may replace the method before this call makes it user code, which
-  // receives the constructor. (Its prototype chain is not consulted: the
-  // method is an own property.)
   for (const { node, target, method } of staticReceivers) {
     yield;
     if (ambientPathMayObserveAt(state, node, ["global", ...method], "contents"))
       retainEscapeEffect({ node, target, browserReceiver: false });
     else state.retainedGlobalCallReceivers.add(target);
   }
-  // Validate the normalized dispatch at its intrinsic captures. A rejected
-  // call can expose a helper used by an earlier textual call in a deferred
-  // activation. Recheck provisional reads once after publishing those escapes.
-  // If that pass adds another relevant effect, conservatively retain the
-  // remaining escapes instead of rescanning the whole source to a fixed point.
   const firstInspectionPass =
     yield* retainOpaquePrototypeInspections(prototypeInspections);
   if (firstInspectionPass.changed) {
@@ -1807,7 +1686,6 @@ export function* indexJavaScriptAmbientWritesSteps(
             }),
           ];
     for (const path of paths) {
-      // Only proven browser APIs keep their global receiver from user code.
       if (browserReceiver && path.length === 1 && path[0] === "global")
         continue;
       const retained = retainSemanticAmbientEffect(state, "escape", path, node);
@@ -1824,7 +1702,6 @@ export function* indexJavaScriptAmbientWritesSteps(
     }
     return changed;
   }
-  // A function may call a browser method replaced later in source order.
   if (
     [...browserReceiverMethods].some((method) =>
       state.ambientWrites.covers(["global", method]),
@@ -1837,10 +1714,6 @@ export type GlobalReferenceRead =
   | { readonly status: "unmodified" | "unrelated" | "unknown" }
   | { readonly status: "replacement"; readonly value: t.Expression };
 
-/** Reuse retained write provenance and activation ordering at a selected read.
- * The reader retains only matching effects, refreshing when their owner grows.
- * Missing timing, possibly repeated activations, conditional replacements and
- * parent writes stay unknown. */
 export const createGlobalReferenceReader = (
   state: JavaScriptSemanticAnalysisState,
   path: readonly [string, ...string[]],
@@ -1854,7 +1727,6 @@ export const createGlobalReferenceReader = (
   };
 };
 
-/** Read an implicit intrinsic property at its actual source site, without inventing a callee. */
 export const createGlobalPathReader = (
   state: JavaScriptSemanticAnalysisState,
   path: readonly [string, ...string[]],
@@ -1907,8 +1779,6 @@ const createGlobalPathRead = (
       byNamespace.set(namespace, effects);
     }
     const escapePrecedesRead = effects.escapes.some(({ node }) => {
-      // Selecting this callee precedes exposing its own receiver. Other reads,
-      // including arguments, need activation-aware ordering across repetitions.
       if (
         (t.isCallExpression(node) || t.isOptionalCallExpression(node)) &&
         node.callee === site
@@ -1938,7 +1808,6 @@ const createGlobalPathRead = (
   };
 };
 
-/** Select a definite replacement only when every competing write is proven earlier. */
 const globalPathReplacement = (
   state: JavaScriptSemanticAnalysisState,
   path: readonly [string, ...string[]],

@@ -154,6 +154,13 @@ const tvFailureDialect = (
       const parameter = (
         Object.keys(TV_PACKAGE_BUDGETS) as TvPackageBudget[]
       ).find((name) => name === cause.failure.limit.name);
+      if (parameter === undefined)
+        return parseLimitConstraint(
+          operation,
+          cause.failure.limit.name === "max_entries" ? "capacity" : "memory",
+          cause,
+          { path: input.path, retryable: false },
+        );
       return parseLimitConstraint(
         operation,
         cause.failure.limit.name === "max_entries" ? "capacity" : "memory",
@@ -161,19 +168,12 @@ const tvFailureDialect = (
         {
           path: input.path,
           retryable: false,
-          ...(parameter === undefined
-            ? {}
-            : {
-                limit: {
-                  ...tvPackageBudgetLimit(
-                    parameter,
-                    cause.failure.limit.maximum,
-                  ),
-                  ...(typeof cause.failure.limit.required === "number"
-                    ? { required_value: cause.failure.limit.required }
-                    : {}),
-                },
-              }),
+          limit: {
+            ...tvPackageBudgetLimit(parameter, cause.failure.limit.maximum),
+            ...(typeof cause.failure.limit.required === "number"
+              ? { required_value: cause.failure.limit.required }
+              : {}),
+          },
         },
       );
     }

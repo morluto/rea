@@ -30,7 +30,6 @@ const wrappedListenerDisconnect = (
     Object.assign(new Error("SECRET listener stack"), { code }),
     "serving",
   );
-  // Consumers must use the owner's parsed facts, not re-read its native cause.
   Object.defineProperty(error, "cause", { value: new Error("opaque cause") });
   return error;
 };

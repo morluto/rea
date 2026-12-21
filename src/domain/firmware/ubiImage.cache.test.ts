@@ -18,8 +18,6 @@ const gridFixture = (dynamicPebs: number) => {
     [{ id: 0, name: "rootfs", type: "dynamic", reservedPebs: dynamicPebs }],
     wide,
   );
-  // EC/VID headers do not store PEB size. A small temporary block builds
-  // their exact bytes without allocating a 16 MiB block for each header.
   const header = (peb: UbiFixturePeb): Buffer =>
     Buffer.from(
       ubiImage([peb], { ...wide, pebSize: 64 * 1024 }).subarray(
@@ -80,8 +78,6 @@ it.each([
               ? layoutHeaders[layoutIndex]!
               : dynamicHeaders[dynamicIndex]!;
           if (layoutIndex >= 0) {
-            // Written layout padding rules out the smaller PEB geometries,
-            // after probes have crossed the preceding erased dynamic data.
             out.fill(0, done, done + take);
             const table = layoutTables[layoutIndex]!;
             const start = Math.max(within, wide.dataOffset);

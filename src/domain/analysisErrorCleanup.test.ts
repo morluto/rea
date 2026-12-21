@@ -12,6 +12,7 @@ import {
   analysisErrorWithCleanupFailure,
   providerCleanupErrorFromFailures,
   withInheritedCleanupOwnership,
+  withProjectedCleanupResources,
   withSecondaryCleanupFailure,
 } from "./analysisErrorCleanup.js";
 import {
@@ -114,13 +115,11 @@ it("reads completion through nested compositions from the releasing owner only",
     ["owned-worker"],
     {},
   ).bindCleanupDependencies([inner]);
-  // Cleanup state is not writable state of an error value.
   expect(Reflect.set(outer, "cleanupIncomplete", false)).toBe(false);
   expect(outer.cleanupIncomplete).toBe(true);
   releaseOwnedCleanup(owner);
   expect(outer.cleanupIncomplete).toBe(false);
   expect(inner.cleanupIncomplete).toBe(false);
-  // Completion is monotonic: a later binding cannot reopen it.
   outer.bindCleanupDependencies([
     new ProviderCleanupError("fixture", ["later"], {}),
   ]);
@@ -606,6 +605,23 @@ it("defaults the aggregate cause to the owned failures", () => {
   expect((composite.cause as AggregateError).message).toBe("");
 });
 
+it("tracks the original release while projecting only current cleanup resources", () => {
+  const owner = new ProviderCleanupError("fixture", ["private-path"], {});
+  const projection = { cleanupResources: ["first"] };
+  const wrapper = withProjectedCleanupResources(
+    new ProviderCleanupError("fixture", ["stale"], {}),
+    owner,
+    projection,
+  );
+  expect(wrapper.cleanupResources).toEqual(["first"]);
+  projection.cleanupResources = ["remaining"];
+  expect(wrapper.cleanupResources).toEqual(["remaining"]);
+  expect(wrapper.cleanupIncomplete).toBe(true);
+  releaseOwnedCleanup(owner);
+  expect(wrapper.cleanupIncomplete).toBe(false);
+  expect(wrapper.cleanupResources).toEqual([]);
+});
+
 it("follows an existing owner's release via withInheritedCleanupOwnership", () => {
   const owner = new ProviderCleanupError("fixture", ["owned-handle"], {});
   const cleanup = { reason: owner.message, resources: owner.cleanupResources };
@@ -643,8 +659,6 @@ it("follows an existing owner's release via withInheritedCleanupOwnership", () =
 });
 
 it("reports a capability refusal as retryable once its cleanup settles", () => {
-  // The refusal is retryable only after the bound cleanup owner releases, so the
-  // flag has to follow the live cleanup state rather than the build-time one.
   const error = new AnalysisCapabilityUnavailableError(
     "ghidra",
     "inspect",

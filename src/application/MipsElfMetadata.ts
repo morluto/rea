@@ -32,7 +32,6 @@ import { parseMipsGnuAttributes } from "./MipsGnuAttributes.js";
 const SHT_GNU_ATTRIBUTES = 0x6ffffff5;
 const MIPS_GNU_ATTRIBUTES_MAX_BYTES = 4096;
 
-/** Observed ABI and load declarations, retaining unavailable source coverage. */
 export interface MipsElfInspection {
   readonly abiFlags: MipsAbiFlags | null;
   readonly gnuAttributes: MipsGnuAttributes | null;
@@ -40,10 +39,6 @@ export interface MipsElfInspection {
   readonly sharedLoad?: MipsElfMetadata["sharedLoad"];
 }
 
-/**
- * Build the bounded whole-region reader used for every declaration source.
- * The caller supplies its cancellation check so its tagged error is preserved.
- */
 const createMipsRegionReader = (
   handle: FileHandle,
   fileSize: number,
@@ -86,12 +81,6 @@ const createMipsRegionReader = (
   return read;
 };
 
-/**
- * Read ELF32 MIPS ABI and shared-load declarations from the caller's already-open file.
- * Inspect both typed tables (not section names), including records beyond the
- * initial header probe. A missing record is unknown, not a default FP ABI.
- * The caller supplies its cancellation check so its tagged error is preserved.
- */
 export const readMipsElfMetadata = async (
   handle: FileHandle,
   metadata: MipsElfMetadata,
@@ -144,8 +133,6 @@ export const readMipsElfMetadata = async (
       optional: true,
     },
   ];
-  // Extended numbering needs a separate section-zero reader. Refuse it rather
-  // than silently treating an unexamined table as having no ABI declarations.
   if (programs.count === 0xffff || sections.count >= 0xff00)
     return err("extended or reserved MIPS ELF table numbering is unsupported");
   let record: Buffer | undefined;
@@ -177,8 +164,6 @@ export const readMipsElfMetadata = async (
         message: `MIPS ${table.label} at file offset ${table.offset} extends beyond the captured file: examined ${count} of ${table.count} complete headers. ABI declarations in unavailable headers remain unknown.`,
       });
     if (count === 0) continue;
-    // Counts are bounded by the ELF16 fields and strides by their exact ELF32
-    // structure sizes. Never allocate according to an untrusted section size.
     const contents = await read(
       table.offset,
       count * table.entrySize,
@@ -289,8 +274,6 @@ export const readMipsElfMetadata = async (
       : {};
   if (record === undefined)
     return ok({ abiFlags: null, gnuAttributes, limitations, ...shared });
-  // Preserve declarations verbatim, including unknown versions/values. Provider
-  // admission, not parsing, decides which interpretations have been verified.
   const reader = new BinaryReader(record, little, "mips-abi-flags");
   const abiFlags: MipsAbiFlags = {
     version: reader.u16(0),

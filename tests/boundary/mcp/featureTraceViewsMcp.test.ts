@@ -38,7 +38,6 @@ type Row = Record<string, unknown>;
 
 const CHANNELS = ["save-0", "save-1", "save-2"];
 
-/** A small Electron application whose IPC handlers reach storage and network endpoints. */
 const writeApplication = async (): Promise<string> => {
   const root = await createTestTempDirectory("rea-feature-trace-view-");
   await Promise.all([
@@ -69,7 +68,6 @@ contextBridge.exposeInMainWorld("api",{${CHANNELS.map(
       ).join(",")}});`,
     ),
     writeFile(join(root, "index.html"), "<!doctype html><html></html>\n"),
-    // Distinct opaque addon bytes give two content-identified native handoffs.
     writeFile(join(root, "audio.node"), Buffer.from("rea-audio-addon")),
     writeFile(join(root, "crypto.node"), Buffer.from("rea-crypto-addon")),
   ]);
@@ -126,7 +124,6 @@ it.each(["compact"] as const)(
   async (profile) => {
     const harness = await connect(profile);
     const { client, session, inputs, call } = harness;
-    // Select first: the view call alone must retain the complete parent.
     const summary = await call("trace_application_feature", {
       ...inputs,
       view: { kind: "summary" },
@@ -201,7 +198,6 @@ it.each(["compact"] as const)(
       items: endpointPaths.slice(0, 2),
       coverage: { total: endpointPaths.length, next_offset: 2 },
     });
-    // The advertised page contract binds each collection to its own rows.
     const mixed = {
       ...jsonObjectSchema.parse(selected.evidence.normalized_result),
       items: graph.edges.slice(0, 1),
@@ -217,7 +213,6 @@ it.each(["compact"] as const)(
   },
 );
 
-/** Page the retained parent through inspect_analysis_view without re-running the trace. */
 const assertRetainedTracePages = async (
   { call, reply }: Harness,
   parentId: string,
@@ -233,7 +228,6 @@ const assertRetainedTracePages = async (
     if (page.kind !== "feature-trace") throw new Error("Expected trace page");
     return page;
   };
-  // Successive small pages reproduce each complete collection in retained order.
   const collect = async (selection: Record<string, unknown>) => {
     const rows: Row[] = [];
     let offset: number | null = 0;
@@ -326,7 +320,6 @@ const assertRetainedTracePages = async (
       trace_coverage: full.coverage,
     });
 
-  // Views owned by other parents, and unknown filter values, are rejected rather than reinterpreted.
   for (const selection of [
     { kind: "page", collection: "modules", offset: 0, limit: 1 },
     {
@@ -454,7 +447,6 @@ it("recovers an oversized completed trace through its retained paths page", asyn
     coverage: { total: full.paths.length, exhausted: true },
   });
   expect(bytes(first.result)).toBeLessThan(budget);
-  // A selected initial view also fits where the complete reply cannot.
   const summary = await call("trace_application_feature", {
     ...inputs,
     view: { kind: "summary" },
@@ -483,7 +475,6 @@ it("names the retained trace and a smaller page when a selected page is oversize
   const reference = z
     .object({ kind: z.literal("retained-evidence"), evidence_id: z.string() })
     .parse(limits.evidence_reference);
-  // The reference names the retained trace, not the page record that did not fit.
   const parent = parseEvidence(session.evidenceById(reference.evidence_id));
   expect(parent.operation).toBe("trace_application_feature");
   const nodes = traced(parent).graph!.nodes;
@@ -497,7 +488,6 @@ it("names the retained trace and a smaller page when a selected page is oversize
     source: reference,
     view: { ...selection, offset: 0, limit: 32 },
   });
-  // The retained parent pages the same selection once the page fits.
   const page = await reply(continuation.name, {
     ...continuation.arguments,
     view: { ...continuation.arguments.view, limit: 2 },
@@ -525,8 +515,6 @@ it("commits no session facts when cancelled after the trace completes", async ()
   for (const view of [undefined, { kind: "summary" } as const]) {
     const cancelled = new AbortController();
     cancelled.abort(new Error("client cancelled"));
-    // Cancellation can only arrive between completion and commit through this
-    // staging step, which the public workflow cannot schedule deterministically.
     const delivered = await deliverApplicationExecution(
       createToolResultDelivery(undefined),
       {
@@ -538,7 +526,6 @@ it("commits no session facts when cancelled after the trace completes", async ()
       view,
       cancelled.signal,
     );
-    // Same contract as compare_source_to_bundle: a cancelled request leaves the session unchanged.
     expect(parseMcpToolError(delivered)).toMatchObject({
       error: { code: "cancelled" },
     });

@@ -74,7 +74,6 @@ const failureFor = (
   );
 };
 
-/** Descriptor recovery over one bounded, identity-checked managed assembly. */
 export class ProtobufDescriptorsProvider implements ProtobufDescriptorsPort {
   readonly identity = PROTOBUF_DESCRIPTORS_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();

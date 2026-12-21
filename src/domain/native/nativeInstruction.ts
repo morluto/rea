@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { nativeReferenceMmioSchema } from "./nativeReferenceMmio.js";
 
-/** Exact code or data location within the active analysis program. */
 export const nativeInstructionInputSchema = z.strictObject({
   address: z.string().min(1),
   document: z.string().optional(),
@@ -42,11 +41,9 @@ const baseReference = z.strictObject({
       "Provider reference origin, such as analysis, default, imported or user_defined; null or omission means unavailable.",
     ),
 });
-/** Instruction references add architecture attribution; call-target references do not carry it. */
 const instructionReference = baseReference.extend({
   mmio: nativeReferenceMmioSchema.optional(),
 });
-/** Provider-decoded facts for one instruction; operand tokens preserve their native ordering. */
 export const nativeInstructionSchema = z.strictObject({
   address: z.string(),
   status: z
@@ -162,7 +159,6 @@ export const nativeInstructionSchema = z.strictObject({
   limitations: z.array(z.string()),
 });
 
-/** Static target resolution preserves provider references as evidence, never runtime certainty. */
 export const nativeCallTargetsSchema = z.strictObject({
   call_site: z.string(),
   procedure: z.string().nullable(),

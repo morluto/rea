@@ -54,7 +54,6 @@ const namedCollection = <Collection extends keyof typeof fieldsByCollection>(
     fields: z.array(fieldsByCollection[collection]).optional(),
   });
 
-/** Exact names preserve duplicate DT_NEEDED rows; indices are scoped to the complete parent. */
 export const elfDependenciesViewRequestSchema = z.discriminatedUnion(
   "collection",
   [
@@ -94,7 +93,6 @@ const counts = {
   limitation_count: z.int().nonnegative(),
 };
 
-/** Source coverage remains distinct from page coverage, including an empty partial page. */
 export const elfDependenciesSummarySchema = elfDependenciesReportSchema
   .omit({
     needed: true,
@@ -110,7 +108,6 @@ export const elfDependenciesSummarySchema = elfDependenciesReportSchema
     version_definitions: definitionTable.omit({ names: true }),
   });
 
-/** Read selected dynamic-dependency facts without reopening the artifact. */
 export const projectElfDependenciesView = createReportProjector(
   elfDependenciesSchema,
   ["summary", "elf-dependencies"],

@@ -13,35 +13,16 @@ import {
   type DenoReaderLimits,
 } from "../../domain/artifactReaderLimits.js";
 
-/**
- * UTF-16 code units retained for one virtual name. Longer names are indexed
- * and the original spelling is not copied into members.
- */
 const MAX_DENO_VFS_NAME_UNITS = 4_096;
-/**
- * Nested `walkEntries` calls. This is the recursion budget that keeps a
- * deeply nested VFS from exhausting the call stack, separate from the
- * logical-path part fallback. `artifact_limits.deno.vfs_name_units` bounds the
- * UTF-16 code units of the source path built for each entry, directories
- * included, plus retained symlink parts; each path is rebuilt and normalized
- * once, so that control also bounds the synchronous walk.
- */
 const MAX_DENO_VFS_DEPTH = 512;
-/** POSIX NAME_MAX. A longer component makes extraction fail with ENAMETOOLONG. */
 const MAX_DENO_PATH_COMPONENT_BYTES = 255;
-/**
- * Natural logical path bytes. Half of the 1,024-byte Darwin PATH_MAX, leaving
- * the rest for the output root, so a long path does not abort extraction.
- */
 const MAX_DENO_LOGICAL_PATH_BYTES = 512;
-/** Logical path suffixes of the regions stored beside an original file. */
 export const DENO_CHILD_SUFFIXES = {
   transpiled: ".deno-transpiled",
   cjsExportAnalysis: ".deno-cjs-analysis",
   sourceMap: ".deno-sourcemap",
 } as const;
 
-/** The indexed-fallback limitation for a name deeper than the selected path parts. */
 export const denoPathPartsLimitation = (maximumParts: number): string =>
   `The virtual name exceeds artifact_limits.deno.path_parts (${String(maximumParts)} parts); an indexed path is used and the original name is retained.`;
 const NAME_LIMITATION = `The virtual name exceeds the fixed ${String(MAX_DENO_VFS_NAME_UNITS)}-unit name allowance; an indexed path is used and the original name is not retained.`;
@@ -58,7 +39,6 @@ export type DenoVfsRole =
   | "vfs-source-map"
   | "vfs-symlink";
 
-/** One stored virtual filesystem region. Offsets are relative to vfs file data. */
 export interface DenoVfsMember {
   readonly role: DenoVfsRole;
   readonly index: number;
@@ -76,6 +56,16 @@ export interface DenoVfsWalk {
   readonly listing: "listed" | "unsupported";
   readonly members: readonly DenoVfsMember[];
 }
+
+export const denoVfsMemberExtents = (
+  sectionOffset: number,
+  members: readonly DenoVfsMember[],
+): { readonly offset: number; readonly size: number }[] =>
+  members.flatMap((member) =>
+    member.offset === null || member.length === null
+      ? []
+      : [{ offset: sectionOffset + member.offset, size: member.length }],
+  );
 
 class UnsupportedVfsShape {
   readonly kind = "unsupported-vfs-shape" as const;
@@ -127,12 +117,6 @@ const ROOT_PARENT: Parent = {
   limitation: null,
 };
 
-/**
- * Walk Deno's externally tagged `VirtualDirectoryEntries` JSON.
- * Unsafe or deep names use `deno-vfs/<index>`. Symlink targets are recorded
- * and not followed. A shape that is not the tagged form returns an
- * unsupported listing instead of guessing members.
- */
 export const walkDenoVirtualFs = (
   value: unknown,
   fileDataLength: number,
@@ -167,8 +151,6 @@ export const walkDenoVirtualFs = (
   );
   if (state.indexed.size === 0 && conflictingChildren.size === 0)
     return { listing: "listed", members };
-  // Reserve natural destinations first, including regions and later entries.
-  // An unused top-level namespace keeps every indexed region collision-free.
   const occupied = new Set<string>();
   for (const path of state.naturalPaths)
     occupied.add(path.split("/", 1)[0] ?? path);
@@ -339,8 +321,6 @@ const fileRegions = (
 
 const childSource = (parent: Parent, name: string): string | null => {
   if (name.length > MAX_DENO_VFS_NAME_UNITS) return null;
-  // Root has no source yet. Any other missing source is an ancestor that
-  // was not retained, so this name alone is not the original path.
   if (parent.source === null) return parent.limitation === null ? name : null;
   return `${parent.source}/${name}`;
 };
@@ -408,7 +388,6 @@ const logicalDestination = (
   }
 };
 
-/** Whether `path`, plus a suffix of `reservedBytes`, can be materialized. */
 export const denoLogicalPathFits = (path: string, reservedBytes = 0): boolean =>
   Buffer.byteLength(path, "utf8") + reservedBytes <=
     MAX_DENO_LOGICAL_PATH_BYTES &&
@@ -447,7 +426,6 @@ const retainText = (state: WalkState, text: string | null): string | null => {
       "artifact_limits.deno.vfs_name_units",
       state.limits.vfs_name_units,
       "count",
-      // The walk stops here, so the units counted so far are only a lower bound.
       undefined,
       "memory",
     );
@@ -498,7 +476,6 @@ const booleanField = (
 const isSafeInteger = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value);
 
-/** The walk stops at the first entry past the allowance; the total is unknown. */
 const denoVfsEntryLimit = (limits: DenoReaderLimits): ArtifactReaderFailure =>
   artifactReaderLimitFailure(
     "artifact_limits.deno.vfs_entries",

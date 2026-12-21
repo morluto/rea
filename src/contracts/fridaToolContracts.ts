@@ -85,10 +85,6 @@ const scriptOutput = z.strictObject({
   messages_truncated: z.boolean(),
 });
 
-/** Caller-facing Frida device, process, and instrumentation-session contracts. */
-// Cross-field rules a refinement enforces. Each is both the refusal and the
-// root description the advertisement states, because no schema keyword
-// carries it.
 const FRIDA_DEVICE_RULE =
   "Give at most one of device_id and remote; omit both to use the local device.";
 const FRIDA_MODE_RULE =

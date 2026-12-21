@@ -30,8 +30,6 @@ export const captureWorkers = async (
 ): Promise<WebPageInspection["workers"]> => {
   const { context, allowedOrigins, limitations, events } = input;
   const completeness = events.completeness;
-  // This final target snapshot cannot establish worker lifetimes or observed
-  // worker-session activity during the preceding page observation window.
   completeness.attachLimited("workers");
   const result = await observeCdpFrameTargetCoverage(
     context,
@@ -43,7 +41,6 @@ export const captureWorkers = async (
   );
   const items: WebPageInspection["workers"] = [];
   if (!result.ok) {
-    // A malformed target list is unreadable, not empty.
     if (result.error._tag === "CdpMalformedReply")
       completeness.exclude("workers", "invalid_protocol_value", null);
     else completeness.unavailable("workers");

@@ -14,11 +14,8 @@ import {
 } from "../parameterBudget.js";
 import { maxStructureBytesSchema } from "./nativeStructureBudget.js";
 
-/** Hard ceiling on the caller-selected input read budget. */
 export const MAX_INSPECT_BINARY_HARDENING_FILE_BYTES = 536870912;
-/** Limit name carried by `BinaryResourceFailure` when `max_table_entries` is exceeded. */
 export const BINARY_HARDENING_TABLE_ENTRY_LIMIT = "hardening-table-entries";
-/** Per-call table-entry budget of `inspect_binary_hardening`. */
 export const BINARY_HARDENING_BUDGETS = {
   max_table_entries: {
     minimum: 1,
@@ -28,10 +25,8 @@ export const BINARY_HARDENING_BUDGETS = {
   },
 } as const satisfies Record<string, ParameterBudget>;
 export type BinaryHardeningBudget = keyof typeof BINARY_HARDENING_BUDGETS;
-/** Structured `details.limit` payload for `inspect_binary_hardening` table-entry refusals. */
 export const binaryHardeningBudgetLimit =
   parameterBudgetLimitFor<BinaryHardeningBudget>(BINARY_HARDENING_BUDGETS);
-/** Normalize an optional direct-caller `max_table_entries` budget fail-closed. */
 export const normalizeBinaryHardeningTableEntryBudget = (
   maxTableEntries?: number,
 ): number =>
@@ -40,16 +35,12 @@ export const normalizeBinaryHardeningTableEntryBudget = (
     : Number.isSafeInteger(maxTableEntries) && maxTableEntries >= 1
       ? maxTableEntries
       : 0;
-/** Bytes examined for one symbol name. A longer run is not a terminated name. */
 export const MAX_BINARY_HARDENING_SYMBOL_NAME_BYTES = 65536;
-/** Aggregate string-table bytes examined while resolving symbol names. */
 export const MAX_BINARY_HARDENING_SYMBOL_SCAN_BYTES = 16 * 1024 * 1024;
 
 const uint = z.number().int().min(0).max(0xffffffff);
-/** FAT64 declarations can exceed 2^32 while staying inside a safe integer. */
 const safeNonNegative = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 
-/** Explicit-file hardening inspection of one ELF, PE, or Mach-O image. */
 export const inspectBinaryHardeningInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to an ELF, PE, or Mach-O image",
@@ -82,7 +73,6 @@ export const BINARY_HARDENING_STATES = [
   "not_applicable",
 ] as const;
 
-/** ELF rows, in report order. */
 export const ELF_HARDENING_PROPERTIES = [
   "pie",
   "nx",
@@ -96,7 +86,6 @@ export const ELF_HARDENING_PROPERTIES = [
   "stripped",
 ] as const;
 
-/** PE rows, in report order. */
 export const PE_HARDENING_PROPERTIES = [
   "dynamic_base",
   "high_entropy_va",
@@ -109,7 +98,6 @@ export const PE_HARDENING_PROPERTIES = [
   "debug_record_present",
 ] as const;
 
-/** Mach-O rows, in report order. One row per slice. */
 export const MACHO_HARDENING_PROPERTIES = [
   "pie",
   "allow_stack_execution",
@@ -135,7 +123,6 @@ export type BinaryHardeningProperty =
 export const BINARY_HARDENING_FORMATS = ["elf", "pe", "mach-o"] as const;
 export type BinaryHardeningFormat = (typeof BINARY_HARDENING_FORMATS)[number];
 
-/** Property order a parsed image of this format must report. */
 export const hardeningPropertiesFor = (
   format: BinaryHardeningFormat,
 ): readonly BinaryHardeningProperty[] => {
@@ -166,7 +153,6 @@ const rowSchema = z.strictObject({
 });
 export type BinaryHardeningRow = z.infer<typeof rowSchema>;
 
-/** A directly observed hardening property with explicit nullable evidence fields. */
 export const observedHardeningRow = (
   property: BinaryHardeningRow["property"],
   state: BinaryHardeningRow["state"],
@@ -186,9 +172,7 @@ export const observedHardeningRow = (
 
 const sliceSchema = z.strictObject({
   index: uint,
-  // A failed FAT64 slice may declare an offset or size of 2^32 or more.
   file_offset: safeNonNegative,
-  // A failed fat slice may declare size 0. Parsed slices are checked later.
   size: safeNonNegative,
   cpu_type: z.number().int(),
   cpu_subtype: z.number().int(),
@@ -200,7 +184,6 @@ const imageSchema = z.strictObject({
   format: z.enum(BINARY_HARDENING_FORMATS),
   status: z.enum(["parsed", "malformed", "unknown"]),
   reason: z.string().min(1).nullable(),
-  /** CPU family. `machine` and `slice.architecture` keep the exact identity. */
   architecture: z
     .enum(BINARY_ARCHITECTURES)
     .exclude([...RAW_ONLY_ARCHITECTURES])
@@ -209,16 +192,11 @@ const imageSchema = z.strictObject({
   byte_order: z.enum(["little", "big"]).nullable(),
   machine: uint.nullable(),
   slice: sliceSchema.nullable(),
-  /** PE images only. */
   image_base: peImageBaseSchema,
   rows: z.array(rowSchema),
 });
 export type BinaryHardeningImage = z.infer<typeof imageSchema>;
 
-/**
- * Facts this inspection does not establish. A missing import is not evidence
- * that the protection was left out of the build.
- */
 export const BINARY_HARDENING_LIMITATIONS = [
   "This inspection reads headers, program tables, dynamic symbols, and imports. It does not execute the image or assess exploitability.",
   "A missing stack-protector or fortify symbol does not establish that the protection is absent.",
@@ -234,7 +212,6 @@ const artifactSchema = z.strictObject({
   bytes: z.number().int().min(0).max(MAX_INSPECT_BINARY_HARDENING_FILE_BYTES),
 });
 
-/** One file, or one image per Mach-O slice, with a row for each property. */
 export const binaryHardeningSchema = z.strictObject({
   artifact: artifactSchema,
   format: z.enum(BINARY_HARDENING_FORMATS),

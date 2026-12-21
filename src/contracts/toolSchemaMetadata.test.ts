@@ -19,9 +19,6 @@ import {
 } from "./toolSchemaMetadata.js";
 import { APPLICATION_TOOL_CONTRACTS } from "./applicationToolContracts.js";
 
-// Each MCP server registers every contract. The SDK reprojects registered
-// schemas on every tools/list, so a wrapper rebuilt per server would repeat
-// the whole catalog's JSON Schema conversion for each new server.
 it("shares one advertised wrapper and projection per contract across registrations", () => {
   const contract = ELECTRON_TOOL_CONTRACTS.find(
     ({ name }) => name === "analyze_javascript_application",
@@ -54,7 +51,6 @@ it("declares an object root only on the advertised output of an object union", (
   ].jsonSchema.output({ target: "draft-2020-12" });
   expect(advertised).toMatchObject({ type: "object" });
   expect(advertised).toHaveProperty("oneOf");
-  // The canonical projection keeps only what parsing enforces.
   expect(z.toJSONSchema(contract.outputSchema)).not.toHaveProperty("type");
 });
 

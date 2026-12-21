@@ -142,8 +142,6 @@ it("delivers ordered GDB records once and queries their retained parent after cl
     source_provider: gdbEvidence().provider,
     source_parameters: gdbEvidence().parameters,
     summary: {
-      // The console stream record is reported by size; asynchronous,
-      // unrecognized and result records keep their order.
       records: ['=thread-created,id="1"', "unrecognized 🧪 record", "7^done"],
       mi: capture.mi,
       completion_status: "unknown",
@@ -284,8 +282,6 @@ it.each([true, false, null])(
   "summarizes opaque objdump capture by its size and keeps unknown/change facts (%s)",
   async (changed) => {
     const report = {
-      // A whole-binary disassembly can be megabytes; its summary reports only
-      // the output size.
       stdout: "opaque output 🧪\n".repeat(64 * 1024),
       stderr: "diagnostic",
       exit_code: "ETIMEDOUT",

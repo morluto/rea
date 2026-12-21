@@ -1,6 +1,5 @@
 import type { AnalysisInputIssue } from "./analysisErrorCore.js";
 
-/** Deterministic correction metadata for a known neighboring-tool argument name mistake. */
 export interface ArgumentMistakeGuidance {
   readonly expected: string;
   readonly message: string;
@@ -77,7 +76,6 @@ const ADDRESS_INSTEAD_OF_PROCEDURE = argumentCorrection("procedure", "address");
 const PATTERN_INSTEAD_OF_QUERY = argumentCorrection("query", "pattern");
 const QUERY_INSTEAD_OF_PATTERN = argumentCorrection("pattern", "query");
 
-/** Names agents carry over from text or byte search into search_instructions. */
 const INSTRUCTION_QUERY_ALIASES: ReadonlySet<string> = new Set([
   "pattern",
   "query",
@@ -95,7 +93,6 @@ const instructionQueryInstead = (
     "Use 'scalar' for an immediate value, 'mnemonic' for the instruction name, or 'operand' for operand text.",
 });
 
-/** Lookup known neighboring-tool argument-name confusion for one top-level key. */
 export const knownArgumentMistakeGuidance = (
   operation: string | undefined,
   argumentName: string,
@@ -117,7 +114,6 @@ export const knownArgumentMistakeGuidance = (
   return undefined;
 };
 
-/** Combine distinct argument-name replacement hints for an operation's rejected issues. */
 export const knownArgumentMistakeRemediation = (
   operation: string,
   issues: readonly AnalysisInputIssue[],
@@ -142,13 +138,11 @@ export const knownArgumentMistakeRemediation = (
   return hints.length === 0 ? undefined : hints.join(" ");
 };
 
-/** Deterministic correction metadata for a known cross-kind selector confusion in inspect_analysis_view. */
 export interface ViewMistakeGuidance {
   readonly message: string;
   readonly remediation?: string;
 }
 
-/** Deterministic guidance for common cross-kind selector confusion in inspect_analysis_view. */
 export const knownViewMistakeGuidance = (
   operation: string | undefined,
   input: unknown,

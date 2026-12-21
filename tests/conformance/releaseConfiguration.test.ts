@@ -360,8 +360,6 @@ describe("plugin release pins", () => {
     cursorPluginManifest,
     cursorPluginServer,
   ])("stores %s in the form Release Please rewrites it to", async (path) => {
-    // Release Please reserializes JSON extra-files, so any other layout
-    // would change formatting in every release PR.
     const content = await readFile(path, "utf8");
 
     expect(content).toBe(`${JSON.stringify(JSON.parse(content), null, 2)}

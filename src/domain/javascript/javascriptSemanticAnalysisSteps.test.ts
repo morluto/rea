@@ -57,7 +57,6 @@ it("bounds repeated capture checks while preserving unindexed and escaped unknow
     false,
     ...Array.from({ length: count - 1 }, () => true),
   ]);
-  // Allow implementation headroom while rejecting a full N-by-N effect report.
   expect(reads).toBeLessThanOrEqual(count * 4);
 });
 
@@ -361,8 +360,6 @@ it("shares export-import aliases across reopened namespace blocks", () => {
 namespace N { electron.ipcMain.handle("ping", () => "pong"); }`;
   const parsed = parseJavaScriptSource(source, "export-import.ts");
   if (parsed === null) throw new Error("Expected parsed TypeScript source");
-  // The call root is the shared Electron module alias itself, so the proven
-  // root path is empty, matching require("electron").ipcMain.handle.
   expect([...electronBindings(parsed)]).toContainEqual([
     source.indexOf('electron.ipcMain.handle("ping"'),
     [],

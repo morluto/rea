@@ -53,15 +53,12 @@ const seriesFor = <T>(
   return series;
 };
 
-/** Reassemble v2 multi-chunk `BLOB_IDX` + `BLOB_DATA` items and surface orphan chunks. */
 export const reassembleNvsV2Blobs = async (
   indices: readonly RawBlobIndex[],
   chunks: readonly RawBlobChunk[],
   onCheckpoint?: () => void,
   admitDecodedBytes?: (bytes: number) => void,
 ): Promise<PendingNvsEntry[]> => {
-  // Index stored chunks once by namespace -> canonical key bytes -> chunkIndex,
-  // keeping the newest page sequence number for any overwritten chunk index.
   const bestByNsKey = new Map<number, Map<string, Map<number, RawBlobChunk>>>();
   for (let i = 0; i < chunks.length; i += 1) {
     if ((i & 255) === 0) {
@@ -195,9 +192,6 @@ export const reassembleNvsV2Blobs = async (
       ?.get(ch.keyId)
       ?.get(ch.chunkIndex);
     const claimed = winner !== undefined && claimedChunks.has(winner);
-    // The copy a recovered blob used is part of that blob. An older copy of
-    // the same chunk, which an interrupted page move leaves, is reported as a
-    // superseded copy only when the newer replacement passed payload CRC.
     if (claimed && winner === ch) continue;
     admitDecodedBytes?.(
       512 +
@@ -212,7 +206,6 @@ export const reassembleNvsV2Blobs = async (
       ...emptyValues,
       ...blobValues(ch.payload),
       crc_valid: ch.crcValid,
-      // A copy is its own whole chunk; an orphan's blob lacks its index.
       completeness: entryCompleteness(ch.crcValid, claimed),
       superseded: claimed && winner?.crcValid === true,
     });

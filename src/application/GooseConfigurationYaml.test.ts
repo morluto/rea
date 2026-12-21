@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseDocument } from "yaml";
+import { isMap, parseDocument } from "yaml";
 
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import {
@@ -7,6 +7,7 @@ import {
   parseGooseConfigurationYaml,
   stringifyGooseConfigurationYaml,
 } from "./GooseConfigurationYaml.js";
+import { editYamlConfigurationMember } from "./YamlConfigurationSource.js";
 
 const extension = {
   name: "rea",
@@ -34,6 +35,45 @@ const setReaExtensionCommand = (source: string, cmd: string) =>
   editReaExtension(source, { ...readReaExtension(source), cmd });
 
 describe("Goose YAML source key retention", () => {
+  it.each([
+    { name: "string", lines: [], values: {} },
+    {
+      name: "mixed",
+      lines: ["    1: num", '    "1": str'],
+      values: { "1": "str" },
+    },
+  ])("avoids rescanning wide mappings with $name keys", ({ lines, values }) => {
+    const fields = Array.from({ length: 128 }, (_, i) => `field_${i}`);
+    const source = [
+      "extensions:",
+      "  rea:",
+      "    cmd: old",
+      ...lines,
+      ...fields.map((key) => `    ${key}: "value" # ${key}`),
+      "",
+    ].join("\n");
+    const document = parseDocument(source);
+    const path = ["extensions", "rea"];
+    const launcher = document.getIn(path, true);
+    if (!isMap(launcher)) throw new Error("Missing launcher mapping");
+
+    // Count reads of the original pairs independently of parser and I/O timing.
+    let reads = 0;
+    launcher.items = new Proxy(launcher.items, {
+      get(target, key, receiver) {
+        if (typeof key === "string" && /^\d+$/u.test(key)) reads++;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    editYamlConfigurationMember(document, path, {
+      cmd: "rea",
+      ...values,
+      ...Object.fromEntries(fields.map((key) => [key, "value"])),
+    });
+    expect(document.toString()).toBe(source.replace("cmd: old", "cmd: rea"));
+    expect(reads).toBeLessThan(32 * launcher.items.length);
+  });
+
   it("updates and removes an extension selected through aliased path keys", () => {
     const source =
       "table: &table extensions\nname: &name rea\n? *table\n:\n  ? *name\n  : {cmd: old, type: stdio}\n";

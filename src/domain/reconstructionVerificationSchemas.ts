@@ -4,7 +4,10 @@ import { compositeKey } from "./unicodeCodePointOrder.js";
 import { IDENTIFIER_PATTERN } from "./stringPatterns.js";
 import { digestSchema, prefixedDigestSchema } from "./../domain/digests.js";
 import { PROCESS_COMPARISON_DIMENSIONS } from "./process/processComparison.js";
-import { functionComparisonDimensionNameSchema } from "./functionComparisonSchemas.js";
+import {
+  functionComparisonDimensionNameSchema,
+  NORMALIZED_VIEW_DIMENSIONS,
+} from "./functionComparisonSchemas.js";
 
 const evidenceIdSchema = prefixedDigestSchema("ev");
 const unknownIdSchema = prefixedDigestSchema("unk");
@@ -28,6 +31,7 @@ const functionClaimSchema = z.object({
   dimension: z.enum([
     "overall",
     ...functionComparisonDimensionNameSchema.options,
+    ...NORMALIZED_VIEW_DIMENSIONS,
   ]),
 });
 const artifactClaimSchema = z.object({
@@ -75,7 +79,6 @@ export const reconstructionClaimSelector = (
   ]);
 };
 
-/** Finite, typed behavioral, structural, and visual specification. */
 export const reconstructionSpecificationSchema = z
   .object({
     name: z.string().trim().min(1),
@@ -95,7 +98,6 @@ export const reconstructionSpecificationSchema = z
       });
   });
 
-/** Reconstruction-verification input. */
 export const reconstructionVerificationInputSchema = z.strictObject({
   specification: reconstructionSpecificationSchema,
 });
@@ -150,7 +152,6 @@ export const summarizeReconstructionClaims = (
   return summary;
 };
 
-/** Evidence-cited result over every declared claim. */
 export const reconstructionVerificationResultSchema = z
   .object({
     status: verificationStatusSchema,

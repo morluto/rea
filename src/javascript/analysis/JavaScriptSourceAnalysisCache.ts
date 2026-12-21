@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 
+import { Budget } from "../../domain/budget.js";
 import { jsonByteLength } from "../../domain/jsonSerialization.js";
 import { isMissingPathError } from "../../filesystem/isMissingPathError.js";
 import { canonicalJson } from "../../domain/comparisonSemantics.js";
@@ -77,7 +78,6 @@ export interface JavaScriptSourceCacheKeyInput {
   readonly purpose: "analysis" | "preload-discovery" | "structure-only";
 }
 
-/** Derive a content-addressed key from every input that alters per-source analysis output. */
 export const javaScriptSourceAnalysisCacheKey = (
   input: JavaScriptSourceCacheKeyInput,
 ): string => {
@@ -127,36 +127,30 @@ export interface JavaScriptSourceAnalysisCacheOptions {
   readonly maxTotalBytes?: number;
 }
 
-/**
- * Scope-owned, content-addressed disk cache for completed per-source analysis results.
- * Retains only compact SHA-256 metadata in memory and revalidates digests on every read.
- */
 export class JavaScriptSourceAnalysisCache {
   readonly #entries = new Map<string, JavaScriptSourceCacheEntryMetadata>();
   readonly #maxEntryBytes: number;
-  readonly #maxTotalBytes: number;
+  readonly #retainedBytes: Budget;
   #dir: string | undefined;
-  #dirCreation: Promise<string> | undefined;
   #pendingTemporaryFile: string | undefined;
   #closed = false;
   #mutationQueue: Promise<void> = Promise.resolve();
 
   constructor(options: JavaScriptSourceAnalysisCacheOptions = {}) {
     this.#maxEntryBytes = options.maxEntryBytes ?? DEFAULT_MAX_ENTRY_BYTES;
-    this.#maxTotalBytes = options.maxTotalBytes ?? DEFAULT_MAX_TOTAL_BYTES;
+    this.#retainedBytes = new Budget(
+      options.maxTotalBytes ?? DEFAULT_MAX_TOTAL_BYTES,
+    );
   }
 
-  /** Temp cache directory path once created; undefined before first write or after close. */
   get directory(): string | undefined {
     return this.#dir;
   }
 
-  /** Return compact retained metadata for an indexed entry without decoding its file. */
   peek(key: string): JavaScriptSourceCacheEntryMetadata | undefined {
     return this.#entries.get(key);
   }
 
-  /** Retrieve and digest-verify a cached per-source result; corrupted or missing entries miss safely. */
   async get(
     key: string,
     signal?: AbortSignal,
@@ -195,7 +189,6 @@ export class JavaScriptSourceAnalysisCache {
         await this.#evict(key, meta);
         return undefined;
       }
-      // Refresh LRU insertion order while confirming entry still belongs to the index.
       if (this.#entries.get(key) === meta) {
         this.#entries.delete(key);
         this.#entries.set(key, meta);
@@ -207,7 +200,6 @@ export class JavaScriptSourceAnalysisCache {
     }
   }
 
-  /** Persist an analysis result atomically on disk under bounded capacity; failures are non-fatal. */
   async set(
     key: string,
     result: JavaScriptAnalyzedSource,
@@ -219,7 +211,10 @@ export class JavaScriptSourceAnalysisCache {
         if (!(await removeCacheFile(this.#pendingTemporaryFile))) return;
         this.#pendingTemporaryFile = undefined;
       }
-      const maximum = Math.min(this.#maxEntryBytes, this.#maxTotalBytes);
+      const maximum = Math.min(
+        this.#maxEntryBytes,
+        this.#retainedBytes.maximum,
+      );
       let encoded: Buffer;
       let resolvedMetrics: JavaScriptSourceTransferMetrics;
       try {
@@ -256,14 +251,14 @@ export class JavaScriptSourceAnalysisCache {
       const existing = this.#entries.get(key);
       if (existing !== undefined && !(await this.#evictNow(key, existing)))
         return;
-      while (this.#retainedBytes() + encoded.length > this.#maxTotalBytes) {
+      const targetPath = join(dir, `${key}.json`);
+      const tempPath = join(dir, `${key}.${randomUUID()}.tmp`);
+      while (!this.#retainedBytes.tryCharge(encoded.length)) {
         const oldest = this.#entries.entries().next();
         if (oldest.done) return;
         const [oldestKey, oldestMeta] = oldest.value;
         if (!(await this.#evictNow(oldestKey, oldestMeta))) return;
       }
-      const targetPath = join(dir, `${key}.json`);
-      const tempPath = join(dir, `${key}.${randomUUID()}.tmp`);
       try {
         await writeFile(tempPath, encoded, { mode: 0o600 });
         await rename(tempPath, targetPath);
@@ -279,29 +274,22 @@ export class JavaScriptSourceAnalysisCache {
           graphRecords,
         });
       } catch {
+        this.#retainedBytes.refund(encoded.length);
         if (!(await removeCacheFile(tempPath)))
           this.#pendingTemporaryFile = tempPath;
       }
     });
   }
 
-  /** Delete the backing directory and clear the index; preserves directory reference on failure for retry. */
   async close(): Promise<void> {
     await this.#enqueue(async () => {
       this.#closed = true;
-      if (this.#dirCreation !== undefined) {
-        try {
-          await this.#dirCreation;
-        } catch {
-          // Ignore directory creation failure on close.
-        }
-      }
       this.#entries.clear();
+      this.#retainedBytes.restore(0);
       const dir = this.#dir;
       if (dir === undefined) return;
       await rm(dir, { recursive: true, force: true });
       this.#dir = undefined;
-      this.#dirCreation = undefined;
       this.#pendingTemporaryFile = undefined;
     });
   }
@@ -315,23 +303,10 @@ export class JavaScriptSourceAnalysisCache {
     return run;
   }
 
-  #retainedBytes(): number {
-    let total = 0;
-    for (const meta of this.#entries.values()) total += meta.bytes;
-    return total;
-  }
-
   async #ensureDir(): Promise<string> {
     if (this.#dir !== undefined) return this.#dir;
-    if (this.#dirCreation === undefined) {
-      this.#dirCreation = mkdtemp(join(tmpdir(), "rea-js-source-cache-")).then(
-        (created) => {
-          this.#dir = created;
-          return created;
-        },
-      );
-    }
-    return this.#dirCreation;
+    this.#dir = await mkdtemp(join(tmpdir(), "rea-js-source-cache-"));
+    return this.#dir;
   }
 
   async #evictNow(
@@ -341,6 +316,7 @@ export class JavaScriptSourceAnalysisCache {
     if (this.#entries.get(key) !== meta) return true;
     if (!(await removeCacheFile(meta.path))) return false;
     this.#entries.delete(key);
+    this.#retainedBytes.refund(meta.bytes);
     return true;
   }
 

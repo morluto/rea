@@ -10,14 +10,19 @@ import {
   readObjcPropertyList,
 } from "./AppleObjcProperties.js";
 import type { PointerResolution } from "../domain/apple/appleMachoFixups.js";
-import type { ObjcSwiftMetadata } from "../domain/native/objcSwiftMetadata.js";
+import type {
+  ObjcListMembership,
+  ObjcSwiftMetadata,
+} from "../domain/native/objcSwiftMetadata.js";
 import type { SwiftNominalReaders } from "./AppleSwiftNominalTypes.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { errorMessage } from "../kernel/errorMessage.js";
-import { sha256Hex } from "../kernel/sha256Hex.js";
-import { ellipsisExcerpt, quotedExcerpt } from "../domain/excerpt.js";
+import { ObjcListMemberships } from "./ObjcListMemberships.js";
+import {
+  createObjcListDiagnostics,
+  diagnosticExcerpt,
+} from "./ObjcListDiagnostics.js";
 
-/** A partial list retains every independently readable protocol name. */
 export type ObjcProtocolListResult = Result<
   string[],
   {
@@ -26,13 +31,6 @@ export type ObjcProtocolListResult = Result<
     readonly reason: string;
   }
 >;
-
-// Bound diagnostic retention while reading entries. Symbol identity never uses
-// the display excerpt, and diagnostic exhaustion does not stop entry reads.
-const PROTOCOL_DIAGNOSTIC_SOURCE_UNITS = 256;
-const PROTOCOL_LIST_DIAGNOSTIC_UNITS = 8192;
-const OMITTED_PROTOCOL_DIAGNOSTICS =
-  "; further protocol-list diagnostics omitted";
 
 /**
  * Why a protocol's `_classProperties` list is unaccounted for, or null when
@@ -55,16 +53,13 @@ const protocolClassPropertyReason = (
     : `protocol class properties are bound to ${list.symbol} and are not decoded`;
 };
 
-/** Read protocol lists and absolute protocol method declarations with cycle-safe identities. */
 export const createObjcProtocolReader = (input: {
   readers: Pick<
     SwiftNominalReaders,
     "u32" | "string" | "location" | "evidence" | "admit"
   > & {
     pointer(address: bigint): bigint;
-    /** Fixup outcomes for protocol lists and `_classProperties`. */
     resolvePointer(address: bigint): PointerResolution;
-    /** Plain 64-bit data, never a fixup. */
     u64(address: bigint): bigint;
     i32(address: bigint): number;
   };
@@ -73,89 +68,43 @@ export const createObjcProtocolReader = (input: {
 }) => {
   const { readers: read, result, failures } = input;
   const visited = new Set<bigint>();
+  const memberships = new ObjcListMemberships<
+    ObjcSwiftMetadata["objc_protocol_records"][number]
+  >();
   const name = (address: bigint) => read.string(read.pointer(address + 8n));
-  /** Own the list pointer field as well as the list's count and entries. */
   function* protocolEntries(
     field: bigint,
     onTruncated?: () => void,
   ): Generator<bigint, ObjcProtocolListResult, void> {
     const names: string[] = [];
-    type BindingDiagnostic = { label: string; slots: string[] };
-    const bindings = new Map<string, BindingDiagnostic>();
-    const diagnostics: (string | BindingDiagnostic)[] = [];
-    let units = 0;
-    let omitted = false;
-    const reserve = (length: number): boolean => {
-      if (omitted) return false;
-      if (
-        units + length >
-        PROTOCOL_LIST_DIAGNOSTIC_UNITS - OMITTED_PROTOCOL_DIAGNOSTICS.length
-      ) {
-        omitted = true;
-        return false;
-      }
-      units += length;
-      return true;
-    };
-    const separatorLength = () => (diagnostics.length === 0 ? 0 : 2);
-    const note = (prefix: string, reason: string) => {
-      if (omitted) return;
-      const text =
-        prefix + ellipsisExcerpt(reason, PROTOCOL_DIAGNOSTIC_SOURCE_UNITS);
-      if (reserve(separatorLength() + text.length)) diagnostics.push(text);
-    };
-    const noteBinding = (symbol: string, slot: bigint) => {
-      const key =
-        symbol.length <= PROTOCOL_DIAGNOSTIC_SOURCE_UNITS
-          ? `text:${symbol}`
-          : `sha256:${sha256Hex(symbol, "utf16le")}`;
-      const address = `0x${slot.toString(16)}`;
-      const existing = bindings.get(key);
-      if (existing !== undefined) {
-        if (reserve(2 + address.length)) existing.slots.push(address);
-        return;
-      }
-      const label = `protocol list pointer bound to ${quotedExcerpt(symbol, PROTOCOL_DIAGNOSTIC_SOURCE_UNITS)} at `;
-      if (!reserve(separatorLength() + label.length + address.length)) return;
-      const diagnostic = { label, slots: [address] };
-      diagnostics.push(diagnostic);
-      bindings.set(key, diagnostic);
-    };
+    const diagnostics = createObjcListDiagnostics({
+      bindingLabel: (symbol) => `protocol list pointer bound to ${symbol} at `,
+      omitted: "; further protocol-list diagnostics omitted",
+    });
+    const note = (prefix: string, reason: string) =>
+      diagnostics.note(prefix, reason);
     const localProtocolPointer = (slot: bigint): bigint | undefined => {
       const pointer = read.resolvePointer(slot);
       if (pointer.kind === "bind") {
-        if (!omitted) noteBinding(pointer.symbol, slot);
+        diagnostics.noteBinding(slot, () => pointer.symbol);
         return undefined;
       }
       if (pointer.kind === "unsupported")
-        throw malformedInput(
-          "macho",
-          ellipsisExcerpt(pointer.reason, PROTOCOL_DIAGNOSTIC_SOURCE_UNITS),
-        );
+        throw malformedInput("macho", diagnosticExcerpt(pointer.reason));
       // Preserve the structural reader's existing on-disk fallback. Fixup
       // coverage still marks an unknown word as non-authoritative.
       return pointer.kind === "unknown" ? pointer.raw : pointer.target;
     };
-    const finish = (): ObjcProtocolListResult =>
-      diagnostics.length === 0 && !omitted
+    const finish = (): ObjcProtocolListResult => {
+      const reason = diagnostics.text();
+      return reason === null
         ? ok(names)
-        : err({
-            _tag: "ProtocolListUnreadable",
-            names,
-            reason:
-              diagnostics
-                .map((item) =>
-                  typeof item === "string"
-                    ? item
-                    : item.label + item.slots.join(", "),
-                )
-                .join("; ") + (omitted ? OMITTED_PROTOCOL_DIAGNOSTICS : ""),
-          });
+        : err({ _tag: "ProtocolListUnreadable", names, reason });
+    };
     try {
       const address = localProtocolPointer(field);
       if (address === undefined) return finish();
       if (address === 0n) return ok(names);
-      // `count` is plain uintptr_t data, not a pointer fixup.
       const count = read.u64(address);
       if (count > 20000n)
         throw decodeLimit("macho", "Protocol list exceeds 20000 entries", {
@@ -197,7 +146,6 @@ export const createObjcProtocolReader = (input: {
     address: bigint,
     required: boolean,
     instance: boolean,
-    /** Entries skipped for an empty selector, reported by the declaring protocol. */
     emptySelectors: string[],
     onTruncated?: () => void,
   ) => {
@@ -223,8 +171,6 @@ export const createObjcProtocolReader = (input: {
         : read.pointer(entry);
       if (relative && (flags & 0x40000000) === 0)
         selector = read.pointer(selector);
-      // One empty selector is reported on its own, so the protocol and its
-      // other method declarations keep their decoded records.
       const selectorName = read.string(selector);
       if (selectorName.length === 0) {
         emptySelectors.push(
@@ -253,8 +199,6 @@ export const createObjcProtocolReader = (input: {
           "Truncated Objective-C protocol declaration",
         );
       const protocolName = name(address);
-      // Adopted protocols are independent declarations; decode them before
-      // rejecting a parent whose own name is empty.
       let budgetTruncated = false;
       const onTruncated = () => {
         budgetTruncated = true;
@@ -320,8 +264,6 @@ export const createObjcProtocolReader = (input: {
         if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
         propertyReasons.push(errorMessage(cause));
       }
-      // Older protocol revisions end at size/flags. The later class-property
-      // list has no class/instance discriminator in the public property shape.
       const classPropertyReason = protocolClassPropertyReason(
         read,
         protocolSize,
@@ -345,21 +287,24 @@ export const createObjcProtocolReader = (input: {
         optional_methods: optional,
         properties,
       });
-      result.objc_protocol_records.push({
-        name: protocolName,
-        adopted_protocols: adopted.ok ? adopted.value : adopted.error.names,
-        methods: required,
-        optional_methods: optional,
-        location: read.location(address),
-        decode:
-          decodeReasons.length === 0
-            ? { status: "decoded", reason: null }
-            : { status: "partial", reason: decodeReasons.join("; ") },
-        evidence: read.evidence(
-          address,
-          "Objective-C protocol declaration and encoded method lists; IMP fields are not handler targets",
-        ),
-      });
+      const protocolRecord: ObjcSwiftMetadata["objc_protocol_records"][number] =
+        {
+          name: protocolName,
+          adopted_protocols: adopted.ok ? adopted.value : adopted.error.names,
+          methods: required,
+          optional_methods: optional,
+          location: read.location(address),
+          decode:
+            decodeReasons.length === 0
+              ? { status: "decoded", reason: null }
+              : { status: "partial", reason: decodeReasons.join("; ") },
+          evidence: read.evidence(
+            address,
+            "Objective-C protocol declaration and encoded method lists; IMP fields are not handler targets",
+          ),
+        };
+      result.objc_protocol_records.push(protocolRecord);
+      memberships.decoded(address, protocolRecord);
     } catch (cause) {
       if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
       failures.push(
@@ -368,8 +313,8 @@ export const createObjcProtocolReader = (input: {
     }
   }
 
-  /** Resume each declaration after its adopted declarations finish. */
-  const record = (address: bigint): void => {
+  const record = (address: bigint, membership?: ObjcListMembership): void => {
+    if (membership !== undefined) memberships.listed(address, membership);
     const pending = [readProtocol(address)];
     for (
       let current = pending.at(-1);

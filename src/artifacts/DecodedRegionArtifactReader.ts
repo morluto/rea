@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
 import { Readable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
@@ -13,8 +14,8 @@ import {
   ArtifactReaderFailure,
   readArtifactFileChunks,
   artifactReaderLimitFailure,
-  malformedArtifact,
-  truncatedArtifact,
+  malformedArtifactFor,
+  truncatedArtifactFor,
   unsupportedArtifact,
   copyArtifactEntry,
   assertProducedEntry,
@@ -28,25 +29,20 @@ import {
 } from "../resources/index.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 
-/** One extractable region: its inventory facts and the decoded bytes behind them. */
 export interface DecodedRegion {
   readonly path: string;
-  /** The file offset of the bytes when they are one contiguous file range. */
   readonly byteOffset: number | null;
   readonly formatMetadata: ArtifactFormatMetadata;
   readonly bytes: Uint8Array;
 }
 
-/** What one format's decoder established about the whole file. */
 export interface DecodedRegions {
   readonly metadata: ArtifactFormatMetadata;
   readonly regions: readonly DecodedRegion[];
-  /** What the decoder examined, including complete coverage. */
   readonly coverage: ArtifactReaderTraversal;
   readonly containerIntegrity?: ArtifactContainerIntegrityPair;
 }
 
-/** How one firmware format turns admitted file bytes into regions. */
 export interface RegionDecoding<Image> {
   readonly label: string;
   readonly keyPrefix: string;
@@ -54,10 +50,6 @@ export interface RegionDecoding<Image> {
     fileBytes: number,
   ): Result<RegionDecoder<Image>, RegionDecodeFailure>;
   describe(image: Image): DecodedRegions;
-  /**
-   * Map a limit refusal onto a typed fixed allowance. When this is absent,
-   * or returns undefined, the reader reports a generic fixed-limit failure.
-   */
   limitFailure?(
     failure: RegionDecodeFailure,
   ): ArtifactReaderFailure | undefined;
@@ -66,14 +58,9 @@ export interface RegionDecoding<Image> {
 const addressText = (address: number): string =>
   `0x${address.toString(16).padStart(8, "0")}`;
 
-/** The shared region file name: inclusive start and end as eight hex digits. */
 export const regionFileName = (start: number, end: number): string =>
   `${addressText(start)}-${addressText(end)}.bin`;
 
-/**
- * Decode a whole firmware file once, retain its region bytes for the reader's
- * lifetime, and serve each region as an inventory entry.
- */
 export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
   readonly #scope = new ArtifactResourceScope();
   #regions = new Map<
@@ -87,7 +74,6 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
     (signal) => this.#prepare(signal),
     (signal) => this.#assertOpen(signal),
   );
-  /** Whole-file facts only; the region map is the sole owner of region bytes. */
   #described: Omit<DecodedRegions, "regions"> | undefined;
   #closing = false;
 
@@ -163,7 +149,6 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
         region?.entry,
         `${this.#decoding.label} entry does not match its owning inventory`,
       );
-      // Decoded bytes are retained, so only the carrier identity is rechecked.
       await this.#source.read(signal);
       this.#assertOpen(signal);
       const output = Readable.from(this.#regionChunks(region.bytes, signal), {
@@ -178,13 +163,11 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
           ),
         );
       };
-      signal?.addEventListener("abort", onAbort, { once: true });
-      output.once("close", () => signal?.removeEventListener("abort", onAbort));
+      const subscription = signal && addAbortListener(signal, onAbort);
+      output.once("close", () => subscription?.[Symbol.dispose]());
       output.on("error", () => undefined);
       this.#streams.add(output);
       output.once("close", () => this.#streams.delete(output));
-      // Draining the scope must wait for the readable side, including an
-      // abandoned consumer and an in-flight asynchronous chunk producer.
       void this.#scope
         .run(
           () =>
@@ -211,15 +194,11 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
     bytes: Uint8Array,
     signal?: AbortSignal,
   ): AsyncIterable<Buffer> {
-    // Keep cached bytes isolated from consumers without copying a whole
-    // region for every open. Match descriptor reads' 64 KiB chunk size.
     for (let offset = 0; offset < bytes.length; offset += 64 * 1024) {
       await setImmediate();
       this.#assertOpen(signal);
       yield Buffer.from(bytes.subarray(offset, offset + 64 * 1024));
     }
-    // A decoded snapshot was admitted before opening, but successful stream
-    // completion still attests to the same carrier after asynchronous delivery.
     await this.#source.read(signal);
     this.#assertOpen(signal);
   }
@@ -289,7 +268,6 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
     const { handle, initial } = await this.#source.read(signal);
     const decoder = this.#decoding.createDecoder(initial.size);
     if (!decoder.ok) throw this.#failure(decoder.error);
-    // Reading only the admitted extent keeps decoded bytes within the arena.
     if (initial.size > 0)
       for await (const chunk of readArtifactFileChunks(
         handle,
@@ -305,19 +283,14 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
     return image.value;
   }
 
-  /** Each decoder failure kind keeps its own typed reader failure. */
   #failure(failure: RegionDecodeFailure): ArtifactReaderFailure {
     const label = this.#decoding.label;
     switch (failure.kind) {
       case "malformed":
-        return malformedArtifact(
-          this.format,
-          `${label} is malformed: ${failure.message}`,
-        );
+        return malformedArtifactFor(this.format, label)(failure.message);
       case "truncated":
-        return truncatedArtifact(
-          this.format,
-          `${label} is truncated: ${failure.message}`,
+        return truncatedArtifactFor(this.format, label)(
+          failure.message,
           failure.extent ?? {},
         );
       case "unsupported":

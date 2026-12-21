@@ -1,3 +1,9 @@
+import {
+  isAborted,
+  AnalysisCancelledError,
+  cancelledBy,
+  carriedReason,
+} from "../domain/analysisErrorCore.js";
 import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
@@ -16,12 +22,10 @@ import { basename, dirname, resolve } from "node:path";
 import {
   EvidenceFileError,
   type PublishedEvidenceFile,
+  type EvidencePublicationRecovery,
+  type EvidenceFileErrorOptions,
+  type HardlinkPublicationRecovery,
 } from "../domain/evidenceErrors.js";
-import {
-  AnalysisCancelledError,
-  cancelledBy,
-  carriedReason,
-} from "../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { ArtifactResourceScope } from "./ArtifactResourceScope.js";
 import { ArtifactReaderFailure } from "./ArtifactReader.js";
@@ -41,17 +45,11 @@ import {
 import { StagedOutputError } from "../filesystem/StagedOutputError.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 
-/** Request control and its owning operation for an interruptible atomic write. */
 export interface TextWriteCancellation {
   readonly signal: AbortSignal;
   readonly operation: string;
 }
 
-/**
- * Whether an existing destination may be replaced. `exceptOpenTarget` allows
- * replacement except of the open analysis target's files, compared by device
- * and inode so another spelling of the same file is still refused.
- */
 export type TextFileOverwrite =
   | boolean
   | { readonly exceptOpenTarget: readonly string[] };
@@ -59,21 +57,22 @@ export type TextFileOverwrite =
 type TextWriteResult<Failure = EvidenceFileError | AnalysisCancelledError> =
   Result<{ readonly path: string; readonly bytes: number }, Failure>;
 
-/** Atomically write text to the caller-supplied path. */
 export const writeTextFile = async (
   encoded: string,
   path: string,
   overwrite: TextFileOverwrite,
   resources: ArtifactResourceScope,
+  recovery?: EvidencePublicationRecovery,
 ): Promise<TextWriteResult<EvidenceFileError>> =>
-  writeTextParts([encoded], path, overwrite, resources);
+  writeTextParts([encoded], path, overwrite, resources, undefined, recovery);
 
-/** Publish streamed text atomically unless cancellation wins before publication. */
 export function writeTextParts(
   parts: Iterable<string>,
   path: string,
   overwrite: TextFileOverwrite,
   resources: ArtifactResourceScope,
+  cancellation?: undefined,
+  recovery?: EvidencePublicationRecovery,
 ): Promise<TextWriteResult<EvidenceFileError>>;
 export function writeTextParts(
   parts: Iterable<string>,
@@ -81,6 +80,7 @@ export function writeTextParts(
   overwrite: TextFileOverwrite,
   resources: ArtifactResourceScope,
   cancellation: TextWriteCancellation | undefined,
+  recovery?: EvidencePublicationRecovery,
 ): Promise<TextWriteResult>;
 export function writeTextParts(
   parts: Iterable<string>,
@@ -88,10 +88,18 @@ export function writeTextParts(
   overwrite: TextFileOverwrite,
   resources: ArtifactResourceScope,
   cancellation?: TextWriteCancellation,
+  recovery?: EvidencePublicationRecovery,
 ): Promise<TextWriteResult> {
   return resources
     .run(() =>
-      writeTextPartsOwned(parts, path, overwrite, resources, cancellation),
+      writeTextPartsOwned(
+        parts,
+        path,
+        overwrite,
+        resources,
+        cancellation,
+        recovery,
+      ),
     )
     .catch((cause: unknown) => {
       const cleanup =
@@ -103,7 +111,6 @@ export function writeTextParts(
         path: absoluteCallerPath(path),
         ...(cleanup === undefined ? {} : { cleanup }),
       });
-      // A failed admission retry names its exact retained leases.
       bindArtifactFileCleanup(cause, error);
       return err(error);
     });
@@ -115,6 +122,7 @@ const writeTextPartsOwned = async (
   overwrite: TextFileOverwrite,
   resources: ArtifactResourceScope,
   cancellation?: TextWriteCancellation,
+  recovery?: EvidencePublicationRecovery,
 ): Promise<TextWriteResult> => {
   const requestedPath = absoluteCallerPath(path);
   try {
@@ -124,8 +132,6 @@ const writeTextPartsOwned = async (
         new EvidenceFileError("write", "not-file", { path: requestedPath }),
       );
     const selectedParent = dirname(requestedPath);
-    // Native lookup must accept the parent before realpath can collapse it.
-    // On macOS realpath(file/..) succeeds even though that traversal is ENOTDIR.
     if (!(await stat(selectedParent)).isDirectory())
       return err(
         new EvidenceFileError("write", "missing", { path: requestedPath }),
@@ -193,27 +199,27 @@ const writeTextPartsOwned = async (
           ),
           cause.lease,
         );
-      const failure = classifyWriteFailure(cause.outcome.error);
       return stagedCleanupFailure(
-        new EvidenceFileError("write", failure.reason, {
-          cause,
-          path: requestedPath,
-          cleanup,
-          ...(failure.systemCode === undefined
-            ? {}
-            : { systemCode: failure.systemCode }),
-          ...stagedOutputDiagnostics(
-            !cause.outcome.ok &&
-              cause.outcome.error instanceof StagedOutputError
-              ? cause.outcome.error
-              : cause.cleanupCause,
-          ),
-        }),
+        writeFailure(
+          cause.outcome.error,
+          {
+            cause,
+            path: requestedPath,
+            cleanup,
+            ...stagedOutputDiagnostics(
+              !cause.outcome.ok &&
+                cause.outcome.error instanceof StagedOutputError
+                ? cause.outcome.error
+                : cause.cleanupCause,
+            ),
+          },
+          recovery,
+        ),
         cause.lease,
       );
     }
     if (
-      cancellation?.signal.aborted === true &&
+      isAborted(cancellation?.signal) &&
       cause instanceof AnalysisCancelledError &&
       cause.operation === cancellation.operation
     )
@@ -225,27 +231,66 @@ const writeTextPartsOwned = async (
           path: requestedPath,
         }),
       );
-    const failure = classifyWriteFailure(cause);
     return err(
-      new EvidenceFileError("write", failure.reason, {
+      writeFailure(
         cause,
-        path: requestedPath,
-        ...(failure.systemCode === undefined
-          ? {}
-          : { systemCode: failure.systemCode }),
-        ...stagedOutputDiagnostics(cause),
-      }),
+        {
+          cause,
+          path: requestedPath,
+          ...stagedOutputDiagnostics(cause),
+        },
+        recovery,
+      ),
     );
   }
 };
 
-/** Recognize only host codes that establish a publication resource refusal. */
+type ClassifiedWriteFailure =
+  | {
+      readonly reason: "hardlink-publication-refused";
+      readonly systemCode: EvidenceFileError["systemCode"];
+      readonly recovery: HardlinkPublicationRecovery;
+    }
+  | {
+      readonly reason: Exclude<
+        EvidenceFileError["reason"],
+        "hardlink-publication-refused"
+      >;
+      readonly systemCode?: EvidenceFileError["systemCode"];
+    };
+
 const classifyWriteFailure = (
   cause: unknown,
-): {
-  readonly reason: EvidenceFileError["reason"];
-  readonly systemCode?: "EFBIG" | "ENOSPC" | "EDQUOT";
-} => {
+  overwrite?: EvidencePublicationRecovery,
+): ClassifiedWriteFailure => {
+  if (cause instanceof HardlinkPublicationFailure) {
+    const canOverwrite =
+      cause.systemCode !== "EXDEV" && overwrite !== undefined;
+    const destination =
+      cause.systemCode === "EXDEV"
+        ? "Choose a destination where staging and publication use the same filesystem."
+        : "Choose another destination that permits hard-link publication.";
+    return {
+      reason: "hardlink-publication-refused",
+      systemCode: cause.systemCode,
+      recovery: {
+        retry: "change_first",
+        remediationAction:
+          destination +
+          (canOverwrite
+            ? " If replacing an existing file is intended, retry with the overwrite option enabled."
+            : ""),
+        ...(canOverwrite
+          ? {
+              related: {
+                parameters: ["overwrite"],
+                operations: [overwrite.operation],
+              },
+            }
+          : {}),
+      },
+    };
+  }
   if (cause instanceof RegularFileChangedError)
     return { reason: "destination-changed" };
   const code = reportedSystemCode(cause);
@@ -254,7 +299,26 @@ const classifyWriteFailure = (
     : { reason: fileAccessFailureReason(cause) };
 };
 
-/** The retained staging lease clears this error only when a retry confirms release. */
+const writeFailure = (
+  cause: unknown,
+  context: EvidenceFileErrorOptions,
+  overwrite?: EvidencePublicationRecovery,
+): EvidenceFileError => {
+  const failure = classifyWriteFailure(cause, overwrite);
+  const options = {
+    ...context,
+    ...(failure.systemCode === undefined
+      ? {}
+      : { systemCode: failure.systemCode }),
+  };
+  return failure.reason === "hardlink-publication-refused"
+    ? new EvidenceFileError("write", failure.reason, {
+        ...options,
+        recovery: failure.recovery,
+      })
+    : new EvidenceFileError("write", failure.reason, options);
+};
+
 const stagedCleanupFailure = <
   Failure extends EvidenceFileError | AnalysisCancelledError,
 >(
@@ -265,7 +329,6 @@ const stagedCleanupFailure = <
   return err(error);
 };
 
-/** A missing path or parent is a selection error, not a permission failure; JSON reads classify with it too. */
 export const fileAccessFailureReason = (
   cause: unknown,
 ): "missing" | "io" | "path-limit" | "symlink-traversal" => {
@@ -275,7 +338,6 @@ export const fileAccessFailureReason = (
   return code === "ENOENT" || code === "ENOTDIR" ? "missing" : "io";
 };
 
-/** Whether `file` is the same file as one of `paths`; unreadable paths match nothing. */
 const isAnyOf = async (
   file: Stats,
   paths: readonly string[],
@@ -308,8 +370,6 @@ const settleWriteDestination = (
         return observed;
       }
       const observed = await readDestination(path);
-      // Only ChangeTime can settle after selection. Never adopt a new identity
-      // or changed content metadata as the baseline for an overwrite.
       if (
         observed === undefined ||
         !sameRegularFileState(
@@ -360,7 +420,6 @@ const publishFile = async (
       if (written.ok) written = err(cause);
     }
     if (!written.ok) throw written.error;
-    // Once submitted, atomic publication can win a later cancellation race.
     assertWriteActive(cancellation);
     await owner.assertReadyForPublication(staged);
     assertWriteActive(cancellation);
@@ -373,15 +432,27 @@ const publishFile = async (
       if (!matches) throw new RegularFileChangedError(destination);
       await rename(staged, destination);
       owner.recordPublishedRename();
+    } else {
+      try {
+        await link(staged, destination);
+      } catch (cause: unknown) {
+        const code = reportedSystemCode(cause);
+        if (
+          code === "EPERM" ||
+          code === "ENOTSUP" ||
+          code === "EOPNOTSUPP" ||
+          code === "ENOSYS" ||
+          code === "EXDEV"
+        )
+          throw new HardlinkPublicationFailure(code, cause);
+        throw cause;
+      }
     }
-    // A hard link publishes complete bytes atomically and cannot replace an existing name.
-    else await link(staged, destination);
     outcome = ok({ path: destination, bytes: written.value });
   } catch (cause: unknown) {
     outcome = err(cause);
   }
 
-  // One cleanup phase owns both the open descriptor (if any) and its staging directory.
   const released = await resources.release({
     kind: "staged-output",
     resource: owner.directory,
@@ -398,7 +469,6 @@ const publishFile = async (
   return outcome.value.bytes;
 };
 
-/** Keep staging on the destination filesystem without imposing a shorter path ceiling. */
 const acquireStagedFile = async (
   destinationParent: string,
   resources: ArtifactResourceScope,
@@ -452,6 +522,20 @@ const acquireStagedFile = async (
   }
 };
 
+class HardlinkPublicationFailure extends Error {
+  constructor(
+    readonly systemCode:
+      | "EPERM"
+      | "ENOTSUP"
+      | "EOPNOTSUPP"
+      | "ENOSYS"
+      | "EXDEV",
+    cause: unknown,
+  ) {
+    super("Atomic hard-link publication was refused", { cause });
+  }
+}
+
 class StagedOutputCleanupFailure extends Error {
   constructor(
     readonly outcome: Result<PublishedEvidenceFile, unknown>,
@@ -493,8 +577,9 @@ const writeStagedParts = async (
       if (part.done) exhausted = true;
       assertWriteActive(cancellation);
       if (part.done) return bytes;
-      await file.writeFile(part.value, { encoding: "utf8" });
-      bytes += Buffer.byteLength(part.value, "utf8");
+      const encoded = Buffer.from(part.value, "utf8");
+      await file.writeFile(encoded);
+      bytes += encoded.byteLength;
     }
   } finally {
     if (!exhausted) iterator.return?.();
@@ -502,6 +587,6 @@ const writeStagedParts = async (
 };
 
 const assertWriteActive = (cancellation?: TextWriteCancellation): void => {
-  if (cancellation?.signal.aborted === true)
+  if (isAborted(cancellation?.signal))
     throw cancelledBy(cancellation.operation, cancellation.signal);
 };

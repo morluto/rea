@@ -1,24 +1,12 @@
+import { nulTerminatedBytes as cStringBytes } from "../nulTerminatedBytes.js";
 import { createHash } from "node:crypto";
 
+import { truncatedInput, type ParseFailureError } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
-import {
-  cString,
-  cStringBytes,
-  hex,
-  offsetText,
-  u16,
-  u32,
-} from "./espImageStructures.js";
+import { cString, hex, offsetText, u16, u32 } from "./espImageStructures.js";
 
-/*
- * The partition table, from ESP-IDF v6.1 `esp_flash_partitions.h`,
- * `bootloader_support/src/flash_partitions.c` (`esp_partition_table_verify`,
- * which the bootloader applies) and `partition_table/gen_esp32part.py`.
- */
 export const ESP_PARTITION_TABLE_DEFAULT_OFFSET = 0x8000;
-/** The table occupies one flash sector (`ESP_PARTITION_TABLE_SIZE`). */
 export const ESP_PARTITION_TABLE_SECTOR_BYTES = 0x1000;
-/** `ESP_PARTITION_TABLE_MAX_LEN`: 96 entries, the MD5 and the terminator included. */
 export const ESP_PARTITION_TABLE_MAX_BYTES = 0xc00;
 const ENTRY_BYTES = 32;
 const MAX_ENTRIES = ESP_PARTITION_TABLE_MAX_BYTES / ENTRY_BYTES;
@@ -26,39 +14,26 @@ const PARTITION_MAGIC = 0x50aa;
 const MD5_MAGIC = 0xebeb;
 const END_MAGIC = 0xffff;
 const END_TYPE = 0xff;
-/** `ESP_PARTITION_MD5_OFFSET`: the digest follows 16 bytes into its entry. */
 const MD5_DIGEST_OFFSET = 16;
 const KNOWN_FLAGS = 0b11;
 
-/** One `esp_partition_info_t`, as the table declares it. */
 export interface EspPartition {
-  /** Position among the partition entries; the MD5 entry is not counted. */
   readonly index: number;
-  /** Byte offset of the entry from the start of the table. */
   readonly entryOffset: number;
   readonly type: number;
   readonly subtype: number;
-  /** Flash address. */
   readonly offset: number;
   readonly size: number;
-  /** The label up to its first NUL, or null when it is not UTF-8. */
   readonly label: string | null;
-  /** The label's bytes up to its first NUL, in hex, when it is not UTF-8. */
   readonly labelHex: string | null;
   readonly encrypted: boolean;
   readonly readonly: boolean;
-  /** Flag bits other than `encrypted` and `readonly`, which ESP-IDF ignores. */
   readonly unknownFlags: number;
 }
 
 export interface EspPartitionTableMd5 {
   readonly status: "valid" | "invalid" | "absent";
-  /** Byte offset of the MD5 entry from the start of the table, or null when absent. */
   readonly entryOffset: number | null;
-  /**
-   * Partition entries that follow the MD5 record and are outside its digest.
-   * Zero when the record is absent or every partition entry precedes it.
-   */
   readonly entriesAfterChecksum: number;
   readonly stored: string | null;
   readonly computed: string | null;
@@ -67,7 +42,6 @@ export interface EspPartitionTableMd5 {
 export interface EspPartitionTable {
   readonly partitions: readonly EspPartition[];
   readonly md5: EspPartitionTableMd5;
-  /** Bytes through the terminating entry. */
   readonly length: number;
   readonly limitations: readonly string[];
 }
@@ -95,23 +69,9 @@ const partition = (
   };
 };
 
-/**
- * Decode a table in the entry structure ESP-IDF's bootloader verifies:
- * 32-byte entries with the `0x50AA` magic, at most one `0xEBEB` MD5 entry
- * over the entries before it, and a terminator whose magic, type and subtype
- * are all `0xFF`. A structural fault means the bytes are not a table. An MD5
- * mismatch or a second MD5 entry, which the bootloader rejects, is reported
- * as an integrity fact so that the declared entries stay visible. Partition
- * entries after the MD5 record stay in the table. The digest covers only the
- * entries before it; `entriesAfterChecksum` counts the later ones, and a
- * limitation names that count and the record's table-relative offset. ESP-IDF
- * accepts a table with no partition entries, but REA requires one before
- * the terminator, so that neither erased flash nor a lone MD5 entry is read
- * as a table.
- */
 export const decodeEspPartitionTable = (
   bytes: Uint8Array,
-): Result<EspPartitionTable, string> => {
+): Result<EspPartitionTable, string | ParseFailureError<"truncated">> => {
   const partitions: EspPartition[] = [];
   const limitations: string[] = [];
   let md5: EspPartitionTableMd5 = {
@@ -125,10 +85,23 @@ export const decodeEspPartitionTable = (
   for (let slot = 0; slot < MAX_ENTRIES; slot += 1) {
     const at = slot * ENTRY_BYTES;
     const entry = bytes.subarray(at, at + ENTRY_BYTES);
-    if (entry.length < ENTRY_BYTES)
+    if (entry.length < ENTRY_BYTES) {
+      const detail = `the bytes end at ${offsetText(at + entry.length)}, inside entry ${String(slot)}`;
       return err(
-        `the bytes end at ${offsetText(at + entry.length)}, inside entry ${String(slot)}`,
+        entry.length > 0 &&
+          bytes.length >= 2 &&
+          u16(bytes, 0) === PARTITION_MAGIC
+          ? truncatedInput("esp-flash-image", detail, {
+              offset: at,
+              field: "partition_table",
+              extent: {
+                availableBytes: entry.length,
+                requiredBytes: ENTRY_BYTES,
+              },
+            })
+          : detail,
       );
+    }
     const magic = u16(entry, 0);
     if (magic === PARTITION_MAGIC) {
       if (md5.entryOffset !== null) partitionsAfterMd5 += 1;
@@ -162,7 +135,6 @@ export const decodeEspPartitionTable = (
     }
     const terminator =
       magic === END_MAGIC && entry[2] === END_TYPE && entry[3] === END_TYPE;
-    // An MD5 entry is not a partition: a table declares at least one.
     if (terminator && partitions.length > 0) {
       const reported: EspPartitionTableMd5 = {
         ...md5,
@@ -192,7 +164,6 @@ export const decodeEspPartitionTable = (
   );
 };
 
-/** ESP-IDF's names for partition types (`gen_esp32part.py` `TYPES`). */
 const TYPE_NAMES: Readonly<Record<number, string>> = {
   0x00: "app",
   0x01: "data",
@@ -200,7 +171,6 @@ const TYPE_NAMES: Readonly<Record<number, string>> = {
   0x03: "partition_table",
 };
 
-/** ESP-IDF's subtype names per type (`gen_esp32part.py` `SUBTYPES`). */
 const SUBTYPE_NAMES: Readonly<
   Record<number, Readonly<Record<number, string>>>
 > = {
@@ -251,7 +221,6 @@ const PRIMARY_SUBTYPE = 0x00;
 const OTA_APP_SUBTYPE_FLAG = 0x10;
 const OTA_APP_SUBTYPE_MASK = 0x0f;
 
-/** The OTA slot of an app partition (`ota_0` to `ota_15`), if it has one. */
 export const espOtaAppSlot = (part: EspPartition): number | null =>
   part.type === APP_TYPE &&
   (part.subtype & ~OTA_APP_SUBTYPE_MASK) === OTA_APP_SUBTYPE_FLAG
@@ -267,12 +236,6 @@ const isEspOtaData = (part: EspPartition): boolean =>
 export const isEspAppPartition = (part: EspPartition): boolean =>
   part.type === APP_TYPE;
 
-/**
- * The region a primary `bootloader` or `partition_table` entry declares.
- * ESP-IDF 5.3 and later may declare them over the bootloader region and the
- * table sector, and `gen_esp32part.py` exempts them from its rule that
- * partitions follow the table.
- */
 export const espPrimaryLayoutRole = (
   part: EspPartition,
 ): "bootloader" | "partition-table" | undefined => {
@@ -281,22 +244,14 @@ export const espPrimaryLayoutRole = (
   return part.type === PARTITION_TABLE_TYPE ? "partition-table" : undefined;
 };
 
-/** The partitions the bootloader keeps from a table, and the OTA app count. */
 export interface EspBootPartitions {
   readonly factory: EspPartition | undefined;
   readonly otadata: EspPartition | undefined;
-  /** Each OTA slot's partition, indexed by subtype. */
   readonly otaSlots: ReadonlyMap<number, EspPartition>;
-  /** Every OTA app entry, duplicates included, as `bs->app_count` counts. */
   readonly otaAppCount: number;
   readonly limitations: readonly string[];
 }
 
-/**
- * Read the table as `bootloader_utility_load_partition_table` does: a later
- * factory, otadata or same-subtype OTA entry replaces an earlier one, and
- * every OTA app entry adds to the app count.
- */
 export const espBootPartitions = (
   partitions: readonly EspPartition[],
 ): EspBootPartitions => {

@@ -124,21 +124,16 @@ interface IdaOperationFailureContext {
   parameters: Readonly<Record<string, JsonValue>>;
 }
 
-/** Upstream session ids of inventory entries, omitting unreported ones. */
 interface UpstreamSession {
   readonly session_id: string;
   readonly backend: "worker" | "gui";
-  /** Upstream ownership; null when no inventory has reported it. */
   readonly owned: boolean | null;
-  /** Last inventoried input binding; null until upstream reports it. */
   readonly input_path: string | null;
-  /** Last inventoried activity; null before upstream reports it. */
   readonly is_active: boolean | null;
   readonly hexrays_status?: HexRaysStatus;
   readonly hexrays_backend?: HexRaysBackend;
 }
 
-/** Inventory bindings and protocol-specific evidence used to decide cleanup. */
 type InventoriedSession = UpstreamSession & {
   readonly owned: boolean;
   readonly input_path: string;
@@ -146,7 +141,6 @@ type InventoriedSession = UpstreamSession & {
   readonly released: boolean;
 };
 
-/** A failed cleanup retains its private workspace and reports the remaining resource. */
 class IdaCleanupError extends ProviderAdapterError {
   constructor(
     path: string,
@@ -233,7 +227,6 @@ const isReleasedSupervisorWorker = (entry: {
   entry.owned === false &&
   entry.is_active === false;
 
-/** Format-owner facts for a refused database/target binding, before any operation replies exist. */
 class IdaIdentityRefusal extends AnalysisProtocolError {
   constructor(
     readonly reason: string,
@@ -247,11 +240,6 @@ class IdaIdentityRefusal extends AnalysisProtocolError {
 const IDA_RECOVERY =
   "Check the configured upstream MCP registration and selected target; see docs/providers/ida-provider.md.";
 
-/**
- * Attribute a typed failure to the accepted operation and the redacted
- * endpoint it reached. A startup failure #start already attributed passes
- * through, as does every other typed failure.
- */
 const idaAttribution = (
   cause: AnalysisError,
   operation: string,
@@ -321,7 +309,6 @@ const idaAttribution = (
   return cause;
 };
 
-/** Serial read-only session whose lifecycle authority excludes an attached GUI. */
 export class IdaSessionClient implements AnalysisClient {
   readonly #operations = new SerialTaskQueue();
   #startup: Promise<void> | undefined;
@@ -330,13 +317,11 @@ export class IdaSessionClient implements AnalysisClient {
   #closePromise: Promise<Result<null, AnalysisError>> | undefined;
   #workspace: IdaWorkspace | undefined;
   #database: string | undefined;
-  /** The upstream session id this client requested or was assigned; unknown before then. */
   #expectedSession: string | undefined;
   #hexRaysOpenedBackend: HexRaysBackend | undefined;
   #hexRaysCloseReceipt: HexRaysCloseReceipt | undefined;
   #databaseCloseCompleted = false;
   #openAttempted = false;
-  // Only a protocol-defined no-worker reply establishes a rejected open.
   #openOutcome: "unverified" | "reply_received" | "no_worker" = "unverified";
   #ready = false;
   #blockingSessions: readonly UpstreamSession[] | undefined;
@@ -345,17 +330,8 @@ export class IdaSessionClient implements AnalysisClient {
   #initialIdentity: string | undefined;
   #metadata: JsonValue = null;
   #lifecycle: JsonValue[] = [];
-  /** Hex-Rays health reads of the current operation, kept whole beside the parsed metadata. */
   #healthObservations: IdaRawObservation[] = [];
-  /**
-   * Admitted-source reads. An owner whose close failed is retried before the
-   * next read is admitted, which fails while it stays unresolved, and at close.
-   */
   readonly #sourceReads = new ArtifactResourceScope();
-  /**
-   * Read once after startup; every later result carries it. Executions are
-   * serialized on #operations, so one read is in flight at a time.
-   */
   #encryptionLimitations: readonly string[] | undefined;
 
   constructor(
@@ -397,11 +373,6 @@ export class IdaSessionClient implements AnalysisClient {
       : result;
   }
 
-  /**
-   * A ready-only answer never starts the encryption read: its cancellation
-   * would race the read's cleanup, and a result without it would lack the
-   * slice's encryption state.
-   */
   #readyForReadyOnly(): boolean {
     return (
       this.#ready &&
@@ -541,7 +512,6 @@ export class IdaSessionClient implements AnalysisClient {
     const database = this.#database;
     return new IdaOperationRunner(
       this.connection,
-      // Hex-Rays answers database-supervisor reads through its query bridge.
       protocol === "hexrays" ? "modern" : protocol,
       database,
       {
@@ -580,14 +550,6 @@ export class IdaSessionClient implements AnalysisClient {
     ];
   }
 
-  /**
-   * A headless worker opens REA's private thin input, the selected slice
-   * extracted from a universal file; the database-open request does not fix
-   * an image base, so REA has not verified where IDA maps it. The attached
-   * GUI database is the user's;
-   * it may be rebased, patched or decrypted while the input digest it records
-   * stays the same.
-   */
   #machoProgram(): MachoProgramInput {
     return this.config.mode === "attached"
       ? {
@@ -626,8 +588,6 @@ export class IdaSessionClient implements AnalysisClient {
     options: ExecutionOptions | undefined,
     context: IdaOperationFailureContext,
   ): Result<never, AnalysisError> {
-    // The validated registration owns the exact endpoint spelling. Apply the
-    // same credential exclusions used for upstream transport diagnostics.
     const endpoint =
       !(cause instanceof ArtifactReaderFailure) && "url" in this.config
         ? {
@@ -636,7 +596,6 @@ export class IdaSessionClient implements AnalysisClient {
             ),
           }
         : {};
-    // What IDA reports for an upstream failure nothing typed recognised.
     const adapterFailure = (raw: unknown) =>
       new ProviderAdapterError("ida", operation, {
         cause: raw,
@@ -659,7 +618,6 @@ export class IdaSessionClient implements AnalysisClient {
               { cause: raw },
             )
           : undefined,
-      // The attributed primary is composed with the read's unresolved cleanup.
       readCleanup: (read, primary) =>
         sourceReadCleanupFailure(
           "ida",
@@ -669,9 +627,6 @@ export class IdaSessionClient implements AnalysisClient {
         ),
       unclassified: adapterFailure,
     });
-    // Only operation calls made after target identity/readiness validation can
-    // become partial Evidence. The failing call itself is absent from `raw`
-    // when its transport or MCP envelope could not be decoded.
     const { runner, metadataBefore, metadataAfter } = context;
     if (
       runner !== undefined &&
@@ -744,15 +699,11 @@ export class IdaSessionClient implements AnalysisClient {
         !(cause instanceof ProviderAdapterError)
       )
         throw cause;
-      // Transport adapters already receive caller attribution in #failure.
       if (
         cause instanceof ProviderAdapterError &&
         cause.operation === "transport"
       )
         throw cause;
-      // Startup is shared, but each accepted operation owns its attribution.
-      // The shared boundary preserves typed outcome and cleanup facts without
-      // mutating the cached startup failure.
       throw analysisClientFailureForOperation(cause, "ida", operation, {
         startup_operation: cause.operation,
         ...("url" in this.config
@@ -770,7 +721,6 @@ export class IdaSessionClient implements AnalysisClient {
     const profile = idaCompatibilityProfile(this.config);
     const tools = new Set(await this.connection.connect());
     const protocol = profile.protocol;
-    // REA's query bridge implements both reads for the Hex-Rays profile.
     this.#callGraphAdvertised =
       protocol === "hexrays" || tools.has("callgraph");
     this.#surveyAdvertised =
@@ -782,8 +732,6 @@ export class IdaSessionClient implements AnalysisClient {
     }[protocol];
     const missing = expected.filter((name) => !tools.has(name));
     if (missing.length > 0) {
-      // A registration for another profile can still point at the official
-      // server; name the registration that fits instead of a reinstall.
       const servesHexRays =
         protocol !== "hexrays" && hexRaysTools.every((name) => tools.has(name));
       const hexRaysHint = servesHexRays
@@ -793,8 +741,6 @@ export class IdaSessionClient implements AnalysisClient {
         protocol === "hexrays"
           ? `IDA MCP Hex-Rays compatibility profile is missing tools: ${missing.join(", ")}. The Hex-Rays profile requires the official Hex-Rays IDA MCP tool catalog. See docs/providers/ida-provider.md.`
           : `IDA MCP ${profile.diagnosticLabel} compatibility profile is missing tools: ${missing.join(", ")}. Attached mode requires the native IDA MCP tool catalog; headless mode requires the database supervisor profile.${hexRaysHint} See docs/providers/ida-provider.md.`;
-      // The caller cannot act on a profile mismatch it never sees, so the
-      // missing names travel as adapter diagnostics rather than a bare message.
       throw new ProviderAdapterError("ida", "initialize", {
         userMessage: summary,
         diagnostics: {
@@ -849,7 +795,6 @@ export class IdaSessionClient implements AnalysisClient {
     this.#ready = true;
   }
 
-  /** Request the private worker from a database supervisor; returns its session id. */
   async #openSupervisor(workspace: IdaWorkspace): Promise<string> {
     this.#expectedSession = workspace.sessionId;
     const raw = await this.connection.call("idb_open", {
@@ -863,8 +808,6 @@ export class IdaSessionClient implements AnalysisClient {
     const rejected = rejectedOpenDatabaseSchema.safeParse(raw);
     this.#openOutcome = rejected.success ? "no_worker" : "reply_received";
     this.#lifecycle.push(raw);
-    // The supervisor reports any open failure as `{ error }` rather than an
-    // MCP tool error; keep its reason instead of reading it as malformed data.
     if (rejected.success) {
       const diagnostic = createIdaDiagnosticRedactor(this.config);
       const reason = diagnostic.blocks([rejected.data.error]);
@@ -900,13 +843,7 @@ export class IdaSessionClient implements AnalysisClient {
     return opened.session.session_id;
   }
 
-  /**
-   * Lease a headless worker for the private input copy. Hex-Rays assigns the
-   * instance id, so the binding is the returned id plus its inventory row.
-   */
   async #openHexRays(workspace: IdaWorkspace): Promise<string> {
-    // The MCP tool error only reports that the request failed. Nexus can
-    // return a startup error while a worker is still starting.
     const raw = await this.connection.call("open_database", {
       path: workspace.inputPath,
       set_current: false,
@@ -923,7 +860,6 @@ export class IdaSessionClient implements AnalysisClient {
     return opened.instance_id;
   }
 
-  /** Normalize upstream inventory and derive the path scope for release checks. */
   async #inventory(workspace: IdaWorkspace): Promise<{
     readonly raw: JsonValue;
     readonly sessions: readonly InventoriedSession[];
@@ -956,9 +892,7 @@ export class IdaSessionClient implements AnalysisClient {
             : entry.status === "current" || entry.status === "attached",
         hexrays_status: entry.status,
         hexrays_backend: entry.backend,
-        // Nexus may list the private database path in place of the input.
         referencesWorkspace: workspace.containsPath(entry.path),
-        // Every listed workspace path blocks release, including unleased rows.
         released: false,
       })),
     };
@@ -1039,7 +973,6 @@ export class IdaSessionClient implements AnalysisClient {
           "Close the REA analysis session and reopen the selected target using the configured headless supervisor.",
           "database_binding",
         );
-      // Hex-Rays execute_python waits for initial auto-analysis before running.
       const raw =
         idaCompatibilityProfile(this.config).protocol === "hexrays"
           ? await this.#readHexRaysHealth(this.#database, options?.signal)
@@ -1051,9 +984,6 @@ export class IdaSessionClient implements AnalysisClient {
       const metadata = modernHealthSchema.parse(raw);
       this.#metadata = raw;
       onObserved?.(raw);
-      // A database records the input it was created from and is rewritten by
-      // its worker, so the private copy is bound by the opened database path;
-      // copyInput already verified the bytes it admitted.
       if (
         this.target.kind === "database"
           ? metadata.idb_path === null ||
@@ -1080,8 +1010,6 @@ export class IdaSessionClient implements AnalysisClient {
             ? "IDA auto-analysis is incomplete."
             : "IDA auto-analysis readiness is unknown.",
           {
-            // Incomplete analysis finishes by itself; unknown readiness
-            // needs the worker inspected first.
             retry:
               metadata.auto_analysis_ready === false
                 ? "same_call"
@@ -1123,12 +1051,6 @@ export class IdaSessionClient implements AnalysisClient {
     return shared;
   }
 
-  /**
-   * Upstream sessions whose release cleanup has not confirmed: the entries
-   * the latest successful inventory found blocking release; else the
-   * requested private worker until its close is confirmed, and then none
-   * known.
-   */
   #unreleasedSessions(): readonly UpstreamSession[] | undefined {
     if (this.#blockingSessions !== undefined) return this.#blockingSessions;
     if (
@@ -1150,7 +1072,6 @@ export class IdaSessionClient implements AnalysisClient {
         ];
   }
 
-  /** Drop a session whose release upstream confirmed, keeping other blockers. */
   #forgetReleasedSession(sessionId: string): void {
     const remaining = this.#blockingSessions?.filter(
       ({ session_id }) => session_id !== sessionId,
@@ -1159,7 +1080,6 @@ export class IdaSessionClient implements AnalysisClient {
       remaining !== undefined && remaining.length > 0 ? remaining : undefined;
   }
 
-  /** Replace blocker evidence from a successful inventory; true when blocked. */
   #recordBlockingSessions(
     entries: readonly (UpstreamSession & { readonly owned: boolean })[],
   ): boolean {
@@ -1167,7 +1087,6 @@ export class IdaSessionClient implements AnalysisClient {
     return entries.length > 0;
   }
 
-  /** Release the session; false when upstream rejected the release and only inventory can settle it. */
   async #closeDatabase(database: string): Promise<boolean> {
     if (idaCompatibilityProfile(this.config).protocol === "hexrays") {
       try {
@@ -1178,8 +1097,6 @@ export class IdaSessionClient implements AnalysisClient {
         );
         return true;
       } catch (cause: unknown) {
-        // A rejected release, such as an already reaped or busy lease, is
-        // settled by the inventory read that follows and retried otherwise.
         if (!(cause instanceof IdaToolRejection)) throw cause;
         return false;
       }
@@ -1240,8 +1157,6 @@ export class IdaSessionClient implements AnalysisClient {
         if (this.#database === undefined) {
           const inventory = await this.#inventory(workspace);
           const expected = this.#expectedSession;
-          // REA's own Hex-Rays stdio server leases only what REA opened, so a
-          // late lease on the private input is REA's even without a reply id.
           const adoptByPath =
             expected === undefined &&
             idaCompatibilityProfile(this.config).protocol === "hexrays";
@@ -1254,9 +1169,6 @@ export class IdaSessionClient implements AnalysisClient {
               (entry.session_id === expected || adoptByPath) &&
               sameIdaHostPath(entry.input_path, workspace.inputPath),
           )?.session_id;
-          // Every same-input session and any entry under the requested ID,
-          // whatever its input, stays reported until a later successful
-          // inventory confirms release.
           const blocked = this.#recordBlockingSessions(
             inventory.sessions.filter(
               (entry) =>
@@ -1294,7 +1206,6 @@ export class IdaSessionClient implements AnalysisClient {
             throw new AnalysisProtocolError(
               "IDA worker remains registered after close.",
             );
-          // An unconfirmed close is settled once inventory shows the release.
           this.#databaseCloseCompleted = true;
           this.#database = undefined;
         }
@@ -1324,7 +1235,6 @@ export class IdaSessionClient implements AnalysisClient {
         this.#hexRaysCloseReceipt,
       );
       const client = this;
-      // The failure reads this client's later successful close.
       const owner = {
         get cleanupResources() {
           return client.#closed ? [] : [path];

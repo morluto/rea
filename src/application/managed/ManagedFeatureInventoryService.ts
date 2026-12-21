@@ -13,7 +13,6 @@ import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inventory_managed_features";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI and MCP. */
 export class ManagedFeatureInventoryService extends ArtifactProviderService<ManagedFeatureInventoryPort> {
   inspect(
     rawInput: unknown,

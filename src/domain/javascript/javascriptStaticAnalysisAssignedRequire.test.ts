@@ -167,8 +167,6 @@ it("revokes the host delegate after a dynamic defineProperty on module", () => {
   ]);
 });
 
-// Zod's issue formatter (`r = s` after `Object.defineProperty(r, k, …)`)
-// exhausts the alias-selection budget. A strict module check stays unproven.
 const loopAliasedPropertyWalk = (defineProperty: boolean): string => {
   const step = defineProperty
     ? "Object.prototype.hasOwnProperty.call(r,k)||Object.defineProperty(r,k,{value:{_errors:[]}});"
@@ -212,8 +210,6 @@ it("keeps electron facts for the same path walk without defineProperty", () => {
   expectElectronProbe(loopAliasedPropertyWalk(false));
 });
 
-// A strict check that exhausts the budget still examines queued sources by
-// their selected keys, so the result does not depend on branch order.
 const exhaustedWalkWrite = (receiver: string): string =>
   `const m=module,g=()=>module;function f(n,e,flag){let r=n,i=0;for(;i<e.length;){let k=e[i];Object.prototype.hasOwnProperty.call(r,k)||Object.defineProperty(r,k,{value:{_errors:[]}});let s=r[k];r=s,i++}${receiver}.require=replacement;return r}let h=require("electron");new h.BrowserWindow({});`;
 

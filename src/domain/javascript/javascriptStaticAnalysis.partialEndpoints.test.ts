@@ -192,8 +192,6 @@ it("resolves an unchanged URL object's toString target", () => {
   ]);
 });
 
-// Coercing a URL object reads its conversion methods through URL.prototype
-// and its prototype chain; an explicit toString() call reads one of them.
 it.each([
   ["URL.prototype escapes", "configure(URL.prototype);", "socket.toString()"],
   [
@@ -283,8 +281,6 @@ it("keeps exact literal targets exact", () => {
   ]);
 });
 
-// A page resolves a scheme-relative target against its own base, which
-// supplies only the scheme; special schemes read a backslash as a slash.
 it("removes URL userinfo from absolute and scheme-relative targets alike", () => {
   expect(
     endpoints(`
@@ -499,8 +495,6 @@ it("resolves net.request from the string an unchanged URL object returns", () =>
   ]);
 });
 
-// A partial value echoes source text, so URL userinfo written in its literals
-// is a transport credential and goes the way exact endpoint values already do.
 it.each([
   [
     'fetch({ url: "https://user:secret@api.example.test/v1" });',
@@ -518,13 +512,8 @@ it.each([
     "new WebSocket('wss://user:secret@api.example.test/' + path);",
     "'wss://api.example.test/' + path",
   ],
+  ["fetch(`https://user:secret@${host}/v1`);", "`https://${host}/v1`"],
   [
-    // The host is dynamic, so the literal is only the start of a URL.
-    "fetch(`https://user:secret@${host}/v1`);",
-    "`https://${host}/v1`",
-  ],
-  [
-    // The escape moves every offset, so the literal is written again.
     'fetch("https://user:secret\\u0040api.example.test/" + path);',
     '"https://api.example.test/" + path',
   ],
@@ -537,7 +526,6 @@ it.each([
     '"https://api.example.test/" + path',
   ],
   [
-    // The userinfo starts in one literal and ends in the next.
     'import { net } from "electron"; net.fetch("https://user:" + "secret@" + host);',
     '"https://" + "" + host',
   ],
@@ -563,8 +551,6 @@ it.each([
 
 it.each([
   'fetch("https://api.example.test" + "/to/" + "user:secret@x" + path);',
-  // The dynamic piece may hold the host and a path, as in
-  // "api.example.test/users/", so the address after it is path text.
   'fetch("https://" + hostAndPath + "person@example.test" + suffix);',
 ])("keeps literals after a URL authority that may be closed: %s", (source) => {
   expect(endpoints(source)).toEqual([

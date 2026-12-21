@@ -306,7 +306,6 @@ it("ranks co-located terms before broader matches and treats heading words as ow
       match_scope: "section",
     }),
   ]);
-  // The scattered parent has a heading term and the higher score.
   const focusedFirst = await valueOf(
     searchGuidanceWithReader(
       { query: "recovery alphaword" },

@@ -42,12 +42,11 @@ describe("wxapkg allocation and malformed-input boundaries", () => {
         readerLimit: {
           parameter: "artifact_limits.wxapkg.table_bytes",
           effective_value: 16 * 1024 * 1024,
-          // The declared index length less its four-byte file count.
           required_value: 17 * 1024 * 1024 - 4,
           can_increase: true,
         },
       });
-      expect(reads).toHaveBeenCalledTimes(1); // bounded header only
+      expect(reads).toHaveBeenCalledTimes(1);
     } finally {
       await reader.close();
       reads.mockRestore();
@@ -56,8 +55,6 @@ describe("wxapkg allocation and malformed-input boundaries", () => {
   });
 
   it("reserves row storage before constructing a large member array", async () => {
-    // 140k minimal rows fit the encoded table budget but exceed the retained
-    // directory representation budget mid-parse.
     const fileCount = 140_000;
     const tableBytes = fileCount * 13;
     const file = Buffer.alloc(18 + tableBytes);
@@ -71,8 +68,6 @@ describe("wxapkg allocation and malformed-input boundaries", () => {
       const row = 18 + index * 13;
       file.writeUInt32BE(1, row);
       file[row + 4] = 0x61;
-      // Zero-size members at the data start stay admissible so parsing
-      // reaches the representation budget.
       file.writeUInt32BE(18 + tableBytes, row + 5);
       file.writeUInt32BE(0, row + 9);
     }
@@ -107,7 +102,6 @@ describe("wxapkg allocation and malformed-input boundaries", () => {
         reason: "limit",
         readerLimit: {
           parameter: "artifact_limits.expanded_bytes",
-          // 500 times the encoded package size when no value is selected.
           effective_value: expect.any(Number),
           can_increase: true,
         },
@@ -122,11 +116,7 @@ describe("wxapkg allocation and malformed-input boundaries", () => {
       { path: "a".repeat(40), data: "x" },
       { path: "b", data: "y" },
     ]);
-    // The first row's declared name consumes most of the second row. The
-    // minimum total table-size check alone cannot establish each later row.
     bytes.writeUInt32BE(50, 18);
-    // Keep the first member admissible at the position the parser reads after
-    // the inflated name, so the failure must come from the short later row.
     const dataStart = 18 + bytes.readUInt32BE(5);
     bytes.writeUInt32BE(dataStart, 18 + 4 + 50);
     bytes.writeUInt32BE(1, 18 + 4 + 50 + 4);
@@ -313,7 +303,6 @@ describe("wxapkg stream capacity and freshness", () => {
         fixedAllowance: {
           name: "The wxapkg directory-and-chunk I/O work allowance",
           kind: "parser",
-          // A one-member package admits the small-reader floor: 4 * 1024.
           limit: 4096,
           unit: "operations",
         },

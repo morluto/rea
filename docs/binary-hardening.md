@@ -58,12 +58,20 @@ files up to 512 MiB are admitted whatever their size. A changed
 file is refused. A malformed header, a Mach-O segment or encryption command that
 fails admission, or a program, section, or segment payload declared outside the
 file returns no partial report; in a universal Mach-O, one bad slice leaves the
-other slices. A symbol table or
-symbol name over its budget leaves the import rows `unknown` and keeps the
-header rows. A GNU property note over its budget, or a compressed note section
+other slices. A symbol-name scan or a Mach-O symbol table that ends over its
+budget leaves the imports it has not found `unknown`; an import already found
+stays `enabled`. The header rows remain. A GNU property note over its budget, or a compressed note section
 that may hold one, leaves the CET and BTI/PAC rows `unknown` and keeps the header
-rows. Duplicate or descending property types within one GNU property note return
-a malformed-input refusal. `max_table_entries` (`--max-table-entries`, 1 to 1,048,576, default
+rows.
+
+REA rejects duplicate or descending property types within one GNU property
+note as malformed. Separate notes can describe the same feature. For
+example, when two x86 CET notes report feature words `0x1` and `0x2`,
+`inspect-binary-hardening --json` keeps the report. The `cet_ibt_shstk` row
+has `state` set to `unknown`. Its `basis` explains that the notes disagree. Two notes that
+both report `0x3` yield `enabled`.
+
+`max_table_entries` (`--max-table-entries`, 1 to 1,048,576, default
 65,536) bounds ELF dynamic/symbol tables and Mach-O `LC_SYMTAB` symbol scans; a
 dynamic table over `max_table_entries` fails the ELF report with structured
 `details.limit` naming the required entry count.

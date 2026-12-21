@@ -217,8 +217,6 @@ export const startAdbActivityOperation = async (
     ...input.extras.flatMap((extra) => [
       extraFlags[extra.type],
       extra.key,
-      // Android decodes --ei with Integer.decode, whose leading zero is octal.
-      // Encode decimal intent at this boundary; Evidence retains caller text.
       extra.type === "int"
         ? extra.value.replace(/^(-?)0+(?=\d)/u, "$1")
         : extra.value,
@@ -291,12 +289,8 @@ const runAmStart = async (
     (run) => {
       if (run.exitCode === 0) return undefined;
       const failure = adbExitFailure(operation, { device: serial }, run);
-      // AOSP ActivityManagerShellCommand returns 1 for class-not-found and
-      // emits its refusal report on stdout. Other exits remain command errors.
       if (adbExitedRunOf(failure) === undefined || run.exitCode !== 1)
         return failure;
-      // Stderr carries adb transport diagnostics, not the Activity Manager
-      // report, so it cannot establish a target refusal on this path.
       const verdict = parseAmStartOutput(run.capturedOutput.stdout);
       if (verdict.status !== "refused" || verdict.startedActivity === null)
         return failure;

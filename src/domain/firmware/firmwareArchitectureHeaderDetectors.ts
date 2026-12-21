@@ -1,3 +1,4 @@
+import { hex32Literal as hex32 } from "../hex32Literal.js";
 import { readUint32At } from "../binaryContainer.js";
 import { BoundedListCollector, boundedList } from "../boundedList.js";
 import { elfFixedHeaderWidth, readElfFixedHeader } from "../elfFixedHeader.js";
@@ -39,8 +40,6 @@ export const MAX_RETAINED_ELF_TALLIES = 32;
 export const MAX_RETAINED_VECTOR_TABLES = 8;
 export const MAX_SAMPLE_LOCATIONS = 16;
 export const MAX_VECTOR_SCAN_OFFSET = 65536;
-
-const hex32 = (value: number): string => `0x${(value >>> 0).toString(16)}`;
 
 export interface UImageArchTraits {
   readonly cpuFamily: FirmwareCpuFamily;
@@ -486,8 +485,6 @@ const probeVectorTableAt = (
   if (resetCode >= 0x40000000) return null;
 
   const resetRegion = (resetCode >>> 24) & 0xff;
-  // Reserved slots are zero in most images, but the Raspberry Pi Pico SDK
-  // fills them with its default handler; anything else rejects the table.
   for (const reservedIdx of [8, 9, 10]) {
     const word = readUint32At(bytes, offset + reservedIdx * 4, true);
     if (
@@ -568,16 +565,10 @@ export interface EspImageHeaderMatch {
   readonly entry_point: string;
 }
 
-/**
- * ESP-IDF image headers at the start of the file or where a ROM loads the
- * second-stage bootloader from a flash dump. The chip table maps the
- * declared `chip_id` to its ISA; an unlisted chip leaves the ISA unknown.
- */
 const ESP_IMAGE_PROBE_OFFSETS = [
   ...new Set([0, ...ESP_ROM_BOOTLOADER_OFFSETS]),
 ];
 
-/** End of the furthest header the ESP detector reads. */
 export const ESP_IMAGE_PROBE_END =
   Math.max(...ESP_IMAGE_PROBE_OFFSETS) + ESP_IMAGE_HEADER_BYTES;
 

@@ -7,6 +7,7 @@ import {
 } from "./analysisViewPageBudget.js";
 import { z } from "zod";
 import { canonicalJson } from "../comparisonSemantics.js";
+import { compareUtf16Strings, sortedPrefix } from "../canonicalOrdering.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import {
   applicationNodeSchema,
@@ -24,7 +25,6 @@ const propertyScalarSchema = z.union([
   z.null(),
 ]);
 
-/** Exact selection over retained locations, node kinds and property values. */
 const javascriptFactsWhereSchema = z
   .strictObject({
     paths: z
@@ -48,7 +48,6 @@ const javascriptFactsWhereSchema = z
   })
   .default({});
 
-/** A homogeneous batch over exact retained observation locations and node kinds. */
 export const javascriptFactsViewRequestSchema = z.strictObject({
   kind: z.literal("javascript-facts"),
   where: javascriptFactsWhereSchema,
@@ -67,7 +66,6 @@ export const javascriptFactsViewRequestSchema = z.strictObject({
   limit: z.number().int().positive().default(64),
 });
 
-/** Original identities and provenance, with only caller-selected properties. */
 export const javascriptFactRowSchema = applicationNodeSchema
   .pick({ node_id: true, kind: true, identity: true })
   .extend(
@@ -82,7 +80,6 @@ export const javascriptFactRowSchema = applicationNodeSchema
     available_property_keys: z.array(propertyKeySchema).exactOptional(),
   });
 
-/** Distinct retained property-value combinations, counted without materializing rows. */
 export const javascriptFactGroupsViewRequestSchema = z.strictObject({
   kind: z.literal("javascript-fact-groups"),
   where: javascriptFactsWhereSchema,
@@ -96,7 +93,6 @@ export const javascriptFactGroupsViewRequestSchema = z.strictObject({
   limit: z.number().int().positive().default(256),
 });
 
-/** One distinct combination; rows are ordered by the canonical JSON of their group_by values. */
 export const javascriptFactGroupRowSchema = z.strictObject({
   properties: applicationNodeObservationSchema.shape.properties,
   observation_count: z.int().positive(),
@@ -270,7 +266,6 @@ const seekBucketOffsets = (
   return { cursors, skipped };
 };
 
-/** Merge sorted, disjoint buckets by canonical observation ordinal. */
 const mergeBucketOrdinals = (
   buckets: readonly (readonly number[])[],
   cursors: Uint32Array,
@@ -422,14 +417,12 @@ const projectIndexedFacts = (
 
 type PropertyFilter = readonly (readonly [string, ReadonlySet<unknown>])[];
 
-/** Values are JSON scalars, so set membership is exact JSON equality. */
 const propertyFilter = (where: FactWhere): PropertyFilter | null => {
   if (where.properties === undefined) return null;
   const byKey = new Map<string, ReadonlySet<unknown>>();
   for (const { key, values } of where.properties) {
     const listed = new Set<unknown>(values);
     const existing = byKey.get(key);
-    // Repeated keys must all hold; intersect their allowed values.
     byKey.set(
       key,
       existing === undefined
@@ -463,7 +456,6 @@ const factSelection = (where: FactWhere) => {
   return { paths, kinds, properties };
 };
 
-/** Every observation matching the exact selection, in retained graph order. */
 const forEachMatchingFact = (
   nodes: readonly ApplicationNode[],
   index: FactsIndex | undefined,
@@ -513,7 +505,6 @@ const forEachMatchingFact = (
   }
 };
 
-/** One scan, O(page) retained rows; never materialize a whole node or graph. */
 export const projectJavaScriptFacts = (
   nodes: readonly ApplicationNode[],
   view: FactRequest,
@@ -559,7 +550,6 @@ export const projectJavaScriptFacts = (
   return { rows, total };
 };
 
-/** Keep only the sorted prefix needed by a shallow page. */
 const factGroupPage = <Group>(
   groups: ReadonlyMap<string, Group>,
   { offset, limit }: FactGroupsRequest,
@@ -567,28 +557,12 @@ const factGroupPage = <Group>(
   if (offset >= groups.size || limit === 0) return [];
   const end = Math.min(groups.size, offset + limit);
   const compare = ([left]: [string, Group], [right]: [string, Group]) =>
-    left < right ? -1 : left > right ? 1 : 0;
-  if (end === 1) {
-    let first: [string, Group] | undefined;
-    for (const entry of groups)
-      if (first === undefined || compare(entry, first) < 0) first = entry;
-    return first === undefined ? [] : [first];
-  }
-  // For deep pages the usual sort avoids repeatedly ordering a large prefix.
-  if (end > groups.size / 4)
-    return [...groups].sort(compare).slice(offset, end);
-
-  const candidates: [string, Group][] = [];
-  for (const entry of groups) {
-    candidates.push(entry);
-    if (candidates.length < end * 2) continue;
-    candidates.sort(compare);
-    candidates.length = end;
-  }
-  return candidates.sort(compare).slice(offset, end);
+    compareUtf16Strings(left, right);
+  return end === 1 || end <= groups.size / 4
+    ? sortedPrefix(groups, end, compare).slice(offset)
+    : [...groups].sort(compare).slice(offset, end);
 };
 
-/** Count distinct selected property combinations over every matching observation. */
 export const projectJavaScriptFactGroups = (
   nodes: readonly ApplicationNode[],
   view: FactGroupsRequest,
@@ -613,7 +587,6 @@ export const projectJavaScriptFactGroups = (
     selection,
     (node, observation) => {
       const { properties } = observation;
-      // Key order follows group_by, so canonical JSON identifies the combination.
       const identity = canonicalJson(
         keys.map((key) =>
           Object.hasOwn(properties, key) ? [properties[key]] : [],
@@ -630,8 +603,6 @@ export const projectJavaScriptFactGroups = (
         });
       else {
         existing.observations += 1;
-        // Matching facts follow graph order, where each node ID is unique and
-        // all observations for that node are contiguous.
         if (existing.lastNodeId !== node.node_id) {
           existing.nodeCount += 1;
           existing.lastNodeId = node.node_id;

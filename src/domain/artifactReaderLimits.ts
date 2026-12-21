@@ -2,19 +2,11 @@ import { z } from "zod";
 import { constants as bufferConstants } from "node:buffer";
 
 const bytes = z.int().min(1).max(Number.MAX_SAFE_INTEGER);
-/** The largest count field any reader group accepts. */
 export const MAXIMUM_ARTIFACT_READER_COUNT = 0x7fffffff;
 
-/**
- * `artifact.member_count`: the session default for the member, entry, module
- * and asset count each archive reader admits from one container. An explicit
- * `artifact_limits` field wins for that call; otherwise a runtime override,
- * then the `REA_ARTIFACT_MEMBER_COUNT` launch seed, then this default.
- */
 export const ARTIFACT_MEMBER_COUNT_SETTING = "artifact.member_count" as const;
 export const DEFAULT_ARTIFACT_MEMBER_COUNT = 100_000;
 
-/** Where the session member count came from. */
 export type ArtifactMemberCountSource = "default" | "setting" | "runtime";
 export interface ArtifactMemberCount {
   readonly value: number;
@@ -95,10 +87,6 @@ export const godotReaderLimitsSchema = z.strictObject({
 });
 export type GodotReaderLimits = z.output<typeof godotReaderLimitsSchema>;
 
-/**
- * Android vbmeta admission. The format caps none of these: the header declares
- * both block sizes as u64 values and the descriptor table has no count field.
- */
 export const DEFAULT_ANDROID_VBMETA_READER_LIMITS = {
   authentication_block_bytes: 64 * 1024,
   auxiliary_block_bytes: 2 * 1024 * 1024,
@@ -138,11 +126,6 @@ export type AndroidSuperImageReaderLimits = z.output<
   typeof androidSuperImageReaderLimitsSchema
 >;
 
-/**
- * Media asset admission. Ogg, RIFF and Bink headers bound neither the pages
- * walked for the Opus header packets nor the RIFF chunk count, so the regions
- * one container lists are admitted against this count.
- */
 export const DEFAULT_MEDIA_ASSET_READER_LIMITS = {
   region_count: DEFAULT_ARTIFACT_MEMBER_COUNT,
 };
@@ -215,11 +198,6 @@ export const denoReaderLimitsSchema = z.strictObject({
   vfs_entries: count,
   vfs_name_units: count,
   retained_bytes: bytes,
-  /**
-   * Indexed fallbacks live under a reserved top-level namespace directory
-   * (`deno-vfs/<index>`, `deno-remote/<index>`) that keeps them collision-free,
-   * so the smallest representable logical path has two parts.
-   */
   path_parts: count.min(2),
   path_nodes: count,
 });
@@ -298,11 +276,9 @@ export const tarReaderLimitsSchema = z.strictObject({
 });
 export type TarReaderLimits = z.output<typeof tarReaderLimitsSchema>;
 
-/** Kubernetes audit JSON is decoded one line at a time. */
 export const DEFAULT_KUBERNETES_AUDIT_LOG_READER_LIMITS = {
   line_bytes: 4 * 1024 * 1024,
 };
-/** Bound the one-line UTF-8 and JSON decoder working set. */
 export const MAX_KUBERNETES_AUDIT_LINE_BYTES = 16 * 1024 * 1024;
 const kubernetesAuditLogReaderLimitsSchema = z.strictObject({
   line_bytes: bytes.max(MAX_KUBERNETES_AUDIT_LINE_BYTES),
@@ -311,7 +287,6 @@ export type KubernetesAuditLogReaderLimits = z.output<
   typeof kubernetesAuditLogReaderLimitsSchema
 >;
 
-/** Input selections preserve omission; only the producing operation resolves defaults. */
 export const artifactReaderLimitsInputSchema = z.strictObject({
   bun: z
     .strictObject({
@@ -609,7 +584,6 @@ export type ArtifactReaderLimits = z.output<
   typeof resolvedArtifactReaderLimitsSchema
 >;
 
-// Earlier Evidence may omit reader policies added in later versions.
 export const artifactReaderLimitsSchema =
   resolvedArtifactReaderLimitsSchema.extend({
     android_vbmeta: androidVbmetaReaderLimitsSchema.exactOptional(),
@@ -625,10 +599,6 @@ export const artifactReaderLimitsSchema =
     kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema.exactOptional(),
   });
 
-/**
- * The per-call fields that `artifact.member_count` backs. Each counts the
- * members one reader admits from a single container.
- */
 export const ARTIFACT_MEMBER_COUNT_PARAMETERS = [
   "artifact_limits.bun.module_count",
   "artifact_limits.dotnet_bundle.entry_count",
@@ -718,10 +688,6 @@ export const resolveArtifactReaderLimits = (
     : { expanded_bytes: selected.expanded_bytes }),
 });
 
-/**
- * Whether the caller's own selection set this member-count field; otherwise
- * the session setting supplied it.
- */
 export const artifactMemberCountSelected = (
   selected: ArtifactReaderLimitsInput | undefined,
   parameter: (typeof ARTIFACT_MEMBER_COUNT_PARAMETERS)[number],
@@ -748,7 +714,6 @@ export const artifactMemberCountSelected = (
 
 type ReaderLimitGroup = keyof typeof readerLimitGroups;
 
-/** The exact contract field a reader admission names on refusal. */
 export type ArtifactReaderLimitParameter =
   | {
       [
@@ -757,7 +722,6 @@ export type ArtifactReaderLimitParameter =
     }[ReaderLimitGroup]
   | "artifact_limits.expanded_bytes";
 
-/** A per-call reader admission, independent of runtime-setting registry membership. */
 export interface ArtifactReaderLimitFact {
   readonly parameter: string;
   readonly effective_value: number;
@@ -772,10 +736,6 @@ export interface ArtifactReaderLimitFact {
   readonly pending_restart: false;
 }
 
-/**
- * The supported maximum of a reader admission, read from the schema the next
- * call is validated against, so the reported range cannot drift from it.
- */
 export const artifactReaderLimitMaximum = (
   parameter: ArtifactReaderLimitParameter,
 ): number => {
