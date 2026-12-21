@@ -1,7 +1,11 @@
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+
 import { expect, it } from "vitest";
 
 import { toolContractEntry } from "../../../src/contracts/toolContracts.js";
 import { AGENT_BUDGET_OPERATIONS } from "../../../src/domain/analysisView/retainedViewOperations.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { completeEvidenceArguments } from "../../support/completeEvidenceByDefault.js";
 import { completeEvidenceCliArguments } from "../../support/cli/completeEvidenceCliArguments.js";
 
@@ -55,7 +59,24 @@ it("adds --detail complete to budgeted CLI commands under the same rule", async 
     ["inspect-byte-entropy", "/f", "--detail=summary"],
     ["inspect-rust-binary", "/f", "--view", "{}"],
     ["inspect-binary-layout", "/f", "--json"],
+    ["inspect-byte-entropy", "--schema"],
+    ["inspect-byte-entropy", "--help"],
+    ["import-reference-source", "/f"],
     ["doctor"],
   ])
     expect(await completeEvidenceCliArguments(argv)).toBe(argv);
+});
+
+it("resolves the analyze route against each invocation's working directory", async () => {
+  const root = await createTestTempDirectory("rea-analyze-detail-");
+  const app = join(root, "app");
+  await mkdir(app);
+  const argv = ["analyze", "app"];
+  expect(await completeEvidenceCliArguments(argv, root)).toEqual([
+    "analyze",
+    "--detail",
+    "complete",
+    "app",
+  ]);
+  expect(await completeEvidenceCliArguments(argv, app)).toBe(argv);
 });
