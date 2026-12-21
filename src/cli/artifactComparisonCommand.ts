@@ -10,20 +10,26 @@ import {
   inventoryArtifactPath,
   retainedInArtifactScope,
 } from "../application/artifacts/ArtifactPathInspection.js";
-import { SESSION_TOOL_CONTRACTS } from "../contracts/sessionToolContracts.js";
 import { ARTIFACT_COMPARISON_PROVIDER } from "../domain/comparisonEvidenceIdentity.js";
 import type { Evidence } from "../domain/evidence.js";
 import { artifactComparisonInputSchema } from "../contracts/artifactComparisonContracts.js";
+import { artifactInspectionEffects } from "../contracts/toolEffects.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
   analysisEvidenceDeliveryOptions,
   cliEvidenceDeliveryInputError,
 } from "./analysisEvidenceDeliveryOptions.js";
 import { publishCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
-import { contractNamed } from "./contractCliDescription.js";
 import { registerContractDocumentCommand } from "./contractDocumentCommand.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
 import type { CliInstance } from "./types.js";
+
+const artifactComparisonContract = {
+  name: "compare_artifacts",
+  cli: true,
+  inputSchema: artifactComparisonInputSchema,
+  effects: artifactInspectionEffects,
+} as const;
 
 export const registerArtifactComparisonCommand = (
   cli: CliInstance,
@@ -33,7 +39,7 @@ export const registerArtifactComparisonCommand = (
   registerContractDocumentCommand(
     cli,
     logger,
-    contractNamed(SESSION_TOOL_CONTRACTS, "compare_artifacts"),
+    artifactComparisonContract,
     {
       description:
         'Compare two artifact inventories, including FIT and legacy uImage firmware components, named as {left, right}: complete Evidence, {kind:"evidence-file",path,evidence_id?}, or {kind:"path",path} to inventory a file or directory in place. Complete delivery is the default. Use --detail summary --evidence_output PATH for counts and a complete Evidence bundle. A one-shot command retains no session Evidence for retained-evidence references.',
