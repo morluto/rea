@@ -3711,6 +3711,7 @@
 * **v8:** distinguish printable run counts from retained text length ([#21941](https://github.com/morluto/rea/issues/21941)) ([d09ed14](https://github.com/morluto/rea/commit/d09ed14301ec33ed8ee7cd73d09bf6bf5da61f99))
 * **v8:** distinguish the flagged source word from the decoded length ([#22546](https://github.com/morluto/rea/issues/22546)) ([2e3613c](https://github.com/morluto/rea/commit/2e3613cb2931d4f56346bf2282203e920a808089))
 * **v8:** explain which bytes split embedded string runs ([#22852](https://github.com/morluto/rea/issues/22852)) ([6a0e9cd](https://github.com/morluto/rea/commit/6a0e9cd70c726fb42b02634d11c08a0bb39d8af8))
+* **v8:** locate the extensionless cache extracted from a Node SEA ([#23092](https://github.com/morluto/rea/issues/23092)) ([81d7e0f](https://github.com/morluto/rea/commit/81d7e0fc5e55f655e979d1778dcfef74ef0a41b7))
 * **v8:** name the header field status ([#23046](https://github.com/morluto/rea/issues/23046)) ([581e231](https://github.com/morluto/rea/commit/581e231ddef511f5e547a122bd394593bb7cf0af))
 * **v8:** route standalone caches to inspect-v8-code-cache ([#22580](https://github.com/morluto/rea/issues/22580)) ([1caa572](https://github.com/morluto/rea/commit/1caa572c900c6eb902b60ed709c0f9100af7fece))
 * **verification:** explain missing Codex registration status reports ([#21278](https://github.com/morluto/rea/issues/21278)) ([97160a8](https://github.com/morluto/rea/commit/97160a83bbd655f3fb421d6a70fcb9d12269fd04))
