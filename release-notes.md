@@ -3251,6 +3251,8 @@
 * **fit:** explain unexplained interior gaps in coverage ([#22350](https://github.com/morluto/rea/issues/22350)) ([c4a4dc6](https://github.com/morluto/rea/commit/c4a4dc6e8ae6db8b35a875b0bc213e10d1d34b06))
 * **fit:** recover image order and missing declarations from metadata ([#22298](https://github.com/morluto/rea/issues/22298)) ([ea07c43](https://github.com/morluto/rea/commit/ea07c436036c3f7a9134b326169046935068acaa))
 * **fixtures:** correct the recorded R8 toolchain ([#23153](https://github.com/morluto/rea/issues/23153)) ([d7b151c](https://github.com/morluto/rea/commit/d7b151c59300d84fce8004f5288b5fb4fb75eac7))
+* **fixtures:** describe oracle coverage without patch history ([#23186](https://github.com/morluto/rea/issues/23186)) ([b77f47d](https://github.com/morluto/rea/commit/b77f47db62c893e98c8f4cf7a0ae619a80f516ea))
+* **fixtures:** make producer commands runnable from the repo root ([#23185](https://github.com/morluto/rea/issues/23185)) ([376c7f0](https://github.com/morluto/rea/commit/376c7f011a228d1b377a8831447e0f6e63fcb5bd))
 * **flutter:** check coverage when detection returns false ([#23086](https://github.com/morluto/rea/issues/23086)) ([57d4350](https://github.com/morluto/rea/commit/57d43501f4242f1c3162ba9304e19af35990c6fe))
 * **flutter:** distinguish legacy-split and unified snapshot symbols ([#22503](https://github.com/morluto/rea/issues/22503)) ([e6f25b3](https://github.com/morluto/rea/commit/e6f25b342252e82ee76677f6472e0e46e5bab3b9))
 * **flutter:** explain withheld Dart AOT summary recovery ([#21249](https://github.com/morluto/rea/issues/21249)) ([e164b11](https://github.com/morluto/rea/commit/e164b118ac9f996fb55647d71b4c2aeaf6ddd3d6))
