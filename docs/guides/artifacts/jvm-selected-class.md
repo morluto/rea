@@ -19,6 +19,28 @@ A JAR can contain Android DEX instead of JVM classes. For an APK with
 An Android library can also contain a `classes.jar` with ordinary JVM classes.
 Check the bytes of the member you selected.
 
+### Check for a sources JAR before changing Java releases
+
+If `--jar-class` reports no effective entry for `app/Main.class`, inspect
+the stored paths. A sources JAR may contain only `app/Main.java` and a
+manifest. Changing `java_release` cannot select bytecode from that archive.
+
+```sh
+rea inspect-artifact demo-sources.jar --detail complete --json
+```
+
+To read the source directly, find the `app/Main.java` occurrence in the
+inventory substep. Set `source_id` to its `occurrence_id` and choose a
+fresh output directory.
+
+```sh
+rea extract-artifact demo-sources.jar --occurrence-id "$source_id" \
+  --output-root "$PWD/source" --json
+```
+
+Read `source/app/Main.java`. For the compiler's method bytes, locate the
+matching binary JAR before continuing.
+
 ### Recover one readable class from a JAR
 
 A damaged class can stop a whole-JAR export. Keep the diagnostics and the
