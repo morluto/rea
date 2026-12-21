@@ -198,6 +198,7 @@ export const modelArtifactPartialSchema = z.strictObject({
   alignment: count.nullable(),
   declared_metadata_count: count.nullable(),
   declared_tensor_count: count.nullable(),
+  shard_index: modelArtifactObjectSchema.shape.shard_index,
   metadata: z.array(modelMetadataSchema),
   tensor_declarations: z.array(modelArtifactPartialTensorSchema),
   tensors: z.array(modelTensorSchema),

@@ -1,6 +1,6 @@
 import { fileIdentity } from "../../fixtures/evidenceSubject.js";
 import { sha256 as hash } from "../../support/sha256.js";
-import { open, writeFile, symlink, truncate } from "node:fs/promises";
+import { open, writeFile, symlink, truncate, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -2248,6 +2248,46 @@ it("retains decoded counts when a physically fitting GGUF header exceeds the hea
           declared_metadata_count: 0,
         },
       },
+    },
+  });
+});
+
+it("retains shard index facts when the selected path disappears after parsing", async () => {
+  const { provider, path } = await providerAt(
+    Buffer.from(
+      '{"metadata":{"total_size":9007199254740993},"weight_map":{"a":"one.safetensors","b":"one.safetensors"}}',
+    ),
+  );
+  const finish = ModelHeaderReader.prototype.finish;
+  const spy = vi
+    .spyOn(ModelHeaderReader.prototype, "finish")
+    .mockImplementationOnce(async function (this: ModelHeaderReader, full) {
+      const hashes = await finish.call(this, full);
+      await unlink(path);
+      return hashes;
+    });
+  onTestFinished(() => spy.mockRestore());
+  const result = await provider.inspect({ path, hash: "full" });
+  if (result.ok) throw new Error("Disappeared index admitted");
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisArtifactChangedError",
+    integrityCheck: "container-identity",
+  });
+  const evidence = parseEvidence(result.error.partialObservation);
+  expect(evidence.subject.identity.kind).toBe("unknown");
+  expect(evidence.normalized_result).toMatchObject({
+    kind: "model-artifact-partial",
+    format: "safetensors-index",
+    artifact: {
+      file_identity: "unverified",
+      header_sha256: null,
+      sha256: null,
+    },
+    coverage: { header: "complete" },
+    shard_index: {
+      tensor_count: 2,
+      shard_count: 1,
+      declared_total_size: "9007199254740993",
     },
   });
 });

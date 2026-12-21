@@ -555,6 +555,7 @@ export class ModelArtifactProvider implements ModelArtifactPort {
     partial.byte_order = parsed.byte_order;
     partial.alignment = parsed.alignment;
     partial.metadata = parsed.metadata;
+    if ("shard_index" in parsed) partial.shard_index = parsed.shard_index;
     partial.declared_metadata_count = parsed.metadata.length;
     partial.declared_tensor_count = parsed.tensors.length;
     partial.tensor_declarations = [];
