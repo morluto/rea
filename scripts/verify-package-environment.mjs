@@ -55,7 +55,7 @@ export async function verifyPackageEnvironment({
   )?.markerPath;
   if (claudeDir === undefined)
     throw new Error("Claude Desktop fixture has no configuration directory");
-  const homeEnvironment = packageVerifierHomeEnvironment(home);
+  const homeEnvironment = packageVerifierHomeEnvironment(home, process.env);
   const cursorDir = join(home, ".cursor");
   await Promise.all([
     mkdir(claudeDir, { recursive: true }),
@@ -73,14 +73,7 @@ export async function verifyPackageEnvironment({
   await symlink(codexTarget, codexConfig);
   await symlink(cursorTarget, cursorConfig);
   const environment = {
-    ...process.env,
     ...homeEnvironment,
-    QWEN_HOME: undefined,
-    OPENCODE_CONFIG: undefined,
-    OPENCODE_CONFIG_DIR: undefined,
-    GEMINI_CLI_HOME: undefined,
-    GEMINI_CLI_SYSTEM_SETTINGS_PATH: undefined,
-    GEMINI_CLI_SYSTEM_DEFAULTS_PATH: undefined,
     PATH: `${fakeBin}:${process.env.PATH ?? ""}`,
     REA_ANALYSIS_PROVIDER: "auto",
     ...packageHopperEnvironment(root),

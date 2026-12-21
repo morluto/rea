@@ -36,7 +36,15 @@ export const hasOggOpusHeader = (
   prefix: Uint8Array,
   fileSize: number,
 ): boolean => {
-  if (!matchesMagic(prefix, OGG_CAPTURE)) return false;
+  const endsInsideCaptureMagic =
+    prefix.length > 0 &&
+    prefix.length === fileSize &&
+    prefix.length < OGG_CAPTURE.length &&
+    OGG_CAPTURE.subarray(0, prefix.length).every(
+      (byte, index) => prefix[index] === byte,
+    );
+  if (!matchesMagic(prefix, OGG_CAPTURE) && !endsInsideCaptureMagic)
+    return false;
   const atFileEnd = prefix.length >= fileSize;
   const version = prefix[4];
   if (version !== undefined && version !== 0) return false;
@@ -90,7 +98,24 @@ export const hasBink2Header = (prefix: Uint8Array): boolean => {
   );
 };
 
+const VK_PIPELINE_CACHE_SIGNATURE = Uint8Array.of(
+  VK_PIPELINE_CACHE_HEADER_SIZE,
+  0,
+  0,
+  0,
+  VK_PIPELINE_CACHE_HEADER_VERSION_ONE,
+  0,
+  0,
+  0,
+);
+
 export const hasVulkanPipelineCacheHeader = (prefix: Uint8Array): boolean =>
-  prefix.length >= 8 &&
-  readUint32At(prefix, 0, true) === VK_PIPELINE_CACHE_HEADER_SIZE &&
-  readUint32At(prefix, 4, true) === VK_PIPELINE_CACHE_HEADER_VERSION_ONE;
+  matchesMagic(prefix, VK_PIPELINE_CACHE_SIGNATURE);
+
+export const hasTruncatedVulkanPipelineCacheMagic = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean =>
+  fileSize === VK_PIPELINE_CACHE_SIGNATURE.length - 1 &&
+  prefix.length === fileSize &&
+  matchesMagic(prefix, VK_PIPELINE_CACHE_SIGNATURE.subarray(0, fileSize));

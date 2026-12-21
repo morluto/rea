@@ -12,15 +12,22 @@ must contain a string `auditID` and a recognized stage: `RequestReceived`,
 JSON whitespace and a leading UTF-8 BOM.
 
 ```bash
-rea inspect-artifact /artifacts/audit.jsonl --json
+rea inspect-artifact /artifacts/audit.jsonl --detail complete --json
 ```
+
+Use `--detail complete` to read the inventory inline. Even 32 distinct
+requests with 1 KiB request URIs can put both the Evidence and its summary
+over the default 32,768-byte delivery budget. If a previous call returned
+`delivery.next` without `normalized_result`, follow that call to read the
+saved Evidence. Raising `line_bytes` only changes which lines get parsed.
 
 The format name is `kubernetes-audit-log`. In the `inventory_artifact` substep,
 find the root occurrence with `logical_path: "."`. Its `format_metadata` contains
 the audit inventory. The log declares no child members.
 
 For MCP, select the absolute file path with `open_binary`, then call
-`inspect_artifact` in that session.
+`inspect_artifact` with `detail: "complete"` in that session to read the
+inventory inline.
 
 ## Read the inventory
 
@@ -35,17 +42,61 @@ For MCP, select the absolute file path with `open_binary`, then call
 | `sample_missing_terminal_stage_count`, `sample_duplicate_stage_line_count` | Missing terminal stages and duplicate stage lines within the request sample.    |
 | `depth_limited_line_count`, `trailing_bytes`                               | Lines that reach the JSON depth bound and bytes in the final unterminated line. |
 
-Each sampled request can retain its URI, verb, user, groups, source IPs, user
-agent, resource, namespace, object name and response code. Each entry in
-`stages` identifies the stage, response code and one-based source `line`.
+Each sampled request can retain its URI, verb, user, groups, impersonated
+username and groups, source IPs, user agent, object reference (`api_group`,
+`api_version`, `resource`, `subresource`, `namespace`, `object_name`), and
+response outcome (`response_code`, `response_status`, `response_reason`). Each
+entry in `stages` identifies the stage, response code and one-based source
+`line`.
 
-The request's `response_code` is the first non-null code in file order.
+The first interpreted stage in file order supplies the sampled request's
+`verb` and `username`. Later stages can contribute to `verb_counts`
+without filling those fields. For example, save these lines as
+`stages.jsonl` and run `rea inspect-artifact stages.jsonl --detail complete --json`.
+
+```jsonl
+{"auditID":"r","stage":"RequestReceived"}
+{"auditID":"r","stage":"ResponseComplete","verb":"get","user":{"username":"demo"},"responseStatus":{"code":200}}
+```
+
+The histogram counts `get` once. The single sampled request has
+`verb: null` and `username: null`, even though its `response_code` is
+200 from line 2. Check the original lines for that `auditID` before
+concluding that the log lacks a verb or user.
+
+The request's `response_code` is the first code REA can read as a safe
+integer from a JSON number in file order. Check the original
+`responseStatus.code` when a stage reports `null`. The value can be
+present but unusable.
+
+For example, suppose line 1 is `ResponseStarted` and line 2 is
+`ResponseComplete` with code 403 for the same request. Changing only the
+JSON value on line 1 gives these results.
+
+| Line 1 code        | First stage's `response_code` | Request's `response_code` | `response_code_line` |
+| ------------------ | ----------------------------- | ------------------------- | -------------------- |
+| `200.0`            | 200                           | 200                       | 1                    |
+| `"200"`            | `null`                        | 403                       | 2                    |
+| `200.5`            | `null`                        | 403                       | 2                    |
+| `9007199254740992` | `null`                        | 403                       | 2                    |
+
+All four logs have `event_count: 2` and `malformed_line_count: 0`. A
+zero malformed-line count does not establish that every code was read.
+
 `response_code_line` identifies its source even if the four-stage sample
 later drops that line. For example, a repeated `ResponseStarted` on line 4
 can supply the first code (201) and then give up its slot to
 `ResponseComplete` on line 5 (500). The request still reports 201 from
 line 4. Check the terminal stage's own code for the outcome and use the
-original log to look up an omitted line.
+original log to look up an omitted line. `impersonated_username` and `impersonated_groups` are taken from the first
+interpreted stage that supplies `impersonatedUser`. `response_status` and
+`response_reason` are taken from the stage that supplies `response_code` (or
+from the first interpreted stage that supplies `responseStatus` when no stage
+supplies a code), so a later `ResponseComplete` stage fills them when earlier
+stages omit them without mixing code and text across different stages. When
+the stage that supplies the first readable code omits `responseStatus.status`
+or `responseStatus.reason`, REA reports `null` for the omitted field even if
+an earlier stage supplied its text.
 
 For a retained stage, use its `source_range.offset` and `source_range.length` to read the line from
 the same log. The offset counts bytes from zero, including skipped lines.
@@ -59,6 +110,26 @@ time is missing or invalid. `request_received_timestamp_raw` and
 seconds. An invalid string can still appear here. Missing, non-string,
 uninterpreted or over-budget text is `null`. A stage carries
 `timestamp_text_omitted: true` when a timestamp string exceeded the text budget.
+
+### Compare stage times for one request
+
+`request_received_timestamp` describes when the API server received the
+request. Subtracting this field across stages can give zero even when
+the log records elapsed time. For example, two stages of one `auditID`
+can both report `1748772000123` while their `stage_timestamp_raw` values
+differ by 800 microseconds.
+
+| Stage              | `stage_timestamp_raw`         |
+| ------------------ | ----------------------------- |
+| `RequestReceived`  | `2025-06-01T10:00:00.123100Z` |
+| `ResponseComplete` | `2025-06-01T10:00:00.123900Z` |
+
+Compare the two stage timestamps using a parser that preserves fractional
+seconds and accounts for UTC offsets. Converting both to whole milliseconds
+loses the difference in this example. If either value is missing, check
+the original line before reporting a duration.
+
+### Sample limits
 
 The flags `request_fields_omitted`, `depth_limited` and `unsupported_version`
 explain gaps in request data. `omitted_stage_lines` counts stage records beyond
@@ -79,13 +150,15 @@ up to 16 MiB:
 
 ```bash
 rea inspect-artifact /artifacts/audit.jsonl \
-  --artifact-limits '{"kubernetes_audit_log":{"line_bytes":8388608}}' --json
+  --artifact-limits '{"kubernetes_audit_log":{"line_bytes":8388608}}' --detail complete --json
 ```
 
-For MCP, pass the same policy to `inspect_artifact`:
+For MCP, pass both the line allowance and the delivery setting to
+`inspect_artifact`.
 
 ```json
 {
+  "detail": "complete",
   "artifact_limits": {
     "kubernetes_audit_log": { "line_bytes": 8388608 }
   }
@@ -98,8 +171,22 @@ for shared control semantics.
 
 The inventory retains at most 32 audit IDs, four stage records per ID,
 16 malformed-line diagnostics and 32 verb labels. Distinct stages take
-precedence over repeated stages. Aggregate counters include admitted lines
-beyond these samples.
+precedence over repeated stages. The stage histogram includes admitted
+lines beyond the request sample. The missing-terminal and duplicate-stage
+counters cover only sampled IDs.
+
+For example, start with one `ResponseComplete` for each of 32 distinct IDs.
+Append two `RequestReceived` lines for a new ID, then repeat the first ID's
+`ResponseComplete`. All 35 lines contribute to `event_count`. The new ID
+accounts for both lines in `unsampled_event_line_count`, while the last line
+still updates a sampled request. The result reports
+`sample_duplicate_stage_line_count: 1` and
+`sample_missing_terminal_stage_count: 0` even though the new ID has no
+terminal stage in the file.
+
+Check `unsampled_event_line_count` before drawing conclusions from a zero
+missing-terminal count. To follow an unsampled ID, inspect all its stage
+lines together in a separate local export.
 
 Optional sample text, including timestamp strings, shares a 128 KiB budget.
 ID and verb keys longer than
@@ -127,8 +214,9 @@ later valid records.
 Coverage remains `unknown`. This inventory does not establish capture
 completeness, audit-policy coverage or authenticity.
 
-The reader skips unknown fields, annotations, impersonation details and
+The reader skips unknown fields, annotations, user `uid`/`extra` fields and
 request/response bodies when it interprets valid records. There is no raw-record
 collection or body-inspection control. Diagnostic excerpts can include source
-text. Usernames, groups, source IPs and user agents can remain in the metadata.
+text. Usernames, groups, impersonated identities, source IPs and user agents
+can remain in the metadata.
 This output is not a redacted export. REA does not modify the source file.

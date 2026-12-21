@@ -14,6 +14,7 @@ import { decodeBunModuleGraph } from "./BunModuleGraphMembers.js";
 import {
   locateBunGraphFixture,
   BUN_FIXTURE_GRAPH_SUFFIX_BYTES,
+  BUN_FIXTURE_TRAILER,
   bunModuleGraphPayload,
   bunPrefixedPayload,
   machoBunSection,
@@ -222,6 +223,76 @@ it("recognizes a truncated section as truncated", async () => {
       ),
     },
   });
+});
+
+it.each([BUN_FIXTURE_TRAILER.length, 32, BUN_FIXTURE_GRAPH_SUFFIX_BYTES - 1])(
+  "reports a trailer-bearing %i-byte file as truncated before its fixed suffix",
+  async (length) => {
+    const bytes = Buffer.concat([
+      Buffer.alloc(length - BUN_FIXTURE_TRAILER.length, 0x61),
+      BUN_FIXTURE_TRAILER,
+    ]);
+    expect((await probe(bytes)).result).toMatchObject(
+      presentGraphFailure(
+        "truncated",
+        "Bun standalone module graph is truncated:",
+      ),
+    );
+  },
+);
+
+it("leaves a short file without the Bun trailer sentinel absent", async () => {
+  expect((await probe(Buffer.alloc(47, 0x61))).result).toEqual({
+    status: "absent",
+  });
+});
+
+const cutBunTrailer = (keptBytes: number, diverge = false): Buffer => {
+  const bytes = elfAppendedBunPayload(
+    bunModuleGraphPayload({ modules: [{ name: "main.js" }] }),
+  );
+  const cut = Buffer.from(
+    bytes.subarray(0, bytes.length - (BUN_FIXTURE_TRAILER.length - keptBytes)),
+  );
+  if (diverge) cut[cut.length - 1] = 0x58;
+  return cut;
+};
+
+it.each([10, 11, 12, 13, 14, 15])(
+  "reports a file cut after %i bytes of the Bun trailer as truncated",
+  async (keptBytes) => {
+    expect((await probe(cutBunTrailer(keptBytes))).result).toMatchObject(
+      presentGraphFailure("truncated", "trailer is truncated"),
+    );
+  },
+);
+
+it.each([1, 5, 9])(
+  "keeps a file ending after %i bytes of the Bun trailer without a graph",
+  async (keptBytes) => {
+    expect((await probe(cutBunTrailer(keptBytes))).result).toEqual({
+      status: "absent",
+    });
+  },
+);
+
+it.each([1, 5, 10, 15])(
+  "does not claim a Bun trailer prefix that differs at byte %i",
+  async (keptBytes) => {
+    expect((await probe(cutBunTrailer(keptBytes, true))).result).toEqual({
+      status: "absent",
+    });
+  },
+);
+
+it("reports a short file ending inside the Bun trailer as truncated", async () => {
+  const bytes = Buffer.concat([
+    Buffer.alloc(32, 0x61),
+    BUN_FIXTURE_TRAILER.subarray(0, 10),
+  ]);
+  expect((await probe(bytes)).result).toMatchObject(
+    presentGraphFailure("truncated", "trailer is truncated"),
+  );
 });
 
 it("locates the legacy trailer before its final carrier length", async () => {
@@ -724,3 +795,32 @@ it("preserves Bun metadata UTF-8 text and keeps undecodable bytes as hex", async
   ]);
   expect(decoded.compileExecArgv).toEqual({ text: null, hex: "ff" });
 });
+
+it.each([
+  ["bun-1.3.9", 0, "binary"],
+  ["bun-1.3.9", 1, "latin1"],
+  ["bun-1.3.9", 2, "utf16"],
+  ["bun-1.3.3", 2, "utf8"],
+] as const)(
+  "names %s module encoding %i as %s",
+  async (revision, encoding, encodingName) => {
+    const result = await locate(
+      elfAppendedBunPayload(
+        bunModuleGraphPayload({
+          revision,
+          modules: [
+            {
+              name: "/$bunfs/root/main.js",
+              contents: Buffer.from("\u00e9 = 1", "utf16le"),
+              encoding,
+            },
+          ],
+        }),
+      ),
+    );
+    if (result.status !== "present" || !result.graph)
+      throw new Error("missing graph");
+    const module = (await decodeBunModuleGraph(result.graph)).modules[0]!;
+    expect(module).toMatchObject({ encoding, encodingName });
+  },
+);

@@ -49,21 +49,26 @@ const firstEquality = (tokens, start) => {
   return undefined;
 };
 
+const skipNonNullAssertions = (tokens, end) => {
+  while (tokens[end]?.nonNullAssertion === true) end += 1;
+  return end;
+};
+
 const keyOperandEnd = (tokens, start, binding, member) => {
   const identifier = tokens[start];
   if (identifier?.kind !== "id" || identifier.text !== binding)
     return undefined;
-  if (!member) return start + 1;
-  const field = tokens[start + 2];
-  return isMemberAccess(tokens[start + 1]) &&
+  if (!member) return skipNonNullAssertions(tokens, start + 1);
+  const access = skipNonNullAssertions(tokens, start + 1);
+  const field = tokens[access + 1];
+  return isMemberAccess(tokens[access]) &&
     field?.kind === "id" &&
     KEY_FIELDS.includes(field.text)
-    ? start + 3
+    ? skipNonNullAssertions(tokens, access + 2)
     : undefined;
 };
 
-const comparesKey = (tokens, arrow, { binding, member }) => {
-  const start = arrow + 1;
+const comparesKey = (tokens, start, { binding, member }) => {
   const equality = firstEquality(tokens, start);
   if (equality === undefined || equality === start) return false;
   if (keyOperandEnd(tokens, start, binding, member) === equality) return true;
@@ -94,9 +99,17 @@ const keyBinding = (tokens, start, groups) => {
   const token = tokens[start];
   if (token?.kind === "id")
     return { binding: token.text, member: true, end: start + 1 };
-  if (token?.text !== "{") return undefined;
   const close = groups.get(start);
   if (close === undefined) return undefined;
+  if (token?.text === "[") {
+    const field = tokens[start + 1];
+    return close === start + 2 &&
+      field?.kind === "id" &&
+      KEY_FIELDS.includes(field.text)
+      ? { binding: field.text, member: false, end: close + 1 }
+      : undefined;
+  }
+  if (token?.text !== "{") return undefined;
   for (let index = start + 1; index < close; index += 1) {
     const field = tokens[index];
     if (
@@ -169,6 +182,20 @@ const skipNonNullAssertion = (content, index) => {
   return skipSpace(content, next + 1);
 };
 
+const comparisonStart = (content, tokens, arrow) => {
+  const open = arrow + 1;
+  if (tokens[open]?.text !== "{") return arrow + 1;
+  const statement = tokens[open + 1];
+  if (statement?.kind !== "id" || statement.text !== "return") return undefined;
+  const expression = tokens[open + 2];
+  if (expression === undefined) return undefined;
+  return /[\n\r\u2028\u2029]/u.test(
+    content.slice(statement.start + statement.text.length, expression.start),
+  )
+    ? undefined
+    : open + 2;
+};
+
 const indexesFirstResult = (content, open, endOfGroup) => {
   let end = endOfGroup(open);
   if (end === undefined) return false;
@@ -209,11 +236,9 @@ export const countKeyedFirstMatches = (content) => {
     )
       continue;
     const predicate = lookupPredicate(tokens, index + 2, groups);
-    if (
-      predicate === undefined ||
-      !comparesKey(tokens, predicate.arrow, predicate)
-    )
-      continue;
+    if (predicate === undefined) continue;
+    const start = comparisonStart(content, tokens, predicate.arrow);
+    if (start === undefined || !comparesKey(tokens, start, predicate)) continue;
     if (
       name.text !== "filter" ||
       indexesFirstResult(content, open.start, endOfGroup)

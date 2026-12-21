@@ -177,6 +177,47 @@ it("registers the agent result budget for every contract whose omitted detail is
   expect([...AGENT_BUDGET_OPERATIONS].sort()).toEqual(budgeted.sort());
 });
 
+it("describes get_call_graph's budgeted delivery and withheld-summary recovery", () => {
+  const description = toolContract("get_call_graph").description;
+  expect(description).toContain(
+    "Omitted detail follows the agent result budget",
+  );
+  expect(description).toContain(
+    "when the retaining session offers inspect_analysis_view",
+  );
+  expect(description).toContain("details.reported_limits.agent_budget.next");
+  expect(description).toContain("native-observation");
+});
+
+it("describes procedure_references's budgeted delivery and withheld-summary recovery", () => {
+  const description = toolContract("procedure_references").description;
+  expect(description).toContain(
+    "Omitted detail returns complete Evidence inline when it fits the agent result budget",
+  );
+  expect(description).toContain(
+    "MCP session that retains Evidence and offers inspect_analysis_view",
+  );
+  expect(description).toContain("details.reported_limits.agent_budget.next");
+  expect(description).toContain(
+    "Other sessions return complete Evidence within the transport limit",
+  );
+  expect(description).toContain(
+    "detail complete requests full inline Evidence within that limit",
+  );
+});
+
+it("names trace_feature's paging recovery and retained view", () => {
+  const description = toolContract("trace_feature").description;
+  expect(description).toContain("details.reported_limits.agent_budget.next");
+  expect(description).toContain("inspect_analysis_view");
+  expect(description).toContain("native-feature-trace");
+});
+
+it("names batch_decompile's agent-budget continuation field", () => {
+  const description = toolContract("batch_decompile").description;
+  expect(description).toContain("details.reported_limits.agent_budget.next");
+});
+
 it("describes inspect_erlang_beam's omitted-detail delivery and withheld-summary recovery", () => {
   const description = toolContract("inspect_erlang_beam").description;
   expect(description).toContain(
@@ -248,5 +289,14 @@ it("describes inspect_dart_aot's retained summary and withheld-summary recovery"
   );
   expect(description).toContain(
     "return a retained summary when it fits and can be retained, or paging instructions",
+  );
+});
+
+it("describes observe_web_execution's withheld-summary recovery", () => {
+  const description = toolContract("observe_web_execution").description;
+  expect(description).toContain("resource_constraint");
+  expect(description).toContain("details.reported_limits.agent_budget.next");
+  expect(description).toContain(
+    "when the session retains Evidence and offers inspect_analysis_view",
   );
 });

@@ -5,6 +5,8 @@ import { expect, it, vi } from "vitest";
 import { z } from "zod";
 import * as jsonSerialization from "../domain/jsonSerialization.js";
 import { createToolResultDelivery } from "./toolResult.js";
+import { analysisViewJavaScriptEvidence } from "../../tests/fixtures/analysisView.js";
+import { summarizeRetainedAnalysis } from "../application/analysisView/AnalysisViewService.js";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { EvidenceLedger } from "../application/investigation/EvidenceLedger.js";
@@ -27,7 +29,6 @@ import {
 
 const VALID_SEED_BYTES = 16_384;
 import { createEvidence, type Evidence } from "../domain/evidence.js";
-import { err } from "../domain/result.js";
 import { unknownTarget } from "../domain/targetIdentity.js";
 import { McpToolRequest, runMcpToolRequest } from "./McpToolRequest.js";
 import { ToolResultDelivery } from "./ToolResultDelivery.js";
@@ -96,6 +97,30 @@ const frameBytes = (result: unknown): number => {
   if (!measured.ok) throw new Error("unbounded measurement failed");
   return measured.bytes;
 };
+
+it("only appends a retained example when the entire MCP frame fits", () => {
+  const ledger = new EvidenceLedger();
+  const summary = summarizeRetainedAnalysis(analysisViewJavaScriptEvidence(), {
+    recordEvidence: (value) => ledger.record(value),
+    evidenceById: (id) => ledger.get(id),
+  });
+  if (!summary.ok) throw summary.error;
+  const recorded = ledger.record(summary.value);
+  const render = (bytes: number) =>
+    new ToolResultDelivery(bytes + 1024).toEvidenceToolResult(
+      summary.value,
+      toolContract("analyze_javascript_application"),
+      recorded,
+    );
+  const full = render(65536);
+  expect(full.content).toHaveLength(2);
+  const bytes = frameBytes(full);
+  expect(render(bytes)).toEqual(full);
+  const plain = { ...full, content: full.content.slice(0, 1) };
+  expect(render(bytes - 1)).toEqual(plain);
+  expect(render(frameBytes(plain))).toEqual(plain);
+  expect(render(frameBytes(plain) - 1).isError).toBe(true);
+});
 
 it("counts the delivery facts and the link in the frame check, at the exact boundary", async () => {
   const evidence = await largeEntropyEvidence();
@@ -270,11 +295,11 @@ it("links the complete record only when one read can fit the frame, and refuses 
   const lookup = (id: string) => ledger.forAnalysis(id);
   const serialize = vi.spyOn(jsonSerialization, "jsonParts");
   try {
-    const read = readRetainedEvidenceResource(
+    const read = await readRetainedEvidenceResource(
       uri,
       evidence.evidence_id,
-      lookup,
-      64 * 1024 * 1024,
+      { lookup, budgetBytes: 64 * 1024 * 1024 },
+      new AbortController().signal,
     );
     expect((read.contents[0] as { text: string }).text).toBe(
       JSON.stringify(evidence),
@@ -301,14 +326,14 @@ it("links the complete record only when one read can fit the frame, and refuses 
   const unlinked = deliver(narrow, evidence, new EvidenceLedger());
   expect(unlinked.isError).not.toBe(true);
   expect(unlinked.content.map(({ type }) => type)).toEqual(["text"]);
-  expect(() =>
+  await expect(
     readRetainedEvidenceResource(
       uri,
       evidence.evidence_id,
-      lookup,
-      narrow.resultBudgetBytes,
+      { lookup, budgetBytes: narrow.resultBudgetBytes },
+      new AbortController().signal,
     ),
-  ).toThrow(
+  ).rejects.toThrow(
     expect.objectContaining({
       code: -32600,
       data: expect.objectContaining({
@@ -354,14 +379,13 @@ it("names the bound a refused retained read crossed: REA's string limit before t
   const lookup = (id: string) => ledger.forAnalysis(id);
   const uri = new URL(retainedEvidenceUri(evidence.evidence_id));
   const completeBytes = Buffer.byteLength(JSON.stringify(evidence));
-  const refusal = (budgetBytes: number, stringLimit?: number) => {
+  const refusal = async (budgetBytes: number, stringLimit?: number) => {
     try {
-      readRetainedEvidenceResource(
+      await readRetainedEvidenceResource(
         uri,
         evidence.evidence_id,
-        lookup,
-        budgetBytes,
-        stringLimit,
+        { lookup, budgetBytes, stringLimit },
+        new AbortController().signal,
       );
     } catch (error: unknown) {
       return error as { message: string; data: Record<string, unknown> };
@@ -378,7 +402,7 @@ it("names the bound a refused retained read crossed: REA's string limit before t
   const paging =
     "Page its exact JSON with next, an inspect_analysis_view evidence-json cursor, following coverage.next_offset.";
 
-  const narrow = refusal(completeBytes);
+  const narrow = await refusal(completeBytes);
   expect(narrow.data).toMatchObject({
     constraint: "receive-buffer",
     result_budget_bytes: completeBytes,
@@ -389,7 +413,7 @@ it("names the bound a refused retained read crossed: REA's string limit before t
   );
 
   const roomy = 64 * 1024 * 1024;
-  const long = refusal(roomy, completeBytes);
+  const long = await refusal(roomy, completeBytes);
   expect(long.data).toEqual({
     uri: uri.href,
     reason: "response-budget",
@@ -404,7 +428,7 @@ it("names the bound a refused retained read crossed: REA's string limit before t
   expect(long.message).not.toContain(`${String(roomy)} bytes`);
   expect(long.message).toContain(paging);
 
-  const both = refusal(2048, 2048);
+  const both = await refusal(2048, 2048);
   expect(both.data).toMatchObject({ constraint: "string-length" });
   expect(both.message).toContain(
     "REA's reserved single-string limit is 2048 UTF-16 code units",
@@ -729,14 +753,57 @@ it("scans a retained link when its escaped size may exceed either limit", async 
     const reportedSize = Math.floor(MCP_RESULT_STRING_LIMIT / 2) + 1;
     retainedEvidenceLink(evidence, reportedSize, 2 * reportedSize + 1024);
     expect(serialize).toHaveBeenCalledExactlyOnceWith(evidence);
-    const read = readRetainedEvidenceResource(
+    const read = await readRetainedEvidenceResource(
       new URL(link!.uri),
       evidence.evidence_id,
-      () => evidence,
-      budget,
+      { lookup: () => evidence, budgetBytes: budget },
+      new AbortController().signal,
     );
     expect(read.contents[0]).toMatchObject({ text: JSON.stringify(evidence) });
   } finally {
     serialize.mockRestore();
   }
+});
+
+it("keeps an intact short remediation action when bounding an over-budget MCP failure message", () => {
+  const ledger = new EvidenceLedger();
+  const request = new McpToolRequest(1, contract.name);
+  request.deliverySelection = {
+    detail: undefined,
+    pageable: true,
+    record: (value) => ledger.record(value),
+  };
+  const remediation = "Reduce the requested range and retry.";
+  const result = runMcpToolRequest(request, () =>
+    createToolResultDelivery(64 * 1024 * 1024, {
+      [AGENT_RESULT_BUDGET_ENVIRONMENT]: String(
+        MINIMUM_AGENT_RESULT_BUDGET_BYTES,
+      ),
+    }).toErrorToolResult(
+      new AnalysisResourceConstraintError(
+        contract.name,
+        "capacity",
+        `Budget failure diagnostic: ${"d".repeat(12_000)}`,
+        null,
+        { remediationAction: remediation },
+      ),
+      false,
+    ),
+  );
+  expect(result.isError).toBe(true);
+  const text = (result.content[0] as { readonly text: string }).text;
+  expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(
+    MINIMUM_AGENT_RESULT_BUDGET_BYTES,
+  );
+  const { error } = JSON.parse(text) as {
+    readonly error: {
+      readonly message: string;
+      readonly remediation: { readonly action: string };
+      readonly details: { readonly truncated_fields?: readonly string[] };
+    };
+  };
+  expect(error.message.endsWith("…")).toBe(true);
+  expect(error.remediation.action).toBe(remediation);
+  expect(error.details.truncated_fields).toEqual(["message"]);
+  expect(ledger.statistics().evidenceRecords).toBe(1);
 });

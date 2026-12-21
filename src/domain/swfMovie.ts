@@ -22,7 +22,7 @@ import type {
 } from "./artifactReaderLimits.js";
 import { err, ok, type Result } from "./result.js";
 import { appendToMapList } from "./appendToMapList.js";
-import { swfSignature } from "./swfSignature.js";
+import { swfSignature, truncatedSwfSignature } from "./swfSignature.js";
 
 const HEADER_BYTES = 8;
 const BINARY_DATA_HEADER_BYTES = 6;
@@ -324,7 +324,7 @@ const parseMovie = (
   limits: SwfReaderLimits,
   expandedBytes: number,
 ): SwfResult<SwfMovie> => {
-  const signature = swfSignature(source);
+  const signature = swfSignature(source) ?? truncatedSwfSignature(source);
   if (signature === undefined) return malformed("SWF signature is missing.");
   if (source.length < HEADER_BYTES)
     return truncated(

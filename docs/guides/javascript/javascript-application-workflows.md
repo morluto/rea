@@ -87,6 +87,17 @@ with a direct imports edge to it. Each importing module is listed once, even
 when several bindings link the same pair. Path and kind filters apply to
 the importing module. Results cover only the retained graph.
 
+For example, suppose only `main.js` imports `dep.js`. First select
+`where: { "path": "dep.js", "kind": "javascript-module" }`. Copy the
+`node_id` from the matching row in `normalized_result.rows`. Replace
+the entire `where` object with `{ "imports_node_id": "<copied node_id>" }`
+on the same parent to find `main.js`. Keeping `path: "dep.js"` would ask
+whether `dep.js` imports itself and return an empty page here.
+
+A filename in `imports_node_id` returns `invalid_request`. A well-formed
+node ID absent from the parent instead returns an empty page, so verify the
+target in that parent before interpreting `coverage.total: 0`.
+
 Each row contains its `node_id`, kind, path, canonical identity, retained
 source-range observation count, and distinct supporting authority/state/confidence
 combinations in `basis`. These counts do not prove unique reference sites or
@@ -100,6 +111,27 @@ request from a JSON file; portable input uses `source.kind: "inline"` with the
 complete parent Evidence.
 
 ## Retained file and native facts
+
+Call `analyze_javascript_application` with `detail: "summary"` and omit
+`view`. The producer accepts only `javascript-routes` as a view. Use
+`inspect_analysis_view` for `javascript-facts` and `javascript-fact-groups`.
+
+When the reader is loaded and the response has room, the second MCP text
+block contains a JSON `example`. Pass that object's `name` and `arguments`
+to the MCP client to read root package metadata. Keep `arguments.source`
+and change `arguments.view` to ask a different question.
+
+The example filters for `where.kinds: ["package"]`. If it returns an empty
+page, keep `where.paths: ["package.json"]`, remove `where.kinds` and set
+`property_keys: ["text_status", "operation"]`. An `artifact` row with
+`text_status: "outside-analysis-scope"` means REA inventoried the manifest
+but skipped its contents. An `unknown` row can identify the operation
+`select-javascript-sources`. Add `package.json` to `source_paths`, rerun
+the analysis and query the new parent for package metadata.
+
+If the client shows only structured content, use
+`normalized_result.parent_evidence_id` for the complete analysis. The
+top-level `evidence_id` identifies the summary itself.
 
 Read metadata, native inventory and unavailable processing scopes directly from
 retained application observations:
@@ -177,15 +209,16 @@ scalar, read that group's observations, with provenance, through
 `where.properties` cannot select array, object or missing values, so read
 such groups by paging `javascript-facts` with the same `where`.
 
-Rows follow retained node/observation order. The default offset/limit is 0/64;
-follow `coverage.next_offset`. `javascript-facts`, `javascript-fact-groups`,
+`javascript-facts` follows retained node and observation order with a default
+offset of 0 and limit of 64. Follow `coverage.next_offset` to page either
+view. `javascript-facts`, `javascript-fact-groups`,
 `javascript`, and module `page` views size pages using the analysis-view byte
 budget and may end before `limit`. An oversized row or required page context is
 preserved for transport delivery, with at most one row per page. Empty or
 exhausted pages remain empty. Selected filters and source coverage stay intact.
-Page totals count matching retained observations,
-while `source_coverage` preserves caller selection and application/semantic
-partial or unknown states. An empty or exhausted page does not establish absence
+The `javascript-facts` total counts matching retained observations.
+Both views report caller selection and application or semantic coverage
+in `source_coverage`. An empty or exhausted page does not establish absence
 outside examined coverage. Complete source Evidence remains available through
 export. CLI `inspect-analysis-view` and portable Evidence use the same contract
 and application implementation as MCP.
@@ -193,13 +226,42 @@ and application implementation as MCP.
 ## Feature tracing
 
 Select one literal seed kind: node ID, route, string, API, IPC channel, module,
-or native export. Matching is exact or literal substring matching; regular
-expressions and executable predicates are not accepted. The trace includes all
-matching seeds and the complete graph reachable in the selected direction.
+or native export. A `string` seed defaults to `match: "contains"` (literal
+substring). All other kinds default to `match: "exact"`. Both modes ignore
+case unless you set `case_sensitive: true`. Regular expressions and executable
+predicates are not accepted.
+
+For the [CLI example](#cli-and-verification) below, a `module` seed with
+`value: "MAIN"` misses `main.js` unless you set `match: "contains"`.
+With `value: "MAIN.js"`, the default exact match finds both a
+`javascript-asset` and a `javascript-module` for that file. In
+`normalized_result`, `coverage.total_seed_matches` counts matching graph
+nodes. Check `seed_matches[].kind` to distinguish them.
+
+The trace includes all matching seeds and the complete graph reachable in
+the selected direction.
 `both` follows relationships in either direction, except that a container
 reached through `contains` from one of its children only leads further up its
 containment chain, so a shared asset or artifact root does not pull in its
 other children.
+
+To find both ends of an Electron IPC channel, follow the edges **into**
+the channel. For example, analyze `website/public/examples/notes-electron`
+from the repository and use these fields alongside `application` in the
+trace request.
+
+```json
+{
+  "seed": { "kind": "channel", "value": "notes:export" },
+  "direction": "incoming"
+}
+```
+
+The seed matches one `ipc-channel` node. Both the caller's `invokes` edge
+and the handler's `handles` edge point to that node. With `outgoing`, the
+same seed matches and coverage is still `complete-within-source`, but the
+trace has no edges. Switch to `incoming` or `both` before concluding that
+the graph lacks a handler.
 
 When a string seed has no application match and the supplied Evidence has a
 semantic graph, `semantic_discovery` lists matching retained semantic node
@@ -210,7 +272,14 @@ retained graph; missing or partial source coverage cannot establish absence.
 Results follow retained node order and default to offset 0 and limit 64. Supply
 `semantic_page` and follow `next_offset` for further matches. Use a returned
 `trace_seed` with the same application Evidence and `trace_javascript_semantics`
-to examine relationships from that node. Other typed seeds do not search labels.
+to examine relationships from that node.
+
+Only `string` seeds trigger this semantic fallback. Other seed kinds can
+still match labels in the application graph. In the Notes example above,
+the `channel` seed matches `notes:export` with `basis: "label"` and
+`field: "observations[0].label"` in `normalized_result.seed_matches`.
+If a channel name yields no matches, switch to a `string` seed with
+`match: "exact"` to search for the same literal beyond channel nodes.
 
 The result contains the matching basis, complete reachable subgraph, terminal
 paths, authority summaries, and native handoffs. A bidirectional trace of a
@@ -258,6 +327,23 @@ seed and its complete reachable subgraph within the admitted graph. Callers
 do not choose node, relation, depth, function, module, seed-match, or page
 budgets. Extraction limits and unknowns can still leave coverage partial.
 
+A backward trace can be `ambiguous` even when the particular dependency
+you need is resolved. For example, start from the `mode` binding in:
+
+```js
+const config = { mode: "strict" };
+const { mode } = config;
+config.mode = "loose";
+```
+
+With a `semantic-node` seed for that binding and
+`direction: "backward-provenance"`, the default trace also reaches the
+later write through the shared property slot. To check just the binding's
+source slot, add `"allowed_relations": ["destructures"]` to `query`.
+The filtered trace reports `found` with one resolved relation. It excludes
+the `defines` edges and the literal, so keep the original trace when you
+need to inspect values too.
+
 The extractor covers lexical definitions and reads, literal seeds, static
 property slots, object reads/writes/spreads/destructuring, closure captures,
 uniquely resolved local calls, argument/return flow, and explicit Promise
@@ -267,6 +353,24 @@ registrations/removals and dispatch, Node timers and cancellation handles, async
 `node:child_process` creation and ownership, configuration sources and direct
 defaults, request construction and response consumers, parse/coercion/
 validation boundaries, and built-in resource acquisition/release.
+
+For `net.connect` from `node:net`, compare the `call-site` nodes with
+the `acquires` relations in `normalized_result.semantic_graph`. For
+example, `net.connect({ host: "example.org", port: -1 })` retains the
+call site but has no acquisition because the literal port is invalid.
+Changing the port to either `443` or `process.env.PORT` produces a
+`resolved` acquisition in this example. The resolution identifies the
+resource operation. It does not establish that the environment supplied
+a valid port or that a connection succeeded.
+
+For a `spawn` imported from `node:child_process`, check the order of
+option spreads before relying on a literal `stdio` value. With an unknown
+parameter `options`, `spawn("tool", [], { stdio: "inherit", ...options })`
+can override that value. In `normalized_result.semantic_graph`, the
+`child-process` node has `properties.stdio_mode: "dynamic"` and its
+`connects-stdio` relation is a candidate. Moving `...options` before
+`stdio: "inherit"` gives mode `inherit` and a resolved relation.
+
 Calls without a listener are omitted only for a proven native Node.js
 EventEmitter receiver with an unchanged listener contract. Replaced methods,
 escaped constructors and changes through shared module exports retain a
@@ -298,6 +402,22 @@ Nested array patterns can preserve dependencies for later bindings when
 element selection is known and iterator closing cannot invoke a return hook.
 Holes, accessors, and unknown iteration keep the affected dependencies
 uncertain.
+
+For example, `const config = ["original"]; const [selected] = config;`
+produces a resolved `destructures` relation from slot `/0` to `selected`.
+Insert this write before the destructuring declaration:
+
+```js
+Object.getPrototypeOf([][Symbol.iterator]()).next = () => ({
+  value: "other",
+  done: false,
+});
+```
+
+The write changes the shared array iterator even though it never names
+`config`. In `normalized_result.semantic_graph.relations`, the same
+dependency now has `resolution: "candidate"`. The literal in slot `/0`
+alone cannot establish the value bound to `selected`.
 
 Binary, logical, unary, template, conditional, and sequence expressions retain
 `influences` edges from supported immediate inputs to the result, then to a
@@ -366,6 +486,17 @@ source offsets. Function-local directive literals contribute their values while
 preserving escape spelling: `"use\x20strict"` differs from `"use strict"`.
 Quote style, formatting, and local names remain normalized. Equal duplicate
 fingerprints remain ambiguous.
+
+For example, `function first(x) { return x; }` and
+`function second(y) { return y; }` can share a fingerprint. A
+`trace_javascript_semantics` query with `seed.kind: "function"` and their
+`fingerprint_sha256` returns both IDs in `seed_node_ids` with status
+`ambiguous`. To trace one definition, locate the intended function in
+`normalized_result.semantic_graph.nodes` by name and source location.
+Set `query.seed` to `{"kind":"semantic-node","node_id":"<copied node_id>"}`
+and reuse the same analysis Evidence. This selects one starting node while
+preserving any uncertainty in its relationships.
+
 Fingerprints are static candidates, not behavioral-equivalence proofs or a
 version-independent identity. Re-analyze affected sources and obtain new seeds
 after analyzer corrections; previously retained Evidence remains queryable using
@@ -447,6 +578,14 @@ does not prove that an access is slotless. New access nodes record
 `property_slot_resolution` independently of whether capacity permitted retaining
 the resolved slot node or its relations.
 
+For an unresolved read, set the property seed's `name` to the last
+element of `properties.property_path`. For example, use
+`{"kind":"property","name":"ACCELERATION"}` for `this.config.ACCELERATION`.
+The name `config.ACCELERATION` selects a literal key such as
+`this["config.ACCELERATION"]` instead. If several reads end in the same
+key, check the full path and source range of each seed node before
+attributing a read to a particular receiver.
+
 ## Version comparison
 
 REA pairs entities only when a tier produces one unique candidate on each side.
@@ -461,6 +600,16 @@ facts. Each item is `unchanged`, `added`, `removed`, `changed`, or `unknown`,
 and the result includes its basis, candidates, changed dimensions, Evidence
 links, limitations, and a `changed_from` graph containing all compared nodes,
 their observations, and relationships.
+
+Check source selection before interpreting an exact digest match.
+Suppose `main.js` imports `lib.js`. Analyze the same directory once
+without a filter and once with `--source-path main.js`. In either
+comparison direction, the `javascript-asset` item for `lib.js` can have
+`match.basis: "exact-content-digest"` with `status: "unknown"` and
+`coverage` in `dimensions`. Its `limitations` explain that source analysis
+was incomplete. The digest establishes that the bytes match, but the
+narrower analysis did not examine the library's relationships. Include
+`lib.js` on both sides to compare those relationships.
 
 A matched pair whose only differing dimension is `location` counts as
 `unchanged` when both input graphs have complete coverage and its neighboring
@@ -482,6 +631,16 @@ incomplete inventory. Definite content, property, or complete topology differenc
 remain `changed` while retaining any separate relationship uncertainty.
 An unknown item with no observed content, property, or relationship difference
 does not emit a `changed_from` edge; its pairing and uncertainty remain in the item.
+
+For an `endpoint` item, read `match.status` separately from `status`.
+Suppose both versions of `main.js` start with
+`fetch(API_BASE, {method: "GET"})` and only a later declaration changes.
+With `API_BASE` unresolved, the comparison can pair the call sites
+(`match.status: "matched"`, `match.basis: "semantic-key"`) while reporting
+`status: "unknown"` even with empty `dimensions`. The destination could
+differ at runtime. Replacing the identifier with the literal `"API_BASE"`
+instead leaves two unmatched endpoints with unknown status. Equal text
+alone cannot establish that one target replaced the other.
 
 Within a valid `file_occurrence`, `container_sha256` records provenance and does
 not by itself count as a semantic property change. The graph retains the original
@@ -731,6 +890,19 @@ when it fits. Other MCP sessions deliver complete Evidence within the transport
 limit. Use `detail: "complete"` to request full inline delivery. On the CLI,
 `--detail summary` requires `--evidence_output` to save the complete Evidence.
 
+When building a `trace-javascript-semantics` request from a complete
+`analyze-javascript-application --detail complete --json` reply, put the
+whole reply in `application` alongside `query`. Passing only the reply's
+`normalized_result` or its `semantic_graph` can cause
+`evidence_integrity_mismatch` at `evidence_id` even if the source files
+have not changed.
+
+To verify the trace of a directory, compare its
+`normalized_result.source_evidence_id` with the analysis record's
+`evidence_id`. The trace has its own `evidence_id` but preserves the
+verified directory's `subject.identity.sha256`. That digest identifies
+the artifact, so it cannot distinguish two analyses of the same bytes.
+
 The summary's `normalized_result.parent_evidence_id` identifies the complete
 record. In the same MCP session, use that ID in a
 `{"kind":"retained-evidence","evidence_id":…}` application reference. Follow
@@ -743,6 +915,23 @@ one exists. With `--no-retain`, a zero cache allowance, or a failed save, the CL
 may return `delivery.retained: "not-retained"` with no paging call. Use
 `delivery.rerun.complete` to request full output or `delivery.rerun.retained` to
 save the complete Evidence to a new bundle.
+
+If an automatic CLI summary saved as `reply.json` includes an
+`evidence-file` source in `delivery.next.arguments`, you can inspect
+module references without rerunning the analysis. Passing the whole reply
+to `inspect-analysis-view` returns `invalid_request`. Keep the source,
+including its file path and Evidence ID, and replace just the view:
+
+```bash
+jq -e '.delivery.next.arguments
+  | select(.source.kind == "evidence-file")
+  | .view = {kind: "javascript", collection: "modules", projection: "references", limit: 8}' \
+  reply.json > modules.json &&
+  rea inspect-analysis-view modules.json --json
+```
+
+The result's `normalized_result.parent_evidence_id` should match
+`summary.normalized_result.parent_evidence_id` in `reply.json`.
 
 For a small working example, run these commands in an empty directory:
 

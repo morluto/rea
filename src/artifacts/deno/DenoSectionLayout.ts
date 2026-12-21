@@ -124,6 +124,11 @@ export type DenoSectionRead = (
   length: number,
 ) => Promise<Buffer>;
 
+const isMarkerPrefix = (bytes: Buffer): boolean =>
+  bytes.length > 0 &&
+  bytes.length < DENO_SECTION_MAGIC.length &&
+  bytes.equals(DENO_SECTION_MAGIC.subarray(0, bytes.length));
+
 export const parseDenoSection = async (
   sectionLength: number,
   read: DenoSectionRead,
@@ -131,10 +136,7 @@ export const parseDenoSection = async (
   limits: DenoReaderLimits = DEFAULT_DENO_READER_LIMITS,
 ): Promise<DenoParsedSection> => {
   abortIfNeeded(signal);
-  if (
-    !Number.isSafeInteger(sectionLength) ||
-    sectionLength < DENO_SECTION_MAGIC.length
-  )
+  if (!Number.isSafeInteger(sectionLength) || sectionLength < 0)
     throw denoUnsupported("opening marker d3n0l4nd is absent");
   const size = BigInt(sectionLength);
   const readExact = async (offset: number, length: number): Promise<Buffer> => {
@@ -151,7 +153,20 @@ export const parseDenoSection = async (
       throw denoFormatFailure("section read was short");
     return bytes;
   };
-  const opening = await readExact(0, DENO_SECTION_MAGIC.length);
+  const openingBytes = Math.min(sectionLength, DENO_SECTION_MAGIC.length);
+  const opening = await readExact(0, openingBytes);
+  if (sectionLength < DENO_SECTION_MAGIC.length) {
+    if (isMarkerPrefix(opening))
+      throw denoTruncatedFailure(
+        `the opening marker d3n0l4nd is cut off at the ${String(sectionLength)}-byte section end`,
+        {
+          offset: 0,
+          availableBytes: openingBytes,
+          requiredBytes: DENO_SECTION_MAGIC.length,
+        },
+      );
+    throw denoUnsupported("opening marker d3n0l4nd is absent");
+  }
   if (!opening.equals(DENO_SECTION_MAGIC))
     throw denoUnsupported("opening marker d3n0l4nd is absent");
 
@@ -355,10 +370,26 @@ export const parseDenoSection = async (
   );
   const vfsJson = decodeJson(vfsHeader, "vfs header JSON");
   const vfsFileData = takeRange(await u64(), "declared", "vfs file data");
-  if (size - cursor !== BigInt(DENO_SECTION_MAGIC.length))
+  const closingBytes = size - cursor;
+  if (closingBytes !== BigInt(DENO_SECTION_MAGIC.length)) {
+    const available = Number(closingBytes);
+    if (
+      closingBytes > 0n &&
+      closingBytes < BigInt(DENO_SECTION_MAGIC.length) &&
+      isMarkerPrefix(await readExact(Number(cursor), available))
+    )
+      throw denoTruncatedFailure(
+        `the closing marker d3n0l4nd is cut off at the ${String(sectionLength)}-byte section end`,
+        {
+          offset: Number(cursor),
+          availableBytes: available,
+          requiredBytes: DENO_SECTION_MAGIC.length,
+        },
+      );
     throw denoFormatFailure(
       "closing marker is missing or trailing bytes follow it",
     );
+  }
   const closing = await pull(DENO_SECTION_MAGIC.length);
   if (!closing.equals(DENO_SECTION_MAGIC))
     throw denoFormatFailure("closing marker does not match d3n0l4nd");

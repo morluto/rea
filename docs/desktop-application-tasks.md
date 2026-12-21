@@ -1,21 +1,23 @@
 # Desktop application tasks
 
-A [desktop application export](desktop-application-export.md) can carry one
-task: a prompt for a computer-use agent and checks that grade what the agent
-left in the application's files. An agent, not REA, writes the prompt and the
-checks from the change the capture recorded. For file checks, REA validates
-the task against the capture and keeps it only when its checks fail on the
-seed and all pass on the captured end state. The checks are declarative;
-optional [readers](#readers) run commands to interpret files, and
-[screen judges](#screen-judges) use a model when no file shows the change.
+A [desktop application export](desktop-application-export.md) can carry
+several tasks. Each task has a prompt and checks for the result the agent
+leaves in the app's files. Write the prompt and checks from the captured
+change. For a file-based task, every check must pass at its selected end
+checkpoint, and at least one must fail conclusively on the seed.
+
+Optional [readers](#readers) run commands to interpret files.
+[Screen judges](#screen-judges) can grade changes that leave no file evidence.
 The exported verifier uses the same checks and reader runner as REA.
 
 ```sh
 rea describe-desktop-application-task ./mousepad-capture --format json > draft.json
-# edit the draft's task into task.json: a name, the user's request, the checks
+# Edit normalized_result.task from draft.json and save it as task.json.
 rea export-desktop-application ./mousepad-capture ./mousepad-bundle --task task.json
 agent-env run ./mousepad-bundle --task add-milk --agent claude-code
 ```
+
+Configure a [model endpoint](#solve-rate) before running a solving agent.
 
 ## Describe the change
 
@@ -134,7 +136,15 @@ operation `describe_desktop_application_task` and predicate type
   records share a `type`, `kind`, `format` or `category` field, as `/nodes`
   matching `[format=BOOK]`, and a count guard of the innermost array an edit
   went through, as for XML; SQLite tables gain rows added,
-  changed and removed, by primary key, and their new row count. An XML file,
+  changed and removed, plus their new row count. A primary key identifies
+  a row only when all its columns are non-null. For example, a SQLite
+  table `items(id TEXT PRIMARY KEY, body TEXT NOT NULL)` can contain both
+  `(NULL, 'alpha')` and `(NULL, 'beta')`. Replacing `alpha` with `gamma`
+  produces a removal and an addition. The draft can suggest `row_absent`
+  with `where: {"id":null,"body":"alpha"}` and `row_present` with
+  `where: {"id":null,"body":"gamma"}`. Keep the body in both checks because
+  the surviving `beta` row would match `{"id":null}` in either checkpoint.
+  An XML file,
   and the JSON, key file and XML views of a zip archive's entries, gain checks
   by [selectors](#pointers-and-selectors) and never through an element by
   position: in XML, first [`text_equals`](#whole-text) for each element whose
@@ -888,7 +898,8 @@ that may hold only part of the array.
 `rea export-desktop-application <capture> <directory> --task <task.json>`
 evaluates file checks on the capture's state view: on each file as it was at
 the seed checkpoint, which is the seed, as the bundle ships it with the
-capture host's name and user removed, and at the end checkpoint, the
+[supported capture identity rewrites](desktop-application-export.md#host-name-and-user)
+applied. At the end checkpoint, the
 captured end state. Those are the capture's first and last checkpoints unless
 `--seed-checkpoint` and `--end-checkpoint` name others.
 It refuses a task whose every check passes on the seed, and a check that fails

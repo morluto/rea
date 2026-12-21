@@ -33,7 +33,6 @@ const onefile = async (
       layout: "2.1",
       pythonVersion: 314,
       pythonLibrary: "libpython3.14.dylib",
-      trailer: Buffer.from("signature"),
       members: [
         ...(marker
           ? [

@@ -92,6 +92,7 @@ function* timingArtifactPages({
   now,
 }) {
   let listed = 0;
+  const seenArtifacts = new Set();
   for (let page = 1; ; page += 1) {
     let listing;
     try {
@@ -129,6 +130,13 @@ function* timingArtifactPages({
           COMMIT_SHA.test(lineage.head_sha) &&
           lineage.head_branch === branch
         );
+      })
+      .filter(({ id, workflow_run: lineage }) => {
+        if (!isGitHubId(id)) return true;
+        const key = `${String(lineage.id)}:${String(id)}`;
+        if (seenArtifacts.has(key)) return false;
+        seenArtifacts.add(key);
+        return true;
       })
       .sort(newestArtifactFirst);
     if (
@@ -215,6 +223,8 @@ function verifyTimingRuns({
   };
   const accepted = new Set();
   const candidates = [];
+  const successful = new Map();
+  let searched = false;
   for (const page of pages) {
     const direct = page.slice(
       0,
@@ -235,41 +245,47 @@ function verifyTimingRuns({
       if (accepted.size === limit) break;
     }
     if (accepted.size === limit) break;
-  }
-  candidates.sort(newestArtifactFirst);
-
-  if (accepted.size < limit && candidates.length > MAX_CANDIDATES) {
-    for (let page = 1; page <= MAX_SUCCESSFUL_RUN_PAGES; page += 1) {
-      let runs;
-      try {
-        ({ workflow_runs: runs } = api(
-          `repos/${repository}/actions/workflows/ci.yml/runs`,
-          "-f",
-          `branch=${branch}`,
-          "-f",
-          "status=success",
-          "-F",
-          `per_page=${SUCCESSFUL_RUN_PAGE_SIZE}`,
-          "-F",
-          `page=${page}`,
-        ));
-      } catch {
-        break;
-      }
-      if (!Array.isArray(runs)) break;
-      const byId = new Map(
-        runs
-          .filter((run) => isGitHubId(run?.id))
-          .map((run) => [run.id, normalizeWorkflowRun(run)]),
-      );
-      for (const artifact of candidates) {
-        const run = byId.get(artifact.workflow_run.id);
+    if (candidates.length <= MAX_CANDIDATES) continue;
+    if (searched) {
+      for (const artifact of page) {
+        const run = successful.get(artifact.workflow_run.id);
         if (accepts(run, artifact)) accepted.add(run.id);
       }
-      if (accepted.size >= limit || runs.length < SUCCESSFUL_RUN_PAGE_SIZE)
-        break;
+    } else {
+      searched = true;
+      for (let index = 1; index <= MAX_SUCCESSFUL_RUN_PAGES; index += 1) {
+        let runs;
+        try {
+          ({ workflow_runs: runs } = api(
+            `repos/${repository}/actions/workflows/ci.yml/runs`,
+            "-f",
+            `branch=${branch}`,
+            "-f",
+            "status=success",
+            "-F",
+            `per_page=${SUCCESSFUL_RUN_PAGE_SIZE}`,
+            "-F",
+            `page=${index}`,
+          ));
+        } catch {
+          break;
+        }
+        if (!Array.isArray(runs)) break;
+        for (const run of runs)
+          if (isGitHubId(run?.id))
+            successful.set(run.id, normalizeWorkflowRun(run));
+        for (const artifact of candidates) {
+          const run = successful.get(artifact.workflow_run.id);
+          if (!accepted.has(artifact.workflow_run.id) && accepts(run, artifact))
+            accepted.add(run.id);
+        }
+        if (accepted.size >= limit || runs.length < SUCCESSFUL_RUN_PAGE_SIZE)
+          break;
+      }
     }
+    if (accepted.size >= limit) break;
   }
+  candidates.sort(newestArtifactFirst);
   const orderedIds = new Set(
     candidates
       .map((artifact) => artifact.workflow_run.id)
