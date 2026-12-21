@@ -157,6 +157,12 @@ disagreement is reported as a fact, not a refusal:
   reports unknown coverage. A file that ends after OpusHead, before the
   OpusTags packet RFC 7845 requires, is `truncated` with unknown coverage. A first page whose declared payload runs past
   EOF refuses with a truncated-input failure, not malformed.
+- A complete OpusTags packet can still leave `vendor: null`. For example,
+  if the page starting at offset 47 carries OpusTags and sets the reserved
+  `header_type` bit `0x80`, the header walk stops even with a valid page
+  CRC. The OpusHead channel count remains available, but the inventory
+  omits the comment page and `audio.bin`. Check the page offset in
+  `limitations` when `extent_check` is `trailing-bytes`.
 - An OpusTags packet that ends before its vendor length, vendor string,
   comment count, a comment length or a comment is `truncated` with unknown
   coverage. The pages already read stay listed, and later bytes are not
