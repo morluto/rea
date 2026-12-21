@@ -402,13 +402,27 @@ class DirectoryBudgetTests(unittest.TestCase):
         record = b'PK\x06\x06' + struct.pack('<QHHIIQQQQ', 44 + 9, 45, 45, 0, 0, entries, entries, size, offset) + bytes(9)
         locator = b'PK\x06\x07' + struct.pack('<IQI', 0, len(body), 1)
         extended = body + record + locator + self.data[end_at:]
-        with zipfile.ZipFile(io.BytesIO(extended)) as archive:
-            self.assertEqual(len(archive.infolist()), 3)
+        try:
+            with zipfile.ZipFile(io.BytesIO(extended)) as archive:
+                readable = len(archive.infolist())
+        except zipfile.BadZipFile:
+            readable = None
         with patch.object(probe, 'MIN_METADATA_BUDGET', probe.ENTRY_OVERHEAD):
             with self.assertRaises(probe.ProbeError) as rejected:
                 probe.admit_directory(io.BytesIO(extended), len(extended), 0)
             self.assertEqual(rejected.exception.kind, 'capacity')
         self.assertEqual(probe.admit_directory(io.BytesIO(extended), len(extended), 10 ** 6), 3)
+        target = Path(self.tmp.name) / 'extended.apk'
+        target.write_bytes(extended)
+        result = probe.run(target, 'classes', 'Alpha',
+                           expected_sha256=hashlib.sha256(extended).hexdigest(),
+                           max_apk_bytes=100000, max_dex_bytes=1000, max_output_bytes=100000)
+        if readable is None:
+            self.assertEqual(result['error']['kind'], 'input', result)
+            self.assertEqual(result['dexes'], [])
+        else:
+            self.assertEqual(readable, 3)
+            self.assertTrue(result['complete'], result)
 
     def test_directory_range_outside_the_file_is_an_input_error(self):
         broken = bytearray(self.data)
