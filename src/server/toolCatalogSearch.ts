@@ -1,3 +1,4 @@
+import { cliCommandFor } from "../contracts/cliCommandNames.js";
 import { compareUtf16Strings } from "../domain/canonicalOrdering.js";
 
 export interface AdvertisedToolDescriptor {
@@ -13,6 +14,7 @@ export interface AdvertisedToolCatalog {
 
 export interface SearchableCatalogTool {
   readonly name: string;
+  readonly nameSearch: string;
   readonly search: string;
   readonly descriptionLead: string;
 }
@@ -25,10 +27,11 @@ export const createSearchableCatalogTool = (
   description: string | undefined,
 ): SearchableCatalogTool => {
   const descriptionLead = (description ?? "").trimStart().toLowerCase();
+  const nameSearch = `${name} ${cliCommandFor(name)}`.toLowerCase();
   return {
     name,
-    search:
-      `${name} ${name.replaceAll("_", " ")} ${descriptionLead}`.toLowerCase(),
+    nameSearch,
+    search: `${nameSearch} ${descriptionLead}`,
     descriptionLead,
   };
 };
@@ -57,7 +60,7 @@ export const rankCatalogToolMatches = (
     }
     let nameScore = 0;
     for (let i = 0; i < words.length; i += 1) {
-      if (tool.name.includes(words[i]!)) nameScore += 1;
+      if (tool.nameSearch.includes(words[i]!)) nameScore += 1;
     }
     const leadMatch =
       preferDescriptionLead &&

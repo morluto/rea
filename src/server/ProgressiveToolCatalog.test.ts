@@ -471,3 +471,23 @@ it("returns ranked matches for multi-word task queries when not every word appea
   expect(unmatched.total_matches).toBe(0);
   expect(unmatched.tools).toEqual([]);
 });
+
+it("finds the MCP name from a CLI spelling before description-only matches", async () => {
+  const f = await connect({
+    extraTools: [
+      { name: "a_related", description: "See inspect-artifact for details." },
+      { name: "inspect_artifact", description: "Inventory a local file." },
+    ],
+  });
+  const preview = await f.discover({
+    query: "INSPECT-ARTIFACT",
+    limit: 1,
+    load: false,
+  });
+  const page = DISCOVER_TOOLS.outputSchema.parse(preview.structuredContent);
+  expect(page.tools.map(({ name }) => name)).toEqual(["inspect_artifact"]);
+  expect(page.total_matches).toBe(2);
+  expect(f.changed).not.toHaveBeenCalled();
+  const exact = await f.discover({ names: ["inspect-artifact"] });
+  expect(exact.isError).toBe(true);
+});
