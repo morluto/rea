@@ -1068,14 +1068,12 @@ const computeOriginalBuiltinReceiver = (
   const boundReceiver = semanticBoundMemberPath(callee.object, state);
   const receiver = boundReceiver?.binding;
   const receiverPath = boundReceiver?.path ?? [];
+  const readProvenance = (binding: JavaScriptSemanticBindingState) =>
+    evaluateSemanticProvenance(binding, state, readConvertedBuiltinCandidate);
   const provenance =
     converted !== undefined || receiver === undefined
       ? undefined
-      : evaluateSemanticProvenance(
-          receiver,
-          state,
-          readConvertedBuiltinCandidate,
-        );
+      : readProvenance(receiver);
   const method = semanticStaticPropertyKey(callee.property, callee.computed);
   const boundOrigin =
     provenance === undefined || method === null
@@ -1174,7 +1172,7 @@ const computeOriginalBuiltinReceiver = (
     if (!t.isIdentifier(argument)) return false;
     const passed = resolveSemanticBindingState(state, argument, argument.name);
     if (passed === undefined) return false;
-    const passedOrigin = evaluateSemanticProvenance(passed, state);
+    const passedOrigin = readProvenance(passed);
     return (
       (passedOrigin.status === "module" ||
         (allowCandidate &&

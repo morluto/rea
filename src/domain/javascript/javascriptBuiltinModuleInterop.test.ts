@@ -646,6 +646,20 @@ describe("Unproven builtin module interop", () => {
     ).toBe(0);
   });
 
+  it("checks a builtin module passed as its own receiver method argument", () => {
+    const origins = (argument: string) =>
+      analyzeCommonJsSemanticFixture(
+        `${TYPESCRIPT_IMPORT_DEFAULT}
+         const p = __importDefault(require("process"));
+         const saved = p.default;
+         function run() { saved.nextTick(() => {}, ${argument}); } run();`,
+      ).bindings.find(({ name }) => name === "saved")?.provenance.origins;
+    expect(origins("0")).toEqual([
+      { specifier: "process", importedPath: [], resolutionMode: "require" },
+    ]);
+    expect(origins("saved")).toEqual([]);
+  });
+
   it("leaves captured and deferred intrinsic replacements unresolved", () => {
     expect(
       spawns(
