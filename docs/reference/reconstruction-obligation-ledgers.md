@@ -76,8 +76,9 @@ Replace the sample Evidence ID with an authenticated review record from
 
 Reject an invalid configuration option with the supported CLI error.
 
-- Obligation `cli.config.invalid-option`, family `argument-parsing`.
-- Cases `positive`, `negative`, `malformed`. Supply `parser_type`.
+- Obligation `cli.config.invalid-option`, family `argument-parsing`. Set `application_layer` to `cli`.
+- Set `target.location` to `rea --unknown-option`.
+- Cases `positive`, `negative`, `malformed`. Set `requires_parser_type` to `true`.
 - Original authority `process`. Fixture and verifier authority `packaged-process`.
 - Capture the installed CLI for all three cases.
 
@@ -119,8 +120,9 @@ Reject an invalid configuration option with the supported CLI error.
 
 Start the background process before exposing the renderer bridge.
 
-- Obligation `electron.background.startup`, family `startup`.
-- Cases `positive`, `negative`, `teardown`.
+- Obligation `electron.background.startup`, family `startup`. Set `application_layer` to `electron`.
+- Set `target.location` to `main process startup`.
+- Cases `positive`, `negative`, `teardown`. Set `requires_parser_type` to `false`.
 - Original authority `runtime`. Fixture and verifier authority `renderer`.
 - Observe main/renderer ordering and application shutdown.
 
@@ -128,8 +130,9 @@ Start the background process before exposing the renderer bridge.
 
 Migrate a version-one profile without losing unknown fields.
 
-- Obligation `persistence.profile.migrate-v2`, family `migration`.
-- Cases `positive`, `negative`, `malformed`. Supply `parser_type`.
+- Obligation `persistence.profile.migrate-v2`, family `migration`. Set `application_layer` to `persistence`.
+- Set `target.location` to `profile schema v1 to v2`.
+- Cases `positive`, `negative`, `malformed`. Set `requires_parser_type` to `true`.
 - Original authority `runtime`. Fixture and verifier authority `integration`.
 - Compare pre-migration and committed storage snapshots.
 
@@ -137,8 +140,9 @@ Migrate a version-one profile without losing unknown fields.
 
 Preserve the helper status-code and output-buffer contract.
 
-- Obligation `native-abi.helper.status`, family `ffi`.
-- Cases `positive`, `negative`, `malformed`. Supply `parser_type`.
+- Obligation `native-abi.helper.status`, family `ffi`. Set `application_layer` to `native-abi`.
+- Set `target.location` to `helper_status(const uint8_t *, size_t, uint8_t *, size_t *)`.
+- Cases `positive`, `negative`, `malformed`. Set `requires_parser_type` to `true`.
 - Original authority `process`. Fixture and verifier authority `native-abi`.
 - Run the ABI harness against the shipped and reconstructed libraries.
 
