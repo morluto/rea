@@ -399,9 +399,3 @@ owns the exact versions. The repository-pinned runtime also runs the full
 suite. CI's required gate waits for every selected
 SQLite matrix job; a failed, cancelled, skipped or missing selected lane blocks
 the gate. Workflow changes themselves select the build and compatibility lane.
-
-PR checks run against GitHub's merge with the current base branch. A later
-change to `main` can introduce failures outside SQLite; inspect the failing
-job and recheck the updated merge before treating an earlier green run as
-current verification. Compatibility checks detect regressions, but cannot
-guarantee that an arbitrary future upstream change remains compatible.
