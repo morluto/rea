@@ -62,6 +62,10 @@ if (Object.keys(recorded).length === 0)
 const sorted = Object.fromEntries(
   Object.entries(recorded).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
 );
+const helpRows = cliCommands(cli).map(({ name, definition }) => ({
+  name,
+  description: definition.description,
+}));
 const valueFlags = Object.fromEntries(
   Object.keys(sorted)
     .map((name) => [
@@ -72,6 +76,6 @@ const valueFlags = Object.fromEntries(
 );
 await writeFile(
   join(compiled, "recordedCliCommandRegistrations.js"),
-  `/** Recorded from the compiled CLI registration table by scripts/record-cli-commands.mjs; do not edit. */\nexport const RECORDED_CLI_COMMAND_REGISTRATIONS = Object.freeze(${JSON.stringify(sorted)});\nexport const RECORDED_CLI_OPTION_VALUE_FLAGS = Object.freeze(${JSON.stringify(valueFlags)});\n`,
+  `/** Recorded from the compiled CLI registration table by scripts/record-cli-commands.mjs; do not edit. */\nexport const RECORDED_CLI_COMMAND_REGISTRATIONS = Object.freeze(${JSON.stringify(sorted)});\nexport const RECORDED_CLI_OPTION_VALUE_FLAGS = Object.freeze(${JSON.stringify(valueFlags)});\nexport const recordedRootHelp = () => ${JSON.stringify(helpRows)};\n`,
   "utf8",
 );
