@@ -414,6 +414,19 @@ class or interface alone. Combine it with `--name` or `--descriptor` when
 needed. REA does not load dependencies or establish whether code
 uses the entry. Duplicate references keep their original pool indexes.
 
+For an inherited method, the symbolic owner can differ from the class
+that declares it. Suppose `Child` inherits `ping()` from `Base` and
+`Caller` calls `c.ping()` on a parameter declared as `Child`.
+If `--owner Base` returns no rows, look up the stored owner first.
+
+```bash
+rea inspect-jvm-members Caller.class --table references --name ping --json
+rea inspect-jvm-members Caller.class --table references --name ping --owner Child --json
+```
+
+With `javac --release 8`, the first query shows `Child` in
+`normalized_result.items[].owner`. The second selects that reference.
+
 For methods, add `--include-bytecode` to inspect the original code array as
 hex with its file offset, length and SHA-256. A native or abstract method
 can have no `Code` attribute. If a body cannot be read, the declaration
