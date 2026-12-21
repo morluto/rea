@@ -87,12 +87,13 @@ const rootPage = (cli: CliInstance): string =>
   formatCommandListHelp(cli.name, {
     version: PRODUCT_IDENTITY.packageVersion,
     description: CLI_DESCRIPTION,
-    commands: cliCommands(cli)
-      .map(({ name, definition }): HelpCommandRow => ({
+    commands: (
+      cli.rootHelp?.slice() ??
+      cliCommands(cli).map(({ name, definition }): HelpCommandRow => ({
         name,
         description: definition.description,
       }))
-      .sort((left, right) => left.name.localeCompare(right.name)),
+    ).sort((left, right) => left.name.localeCompare(right.name)),
     globalOptions: {
       ...commandGlobalOptions,
       root: {
