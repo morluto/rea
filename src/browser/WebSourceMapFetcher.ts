@@ -793,6 +793,7 @@ const inlineSourceMap = (
     deadlineLimitation: string;
     decodedRecords: SourceMapCollectionBudget;
   },
+  onIdentity: (identity: ResponseIdentity) => void,
 ): WebSourceMapItem => {
   checkOperation(signal, budget.deadlineAt, budget.deadlineLimitation);
   const maxBytes = budget.decodedRecords.limits.fetchBytes;
@@ -821,6 +822,7 @@ const inlineSourceMap = (
     bytes: decoded.length,
     representation: "inline-data-url-bytes",
   };
+  onIdentity(identity);
   let text: string;
   try {
     text = decodeStrictUtf8(decoded, "preserve");
@@ -866,7 +868,9 @@ const fetchOne = async (
   let completedResponseIdentity: ResponseIdentity | undefined;
   try {
     if (/^data:/iu.test(request.fetchUrl))
-      return inlineSourceMap(request, signal, budget);
+      return inlineSourceMap(request, signal, budget, (identity) => {
+        completedResponseIdentity = identity;
+      });
     if (!approvedUrl(request.fetchUrl, input.allowed_origins))
       return emptySourceMapItem(
         request,

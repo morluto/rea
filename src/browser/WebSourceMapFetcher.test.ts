@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { once } from "node:events";
 
@@ -1549,7 +1550,13 @@ it("keeps inline deadline and byte-limit failures local to their maps", async ()
     if (!expired.ok) throw expired.error;
     expect(expired.value.items[0]).toMatchObject({
       status: "fetch_failed",
+      declared_url: "data:",
       effective_url: null,
+      response_identity: {
+        sha256: createHash("sha256").update(mapText).digest("hex"),
+        bytes: Buffer.byteLength(mapText),
+        representation: "inline-data-url-bytes",
+      },
       limitation: expect.stringContaining(
         "100 ms source_map_fetch_timeout_ms deadline",
       ),
