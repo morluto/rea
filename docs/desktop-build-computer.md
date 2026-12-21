@@ -275,8 +275,9 @@ progress notifications continue meanwhile. Given `screenshot` with a
 cropping that frame rather than capturing the screen again. The result holds
 `computer_id`, agentenv's `sandbox_id`, the environment name or bundle folder,
 `extra_packages`, what the request named beside the app for the export to
-install too (an archive install's `extra_packages` or a `.deb`'s
-`dependencies`, empty otherwise), and the screenshot's frame as structured
+install too. It reports `extra_packages` for an archive, AppImage, or tarball,
+and `dependencies` for a local package file. A repository or bundle
+source reports an empty list. The result includes the screenshot frame as structured
 content beside its image.
 
 A failed start returns the last 16 KiB of the helper's stderr, where a failing

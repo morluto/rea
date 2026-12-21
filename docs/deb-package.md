@@ -181,7 +181,7 @@ them.
 
 ## Relationship to other tools
 
-- `inspect_artifact` recognizes a `.deb` and routes it to
-  `inspect_deb_package` without decoding Debian control or data.tar contents.
+- `inspect_artifact` recognizes a `.deb` and recommends
+  `inspect_deb_package` for the control metadata and `data.tar` inventory.
 - Desktop capture of an installed package through `dpkg-deb` is a different
   authority: this reader never launches `dpkg` and never installs the archive.

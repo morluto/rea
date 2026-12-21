@@ -896,7 +896,8 @@ that may hold only part of the array.
 `rea export-desktop-application <capture> <directory> --task <task.json>`
 evaluates file checks on the capture's state view: on each file as it was at
 the seed checkpoint, which is the seed, as the bundle ships it with the
-capture host's name and user removed, and at the end checkpoint, the
+[supported capture identity rewrites](desktop-application-export.md#host-name-and-user)
+applied. At the end checkpoint, the
 captured end state. Those are the capture's first and last checkpoints unless
 `--seed-checkpoint` and `--end-checkpoint` name others.
 It refuses a task whose every check passes on the seed, and a check that fails

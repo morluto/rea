@@ -641,7 +641,7 @@ rea capture-web-screenshot http://127.0.0.1:9222 TARGET_ID \
 
 The omitted observation window and capture options use conservative defaults.
 Set an option only when the investigation needs that additional content.
-Collection counts are not capped. Per-value validation, the selected observation
+Collection budgets can omit records. Check the omission fields for the capture you requested. Per-value validation, the selected observation
 window, and CDP protocol limits still apply; any incomplete or truncated values
 are reported in the result.
 

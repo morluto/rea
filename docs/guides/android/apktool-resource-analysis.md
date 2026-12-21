@@ -1,10 +1,8 @@
 # Apktool resource decoding
 
 REA decodes Android resource tables and the binary manifest through the
-caller's Apktool launcher. This completes the static triad for Android
-targets: Java/Kotlin sources through the JADX family, engine-grade
-decompilation through JEB, and resources through this family. REA never
-installs Apktool or a Java runtime.
+caller's Apktool launcher. Supply Apktool and Java before using the decoder.
+For DEX or Java/Kotlin analysis, see [Static Android APK analysis](android-analysis.md).
 
 ## Supply tools
 

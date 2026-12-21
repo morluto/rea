@@ -25,7 +25,8 @@ breakpoint names.
 
 ## Start with a function
 
-Choose an installed provider from [setup](../../getting-started/installation.md#hopper). For Ghidra:
+Set up [Ghidra](../../getting-started/installation.md#ghidra) for these examples.
+For Hopper, see its [installation instructions](../../getting-started/installation.md#hopper).
 
 ```bash
 rea inspect /absolute/path/to/program --provider ghidra --json
@@ -124,7 +125,15 @@ positional/named values fail before analysis starts; identical selections agree.
 
 ## Native instruction, call and type primitives
 
-Ghidra supplies three exact-object operations:
+Use these Ghidra commands to inspect an instruction, resolve call targets, or
+inspect a data type. Substitute addresses and a type path from your target.
+
+```bash
+rea inspect-native-instruction /absolute/path/to/program 0x401000 --provider ghidra
+rea resolve-native-call-targets /absolute/path/to/program 0x401020 --provider ghidra
+rea inspect-native-data-type /absolute/path/to/program --type /MyStruct --provider ghidra
+rea inspect-native-data-type /absolute/path/to/program --address 0x404000 --provider ghidra
+```
 
 Ghidra accepts hexadecimal addresses with or without a `0x` prefix, in either
 letter case, and explicit address-space coordinates such as `EXTERNAL:0x1`.
@@ -205,12 +214,15 @@ For a one-shot CLI handoff, save the complete Evidence and its linked sources:
 
 ```bash
 rea procedure-references /absolute/path/to/program my_function --provider ghidra \
-  --direction incoming --detail summary --evidence_output /absolute/path/to/references.json
+  --direction incoming --detail summary --evidence_output /absolute/path/to/references.json --json
 ```
 
-Use `rea inspect-analysis-view` with that bundle as an `evidence-file` source to
-page it without reopening the target. This command requires a provider supporting
-`procedure_references`; Kuna currently reports that capability unavailable.
+Read `summary.normalized_result.parent_evidence_id` from the JSON reply. Use it in the view
+request's `retained-evidence` source and pass the saved file as `--evidence-bundle`.
+This pages the record without reopening the target. See the
+[CLI bundle input example](../../getting-started/cli.md#import-export-and-compare-evidence).
+This command requires a provider that supports `procedure_references`. Kuna
+reports that capability as unavailable.
 
 Ghidra regex searches use Java Pattern semantics. If compiling or matching a
 pattern exhausts the engine's stack, REA returns a resource constraint and
@@ -251,13 +263,6 @@ or removed; this identity failure does not mark the Ghidra installation unavaila
 On Linux and macOS, an unreadable source reports `access_denied`; a removed or
 nonregular replacement reports `artifact_changed`. Source copying is cancellable
 and never replaces an existing private snapshot.
-
-```bash
-rea inspect-native-instruction <binary> <address> --provider ghidra
-rea resolve-native-call-targets <binary> <call-site> --provider ghidra
-rea inspect-native-data-type <binary> --type /MyStruct --provider ghidra
-rea inspect-native-data-type <binary> --address <typed-data-address> --provider ghidra
-```
 
 Ghidra bit-field components may have a `type_id` that is not a registered
 database type. When `bit_field` is present, `base_type_id` is the provider's

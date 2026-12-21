@@ -165,7 +165,7 @@ rea match-native-functions request.json \
   --evidence_output matching-bundle.json --json > matching-reply.json
 ```
 
-Each summary's `normalized_result.parent_evidence_id` names the complete
+Each JSON reply's `summary.normalized_result.parent_evidence_id` names the complete
 inventory in its bundle. The `list_procedures` inventory is an
 [agent-budget operation](reference/limits-and-recovery.md#agent-result-budget):
 with `detail` omitted, `list-procedures --json` prints the complete Evidence
