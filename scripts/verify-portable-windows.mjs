@@ -321,16 +321,18 @@ try {
     "stdin %REA_PORTABLE_PROBE% & !NAME! 中文",
     "import { readFileSync } from 'node:fs';const args=process.argv.slice(2);const stdin=readFileSync(0,'utf8').trim();process.stdout.write(JSON.stringify({args,npm:process.env.npm_command??null,stdin}));process.exitCode=17;\n",
   );
+  const windowsPowerShellImports = (...modules) => {
+    const imports = modules.map((name) => {
+      const moduleName = `Microsoft.PowerShell.${name}`;
+      return `  Import-Module "$PSHOME\\Modules\\${moduleName}\\${moduleName}.psd1" -ErrorAction Stop`;
+    });
+    return `if ($PSVersionTable.PSVersion.Major -eq 5) {\n${imports.join("\n")}\n}`;
+  };
   const runPipelineProbe = async (name, source) => {
     const pipelineScript = join(workspace, `portable-pipeline-${name}.ps1`);
     await writeFile(
       pipelineScript,
-      `\uFEFFif ($PSVersionTable.PSVersion.Major -eq 5) {
-  Import-Module "$PSHOME\\Modules\\Microsoft.PowerShell.Utility\\Microsoft.PowerShell.Utility.psd1" -ErrorAction Stop
-}
-${source}
-exit $LASTEXITCODE
-`,
+      `\uFEFF${windowsPowerShellImports("Utility")}\n${source}\nexit $LASTEXITCODE\n`,
       "utf8",
     );
     let observed = null;
@@ -526,6 +528,7 @@ exit $LASTEXITCODE
     sessionHarness,
     `param([string]$Launcher, [string]$Sample, [string]$Mode, [string]$Passing)
 $ErrorActionPreference = 'Stop'
+${windowsPowerShellImports("Management", "Utility")}
 if ($Passing) { $PSNativeCommandArgumentPassing = $Passing }
 if ($Mode -eq 'argv') {
   $golden = Get-Content -LiteralPath $Sample -Raw -Encoding UTF8 | ConvertFrom-Json
