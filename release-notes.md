@@ -4224,6 +4224,7 @@
 * preserve fast built shard progress before the job timeout ([#19551](https://github.com/morluto/rea/issues/19551)) ([783b468](https://github.com/morluto/rea/commit/783b4684a682d976ec35d26b03b0e2b85c043888))
 * **release:** skip proposal generation in forks ([#19313](https://github.com/morluto/rea/issues/19313)) ([2e98574](https://github.com/morluto/rea/commit/2e98574513ea37719463fc8f9e9b0564404d8c94))
 * report progress from fast built test shards ([#14685](https://github.com/morluto/rea/issues/14685)) ([68a7e55](https://github.com/morluto/rea/commit/68a7e551277c9d5a6e014c4698880de847e95d9e))
+* require current-head approval for fork pull requests ([#23231](https://github.com/morluto/rea/issues/23231)) ([195c787](https://github.com/morluto/rea/commit/195c78736a99b0353d7d375eb1baadc27ea8dd55))
 * reuse provider preparation for browser verification jobs ([#19702](https://github.com/morluto/rea/issues/19702)) ([f8440d2](https://github.com/morluto/rea/commit/f8440d281924291b325410674fd56792124bbe49))
 * run native host checks for process ownership changes ([#19445](https://github.com/morluto/rea/issues/19445)) ([8484551](https://github.com/morluto/rea/commit/8484551fbb1d00cafe77460425f727d003ccb4d3))
 * **selection:** run the inventory guard when a change only removes tests ([#18964](https://github.com/morluto/rea/issues/18964)) ([e78b55f](https://github.com/morluto/rea/commit/e78b55f0da2cbba8fb9d8a3a31ff7d217bfba66f))
