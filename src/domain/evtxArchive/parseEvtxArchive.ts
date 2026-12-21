@@ -1,5 +1,5 @@
 import { crc32 } from "node:zlib";
-import { hasEvtxHeader } from "./evtxArchiveFormat.js";
+import { EVTX_FILE_HEADER_BYTES, hasEvtxHeader } from "./evtxArchiveFormat.js";
 import { readEvtxEventXml } from "./eventXml.js";
 import { BinaryReader } from "../binaryContainer.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
@@ -16,7 +16,6 @@ const CHUNK_MAGIC = "ElfChnk\u0000";
 
 const EMPTY_CHUNK_SLOT = Buffer.alloc(EVTX_ARCHIVE_CHUNK_BYTES);
 const RECORD_ENDPOINTS = ["first", "last"] as const;
-const FILE_HEADER_BYTES = 128;
 const NO_HEADER_CHECKSUM = 0x4;
 const CHUNK_HEADER_BYTES = 512;
 const RECORD_HEADER_BYTES = 24;
@@ -415,7 +414,7 @@ export const parseEvtxArchive = (
     );
     return finish();
   }
-  if (bytes.length < FILE_HEADER_BYTES) {
+  if (bytes.length < EVTX_FILE_HEADER_BYTES) {
     diagnose(
       state,
       null,
@@ -428,7 +427,7 @@ export const parseEvtxArchive = (
   const header = reader(bytes);
   const headerBlockBytes = header.u16(0x28);
   const declaredChunkCount = header.u32(0x2a);
-  if (headerBlockBytes < FILE_HEADER_BYTES)
+  if (headerBlockBytes < EVTX_FILE_HEADER_BYTES)
     diagnose(
       state,
       null,
@@ -462,7 +461,7 @@ export const parseEvtxArchive = (
       "The file header marks the log full; if it wrapped, earlier records may have been overwritten and file order may not be oldest first.",
     ];
   const chunkCount =
-    headerBlockBytes < FILE_HEADER_BYTES
+    headerBlockBytes < EVTX_FILE_HEADER_BYTES
       ? 0
       : Math.max(
           0,
@@ -494,7 +493,7 @@ export const parseEvtxArchive = (
       "chunk-number-mismatch",
       `The file header states first and last chunk numbers ${firstChunkNumber} and ${lastChunkNumber}, which do not span the declared ${declaredChunkCount} chunk(s).`,
     );
-  if (headerBlockBytes < FILE_HEADER_BYTES) return finish();
+  if (headerBlockBytes < EVTX_FILE_HEADER_BYTES) return finish();
   const headerDiagnostics = state.diagnostics.length;
   if (declaredChunkCount !== usedSlotCount)
     diagnose(
