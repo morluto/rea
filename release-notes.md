@@ -2345,6 +2345,7 @@
 * **test:** trim JavaScript route checkpoint fixture ([#20298](https://github.com/morluto/rea/issues/20298)) ([64c73c8](https://github.com/morluto/rea/commit/64c73c83e9df9a8e3beb2c5dceb3883829f78989))
 * **uf2:** bound retained numbering diagnostics ([#17914](https://github.com/morluto/rea/issues/17914)) ([cd691d9](https://github.com/morluto/rea/commit/cd691d95da0b65b14610397046c599ade28b7ff2))
 * **uimage:** batch payload CRC reads ([#20305](https://github.com/morluto/rea/issues/20305)) ([fa6e593](https://github.com/morluto/rea/commit/fa6e59332d6eb89417c7ef01f2f0cb12b049861f))
+* **verify:** reuse the named package spec for WebAssembly installs ([#23329](https://github.com/morluto/rea/issues/23329)) ([76d4983](https://github.com/morluto/rea/commit/76d49830b1222e4c1cb23a2adfd805a6396a6494))
 * **views:** admit analysis-view data without allocating a result per member ([#20927](https://github.com/morluto/rea/issues/20927)) ([0572a2b](https://github.com/morluto/rea/commit/0572a2b4e45aec02e82f7308ab28e1181c943216))
 * **views:** bound managed enum argument summary work ([#20456](https://github.com/morluto/rea/issues/20456)) ([5a1cb28](https://github.com/morluto/rea/commit/5a1cb28bd054a5c91ea77ed7692c2eefb16ae338))
 * **views:** retain oversized first rows without replaying selection ([#20708](https://github.com/morluto/rea/issues/20708)) ([16af780](https://github.com/morluto/rea/commit/16af7807067bbfd19ccec369d6577031203893ec))
