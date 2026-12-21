@@ -6,6 +6,7 @@ export interface ModuleHelperPattern {
   readonly reads: readonly (readonly string[])[];
   readonly builtinOnly: boolean;
   readonly defaultOnly?: true;
+  readonly returnsMarkedInput?: true;
 }
 
 const builtinHelper = (
@@ -20,6 +21,14 @@ const builtinHelper = (
 const moduleHelper = (source: string): ModuleHelperPattern => ({
   ...builtinHelper(source),
   builtinOnly: false,
+});
+
+const markedInputHelper = (
+  source: string,
+  reads?: ModuleHelperPattern["reads"],
+): ModuleHelperPattern => ({
+  ...builtinHelper(source, reads),
+  returnsMarkedInput: true,
 });
 
 export const TYPESCRIPT_HELPER_NAMES: ReadonlySet<string> = new Set([
@@ -58,18 +67,18 @@ export const MODULE_WRAPPERS: readonly ModuleHelperPattern[] = [
   moduleHelper(toEsm('!mod.__esModule || !__hasOwnProp.call(mod, "default")')),
   builtinHelper(toEsm("!mod.__esModule")),
   builtinHelper(toEsm("!mod.__esModule", "!0")),
-  builtinHelper(
+  markedInputHelper(
     importStar("Object.prototype.hasOwnProperty"),
     TYPESCRIPT_READS,
   ),
-  builtinHelper(importStar("Object.hasOwnProperty"), [
+  markedInputHelper(importStar("Object.hasOwnProperty"), [
     ...TYPESCRIPT_READS,
     ["Object", "hasOwnProperty", "call"],
     ["Object", "__proto__", "hasOwnProperty", "call"],
     ["Function", "prototype", "hasOwnProperty", "call"],
     ["Function", "prototype", "__proto__", "hasOwnProperty", "call"],
   ]),
-  builtinHelper(
+  markedInputHelper(
     `(function () {
       var ownKeys = function (o) {
         ownKeys = Object.getOwnPropertyNames || function (from) {
@@ -92,7 +101,7 @@ export const MODULE_WRAPPERS: readonly ModuleHelperPattern[] = [
     TYPESCRIPT_READS,
   ),
   {
-    ...builtinHelper(`function (mod) {
+    ...markedInputHelper(`function (mod) {
       return (mod && mod.__esModule) ? mod : {"default": mod};
     }`),
     defaultOnly: true,

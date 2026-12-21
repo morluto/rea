@@ -477,6 +477,27 @@ describe("Unproven builtin module interop", () => {
     expect(run(`await __importStar(${load})`, write)).toBe(1);
   });
 
+  it.each(["__importDefault", "__importStar"])(
+    "settles a marked import promise returned unchanged by %s",
+    (convert) => {
+      const source = (before: string, after = "") =>
+        `${TYPESCRIPT_IMPORT_DEFAULT} ${TYPESCRIPT_5_9_IMPORT_STAR}
+         async function read() {
+           const promise = import("child_process");
+           ${before}
+           const cp = await ${convert}(promise);
+           ${after}
+           cp.default.spawn = other;
+           require("child_process").spawn("tool");
+         }
+         read();`;
+      expect(spawns(source(""))).toBe(1);
+      expect(spawns(source("promise.__esModule = true;"))).toBe(0);
+      expect(spawns(source("promise.__esModule = false;"))).toBe(1);
+      expect(spawns(source("", "promise.__esModule = true;"))).toBe(1);
+    },
+  );
+
   it.each([
     ["events.default.EventEmitter", "Function.prototype.__esModule = true;"],
     [
@@ -645,6 +666,27 @@ describe("Unproven builtin module interop", () => {
         function run() { saved.spawn("tool"); } run();`),
     ).toBe(0);
   });
+
+  it.each([
+    "const saved = cp.default;",
+    "const alias = cp; const saved = alias.default;",
+  ])(
+    "validates the wrapped slot read in %s before publishing provenance",
+    (read) => {
+      const origins = (before: string, after: string) =>
+        analyzeCommonJsSemanticFixture(
+          `${DEFAULT} ${before} ${read} ${after} module.exports = saved;`,
+        ).bindings.find(({ name }) => name === "saved")?.provenance.origins;
+      expect(origins("", "cp.default = undefined;")).toEqual([
+        {
+          specifier: "child_process",
+          importedPath: [],
+          resolutionMode: "require",
+        },
+      ]);
+      expect(origins("cp.default = undefined;", "")).toEqual([]);
+    },
+  );
 
   it("checks a builtin module passed as its own receiver method argument", () => {
     const origins = (argument: string) =>

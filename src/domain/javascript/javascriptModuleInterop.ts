@@ -4,6 +4,7 @@ import * as t from "@babel/types";
 
 import type { JavaScriptModuleOrigin } from "./javascriptSemanticIr.js";
 import {
+  hasFreshProjectedReceiver,
   semanticShiftCapturedSelections,
   type SemanticCapturedSelection,
 } from "./javascriptSemanticProjectedSources.js";
@@ -17,6 +18,7 @@ import {
 import {
   isUnshadowedGlobal,
   semanticBindingAtRead,
+  semanticReadPrecedesEffectWithinActivation,
 } from "./javascriptSemanticMutationInitializers.js";
 import { readSemanticRequireOriginCandidate } from "./javascriptSemanticRequireOriginSlot.js";
 import {
@@ -48,6 +50,7 @@ import {
   opaqueCodeMayRebindBinding,
   semanticAmbientIntrinsicWrites,
   semanticAmbientEffectGeneration,
+  semanticBindingMemberWritesObservedAt,
 } from "./javascriptSemanticEffectLog.js";
 import {
   semanticDirectEvalRecorded,
@@ -127,6 +130,7 @@ interface InteropHelper {
   readonly identity: boolean;
   readonly defaultOnly: boolean;
   readonly builtinOnly: boolean;
+  readonly returnsMarkedInput: boolean;
 }
 
 export const createSemanticModuleInterop = (
@@ -150,7 +154,11 @@ export const createSemanticModuleInterop = (
   const readyReads = new WeakMap<t.Node, boolean>();
   const aliasTargets = new Map<
     string,
-    { targetBinding: JavaScriptSemanticBindingState; node: t.Node }
+    {
+      targetBinding: JavaScriptSemanticBindingState;
+      node: t.Identifier;
+      selectsMember: boolean;
+    }
   >();
   const aliasChangedCache = new Map<string, boolean>();
   const calls = new WeakMap<t.Node, InteropOrigin>();
@@ -513,6 +521,7 @@ export const createSemanticModuleInterop = (
         identity: true,
         defaultOnly: false,
         builtinOnly: false,
+        returnsMarkedInput: false,
       };
       helpers.set(binding.bindingId, proof);
       return proof;
@@ -568,6 +577,7 @@ export const createSemanticModuleInterop = (
       identity: false,
       defaultOnly: match.pattern.defaultOnly === true,
       builtinOnly: matches.some(({ pattern }) => pattern.builtinOnly),
+      returnsMarkedInput: match.pattern.returnsMarkedInput === true,
       readyAfter,
     };
     helpers.set(binding.bindingId, proof);
@@ -605,6 +615,7 @@ export const createSemanticModuleInterop = (
       identity: proof.identity,
       defaultOnly: proof.defaultOnly,
       builtinOnly: proof.builtinOnly,
+      returnsMarkedInput: proof.returnsMarkedInput,
       nodeMode: Boolean(literalMode.value),
       helperBodies: proof.helperBodies,
       dependencies: proof.dependencies.map((dependency) => ({
@@ -795,6 +806,7 @@ export const createSemanticModuleInterop = (
         aliasTargets.set(currentBinding.bindingId, {
           targetBinding,
           node: root,
+          selectsMember: members.length > 0 || single.projection.length > 0,
         });
         steps.push({
           binding: currentBinding,
@@ -946,7 +958,8 @@ export const createSemanticModuleInterop = (
       record === undefined ||
       !isBuiltin(record.origin.specifier) ||
       (t.isIdentifier(root) && !convertedBeforeRead(root)) ||
-      !readsNativeIntrinsics(record, node)
+      !readsNativeIntrinsics(record, node) ||
+      !capturesUnchanged(record, node, members)
     )
       return undefined;
     const [selected, ...rest] = [...record.origin.importedPath, ...members];
@@ -984,11 +997,140 @@ export const createSemanticModuleInterop = (
         };
   };
 
+  const memberSlotEffects = (
+    binding: JavaScriptSemanticBindingState,
+    reference: t.Identifier,
+    node: t.Node,
+    path: JavaScriptSemanticPropertyPath,
+  ) => {
+    const { binding: observed } = semanticBindingAtRead(
+      binding,
+      reference,
+      state,
+    );
+    return semanticBindingMemberWritesObservedAt(
+      state,
+      binding,
+      path,
+      {
+        at: () => node,
+        capturedAt: undefined,
+        captured: [...observed.initializers, ...observed.referenceInitializers],
+      },
+      hasFreshProjectedReceiver,
+    );
+  };
+
+  const memberSlotsUnchanged = (
+    node: t.Node,
+    path: readonly string[],
+  ): boolean => {
+    if (path.length === 0) return true;
+    const { root } = electronMemberPath(node);
+    if (!t.isIdentifier(root)) return true;
+    let reference = root;
+    let binding = resolveSemanticBindingState(state, root, root.name);
+    while (binding !== undefined) {
+      if (memberSlotEffects(binding, reference, node, path).writes.length > 0)
+        return false;
+      const alias = aliasTargets.get(binding.bindingId);
+      if (alias === undefined || alias.selectsMember) return true;
+      binding = alias.targetBinding;
+      reference = alias.node;
+    }
+    return false;
+  };
+
+  const capturesUnchanged = (
+    record: InteropOrigin,
+    node: t.Node,
+    members: readonly string[],
+  ): boolean => {
+    let previousDepth = 0;
+    for (const { at, depth } of record.capturedSelections ?? []) {
+      const path = record.origin.importedPath.slice(previousDepth, depth);
+      if (!memberSlotsUnchanged(at, path)) return false;
+      previousDepth = depth;
+    }
+    return memberSlotsUnchanged(node, members);
+  };
+
+  const inputMayBeMarked = (input: t.Node, call: t.Node): boolean => {
+    if (
+      intrinsicPrototypeMemberMayHaveChanged(
+        state,
+        "Promise",
+        "__esModule",
+        call,
+      )
+    )
+      return true;
+    const { root, members } = electronMemberPath(input);
+    if (!t.isIdentifier(root)) return false;
+    const binding = resolveSemanticBindingState(state, root, root.name);
+    if (binding === undefined) return false;
+    const source = semanticStableInitializer(binding, state);
+    const freshInScope =
+      members.length === 0 &&
+      source?.projection.length === 0 &&
+      t.isImportExpression(unwrapJavaScriptExpression(source.node).node) &&
+      binding.scopeId === state.scopeByNode.get(root)?.scopeId;
+    const effects = memberSlotEffects(binding, root, call, [
+      ...members,
+      "__esModule",
+    ]);
+    return effects.writes.some((effect) => {
+      if (
+        effects.superseded(effect) ||
+        (freshInScope &&
+          effect.node !== undefined &&
+          semanticReadPrecedesEffectWithinActivation(
+            root,
+            effect.node,
+            state.parentsByNode,
+          )) ||
+        t.isUnaryExpression(effect.node, { operator: "delete" })
+      )
+        return false;
+      if (effect.assignedSources === undefined) return true;
+      return effect.assignedSources.some(({ node, projection }) => {
+        const value = readExactJavaScriptLiteral(node);
+        return projection.length > 0 || !value.found || Boolean(value.value);
+      });
+    });
+  };
+
   const conversion = (node: t.Node) => {
     const converted = provenCall(node);
     return converted !== undefined && readsNativeIntrinsics(converted, node)
       ? converted
       : undefined;
+  };
+
+  const conversionReferences = (
+    node: t.Node,
+    path: JavaScriptSemanticPropertyPath,
+    awaitsResult: boolean,
+  ) => {
+    const converted = conversion(node);
+    if (converted === undefined) return undefined;
+    const { input, identity, returnsMarkedInput } = converted;
+    const [selected] = path;
+    const dynamic = selected === null || typeof selected === "object";
+    return [
+      ...(!identity && (selected === "default" || dynamic)
+        ? [{ node: input, path: path.slice(1), preservesAwait: false }]
+        : []),
+      {
+        node: input,
+        path,
+        preservesAwait:
+          identity ||
+          (awaitsResult &&
+            returnsMarkedInput &&
+            inputMayBeMarked(input, converted.call)),
+      },
+    ];
   };
 
   const dispatches =
@@ -1048,6 +1190,7 @@ export const createSemanticModuleInterop = (
     callOrigin,
     builtinExport,
     conversion,
+    conversionReferences,
     intrinsicPath,
     intrinsicInvocationFacts,
     intrinsicInvocation: (
@@ -1364,27 +1507,5 @@ export const semanticConvertedModuleReferences = (
   node: t.Node,
   path: JavaScriptSemanticPropertyPath,
   state: JavaScriptSemanticAnalysisState,
-):
-  | {
-      readonly identity: boolean;
-      readonly references: readonly {
-        readonly node: t.Node;
-        readonly path: JavaScriptSemanticPropertyPath;
-      }[];
-    }
-  | undefined => {
-  const converted = moduleConversionsFor(state).conversion(node);
-  if (converted === undefined) return undefined;
-  const { input, identity } = converted;
-  const [selected] = path;
-  const dynamic = selected === null || typeof selected === "object";
-  return {
-    identity,
-    references: [
-      ...(!identity && (selected === "default" || dynamic)
-        ? [{ node: input, path: path.slice(1) }]
-        : []),
-      { node: input, path },
-    ],
-  };
-};
+  awaitsResult: boolean,
+) => moduleConversionsFor(state).conversionReferences(node, path, awaitsResult);

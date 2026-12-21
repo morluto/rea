@@ -1301,14 +1301,13 @@ export function* collectSemanticMemberMutationsSteps(
         expression,
         current.path,
         state,
+        current.awaitDepths?.includes(current.path.length) === true,
       );
       if (converted !== undefined) {
-        const awaitDepths = converted.identity
-          ? current.awaitDepths
-          : current.awaitDepths?.filter(
-              (depth) => depth !== current.path.length,
-            );
-        for (const { node, path } of converted.references)
+        const innerAwaitDepths = current.awaitDepths?.filter(
+          (depth) => depth !== current.path.length,
+        );
+        for (const { node, path, preservesAwait } of converted)
           enqueue({
             node,
             path,
@@ -1316,7 +1315,9 @@ export function* collectSemanticMemberMutationsSteps(
             definiteReceiver: false,
             originAt: node,
             memberReadAt: current.memberReadAt,
-            awaitDepths,
+            awaitDepths: preservesAwait
+              ? current.awaitDepths
+              : innerAwaitDepths,
             capturedSelections: semanticShiftCapturedSelections(
               current.capturedSelections,
               path.length - current.path.length,
