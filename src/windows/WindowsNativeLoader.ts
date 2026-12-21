@@ -1,15 +1,6 @@
 import { windowsNativeHostSupported } from "../domain/windowsNativeArtifactHost.js";
 import { HOST_PLATFORM, type HostPlatform } from "../platform/HostPlatform.js";
-import { createHash, randomUUID } from "node:crypto";
-import {
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 
 import { z } from "zod";
 
@@ -23,6 +14,10 @@ import {
 import { RuntimeControlUnavailableError } from "../domain/runtimeControlUnavailableError.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { isRecord } from "../kernel/isRecord.js";
+import {
+  WindowsNativeProjectionError,
+  projectWindowsNativeArtifact,
+} from "./WindowsNativeProjection.js";
 
 export const windowsHandleSchema = z.custom<object>((value): value is object =>
   isRecord(value),
@@ -86,6 +81,7 @@ export type WindowsNativeLoadResult =
       readonly failureStage:
         | "host"
         | "artifact"
+        | "projection"
         | "load"
         | "self-test"
         | "inspection";
@@ -109,6 +105,9 @@ const missingWindowsNativeFileReason = (file: string): string =>
 export const WINDOWS_NATIVE_LOAD_REFUSED_REMEDIATION =
   "The file matched the package manifest, so restoring or reinstalling it will not help. If Windows reports that an Application Control policy blocked the file, Smart App Control or an App Control for Business policy refused it. Windows native controls, which Ghidra and JADX need on Windows, stay unavailable; rea setup can still register clients. Run REA on a host whose policy allows this file, or ask the REA maintainers about a signed build.";
 
+const WINDOWS_NATIVE_PROJECTION_REMEDIATION =
+  "REA keeps a private copy of its Windows helper in the per-user folder ~/.rea/cache/native/windows and refuses to use it unless only your account and SYSTEM can reach it. This can fail when REA is started with Run as administrator, when Windows PowerShell is missing or blocked by policy (Constrained Language Mode or AppLocker), when your user profile is not on a local NTFS or ReFS drive, or when the profile folder was moved through a junction or symbolic link. Fix the one that applies, then run rea doctor again. Deleting ~/.rea/cache/native is safe; REA recreates it.";
+
 export type WindowsNativeFailureStage = Exclude<
   WindowsNativeLoadResult,
   { available: true }
@@ -121,11 +120,13 @@ export const windowsNativeFailureRemediation = (
     ? "Use a Windows x64 host and a supported Node.js runtime with Node-API 8 or newer."
     : failureStage === "load"
       ? WINDOWS_NATIVE_LOAD_REFUSED_REMEDIATION
-      : failureStage === "artifact"
-        ? "Use the matching published Windows x64 REA package. Restore native/windows/build/manifest.json and native/windows/build/rea-windows-x64.node from a same-version rea-agents tarball only for its corresponding release source. Matching package version alone is insufficient for an unreleased checkout; otherwise build them from this exact source checkout using native/windows/README.md. The loader checks version, ABI, architecture, and digest before granting authority; no download or install is performed automatically."
-        : failureStage === "inspection"
-          ? "Install the matching Windows x64 REA package; its native inspection must prove every required security control."
-          : "Inspect the preserved native self-test error. Check that the process has a writable local NTFS/ReFS temporary directory and that its filesystem, DACL, Job Object, and cleanup operations are permitted. Resolve the reported constraint, then rerun rea doctor; reinstalling Ghidra or Java cannot fix this self-test.";
+      : failureStage === "projection"
+        ? WINDOWS_NATIVE_PROJECTION_REMEDIATION
+        : failureStage === "artifact"
+          ? "Use the matching published Windows x64 REA package. Restore native/windows/build/manifest.json and native/windows/build/rea-windows-x64.node from a same-version rea-agents tarball only for its corresponding release source. Matching package version alone is insufficient for an unreleased checkout; otherwise build them from this exact source checkout using native/windows/README.md. The loader checks version, ABI, architecture, and digest before granting authority; no download or install is performed automatically."
+          : failureStage === "inspection"
+            ? "Install the matching Windows x64 REA package; its native inspection must prove every required security control."
+            : "Inspect the preserved native self-test error. Check that the process has a writable local NTFS/ReFS temporary directory and that its filesystem, DACL, Job Object, and cleanup operations are permitted. Resolve the reported constraint, then rerun rea doctor; reinstalling Ghidra or Java cannot fix this self-test.";
 
 export class WindowsNativeAuthorityUnavailableError extends RuntimeControlUnavailableError {
   readonly code = "windows-native-authority-unavailable";
@@ -200,45 +201,6 @@ const verifyLoadedImage = (
   return { volumeSerial: loaded.volumeSerial, fileId: loaded.fileId };
 };
 
-export const projectWindowsNativeArtifact = (
-  artifact: Buffer,
-  root: string = tmpdir(),
-): string => {
-  const directory = join(
-    root,
-    `rea-native-${createHash("sha256").update(artifact).digest("hex")}`,
-  );
-  const target = join(directory, WINDOWS_NATIVE_ARTIFACT.artifact);
-  const existing = (): Buffer | undefined => {
-    try {
-      return readFileSync(target);
-    } catch (cause: unknown) {
-      if (
-        typeof cause === "object" &&
-        cause !== null &&
-        "code" in cause &&
-        cause.code === "ENOENT"
-      )
-        return undefined;
-      throw cause;
-    }
-  };
-  if (existing()?.equals(artifact) === true) return target;
-  mkdirSync(directory, { recursive: true });
-  const temporary = `${target}.${randomUUID()}.tmp`;
-  try {
-    writeFileSync(temporary, artifact, { flag: "wx" });
-    try {
-      renameSync(temporary, target);
-    } catch (cause: unknown) {
-      if (existing()?.equals(artifact) !== true) throw cause;
-    }
-  } finally {
-    rmSync(temporary, { force: true });
-  }
-  return target;
-};
-
 const dlopened = new Map<string, unknown>();
 
 const dlopenOnce = (imagePath: string): unknown => {
@@ -281,7 +243,18 @@ export const loadWindowsNativeAuthority = (
     );
     const valid = validateWindowsNativeArtifact(manifest.value, artifact);
     if (!valid.ok) throw valid.error;
-    const imagePath = host.projectArtifact(artifact);
+    let imagePath: string;
+    try {
+      imagePath = host.projectArtifact(artifact);
+    } catch (cause: unknown) {
+      if (!(cause instanceof WindowsNativeProjectionError)) throw cause;
+      return {
+        available: false,
+        failureStage: "projection",
+        ...(cause.retryable ? { retryable: true as const } : {}),
+        reason: `REA Windows native controls are unavailable: ${cause.message}`,
+      };
+    }
     let loadedModule: unknown;
     try {
       loadedModule = host.loadArtifact(imagePath);
@@ -325,7 +298,7 @@ export const loadWindowsNativeAuthority = (
       return {
         available: false,
         failureStage: "inspection",
-        reason: `REA Windows native loaded image is not the validated artifact: ${errorMessage(cause)}`,
+        reason: `REA Windows native loaded image is not the validated artifact (retained projection ${imagePath}): ${errorMessage(cause)}`,
       };
     }
     return {

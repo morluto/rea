@@ -17,6 +17,7 @@ import {
   writeFile,
   open,
 } from "node:fs/promises";
+import { homedir } from "node:os";
 import { dirname, join, parse, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
@@ -234,6 +235,30 @@ process.stdout.write(JSON.stringify({executable:basename(process.execPath),abiVe
       abiVersion: 1,
     });
     report.controls.renamedHostNodeApi = true;
+    const projectionRoot = join(
+      homedir(),
+      ".rea",
+      "cache",
+      "native",
+      "windows",
+    );
+    assert.equal(
+      native.call("cutter_bridge_verify_directory", [projectionRoot])
+        .privateDacl,
+      true,
+    );
+    const addonDigest = createHash("sha256")
+      .update(
+        await readFile(
+          new URL(
+            "../native/windows/build/rea-windows-x64.node",
+            import.meta.url,
+          ),
+        ),
+      )
+      .digest("hex");
+    assert.ok((await readdir(projectionRoot)).includes(addonDigest));
+    report.controls.nativeProjectionRootPrivate = true;
     const { supportedClients } = await import(
       pathToFileURL(join(packageRoot, "dist/application/SupportedClients.js"))
     );

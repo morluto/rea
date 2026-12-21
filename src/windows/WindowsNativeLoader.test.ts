@@ -1,17 +1,14 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { windowsInspectionDefaults } from "../../tests/fixtures/windowsNativeObservation.js";
 import { windowsNativeArtifactFixture } from "../../tests/fixtures/windowsNativeArtifact.js";
 import { inspectWindowsNativeReadiness } from "../process/WindowsAuthority.js";
+import { WindowsNativeProjectionError } from "./WindowsNativeProjection.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
   loadWindowsNativeAuthority,
-  projectWindowsNativeArtifact,
   windowsNativeFailureRemediation,
   type WindowsNativeLoadHost,
 } from "./WindowsNativeLoader.js";
@@ -605,6 +602,35 @@ describe("loaded image binding", () => {
     expect(value.loads()).toBe(0);
   });
 
+  it.each([
+    ["access", undefined],
+    ["powershell", true],
+    ["write", true],
+  ] as const)(
+    "maps a %s projection refusal to the projection stage without loading",
+    (check, retryable) => {
+      const value = fixture();
+      const loaded = loadWindowsNativeAuthority({
+        ...value.host,
+        projectArtifact: () => {
+          throw new WindowsNativeProjectionError(check, "C:\\root", "detail");
+        },
+      });
+      expect(loaded).toMatchObject({
+        available: false,
+        failureStage: "projection",
+        reason: expect.stringContaining(`failed check: ${check}`),
+      });
+      expect(loaded.available === false ? loaded.retryable : "available").toBe(
+        retryable,
+      );
+      expect(windowsNativeFailureRemediation("projection")).toContain(
+        "~/.rea/cache/native/windows",
+      );
+      expect(value.loads()).toBe(0);
+    },
+  );
+
   it.each([undefined, false])(
     "refuses loadedImageBinding %j",
     (loadedImageBinding) => {
@@ -665,35 +691,6 @@ describe("loaded image binding", () => {
     expect(value.calls.at(-1)).toEqual({
       operation: "close",
       arguments_: [value.handle],
-    });
-  });
-});
-
-describe("projected native image", () => {
-  const artifact = Buffer.from("projected image bytes");
-  const withRoot = (run: (root: string) => void) => {
-    const root = mkdtempSync(join(tmpdir(), "rea-projection-test-"));
-    try {
-      run(root);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  };
-
-  it("writes the bytes once and reuses an identical projection", () => {
-    withRoot((root) => {
-      const first = projectWindowsNativeArtifact(artifact, root);
-      expect(readFileSync(first).equals(artifact)).toBe(true);
-      expect(projectWindowsNativeArtifact(artifact, root)).toBe(first);
-    });
-  });
-
-  it("replaces an existing projection with different bytes", () => {
-    withRoot((root) => {
-      const target = projectWindowsNativeArtifact(artifact, root);
-      writeFileSync(target, "tampered");
-      expect(projectWindowsNativeArtifact(artifact, root)).toBe(target);
-      expect(readFileSync(target).equals(artifact)).toBe(true);
     });
   });
 });

@@ -753,6 +753,8 @@ static napi_value snapshot(napi_env env, napi_value rootValue, Runtime& root,
 
 static void loadedImageAnchor() {}
 
+static std::vector<std::unique_ptr<File>> retainedProjections;
+
 static napi_value verifyLoadedImage(napi_env env, const std::wstring& expectedPath) {
   HMODULE module = nullptr;
   require(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
@@ -772,7 +774,14 @@ static napi_value verifyLoadedImage(napi_env env, const std::wstring& expectedPa
           std::equal(std::begin(loadedId.FileId.Identifier), std::end(loadedId.FileId.Identifier),
                      std::begin(expectedId.FileId.Identifier)),
           "Loaded native image is not the expected projection", expectedPath, ERROR_ACCESS_DENIED);
-  return identity(env, expected->get(), expectedPath, expected->filesystem);
+  verifyPrivate(expected->get(), expectedPath, false);
+  const auto projection = expectedPath.substr(0, expectedPath.rfind(L'\\'));
+  verifyPrivate(openFile(projection, GENERIC_READ, true)->get(), projection, false);
+  const auto projectionRoot = projection.substr(0, projection.rfind(L'\\'));
+  verifyPrivate(openFile(projectionRoot, GENERIC_READ, true)->get(), projectionRoot, true);
+  auto result = identity(env, expected->get(), expectedPath, expected->filesystem);
+  retainedProjections.push_back(std::move(expected));
+  return result;
 }
 
 napi_value filesystemCall(napi_env env, const std::wstring& operation,
