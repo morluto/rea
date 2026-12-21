@@ -2332,6 +2332,7 @@
 * **tar:** streamline octal header parsing ([#20296](https://github.com/morluto/rea/issues/20296)) ([2110140](https://github.com/morluto/rea/commit/21101400511107aa12d0313c2833fecf7f1563e8))
 * **tests:** avoid loading the MCP catalog in CLI fixtures ([#23313](https://github.com/morluto/rea/issues/23313)) ([88cde4f](https://github.com/morluto/rea/commit/88cde4f5843d6b59d56b8d661608caf0b68cffba))
 * **tests:** avoid repeated loader analysis across transports ([#20154](https://github.com/morluto/rea/issues/20154)) ([1fc13eb](https://github.com/morluto/rea/commit/1fc13ebbcdaf0a9890a92b24501bdd83f82068b7))
+* **tests:** cut copy overhead in release checkpoint fixtures ([#23322](https://github.com/morluto/rea/issues/23322)) ([4cd8bf0](https://github.com/morluto/rea/commit/4cd8bf08800b1416da3add921f6fc1fbad318929))
 * **tests:** generate the release notes inventory once per fixture suite ([#23321](https://github.com/morluto/rea/issues/23321)) ([88745e4](https://github.com/morluto/rea/commit/88745e4dd54df7b07c332276ab7e1eff9084b17a))
 * **tests:** keep CLI registration out of MCP fixtures ([#23314](https://github.com/morluto/rea/issues/23314)) ([1debdf9](https://github.com/morluto/rea/commit/1debdf927f0591a55b529fe0874499d6ca5d06df))
 * **tests:** project MCP fixture output schemas on first use ([#23318](https://github.com/morluto/rea/issues/23318)) ([c086d76](https://github.com/morluto/rea/commit/c086d7659c155e2d0c0cfaeb5d124119721ff622))
