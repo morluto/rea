@@ -5,10 +5,8 @@ import {
   literalRequestConstructorUrl,
 } from "./javascriptNetworkRequests.js";
 import * as t from "@babel/types";
-import {
-  intrinsicPrototypeMemberMayHaveChanged,
-  isIntrinsicKeyedCollectionLookup,
-} from "./javascriptSemanticIntrinsicInstances.js";
+import { intrinsicPrototypeMemberMayHaveChanged } from "./javascriptSemanticEffectLog.js";
+import { isIntrinsicKeyedCollectionLookup } from "./javascriptSemanticIntrinsicInstances.js";
 import {
   traverseJavaScriptAst,
   traverseJavaScriptValueAst,

@@ -39,6 +39,7 @@ import {
 import { semanticKnownArrayIterationAt } from "./javascriptSemanticReferenceSources.js";
 import {
   ambientPathMayObserveAt,
+  intrinsicPrototypeMemberMayHaveChanged,
   opaqueCodeMayChangeGlobalRead,
   opaqueCodeMayRebindBinding,
   semanticAmbientIntrinsicWrites,
@@ -87,6 +88,7 @@ interface ConvertedBuiltinExport {
 }
 
 interface InteropOrigin {
+  readonly conversionCall: t.CallExpression;
   readonly lastMemberCapture?: t.Node;
   readonly origin: JavaScriptModuleOrigin;
   readonly dependencies: readonly IntrinsicDependency[];
@@ -575,6 +577,7 @@ export const createSemanticModuleInterop = (
     )
       return undefined;
     return {
+      call: node,
       input,
       identity: proof.identity,
       defaultOnly: proof.defaultOnly,
@@ -607,6 +610,7 @@ export const createSemanticModuleInterop = (
     return members[0] === "default" && !defaultIsModule
       ? undefined
       : {
+          conversionCall: converted.call,
           origin: { ...origin, importedPath: members },
           dependencies: converted.dependencies,
           helperBodies: converted.helperBodies,
@@ -926,17 +930,11 @@ export const createSemanticModuleInterop = (
       members.length === 0 ? (record.lastMemberCapture ?? node) : node;
     if (selected === "default")
       return record.defaultIsModule &&
-        ![
-          ["Object", "prototype"],
-          ["Function", "prototype"],
-          ["Function", "prototype", "__proto__"],
-        ].some((owner) =>
-          ambientPathMayObserveAt(
-            state,
-            capture,
-            ["global", ...owner, "__esModule"],
-            "contents",
-          ),
+        !intrinsicPrototypeMemberMayHaveChanged(
+          state,
+          "Function",
+          "__esModule",
+          record.conversionCall,
         )
         ? { origin: { ...record.origin, importedPath: rest }, capture }
         : undefined;

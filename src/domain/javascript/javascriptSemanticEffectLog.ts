@@ -411,6 +411,21 @@ export const ambientPathMayObserveAt = (
   );
 };
 
+export const intrinsicPrototypeMemberMayHaveChanged = (
+  state: JavaScriptSemanticAnalysisState,
+  constructor: string,
+  member: string,
+  read?: t.Node,
+): boolean =>
+  [constructor, "Object"].some((owner) =>
+    [[member], ["__proto__", member]].some((suffix) => {
+      const path = ["global", owner, "prototype", ...suffix];
+      return read === undefined
+        ? ambientPathMayHaveChanged(state, path, "contents")
+        : ambientPathMayObserveAt(state, read, path, "contents");
+    }),
+  );
+
 export const ambientMemberReadMayChangeAt = (
   state: JavaScriptSemanticAnalysisState,
   read: t.Node,

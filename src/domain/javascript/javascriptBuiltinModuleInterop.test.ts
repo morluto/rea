@@ -333,7 +333,6 @@ describe("Unproven builtin module interop", () => {
       "module marked as converted",
       'require("child_process").__esModule = true;',
     ],
-    ["object prototype escaped", "other(Object.prototype);"],
   ])("leaves a changed default unresolved: %s", (_name, change) => {
     expect(spawns(`${DEFAULT} ${read}`)).toBe(1);
     expect(spawns(`${DEFAULT} ${change} ${read}`)).toBe(0);
@@ -448,6 +447,10 @@ describe("Unproven builtin module interop", () => {
 
   it.each([
     ["events.default.EventEmitter", "Function.prototype.__esModule = true;"],
+    [
+      "events.default.EventEmitter",
+      "Function.prototype.__proto__ = {__esModule: true};",
+    ],
     ["events.default", "Function.prototype.__esModule = true;"],
     [
       "events.default",
@@ -467,6 +470,18 @@ describe("Unproven builtin module interop", () => {
       ).eventOperations.length;
     expect(registrations("")).toBe(0);
     expect(registrations(change)).toBe(1);
+  });
+
+  it("checks inherited markers when the helper runs", () => {
+    const calls = (before: string, after = ""): number =>
+      spawns(`${TYPESCRIPT_IMPORT_DEFAULT} ${before}
+        const cp = __importDefault(require("child_process"));
+        ${after} cp.default.spawn("tool");`);
+    expect(calls("")).toBe(1);
+    expect(calls("patch(Array.prototype);")).toBe(1);
+    expect(calls("Object.prototype.unrelated = true;")).toBe(1);
+    expect(calls("patch(Object.prototype);")).toBe(0);
+    expect(calls("", "patch(Object.prototype);")).toBe(1);
   });
 
   it.each([
