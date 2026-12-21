@@ -2341,6 +2341,8 @@
 
 - Report invalid `rea mcp add` options before checking whether Amp supports the requested scope. [#19453](https://github.com/morluto/rea/pull/19453). Thanks @Plastic-time.
 
+- Show the selected tool families when a scoped MCP connection starts and explain how to enable another workflow. [#23228](https://github.com/morluto/rea/pull/23228). Thanks @2SinceJuly.
+
 - Report the enforced control and effective value when MCP stdio input or result delivery exceeds a budget. [#19293](https://github.com/morluto/rea/pull/19293). Thanks @RanaZaid26194.
 
 - Report accurate omitted-item counts for unusable and fractional output limits. [#20529](https://github.com/morluto/rea/pull/20529). Thanks @shengzhaowei.
