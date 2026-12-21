@@ -84,8 +84,18 @@ export function* traverseJavaScriptAstSteps(
   visitor: JavaScriptAstVisitor,
 ): Generator<void, void> {
   const ancestors: t.Node[] = [];
+  let snapshot: readonly t.Node[] | undefined;
+  let entering = false;
+  const readAncestors = (): readonly t.Node[] =>
+    entering ? (snapshot ??= [...ancestors]) : [...ancestors];
   const enter = (node: t.Node, parent: t.Node | null): TraversalFrame => {
-    visitor.enter(node, parent, () => [...ancestors]);
+    snapshot = undefined;
+    entering = true;
+    try {
+      visitor.enter(node, parent, readAncestors);
+    } finally {
+      entering = false;
+    }
     ancestors.push(node);
     return { node, parent, children: childNodes(node), nextIndex: 0 };
   };
