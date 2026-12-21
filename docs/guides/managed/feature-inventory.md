@@ -32,9 +32,9 @@ The report has three lists:
   normalised to lower case, with their method and IL offset.
 
 For example, on a WPF application whose localization keys live in a
-separate assembly, `enum_arguments` lists each `Loc.Get(LocKey, …)` call
-with the key's value. Running the inventory on the localization assembly
-gives the `LocKey` members to name those values.
+separate assembly, `enum_arguments` lists matching `Loc.Get(LocKey, …)` calls
+when it can attribute a directly pushed key to the call. Run the inventory on
+the localization assembly to find the `LocKey` member names.
 
 The scan reads every method body once and keeps only the rows it reports.
 What it does not attribute is listed in `limitations`:
@@ -46,8 +46,9 @@ What it does not attribute is listed in `limitations`:
   name, and `member` is null;
 - GUIDs built from integers or byte arrays.
 
-A method whose CIL cannot be decoded completely is counted in
-`undecoded_methods`, and coverage is then `partial`.
+A method whose CIL cannot be decoded completely adds to `undecoded_methods` and
+makes coverage `partial`. Incomplete metadata can also make coverage `partial`
+when `undecoded_methods` is zero.
 
 The per-call budgets are:
 
@@ -60,6 +61,23 @@ The per-call budgets are:
 
 An exhausted budget fails without partial success and names the parameter to
 raise.
+
+For example, suppose `Demo.Mode` has two members and two argument
+sites. A third argument site uses `External.Shade` from another
+assembly, and one method loads a GUID literal. The inventory needs
+six entries even though it lists only one local enum. The external
+site counts even when its `member` is null.
+
+```sh
+rea inventory-managed-features feature.dll --max-entries 5 --detail summary --evidence_output low.json --json
+rea inventory-managed-features feature.dll --max-entries 6 --detail summary --evidence_output high.json --json
+```
+
+The first call returns `resource_constraint` with
+`details.limit.parameter: "max_entries"`. The second succeeds and
+shows two groups in `enum_argument_groups` with `sites` of 2 and 1.
+Use the sum of those site counts when accounting for these three
+arguments. Requesting a summary groups the rows after the budget check.
 
 ## Delivery when detail is omitted
 

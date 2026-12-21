@@ -24,18 +24,27 @@ function initializePercentDemo() {
       stage === "input" ? current : stage === "percent" ? percent : result,
     );
     equals.disabled = stage !== "percent";
-    status.textContent =
+    status.replaceChildren(
       stage === "input"
         ? t("Press % to see what happens to 10.")
         : stage === "percent"
           ? adding
             ? t("10% of 200 is 20. Press = to add it.")
             : t("For multiplication, 10 becomes 0.1. Press = to multiply.")
-          : `200 ${operator} ${percent} = ${result}.`;
+          : equation(`200 ${operator} ${percent} = ${result}.`),
+    );
   };
 
+  function equation(text) {
+    const value = document.createElement("bdi");
+    value.dir = "ltr";
+    value.textContent = text;
+    return value;
+  }
+
   operations.forEach((button) => {
-    button.addEventListener("click", () => {
+    button.addEventListener("click", (event) => {
+      if (event.defaultPrevented) return;
       operation = button.getAttribute("data-percent-operation");
       stage = "input";
       operations.forEach((candidate) => {
@@ -45,7 +54,8 @@ function initializePercentDemo() {
     });
   });
   demo.querySelectorAll("[data-percent-key]").forEach((button) => {
-    button.addEventListener("click", () => {
+    button.addEventListener("click", (event) => {
+      if (event.defaultPrevented) return;
       const key = button.getAttribute("data-percent-key");
       stage =
         key === "reset" ? "input" : key === "percent" ? "percent" : "result";
@@ -68,22 +78,29 @@ function initializePercentDemo() {
   );
 }
 
+function homeFragmentTarget(hash) {
+  const fragment = hash.slice(1).split(":~:", 1)[0];
+  if (!fragment) return null;
+  const exact = document.getElementById(fragment);
+  if (exact) return exact;
+  try {
+    return document.getElementById(decodeURIComponent(fragment));
+  } catch {
+    return null;
+  }
+}
+
 function initializeHomeNavigation() {
   const menu = document.querySelector("[data-home-nav]");
   if (menu === null) return;
   const currentLabel = menu.querySelector("[data-home-nav-current]");
   if (currentLabel === null) return;
   const entries = Array.from(menu.querySelectorAll('a[href^="#"]'))
-    .map((link) => {
-      const fragment = link.getAttribute("href").slice(1).split(":~:", 1)[0];
-      let target = document.getElementById(fragment);
-      if (target === null) {
-        try {
-          target = document.getElementById(decodeURIComponent(fragment));
-        } catch {}
-      }
-      return { link, target };
-    })
+    .filter((link) => window.isSameDocumentFragment?.(link))
+    .map((link) => ({
+      link,
+      target: homeFragmentTarget(link.getAttribute("href")),
+    }))
     .filter((entry) => entry.target !== null);
   if (entries.length === 0) return;
 
@@ -100,16 +117,18 @@ function initializeHomeNavigation() {
       window.scrollY + window.innerHeight >=
       document.documentElement.scrollHeight - 2
     ) {
-      const selected = entries.find(
-        (entry) => entry.link.hash === window.location.hash,
-      );
+      const selected =
+        entries.find((entry) => entry.link.hash === window.location.hash) ??
+        entries.find((entry) => entry.target.matches(":target"));
       const selectedTop = selected?.target.getBoundingClientRect().top;
       current =
         selectedTop !== undefined &&
         selectedTop >= 0 &&
         selectedTop < window.innerHeight
           ? selected
-          : entries[entries.length - 1];
+          : window.scrollY > 0
+            ? entries[entries.length - 1]
+            : entries[0];
     }
     entries.forEach((entry) => {
       if (entry === current)
@@ -143,27 +162,11 @@ function initializeHomeNavigation() {
       updateLayout();
     });
   };
-  const sameTabTarget = (link) => {
-    const target =
-      link.getAttribute("target") ||
-      document.querySelector("base[target]")?.target;
-    return (
-      !target || ["_self", "_top", "_parent"].includes(target.toLowerCase())
-    );
-  };
-  const isPlainClick = (event) =>
-    !event.defaultPrevented &&
-    sameTabTarget(event.currentTarget) &&
-    event.button === 0 &&
-    !event.metaKey &&
-    !event.ctrlKey &&
-    !event.shiftKey &&
-    !event.altKey;
   entries.forEach(({ link, target }) => {
     link.addEventListener("click", (event) => {
-      if (!isPlainClick(event)) return;
+      if (!window.isPlainFragmentClick?.(event)) return;
       if (!sidebarLayout) menu.open = false;
-      const heading = target.querySelector("h2") ?? target;
+      const heading = target.querySelector("h1, h2") ?? target;
       if (heading.tabIndex < 0 && !heading.hasAttribute("tabindex"))
         heading.setAttribute("tabindex", "-1");
       window.requestAnimationFrame(() =>
@@ -177,7 +180,8 @@ function initializeHomeNavigation() {
     return true;
   };
   menu.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && dismiss()) summary?.focus();
+    if (!event.defaultPrevented && event.key === "Escape" && dismiss())
+      summary?.focus();
   });
   const dismissOutside = (event) => {
     if (!menu.contains(event.target)) dismiss();
@@ -189,6 +193,12 @@ function initializeHomeNavigation() {
   window.addEventListener("hashchange", schedulePosition);
   window.addEventListener("load", schedulePosition);
   document.addEventListener("toggle", schedulePosition, true);
+  if ("ResizeObserver" in window) {
+    const observer = new ResizeObserver(schedulePosition);
+    entries.forEach(({ target }) =>
+      observer.observe(target, { box: "border-box" }),
+    );
+  }
   updateLayout();
 }
 
@@ -209,7 +219,7 @@ function initializeShowcaseTabs() {
   const duration = 7000;
   let current = 0;
   let animation = null;
-  let stoppedForInteraction = false;
+  let stoppedForInteraction = root.matches(":focus-within");
 
   const select = (index, focus) => {
     current = (index + tabs.length) % tabs.length;
@@ -251,11 +261,13 @@ function initializeShowcaseTabs() {
   };
 
   tabs.forEach((tab, index) => {
-    tab.addEventListener("click", () => {
+    tab.addEventListener("click", (event) => {
+      if (event.defaultPrevented) return;
       stopForInteraction();
       select(index, false);
     });
     tab.addEventListener("keydown", (event) => {
+      if (event.defaultPrevented) return;
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
         return;
       const rightStep = getComputedStyle(tablist).direction === "rtl" ? -1 : 1;
@@ -291,7 +303,21 @@ function initializeShowcaseTabs() {
     else play();
   });
   document.addEventListener("visibilitychange", syncVisibility);
+  const revealPanel = () => {
+    const target = homeFragmentTarget(window.location.hash);
+    if (!target || !root.contains(target)) return;
+    const index = tabs.findIndex(
+      (tab) =>
+        tab === target || tab.getAttribute("aria-controls") === target.id,
+    );
+    if (index < 0) return;
+    stopForInteraction();
+    select(index, false);
+    target.scrollIntoView({ block: "nearest" });
+  };
+  window.addEventListener("hashchange", revealPanel);
   tablist.hidden = false;
+  revealPanel();
   play();
 }
 

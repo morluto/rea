@@ -50,7 +50,7 @@ import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { zipLogicalPath } from "../domain/zipLogicalPath.js";
 import {
   hasZipSignature,
-  zipSignatureShortfall,
+  zipPackageTruncation,
 } from "../domain/zipPackageFormat.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import { Budget } from "../domain/budget.js";
@@ -750,19 +750,22 @@ export const parseVsixPackage = async (
       VSIX_PACKAGE_FORMAT,
       "Selected artifact length disagrees with the retained bytes.",
     );
-  if (!hasZipSignature(bytes)) {
-    const shortfall = zipSignatureShortfall(bytes, artifact.bytes);
-    if (shortfall !== undefined)
-      throw truncatedInput(
-        VSIX_PACKAGE_FORMAT,
-        "VS Code extension ends inside its four-byte ZIP signature.",
-        { offset: 0, field: "header", extent: shortfall },
-      );
+  const truncation = await zipPackageTruncation(bytes, artifact.bytes);
+  if (truncation !== undefined)
+    throw truncatedInput(
+      VSIX_PACKAGE_FORMAT,
+      `VS Code extension ${truncation.reason}.`,
+      {
+        offset: 0,
+        field: "header",
+        extent: truncation.extent,
+      },
+    );
+  if (!hasZipSignature(bytes))
     throw unrecognizedInput(
       VSIX_PACKAGE_FORMAT,
       "Selected file is not a ZIP archive (VS Code .vsix).",
     );
-  }
   const reader = new ZipReader(
     new Zip64TailReader(new Uint8ArrayReader(bytes)),
     ZIP_READER_OPTIONS,

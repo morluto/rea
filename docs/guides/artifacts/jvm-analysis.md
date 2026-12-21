@@ -46,6 +46,25 @@ with `REA_VINEFLOWER_COMMAND` set. You can ask your agent to run it.
 Review the planned changes before approving them. Restart your client and
 call `inspect_jvm_decompiler` to check the saved path and version.
 
+If the CLI finds Vineflower but Qwen Code still reports an unavailable
+launcher, check `mcpServers.rea.env.REA_VINEFLOWER_COMMAND` in Qwen's
+`settings.json`. Unsetting the variable in your shell and running setup
+again preserves the saved path. A successful setup can therefore leave
+the client pointing to an executable that has moved.
+
+To replace the path, run setup with the new absolute path. To return to
+discovery on the client's `PATH`, pass an explicit empty value instead.
+For example, preview the change in a POSIX shell:
+
+```sh
+REA_VINEFLOWER_COMMAND='' rea setup --client qwen_code --skill=false --dry-run
+```
+
+After review, replace `--dry-run` with `--yes` to apply the plan. Restart
+the client and check `normalized_result.client.command_source` in
+`inspect_jvm_decompiler`. Expect `path` for discovery or `environment`
+for an explicit launcher.
+
 ## Public operations
 
 | MCP tool                 | CLI command                                    | Result                                                                                              |

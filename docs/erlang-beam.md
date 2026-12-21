@@ -27,6 +27,21 @@ The inline Evidence result contains the artifact path, SHA-256, and byte length.
 Repeated names retain separate chunk occurrences. Decoded tables and the Code
 header use the last occurrence of each name, matching OTP's loader; the chunk
 inventory still exposes earlier payloads and their source ranges.
+
+To verify `payload.sha256`, hash exactly the range in `payload.location`.
+The chunk's own `location` also includes the eight-byte IFF header and
+any padding to a four-byte boundary. Request both ranges for the same
+occurrence.
+
+```sh
+rea inspect-erlang-beam demo.beam --detail summary --evidence_output chunks.json \
+  --view '{"kind":"beam","collection":"chunks","names":["AtU8"],"fields":["location","payload"]}' --json
+```
+
+For example, an `AtU8` chunk at offset 12 with a 50-byte payload spans
+60 bytes. Hash bytes 20 through 69 inclusive. Bytes 70 and 71 are
+padding, and the next chunk starts at 72.
+
 The BEAM form size bounds the parsed chunks. Bytes after the form remain part
 of the artifact's byte length and SHA-256. They are unexamined by the chunk
 reader, so the report sets `coverage.status` to `partial` and gives their exact
@@ -38,14 +53,52 @@ full chunk range. `coverage.trailing_bytes` counts only bytes outside the FOR1
 form, so it can be zero when a table leaves bytes unexamined.
 
 When a selected `AtU8` or `Atom` table is decoded, `atoms` is the 1-based name table and
-`module` is atom 1. Both the pre-OTP 28 table and the OTP 28+ compact table
-(negated count, compact-encoded name lengths) are read. `exports`, `imports`, and `lambdas` resolve atom indices to
-those names when the table is present; unresolved indices keep `function` or
+`module` is atom 1. An explicit zero atom count decodes to an empty `atoms` array
+and `module: null`. Check the chunk name before interpreting the length bytes.
+
+- Legacy `Atom` uses one-byte lengths and reports `atom_encoding: "latin1"`.
+  For example, the payload `00 00 00 01 02 61 ff` gives the module name
+  `aÿ`. The same payload in `AtU8` fails because `ff` is invalid UTF-8.
+- `AtU8` reports `atom_encoding: "utf8"` and accepts both the pre-OTP 28
+  table and the OTP 28+ compact table (negated count, compact-encoded name
+  lengths). The compact payload `ff ff ff ff 20 61 62` gives the module
+  name `ab` in `AtU8`. In `Atom` it yields a truncated table error.
+
+`exports`, `imports`, and `lambdas` resolve atom indices to
+those names when the table is present. Unresolved indices keep `function` or
 `module` null.
 
+Check for JSON `null` explicitly when listing unnamed exports. For example,
+an `ExpT` row with `function_index: 2`, `arity: 0` and `label: 1` can
+produce any of these results with `complete` chunk coverage:
+
+| Names in the selected `AtU8` table | `exports[0].function` | Interpretation                         |
+| ---------------------------------- | --------------------- | -------------------------------------- |
+| `["app1", "xy"]`                   | `"xy"`                | Atom 2 names the function              |
+| `["app1", ""]`                     | `""`                  | Atom 2 exists and has a zero-byte name |
+| `["app1"]`                         | `null`                | Index 2 is outside the table           |
+
+The last two rows can look identical in a text listing. Keep
+`function_index` alongside the name to locate the reference in the
+original atom table.
+
 `code` reports the Code chunk instruction-set, opcode maximum, label count,
-function count, and the instruction stream's file range. Missing optional
-tables are null, not empty-everywhere.
+function count, and the instruction stream's file range.
+
+### Distinguish a missing table from a zero row count
+
+Check the payload length of the last chunk of each name. An eight-byte
+chunk header with no payload leaves no room for a four-byte row count.
+The reader handles that case differently for the lambda table.
+
+| Selected chunk | Absent          | Zero payload bytes     | Payload `00 00 00 00` |
+| -------------- | --------------- | ---------------------- | --------------------- |
+| `ExpT`         | `exports: null` | Truncated export table | `exports: []`         |
+| `ImpT`         | `imports: null` | Truncated import table | `imports: []`         |
+| `FunT`         | `lambdas: null` | `lambdas: null`        | `lambdas: []`         |
+
+If `inspect-erlang-beam` reports a truncated import or export table,
+recover the complete chunk before treating the table as empty.
 
 A zero-byte `AtU8` falls back to an available legacy `Atom` table, following
 [OTP 20.3's atom selection](https://github.com/erlang/otp/blob/a113f6117fd696ea6f84ed754055b4ec97a7ccb2/erts/emulator/beam/beam_load.c).
@@ -55,7 +108,7 @@ chunk without an alternate table still fails its required count header.
 Absent and zero-byte optional `FunT` chunks produce `lambdas: null`, while a
 four-byte zero row count produces `lambdas: []`. This follows
 [OTP 29's positive-size lambda parsing rule](https://github.com/erlang/otp/blob/550d7b7898706c7822362c42e7b93120c1d1f29a/erts/emulator/beam/beam_file.c).
-Empty payloads retain their ranges and SHA-256 in the chunk inventory. These
+On success, empty payloads retain their ranges and SHA-256 in the chunk inventory. These
 rules apply to the last occurrence of each chunk name; an empty final occurrence
 does not revive an earlier payload of that name. Nonempty truncated tables remain
 format failures.
@@ -153,6 +206,21 @@ The selected file is limited to 64 MiB by default (512 MiB maximum). At most
 import, and lambda rows together (`max_table_rows`, up to 1,048,576). A refusal
 at any of these budgets reports `details.limit` with the field, its effective
 value, range and default; raise it on the next call.
+
+For example, suppose a module exports only `main/0`, imports one function
+and has no lambdas. A view filtered to the single export still fails at
+`--max-table-rows 1` because the parser also reads the import. Check
+`details.limit.parameter` and `details.limit.required_value`. In this
+example, keep the filter and allow both rows on the next call.
+
+```sh
+rea inspect-erlang-beam ./app.beam --max-table-rows 2 --detail summary \
+  --view '{"kind":"beam","collection":"exports","names":["main"]}' \
+  --evidence_output ./main.evidence.json --json
+```
+
+Choose a new bundle path. The view returns one row, and the saved parent
+retains the import for a separate query.
 
 Malformed `FOR1`/`BEAM` headers, truncated
 chunks, and `AtU8` names that are not valid UTF-8 fail without partial success.
