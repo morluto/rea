@@ -101,9 +101,11 @@ close_gdb_session {"session_id":"…"}
 To read code that exists only in the running process, such as code the program
 writes into memory while it runs, stop the inferior once that code is present and
 save the range with GDB's `dump binary memory` to an absolute path. Start the
-range at the code you want to read, then open the saved file with `open_binary`,
-`format: "raw-binary"`, the CPU `architecture` and the range start as
-`entry_point`, which maps file offset 0 to that address:
+range at the code you want to read, then open the saved file in Ghidra with
+`open_binary`, `provider_id: "ghidra"`, `format: "raw-binary"`, the CPU
+`architecture` and the range start as `entry_point`, which maps file offset 0 to
+that address. Hopper and IDA do not open raw-binary targets; see
+[headerless raw-binary analysis](providers/raw-binary.md):
 
 ```text
 gdb_console {"session_id":"…","command":"break decode_done"}
@@ -111,7 +113,7 @@ gdb_console {"session_id":"…","command":"run"}
 gdb_console {"session_id":"…","command":"dump binary memory /tmp/region.bin 0x700000000000 0x700000001000"}
 gdb_console {"session_id":"…","command":"kill"}
 close_gdb_session {"session_id":"…"}
-open_binary {"path":"/tmp/region.bin","format":"raw-binary","architecture":"x86_64","entry_point":"0x700000000000"}
+open_binary {"path":"/tmp/region.bin","format":"raw-binary","architecture":"x86_64","entry_point":"0x700000000000","provider_id":"ghidra"}
 ```
 
 The opened file is identified by its own SHA-256; it does not record which
