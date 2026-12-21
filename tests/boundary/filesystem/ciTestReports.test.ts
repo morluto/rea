@@ -10,6 +10,7 @@ import { z } from "zod";
 
 import { parseTestDurations } from "../../ciTestSequencer.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { runningTestDeadline } from "../../support/runningTestDeadline.js";
 import { scopeFlags, workflowGit } from "../../support/workflowGit.js";
 import {
   conditionValue,
@@ -1413,7 +1414,7 @@ it("merges coverage from complementary CI shards and enforces global thresholds"
   const run = (args: string[]) =>
     execute(process.execPath, [vitest, ...args, "--coverage.enabled"], {
       cwd: root,
-      timeout: 20_000,
+      timeout: runningTestDeadline(),
     });
   for (const shard of [1, 2]) {
     await run([
@@ -1475,7 +1476,7 @@ it("recovers complete module costs from real blob reports without executing test
     execute(process.execPath, [vitest, ...args, "--config", config], {
       cwd: root,
       env: process.env,
-      timeout: 20_000,
+      timeout: runningTestDeadline(),
     });
   await run(["run", "--reporter=blob"]);
   expect(await readFile(join(root, "executed"), "utf8")).toBe("yes");
