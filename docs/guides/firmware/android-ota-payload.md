@@ -89,7 +89,9 @@ most 32 MiB, and every needed blob extent is present. When an operation
 declares `data_sha256_hash`, REA checks its stored blob bytes before writing
 or decompressing them. A mismatch prevents reconstruction. The reconstructed
 image is checked against `new_partition_info.hash` when that hash is
-present. Any other operation type leaves the occurrence inventoried with
+present. A reconstructed image with a mismatching digest fails by default.
+Use `integrity_policy: "record-and-continue"` to keep the inspection with the
+contradiction recorded. Any other operation type leaves the occurrence inventoried with
 `hash_status: unavailable` and refuses extraction of that member.
 A full extraction fails if any partition is unavailable.
 
@@ -119,9 +121,10 @@ operations per partition, 262,144 operations in total, 1,048,576 source
 and destination extents in total, 1 MiB per signature blob, 64
 signatures, 256 dynamic groups, 4096 dynamic-group partition-name entries
 in total and 4096 apex entries. Those ceilings are resource policy. Shared
-artifact identity hashing has separate
-cost. Partition reconstruction is bounded at 32 MiB per image and runs when
-a member is opened, not during inventory of the manifest. REPLACE_ZSTD
+artifact identity hashing has a separate cost. Reading the manifest alone
+does not reconstruct partitions. Artifact inspection can still reconstruct
+supported members to hash their bytes. Reconstruction is bounded at 32 MiB
+per image. REPLACE_ZSTD
 decode is bounded to destination extent bytes, never above that 32 MiB
 extract ceiling. Opening a partition refuses when distinct operation blob
 bytes exceed the 32 MiB operation-data budget.

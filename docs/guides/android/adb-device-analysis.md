@@ -281,9 +281,9 @@ changes between calls.
   milliseconds. This release has no runtime override for those deadlines or
   capture caps. Command cancellation preserves the caller's exact reason;
   a later abort does not replace an already completed command failure.
-- Pull and capture outputs are additive: the destination must not already
-  exist. Re-running a completed pull refuses the existing directory instead
-  of overwriting evidence.
+- The selected output directory can already exist. A package pull requires a new
+  package-named subdirectory. A file pull or screen capture refuses to overwrite
+  an existing output file.
 - If a single-file pull fails and REA observes a regular file at the destination,
   the error includes its `local_path` with `transfer_status: "unconfirmed"`
   and `digest_status: "unknown"`. The file remains in place; the receipt does

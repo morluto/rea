@@ -423,7 +423,7 @@ Later events remain available; no initial navigation is synthesized from the
 popup's current URL.
 
 Each request names the exact launch executable or loopback CDP endpoint, target,
-actions, and capture behavior. Origin filters and environment-variable names
+actions, and capture behavior. environment-variable names
 are included when the scenario needs them.
 Launch owns a temporary profile; connect mode disconnects from the selected
 external browser without closing it. The request itself defines the operation;
@@ -1012,10 +1012,10 @@ For the one-shot CLI, save the complete Evidence before selecting a summary:
 rea capture-browser-scenario scenario.json --detail summary --evidence_output /absolute/path/scenario-evidence.json --json
 ```
 
-Use the returned `normalized_result.parent_evidence_id` with
-`inspect_analysis_view` source `{kind: "retained-evidence", evidence_id: "..."}`.
-For a CLI bundle, use an `evidence-file` source with its absolute path and the
-parent Evidence ID. Views read the recorded capture; they never replay actions.
+The CLI reply gives the parent ID in `summary.normalized_result.parent_evidence_id`.
+Use an `evidence-file` source with the bundle's absolute path and that ID.
+In MCP, read `normalized_result.parent_evidence_id` from the summary and use a
+`retained-evidence` source. Views read the saved capture without replaying actions.
 
 - `{kind: "summary"}` returns the same overview.
 - `{kind: "browser-scenario", collection: "steps", step_indices: [2], artifacts: ["accessibility"], offset: 0, limit: 1}` returns selected recorded steps and artifacts.

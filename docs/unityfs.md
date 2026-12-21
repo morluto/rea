@@ -87,7 +87,7 @@ In the first two cases, `block_count`, `data_start` and `data_hash` are
 `null`. The inventory leaves the bundle's contents unknown.
 
 These are malformed-input errors: a declared size that excludes the bundle's
-header, directory or data blocks; node paths outside the block stream; and
+header, directory or data blocks; member byte ranges outside the decoded block stream; and
 counts that cannot fit their table. A header cut off by the end of the file,
 or a declared size that exceeds the file, is reported as `truncated`; a short
 header also reports `details.available_bytes` and `details.required_bytes`.

@@ -212,7 +212,9 @@ The Evidence operation is `capture_desktop_application` and its predicate type
 is `rea.desktop-application-capture`. Its `host` names the platform,
 architecture, display and home directory, and the host's name (`hostname`)
 and the user's (`user`), which captured state can hold, as in a mail
-template's `ada@e81232be457d`; the export removes them from the bundle. A
+template's `ada@e81232be457d`. Export can scrub supported occurrences.
+See [Host name and user](desktop-application-export.md#host-name-and-user)
+for the fields that can remain. A
 capture written before they were recorded has neither, and one is left out
 when the system cannot say, as for a user with no passwd entry. The rest of
 the result has four parts.

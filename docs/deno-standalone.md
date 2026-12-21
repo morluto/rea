@@ -9,7 +9,7 @@ rea extract-artifact ./app --json
 
 In MCP, open the executable with `open_binary`, then call `inspect_artifact`. Use `detail: "summary"` for a large virtual filesystem and `inspect_analysis_view` to page retained Evidence.
 
-The recognized carriers are a Mach-O `__SUI` section named `d3n0l4nd`, an Intel Mach-O `<~sui-data~>` trailer, an ELF `PT_NOTE` or `SHT_NOTE` owned by `SUI` with type `0x53554901` and descriptor name `d3n0l4nd`, and a PE `RT_RCDATA` resource named `D3N0L4ND`. These are structural layouts. The metadata JSON has no Deno version field, so the compiler version stays unknown unless another record establishes it. Other layouts, including older eszip trailers, are unsupported.
+The recognized carriers are a `d3n0l4nd` section in the Mach-O `__SUI` segment, an Intel Mach-O `<~sui-data~>` trailer, an ELF `PT_NOTE` or `SHT_NOTE` owned by `SUI` with type `0x53554901` and descriptor name `d3n0l4nd`, and a PE `RT_RCDATA` resource named `D3N0L4ND`. These are structural layouts. The metadata JSON has no Deno version field, so the compiler version stays unknown unless another record establishes it. Other layouts, including older eszip trailers, are unsupported.
 
 When a Mach-O file contains two `d3n0l4nd` sections in `__SUI`, check
 the section bytes before interpreting the virtual file count. Two
@@ -114,7 +114,8 @@ lengths; omitted, it is the shared artifact expansion budget with a 256 MiB
 floor.
 
 Carrier location claims a file only after it confirms the carrier name: a
-Mach-O `__SUI` segment, a `SUI` ELF note descriptor named `d3n0l4nd`, a PE
+`d3n0l4nd` section in the Mach-O `__SUI` segment, a `SUI` ELF note descriptor
+named `d3n0l4nd`, a PE
 `D3N0L4ND` resource, or an Intel trailer opening with `d3n0l4nd`. Before that,
 malformed tables and exhausted search budgets leave the file with native
 inventory, and that inventory makes no claim that the file holds no Deno
