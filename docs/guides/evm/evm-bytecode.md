@@ -46,8 +46,8 @@ util-linux compatibility, and REA does not substitute another command.
 - Carrier SHA-256 identifies the exact original file, including prefix/casing
   and whitespace. Decoded-byte SHA-256 identifies actual selected EVM bytes.
   Neither digest is the Ethereum Keccak code hash.
-- By default, full bytecode, upstream function offsets and original producer
-  representation are returned inline when they fit the agent result budget;
+- In MCP, full bytecode, upstream function offsets and original producer
+  representation are returned inline by default when they fit the agent result budget;
   larger results follow the summary delivery below. Offsets are byte positions
   in decoded bytecode.
 - Upstream also returns terminal metadata during selector recovery. Its reported

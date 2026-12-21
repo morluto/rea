@@ -209,15 +209,16 @@ scalar, read that group's observations, with provenance, through
 `where.properties` cannot select array, object or missing values, so read
 such groups by paging `javascript-facts` with the same `where`.
 
-Rows follow retained node/observation order. The default offset/limit is 0/64;
-follow `coverage.next_offset`. `javascript-facts`, `javascript-fact-groups`,
+`javascript-facts` follows retained node and observation order with a default
+offset of 0 and limit of 64. Follow `coverage.next_offset` to page either
+view. `javascript-facts`, `javascript-fact-groups`,
 `javascript`, and module `page` views size pages using the analysis-view byte
 budget and may end before `limit`. An oversized row or required page context is
 preserved for transport delivery, with at most one row per page. Empty or
 exhausted pages remain empty. Selected filters and source coverage stay intact.
-Page totals count matching retained observations,
-while `source_coverage` preserves caller selection and application/semantic
-partial or unknown states. An empty or exhausted page does not establish absence
+The `javascript-facts` total counts matching retained observations.
+Both views report caller selection and application or semantic coverage
+in `source_coverage`. An empty or exhausted page does not establish absence
 outside examined coverage. Complete source Evidence remains available through
 export. CLI `inspect-analysis-view` and portable Evidence use the same contract
 and application implementation as MCP.
@@ -271,7 +272,14 @@ retained graph; missing or partial source coverage cannot establish absence.
 Results follow retained node order and default to offset 0 and limit 64. Supply
 `semantic_page` and follow `next_offset` for further matches. Use a returned
 `trace_seed` with the same application Evidence and `trace_javascript_semantics`
-to examine relationships from that node. Other typed seeds do not search labels.
+to examine relationships from that node.
+
+Only `string` seeds trigger this semantic fallback. Other seed kinds can
+still match labels in the application graph. In the Notes example above,
+the `channel` seed matches `notes:export` with `basis: "label"` and
+`field: "observations[0].label"` in `normalized_result.seed_matches`.
+If a channel name yields no matches, switch to a `string` seed with
+`match: "exact"` to search for the same literal beyond channel nodes.
 
 The result contains the matching basis, complete reachable subgraph, terminal
 paths, authority summaries, and native handoffs. A bidirectional trace of a

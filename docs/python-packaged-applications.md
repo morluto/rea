@@ -141,7 +141,8 @@ input span; trailing junk and concatenated streams are refused.
 Plaintext expansion has an aggregate archive-derived budget. Exceeding a budget
 returns a resource failure.
 
-Supported final Python bytecode magic values cover Python 3.7 through 3.15.
+PYZ decoding accepts one pinned CPython bytecode magic per minor version
+from 3.7 through 3.15. The 3.15 pin is 3666, observed in CPython 3.15.0b3.
 Supported marshal directory values are lists, tuples, strings, integers and
 bytes, including interned Unicode strings used for module names. Unicode strings
 use CPython's UTF-8 `surrogatepass` encoding, preserving lone surrogate code

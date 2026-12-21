@@ -23,17 +23,17 @@ The four target refusals share `unsupported_target` because the caller cannot us
 
 The list of kinds can grow. Handle the kinds you know, and treat any other kind by its `code`.
 
-Inventory operations report a container, member or read range that changed during the read as `changed`, with `details.integrity_check` naming the check (`container-identity`, `member-identity`, `unpacked-entry-identity`, `read-coverage` or `traversal-coverage`). Every operation that reads a selected artifact follows the same rule. A selected target that no longer matches the one the session opened (`integrity_check: admitted-identity`) is not `changed`: it reports `artifact_operation_failed` with `retryable: false`, and you reopen the target instead of repeating the request. Any other failed integrity check is likewise not retryable unchanged.
+Inventory operations report a container, member or read range that changed during the read as `changed`, with `details.integrity_check` naming the check (`container-identity`, `member-identity`, `unpacked-entry-identity`, `read-coverage` or `traversal-coverage`). Every operation that reads a selected artifact follows the same rule. A selected target that no longer matches the one the session opened (`integrity_check: admitted-identity`) is not `changed`: it reports `artifact_operation_failed` with `retry_class: "change_first"` and `retryable: false`. Reopen the target before retrying. Any other failed integrity check is likewise not retryable unchanged.
 
 A caller's cancellation (`cancelled`) and an admission limit (`resource_constraint`) describe the operation, not the target, so they keep their own error shapes. A result cut short by a delivery or decode limit reports code `partial`. `truncated` names only a target whose bytes end early.
 
 ## Retry
 
-| `retry_class`  | Meaning                                                           |
-| -------------- | ----------------------------------------------------------------- |
-| `never`        | Repeating the request cannot help. The target itself must change. |
-| `same_call`    | The unchanged request may succeed later. Retry with backoff.      |
-| `change_first` | Only a changed request, input or host permission can succeed.     |
+| `retry_class`  | Meaning                                                       |
+| -------------- | ------------------------------------------------------------- |
+| `never`        | Repeating the unchanged request cannot help.                  |
+| `same_call`    | The unchanged request may succeed later. Retry with backoff.  |
+| `change_first` | Only a changed request, input or host permission can succeed. |
 
 `retry_class` is the same field every REA error reports. `retryable` is `true` exactly when `retry_class` is `same_call`.
 
@@ -79,6 +79,11 @@ Container and inventory readers (ZIP, ASAR, PyInstaller, .NET bundles, Node SEA,
 - `unrecognized` means the selected reader did not recognize the file's format. `inspect_native_initializers` reports a file with neither ELF nor Mach-O magic, such as a PE file, as `unrecognized` (`format: "native-binary"`). Thin Mach-O readers, such as `inspect_macho_function_starts`, report bytes without Mach-O magic as `unrecognized` (`format: "macho"`). A recognized header that is cut off or broken stays `truncated` or `malformed`.
 - A file that ends inside the four-byte ELF magic is a cut ELF image, not an unrecognized one. The native exports, hardening, initializer, DWARF, UniFFI, toolchain, Go and Rust readers report it as `truncated` with `format: "elf"`, `offset: 0`, `field: "identification"` and 16 `required_bytes`, the same failure as a file that holds the whole magic.
 - The Go and Rust binary readers recognize ELF, PE and Mach-O. [`inspect_rust_binary`](../rust-binaries.md#webassembly-modules) also recognizes WebAssembly. A version 1 core module without a `.dep-v0` section succeeds with `auditable_metadata: null`. A WebAssembly component returns `unsupported_target` with `details.failure_kind` set to `unsupported`, `details.format` set to `wasm` and `details.field` set to `layer`.
-- Every unsupported or unrecognized target is now a target failure too: `failure_kind` is `unsupported` or `unrecognized`, with the owner's `format`, top-level `retry_class`, and a recovery from the table. Where the owner knows which operations read the target, the recovery names them and `details.related_operations` lists them. Producer-written remediation sentences are gone; their guidance is in `details.reason`.
+- Typed reader refusals for unsupported or unrecognized formats use
+  `details.failure_kind: "unsupported"` or `"unrecognized"`. Where the
+  reader knows an alternative, recovery names it and
+  `details.related_operations` lists it. A selected target can also return
+  `target_unavailable` with `details.constraint` before a reader identifies
+  a format.
 
 Related: [settings, limits and recovery](limits-and-recovery.md) for limit failures, and `docs/user-visible-errors.csv` for every error case and its code.

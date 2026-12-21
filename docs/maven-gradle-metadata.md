@@ -86,9 +86,12 @@ row keeps scope, type, optional, classifier, and exclusions as present.
 `optional` is the interpreted boolean and `optional_spelling` keeps the text as
 written, so a `${property}` value stays visible and is listed in `unresolved`
 with `field` `optional`.
-`version_kind` is `literal`, `range`, `dynamic`, `property`, or `missing`;
-`dynamic` is Gradle's `+` prefix (`1.+`) or a `latest.<status>` selector
-(`latest.release`).
+`version_kind` is `literal`, `range`, `dynamic`, `property`, or `missing`.
+For Gradle, a trailing `+` marks a dynamic selector. For example,
+`1.+` reports `dynamic`, while `+1` reports `literal`. A selector starting
+with `latest.` such as `latest.release` also reports `dynamic`. In a Maven
+POM, both `1.+` and `latest.release` report `literal`. Property references
+take precedence in both formats, so `${major}.+` reports `property`.
 
 For Gradle module metadata, `gradle` records `format_version`,
 `created_by_gradle`, and each variant's name, `org.gradle.category`,

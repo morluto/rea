@@ -109,6 +109,23 @@ Root `format_metadata` (`hex-records`) records:
 record establishes an address width. Start addresses are declared facts, not
 proven entry points.
 
+### Diagnose an empty extraction
+
+Check `region_count` before looking for files under `output_root`. A
+nonzero `data_record_count` can still produce an empty directory.
+For example, this Intel HEX input contains one zero-length data record.
+
+```text
+:00001000F0
+:00000001FF
+```
+
+Inspection reports `data_record_count: 1`, `data_bytes: 0` and
+`region_count: 0`. Both address bounds are null. Extraction succeeds
+without writing a file. Replacing line 1 with `:0100100041AE` keeps
+the record count unchanged but writes one byte (`41`) at address
+`0x10`, giving extraction one region to write.
+
 ### Distinguish an Intel EOF offset from a start address
 
 In this Intel HEX file, both records have offset `1234`. Only the data

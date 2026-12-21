@@ -108,19 +108,12 @@ Previously retained Evidence keeps its original properties.
 
 ### Diagnose a missing renderer entry
 
-REA chooses the field before resolving its path. Suppose the package declares
-`"renderer": "missing.js"` and `"browser": "browser.js"`, and only
-`browser.js` exists. Run `rea analyze-javascript-application ./app --detail complete --json`
-and inspect the `loads` edges in `normalized_result.graph.edges` whose
-`properties.resolution_context` is `package-entrypoint`. The renderer edge
-still reports `source_field: "renderer"`, `resolution_status: "not-found"`
-and `resolved_path: null`. A separate resolved `main` edge describes the
-main process only.
-
-An empty `"renderer": ""` changes the selection. In the same example the
-edge then reports `source_field: "browser"` and `resolved_path: "browser.js"`.
-Check the selected field before concluding that the package lacks a
-browser script.
+When a package names a nonempty `renderer`, REA selects it before it resolves
+the path. A missing file leaves the edge unresolved. An empty `renderer` can
+let `browser` supply the candidate instead. Find the package entry in
+`normalized_result.graph.edges` and check the `loads` edge's
+`properties.source_field`, `declared_path`, `resolution_status` and
+`resolved_path`. A resolved `main` edge describes the main process.
 
 ## Select sources before analysis
 
@@ -425,15 +418,14 @@ of its own. Preload associations retain the parsed constructor's mechanism rathe
 than labeling every view as a BrowserWindow. These are static associations, not
 proof that a renderer or preload executed.
 
-A positive `summary.preload_entrypoints` does not mean REA found the file.
-For example, run `rea analyze-javascript-application app --detail complete --json`
-on a package whose only BrowserWindow declares `preload: "./p.js"`.
-If the package contains only `p.ts` for that preload, the count is still
-`1`. Find the `loads` edge with `properties.declared_path: "./p.js"` in
-`normalized_result.graph.edges`. Its `properties.resolution_status` is
-`"not-found"` and `properties.resolved_path` is `null`. Adding the sibling
-`p.js` changes those fields to `"resolved"` and `"p.js"` without changing
-the count.
+The `summary.preload_entrypoints` count includes declarations whose files
+are missing. Check the preload's `loads` edge for its declared path and
+resolution status.
+
+An Electron `handles` edge records a static protocol registration call.
+`protocol.handle` can produce an edge with an omitted or nullish handler.
+Legacy `registerStringProtocol` calls with those handlers are excluded.
+Read the URL scheme observation's limitations before assessing reachability.
 
 The projector reuses the content-addressed artifact inventory and safe artifact
 readers. It retains canonical artifact-relative paths, exact byte counts,
@@ -855,16 +847,6 @@ and the remaining text is just `{`, REA reports invalid JSON instead.
 Retrieve the complete map before drawing conclusions about original
 sources. Both cases leave the map unavailable in the application graph.
 
-An Electron `handles` edge records a registration call in source. For
-example, with `protocol` and `session` imported from Electron, both
-`protocol.handle("omitted")` and
-`session.defaultSession.protocol.handle("missing", null)` contribute to
-`normalized_result.summary.protocol_registrations` even though neither
-supplies a callable handler. The legacy call
-`protocol.registerStringProtocol("legacy", null)` contributes no edge.
-Check the `url-scheme` observation's `evidence.limitations` before treating
-a scheme as reachable or successfully registered.
-
 Only explicitly present BrowserWindow values are observations. REA does not
 substitute version-dependent Electron defaults for omitted `webPreferences`.
 Unresolved option objects, bridge keys, API objects, and IPC channel expressions
@@ -989,8 +971,8 @@ seed such as `desktop.copy` can trace an exposed member through a unique IPC
 pairing to an external API call. `addListener` is normalized to `on`. Semantic
 projection retains these boundary paths before bulk function definitions, within
 the existing per-file node budget; omitted general semantics remain explicitly
-partial. Wrapper expansion is bounded by one million visits/substitutions and
-128 nested substitutions, with exhaustion reported as unknown coverage.
+partial. The [semantic precision settings](#bounds-and-coverage) set the
+wrapper visit and nesting budgets. Exhaustion leaves coverage unknown.
 
 Electron API identity follows proven lexical module aliases. Namespace interop
 also preserves identity when the complete Rolldown helper operations, lexical

@@ -12900,16 +12900,6 @@ msgctxt "page:get-started/index.html"
 msgid "All supported clients and setup IDs"
 msgstr "Desteklenen tüm istemciler ve kurulum kimlikleri"
 
-#: website/public/get-started/index.html:686
-msgctxt "page:get-started/index.html"
-msgid "Client"
-msgstr "İstemci"
-
-#: website/public/get-started/index.html:687
-msgctxt "page:get-started/index.html"
-msgid "Setup ID"
-msgstr "Kurulum kimliği"
-
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/client-configuration.md" >
 #. {ph1}: </a >
@@ -13286,18 +13276,6 @@ msgstr ""
 "IDA analiz aracı rehberini kullanarak IDA tarafındaki MCP sunucusunun "
 "kaydını hazırlayın. Özgün ikili dosyanın açık olduğu grafik arayüze "
 "bağlanmayı veya ayrı bir veritabanı açan arayüzsüz denetleyiciyi seçin."
-
-#: website/public/get-started/index.html:1348
-msgctxt "page:get-started/index.html"
-msgid ""
-"Verified profiles include the Windows legacy GUI and headless supervisor, "
-"plus a macOS arm64 headless supervisor with IDA Professional 9.1. The "
-"optional native GUI bridge has its own version and platform requirements."
-msgstr ""
-"Doğrulanmış profiller, Windows’taki eski grafik arayüz bağlantısı ve "
-"arayüzsüz denetleyici ile IDA Professional 9.1 kullanan macOS arm64 "
-"arayüzsüz denetleyicidir. İsteğe bağlı yerel GUI köprüsünün kendi sürüm ve "
-"platform gereksinimleri vardır."
 
 #: website/public/get-started/index.html:1443
 msgctxt "page:get-started/index.html"
@@ -13679,21 +13657,6 @@ msgid ""
 msgstr ""
 "{ph0}, {ph1} ve {ph2} araçlarını sunan grafik arayüzsüz bir denetleyici için"
 " dosya şöyle olabilir:"
-
-#. {ph0}: <code>command</code>
-#. {ph1}: <code>args</code>
-#. {ph2}: <code>env</code>
-#: website/public/get-started/index.html:1401
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"For an attached legacy 1.4.0 GUI server, copy its working {ph0}, {ph1} and "
-"optional {ph2} into the file. Open the original binary in IDA and start its "
-"upstream plugin before asking REA to inspect it."
-msgstr ""
-"Bağlı bir eski 1.4.0 GUI sunucusu için çalışan {ph0}, {ph1} ve varsa {ph2} "
-"değerlerini dosyaya kopyalayın. REA’dan inceleme istemeden önce özgün ikili "
-"dosyayı IDA’da açın ve IDA tarafındaki eklentiyi başlatın."
 
 #: website/public/get-started/index.html:1576
 msgctxt "page:get-started/index.html"
@@ -14200,36 +14163,6 @@ msgstr ""
 "Ajanınızı bağlamak için kurulum yönergelerini izleyin. Görünmezlerse {ph0} "
 "komutunu çalıştırın."
 
-#. {ph0}: <a
-#. href="https://github.com/morluto/rea/blob/main/CONTRIBUTING.md#development-
-#. setup" >
-#. {ph1}: </a >
-#. {ph2}: <code>6.4.0</code>
-#: website/public/get-started/index.html:1354
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"The macOS headless profile and native GUI bridge require a {ph0}REA source "
-"build{ph1} or a release containing those changes. npm {ph2} does not include"
-" them."
-msgstr ""
-"macOS arayüzsüz profili ve yerel GUI köprüsü için {ph0}kaynaktan derlenmiş "
-"REA{ph1} veya bu değişiklikleri içeren bir sürüm gerekir. npm {ph2} bunları "
-"içermez."
-
-#. {ph0}: <code>node scripts/rea.mjs doctor --provider ida --json</code>
-#. {ph1}: <code>node scripts/rea.mjs setup</code>
-#. {ph2}: <code>npx</code>
-#: website/public/get-started/index.html:1363
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"From the built checkout, run {ph0} and {ph1} instead of the {ph2} commands "
-"below."
-msgstr ""
-"Derlenmiş kaynak dizininden, aşağıdaki {ph2} komutları yerine {ph0} ve {ph1}"
-" çalıştırın."
-
 #. {ph0}: <code>rea</code>
 #. {ph1}: <code>"$HOME/.local/bin/rea" setup</code>
 #: website/public/get-started/index.html:1798
@@ -14583,7 +14516,7 @@ msgstr ""
 
 #. {ph0}: <a href="https://github.com/scaleapi/agentenv-framework#install" >
 #. {ph1}: </a >
-#. {ph2}: <code>0.9.1334</code>
+#. {ph2}: <code>0.9.1431</code>
 #: website/public/guides/rl-environments/index.html:315
 #, python-brace-format
 msgctxt "page:guides/rl-environments/index.html"
@@ -15207,35 +15140,6 @@ msgstr ""
 "Aşağıdaki örneğin daha eski bir sürümünde REA 4.1.0 ile kaydedildi. Renderer"
 " o zamandan beri değişti; kaydedilen kaynak kod konumları API, kanal ve "
 "işleyici bulgularıyla birlikte verilmiştir."
-
-#. {ph0}: <code>--client</code>
-#: website/public/get-started/index.html:678
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"Use the ID with {ph0} when choosing a client explicitly. These clients are "
-"supported in npm 6.8.0 and later."
-msgstr ""
-"Bir istemciyi açıkça seçerken kimliği {ph0} ile kullanın. Bu istemciler npm "
-"6.8.0 ve sonrasında desteklenir."
-
-#. {ph0}: <code>droid</code>
-#. {ph1}: <code>dsh</code>
-#. {ph2}: <code>kimi</code>
-#. {ph3}: <code>qoder</code>
-#. {ph4}: <code>trae</code>
-#. {ph5}: <code>workbuddy</code>
-#. {ph6}: <code>zcode</code>
-#. {ph7}: <code>freebuff</code>
-#: website/public/get-started/index.html:794
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or "
-"later. {ph7} requires npm 6.8.0 or later."
-msgstr ""
-"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} ve {ph6} için npm 6.5.0 veya üzeri "
-"gerekir. {ph7} için npm 6.8.0 veya üzeri gerekir."
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
@@ -18569,6 +18473,74 @@ msgstr ""
 msgctxt "page:guides/javascript/index.html"
 msgid "Trace the export channel"
 msgstr "Dışa aktarma kanalını izleme"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid "Client"
+#~ msgstr "İstemci"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid "Setup ID"
+#~ msgstr "Kurulum kimliği"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "Verified profiles include the Windows legacy GUI and headless supervisor, "
+#~ "plus a macOS arm64 headless supervisor with IDA Professional 9.1. The "
+#~ "optional native GUI bridge has its own version and platform requirements."
+#~ msgstr ""
+#~ "Doğrulanmış profiller, Windows’taki eski grafik arayüz bağlantısı ve "
+#~ "arayüzsüz denetleyici ile IDA Professional 9.1 kullanan macOS arm64 "
+#~ "arayüzsüz denetleyicidir. İsteğe bağlı yerel GUI köprüsünün kendi sürüm ve "
+#~ "platform gereksinimleri vardır."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "For an attached legacy 1.4.0 GUI server, copy its working {ph0}, {ph1} and "
+#~ "optional {ph2} into the file. Open the original binary in IDA and start its "
+#~ "upstream plugin before asking REA to inspect it."
+#~ msgstr ""
+#~ "Bağlı bir eski 1.4.0 GUI sunucusu için çalışan {ph0}, {ph1} ve varsa {ph2} "
+#~ "değerlerini dosyaya kopyalayın. REA’dan inceleme istemeden önce özgün ikili "
+#~ "dosyayı IDA’da açın ve IDA tarafındaki eklentiyi başlatın."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "The macOS headless profile and native GUI bridge require a {ph0}REA source "
+#~ "build{ph1} or a release containing those changes. npm {ph2} does not include"
+#~ " them."
+#~ msgstr ""
+#~ "macOS arayüzsüz profili ve yerel GUI köprüsü için {ph0}kaynaktan derlenmiş "
+#~ "REA{ph1} veya bu değişiklikleri içeren bir sürüm gerekir. npm {ph2} bunları "
+#~ "içermez."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "From the built checkout, run {ph0} and {ph1} instead of the {ph2} commands "
+#~ "below."
+#~ msgstr ""
+#~ "Derlenmiş kaynak dizininden, aşağıdaki {ph2} komutları yerine {ph0} ve {ph1}"
+#~ " çalıştırın."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "Use the ID with {ph0} when choosing a client explicitly. These clients are "
+#~ "supported in npm 6.8.0 and later."
+#~ msgstr ""
+#~ "Bir istemciyi açıkça seçerken kimliği {ph0} ile kullanın. Bu istemciler npm "
+#~ "6.8.0 ve sonrasında desteklenir."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or "
+#~ "later. {ph7} requires npm 6.8.0 or later."
+#~ msgstr ""
+#~ "{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} ve {ph6} için npm 6.5.0 veya üzeri "
+#~ "gerekir. {ph7} için npm 6.8.0 veya üzeri gerekir."
 
 #, python-brace-format
 #~ msgctxt "page:guides/javascript/index.html"

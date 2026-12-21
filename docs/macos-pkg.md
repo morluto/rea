@@ -130,8 +130,8 @@ reports `unknown` coverage, and names the first non-zero offset in the decoded
 cpio stream.
 
 Extraction writes stored XAR files and expanded members from raw or
-gzip-compressed odc cpio into the existing contained output tree. pbzx payload
-contents are not decoded.
+gzip-compressed odc cpio into a new output directory. When you set
+`--output-root`, its parent must already exist. pbzx payloads stay undecoded.
 
 ## Extract duplicate XAR paths separately
 
