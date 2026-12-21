@@ -417,6 +417,16 @@ signature (`50 4B 03 04`) is reported as `unsupported_target` with
 `details.available_bytes` set to the file length, and `details.required_bytes`
 set to `4`.
 
+A PyTorch ZIP without an end of central directory record whose entries run
+past the end of the file is also `truncated`, with `details.format` set to
+`zip`. `details.offset` is the record the file ends inside, `details.field` is
+`header`, `data` or `directory`, and `details.available_bytes` and
+`details.required_bytes` count from that record. For example, a checkpoint cut
+100 bytes into a 317-byte first entry reports offset `0`, field `data`, 100
+available and 317 required bytes. A file that ends exactly at an entry boundary,
+or whose entries defer their sizes to data descriptors or ZIP64, stays
+`malformed`.
+
 `format` is `pytorch-zip`, `pytorch-legacy` or `pickle`:
 
 - `pytorch-zip`: the archive's single `<name>/data.pkl` record names the

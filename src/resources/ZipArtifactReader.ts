@@ -6,6 +6,7 @@ import {
 import { OwnerCancellation } from "../domain/analysisErrorCore.js";
 import type { ArtifactIntegrityPolicyName } from "../domain/artifactIntegrityPolicy.js";
 import { zipRecordShortfall } from "../domain/zipPackageFormat.js";
+import { zipEntryShortfall } from "../domain/zip/zipEntryShortfall.js";
 import { assertArtifactReadActive } from "./ArtifactFileOperation.js";
 import {
   ArtifactEntryContentUnavailable,
@@ -179,6 +180,15 @@ class NodeFileReader extends Reader<string> {
           requiredBytes: shortfall.requiredBytes,
         },
       );
+    const cut = await zipEntryShortfall(this.size, (offset, length) =>
+      this.readUint8Array(offset, length),
+    );
+    if (cut !== undefined)
+      throw truncatedArtifact("zip", cut.detail, {
+        offset: cut.offset,
+        field: cut.field,
+        ...cut.extent,
+      });
   }
 
   verify(): Promise<StableRegularFileDescriptor> {
