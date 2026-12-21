@@ -154,17 +154,9 @@ export const recognizeUf2 = (
 
 export const createUf2Decoder = (
   fileBytes: number,
-): Result<RegionDecoder<Uf2Image>, RegionDecodeFailure> => {
-  const limited = regionFileSizeLimit(fileBytes, UF2_MAX_FILE_BYTES);
-  if (limited !== undefined) return limited;
-  if (fileBytes < UF2_BLOCK_BYTES)
-    return err({
-      kind: "truncated",
-      message: `UF2 block requires ${String(UF2_BLOCK_BYTES)} bytes; the file ends at offset ${String(fileBytes)}`,
-      extent: { availableBytes: fileBytes, requiredBytes: UF2_BLOCK_BYTES },
-    });
-  return ok(new StreamingUf2Decoder(fileBytes));
-};
+): Result<RegionDecoder<Uf2Image>, RegionDecodeFailure> =>
+  regionFileSizeLimit(fileBytes, UF2_MAX_FILE_BYTES) ??
+  ok(new StreamingUf2Decoder(fileBytes));
 
 const numberingFacts = (groups: Iterable<NumberingGroup>): NumberingFacts => {
   let missing = 0;
@@ -261,6 +253,15 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
   }
 
   finish(): Result<Uf2Image, RegionDecodeFailure> {
+    if (this.#blockCount === 0)
+      return err({
+        kind: "truncated",
+        message: `UF2 block requires ${String(UF2_BLOCK_BYTES)} bytes; the file ends at offset ${String(this.#blockLength)}`,
+        extent: {
+          availableBytes: this.#blockLength,
+          requiredBytes: UF2_BLOCK_BYTES,
+        },
+      });
     const merged = mergeArenaRuns(
       this.#runs,
       this.#arena,

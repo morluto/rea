@@ -5,6 +5,7 @@ import {
   UF2_MEMBERSHIP_WARNING,
   uf2SequenceWarning,
   hasUf2Block,
+  UF2_BLOCK_BYTES,
   UF2_MAX_FILE_BYTES,
   type Uf2Image,
 } from "./uf2.js";
@@ -742,6 +743,30 @@ it("accepts boundary blocks beside the invalid ones", () => {
     family_count: 1,
     numbering_group_count: 2,
   });
+});
+
+it.each([8, 511])(
+  "reports a file cut inside the first UF2 block as truncated",
+  (availableBytes) => {
+    const bytes = standaloneBlock(0x1000_0000, [1]).subarray(0, availableBytes);
+    expect(decode(bytes)).toMatchObject({
+      ok: false,
+      error: {
+        kind: "truncated",
+        extent: { availableBytes, requiredBytes: UF2_BLOCK_BYTES },
+      },
+    });
+  },
+);
+
+it("keeps a partial final block after a complete block as incomplete coverage", () => {
+  const complete = standaloneBlock(0x1000_0000, [1]);
+  const bytes = Buffer.concat([complete, complete.subarray(0, 8)]);
+  const decoded = image(bytes);
+  expect(decoded.complete).toBe(false);
+  expect(decoded.limitations.join("\n")).toContain(
+    "ends with 8 bytes after its last complete 512-byte block",
+  );
 });
 
 it("refuses a larger file than its decoder admitted with a typed limit", () => {
