@@ -6626,6 +6626,25 @@ class WebsiteTranslationChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unclosed HTML element: em"):
             Document("<main><p><em>One<div>Two</div></main>")
 
+    def test_translation_head_scan_leaves_body_to_the_full_parser(self):
+        source = "<html><title>Guide</title><body><main><p>Read this</p></main></body></html>"
+        scanned = []
+        original = website_i18n.HeadTitleParser.handle_element_start
+
+        def observe(scanner, tag, attrs):
+            scanned.append(tag)
+            return original(scanner, tag, attrs)
+
+        with patch.object(website_i18n.HeadTitleParser, "handle_element_start", observe):
+            document = Document(source)
+        self.assertEqual(scanned, ["html", "title", "body"])
+        self.assertEqual([node.tag for node in document.nodes], [
+            "html", "head", "title", "body", "main", "p",
+        ])
+        self.assertEqual([text for _, text, *_ in prose_units(source, "guide")], [
+            "Read this", "Guide",
+        ])
+
     def test_omitted_head_and_body_end_tags_keep_pages_translatable(self):
         body = '<main><p>Read <em>this</em></p></main>'
         messages = {
