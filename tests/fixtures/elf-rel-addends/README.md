@@ -4,13 +4,16 @@
 carried by `../elf32RelAddends.ts`. Production is currently correct; the CLI
 regression protects its word-width handling against future changes.
 
-Reproduce with GNU binutils 2.44 (no execution of either output):
+Run from the repository root with GNU binutils 2.44. Read the outputs with
+`readelf`.
 
 ```sh
-as --32 constructor.s -o /tmp/constructor.o
-ld -m elf_i386 --entry=marker -Ttext=0x1000 -o /tmp/constructor.elf /tmp/constructor.o
-readelf --wide --relocs --symbols --hex-dump=.init_array /tmp/constructor.o
-readelf --wide --symbols --hex-dump=.init_array /tmp/constructor.elf
+mkdir -p build
+out=$(mktemp -d build/elf-rel-addends.XXXXXX) || exit 1
+as --32 tests/fixtures/elf-rel-addends/constructor.s -o "$out/constructor.o"
+ld -m elf_i386 --entry=marker -Ttext=0x1000 -o "$out/constructor.elf" "$out/constructor.o"
+readelf --wide --relocs --symbols --hex-dump=.init_array "$out/constructor.o"
+readelf --wide --symbols --hex-dump=.init_array "$out/constructor.elf"
 ```
 
 Observed in the object:
@@ -38,9 +41,6 @@ not a byte-for-byte GNU object golden. Its text is stored at file offset `0x80`,
 so CLI Evidence must retain target file offsets `0x80`, `0x82`, `0x81`. No
 compiler, linker, binary fixture, or native i386 runtime is required by CI.
 
-The CLI test checks all three rows, the zero-addend symbol-name control, the
-artifact digest, and unchanged source bytes. Removing only the symbol-plus-addend
-`BigInt.asUintN` in `ElfInitializerSymbols.ts` leaves the prior 125 initializer
-tests passing, but this test fails: offset zero becomes `0x100000000` with a null
-file offset. Restoring production makes the combined 126 tests pass. This does
-not establish general GNU linker parity or native Windows/macOS execution.
+The CLI test checks all three rows, the zero-addend symbol-name control,
+the artifact digest, and unchanged input bytes. It catches a missing 32-bit
+wrap when the sum of the symbol address and addend crosses the word boundary.

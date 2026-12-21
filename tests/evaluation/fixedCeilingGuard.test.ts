@@ -33,6 +33,37 @@ it("finds each fixed-ceiling declaration by the allowance it names", () => {
   expect(found.get('"The inline allowance"')).toBe(4);
 });
 
+it("keeps escaped declarations even without a literal helper or property name", () => {
+  const { declarations } = fixedCeilingFacts(
+    String.raw`f\u0069xedNativeAllowance("native");
+const options = { "fixed\x41llowance": { name: "inline" } };`,
+    PATH,
+  );
+  expect([...declarations]).toEqual([
+    ['"native"', 1],
+    ['"inline"', 2],
+  ]);
+});
+
+it.each([
+  'fixedAllowanceOptions("a")',
+  'fixedNativeAllowance("a")',
+  'fixedProducerInputAllowance(1, "a")',
+  'artifactFixedLimitFailure("a")',
+  'const options = { fixedAllowance: { name: "a" } }',
+])("recognizes a standalone declaration in %s", (source) => {
+  expect([...fixedCeilingFacts(source, PATH).declarations]).toEqual([
+    ['"a"', 1],
+  ]);
+});
+
+it.each([
+  'new AnalysisResourceConstraintError(op, "memory", m, {}, { remediationAction: "Retry." })',
+  'parseLimitConstraint(op, "capacity", cause, { remediationAction: "Retry." })',
+])("counts a standalone authored refusal in %s", (source) => {
+  expect(fixedCeilingFacts(source, PATH).authoredOnlyRefusals).toBe(1);
+});
+
 it("counts refusals whose only recovery is authored prose", () => {
   const authored = [
     'new AnalysisResourceConstraintError(op, "memory", m, {}, { retryable: false, remediationAction: "Raise max_entries." });',
@@ -48,6 +79,19 @@ it("counts refusals whose only recovery is authored prose", () => {
     'parseLimitConstraint(op, "memory", cause, recovery(input));',
   ].join("\n");
   expect(fixedCeilingFacts(owned, PATH).authoredOnlyRefusals).toBe(0);
+});
+
+it("counts authored-only refusals behind a type-only expression wrapper", () => {
+  const authored = [
+    'parseLimitConstraint(op, "capacity", cause, { remediationAction: "Raise max_depth." } as const);',
+    'parseLimitConstraint(op, "capacity", cause, { remediationAction: "Raise max_depth." } satisfies object);',
+    'parseLimitConstraint(op, "capacity", cause, ({ remediationAction: "Raise max_depth." })!);',
+    'new AnalysisResourceConstraintError(op, "memory", m, {}, { retryable: false, remediationAction: "Raise." } as const);',
+  ].join("\n");
+  expect(fixedCeilingFacts(authored, PATH).authoredOnlyRefusals).toBe(4);
+  const listener =
+    'new AnalysisResourceConstraintError(op, "transport", m, {}, { cause, remediationAction: cause.remediationAction, diagnostics: { listener_failure: { kind: failure.kind }, listener_phase: cause.phase } } as const);';
+  expect(fixedCeilingFacts(listener, PATH).authoredOnlyRefusals).toBe(0);
 });
 
 it("distinguishes forwarded listener recovery from authored budget prose", () => {
@@ -102,6 +146,22 @@ it("requires every declaration to be registered with a class and reason", () => 
     expect.stringContaining("states no reason"),
     expect.stringContaining("remove the stale entry"),
   ]);
+});
+
+it("requires a positive issue number for a pending ceiling", () => {
+  const allowance = '"The probe table allowance"';
+  const declarations = new Map([[PATH, new Map([[allowance, 3]])]]);
+  const compare = (issue: unknown) =>
+    compareFixedCeilings(declarations, {
+      [PATH]: {
+        [allowance]: { class: "pending", reason: "Policy.", issue },
+      },
+    });
+  for (const issue of [0, -1, 1.5, "1", Number.MAX_SAFE_INTEGER + 1])
+    expect(compare(issue)).toEqual([
+      expect.stringContaining("names no tracking issue"),
+    ]);
+  expect(compare(1)).toEqual([]);
 });
 
 it("lets the authored-only refusal count shrink but never grow", () => {

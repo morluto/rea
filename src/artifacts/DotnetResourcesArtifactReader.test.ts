@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { readArtifactEntriesWithFailure } from "../../tests/fixtures/artifactEntries.js";
 import {
@@ -459,4 +460,65 @@ it("keeps each entry's data range when a neighbor's name does not decode", async
       "1 resource name(s) are not well-formed UTF-16.",
     ]),
   });
+});
+
+it("auto-detects a magic-only resource set and reports its short header as truncated", async () => {
+  const bytes = Buffer.from([0xce, 0xca, 0xef, 0xbe, 1, 0, 0, 0]);
+  const path = await createTestTempFile(
+    "rea-dotnet-resources-short-",
+    "resources.bin",
+    bytes,
+  );
+  expect(await parseBinaryTarget(path)).toMatchObject({
+    ok: true,
+    value: { format: "dotnet-resources" },
+  });
+  const result = await inspect(bytes);
+  expect(result.entries).toEqual([]);
+  expect(result.failure).toMatchObject({
+    reason: "truncated",
+    parseFailure: { kind: "truncated", format: "dotnet-resources" },
+  });
+});
+
+it.each([2, 3])(
+  "auto-detects a resource set cut after %i magic bytes and reports it as truncated",
+  async (length) => {
+    const bytes = Buffer.from([0xce, 0xca, 0xef, 0xbe]).subarray(0, length);
+    const path = await createTestTempFile(
+      "rea-dotnet-resources-cut-magic-",
+      "resources.bin",
+      bytes,
+    );
+    expect(await parseBinaryTarget(path)).toMatchObject({
+      ok: true,
+      value: { format: "dotnet-resources" },
+    });
+    const result = await inspect(bytes);
+    expect(result.entries).toEqual([]);
+    expect(result.failure).toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "dotnet-resources",
+        detail: "magic extends past the end of the resource set",
+        offset: 0,
+        field: "magic",
+        extent: { availableBytes: length, requiredBytes: 4 },
+      },
+    });
+  },
+);
+
+it.each([
+  ["a lone first magic byte", [0xce]],
+  ["a longer file that leaves the magic", [0xce, 0xca, 0xef, 0x00, 1, 0, 0, 0]],
+])("does not auto-detect %s as a resource set", async (_, values) => {
+  const path = await createTestTempFile(
+    "rea-dotnet-resources-near-magic-",
+    "resources.bin",
+    Buffer.from(values),
+  );
+  const target = await parseBinaryTarget(path);
+  expect(target.ok && target.value.format === "dotnet-resources").toBe(false);
 });

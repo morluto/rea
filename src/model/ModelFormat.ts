@@ -4,6 +4,7 @@ import {
   decodeLimit,
   malformedInput,
   type ParseFailureError,
+  truncatedInput,
   unsupportedInput,
 } from "../domain/parseFailure.js";
 import {
@@ -43,16 +44,26 @@ export type ModelContainer = "gguf" | "safetensors" | "pickle" | "zip";
 const GGUF_MAGIC = Buffer.from("GGUF");
 const ZIP_LOCAL_HEADER = Buffer.from([0x50, 0x4b, 3, 4]);
 
+const endsInsideGgufMagic = (head: Buffer, size: number): boolean =>
+  size > 0 &&
+  size < GGUF_MAGIC.length &&
+  head.equals(GGUF_MAGIC.subarray(0, size));
+
 export const classifyModelPrefix = (
   prefix: Buffer,
   size: number,
 ): ModelContainer => {
   const head = prefix.subarray(0, 4);
-  if (head.equals(GGUF_MAGIC)) return "gguf";
+  if (head.equals(GGUF_MAGIC) || endsInsideGgufMagic(head, size)) return "gguf";
   const protocol = prefix[1] ?? 0;
-  const pickle = prefix[0] === 0x80 && protocol >= 2 && protocol <= 5;
+  const pickle =
+    prefix[0] === 0x80 &&
+    (prefix.length < 2 || (protocol >= 2 && protocol <= 5));
   const zip = head.equals(ZIP_LOCAL_HEADER);
-  if (!pickle && !zip) return "safetensors";
+  if (!pickle && !zip) {
+    rejectCutZipSignature(head, size);
+    return "safetensors";
+  }
   if (size >= 9 && prefix.length >= 9) {
     const length = new BinaryReader(prefix, true, MODEL_FORMAT).word(0, 64);
     if (
@@ -63,6 +74,27 @@ export const classifyModelPrefix = (
       return "safetensors";
   }
   return pickle ? "pickle" : "zip";
+};
+
+const rejectCutZipSignature = (head: Buffer, size: number): void => {
+  if (
+    size === 0 ||
+    size >= ZIP_LOCAL_HEADER.length ||
+    !head.equals(ZIP_LOCAL_HEADER.subarray(0, size))
+  )
+    return;
+  throw truncatedInput(
+    MODEL_FORMAT,
+    "File ends inside the four-byte ZIP local header signature.",
+    {
+      offset: 0,
+      field: "header",
+      extent: {
+        availableBytes: size,
+        requiredBytes: ZIP_LOCAL_HEADER.length,
+      },
+    },
+  );
 };
 
 export const rejectForeignZip = (detail: string): never => {

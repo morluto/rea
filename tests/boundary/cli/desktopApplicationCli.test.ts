@@ -9,6 +9,7 @@ import { createDesktopApplicationService } from "../../../src/composition/deskto
 import { desktopApplicationSchema } from "../../../src/domain/desktopApplication.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { buildManagedPeFixture } from "../../../src/dotnet/ManagedPe.fixture.js";
+// distinct-adapter: CLI checks empty-selection and missing/non-directory root refusals, CLI/MCP directory fact parity and unpacked Electron resource ordering. MCP checks advertised schemas, compact typed directory pages and unavailable-probe diagnostics.
 
 cliTest(
   "rejects an empty desktop selection while explicit . selects the working directory",

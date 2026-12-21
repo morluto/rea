@@ -1,9 +1,15 @@
-import { readFile, readdir, writeFile } from "node:fs/promises";
+import { readFile, readdir, unlink, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 
 import { expect } from "vitest";
 
+import {
+  inspectInventorySummary,
+  inspectRetainedOccurrences,
+} from "../fixtures/artifactInventoryMcp.js";
+import { parseMcpToolError } from "../fixtures/mcpToolError.js";
+import { callOk, evidenceResult } from "../support/mcp/toolResult.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
@@ -285,12 +291,21 @@ cliTest(
   },
 );
 
+const v1Refusal = {
+  code: "target_unavailable",
+  details: {
+    constraint: "file_format_rejected",
+    reason: expect.stringContaining("Android OTA payload major version 1"),
+  },
+};
+
 cliTest(
-  "inspects and extracts a full Android OTA payload through the compiled CLI",
+  "matches retained Android OTA metadata and extracted partitions across CLI and MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-android-ota-cli-");
     const source = join(root, "payload.bin");
-    await writeFile(source, fullAndroidOtaPayload());
+    const bytes = fullAndroidOtaPayload();
+    await writeFile(source, bytes);
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
@@ -322,16 +337,119 @@ cliTest(
       parseEvidence(extracted.json).normalized_result,
     );
     expect(result.containment_verified).toBe(true);
-    expect(
-      (await readFile(join(result.output_root, "boot.img"))).equals(
-        Buffer.from("BOOTIMG"),
-      ),
-    ).toBe(true);
-    expect(
-      (await readFile(join(result.output_root, "system.img"))).equals(
-        Buffer.alloc(8192),
-      ),
-    ).toBe(true);
+
+    const call = await cli.sharedMcpCall!();
+    const opened = await callOk(call, "open_binary", { path: source });
+    try {
+      expect(opened.structuredContent).toMatchObject({
+        result: {
+          kind: "archive",
+          format: "android-ota-payload",
+          architecture: null,
+        },
+      });
+
+      const { summary, parent_evidence_id } =
+        await inspectInventorySummary(call);
+      expect(summary).toMatchObject({
+        source_coverage: { status: "complete" },
+        root_format_metadata: {
+          kind: "android-ota-payload-summary",
+          payload_kind: "full",
+          security_patch_level: "2024-01-05",
+          signatures_verified: false,
+          partition_count: 2,
+          extractable_partition_count: 2,
+          dynamic_partition_group_count: 1,
+          apex_info_count: 1,
+        },
+      });
+      for (const field of [
+        "partitions",
+        "dynamic_partition_groups",
+        "apex_info",
+        "operation_counts",
+      ])
+        expect(summary.root_format_metadata).not.toHaveProperty(field);
+
+      const extracted = await call("extract_artifact", {
+        output_root: join(root, "out"),
+      });
+
+      const mcp = evidenceResult(extracted, artifactExtractionResultSchema);
+      expect(mcp.containment_verified).toBe(true);
+      for (const [file, expected] of [
+        ["boot.img", Buffer.from("BOOTIMG")],
+        ["system.img", Buffer.alloc(8192)],
+      ] as const) {
+        const fromCli = await readFile(join(result.output_root, file));
+        expect(fromCli.equals(expected)).toBe(true);
+        expect(
+          (await readFile(join(mcp.output_root, file))).equals(fromCli),
+        ).toBe(true);
+      }
+      expect((await readFile(source)).equals(bytes)).toBe(true);
+      await unlink(source);
+      const view = await inspectRetainedOccurrences(call, parent_evidence_id, {
+        fields: ["logical_path", "format_metadata", "hash_status"],
+      });
+      expect(view).toMatchObject({
+        kind: "inventory",
+        items: [
+          {
+            logical_path: ".",
+            format_metadata: {
+              kind: "android-ota-payload",
+              magic: "CrAU",
+              major_version: 2,
+              payload_kind: "full",
+              signatures_verified: false,
+              snapshot_enabled: true,
+              vabc_enabled: true,
+              partitions: [{ name: "boot" }, { name: "system" }],
+              dynamic_partition_groups: [
+                { name: "super", partition_names: ["system"] },
+              ],
+              apex_info: [{ package_name: "com.android.runtime" }],
+            },
+          },
+          {
+            logical_path: "boot.img",
+            hash_status: "verified",
+            format_metadata: { name: "boot", extractable: true },
+          },
+          { logical_path: "system.img", hash_status: "verified" },
+        ],
+      });
+
+      const occurrences = graph.occurrences.map(
+        ({
+          occurrence_id,
+          artifact_id,
+          parent_occurrence_id,
+          logical_path,
+          format_metadata,
+          hash_status,
+        }) => ({
+          occurrence_id,
+          artifact_id,
+          parent_occurrence_id,
+          logical_path,
+          format_metadata,
+          hash_status,
+        }),
+      );
+      if (view.kind !== "inventory")
+        throw new Error("Expected retained inventory");
+      expect(view.items).toEqual(occurrences);
+      await writeFile(source, v1AndroidOtaPayload());
+      const { error } = parseMcpToolError(
+        await call("open_binary", { path: source }),
+      );
+      expect(error).toMatchObject(v1Refusal);
+    } finally {
+      await callOk(call, "close_binary");
+    }
   },
 );
 
@@ -345,13 +463,7 @@ cliTest(
       arguments: ["inspect-artifact", source, "--json"],
     });
     expect(inspected.exitCode).toBe(1);
-    expect(inspected.json).toMatchObject({
-      code: "target_unavailable",
-      details: {
-        constraint: "file_format_rejected",
-        reason: expect.stringContaining("Android OTA payload major version 1"),
-      },
-    });
+    expect(inspected.json).toMatchObject(v1Refusal);
   },
 );
 
@@ -415,5 +527,61 @@ cliTest(
       },
     });
     expect(await readdir(root)).toEqual(["payload.bin"]);
+  },
+);
+
+cliTest(
+  "reports truncated OTA payload headers and manifests with byte extents",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-ota-truncated-extents-");
+    const headerPath = join(root, "header.bin");
+    const shortHeader = Buffer.alloc(12);
+    shortHeader.write("CrAU", 0, "latin1");
+    shortHeader.writeBigUInt64BE(2n, 4);
+    await writeFile(headerPath, shortHeader);
+    const headerReply = await cli.run({
+      arguments: ["inspect-artifact", headerPath, "--json"],
+    });
+    expect(headerReply.exitCode, headerReply.stderr).toBe(1);
+    expect(headerReply.json).toMatchObject({
+      code: "unsupported_target",
+      category: "unsupported_target",
+      retry_class: "never",
+      details: {
+        operation: "inspect_artifact",
+        path: headerPath,
+        failure_kind: "truncated",
+        format: "android-ota-payload",
+        offset: 0,
+        field: "header",
+        available_bytes: 12,
+        required_bytes: 24,
+      },
+    });
+    const manifestPath = join(root, "manifest.bin");
+    const header = Buffer.alloc(24);
+    header.write("CrAU", 0, "latin1");
+    header.writeBigUInt64BE(2n, 4);
+    header.writeBigUInt64BE(100n, 12);
+    await writeFile(manifestPath, Buffer.concat([header, Buffer.alloc(10)]));
+    const manifestReply = await cli.run({
+      arguments: ["inspect-artifact", manifestPath, "--json"],
+    });
+    expect(manifestReply.exitCode, manifestReply.stderr).toBe(1);
+    expect(manifestReply.json).toMatchObject({
+      code: "unsupported_target",
+      category: "unsupported_target",
+      retry_class: "never",
+      details: {
+        operation: "inspect_artifact",
+        path: manifestPath,
+        failure_kind: "truncated",
+        format: "android-ota-payload",
+        offset: 24,
+        field: "manifest",
+        available_bytes: 10,
+        required_bytes: 100,
+      },
+    });
   },
 );

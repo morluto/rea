@@ -277,6 +277,9 @@ export const createWorkflowEvidence = (
         : { evidenceLinks: input.upstreamEvidenceLinks }),
       limitations: [
         ...workflowLimitations(input.operation),
+        ...(input.operation === "batch_decompile"
+          ? batchPartialLimitations(input.result)
+          : []),
         ...input.upstreamLimitations,
       ],
       ...(input.operation === "batch_decompile"
@@ -434,6 +437,20 @@ export const retainPartialWorkflowEvidence = (
   }
   const evidence = createObservedWorkflowEvidence(context, outcome.partial);
   outcome.error.retainPartialObservation(evidence);
+};
+
+const batchPartialLimitations = (result: JsonValue): string[] => {
+  if (!isRecord(result)) return [];
+  const { total, remaining } = result;
+  if (
+    typeof total !== "number" ||
+    typeof remaining !== "number" ||
+    remaining <= 0
+  )
+    return [];
+  return [
+    `The batch stopped with no retained item result for ${String(remaining)} of ${String(total)} requested addresses; this Evidence covers only the retained items.`,
+  ];
 };
 
 const batchProcedureLocations = (result: JsonValue): EvidenceLocation[] => {

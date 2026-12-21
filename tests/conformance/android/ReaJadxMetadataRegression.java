@@ -284,7 +284,6 @@ public class ReaJadxMetadataRegression {
     System.out.println("RAW_CLASS_SELECTOR_REGRESSION_PASS nested=true metadata=true references=true");
   }
 
-  /** Source generation can populate def_pos; it must not change reference identity. */
   private static JsonObject referenceIdentities(JsonObject references) {
     JsonObject identity = references.deepCopy();
     for (JsonElement item : identity.getAsJsonArray("items"))
@@ -822,6 +821,16 @@ public class ReaJadxMetadataRegression {
         && text.contains("0x77") && text.contains("if-nez") && text.contains(".catch")
         && !text.contains("highlightText(I)V") && !text.contains("0x2a") && !text.contains("renamed from:"),
         "Disassembly lost branches/handlers or included another method: " + text);
+    JsonObject mergedSummary = call(handle, bridge, "get_class_summary", arguments("fixture.MergedMethod"));
+    boolean bridgeFlagged = false;
+    for (JsonElement entry : mergedSummary.getAsJsonArray("methods")) {
+      JsonObject method = entry.getAsJsonObject();
+      if (method.get("raw_name").getAsString().equals("lambda$highlight$0")
+          && method.get("dex_descriptor").getAsString().equals("()V"))
+        bridgeFlagged = method.getAsJsonArray("access_flags")
+            .equals(JsonParser.parseString("[\"synthetic\"]"));
+    }
+    require(bridgeFlagged, "Synthetic method lost its access flags: " + mergedSummary);
     JsonObject overloaded = methodArguments("fixture.MergedMethod", "highlightText");
     overloaded.addProperty("overload_index", 1);
     JsonObject other = call(handle, bridge, "get_method_body", overloaded);

@@ -9,6 +9,7 @@ import type { UpdateEvidence } from "./environmentStateWriteChanges.js";
 import type { FieldRule } from "./environmentStateWriteRules.js";
 import {
   envelopeOf,
+  pairedStamps,
   nestedClockValue,
   validatePinnedQuery,
   sameQuery,
@@ -107,6 +108,36 @@ describe("values an update stamps without being sent them", () => {
       from: "Old body.",
       member: "html",
     });
+  });
+
+  it.each(['Read "Blue Bay" today', "Read Blue\\Bay today"])(
+    "finds %s in a nested excerpt",
+    (text) => {
+      const excerpt = { lines: [{ text: `Excerpt: ${text}` }] };
+      const result = explainUpdate(
+        updated(
+          { id: "42", excerpt: { lines: [] } },
+          { id: "42", excerpt },
+          { html: `<p>${text}</p>` },
+        ),
+      );
+      expect(ruleFor(result.rules, "excerpt")).toMatchObject({
+        rule: "derived",
+        member: "html",
+        value: excerpt,
+      });
+    },
+  );
+
+  it("does not derive an excerpt from a property name alone", () => {
+    const result = explainUpdate(
+      updated(
+        { id: "42", excerpt: {} },
+        { id: "42", excerpt: { "Read Blue Bay today": false } },
+        { html: "<p>Read Blue Bay today</p>" },
+      ),
+    );
+    expect(result.unexplained).toContain("excerpt");
   });
 
   it("derives nothing a member's text does not show, nor beside a second member stored nowhere", () => {
@@ -620,4 +651,25 @@ it("checks wide restamps without ignoring missing clocks or unrelated changes", 
   expect(
     storedRestamp(own, { ...read, clock4095: null }, keys),
   ).toBeUndefined();
+});
+
+it("pairs many stamps in rule order and retains repeated referents", () => {
+  const before: JsonObject = {},
+    after: JsonObject = {},
+    rules: FieldRule[] = [],
+    expected: FieldRule[] = [];
+  for (let i = 0; i < 256; i++) {
+    const field = "updated_by_user" + i;
+    before["created_by_user" + i + "_id"] = i;
+    after[field + "_id"] = i;
+    rules.push({ rule: "stamp", field, value: "name" });
+    expected.push({ rule: "stamp", field: field + "_id", value: i });
+  }
+  after.updated_by_user0_name = "different";
+  before.created_by_user0_name = "other";
+  rules.push(rules[0]!);
+  expect(pairedStamps(updated(before, after, {}), rules)).toEqual([
+    ...expected,
+    expected[0],
+  ]);
 });

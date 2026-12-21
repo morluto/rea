@@ -25,7 +25,11 @@ const expectRecoveredBatch = (response: CallToolResult, owned: string) => {
       resources: [owned],
       partial_observation: {
         evidence: {
-          normalized_result: { items: [{ status: "ok" }], total: 1 },
+          normalized_result: {
+            items: [{ status: "ok" }],
+            total: 2,
+            remaining: 1,
+          },
         },
       },
       secondary_failures: expect.arrayContaining([
@@ -33,8 +37,8 @@ const expectRecoveredBatch = (response: CallToolResult, owned: string) => {
           code: "resource_constraint",
           category: "resource_constraint",
           message: expect.any(String),
-          retryable: true,
-          retry_class: "same_call",
+          retryable: false,
+          retry_class: "change_first",
           remediation: expect.any(Object),
           details: expect.objectContaining({ operation: "record_evidence" }),
         },

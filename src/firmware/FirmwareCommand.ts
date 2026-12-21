@@ -24,6 +24,7 @@ import {
   AnalysisCapabilityUnavailableError,
   AnalysisOutputError,
   AnalysisTimeoutError,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
@@ -173,36 +174,8 @@ export const resolveFirmwareCommand = async (
     if (cause instanceof ArtifactReaderFailure) throw cause;
     throw engineUnavailable(errorMessage(cause));
   }
-  const limiter =
-    environment.REA_FIRMWARE_PRLIMIT_COMMAND ?? "/usr/bin/prlimit";
-  if (!isAbsolute(limiter))
-    throw firmwareToolUnavailable(
-      engine,
-      operation,
-      "REA_FIRMWARE_PRLIMIT_COMMAND must be absolute",
-    );
-  const limiterUnavailable = (reason: string) =>
-    firmwareToolUnavailable(
-      engine,
-      operation,
-      `Resource limiter is not an executable regular file: ${limiter}: ${reason}; provide util-linux prlimit`,
-    );
-  let limiterSelection: ArtifactCommandPath;
-  try {
-    limiterSelection = await selectArtifactCommandPath(limiter, signal);
-  } catch (cause: unknown) {
-    if (cause instanceof ArtifactReaderFailure) throw cause;
-    throw limiterUnavailable(errorMessage(cause));
-  }
-  const limiterRefusal = await executableRegularFileRefusal(
-    limiterSelection.resolvedPath,
-    limiter,
-    constants.X_OK,
-  );
-  if (limiterRefusal !== undefined) throw limiterUnavailable(limiterRefusal);
   return {
     command: selection,
-    limiter: limiterSelection,
     sha256,
     fileSizeCeiling: await files.fileSizeCeiling(signal),
   };
@@ -244,6 +217,7 @@ export const runFirmwareCommand = async (context: {
   resources: ArtifactResourceScope;
   outputBudget?: { root: string; bytes: number; entries: number };
   acceptReportedExtractionFailure?: boolean;
+  limiterProbe?: true;
   retainCleanup(supervisor: ProviderProcessSupervisor): void;
 }) => {
   const { engine, operation, signal } = context;
@@ -271,18 +245,21 @@ export const runFirmwareCommand = async (context: {
   checkInterruption();
   const runId = `rea-firmware-${randomUUID()}`;
   const spawned = await (context.launcher ?? spawnOwnedProviderProcess)({
-    command: context.limiter,
-    arguments: [
-      ...prlimitArgumentVector(
-        {
-          address_space_bytes: FIRMWARE_LIMITS.addressSpaceBytes,
-          file_bytes: fileSizeBytes,
-          cpu_seconds: FIRMWARE_LIMITS.cpuSeconds,
-        },
-        context.command,
-      ),
-      ...context.args,
-    ],
+    command: context.limiterProbe === true ? context.command : context.limiter,
+    arguments:
+      context.limiterProbe === true
+        ? [...context.args]
+        : [
+            ...prlimitArgumentVector(
+              {
+                address_space_bytes: FIRMWARE_LIMITS.addressSpaceBytes,
+                file_bytes: fileSizeBytes,
+                cpu_seconds: FIRMWARE_LIMITS.cpuSeconds,
+              },
+              context.command,
+            ),
+            ...context.args,
+          ],
     expectedCommand: null,
     runId,
     cwd: context.cwd,
@@ -294,6 +271,7 @@ export const runFirmwareCommand = async (context: {
       OPENBLAS_NUM_THREADS: "1",
       RAYON_NUM_THREADS: "1",
       NO_COLOR: "1",
+      ...(context.limiterProbe === true ? { LC_ALL: "C", LANG: "C" } : {}),
     },
   }).catch((cause: unknown) => {
     const cancellation = processInspectionCancellationError(cause, operation);
@@ -321,19 +299,21 @@ export const runFirmwareCommand = async (context: {
     !(context.acceptReportedExtractionFailure === true && code === 1);
   const completedFailure = (snapshot: ProviderProcessSnapshot) => {
     if (isFailedExit(snapshot.exitCode)) {
+      const capturedOutput = capturedProviderOutput(snapshot);
       const signalLimit = firmwareSignalLimitError(
         operation,
         snapshot.signal,
         fileSizeBytes,
         fileSizeAdjustable,
-        capturedProviderOutput(snapshot),
+        capturedOutput,
       );
       if (signalLimit !== undefined) return signalLimit;
       return new ProviderAdapterError(engine, operation, {
+        capturedOutput,
         diagnostics: {
           reason:
             "Tool failed; inspect exit status and stderr for format, dependency, sandbox or resource-limit failures",
-          ...capturedProviderOutput(snapshot),
+          ...capturedOutput,
         },
         remediationAction: `Inspect exit status and stderr for format, dependency, sandbox, or resource-limit failures. ${firmwareProcessLimitRecovery(fileSizeBytes, fileSizeAdjustable)} A format or dependency failure is not repaired by changing analysis_timeout_ms.`,
       });
@@ -356,7 +336,7 @@ export const runFirmwareCommand = async (context: {
       onDiagnostic: (event) => {
         if (event.type === "output" && event.truncated === true) {
           diagnosticTruncated = true;
-          if (!diagnosticController.signal.aborted)
+          if (!isAborted(diagnosticController.signal))
             diagnosticController.abort(
               new DOMException(
                 "Firmware diagnostic capture budget exceeded",

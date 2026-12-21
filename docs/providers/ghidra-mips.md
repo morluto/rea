@@ -44,10 +44,11 @@ limitation in Evidence, never a declared fact; floating-point ABI semantics
 stay unverified. Ghidra's own header auto-selection picks a 64-bit language
 for exactly these files, so the lane pins `-processor MIPS:<LE|BE>:32:default`
 through a `provider-pinned` profile selection and checks the
-bridge-reported `language_id` after import. A caller-selected
-`REA_GHIDRA_LANGUAGE_ID`/`REA_GHIDRA_COMPILER_SPEC_ID` still wins over the
-pin; combining the pinned profile with an environment override is a typed
-refusal. An inspection that could not examine
+bridge-reported `language_id` after import. On a fresh open, an explicit
+`REA_GHIDRA_LANGUAGE_ID` selects a configured profile, with
+`REA_GHIDRA_COMPILER_SPEC_ID` when supplied. If the target already has a pinned
+profile, reopen it to resolve a new profile after changing the environment
+override. An inspection that could not examine
 every ABI declaration source does not establish the recordless admission
 (target opening refuses a carved ELF whose section table extends past the
 captured bytes, except for the recordless legacy `ET_EXEC` carve described

@@ -1,9 +1,13 @@
-import { unescapeJsonPointerToken } from "../domain/jsonPointer.js";
+import {
+  jsonPointerSyntaxProblem,
+  jsonPointerTokens,
+} from "../domain/jsonPointer.js";
 import { isRecord } from "../kernel/isRecord.js";
 import {
   schemaArrays,
   schemaChildren,
   schemaMaps,
+  schemaPointerSteps,
 } from "./jsonSchemaKeywords.js";
 
 type SchemaObject = Readonly<Record<string, unknown>>;
@@ -289,11 +293,11 @@ const resolveLocalReference = (
   if (fragment === "") return { kind: "target", value: scope.root, path: [] };
   if (!fragment.startsWith("/")) return { kind: "anchor" };
   let value: unknown = scope.root;
-  const path: string[] = [];
-  for (const token of fragment.slice(1).split("/")) {
-    if (/~(?:[^01]|$)/u.test(token))
-      return { kind: "unresolved", reason: "pointer" };
-    const key = unescapeJsonPointerToken(token);
+  if (jsonPointerSyntaxProblem(fragment) !== null)
+    return { kind: "unresolved", reason: "pointer" };
+  const path = jsonPointerTokens(fragment);
+  let steps: ReturnType<typeof schemaPointerSteps> | undefined;
+  for (const [index, key] of path.entries()) {
     if (
       value === null ||
       typeof value !== "object" ||
@@ -301,9 +305,12 @@ const resolveLocalReference = (
       (Array.isArray(value) && !/^(?:0|[1-9][0-9]*)$/u.test(key))
     )
       return { kind: "unresolved", reason: "pointer" };
-    if (value !== scope.root && isRecord(value) && "$id" in value)
-      return { kind: "unresolved", reason: "resource-boundary" };
-    path.push(key);
+    if (value !== scope.root && isRecord(value) && "$id" in value) {
+      steps ??= schemaPointerSteps(path);
+      const step = steps[index - 1];
+      if (step?.kind !== "keyword" || !schemaMaps.has(step.keyword))
+        return { kind: "unresolved", reason: "resource-boundary" };
+    }
     value = Reflect.get(value, key);
   }
   return { kind: "target", value, path };

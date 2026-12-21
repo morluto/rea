@@ -13,6 +13,7 @@ import { pathToFileURL } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
+import { npmInvocation } from "../../../scripts/lib/npm-invocation.mjs";
 import { execFileOutput } from "../../../src/process/ExecFileOutput.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { copyScriptsWithImports } from "../../support/scriptImportClosure.js";
@@ -100,6 +101,57 @@ const tracedTestCommand = (root: string, ...arguments_: string[]) =>
   );
 
 describe("development test runner comparison base", () => {
+  it("forwards the comparison base and dry run through check:changed", async () => {
+    const root = await fixture();
+    const base = (await git(root, "rev-parse", "HEAD")).stdout.trim();
+    await git(root, "branch", "comparison");
+    await writeFile(join(root, "src/value.ts"), "export const value = 2;\n");
+    await git(root, "add", "src/value.ts");
+    await commit(root, "change dependency");
+    const { scripts }: { scripts: Record<string, string> } = JSON.parse(
+      await readFile("package.json", "utf8"),
+    );
+    await writeFile(
+      join(root, "package.json"),
+      JSON.stringify({
+        type: "module",
+        scripts: {
+          "check:changed": scripts["check:changed"],
+          "test:changed": scripts["test:changed"],
+          "check:fast": "node fast-check.mjs",
+        },
+      }),
+    );
+    await writeFile(
+      join(root, "fast-check.mjs"),
+      'import { writeFileSync } from "node:fs"; writeFileSync("checked.txt", "ran");',
+    );
+
+    const npm = npmInvocation(
+      [
+        "--silent",
+        "run",
+        "check:changed",
+        "--",
+        "--base",
+        "comparison",
+        "--dry-run",
+      ],
+      process.env,
+    );
+    const { stdout } = await run(root, npm.command, npm.arguments);
+    expect(JSON.parse(stdout)).toMatchObject({
+      base: "comparison",
+      baseCommit: base,
+      dryRun: true,
+      vitestArguments: expect.arrayContaining([`--changed=${base}`]),
+    });
+    expect(await readFile(join(root, "checked.txt"), "utf8")).toBe("ran");
+    await expect(lstat(join(root, "selected.txt"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
   it("keeps Git diagnostics out of the changed-test revision", async () => {
     const root = await fixture();
     const head = (await git(root, "rev-parse", "HEAD")).stdout.trim();

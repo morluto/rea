@@ -2,7 +2,7 @@
 
 REA exposes Frida device and process discovery, attach or spawn sessions, and caller-authored JavaScript instrumentation through the CLI and MCP. The Node bindings are an optional package dependency and load only when a Frida operation runs. REA does not install Frida server on a target.
 
-For remote devices, pass a host with an optional port (`host[:port]`; bracket IPv6 addresses) and any token, certificate, origin, or keepalive options on that operation. The keepalive interval is measured in seconds, matching Frida Core 17.23.2. Authentication values are held only for the active call or session and are excluded from Evidence. Do not embed credentials in the endpoint address.
+For remote devices, pass a host with an optional port (`host[:port]`; bracket IPv6 addresses) and any token, certificate, origin, or keepalive options on that operation. The keepalive interval is measured in seconds, matching Frida Core 17.31.1, the version of the pinned optional `frida` binding. Authentication values are held only for the active call or session and are excluded from Evidence. Do not embed credentials in the endpoint address.
 
 MCP exposes `list_frida_devices`, `list_frida_processes`, `start_frida_session`, `load_frida_script`, `resume_frida_session`, `unload_frida_script`, `frida_session_status`, and `close_frida_session`. A spawned process starts paused so scripts can load first. Closing unloads session scripts and detaches. If cleanup fails, the session remains available for cleanup retry but refuses new script loads and resume requests. If a spawn remains paused, REA resumes it only after script cleanup or session detach confirms the instrumentation is released; if both cleanup paths fail, the target stays paused and the cleanup error is retained. REA never kills the target. MCP sessions end with the server process. A script file `path` over MCP must be absolute, because the server's working directory is not the caller's. The one-shot CLI command `instrument-with-frida` accepts one inline script or script file (`--script-file` resolves a relative path against the CLI's working directory), observes messages for a bounded duration, and returns Evidence with the source hash and captured messages.
 
@@ -16,7 +16,31 @@ exits can shift rows between pages.
 
 `instrument-with-frida --json` returns the Evidence record directly, matching MCP; the session cleanup observation is at `normalized_result.cleanup_error`. If final provider cleanup fails or cancellation arrives during it, the typed error retains completed Evidence in `details.partial_observation`. Discovery commands retain their device or process report in the same field.
 
-For state and capture-coverage checks, pass `{"session_id":"SESSION_ID","detail":"summary"}` to `frida_session_status`. Each call reads the observed session state and retains the complete observation. The reply is an `inspect_analysis_view` Evidence summary with the session identity, state, scripts, `messages_retained`, and `messages_truncated`; message payloads remain in its `parent_evidence_id`. The count covers retained queued messages, not every target event. Omitted `detail` or `detail=complete` preserves the existing complete reply.
+For state and capture-coverage checks, pass `{"session_id":"SESSION_ID","detail":"summary"}` to `frida_session_status`. Each call reads the observed session state and retains the complete observation. The reply is an `inspect_analysis_view` Evidence summary with the session identity, state, scripts, `messages_retained`, and `messages_truncated`; message payloads remain in its `parent_evidence_id`. The count covers retained queued messages, not every target event.
+
+The `detail` choice controls delivery only, not how much state is observed:
+
+- `summary` retains the complete observation and returns the summary above.
+- `complete` requests the full observation inline, including its message
+  payloads, even when it exceeds the agent result budget. The MCP transport
+  limit still applies.
+- Omitted returns the complete observation inline when it fits the
+  [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
+  Larger observations can use a retained summary when the session offers
+  Evidence retention and paging. The reply is `{"summary": ..., "delivery": ...}`
+  when that summary fits the budget and can be retained. `summary` is the same
+  summary view. `delivery.next` is
+  the `inspect_analysis_view` call that pages the complete observation, and
+  `delivery` also reports `evidence_id`, `budget_bytes` and `complete_bytes`.
+  If the summary itself exceeds the budget or cannot be retained, MCP returns
+  a `resource_constraint` error instead; `details.reported_limits.agent_budget`
+  carries the same `next` paging call and the complete observation remains
+  retained.
+
+The status is historical: paging or exporting its retained Evidence does not
+query the live session again. Call `frida_session_status` again for current
+state, and export the complete parent before the server closes if its message
+payloads must survive the session.
 
 When `state` is `detached`, the reply includes `detachment.reason`, Frida's reason for the detach: `application-requested`, `process-replaced`, `process-terminated`, `connection-terminated`, or `device-lost`. It is `unobserved` when the session was detached but Frida delivered no reason. When the target crashed, `detachment.crash_summary` carries Frida's one-line crash summary. A detached session refuses new scripts and resumes; read its remaining messages with `frida_session_status`, then release it with `close_frida_session`.
 
@@ -32,7 +56,7 @@ A summary's selected fields look like this (excerpt):
 }
 ```
 
-Use `get_evidence_bundle` with `detail="summary"` and `filters={"evidence_id":"PARENT_ID"}` to discover parent metadata without message payloads. Filters apply only to summary delivery. Use `export_evidence_bundle` for the complete canonical bundle, then select the record whose `evidence_id` matches `normalized_result.parent_evidence_id` from the status summary. To use the existing CLI `inspect-analysis-view`, extract that record into a standalone Evidence JSON file and select it as an Evidence-file source with `view={"kind":"summary"}`. Reading retained Evidence does not refresh a live session or verify a process after exit or PID reuse.
+Use `get_evidence_bundle` with `detail="summary"` and `filters={"evidence_id":"PARENT_ID"}` to discover parent metadata without message payloads. Filters apply to `summary`, `records`, and `links` delivery; `complete` returns the canonical bundle and refuses filters. Use `export_evidence_bundle` for the complete canonical bundle, then select the record whose `evidence_id` matches `normalized_result.parent_evidence_id` from the status summary. To use the existing CLI `inspect-analysis-view`, extract that record into a standalone Evidence JSON file and select it as an Evidence-file source with `view={"kind":"summary"}`. Reading retained Evidence does not refresh a live session or verify a process after exit or PID reuse.
 
 Failed startup cleanup retains acquired Frida handles, including a paused spawn that has not attached, for later cleanup retries. Its remote connection stays leased until session detach and target resume complete. CLI commands await provider cleanup before returning; MCP retains these resources for cleanup when its server closes. Server shutdown stops admitting new Frida operations and waits for admitted startup, discovery, and queued work before releasing their resources. A failed cleanup remains reported and can be retried by closing the server again, rather than treating an unregistered session as fully released.
 

@@ -240,6 +240,166 @@ it.each([
   },
 );
 
+it.each([
+  { name: "nonzero auxiliary gap", fill: 0x5a, status: "unknown" },
+  { name: "verified NUL auxiliary gap", fill: 0, status: "complete" },
+])(
+  "accounts for a $name without losing stored facts",
+  async ({ fill, status }) => {
+    const gap = 4096;
+    const auxiliarySize =
+      Math.ceil(
+        (SAMPLE_PUBLIC_KEY.length + SAMPLE_PUBLIC_KEY_METADATA.length + gap) /
+          64,
+      ) * 64;
+    const built = buildAndroidVbmeta({
+      publicKey: SAMPLE_PUBLIC_KEY,
+      publicKeyMetadata: SAMPLE_PUBLIC_KEY_METADATA,
+      header: {
+        auxiliaryDataBlockSize: auxiliarySize,
+        descriptorsOffset:
+          SAMPLE_PUBLIC_KEY.length + SAMPLE_PUBLIC_KEY_METADATA.length + gap,
+        descriptorsSize: 0,
+      },
+    });
+    const bytes = Buffer.alloc(256 + auxiliarySize, fill);
+    built.copy(bytes, 0);
+    const snapshot = await scanCanonicalArtifactInventory(
+      await writeCarrier("auxiliary-gap.img", bytes),
+    );
+    expect(snapshot.coverage.status).toBe(status);
+    expect(
+      snapshot.occurrences.find((row) => row.logical_path === "public_key"),
+    ).toMatchObject({
+      source_location: { length: SAMPLE_PUBLIC_KEY.length },
+    });
+    if (status === "unknown")
+      expect(snapshot.limitations.join(" ")).toContain(
+        `${String(auxiliarySize - SAMPLE_PUBLIC_KEY.length - SAMPLE_PUBLIC_KEY_METADATA.length)} byte(s) in 1 range(s), the first at file offset ${String(256 + SAMPLE_PUBLIC_KEY.length + SAMPLE_PUBLIC_KEY_METADATA.length)}, inside the vbmeta auxiliary block`,
+      );
+    else
+      expect(snapshot.limitations).toEqual([
+        "Android vbmeta inventory exposes the authentication block, public key, public key metadata, and decoded descriptors as stored children. AVB footers on partition images other than boot images are out of scope.",
+        ANDROID_VBMETA_LIMITATIONS.untrusted,
+        ANDROID_VBMETA_LIMITATIONS.unverified,
+      ]);
+  },
+);
+
+it("reports unknown coverage for overlapping auxiliary ranges", async () => {
+  const bytes = buildAndroidVbmeta({
+    publicKey: SAMPLE_PUBLIC_KEY,
+    publicKeyMetadata: SAMPLE_PUBLIC_KEY_METADATA,
+    header: { publicKeyMetadataOffset: 0 },
+  });
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeCarrier("auxiliary-overlap.img", bytes),
+  );
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations.join(" ")).toContain(
+    "1 declared vbmeta auxiliary range(s), the first at file offset 256, overlap bytes already claimed by another declared auxiliary range.",
+  );
+  expect(snapshot.occurrences.map((row) => row.logical_path)).toContain(
+    "public_key",
+  );
+});
+
+it.each([
+  {
+    name: "nonzero authentication gap and tail",
+    fill: 0x5a,
+    status: "unknown",
+  },
+  {
+    name: "verified NUL authentication gap and tail",
+    fill: 0,
+    status: "complete",
+  },
+])(
+  "accounts for a $name without losing stored facts",
+  async ({ fill, status }) => {
+    const auth = Buffer.alloc(128, fill);
+    auth.fill(0x11, 0, 32);
+    auth.fill(0x22, 48, 64);
+    const built = buildAndroidVbmeta({
+      publicKey: SAMPLE_PUBLIC_KEY,
+      header: {
+        authenticationDataBlockSize: 128,
+        hashOffset: 0,
+        hashSize: 32,
+        signatureOffset: 48,
+        signatureSize: 16,
+      },
+    });
+    const bytes = Buffer.concat([
+      built.subarray(0, 256),
+      auth,
+      built.subarray(256),
+    ]);
+    const snapshot = await scanCanonicalArtifactInventory(
+      await writeCarrier("authentication-gap.img", bytes),
+    );
+    expect(snapshot.coverage.status).toBe(status);
+    expect(
+      snapshot.occurrences.find(
+        (row) => row.logical_path === "authentication_block",
+      ),
+    ).toMatchObject({ source_location: { length: 128 } });
+    if (status === "unknown")
+      expect(snapshot.limitations.join(" ")).toContain(
+        "80 byte(s) in 2 range(s), the first at file offset 288, inside the vbmeta authentication block",
+      );
+    else
+      expect(snapshot.limitations).toEqual([
+        "Android vbmeta inventory exposes the authentication block, public key, public key metadata, and decoded descriptors as stored children. AVB footers on partition images other than boot images are out of scope.",
+        ANDROID_VBMETA_LIMITATIONS.untrusted,
+        ANDROID_VBMETA_LIMITATIONS.unverified,
+      ]);
+  },
+);
+
+it("reports unknown coverage for overlapping authentication ranges", async () => {
+  const bytes = buildAndroidVbmeta({
+    hash: Buffer.alloc(32, 0x11),
+    signature: Buffer.alloc(32, 0x22),
+    header: {
+      authenticationDataBlockSize: 64,
+      hashOffset: 0,
+      hashSize: 32,
+      signatureOffset: 16,
+      signatureSize: 32,
+    },
+  });
+  bytes.fill(0xab, 256, 256 + 48);
+  bytes.fill(0, 256 + 48, 256 + 64);
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeCarrier("authentication-overlap.img", bytes),
+  );
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations).toEqual([
+    "Android vbmeta inventory exposes the authentication block, public key, public key metadata, and decoded descriptors as stored children. AVB footers on partition images other than boot images are out of scope.",
+    "1 declared vbmeta authentication range(s), the first at file offset 272, overlap bytes already claimed by another declared authentication range.",
+    ANDROID_VBMETA_LIMITATIONS.untrusted,
+    ANDROID_VBMETA_LIMITATIONS.unverified,
+  ]);
+});
+
+it("reports complete coverage for a zero-padded authentication block with a zero-size signature", async () => {
+  const bytes = buildAndroidVbmeta({
+    hash: Buffer.alloc(32, 0x11),
+    header: { signatureOffset: 16, signatureSize: 0 },
+  });
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeCarrier("authentication-zero-sig.img", bytes),
+  );
+  expect(snapshot.coverage.status).toBe("complete");
+  expect(snapshot.limitations).toEqual([
+    "Android vbmeta inventory exposes the authentication block, public key, public key metadata, and decoded descriptors as stored children. AVB footers on partition images other than boot images are out of scope.",
+    ANDROID_VBMETA_LIMITATIONS.untrusted,
+    ANDROID_VBMETA_LIMITATIONS.unverified,
+  ]);
+});
+
 it.each([0, 1])(
   "bounds optional padding reads at the selected allowance plus %i",
   async (extra) => {

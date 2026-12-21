@@ -5,10 +5,7 @@ import { afterAll, expect, it } from "vitest";
 
 import { DEB_PACKAGE_TOOL_CONTRACTS } from "../../../src/contracts/deb/debPackageToolContracts.js";
 import { debPackageSchema } from "../../../src/domain/deb/debPackage.js";
-import {
-  debPackageFixture,
-  notArBytes,
-} from "../../../src/deb/DebPackage.fixture.js";
+import { debPackageFixture } from "../../../src/deb/DebPackage.fixture.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
@@ -20,6 +17,7 @@ import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
+// distinct-adapter: Acceptance checks packaged CLI/MCP parity. This suite checks schemas, absolute paths, partial results, and retained paging.
 const debContract = DEB_PACKAGE_TOOL_CONTRACTS.find(
   (item) => item.name === "inspect_deb_package",
 );
@@ -148,49 +146,6 @@ it("delivers the parsed control facts when data.tar is refused", async () => {
         },
       },
     });
-  } finally {
-    await close();
-  }
-});
-
-it("refuses malformed ar bytes and inspects xz-compressed members", async () => {
-  const { client, close } = await connect();
-  try {
-    const root = await createTestTempDirectory("rea-deb-mcp-refuse-");
-    const malformed = join(root, "not.deb");
-    const xz = join(root, "hello.xz.deb");
-    await writeFile(malformed, notArBytes());
-    await writeFile(
-      xz,
-      debPackageFixture({
-        controlCompression: "xz",
-        dataCompression: "xz",
-      }),
-    );
-    const invalid = await client.callTool({
-      name: "inspect_deb_package",
-      arguments: { path: malformed },
-    });
-    expect(parseMcpToolError(invalid).error).toMatchObject({
-      code: "unsupported_target",
-      details: {
-        operation: "inspect_deb_package",
-        failure_kind: "malformed",
-        format: "deb",
-      },
-    });
-    const inspected = await client.callTool({
-      name: "inspect_deb_package",
-      arguments: { path: xz },
-    });
-    expect(inspected.isError, JSON.stringify(inspected.content)).not.toBe(true);
-    const evidence = completeDebEvidenceSchema.parse(
-      inspected.structuredContent,
-    );
-    expect(evidence.normalized_result.control?.package).toBe("hello");
-    expect(
-      evidence.normalized_result.ar.members.map((member) => member.name),
-    ).toEqual(["debian-binary", "control.tar.xz", "data.tar.xz"]);
   } finally {
     await close();
   }

@@ -20,7 +20,6 @@ import {
   elfHeaderTableBatches,
   readElfTableDeclarations,
 } from "../../domain/elfDeclaredRanges.js";
-import { requireElfMagic } from "../../domain/elfFixedHeader.js";
 import {
   elfHashEntryLayout,
   readElfGnuHashSymbolCountSteps,
@@ -883,7 +882,6 @@ const parseElfDependenciesCore = function* (
     Math.min(fileSize, 64),
     "ELF header",
   );
-  requireElfMagic(headerBytes);
   const declarations = readElfTableDeclarations(headerBytes, fileSize);
   let declaration = declarations.next();
   while (!declaration.done) {
@@ -892,7 +890,15 @@ const parseElfDependenciesCore = function* (
       yield* readElfRange(fileSize, offset, size, "ELF extended section zero"),
     );
   }
-  if (!declaration.value.ok) return fail(declaration.value.error);
+  if (!declaration.value.ok) {
+    const { error } = declaration.value;
+    if (typeof error === "string") return fail(error);
+    if (error.failure.kind === "unrecognized")
+      throw new BinaryFormatFailure("unrecognized", error.message, {
+        format: "native-binary",
+      });
+    throw error;
+  }
   const { header, programs, sections } = declaration.value.value;
   const type = header.type;
   if (type === ET_REL)

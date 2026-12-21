@@ -953,7 +953,7 @@ describe("Pi project-scoped fallback on sibling servers", () => {
       config_path: client?.configPath,
     });
     expect(piStatus?.remediation).toContain(
-      "Run rea setup to refresh this registration",
+      "Run rea setup --client pi to add the REA registration",
     );
   });
 });

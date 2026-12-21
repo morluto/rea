@@ -141,7 +141,9 @@ describe("address navigation refusal alternatives", () => {
         if (operation === "procedure_assembly" && failAssembly) {
           failAssembly = false;
           return Promise.resolve(
-            err(new GhidraSessionError("protocol", "Malformed bridge reply")),
+            err(
+              GhidraSessionError.create("protocol", "Malformed bridge reply"),
+            ),
           );
         }
         return Promise.resolve(ok(ghidraFixtureResult(operation, input)));

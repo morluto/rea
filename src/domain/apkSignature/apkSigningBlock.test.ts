@@ -192,6 +192,41 @@ describe("APK signing block locator", () => {
     });
   });
 
+  it("reports a magic-bearing block footer cut before its 24 bytes as truncated", async () => {
+    const magic = [..."APK Sig Block 42"].map((character) =>
+      character.charCodeAt(0),
+    );
+    const bytes = Uint8Array.from(
+      new Bytes()
+        .raw([0, 1, 2, 3])
+        .raw(magic)
+        .u32(0x06054b50)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u16(0)
+        .u32(0)
+        .u32(20)
+        .u16(0).b,
+    );
+    const tail = await parseZipTail(bytes);
+    expect(tail.ok).toBe(true);
+    if (!tail.ok) return;
+    expect(tail.value.centralDirectoryOffset).toBe(20);
+    const block = await locateApkSigningBlock(bytes, tail.value);
+    expect(block.ok).toBe(false);
+    if (block.ok) return;
+    expect(block.error).toMatchObject({
+      failure: {
+        kind: "truncated",
+        format: "zip",
+        offset: 0,
+        field: "signing block footer",
+        extent: { availableBytes: 20, requiredBytes: 24 },
+      },
+    });
+  });
+
   it("flags a leading/trailing size mismatch as malformed", async () => {
     const bytes = apkWithBlock([
       { id: APK_BLOCK_ID.signatureV2, value: [1, 2, 3, 4] },
