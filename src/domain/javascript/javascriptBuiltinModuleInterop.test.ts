@@ -480,12 +480,13 @@ describe("Unproven builtin module interop", () => {
   it.each(["__importDefault", "__importStar"])(
     "settles a marked import promise returned unchanged by %s",
     (convert) => {
-      const source = (before: string, after = "") =>
+      const conversion = `${convert}(promise)`;
+      const source = (before: string, after = "", input = conversion) =>
         `${TYPESCRIPT_IMPORT_DEFAULT} ${TYPESCRIPT_5_9_IMPORT_STAR}
          async function read() {
            const promise = import("child_process");
            ${before}
-           const cp = await ${convert}(promise);
+           const cp = await ${input};
            ${after}
            cp.default.spawn = other;
            require("child_process").spawn("tool");
@@ -495,6 +496,13 @@ describe("Unproven builtin module interop", () => {
       expect(spawns(source("promise.__esModule = true;"))).toBe(0);
       expect(spawns(source("promise.__esModule = false;"))).toBe(1);
       expect(spawns(source("", "promise.__esModule = true;"))).toBe(1);
+      expect(spawns(source("patch(promise);"))).toBe(0);
+      expect(spawns(source("const alias = promise; patch(alias);"))).toBe(0);
+      expect(spawns(source("", "patch(promise);"))).toBe(1);
+      expect(spawns(source("", "", `(0, ${conversion})`))).toBe(1);
+      expect(spawns(source("patch(promise);", "", `(0, ${conversion})`))).toBe(
+        0,
+      );
     },
   );
 
@@ -553,6 +561,36 @@ describe("Unproven builtin module interop", () => {
     expect(calls("patch(Object.prototype);")).toBe(0);
     expect(calls("", "patch(Object.prototype);")).toBe(1);
   });
+
+  it.each(["__importDefault", "__importStar"])(
+    "checks the inherited Stream constructor marker for %s",
+    (convert) => {
+      const origins = (before: string, after = "") =>
+        analyzeCommonJsSemanticFixture(
+          `${TYPESCRIPT_IMPORT_DEFAULT} ${TYPESCRIPT_5_9_IMPORT_STAR}
+           ${before}
+           const ns = ${convert}(require("node:stream"));
+           ${after}
+           const saved = ns.default;
+           module.exports = saved;`,
+        ).bindings.find(({ name }) => name === "saved")?.provenance.origins;
+      const stream = [
+        {
+          specifier: "node:stream",
+          importedPath: [],
+          resolutionMode: "require",
+        },
+      ];
+      expect(origins("")).toEqual(stream);
+      expect(origins('require("events").prototype.__esModule = true;')).toEqual(
+        stream,
+      );
+      expect(origins("", 'require("events").__esModule = true;')).toEqual(
+        stream,
+      );
+      expect(origins('require("events").__esModule = true;')).toEqual([]);
+    },
+  );
 
   it.each([
     ["namespace read", "p.default.env.TOKEN"],

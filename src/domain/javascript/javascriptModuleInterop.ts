@@ -1101,16 +1101,38 @@ export const createSemanticModuleInterop = (
       ...members,
       "__esModule",
     ]);
+    const followsFreshRead = ({ node }: JavaScriptSemanticMemberEffect) =>
+      freshInScope &&
+      node !== undefined &&
+      semanticReadPrecedesEffectWithinActivation(
+        root,
+        node,
+        state.parentsByNode,
+      );
+    const settlesConversion = (node: t.Node | undefined): boolean => {
+      if (!t.isAwaitExpression(node)) return false;
+      for (
+        let parent = state.parentsByNode.get(call);
+        t.isExpression(parent) && !t.isFunction(parent);
+        parent = state.parentsByNode.get(parent)
+      ) {
+        if (parent === node) return true;
+      }
+      return false;
+    };
+    if (
+      effects.escapeMayPrecede(
+        (effect) =>
+          effect.node !== call &&
+          !settlesConversion(effect.node) &&
+          !followsFreshRead(effect),
+      )
+    )
+      return true;
     return effects.writes.some((effect) => {
       if (
         effects.superseded(effect) ||
-        (freshInScope &&
-          effect.node !== undefined &&
-          semanticReadPrecedesEffectWithinActivation(
-            root,
-            effect.node,
-            state.parentsByNode,
-          )) ||
+        followsFreshRead(effect) ||
         t.isUnaryExpression(effect.node, { operator: "delete" })
       )
         return false;

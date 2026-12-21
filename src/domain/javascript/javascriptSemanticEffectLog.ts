@@ -839,7 +839,9 @@ export const semanticBindingMemberWritesObservedAt = (
   readonly writes: readonly MemberWrite[];
   readonly replaced: boolean;
   readonly superseded: (effect: MemberWrite) => boolean;
-  readonly escapeMayPrecede: () => boolean;
+  readonly escapeMayPrecede: (
+    include?: (effect: MemberWrite) => boolean,
+  ) => boolean;
 } => {
   const { at, capturedAt, captured } = read;
   type PrefixReplacement = MemberWrite & {
@@ -936,11 +938,12 @@ export const semanticBindingMemberWritesObservedAt = (
     writes,
     replaced: replacement !== undefined,
     superseded,
-    escapeMayPrecede: () =>
+    escapeMayPrecede: (include) =>
       semanticSomeEffectPathCandidate(
         binding.escapedPaths,
         path,
-        (effect) => matches(effect) && !superseded(effect),
+        (effect) =>
+          matches(effect) && !superseded(effect) && include?.(effect) !== false,
       ),
   };
 };

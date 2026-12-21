@@ -463,10 +463,12 @@ const convertedModuleMayBeMarked = (
         observesPrototype,
       );
     });
+  const specifier = builtinNamespaceOrigin(origin).specifier;
   return (
     markerMayHaveChanged(origin.specifier) ||
-    (builtinNamespaceOrigin(origin).specifier === "process" &&
-      markerMayHaveChanged("events", ["prototype"]))
+    (specifier === "process" &&
+      markerMayHaveChanged("events", ["prototype"])) ||
+    (specifier === "stream" && markerMayHaveChanged("events"))
   );
 };
 
