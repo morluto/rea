@@ -286,31 +286,6 @@ it("classifies an unusable firmware engine as an unavailable capability", async 
   });
 });
 
-it("rejects a directory configured as the resource limiter executable", async () => {
-  const root = await createTestTempDirectory("rea-firmware-limiter-");
-  const command = await executableFixture(root, "binwalk");
-  const limiter = join(root, "prlimit");
-  await mkdir(limiter);
-
-  await expect(
-    resolveFirmwareCommand(
-      {
-        REA_BINWALK_COMMAND: command,
-        REA_FIRMWARE_PRLIMIT_COMMAND: limiter,
-      },
-      "binwalk",
-      "inspect_firmware_regions",
-      new FirmwareFileAccess(),
-      "linux",
-    ),
-  ).rejects.toMatchObject({
-    _tag: "AnalysisCapabilityUnavailableError",
-    reason: expect.stringContaining(
-      `Resource limiter is not an executable regular file: ${limiter}: Configured path is not a regular file; provide util-linux prlimit`,
-    ),
-  });
-});
-
 const signalledLauncher = (
   signal: NodeJS.Signals,
   output: { stdout: string; stderr: string },

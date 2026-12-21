@@ -29,6 +29,16 @@ that are neither `debian-binary`, `control.tar*`, nor `data.tar*` stay in
 with the same role is also listed in `extra_member_names`, is not decoded, and
 keeps coverage partial.
 
+If `coverage.status` is `partial` while `issues` and
+`ar.extra_member_names` are both empty, check `limitations` for bytes
+after the end marker inside `control.tar` or `data.tar`. For example,
+append a 512-byte block of zeros to a complete `data.tar` before
+packaging it. Changing two bytes in that block to nonzero values leaves
+the entry list and `coverage.examined_data_bytes` unchanged but makes
+coverage partial. The limitation names the affected tar and counts the
+two nonzero bytes, even though the entire block was examined.
+
+REA reads only the first paragraph of the `control` file. The resulting
 `control` holds Package, Version (epoch, upstream, revision), Architecture,
 Maintainer, Installed-Size, Section, Priority, Homepage, the Description
 synopsis, Source, Multi-Arch, and Essential. Relationship fields
@@ -37,15 +47,46 @@ Provides, and Enhances are parsed into groups of alternatives with version
 operators and architecture qualifiers. Missing optional fields stay `null`,
 not empty lists or empty strings.
 
-`conffiles` and `md5sums` report presence and line counts. Maintainer scripts
-(`preinst`, `postinst`, `prerm`, `postrm`, `config`) report only the
-interpreter line and byte length. Script text is not returned and is never
-executed. The `triggers` file is a dpkg directive list, not a maintainer
+If an expected dependency is missing, check for a blank line before
+`Depends`. For example, placing `Depends: libc6` directly after
+`Architecture: all` in the first paragraph lists `libc6` under
+`control.relationships.depends`. Insert an empty line between those fields
+and the same key becomes `null`. Both inspections can report `complete`
+coverage with no issues.
+
+`conffiles` and `md5sums` report presence and counts of lines that contain a
+non-whitespace character; blank and whitespace-only lines are not counted.
+Maintainer scripts (`preinst`, `postinst`, `prerm`, `postrm`, `config`) report
+only the interpreter line and byte length. Script text is not returned and is
+never executed. The `triggers` file is a dpkg directive list, not a maintainer
 script, so it is not counted here.
 
 `data_entries` inventories data.tar paths with type, mode, size, owner, and
 symlink or hardlink target. `md5sums_cross_check` compares listed md5sums
-paths to file entries in that inventory; it does not hash file contents.
+paths to regular files and hard links in that inventory. It skips symbolic
+links and does not hash file contents.
+
+For example, suppose `md5sums` lists `usr/bin/tool` and `usr/bin/alias`.
+The data archive contains the regular file `tool` and an alias pointing
+to it. Both paths appear in `data_entries` and coverage can be `complete`
+in either case.
+
+| Alias type | `listed` | `present` | `missing_from_inventory` |
+| ---------- | -------- | --------- | ------------------------ |
+| `hardlink` | 2        | 2         | 0                        |
+| `symlink`  | 2        | 1         | 1                        |
+
+If the cross-check reports a missing path that you can see in the
+inventory, check the entry's `type` before looking for missing data.
+
+When `md5sums_cross_check` is `null`, check `control.md5sums` before
+interpreting the result. A missing file has `present: false` and
+`count: null`. A file with invalid UTF-8 has `present: true` and
+`count: null`, with `partial` coverage and a `malformed` issue for `md5sums`.
+
+An empty, readable `md5sums` has `count: 0` and still produces a cross-check.
+For example, with two regular files in the data inventory, `listed` is 0
+and `missing_from_md5sums` is 2 even when coverage is `complete`.
 
 gzip, Zstandard, xz, and uncompressed control/data members are decoded
 in-process. xz uses `@napi-rs/lzma` under the same `max_control_bytes` and
@@ -78,12 +119,14 @@ and returns complete Evidence when `detail` is omitted.
 
 ## Failed inspection
 
-A file that is not a Debian ar archive, a member whose declared size runs past
-EOF, or a tar header whose checksum fails reports `unsupported_target` with
-a `failure_kind` of `malformed` or `truncated`. Members and control facts
+A file that is not a Debian ar archive or a tar header whose checksum fails
+reports `unsupported_target` with a `failure_kind` of `malformed` or
+`truncated`. A member extending past EOF normally reports `truncated`,
+but a BSD inline name can hit its size limit first. Members and control facts
 already parsed stay on the refusal as partial diagnostics. A per-file pax
 header, GNU long name or long link with no following member also reports
-`malformed` and retains the preceding entries.
+`malformed` and retains the preceding entries, and so does a second one of the
+same type before the member they describe.
 
 For an early `truncated` failure, check `details.reason` to see whether the
 reader reached the first member. A file containing only `!<arch>` lacks
@@ -96,6 +139,19 @@ the first member header is truncated. In that case
 `details.diagnostics.partial.ar` records the complete magic and an empty
 `members` list. Recover the complete package before interpreting that list.
 
+For example, append a fourth ar member header after `debian-binary`,
+`control.tar.gz` and `data.tar.gz`. Set the member size equal to the BSD
+inline name length and keep just one byte after the header.
+
+- With `#1/4096`, `inspect-deb-package --json` reports `unsupported_target`
+  with `details.failure_kind: "truncated"`.
+- With `#1/4097`, REA reports `resource_constraint` before checking the extent.
+  Check `details.reported_limits.boundary` for `ar_member_name_bytes`.
+  Increasing `--max-ar-members` cannot raise the fixed name limit.
+
+Both refusals retain the first three names in
+`details.diagnostics.partial.ar.members`.
+
 A bzip2 or lzma control or data member is `unsupported_target`. An xz member
 whose native decoder cannot load on this platform is the same refusal. Truncated
 or corrupt xz reports `unsupported_target`. Earlier ar members and a successfully
@@ -106,15 +162,26 @@ Caller-selected budgets (`max_file_bytes`, `max_ar_members`,
 `max_data_bytes`) fail as `resource_constraint` when exceeded and name the
 option that may move.
 
+For `max_data_bytes`, budget for the entire decompressed tar stream,
+including headers and padding. Neither the compressed ar member size nor
+the sum of extracted file sizes gives this number. For example, a
+101-byte `data.tar.gz` can expand to a 10,240-byte tar containing one
+2,048-byte file. In this example `--max-data-bytes 10239` still fails.
+This command allows the full stream for that package.
+
+```sh
+rea inspect-deb-package ./demo.deb --max-data-bytes 10240 --json
+```
+
 Fixed reader allowances (4096 bytes for one resolved ar member name, 8 PAX
-or GNU extension headers before one tar entry, 65,536 relationship
+or GNU extension headers, global PAX headers included, before one tar entry, 65,536 relationship
 alternatives across the control file) also fail as `resource_constraint`, not
 as invalid input, with the partial report attached. No request option raises
 them.
 
 ## Relationship to other tools
 
-- `inspect_artifact` recognizes a `.deb` and routes it to
-  `inspect_deb_package` without decoding Debian control or data.tar contents.
+- `inspect_artifact` recognizes a `.deb` and recommends
+  `inspect_deb_package` for the control metadata and `data.tar` inventory.
 - Desktop capture of an installed package through `dpkg-deb` is a different
   authority: this reader never launches `dpkg` and never installs the archive.

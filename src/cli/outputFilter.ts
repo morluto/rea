@@ -81,7 +81,7 @@ const parsePath = (
       rawEnd !== undefined && rawEnd.trim() !== "" && end === undefined;
     if (invalidStart || invalidEnd) return err({ kind: "invalid_slice_bound" });
     const isIndex = bounds.length === 1 && rawStart.trim() !== "";
-    if (isIndex && !legacyStart && !Number.isInteger(start))
+    if (isIndex && (!Number.isFinite(start) || /\.0*[1-9]/u.test(rawStart)))
       return err({ kind: "invalid_array_index" });
     segments.push(
       isIndex

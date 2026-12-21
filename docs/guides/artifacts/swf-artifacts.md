@@ -3,8 +3,18 @@
 Use `inspect-artifact` or `inspect_artifact` to read a local SWF container and
 list its top-level binary-data payloads. The reader recognizes FWS (stored),
 CWS (zlib), and ZWS (LZMA) by their signatures. It inventories FWS and CWS.
-If inspection fails, check `details.failure_kind` in the
-`inspect-artifact --json` error before choosing a replacement.
+If inspection fails, check `details.format` before interpreting
+`details.failure_kind` in the `inspect-artifact --json` error. A
+`.swf` extension cannot identify a movie from a single byte.
+
+For example, if the entire file is the ASCII letter `F`, the truncated
+header diagnostic names `ntfs-mft`. A lone `C` selects
+`android-ota-payload`, and a lone `Z` returns
+`details.constraint: "file_format_rejected"`. None of these results
+establishes what the original file contained. Recover more bytes from
+the source before choosing a reader.
+
+For `details.format: "swf"`, use the failure kind to decide what to retrieve.
 
 - `truncated` means the reader ran out of bytes. REA checks the eight-byte
   file header before refusing LZMA compression. Even a file containing only
@@ -52,11 +62,22 @@ script tags, without decoding bytecode or nested sprite timelines.
 
 Each top-level `DefineBinaryData` payload has its own occurrence, with its
 character ID, matching `SymbolClass` names and normalized offsets. Logical
-paths use the character ID. A payload starting with a SWF signature gets a
-`.swf` suffix and reports the observed signature. Other payloads get `.bin`.
-Extract a selected candidate and inspect it separately to validate its
-structure. Artifact comparison compares SymbolClass names at matching
-logical paths.
+paths use the character ID. Artifact comparison compares SymbolClass names
+at matching logical paths.
+
+The `.swf` suffix requires all three signature bytes. A two-byte prefix
+can still identify a truncated SWF when inspected separately. For example,
+a movie containing these two payloads can have complete inventory coverage.
+
+| Payload bytes | Logical path        | `format_metadata.nested_swf_signature` |
+| ------------- | ------------------- | -------------------------------------- |
+| `FW`          | `binary-data/1.bin` | `null`                                 |
+| `FWS`         | `binary-data/2.swf` | `"FWS"`                                |
+
+After extraction, `inspect-artifact` reports both files as truncated SWF
+headers with eight bytes required. The same distinction applies to
+`CW` and `CWS`, and to `ZW` and `ZWS`. If you are looking for incomplete
+movies, include short `.bin` members in your search.
 
 Equal payloads with different character IDs can share a digest and still
 have distinct paths such as `binary-data/7.bin` and `binary-data/8.bin`.
@@ -66,12 +87,46 @@ check each tag's six-byte header inside the tag body. The first two bytes
 must give a nonzero little-endian ID unique among these tags, and the
 remaining four reserved bytes must be zero.
 
+Reusing an ID in `SymbolClass` has a different effect. Suppose one
+`DefineBinaryData` tag declares ID 7 and stores the text `data`. A
+`SymbolClass` tag before it associates ID 7 with `First`, and another
+after it associates ID 7 with `Other`. Look for one occurrence at
+`binary-data/7.bin` with `format_metadata.symbol_names` equal to
+`["First", "Other"]`.
+
+Both tags count toward `artifact_limits.swf.symbol_bytes`. Each payload
+uses two bytes for the count, two for the ID and six for the name and
+its terminating NUL. This example requires 20 bytes even though the
+names contain only ten letters.
+
 The inventory retains the SHA-256 of the original file and a separate
 `normalized_sha256` of its FWS representation. Equivalent FWS and CWS files
 share the normalized digest. Normalized offsets include the eight-byte
 header. Only FWS payloads also have a physical `source_location` in the
 original file. Extraction writes the payload bytes as held in the tag,
 independent of the outer container's compression.
+
+## Follow a character ID into an embedded movie
+
+Character IDs are local to each movie. Suppose the outer movie lists
+`binary-data/7.swf`. Its inventory can be complete without listing the
+embedded movie's own payloads. Set `outer_id` to the occurrence ID for
+that path and extract it into a fresh directory.
+
+```sh
+rea extract-artifact ./movie.swf --occurrence-id "$outer_id" --output-root "$PWD/selected-swf" --json
+rea inspect-artifact ./selected-swf/binary-data/7.swf --detail complete --json
+```
+
+The second inventory can list `binary-data/7.bin`. Both movies use ID 7
+without a duplicate in either movie. Set `inner_id` to the occurrence ID
+from the second inventory and use the extracted movie as the input.
+
+```sh
+rea extract-artifact ./selected-swf/binary-data/7.swf --occurrence-id "$inner_id" --output-root "$PWD/inner" --json
+```
+
+The payload is now at `./inner/binary-data/7.bin`.
 
 ## Limits
 

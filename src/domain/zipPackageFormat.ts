@@ -125,6 +125,40 @@ export const zipRecordShortfall = async (
   return undefined;
 };
 
+export const zipPackageTruncation = async (
+  prefix: Uint8Array,
+  fileSize: number,
+): Promise<
+  | {
+      readonly reason: string;
+      readonly extent: {
+        readonly availableBytes: number;
+        readonly requiredBytes: number;
+      };
+    }
+  | undefined
+> => {
+  const signature = zipSignatureShortfall(prefix, fileSize);
+  if (signature !== undefined)
+    return {
+      reason: "ends inside its four-byte ZIP signature",
+      extent: signature,
+    };
+  if (!hasZipSignature(prefix)) return undefined;
+  const record = await zipRecordShortfall(fileSize, (position, length) =>
+    Promise.resolve(prefix.subarray(position, position + length)),
+  );
+  return record === undefined
+    ? undefined
+    : {
+        reason: `ends inside its ${String(record.requiredBytes)}-byte ${record.label}`,
+        extent: {
+          availableBytes: record.availableBytes,
+          requiredBytes: record.requiredBytes,
+        },
+      };
+};
+
 export type PositionalRead = (
   position: number,
   length: number,

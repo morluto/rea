@@ -1,8 +1,9 @@
 const identifier = /[\p{ID_Start}$_#][\p{ID_Continue}$‌‍]*/uy;
 const number =
   /(?:0[xXbBoO][\da-fA-F_]+|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d+)?)n?/uy;
+const singlePunctuation = "{}()[];,:~@";
 const punctuator =
-  /\?\?=|\?\?|\?\.(?!\d)|\.\.\.|=>|[!=]==?|[<>]=?|&&=?|\|\|=?|\*\*=?|[-+*%&|^/]=|\+\+|--|[{}()[\];,.<>+\-*/%&|^!~?:=@]/uy;
+  /\?\?=|\?\?|\?\.(?!\d)|\.\.\.|=>|[!=]==?|[<>]=?|&&=?|\|\|=?|\*\*=?|[-+*%&|^/]=|\+\+|--|[.<>+\-*/%&|^!?=]/uy;
 
 const expressionKeywords = new Set([
   "await",
@@ -209,6 +210,9 @@ const wordPatterns = [
 ];
 
 const wordToken = (source, at) => {
+  const char = source[at];
+  if (singlePunctuation.includes(char))
+    return { kind: "punct", text: char, start: at };
   for (const [tokenKind, pattern] of wordPatterns) {
     pattern.lastIndex = at;
     if (pattern.test(source))
@@ -441,8 +445,11 @@ export const tokenize = (source) => scan(source, true);
  */
 export const blankComments = (
   source,
-  comments = scan(source, false).comments,
+  comments = source.includes("//") || source.includes("/*")
+    ? scan(source, false).comments
+    : [],
 ) => {
+  if (comments.length === 0) return source;
   const parts = [];
   let last = 0;
   for (const { text, end } of comments) {

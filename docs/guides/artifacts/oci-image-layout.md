@@ -11,22 +11,29 @@ registry.
 rea inspect-oci-image-layout /absolute/path/to/busybox.oci --json
 ```
 
-With `detail` omitted, the CLI returns the complete report inline when it
-fits the [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
-MCP uses the same budget when the session retains Evidence and offers
-`inspect_analysis_view` for paging. Other MCP sessions return complete
-Evidence subject to the transport limit.
-
-If the complete report exceeds the budget, a summary can be returned when it
-fits and can be retained. It includes layout identity, coverage, and counts
-of indexes, images, blobs, findings and limitations. If the summary is withheld,
-the CLI prints the delivery facts and MCP returns `resource_constraint` with
-the paging call at `details.reported_limits.agent_budget.next`.
+The summary includes layout identity, coverage, and counts of indexes,
+images, blobs, findings and limitations. The
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
+controls automatic delivery on the CLI and on MCP sessions with retention
+and paging.
 
 Follow `delivery.next` when present to page the retained report. If the CLI
 returns `delivery.retained: "not-retained"`, use `delivery.rerun.retained` to
-rerun and save the report, or `delivery.rerun.complete` to rerun and print it
-inline.
+rerun and save a new report, or `delivery.rerun.complete` to rerun and print
+it inline. Both commands read the layout again.
+
+If you saved the original JSON reply as `reply.json`, check whether a
+complete rerun produced the same Evidence before combining the results.
+
+```sh
+rea inspect-oci-image-layout ./busybox.oci --detail complete --json > rerun.json &&
+  jq -e --slurpfile original reply.json '.evidence_id == $original[0].delivery.evidence_id' rerun.json
+```
+
+A changed layer can leave `normalized_result.artifact.snapshot_sha256`
+unchanged. For example, replacing one byte of a verified layer while
+keeping its original filename and descriptors produces a `digest_mismatch`
+finding and a different Evidence ID. The check above then prints `false`.
 
 For explicit CLI summary delivery, combine `--detail summary` with
 `--evidence_output` to save the complete report as a bundle. Read it later
@@ -84,12 +91,38 @@ tree digest. Verified blob digests and mismatches remain in the report.
 size, platform (`os`, `architecture`, `variant`, `os_version`) and annotations
 such as `org.opencontainers.image.ref.name`.
 
-`images` lists each image manifest: config digest; config `architecture`, `os`,
-`variant`, `created`, `author`, `User`; Env names and values (set
-`include_env_values` to false to leave the values `null`);
-`Entrypoint`, `Cmd`, `WorkingDir`, `ExposedPorts`, `Volumes`, `Labels`,
-`StopSignal`; `rootfs.diff_ids`; `history` (`created_by`, `empty_layer`); and
-layers (media type, compressed size, digest, whether the blob is present).
+`images` lists each image manifest with its `digest`, `media_type` and
+`config_digest`, and the config's `architecture`, `os`, `variant`, `created`,
+`author`, `user`, `env` names and values (set `include_env_values` to false to
+leave the values `null`), `entrypoint`, `cmd`, `working_dir`, `exposed_ports`,
+`volumes`, `labels`, `stop_signal` and `rootfs_diff_ids`. Each entry also
+carries `history` (`created`, `created_by`, `empty_layer`, `comment`) and
+`layers` (media type, compressed size, digest, whether the blob is present).
+
+Check the config descriptor's media type when `architecture` and `os`
+are both `null`. A complete inventory can include a config blob that
+REA hashed without interpreting its contents.
+
+For example, take two manifests that reference the same JSON bytes
+declaring `architecture: "arm64"` and `os: "linux"`. With config media
+type `application/vnd.oci.image.config.v1+json`, those values appear
+in `images`. With `application/octet-stream`, both fields are `null`
+and `findings` includes `unknown_media_type` for the config digest.
+The `config_digest` stays the same and the blob reports `hashed: true`
+in both layouts. Check that finding before concluding that the config
+omits platform information.
+
+The following command omits environment values from the CLI report.
+
+```sh
+rea inspect-oci-image-layout ./busybox.oci --no-include-env-values --detail complete --json
+```
+
+This option applies only to `images[].env`. For example, an image with
+`BUILD_CHANNEL=staging` returns the name `BUILD_CHANNEL` and a null value.
+If the image also records `ENV BUILD_CHANNEL=staging` in
+`history[].created_by` or `staging` in a label, those strings remain visible.
+Review the full report before sharing it.
 
 Check `blobs[].referenced` before treating a file as unused. A value of
 `true` means REA found a reference. When the reference graph is incomplete,

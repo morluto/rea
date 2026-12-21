@@ -1,4 +1,4 @@
-import { access } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
 
 /**
@@ -8,13 +8,13 @@ import { resolve } from "node:path";
 export async function compiledRuntimeExists(packageRoot, paths) {
   for (const path of paths) {
     try {
-      await access(resolve(packageRoot, path));
+      if (!(await stat(resolve(packageRoot, path))).isFile()) return false;
     } catch (cause) {
       if (
         typeof cause === "object" &&
         cause !== null &&
         "code" in cause &&
-        cause.code === "ENOENT"
+        (cause.code === "ENOENT" || cause.code === "ENOTDIR")
       )
         return false;
       throw cause;

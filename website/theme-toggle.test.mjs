@@ -297,3 +297,405 @@ await test("restoring the same stored choice keeps a page-only theme", async (t)
   );
   assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
 });
+
+await test("the home page navigation is omitted from printed output", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  const body =
+    '<!doctype html><html lang="en"><head>' +
+    '<link rel="stylesheet" href="/assets/styles.css"></head><body>' +
+    '<main class="home-page"><details class="home-page-nav" data-home-nav open>' +
+    '<summary>On this page</summary><nav><a href="#setup">Set up REA</a></nav>' +
+    '</details><section class="section" id="setup"><h2>Set up REA</h2>' +
+    "<p>Install REA.</p></section></main></body></html>";
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === "/")
+      return route.fulfill({ contentType: "text/html", body });
+    if (url.pathname === "/assets/styles.css") {
+      return route.fulfill({
+        contentType: "text/css",
+        path: fileURLToPath(
+          new URL("public/assets/styles.css", import.meta.url),
+        ),
+      });
+    }
+    return route.abort();
+  });
+  await page.emulateMedia({ media: "print" });
+  await page.goto(origin + "/");
+  const navigation = page.locator(".home-page-nav");
+  const display = () =>
+    navigation.evaluate((element) => getComputedStyle(element).display);
+  assert.equal(await display(), "none");
+  assert.equal(
+    await page
+      .locator("#setup")
+      .evaluate((element) => getComputedStyle(element).display),
+    "block",
+    "page content remains printable",
+  );
+  await page.emulateMedia({ media: "screen" });
+  assert.notEqual(
+    await display(),
+    "none",
+    "on-screen navigation stays available",
+  );
+});
+
+await test("the contributor search is omitted from printed output", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  const body =
+    '<!doctype html><html lang="en"><head>' +
+    '<link rel="stylesheet" href="/assets/styles.css"></head><body>' +
+    '<div class="contributors-toolbar"><h2 id="contributors-title">Contributors</h2>' +
+    '<div class="contributors-search"><label for="contributor-search">Find a contributor</label>' +
+    '<input id="contributor-search" type="search" placeholder="GitHub username" /></div></div>' +
+    '<ul class="contributors-grid"><li><a class="contributor-card" href="/person">@person</a></li></ul>' +
+    "</body></html>";
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === "/")
+      return route.fulfill({ contentType: "text/html", body });
+    if (url.pathname === "/assets/styles.css") {
+      return route.fulfill({
+        contentType: "text/css",
+        path: fileURLToPath(
+          new URL("public/assets/styles.css", import.meta.url),
+        ),
+      });
+    }
+    return route.abort();
+  });
+  await page.emulateMedia({ media: "print" });
+  await page.goto(origin + "/");
+  const search = page.locator(".contributors-search");
+  const display = () =>
+    search.evaluate((element) => getComputedStyle(element).display);
+  assert.equal(await display(), "none");
+  assert.equal(
+    await page
+      .locator(".contributors-grid")
+      .evaluate((element) => getComputedStyle(element).display),
+    "grid",
+    "the contributor directory remains printable",
+  );
+  await page.emulateMedia({ media: "screen" });
+  assert.equal(
+    await display(),
+    "grid",
+    "on-screen contributor search stays available",
+  );
+});
+
+await test("the dinosaur demo controls are omitted from printed output", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  const body =
+    '<!doctype html><html lang="en"><head>' +
+    '<link rel="stylesheet" href="/assets/styles.css"></head><body>' +
+    '<figure class="dino-demo" data-dino-demo><div class="dino-stage">' +
+    '<canvas width="600" height="180"></canvas></div>' +
+    '<div class="dino-controls"><div class="dino-buttons">' +
+    '<button class="button" type="button">Play</button>' +
+    '<button type="button">Jump</button>' +
+    '<button type="button">Restart</button></div>' +
+    '<label class="dino-speed-label">Speed <output>6.0</output>' +
+    '<input type="range" /></label>' +
+    '<label class="dino-auto-label"><input type="checkbox" /> Use the rule</label>' +
+    '</div><p class="dino-status" role="status">Original rule: 6 → 13.</p>' +
+    "</figure></body></html>";
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === "/")
+      return route.fulfill({ contentType: "text/html", body });
+    if (url.pathname === "/assets/styles.css") {
+      return route.fulfill({
+        contentType: "text/css",
+        path: fileURLToPath(
+          new URL("public/assets/styles.css", import.meta.url),
+        ),
+      });
+    }
+    return route.abort();
+  });
+  await page.emulateMedia({ media: "print" });
+  await page.goto(origin + "/");
+  const controls = page.locator(".dino-controls");
+  const display = () =>
+    controls.evaluate((element) => getComputedStyle(element).display);
+  assert.equal(await display(), "none");
+  assert.notEqual(
+    await page
+      .locator(".dino-stage")
+      .evaluate((element) => getComputedStyle(element).display),
+    "none",
+    "the dinosaur scene remains printable",
+  );
+  assert.notEqual(
+    await page
+      .locator(".dino-status")
+      .evaluate((element) => getComputedStyle(element).display),
+    "none",
+    "the speed rule text remains printable",
+  );
+  await page.emulateMedia({ media: "screen" });
+  assert.equal(
+    await display(),
+    "grid",
+    "on-screen demo controls stay available",
+  );
+});
+
+await test("printing Aegis keeps the calculation and captions without the interactive controls", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (
+      url.origin !== origin ||
+      !["/showcase/aegis/index.html", "/assets/styles.css"].includes(
+        url.pathname,
+      )
+    )
+      return route.abort();
+    return route.fulfill({
+      path: fileURLToPath(new URL("public" + url.pathname, import.meta.url)),
+    });
+  });
+  await page.goto(origin + "/showcase/aegis/index.html");
+  const controls = page.locator(
+    ".aegis-clock-controls label, #aegis-clock, .aegis-clock-scale, [data-aegis-time], [data-aegis-check]",
+  );
+  await page.emulateMedia({ media: "print" });
+  assert.equal(await controls.filter({ visible: true }).count(), 0);
+  for (const selector of [
+    "[data-aegis-code]",
+    ".aegis-clock-controls .caption:first-of-type",
+    "[data-aegis-check-result]",
+    'a[href$="/aegis-otp.js"]',
+  ])
+    assert.ok(await page.locator(selector).isVisible(), selector);
+  await page.emulateMedia({ media: "screen" });
+  assert.equal(await controls.filter({ visible: true }).count(), 6);
+});
+
+await test("printing omits interactive buttons and keeps the home demo result", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  const body =
+    '<!doctype html><html lang="en"><head>' +
+    '<link rel="stylesheet" href="/assets/styles.css"></head><body>' +
+    '<main class="home-page">' +
+    '<div class="showcase-tabs" data-showcase-tabs>' +
+    '<div class="showcase-tablist" role="tablist">' +
+    '<button type="button" role="tab" aria-selected="true">Hopper</button>' +
+    '<button type="button" role="tab" aria-selected="false" tabindex="-1">Aegis</button>' +
+    "</div></div>" +
+    '<figure class="percent-figure" data-percent-demo>' +
+    '<div class="percent-operation" role="group">' +
+    '<button type="button">200 + 10%</button>' +
+    '<button type="button">200 × 10%</button></div>' +
+    '<div class="percent-display">' +
+    '<span class="percent-expression">200 + 20 =</span>' +
+    "<strong data-percent-display>220</strong></div>" +
+    '<div class="percent-controls">' +
+    '<button type="button" class="percent-key">%</button>' +
+    '<button type="button" class="percent-key">=</button>' +
+    '<button type="button" class="percent-reset">Reset</button></div>' +
+    '<p class="percent-status" data-percent-status>' +
+    "10% of 200 is 20. Press = to add it.</p>" +
+    "</figure>" +
+    '<div class="step-selector">' +
+    '<button type="button" aria-pressed="true">Decode branches</button>' +
+    '<button type="button">Trace calls</button></div>' +
+    "</main></body></html>";
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === "/")
+      return route.fulfill({ contentType: "text/html", body });
+    if (url.pathname === "/assets/styles.css") {
+      return route.fulfill({
+        contentType: "text/css",
+        path: fileURLToPath(
+          new URL("public/assets/styles.css", import.meta.url),
+        ),
+      });
+    }
+    return route.abort();
+  });
+  await page.emulateMedia({ media: "print" });
+  await page.goto(origin + "/");
+  assert.equal(await page.locator("button:visible").count(), 0);
+  assert.equal(await page.locator(".showcase-tablist").isVisible(), false);
+  assert.equal(await page.locator(".percent-display").isVisible(), true);
+  assert.equal(await page.locator(".percent-status").isVisible(), true);
+  await page.emulateMedia({ media: "screen" });
+  assert.equal(await page.locator("button:visible").count(), 9);
+  assert.equal(await page.locator(".showcase-tablist").isVisible(), true);
+});
+
+await test("canceling a theme switch leaves the page and saved choice intact", async (t) => {
+  const page = await openThemePage(t, (route) => route.abort());
+  await page.goto(origin);
+  const toggle = page.locator("[data-theme-toggle]");
+  await toggle.click();
+  await page.evaluate(() => {
+    document.addEventListener("click", (event) => event.preventDefault(), {
+      capture: true,
+      once: true,
+    });
+  });
+  await toggle.press("Enter");
+  assert.equal(await toggle.getAttribute("aria-label"), "Switch to dark mode");
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
+  assert.equal(
+    await page.evaluate(() => localStorage.getItem("rea-theme")),
+    "light",
+  );
+  await toggle.click();
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
+});
+
+await test("RTL homepages keep the expert rule equation in reading order", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  const body =
+    '<!doctype html><html lang="ar" dir="rtl"><head>' +
+    '<link rel="stylesheet" href="/assets/styles.css"></head><body>' +
+    '<div class="expert-rule"><span>200 × 10 / 100</span>' +
+    "<strong>20</strong></div></body></html>";
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === "/")
+      return route.fulfill({ contentType: "text/html", body });
+    if (url.pathname === "/assets/styles.css") {
+      return route.fulfill({
+        contentType: "text/css",
+        path: fileURLToPath(
+          new URL("public/assets/styles.css", import.meta.url),
+        ),
+      });
+    }
+    return route.abort();
+  });
+  await page.goto(origin + "/");
+  const positions = await page
+    .locator(".expert-rule span")
+    .evaluate((element) => {
+      const text = element.firstChild;
+      const range = document.createRange();
+      const left = (offset) => {
+        range.setStart(text, offset);
+        range.setEnd(text, offset + 1);
+        return range.getBoundingClientRect().left;
+      };
+      return [left(0), left(text.length - 1)];
+    });
+  assert.ok(
+    positions[0] < positions[1],
+    `First digit at ${positions[0]}, final digit at ${positions[1]}`,
+  );
+});
+
+await test("RTL homepages keep the home percent rule equation in reading order", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  const body =
+    '<!doctype html><html lang="ar" dir="rtl"><head>' +
+    '<link rel="stylesheet" href="/assets/styles.css"></head><body>' +
+    '<div class="agent-percent-rule"><code>10% of 200 = 20</code>' +
+    "<strong>200 + 20 = 220</strong></div></body></html>";
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === "/")
+      return route.fulfill({ contentType: "text/html", body });
+    if (url.pathname === "/assets/styles.css") {
+      return route.fulfill({
+        contentType: "text/css",
+        path: fileURLToPath(
+          new URL("public/assets/styles.css", import.meta.url),
+        ),
+      });
+    }
+    return route.abort();
+  });
+  await page.goto(origin + "/");
+  const characters = await page
+    .locator(".agent-percent-rule strong")
+    .evaluate((element) => {
+      const text = element.firstChild;
+      const range = document.createRange();
+      return [...text.textContent].flatMap((character, offset) => {
+        if (character.trim() === "") return [];
+        range.setStart(text, offset);
+        range.setEnd(text, offset + 1);
+        return [{ character, left: range.getBoundingClientRect().left }];
+      });
+    });
+  for (let index = 1; index < characters.length; index += 1) {
+    const previous = characters[index - 1];
+    const current = characters[index];
+    assert.ok(
+      previous.left < current.left,
+      `"${previous.character}" and "${current.character}" are out of reading order: ${JSON.stringify(characters)}`,
+    );
+  }
+});
+
+await test("a missing theme script leaves space for the switch without exposing an inert button", async (t) => {
+  const page = await openThemePage(
+    t,
+    (route) => route.abort(),
+    '<!doctype html><html data-theme="dark"><body><button class="theme-toggle" data-theme-toggle></button><a href="/">Next</a></body></html>',
+  );
+  await page.goto(origin);
+  await page.addStyleTag({
+    path: fileURLToPath(new URL("public/assets/styles.css", import.meta.url)),
+  });
+  const toggle = page.locator("[data-theme-toggle]");
+  const next = page.getByRole("link");
+  const before = await next.boundingBox();
+  assert.equal(await toggle.isVisible(), false);
+  await page.keyboard.press("Tab");
+  assert.ok(await next.evaluate((link) => link === document.activeElement));
+  await page.addScriptTag({ url: "/assets/theme.js" });
+  assert.equal(await toggle.isVisible(), true);
+  assert.deepEqual(await next.boundingBox(), before);
+  await toggle.click();
+  assert.equal(await toggle.getAttribute("aria-label"), "Switch to dark mode");
+});
