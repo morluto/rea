@@ -674,6 +674,8 @@ it("selects code checks for documentation filenames containing line separators",
 it.each([
   "artifacts.d.mts",
   "artifacts.mjs",
+  "coverage-blob-reporter.mjs",
+  "coverage-merge-provider.mjs",
   "failure-report.d.mts",
   "failure-report.mjs",
   "github-api.d.mts",
