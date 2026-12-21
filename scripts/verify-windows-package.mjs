@@ -3,6 +3,7 @@
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseJsonc } from "jsonc-parser";
+import { currentClientRegistrationCommand } from "../dist/application/ClientRegistrationIdentity.js";
 import { supportedClients } from "../dist/application/SupportedClients.js";
 import { PRODUCT_IDENTITY } from "../dist/identity.js";
 import { GHIDRA_BRIDGE_SOURCES } from "../src/ghidra/GhidraBridgeSources.ts";
@@ -186,7 +187,16 @@ try {
     throw new Error(
       `Packaged agent-only setup failed: ${JSON.stringify(setup)}`,
     );
-  const expectedCommand = [process.execPath, entry, "mcp"];
+  const expectedCommand =
+    process.platform === "win32"
+      ? [process.execPath, entry, "mcp"]
+      : currentClientRegistrationCommand({
+          entrypointPath: entry,
+          environment: setupEnvironment,
+          platform: process.platform,
+        });
+  if (expectedCommand.length !== 3 || expectedCommand[2] !== "mcp")
+    throw new Error("Packaged setup requires a runtime, entry script and mcp");
   const clients = supportedClients(home, process.platform, setupEnvironment);
   for (const id of ["opencode", "vscode", "copilot_cli"]) {
     const clientLocation = clients.find(({ name }) => name === id);
