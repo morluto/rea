@@ -283,7 +283,12 @@ const updateRefusalAnswer = (
   };
   return invocation.stdoutIsTerminal && !structuredOutputRequested(controls)
     ? answer(`Error (${failure.code}): ${failure.message}`, 1)
-    : documentAnswer(failure, controls.format, false, 1);
+    : documentAnswer(
+        failure,
+        cliFailurePresentation(controls, false).format,
+        false,
+        1,
+      );
 };
 
 const retiredMcpAnswer = (

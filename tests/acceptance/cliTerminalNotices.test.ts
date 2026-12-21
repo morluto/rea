@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { expect } from "vitest";
 
 import { PRODUCT_IDENTITY } from "../../src/identity.js";
@@ -9,7 +10,13 @@ workspaceCliTest.skipIf(process.platform === "win32")(
     await workspace.write("sample.bin", Buffer.from("notice fixture"));
     await workspace.write(
       `cache/incur/updates/${PRODUCT_IDENTITY.packageName}.json`,
-      JSON.stringify({ checkedAt: Date.now(), latest: "999.0.0" }),
+      JSON.stringify({
+        registryKey: createHash("sha256")
+          .update("http://127.0.0.1:9/")
+          .digest("hex"),
+        checkedAt: Date.now(),
+        latest: "999.0.0",
+      }),
     );
     const environment = {
       ...workspace.environment,
@@ -59,7 +66,13 @@ workspaceCliTest.skipIf(process.platform === "win32")(
   async ({ cli, workspace }) => {
     await workspace.write(
       `cache/incur/updates/${PRODUCT_IDENTITY.packageName}.json`,
-      JSON.stringify({ checkedAt: Date.now(), latest: "999.0.0" }),
+      JSON.stringify({
+        registryKey: createHash("sha256")
+          .update("http://127.0.0.1:9/")
+          .digest("hex"),
+        checkedAt: Date.now(),
+        latest: "999.0.0",
+      }),
     );
     const run = async (launch: Readonly<Record<string, string>>) => {
       const result = await cli.run({

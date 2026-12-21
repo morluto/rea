@@ -182,6 +182,7 @@ describe("REA update outcomes", () => {
         "npm",
         "install",
         "--global",
+        "--workspaces=false",
         "--ignore-scripts",
         "--prefix",
         "/fixture",

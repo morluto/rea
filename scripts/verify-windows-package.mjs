@@ -150,8 +150,7 @@ try {
   timings.begin("setup");
   const home = join(workspace, "home");
   const setupEnvironment = {
-    ...environment,
-    ...packageVerifierHomeEnvironment(home),
+    ...packageVerifierHomeEnvironment(home, environment),
     OPENCODE_CONFIG: join(home, ".config", "opencode", "opencode.jsonc"),
   };
   await mkdir(join(home, ".config", "opencode"), { recursive: true });

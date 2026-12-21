@@ -16,8 +16,9 @@ grades the witness with the same checks the exported verifier runs.
 | `check_build_task`         | Grades a task against the app's live state; with a `stage`, files the check in the witness                               |
 | `measure_build_task`       | Runs a bundle's task in fresh computers for a model and records how hard it is in the bundle                             |
 
-Like the computer tools, these are MCP-only and act on a `computer_id` from
-`start_build_computer`.
+These tools use MCP. Pass the `computer_id` from `start_build_computer`
+for tools that act on a live computer. `measure_build_task` takes the absolute
+path to an exported bundle and runs the task in fresh computers.
 
 REA's skill walks an agent from a request such as "build me an Inkscape
 environment where the agent changes a poster's headline" to a witnessed
@@ -213,20 +214,21 @@ cancels the call in progress on it and refuses the calls still waiting.
 ## Witness
 
 Start a fresh computer from the exported folder with `start_build_computer`
-and `{"kind": "bundle", "path": ...}`; agentenv boots the app with the seed,
-on the seed's document when the export opens one. When the computer never
+and `{"source":{"kind":"bundle","path":"/absolute/path/to/bundle"}}`.
+AgentEnv boots the app with the seed and opens the seed document when the
+bundle declares one. When the computer never
 gets ready and the bundle's seed holds lock files, the start's error names
 them: delete them from the bundle, or export again, which leaves them out.
 A bundle records no state directories, so the error names only files by a
 profile lock's name and LibreOffice's document locks.
 Then, with the task exactly as exported:
 
-| `stage`       | Before it                                                         | Its checks must              |
-| ------------- | ----------------------------------------------------------------- | ---------------------------- |
-| `seed`        | nothing; give `directory`, a new or empty folder for the record   | fail at least once           |
-| `after_edit`  | the task done through the app from its prompt alone               | all pass                     |
-| `near_miss`   | a change that is almost right, such as a misspelled line          | fail at least once           |
-| `after_reset` | `act_on_build_computer` with `action: "reset"` as the last change | each come out as on the seed |
+| `stage`       | Before it                                                           | Its checks must              |
+| ------------- | ------------------------------------------------------------------- | ---------------------------- |
+| `seed`        | nothing; give an absolute `directory` path to a new or empty folder | fail at least once           |
+| `after_edit`  | the task done through the app from its prompt alone                 | all pass                     |
+| `near_miss`   | a change that is almost right, such as a misspelled line            | fail at least once           |
+| `after_reset` | `act_on_build_computer` with `action: "reset"` as the last change   | each come out as on the seed |
 
 `check_build_task` reads the app's `data/get`, takes the views it returns
 beside the files and evaluates each check with REA's evaluator, the one the

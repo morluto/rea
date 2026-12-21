@@ -138,12 +138,16 @@ try {
   if (!informationQuery && !duplicateInformationQuery)
     await mkdir(reportRoot, { recursive: true });
   const changed = mode === "typed-lint-changed";
+  const typeAwareFlags =
+    changed || (mode === "typed-lint" && values["type-aware"] !== true)
+      ? ["--type-aware"]
+      : [];
   const typedReportPath = join(reportRoot, "typed-oxlint.json");
   if (changed) await rm(typedReportPath, { force: true });
   const changedFiles = changed ? parseChangedLintFiles() : null;
   if (informationQuery) {
     const result = run("oxlint", "bin/oxlint", [
-      ...(mode === "typed-lint" ? ["--type-aware"] : []),
+      ...typeAwareFlags,
       ...extraArguments,
     ]);
     process.stdout.write(result.stdout);
@@ -174,11 +178,10 @@ try {
       "oxlint",
       "bin/oxlint",
       [
-        ...(typed
-          ? ["--type-aware", "--threads", "1"]
-          : values.threads !== undefined
-            ? []
-            : ["--threads", String(untypedThreads)]),
+        ...typeAwareFlags,
+        ...(values.threads === undefined
+          ? ["--threads", typed ? "1" : String(untypedThreads)]
+          : []),
         ...(changed ? [] : options),
         ...(values.format === "json" ? [] : ["--format", "json"]),
         ...(changed ? [] : paths),

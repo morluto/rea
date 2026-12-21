@@ -10,6 +10,23 @@ and recommends `inspect_evtx_archive`, regardless of the filename. A file of 4 t
 Recognition names the format; the dedicated reader reports malformed or
 incomplete structure.
 
+## Find every log behind one directory suggestion
+
+If a directory contains two logs, `next_probes` lists `inspect_evtx_archive`
+once. It names the reader to run, not a file count. Directory inspection
+has not read either log's records.
+
+```sh
+rea inspect-artifact ./logs --detail complete --json |
+  jq -r '.normalized_result.substeps[] | select(.operation == "inventory_artifact")
+    | .evidence.normalized_result.occurrences[]
+    | select(.artifact_format == "evtx") | .logical_path'
+```
+
+For example, if this prints `application.data` and `system.data`, run
+`rea inspect-evtx-archive ./logs/application.data --json` and repeat with
+`./logs/system.data`. Each result counts events in that file alone.
+
 ## What this version reads
 
 Records are reported in file order. For each record the inventory keeps the
@@ -41,9 +58,9 @@ DOCTYPE, or has no `Event`/`System` element keeps its header facts and reports
 the reason in `xml_problem`; its XML-derived fields stay `null`. One such
 record does not end the walk or discard its neighbours. `summary.events_without_xml`
 counts them, and `source_coverage.event_xml` is `decoded` only when every
-listed record's document was read. Typed payload values, event templates,
-substitution arrays, `UserData` contents and per-record checksums are not
-resolved.
+listed record's document was read. REA reads `EventData` values as text.
+It does not resolve event templates, substitution arrays or per-record
+checksums.
 
 An ordinary Windows record's payload is a BinXML token stream, not serialized
 XML, so its document is reported as `xml_problem: "binary-xml"` — unsupported
@@ -55,6 +72,36 @@ and the count that reached it; `source_coverage.xml_projection_limit` says
 whether the ceiling refused any listed record. Handling the ceiling is the
 record's own `Data` shape, not `max_records`, which pages records rather than
 bounding one record's nodes.
+
+## Interpret a decoded document with no payload values
+
+Check `source_coverage.typed_payload_values` separately from `event_xml`.
+For example, each of these one-record pages reports `event_xml: "decoded"`.
+The text inside `EventData` determines whether the page has a payload value.
+
+| XML fragment                | Reported `data`                   | `typed_payload_values` |
+| --------------------------- | --------------------------------- | ---------------------- |
+| `<EventData/>`              | Empty array                       | `not-decoded`          |
+| `<Data Name="n"/>`          | One entry with `value: null`      | `not-decoded`          |
+| `<Data Name="n">   </Data>` | One entry with three spaces       | `decoded`              |
+| `<Data Name="n">007</Data>` | One entry with the string `"007"` | `decoded`              |
+
+If `data` is empty, also check `user_data_element`. For example,
+`<UserData><EventXML><Field>x</Field></EventXML></UserData>` reports
+`"EventXML"` there. The fields inside that element remain undecoded.
+
+## Match a record across pages and copies
+
+Use `event_id` to match the same record in overlapping pages of one
+snapshot. REA derives this identifier from the archive digest and record
+location. Copying the same bytes to another path preserves it. Adding a
+record changes the archive digest, so a record at the same location in the
+new snapshot can have a different `event_id` even if its own bytes match.
+
+For example, a one-record log and a two-record log can both begin with
+`event_record_id: "1"`. Keep the snapshot identity with that header number.
+For the provider's event type, look for `xml_event_id` and `provider_name`.
+Both can be `null` even when REA assigned an `event_id`.
 
 ## Page through the records
 
@@ -122,6 +169,15 @@ highest observed record identifier are each diagnostics and make coverage
 `partial`; the readable records are still listed. A full flag is named in
 `limitations` instead: if the log wrapped, earlier records may have been
 overwritten and file order may not be oldest first.
+
+A missing `next-record-id-mismatch` does not establish that the counter
+agrees with the records. For example, run
+`rea inspect-evtx-archive capture.evtx --detail complete --json` on a
+one-record log with record identifier `1` and next identifier `99`. A
+bad file header checksum allows both `file-header-checksum-mismatch`
+and `next-record-id-mismatch` to appear. If only the chunk header
+checksum is bad, the walk reports `chunk-checksum-mismatch` and skips
+the counter check even though it lists the record.
 
 A chunk is numbered by its physical position in the file, never by a value
 stored in the chunk. The first event record number at `0x08` and the first

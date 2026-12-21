@@ -9,7 +9,14 @@ from tinycss2 import parse_blocks_contents, parse_component_value_list, parse_st
 from tinycss2.serializer import serialize_string_value
 import yaml
 
-from website import HeadTitleParser, link_relations
+from website import HeadTitleParser, is_css_style, link_relations
+
+
+HTML_IDREF_TOKENS = re.compile(r"[^ \t\n\r\f]+")
+
+
+def valid_html_id(identifier):
+    return bool(identifier) and not re.search(r"[ \t\n\r\f]", identifier)
 
 
 class ReferenceMarkdown(MarkdownIt):
@@ -43,10 +50,11 @@ def _css_component_url_tokens(tokens, *, string_urls=False):
             yield from _css_component_url_tokens(token.content)
 
 
-def _css_rule_url_tokens(rules):
+def _css_rule_targets(rules):
     for rule in rules:
         if rule.type == "declaration":
-            yield from _css_component_url_tokens(rule.value)
+            for token in _css_component_url_tokens(rule.value):
+                yield rule.lower_name, token
             continue
         if rule.type not in ("at-rule", "qualified-rule"):
             continue
@@ -57,19 +65,31 @@ def _css_rule_url_tokens(rules):
             first = next((token for token in rule.prelude if token.type not in ("comment", "whitespace")), None)
             if first is not None:
                 if first.type == "string" and first.value:
-                    yield first
+                    yield "@import", first
                 elif first.type == "url" or (first.type == "function" and first.lower_name == "url"):
-                    yield from _css_component_url_tokens([first])
+                    for token in _css_component_url_tokens([first]):
+                        yield "@import", token
         elif keyword not in CSS_CONDITION_AT_RULES:
-            yield from _css_component_url_tokens(rule.prelude)
+            for token in _css_component_url_tokens(rule.prelude):
+                yield None, token
         if rule.content is not None:
-            yield from _css_rule_url_tokens(parse_blocks_contents(rule.content, skip_comments=True, skip_whitespace=True))
+            yield from _css_rule_targets(parse_blocks_contents(rule.content, skip_comments=True, skip_whitespace=True))
+
+
+def css_targets(source):
+    rules = parse_stylesheet(source, skip_comments=True, skip_whitespace=True)
+    for name, token in _css_rule_targets(rules):
+        yield (
+            token.value,
+            name in SVG_URL_PRESENTATION_ATTRIBUTES and name != "cursor",
+            name == "@import",
+        )
 
 
 def css_references(source):
     """Yield decoded CSS URL references in source order."""
-    for token in _css_rule_url_tokens(parse_stylesheet(source, skip_comments=True, skip_whitespace=True)):
-        yield token.value
+    for value, _, _ in css_targets(source):
+        yield value
 
 
 def parse_markdown(source):
@@ -78,7 +98,7 @@ def parse_markdown(source):
     if front_matter:
         try:
             metadata = yaml.compose(front_matter[1], Loader=yaml.SafeLoader)
-        except yaml.YAMLError:
+        except (yaml.YAMLError, RecursionError):
             pass
         else:
             if isinstance(metadata, yaml.MappingNode):
@@ -147,11 +167,11 @@ def srcset_references(tag, attributes):
 
 
 def refresh_target(tag, attrs):
-    if tag != "meta" or (attrs.get("http-equiv") or "").strip().lower() != "refresh":
+    if tag != "meta" or (attrs.get("http-equiv") or "").lower() != "refresh":
         return None
     content = attrs.get("content") or ""
-    delay_pattern = r"[ \t\n\f\r]*[0-9]+(?:\.[0-9]*)?[ \t\n\f\r]*"
-    prefix = re.match(delay_pattern + r"[;,]", content)
+    delay_pattern = r"[ \t\n\f\r]*\.?[0-9][0-9.]*[ \t\n\f\r]*"
+    prefix = re.match(delay_pattern + r"(?:[;,]|(?<=[ \t\n\f\r]))", content)
     if not prefix:
         return None
     target = content[prefix.end():]
@@ -219,21 +239,31 @@ def render_markdown(tokens):
     return _MARKDOWN.renderer.render(tokens, _MARKDOWN.options, {})
 
 
+SVG_FRAGMENT_ELEMENTS = (
+    "use", "linearGradient", "radialGradient", "pattern", "textPath", "mpath", "feImage",
+    "animate", "animateMotion", "animateTransform", "set", "filter",
+)
+SVG_FRAGMENT_TAGS = frozenset(f"{{http://www.w3.org/2000/svg}}{tag}" for tag in SVG_FRAGMENT_ELEMENTS)
+
+SVG_FILE_ELEMENTS = ("image", "feImage", "script")
+SVG_FILE_TAGS = frozenset(f"{{http://www.w3.org/2000/svg}}{tag}" for tag in SVG_FILE_ELEMENTS)
+
+
 def svg_reference_attributes(root):
-    """Yield each SVG URL with whether it selects a use target."""
     xlink_href = "{http://www.w3.org/1999/xlink}href"
     for element in root.iter():
-        use_href = None
-        if element.tag == "{http://www.w3.org/2000/svg}use":
-            use_href = "href" if "href" in element.attrib else xlink_href
+        selected_href = None
+        if element.tag in SVG_FRAGMENT_TAGS:
+            selected_href = "href" if "href" in element.attrib else xlink_href
+        asset = element.tag in SVG_FILE_TAGS
         for name, value in element.attrib.items():
             if name in ("href", xlink_href, "src") and value:
-                yield value, name == use_href
+                yield value, name == selected_href, asset
 
 
 def svg_references(root):
     """Yield URL-bearing href and src attributes from a parsed SVG document."""
-    for value, _ in svg_reference_attributes(root):
+    for value, _, _ in svg_reference_attributes(root):
         yield value
 
 
@@ -243,10 +273,21 @@ SVG_URL_PRESENTATION_ATTRIBUTES = {
 }
 
 
-def _declaration_url_tokens(components):
+def _declaration_targets(components):
     for item in parse_blocks_contents(components, skip_comments=True, skip_whitespace=True):
         if item.type == "declaration":
-            yield from _css_component_url_tokens(item.value)
+            for token in _css_component_url_tokens(item.value):
+                yield item.lower_name, token
+
+
+def _declaration_url_tokens(components):
+    for _, token in _declaration_targets(components):
+        yield token
+
+
+def svg_style_targets(style):
+    for name, token in _declaration_targets(style):
+        yield token.value, name in SVG_URL_PRESENTATION_ATTRIBUTES and name != "cursor"
 
 
 def declaration_urls(declaration):
@@ -257,33 +298,57 @@ def declaration_urls(declaration):
 
 def rewrite_declaration_urls(declaration, rewrite):
     components = parse_component_value_list(declaration)
+    return _rewrite_urls(declaration, components, _declaration_url_tokens(components), rewrite)
+
+
+def rewrite_stylesheet_urls(source, rewrite):
+    components = parse_component_value_list(source)
+    rules = parse_stylesheet(components, skip_comments=True, skip_whitespace=True)
+    return _rewrite_urls(source, components, (token for _, token in _css_rule_targets(rules)), rewrite)
+
+
+def _rewrite_urls(source, components, tokens, rewrite):
     changed = False
-    for token in _declaration_url_tokens(components):
+    for token in tokens:
         value = rewrite(token.value)
         if value != token.value:
             changed = True
             token.value = value
             quoted = '"' + serialize_string_value(value) + '"'
             token.representation = "url(" + quoted + ")" if token.type == "url" else quoted
-    return serialize(components) if changed else declaration
+    return serialize(components) if changed else source
+
+
+def svg_presentation_targets(attributes):
+    for name, value in attributes.items():
+        if name in SVG_URL_PRESENTATION_ATTRIBUTES and value:
+            for reference in declaration_urls(f"{name}:{value}"):
+                yield reference, name != "cursor"
 
 
 def svg_presentation_urls(attributes):
-    for name, value in attributes.items():
-        if name in SVG_URL_PRESENTATION_ATTRIBUTES and value:
-            yield from declaration_urls(f"{name}:{value}")
+    for reference, _ in svg_presentation_targets(attributes):
+        yield reference
+
+
+def svg_css_targets(root):
+    namespace = "{http://www.w3.org/2000/svg}"
+    html_style = "{http://www.w3.org/1999/xhtml}style"
+    for element in root.iter():
+        in_svg = element.tag.startswith(namespace)
+        if element.tag in (namespace + "style", html_style) and is_css_style(element.attrib):
+            yield from css_targets("".join(element.itertext()))
+        if style := element.get("style"):
+            for reference, fragment in svg_style_targets(style):
+                yield reference, fragment, False
+        if in_svg:
+            for reference, fragment in svg_presentation_targets(element.attrib):
+                yield reference, fragment, False
 
 
 def svg_css_references(root):
-    namespace = "{http://www.w3.org/2000/svg}"
-    for element in root.iter():
-        if not element.tag.startswith(namespace):
-            continue
-        if element.tag == namespace + "style":
-            yield from css_references("".join(element.itertext()))
-        if style := element.get("style"):
-            yield from declaration_urls(style)
-        yield from svg_presentation_urls(element.attrib)
+    for reference, _, _ in svg_css_targets(root):
+        yield reference
 
 
 def html_named_anchors(source):
@@ -305,6 +370,17 @@ def url_path_requires_directory(path):
         return False
     segment = unquote(path.rsplit("/", 1)[-1])
     return segment.rsplit("/", 1)[-1] in ("", ".", "..")
+
+
+def preserve_empty_delimiters(reference, destination):
+    address, marker, fragment = reference.strip(URL_EDGE_SPACE).partition("#")
+    if address.endswith("?") and address.count("?") == 1:
+        path, separator, suffix = destination.partition("#")
+        if "?" not in path:
+            destination = path + "?" + separator + suffix
+    if marker and not fragment and "#" not in destination:
+        destination += "#"
+    return destination
 
 
 def split_reference(value):

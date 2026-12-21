@@ -44,15 +44,18 @@ not read into memory.
 
 Use `rea inspect-artifact Strings.resources --json` or MCP `inspect_artifact` to
 inventory a `.resources` stream, the format `ResourceWriter` and `resgen`
-produce and `ResourceManager` reads. Recognition uses the `0xBEEFCACE` magic
-and a usable ResourceManager header; the file name does not matter. A file of
-two or three bytes that match the start of the magic is also recognized and
-reported as truncated at the `magic` field. WPF
+produce and `ResourceManager` reads. Recognition uses the `0xBEEFCACE` magic; when the fixed ResourceManager fields
+are available, it also requires a header version of at least 1 and a
+non-negative header length. The file name does not matter. A file of two or
+three bytes that matches the start of the magic is recognized and reports
+`magic` as truncated; a file of four through eleven bytes that starts with the
+complete magic is recognized and reports the missing ResourceManager header
+field. WPF
 assemblies embed their compiled XAML (BAML), images and other loose files in
 one such set, conventionally named `<Assembly>.g.resources`.
 
-Each named resource is a member, and its bytes are one stored range of the
-set:
+Each named resource is a member. For a version 2 set, the reader selects
+these byte ranges:
 
 | Value                                  | Member bytes                   | Entry metadata                                  |
 | -------------------------------------- | ------------------------------ | ----------------------------------------------- |
@@ -61,6 +64,23 @@ set:
 | Fixed-size primitives                  | The stored little-endian bytes | `value_kind: "scalar"` and the decoded `value`  |
 | `Null`                                 | Empty                          | `value_kind: "null"`                            |
 | Serialized objects (type codes ≥ 0x40) | The serialized bytes           | `value_kind: "serialized"` and `user_type_name` |
+
+Keep the inventory when extracting a set that contains empty values.
+For example, suppose `Strings.resources` contains a `Null`, an empty
+`String`, an empty `ByteArray` and an empty `Stream` under four distinct
+names.
+
+```sh
+rea inspect-artifact Strings.resources --detail complete --json
+rea extract-artifact Strings.resources --output-root /absolute/new-output --json
+```
+
+Extraction writes four zero-byte files. In the `inventory_artifact`
+substep's `evidence.normalized_result.occurrences`, all four entries
+share the same `artifact_id` and have `declared_size: 0`. Match each
+name to its occurrence and read `format_metadata.value_kind` to recover
+the distinction (`null`, `string`, `bytes` or `stream`). Grouping by
+content digest alone loses it.
 
 Decoded scalars keep JSON-safe forms: 64-bit integers, `Decimal` values and
 `TimeSpan` ticks are decimal text; a `DateTime` is ISO 8601 text with its
@@ -71,8 +91,24 @@ a Local value's stored UTC instant can fall in year 0000 or 10000; year 10000
 uses the expanded ISO spelling `+010000`. JSON cannot carry non-finite or negative-zero floating values, or a lone surrogate
 `Char`, faithfully, so those `value`s are null; the member bytes keep the
 stored value. Serialized objects are never deserialized: the entry names the
-type from the set's type table and the bytes stay as stored. A version 1 set
-stores every value that way.
+type from the set's type table and the bytes stay as stored.
+
+### Check the set version before reading an extracted string
+
+For a version 1 set, REA reports non-null values as `serialized`, even
+when the type table names `System.String`. A type index of -1 denotes
+null and yields an empty member.
+
+For example, inspect a resource named `label` holding `abc`. The extracted
+bytes differ because the version 1 member retains the string length.
+
+| Set version | `value_kind` | `user_type_name` | Extracted bytes |
+| ----------- | ------------ | ---------------- | --------------- |
+| 1           | `serialized` | `System.String`  | `03 61 62 63`   |
+| 2           | `string`     | `null`           | `61 62 63`      |
+
+Check the entry metadata before passing the file to a UTF-8 reader. In
+the first example, the leading `03` counts the three UTF-8 bytes.
 
 Every entry records `resource_name` and `data_offset`. It also records
 `name_hash_matches`: whether the stored hash agrees with ResourceReader's hash

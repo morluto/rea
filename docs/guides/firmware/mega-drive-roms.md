@@ -7,15 +7,19 @@ the header at `0x100`. `vectors.bin`, `header.bin` and `program.bin` are
 members that can be hashed and extracted. Nothing is executed.
 
 A plain image (`.bin`, `.md`, `.gen`, or any other name) is recognized when
-the four bytes at file offset `0x100` are `SEGA`. An interleaved SMD copier
+the four bytes at file offset `0x100` are `SEGA`. If the file ends after one
+to three matching bytes at that offset, `inspect-artifact` reports truncation and
+the 512-byte minimum file size. An interleaved SMD copier
 dump is recognized when bytes 8 and 9 are `0xAA 0xBB`, byte 0 equals the
 16 KiB block count modulo 256, and every `SEGA` byte the examined prefix
 actually holds matches. The odd half of that marker (`E`, `A`) is at file
 offsets 640 and 641, so a 4 KiB or 8 KiB prefix is enough to claim the file.
-The same mark and visible `SEGA` bytes claim an SMD file cut inside its first
-16 KiB block; decoding refuses it as truncated with the available and
-required byte counts. The reader still checks all four bytes after
-de-interleave. An ELF, Mach-O, DOS MZ or FAT header is left to that format
+For a capture cut inside the first block, both odd bytes must be present
+and any visible even bytes must match. With the copier mark and only
+`E` at the end of a 641-byte capture, the SMD reader cannot identify it.
+Adding `A` at offset 641 lets `inspect-artifact` report a truncated SMD
+image with 642 bytes available and 16,896 required. The reader still
+checks all four bytes after de-interleave. An ELF, Mach-O, DOS MZ or FAT header is left to that format
 when it also contains `SEGA` at `0x100`.
 
 ## What the root reports
@@ -50,14 +54,22 @@ when it also contains `SEGA` at `0x100`.
   too, so `0xFF000000`-`0xFF0002FF` sums through image offset `0x2FF`. A
   RAM range is work RAM when it covers at most 64 KiB inside the
   `0xE00000`-`0xFFFFFF` mirror.
-- `external_ram`. The 12 raw bytes are always kept. Structured access,
-  battery and addresses are set when the field starts with `RA` and the type
-  byte is one of `0xA0`, `0xB0`, `0xB8`, `0xE0`, `0xF0`, `0xF8`.
+- `external_ram`. The 12 raw bytes are always kept. When the field starts
+  with `RA`, `present` is true and the stored `type`, `start` and `end` are
+  reported even when the type byte is unknown; an unknown type also adds a
+  limitation. `access` and `battery_backed` are set only when the type byte is
+  one of `0xA0`, `0xB0`, `0xB8`, `0xE0`, `0xF0`, `0xF8`; otherwise they are
+  null. A field that does not start with `RA` reports `present: false` and
+  null structured fields.
 - `region_style`: `letters` for `J`, `U`, `E`, `A` and `B`; `hex` for one hex
   digit, with `region_mask` 0 through 15; `ambiguous` for a single `A`, `B`
   or `E`, which is both a letter and a hex digit, with both readings kept in
   `region_characters` and `region_mask` and a limitation; `empty` when the
-  field is only spaces; otherwise `other`.
+  field is only spaces; otherwise `other`. Spaces anywhere in the field are
+  skipped before it is classified, because some headers pad the start or
+  middle (`" U"`, `"J U"`) as well as the end. `region_characters` lists the
+  remaining characters. `region.text` keeps leading and inner spaces but removes
+  trailing spaces; `region.raw_hex` keeps every byte.
 
 ## Members
 
@@ -78,11 +90,10 @@ ranges are also part of the image.
 Each 16 KiB block after the 512-byte copier header stores the odd image bytes
 in its first half and the even image bytes in its second half. `program.bin`
 is those blocks de-interleaved. Header byte 1 is the copier ID (normally
-`0x03`). Header byte 2 is the split flag: `0x40` means more parts follow, and
-that flag is a limitation. The file is still read as one image. A file shorter
-than the 512-byte copier header and one 16 KiB block, with the copier mark and
-visible `SEGA` bytes present, is refused as truncated. A longer file whose size
-is not a whole number of blocks is not this format.
+`0x03`). Bit `0x40` of header byte 2 means more parts follow. For example,
+`0x41` triggers the split limitation and `0x01` leaves it clear. REA still
+reads the file as one image. After the first complete block, a partial
+block prevents SMD recognition.
 
 ## Ranges and checksum
 
@@ -104,7 +115,24 @@ coverage is `unknown` and a limitation names the problem:
 - An external RAM type byte outside the known set, or an external RAM end
   before its start.
 - Unprintable header bytes, unknown device characters, a 32X or Sega CD
-  system string, and an SMD split flag (`0x40` in header byte 2).
+  system string, and an SMD split flag (bit `0x40` set in header byte 2).
+
+Check `checksum.summed_bytes` alongside `checksum.matches`. Even with
+complete inventory coverage, an odd number of bytes in the checksum
+window leaves its last byte outside the sum.
+
+For example, take two 515-byte images declaring ROM addresses `0` through
+`0x202` and checksum `0x1234`. At offset `0x200`, one ends in `12 34 00`
+and the other in `12 34 01`. Both report `summed_bytes: 2` and
+`matches: true`. The byte at `0x202` belongs to the declared ROM but has
+no partner to form a word.
+
+```sh
+rea compare-artifacts '{"left":{"kind":"path","path":"0.gen"},"right":{"kind":"path","path":"1.gen"}}' --json
+```
+
+The comparison reports a content change for both the root and
+`program.bin`. Use that member to compare the whole linear image.
 
 A header shorter than `0x200` bytes is refused. The refusal says the header
 is truncated.

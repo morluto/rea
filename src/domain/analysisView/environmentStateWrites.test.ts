@@ -1121,6 +1121,48 @@ describe("observation from a later read", () => {
 });
 
 describe("list lines", () => {
+  it.each(["totalNumberOfItems", "total_number_of_results"])(
+    "learns %s as the matched total alongside the page size",
+    (key) => {
+      const page = (items: Book[]) => ({
+        items,
+        pageInfo: { [key]: 2, numberOfElements: items.length },
+      });
+      const state = stateOf([
+        ["GET", "/api/books", page([FIRST_BOOK, SECOND_BOOK])],
+        ["GET", "/api/books?limit=1", page([FIRST_BOOK])],
+        ...BOOK_INIT_ROWS.slice(1),
+      ]);
+      expect(
+        state.views.find((view) => view.tool === "get_books"),
+      ).toMatchObject({
+        shape: "list",
+        query: { totals: [`/pageInfo/${key}`] },
+      });
+    },
+  );
+
+  it("keeps a page count separate when the filter matches every listed item", () => {
+    const state = stateOf([
+      [
+        "GET",
+        "/api/books",
+        { items: [FIRST_BOOK, SECOND_BOOK], numberOfElements: 2 },
+      ],
+      [
+        "GET",
+        "/api/books?name=First%20Book",
+        { items: [FIRST_BOOK], numberOfElements: 1 },
+      ],
+      ...BOOK_INIT_ROWS.slice(1),
+    ]);
+    expect(state.views.find((view) => view.tool === "get_books")).toMatchObject(
+      {
+        query: { totals: [] },
+      },
+    );
+  });
+
   it("confirms the same create when a learned filter repeats identical decoded query values", () => {
     for (const query of [
       "shelf=a&shelf=a",

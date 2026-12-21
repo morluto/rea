@@ -195,7 +195,7 @@ msgstr "N0zoM1z0 · 2026 ഒക്ടോബർ 10"
 #: website/public/guides/browser/index.html:569
 #: website/public/guides/ghidra-ida-ai-agent/index.html:482
 #: website/public/guides/index.html:392
-#: website/public/guides/javascript/index.html:573
+#: website/public/guides/javascript/index.html:601
 #: website/public/guides/native/index.html:574
 #: website/public/guides/new-to-ai-agents/index.html:495
 #: website/public/guides/reverse-engineering-with-ai/index.html:478
@@ -5442,16 +5442,6 @@ msgctxt "page:get-started/index.html"
 msgid "All supported clients and setup IDs"
 msgstr "പിന്തുണയുള്ള എല്ലാ ക്ലയന്റുകളും സെറ്റപ്പ് ID-കളും"
 
-#: website/public/get-started/index.html:686
-msgctxt "page:get-started/index.html"
-msgid "Client"
-msgstr "ക്ലയന്റ്"
-
-#: website/public/get-started/index.html:687
-msgctxt "page:get-started/index.html"
-msgid "Setup ID"
-msgstr "സെറ്റപ്പ് ID"
-
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/client-configuration.md" >
 #. {ph1}: </a >
@@ -6053,48 +6043,6 @@ msgstr ""
 "ഒറിജിനൽ ബൈനറി തുറന്നുവെച്ച ഒരു അറ്റാച്ച്ഡ് GUI, അല്ലെങ്കിൽ ഒരു സ്വകാര്യ "
 "ഡാറ്റാബേസ് തുറക്കുന്ന ഹെഡ്‌ലെസ് സൂപ്പർവൈസർ തിരഞ്ഞെടുക്കുക."
 
-#: website/public/get-started/index.html:1348
-msgctxt "page:get-started/index.html"
-msgid ""
-"Verified profiles include the Windows legacy GUI and headless supervisor, "
-"plus a macOS arm64 headless supervisor with IDA Professional 9.1. The "
-"optional native GUI bridge has its own version and platform requirements."
-msgstr ""
-"പരിശോധിച്ച പ്രൊഫൈലുകളിൽ Windows ലെഗസി GUI, ഹെഡ്‌ലെസ് സൂപ്പർവൈസർ എന്നിവയും "
-"IDA Professional 9.1 ഉള്ള macOS arm64 ഹെഡ്‌ലെസ് സൂപ്പർവൈസറും ഉൾപ്പെടുന്നു. "
-"ഓപ്ഷണലായ നേറ്റീവ് GUI ബ്രിഡ്ജിന് അതിന്റേതായ പതിപ്പ്, പ്ലാറ്റ്ഫോം "
-"ആവശ്യകതകളുണ്ട്."
-
-#. {ph0}: <a
-#. href="https://github.com/morluto/rea/blob/main/CONTRIBUTING.md#development-
-#. setup" >
-#. {ph1}: </a >
-#. {ph2}: <code>6.4.0</code>
-#: website/public/get-started/index.html:1354
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"The macOS headless profile and native GUI bridge require a {ph0}REA source "
-"build{ph1} or a release containing those changes. npm {ph2} does not include"
-" them."
-msgstr ""
-"macOS ഹെഡ്‌ലെസ് പ്രൊഫൈലിനും നേറ്റീവ് GUI ബ്രിഡ്ജിനും ഒരു {ph0}REA സോഴ്സ് "
-"ബിൽഡ്{ph1} അല്ലെങ്കിൽ ആ മാറ്റങ്ങൾ ഉൾപ്പെട്ട ഒരു റിലീസ് വേണം. npm {ph2}-ൽ അവ "
-"ഉൾപ്പെടുന്നില്ല."
-
-#. {ph0}: <code>node scripts/rea.mjs doctor --provider ida --json</code>
-#. {ph1}: <code>node scripts/rea.mjs setup</code>
-#. {ph2}: <code>npx</code>
-#: website/public/get-started/index.html:1363
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"From the built checkout, run {ph0} and {ph1} instead of the {ph2} commands "
-"below."
-msgstr ""
-"ബിൽഡ് ചെയ്ത ചെക്കൗട്ടിൽ നിന്ന്, താഴെയുള്ള {ph2} കമാൻഡുകൾക്ക് പകരം {ph0}, "
-"{ph1} എന്നിവ റൺ ചെയ്യുക."
-
 #: website/public/get-started/index.html:1370
 msgctxt "page:get-started/index.html"
 msgid "Prepare the IDA registration file"
@@ -6127,22 +6075,6 @@ msgid ""
 msgstr ""
 "{ph0}, {ph1}, {ph2} എന്നിവ നൽകുന്ന ഒരു ഹെഡ്‌ലെസ് സൂപ്പർവൈസറിന്, ഫയൽ "
 "ഇങ്ങനെയായിരിക്കാം:"
-
-#. {ph0}: <code>command</code>
-#. {ph1}: <code>args</code>
-#. {ph2}: <code>env</code>
-#: website/public/get-started/index.html:1401
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"For an attached legacy 1.4.0 GUI server, copy its working {ph0}, {ph1} and "
-"optional {ph2} into the file. Open the original binary in IDA and start its "
-"upstream plugin before asking REA to inspect it."
-msgstr ""
-"അറ്റാച്ച്ഡ് ലെഗസി 1.4.0 GUI സെർവറിന്, അതിന്റെ പ്രവർത്തിക്കുന്ന {ph0}, {ph1},"
-" ഓപ്ഷണലായ {ph2} എന്നിവ ഫയലിലേക്ക് കോപ്പി ചെയ്യുക. REA-യോട് പരിശോധിക്കാൻ "
-"ആവശ്യപ്പെടുന്നതിന് മുമ്പ് ഒറിജിനൽ ബൈനറി IDA-യിൽ തുറന്ന് അതിന്റെ അപ്‌സ്ട്രീം "
-"പ്ലഗിൻ തുടങ്ങുക."
 
 #: website/public/get-started/index.html:1443
 msgctxt "page:get-started/index.html"
@@ -7689,6 +7621,7 @@ msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}നിങ്ങളുടെ ക�
 
 #: website/public/guides/javascript/index.html:317
 #: website/public/guides/javascript/index.html:474
+#: website/public/guides/javascript/index.html:507
 msgctxt "page:guides/javascript/index.html"
 msgid "Copy"
 msgstr "കോപ്പി"
@@ -7828,19 +7761,7 @@ msgctxt "page:guides/javascript/index.html"
 msgid "Static application analysis"
 msgstr "സ്റ്റാറ്റിക് ആപ്ലിക്കേഷൻ വിശകലനം"
 
-#. {ph0}: <code>normalized_result.summary.ipc</code>
-#. {ph1}: <code>normalized_result.graph</code>
-#: website/public/guides/javascript/index.html:486
-#, python-brace-format
-msgctxt "page:guides/javascript/index.html"
-msgid ""
-"Replace the path with the folder you unzipped. You should find one IPC "
-"channel and one matching handler in {ph0}. Source locations are in {ph1}."
-msgstr ""
-"പാത്തിന് പകരം നിങ്ങൾ അൺസിപ്പ് ചെയ്ത ഫോൾഡർ നൽകുക. {ph0}-ൽ ഒരു IPC ചാനലും "
-"പൊരുത്തപ്പെടുന്ന ഒരു ഹാൻഡ്‌ലറും കാണാം. സോഴ്സ് ലൊക്കേഷനുകൾ {ph1}-ൽ ഉണ്ട്."
-
-#: website/public/guides/javascript/index.html:492
+#: website/public/guides/javascript/index.html:495
 msgctxt "page:guides/javascript/index.html"
 msgid ""
 "For your own app, use the same command with its directory or ASAR path. An "
@@ -7852,13 +7773,13 @@ msgstr ""
 "ഉപയോഗിച്ച് ഒരു ഏജന്റിന് ഒരു ലിറ്ററൽ സ്ട്രിംഗ്, API പേര് അല്ലെങ്കിൽ IPC ചാനൽ "
 "പിന്തുടരാം."
 
-#: website/public/guides/javascript/index.html:499
+#: website/public/guides/javascript/index.html:502
 msgctxt "page:guides/javascript/index.html"
 msgid "Inspect the CSV writer"
 msgstr "CSV റൈറ്റർ പരിശോധിക്കുക"
 
 #. {ph0}: <code>notes:export</code>
-#: website/public/guides/javascript/index.html:501
+#: website/public/guides/javascript/index.html:529
 #, python-brace-format
 msgctxt "page:guides/javascript/index.html"
 msgid ""
@@ -7868,7 +7789,7 @@ msgstr ""
 "{ph0} അതിന്റെ ഹാൻഡ്‌ലർ വരെ പിന്തുടരുക. ഏതൊക്കെ ഇൻപുട്ടുകൾ CSV റൈറ്ററിൽ "
 "എത്തുന്നു, ഫയൽ എഴുതുന്നത് പരാജയപ്പെട്ടാൽ എന്ത് സംഭവിക്കും?"
 
-#: website/public/guides/javascript/index.html:507
+#: website/public/guides/javascript/index.html:535
 msgctxt "page:guides/javascript/index.html"
 msgid ""
 "Use the source locations to inspect those details. Computed channel names "
@@ -7883,7 +7804,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/guides/javascript/index.html:513
+#: website/public/guides/javascript/index.html:541
 #, python-brace-format
 msgctxt "page:guides/javascript/index.html"
 msgid ""
@@ -7897,7 +7818,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/guides/javascript/index.html:519
+#: website/public/guides/javascript/index.html:547
 #, python-brace-format
 msgctxt "page:guides/javascript/index.html"
 msgid ""
@@ -7911,7 +7832,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/guides/javascript/index.html:525
+#: website/public/guides/javascript/index.html:553
 #, python-brace-format
 msgctxt "page:guides/javascript/index.html"
 msgid ""
@@ -7959,7 +7880,7 @@ msgctxt "page:guides/javascript/index.html"
 msgid "Copy static application analysis"
 msgstr "സ്റ്റാറ്റിക് ആപ്ലിക്കേഷൻ വിശകലന കമാൻഡ് കോപ്പി ചെയ്യുക"
 
-#: website/public/guides/javascript/index.html:573
+#: website/public/guides/javascript/index.html:601
 msgctxt "page:guides/javascript/index.html"
 msgid "Back to top"
 msgstr "മുകളിലേക്ക് മടങ്ങുക"
@@ -14748,7 +14669,7 @@ msgstr ""
 
 #. {ph0}: <a href="https://github.com/scaleapi/agentenv-framework#install" >
 #. {ph1}: </a >
-#. {ph2}: <code>0.9.1334</code>
+#. {ph2}: <code>0.9.1431</code>
 #: website/public/guides/rl-environments/index.html:315
 #, python-brace-format
 msgctxt "page:guides/rl-environments/index.html"
@@ -15388,35 +15309,6 @@ msgstr ""
 "റെൻഡറർ മാറിയിട്ടുണ്ട്; രേഖപ്പെടുത്തിയ സോഴ്സ് ലൊക്കേഷനുകൾ API, ചാനൽ, ഹാൻഡ്‌ലർ"
 " കണ്ടെത്തലുകൾക്കൊപ്പമുണ്ട്."
 
-#. {ph0}: <code>--client</code>
-#: website/public/get-started/index.html:678
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"Use the ID with {ph0} when choosing a client explicitly. These clients are "
-"supported in npm 6.8.0 and later."
-msgstr ""
-"ഒരു ക്ലയന്റ് വ്യക്തമായി തിരഞ്ഞെടുക്കുമ്പോൾ ID {ph0}-നൊപ്പം ഉപയോഗിക്കുക. ഈ "
-"ക്ലയന്റുകൾക്ക് npm 6.8.0 മുതലുള്ള പതിപ്പുകളിൽ പിന്തുണയുണ്ട്."
-
-#. {ph0}: <code>droid</code>
-#. {ph1}: <code>dsh</code>
-#. {ph2}: <code>kimi</code>
-#. {ph3}: <code>qoder</code>
-#. {ph4}: <code>trae</code>
-#. {ph5}: <code>workbuddy</code>
-#. {ph6}: <code>zcode</code>
-#. {ph7}: <code>freebuff</code>
-#: website/public/get-started/index.html:794
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or "
-"later. {ph7} requires npm 6.8.0 or later."
-msgstr ""
-"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5}, {ph6} എന്നിവയ്ക്ക് npm 6.5.0 "
-"അല്ലെങ്കിൽ പുതിയത് വേണം. {ph7}-ന് npm 6.8.0 അല്ലെങ്കിൽ പുതിയത് വേണം."
-
 #. {ph0}: <strong>
 #. {ph1}: </strong>
 #: website/public/guides/native/index.html:361
@@ -15551,7 +15443,7 @@ msgstr ""
 #: website/public/guides/browser/index.html:543
 #: website/public/guides/ghidra-ida-ai-agent/index.html:456
 #: website/public/guides/index.html:366
-#: website/public/guides/javascript/index.html:547
+#: website/public/guides/javascript/index.html:575
 #: website/public/guides/native/index.html:548
 #: website/public/guides/new-to-ai-agents/index.html:469
 #: website/public/guides/reverse-engineering-with-ai/index.html:452
@@ -15583,7 +15475,7 @@ msgstr ""
 #: website/public/guides/browser/index.html:546
 #: website/public/guides/ghidra-ida-ai-agent/index.html:459
 #: website/public/guides/index.html:369
-#: website/public/guides/javascript/index.html:550
+#: website/public/guides/javascript/index.html:578
 #: website/public/guides/native/index.html:551
 #: website/public/guides/new-to-ai-agents/index.html:472
 #: website/public/guides/reverse-engineering-with-ai/index.html:455
@@ -15612,7 +15504,7 @@ msgstr "ഉൽപ്പന്നം"
 #: website/public/guides/browser/index.html:548
 #: website/public/guides/ghidra-ida-ai-agent/index.html:461
 #: website/public/guides/index.html:371
-#: website/public/guides/javascript/index.html:552
+#: website/public/guides/javascript/index.html:580
 #: website/public/guides/native/index.html:553
 #: website/public/guides/new-to-ai-agents/index.html:474
 #: website/public/guides/reverse-engineering-with-ai/index.html:457
@@ -15642,7 +15534,7 @@ msgstr "{ph0}തുടങ്ങാം{ph1}"
 #: website/public/guides/browser/index.html:549
 #: website/public/guides/ghidra-ida-ai-agent/index.html:462
 #: website/public/guides/index.html:372
-#: website/public/guides/javascript/index.html:553
+#: website/public/guides/javascript/index.html:581
 #: website/public/guides/native/index.html:554
 #: website/public/guides/new-to-ai-agents/index.html:475
 #: website/public/guides/reverse-engineering-with-ai/index.html:458
@@ -15672,7 +15564,7 @@ msgstr "{ph0}ഗൈഡുകൾ{ph1}"
 #: website/public/guides/browser/index.html:550
 #: website/public/guides/ghidra-ida-ai-agent/index.html:463
 #: website/public/guides/index.html:373
-#: website/public/guides/javascript/index.html:554
+#: website/public/guides/javascript/index.html:582
 #: website/public/guides/native/index.html:555
 #: website/public/guides/new-to-ai-agents/index.html:476
 #: website/public/guides/reverse-engineering-with-ai/index.html:459
@@ -15702,7 +15594,7 @@ msgstr "{ph0}ഉദാഹരണങ്ങൾ{ph1}"
 #: website/public/guides/browser/index.html:552
 #: website/public/guides/ghidra-ida-ai-agent/index.html:465
 #: website/public/guides/index.html:375
-#: website/public/guides/javascript/index.html:556
+#: website/public/guides/javascript/index.html:584
 #: website/public/guides/native/index.html:557
 #: website/public/guides/new-to-ai-agents/index.html:478
 #: website/public/guides/reverse-engineering-with-ai/index.html:461
@@ -15730,7 +15622,7 @@ msgstr "{ph0}ഡോക്യുമെന്റേഷൻ{ph1}"
 #: website/public/guides/browser/index.html:556
 #: website/public/guides/ghidra-ida-ai-agent/index.html:469
 #: website/public/guides/index.html:379
-#: website/public/guides/javascript/index.html:560
+#: website/public/guides/javascript/index.html:588
 #: website/public/guides/native/index.html:561
 #: website/public/guides/new-to-ai-agents/index.html:482
 #: website/public/guides/reverse-engineering-with-ai/index.html:465
@@ -15759,7 +15651,7 @@ msgstr "കമ്മ്യൂണിറ്റി"
 #: website/public/guides/browser/index.html:560
 #: website/public/guides/ghidra-ida-ai-agent/index.html:473
 #: website/public/guides/index.html:383
-#: website/public/guides/javascript/index.html:564
+#: website/public/guides/javascript/index.html:592
 #: website/public/guides/native/index.html:565
 #: website/public/guides/new-to-ai-agents/index.html:486
 #: website/public/guides/reverse-engineering-with-ai/index.html:469
@@ -15789,7 +15681,7 @@ msgstr "{ph0}X{ph1}"
 #: website/public/guides/browser/index.html:561
 #: website/public/guides/ghidra-ida-ai-agent/index.html:474
 #: website/public/guides/index.html:384
-#: website/public/guides/javascript/index.html:565
+#: website/public/guides/javascript/index.html:593
 #: website/public/guides/native/index.html:566
 #: website/public/guides/new-to-ai-agents/index.html:487
 #: website/public/guides/reverse-engineering-with-ai/index.html:470
@@ -15819,7 +15711,7 @@ msgstr "{ph0}സംഭാവകർ{ph1}"
 #: website/public/guides/browser/index.html:565
 #: website/public/guides/ghidra-ida-ai-agent/index.html:478
 #: website/public/guides/index.html:388
-#: website/public/guides/javascript/index.html:569
+#: website/public/guides/javascript/index.html:597
 #: website/public/guides/native/index.html:570
 #: website/public/guides/new-to-ai-agents/index.html:491
 #: website/public/guides/reverse-engineering-with-ai/index.html:474
@@ -18766,6 +18658,132 @@ msgstr ""
 msgctxt "page:get-started/index.html"
 msgid "Node.js + npm {ph0}and system tools{ph1}"
 msgstr "Node.js + npm {ph0}കൂടാതെ സിസ്റ്റം ടൂളുകളും{ph1}"
+
+#: website/public/guides/javascript/index.html:507
+msgctxt "page:guides/javascript/index.html"
+msgid "Copy the export channel trace"
+msgstr "എക്സ്പോർട്ട് ചാനൽ ട്രേസ് ചെയ്യാനുള്ള കമാൻഡ് പകർത്തുക"
+
+#. {ph0}: <code>notes:export</code>
+#: website/public/guides/javascript/index.html:503
+#, python-brace-format
+msgctxt "page:guides/javascript/index.html"
+msgid "From the same directory, trace {ph0}."
+msgstr "അതേ ഡയറക്ടറിയിൽ നിന്ന് {ph0} ട്രേസ് ചെയ്യുക."
+
+#. {ph0}: <code>notes-trace.json</code>
+#. {ph1}: <code>normalized_result.graph.nodes</code>
+#. {ph2}: <code>preload.js:4</code>
+#. {ph3}: <code>main.js:8</code>
+#: website/public/guides/javascript/index.html:522
+#, python-brace-format
+msgctxt "page:guides/javascript/index.html"
+msgid ""
+"In {ph0}, look in {ph1} for the channel and handler. Their observations give"
+" source ranges in {ph2} and {ph3}."
+msgstr ""
+"{ph0} തുറന്ന് {ph1} എന്ന ഭാഗത്ത് ചാനലും അതിന്റെ ഹാൻഡ്‌ലറും കണ്ടെത്തുക. "
+"അവയെക്കുറിച്ച് രേഖപ്പെടുത്തിയ നിരീക്ഷണങ്ങൾ {ph2}, {ph3} എന്നിവയിൽ "
+"ബന്ധപ്പെട്ട കോഡ് എവിടെ തുടങ്ങുന്നു, എവിടെ അവസാനിക്കുന്നു എന്നു കാണിക്കുന്നു."
+
+#. {ph0}: <code>notes-evidence.json</code>
+#. {ph1}: <code>normalized_result.summary.ipc</code>
+#. {ph2}: <code>normalized_result.graph</code>
+#: website/public/guides/javascript/index.html:488
+#, python-brace-format
+msgctxt "page:guides/javascript/index.html"
+msgid ""
+"Run this outside the unzipped folder and replace the path with that folder's"
+" path. Open {ph0} to see one IPC channel and one matching handler in {ph1}. "
+"Source locations are in {ph2}."
+msgstr ""
+"അൺസിപ്പ് ചെയ്ത ഫോൾഡറിനു പുറത്തുനിന്ന് ഈ കമാൻഡ് പ്രവർത്തിപ്പിക്കുക. കമാൻഡിൽ "
+"കൊടുത്തിരിക്കുന്ന പാതയ്ക്കു പകരം ആ ഫോൾഡറിന്റെ പാത നൽകുക. {ph0} തുറന്നാൽ "
+"{ph1} എന്ന ഭാഗത്ത് ഒരു IPC ചാനലും അതിന്റെ ഹാൻഡ്‌ലറും കാണാം. സോഴ്‌സ് കോഡിൽ അവ"
+" എവിടെയാണെന്ന് {ph2} കാണിക്കുന്നു."
+
+#: website/public/guides/javascript/index.html:506
+msgctxt "page:guides/javascript/index.html"
+msgid "Trace the export channel"
+msgstr "എക്സ്പോർട്ട് ചാനൽ ട്രേസ് ചെയ്യുക"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid "Client"
+#~ msgstr "ക്ലയന്റ്"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid "Setup ID"
+#~ msgstr "സെറ്റപ്പ് ID"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "Verified profiles include the Windows legacy GUI and headless supervisor, "
+#~ "plus a macOS arm64 headless supervisor with IDA Professional 9.1. The "
+#~ "optional native GUI bridge has its own version and platform requirements."
+#~ msgstr ""
+#~ "പരിശോധിച്ച പ്രൊഫൈലുകളിൽ Windows ലെഗസി GUI, ഹെഡ്‌ലെസ് സൂപ്പർവൈസർ എന്നിവയും "
+#~ "IDA Professional 9.1 ഉള്ള macOS arm64 ഹെഡ്‌ലെസ് സൂപ്പർവൈസറും ഉൾപ്പെടുന്നു. "
+#~ "ഓപ്ഷണലായ നേറ്റീവ് GUI ബ്രിഡ്ജിന് അതിന്റേതായ പതിപ്പ്, പ്ലാറ്റ്ഫോം "
+#~ "ആവശ്യകതകളുണ്ട്."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "The macOS headless profile and native GUI bridge require a {ph0}REA source "
+#~ "build{ph1} or a release containing those changes. npm {ph2} does not include"
+#~ " them."
+#~ msgstr ""
+#~ "macOS ഹെഡ്‌ലെസ് പ്രൊഫൈലിനും നേറ്റീവ് GUI ബ്രിഡ്ജിനും ഒരു {ph0}REA സോഴ്സ് "
+#~ "ബിൽഡ്{ph1} അല്ലെങ്കിൽ ആ മാറ്റങ്ങൾ ഉൾപ്പെട്ട ഒരു റിലീസ് വേണം. npm {ph2}-ൽ അവ "
+#~ "ഉൾപ്പെടുന്നില്ല."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "From the built checkout, run {ph0} and {ph1} instead of the {ph2} commands "
+#~ "below."
+#~ msgstr ""
+#~ "ബിൽഡ് ചെയ്ത ചെക്കൗട്ടിൽ നിന്ന്, താഴെയുള്ള {ph2} കമാൻഡുകൾക്ക് പകരം {ph0}, "
+#~ "{ph1} എന്നിവ റൺ ചെയ്യുക."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "For an attached legacy 1.4.0 GUI server, copy its working {ph0}, {ph1} and "
+#~ "optional {ph2} into the file. Open the original binary in IDA and start its "
+#~ "upstream plugin before asking REA to inspect it."
+#~ msgstr ""
+#~ "അറ്റാച്ച്ഡ് ലെഗസി 1.4.0 GUI സെർവറിന്, അതിന്റെ പ്രവർത്തിക്കുന്ന {ph0}, {ph1},"
+#~ " ഓപ്ഷണലായ {ph2} എന്നിവ ഫയലിലേക്ക് കോപ്പി ചെയ്യുക. REA-യോട് പരിശോധിക്കാൻ "
+#~ "ആവശ്യപ്പെടുന്നതിന് മുമ്പ് ഒറിജിനൽ ബൈനറി IDA-യിൽ തുറന്ന് അതിന്റെ അപ്‌സ്ട്രീം "
+#~ "പ്ലഗിൻ തുടങ്ങുക."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "Use the ID with {ph0} when choosing a client explicitly. These clients are "
+#~ "supported in npm 6.8.0 and later."
+#~ msgstr ""
+#~ "ഒരു ക്ലയന്റ് വ്യക്തമായി തിരഞ്ഞെടുക്കുമ്പോൾ ID {ph0}-നൊപ്പം ഉപയോഗിക്കുക. ഈ "
+#~ "ക്ലയന്റുകൾക്ക് npm 6.8.0 മുതലുള്ള പതിപ്പുകളിൽ പിന്തുണയുണ്ട്."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or "
+#~ "later. {ph7} requires npm 6.8.0 or later."
+#~ msgstr ""
+#~ "{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5}, {ph6} എന്നിവയ്ക്ക് npm 6.5.0 "
+#~ "അല്ലെങ്കിൽ പുതിയത് വേണം. {ph7}-ന് npm 6.8.0 അല്ലെങ്കിൽ പുതിയത് വേണം."
+
+#, python-brace-format
+#~ msgctxt "page:guides/javascript/index.html"
+#~ msgid ""
+#~ "Replace the path with the folder you unzipped. You should find one IPC "
+#~ "channel and one matching handler in {ph0}. Source locations are in {ph1}."
+#~ msgstr ""
+#~ "പാത്തിന് പകരം നിങ്ങൾ അൺസിപ്പ് ചെയ്ത ഫോൾഡർ നൽകുക. {ph0}-ൽ ഒരു IPC ചാനലും "
+#~ "പൊരുത്തപ്പെടുന്ന ഒരു ഹാൻഡ്‌ലറും കാണാം. സോഴ്സ് ലൊക്കേഷനുകൾ {ph1}-ൽ ഉണ്ട്."
 
 #, python-brace-format
 #~ msgctxt "page:first-investigation/index.html"

@@ -216,6 +216,20 @@ To advertise all tools in the selected families upfront, use
 `--tool-catalog-profile full`, then reconnect. Omitting the option preserves
 the saved profile and keeps `full` for a new registration.
 
+If setup reports `VALIDATION_ERROR` for `toolCatalogProfile` even though the
+last value is valid, check whether a wrapper supplied an earlier value.
+For example, this dry run fails before producing a plan.
+
+```sh
+rea setup --client codex --no-skill --dry-run --json \
+  --tool-catalog-profile=auto --tool-catalog-profile hot-cold
+```
+
+Remove `--tool-catalog-profile=auto` from the wrapper. Setup accepts only
+`full` and `hot-cold` for this option. When every occurrence is valid,
+the last one determines the profile. Check `REA_MCP_TOOL_CATALOG_PROFILE`
+in the planned action before applying it.
+
 Changing the profile leaves the family selection in place. For example, if you
 previously selected `--tool-families session`, switching to `full` still exposes
 only session tools. To restore all families, remove `REA_MCP_TOOL_FAMILIES`
@@ -265,43 +279,20 @@ explicit refreshes; other clients' automatic refresh remains unverified.
 
 ## FastMCP and Unsloth SSE catalog limits
 
-The server now pages an oversized `tools/list` response, so a client that
-follows `nextCursor` loads the default catalog without the settings below.
-The settings remain the way to keep the whole catalog in one response and
-reduce the context it costs.
+REA pages oversized `tools/list` responses. If a client reports that an SSE event
+exceeds its size limit, check that it follows `nextCursor` until the server stops
+returning one. Use the default `REA_MCP_OUTPUT_SCHEMA_PROFILE=off` if the client
+can work without advertised output schemas. Clients that require them can use
+`compact`. See [output schemas](../reference/mcp-contracts.md#output-schemas).
+Use [hot/cold catalogs](#hotcold-catalogs) only with clients that refresh tools.
 
-If an HTTP client reports `Server-sent event exceeded the 1048576 byte limit`
-during `tools/list`, merge these settings into the **REA server process's**
-environment, then reconnect:
-
-```text
-REA_MCP_OUTPUT_SCHEMA_PROFILE=compact
-REA_MCP_TOOL_CATALOG_PROFILE=full
-```
-
-This advertises all tools without requiring catalog refresh. Compact output
-schemas widen client-side validation; REA still validates complete results
-against the canonical contracts. The default output profile, `off`, omits
-output schemas and is smaller still. See [output schemas](../reference/mcp-contracts.md#output-schemas).
-
-On main `3e0599a94`, a real FastMCP 4.1.6 / Python MCP 2.3.0 HTTP client with
-the default 1 MiB SSE event limit rejected the 4,108,975-byte full catalog.
-The settings above delivered every tool of that catalog in 611,305 bytes and a
-`binary_session` call succeeded. These are measured SSE response sizes for
-that catalog, not a size guarantee for future catalogs or other profiles.
-
-For a client that refreshes tools, combine `hot-cold` with the compact schema
-settings to reduce initial context further: the same trial delivered six
-initial tools in 33,903 bytes, then explicitly refreshed through 34 loaded
-tools. Hot/cold alone later exceeded the SSE limit during refresh. Follow
-the [refresh requirements](#hotcold-catalogs).
-
-The Unsloth report [#9093](https://github.com/morluto/rea/issues/9093) failed at
-catalog delivery; pagination now delivers the default catalog to clients that
-follow cursors, and the settings above keep it in one response. The Unsloth
-application itself was not exercised in this trial. Schema compaction does not
-bound analysis results. Continue to use summary/detail selection and tool-specific
-paging for larger results; client receive limits and full Evidence access still apply.
+In a trial on `3e0599a94`, the default 1 MiB SSE limit in FastMCP 4.1.6 /
+Python MCP 2.3.0 rejected that build's 4,108,975-byte full catalog. Compact
+output schemas reduced it to 611,305 bytes and a `binary_session` call succeeded.
+With hot/cold and compact schemas, the first response was 33,903 bytes and the
+client refreshed through 34 loaded tools. The trial did not exercise Unsloth
+[#9093](https://github.com/morluto/rea/issues/9093). Catalog pagination and schema
+settings leave analysis-result delivery to each tool's detail and paging controls.
 
 ## Fiddler Everywhere alongside REA
 
@@ -768,11 +759,11 @@ standalone CLI check.
 
 A model API's `400 INVALID_ARGUMENT` alone does not identify a rejected schema,
 tool-count limit or skill defect. Preserve the response's parameter path and
-diagnostic, the actual running REA version, Gemini CLI version and selected
-model. For schema rejection, review the [input presentation profiles](../reference/mcp-contracts.md#compact-input-schema-profile)
-and reconnect after changing REA's registration environment. Compact is the
-current default; an explicitly stored `full` choice is preserved. The generic
-error in [#4620](https://github.com/morluto/rea/issues/4620) does not establish
+diagnostic, the running REA version, Gemini CLI version, and selected model.
+If the registration sets `REA_MCP_INPUT_SCHEMA_PROFILE=full`, remove the setting
+and restart Gemini CLI. REA accepts the
+[compact input schema profile](../reference/mcp-contracts.md#compact-input-schema-profile).
+The generic error in [#4620](https://github.com/morluto/rea/issues/4620) does not establish
 which constraint failed, and local schema checks do not prove live API acceptance.
 
 ## Codex and Devin
@@ -1439,10 +1430,11 @@ that produces the entire REA config, or a group-targeted REA insertion. Use a
 literal config and a root-level insertion as shown above.
 
 For a global npm installation, the launcher is under
-`$(npm root -g)/rea-agents/scripts/rea.mjs`. Restart Harness after setup; it
-exposes tools as `mcp__rea__<tool_name>`. Run `rea setup --skill --dry-run`,
-review the destination, then `rea setup --skill --yes` to install the workflow
-in `~/.agents/skills` (`$DSH_AGENTS_HOME/skills` when configured); Harness
+`$(npm root -g)/rea-agents/scripts/rea.mjs`. Restart Harness after setup.
+It exposes tools as `mcp__rea__<tool_name>`. Run
+`rea setup --skill-client dsh --dry-run` and review the destination.
+Then run `rea setup --skill-client dsh --yes` to install the workflow in
+`~/.agents/skills` (`$DSH_AGENTS_HOME/skills` when configured). Harness
 discovers that directory, and its native `skill` tool can load
 `reverse-engineer-anything`.
 
@@ -1644,10 +1636,11 @@ computer. It does not import `mcp.json` from the data directory, and it does
 not attach a stdio server running on this machine. Setup does not call the
 account connector API, does not write a registration file, and does not report
 the data directory as aligned. Ask the Grok Bot chat to add a custom MCP
-server named `rea` that runs on the Bot's computer:
+server named `rea` that runs on the Bot's computer. Replace `VERSION` with the
+REA package version you want that server to run.
 
 ```bash
-npx -y rea-agents@<version> mcp
+npx -y rea-agents@VERSION mcp
 ```
 
 Do not put credentials in that command or its arguments. `rea doctor --client grok_bot`
@@ -1707,6 +1700,8 @@ later edit takes effect at the next MCP start.
 REA accepts UTF-8 JSON with or without a single leading byte order mark
 (BOM). If `rea config --get NAME --json` reports `configuration_invalid`
 after an editor change, check for a second BOM or one after whitespace.
+A leading U+FEFF inside a setting's string is part of its value. If a path
+fails an exact comparison, check the effective value before editing the file.
 Setting a value to its current value leaves the original bytes untouched
 and creates no backup. A change to an existing file preserves its original
 bytes, including any BOM, in `rea.json.rea.backup` and writes UTF-8 JSON

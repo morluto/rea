@@ -193,6 +193,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 ## EVM contracts
 
 - [Offline EVM bytecode](guides/evm/evm-bytecode.md)
+- [Solidity metadata verification](guides/evm/solidity-metadata.md)
 
 ## Databases and recorded packets
 
@@ -237,8 +238,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Directory identity](reference/directory-identity.md)
 - [Reconstruction obligation ledgers](reference/reconstruction-obligation-ledgers.md)
 - [Reconstruction coverage](reconstruction-coverage.md)
-- [REA guide](rea-guide.md)
-- [Architecture patterns](architecture-patterns.md)
+- [How REA records evidence](rea-guide.md)
 
 ## Development and verification
 

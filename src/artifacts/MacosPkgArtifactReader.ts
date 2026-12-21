@@ -388,7 +388,11 @@ export class MacosPkgArtifactReader implements ArtifactReader {
           signal,
           cancellationFailure,
         });
-        decode = createBoundedXarInflate(budget, stored.path);
+        decode = createBoundedXarInflate(
+          budget,
+          stored.path,
+          stored.origin.archivedLength,
+        );
       } else
         throw new ArtifactEntryContentUnavailable(
           `XAR member encoding ${stored.origin.encoding} is unsupported`,
