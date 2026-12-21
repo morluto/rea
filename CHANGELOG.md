@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Apply the same page bounds to recorded lists and queries for `take`, `count`, `itemsPerPage` and `skip`. Thanks @Plastic-time.
+- Apply the same page bounds to recorded lists and queries for `take`, `count`, `itemsPerPage` and `skip`. [#23126](https://github.com/morluto/rea/pull/23126). Thanks @Plastic-time.
 
 - Install the shared skill with `rea setup --skill` even when a client is already registered. [#22910](https://github.com/morluto/rea/pull/22910). Thanks @Plastic-time.
 
