@@ -93,7 +93,14 @@ describe("rea mcp --http arguments", () => {
     });
   });
 
-  it.each(["", "a.example,", "https://a.example", "a.example:80"])(
+  it.each([
+    "",
+    "a.example,",
+    "https://a.example",
+    "a.example:80",
+    "api=example.com",
+    "a{b.example",
+  ])(
     "rejects invalid earlier allowlist %j instead of discarding it",
     (invalidHosts) => {
       expect(
@@ -115,6 +122,20 @@ describe("rea mcp --http arguments", () => {
           "--help",
         ]),
       ).toEqual({ ok: false, help: true });
+    },
+  );
+
+  it.each(["a=b", 'a"b', "a{b.example", "a;b.example", "a\u200bb.example"])(
+    "rejects host %j that no DNS lookup can resolve",
+    (invalidHost) => {
+      expect(
+        parseMcpHttpArguments(["--http", `--host=${invalidHost}`]),
+      ).toMatchObject({
+        ok: false,
+        help: false,
+        message: expect.stringContaining("--host must be"),
+      });
+      expect(parseMcpHttpEndpoint({ MCP_HOST: invalidHost }).ok).toBe(false);
     },
   );
 
