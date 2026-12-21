@@ -70,14 +70,16 @@ export const systemDesktopBuildSetupHost = (
           platform,
           registrations,
           probe: (command, arguments_) =>
-            runDesktopBuildOwnedCommand({
-              command,
-              arguments: arguments_,
-              environment,
-              resources,
-              timeoutMs: PROBE.timeout,
-              maxOutputBytes: PROBE.maxBuffer,
-            }),
+            resources.track(() =>
+              runDesktopBuildOwnedCommand({
+                command,
+                arguments: arguments_,
+                environment,
+                resources,
+                timeoutMs: PROBE.timeout,
+                maxOutputBytes: PROBE.maxBuffer,
+              }),
+            ),
         },
         clientIds,
       ),

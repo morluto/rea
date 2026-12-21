@@ -55,11 +55,15 @@ it("keeps a failed probe under supervision without publishing its version", asyn
   const root = await createTestTempDirectory("rea-setup-probe-");
   const agent = join(root, "agent-env");
   const resources = new ArtifactResourceScope();
+  const entered = createDeferred<void>();
+  const resume = createDeferred<void>();
   const stop = vi.fn().mockResolvedValue({ status: "terminated" });
   const command = vi
     .spyOn(owned, "runOwnedCommand")
     .mockResolvedValueOnce(ownedOutput("agent-env 1.2.3\n"))
     .mockImplementationOnce(async (_spawn, _limits, options) => {
+      entered.resolve();
+      await resume.promise;
       options?.retainCleanup?.(
         { stop, launch: { ownership: { runId: "probe" } } } as never,
         { status: "incomplete", reason: "still running" },
@@ -79,12 +83,20 @@ it("keeps a failed probe under supervision without publishing its version", asyn
       resources,
     );
     expect((await host.facts([])).agentEnvVersion).toBe("1.2.3");
-    expect((await host.facts([])).agentEnvVersion).toBeUndefined();
-    expect(resources.hasPending).toBe(true);
-    await resources.close();
+    const probing = host.facts([]);
+    await awaitAcknowledgement(
+      entered.promise,
+      probing,
+      "version probe started",
+    );
+    const closing = resources.close();
+    resume.resolve();
+    expect((await probing).agentEnvVersion).toBeUndefined();
+    await closing;
     expect(stop).toHaveBeenCalledOnce();
     expect(resources.hasPending).toBe(false);
   } finally {
+    resume.resolve();
     command.mockRestore();
     await resources.close();
   }
