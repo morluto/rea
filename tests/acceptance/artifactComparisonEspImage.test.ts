@@ -43,6 +43,8 @@ it("reports an ESP segment whose load address alone changed", async () => {
       dimensions: ["metadata"],
       left_occurrence_id: leftSegment.occurrence_id,
       right_occurrence_id: rightSegment.occurrence_id,
+      left_executable: false,
+      right_executable: false,
       left_artifact_id: leftSegment.artifact_id,
       right_artifact_id: rightSegment.artifact_id,
       evidence_links: [left.evidence_id, right.evidence_id],

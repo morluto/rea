@@ -90,6 +90,8 @@ it("reports an ESP partition whose declaration alone changed", async () => {
     dimensions: ["metadata"],
     left_occurrence_id: leftNvs.occurrence_id,
     right_occurrence_id: rightNvs.occurrence_id,
+    left_executable: false,
+    right_executable: false,
     left_artifact_id: leftNvs.artifact_id,
     right_artifact_id: rightNvs.artifact_id,
     evidence_links: [left.evidence_id, right.evidence_id],

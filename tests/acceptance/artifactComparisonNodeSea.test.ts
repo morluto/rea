@@ -53,6 +53,8 @@ it("compares raw SEA asset keys without interpreting serialization order as meta
     dimensions: ["metadata"],
     left_occurrence_id: leftChild.occurrence_id,
     right_occurrence_id: rightChild.occurrence_id,
+    left_executable: false,
+    right_executable: false,
     left_artifact_id: leftChild.artifact_id,
     right_artifact_id: rightChild.artifact_id,
     evidence_links: [left.evidence_id, right.evidence_id],

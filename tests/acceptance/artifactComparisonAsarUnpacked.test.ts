@@ -59,6 +59,8 @@ it("compares ASAR companion declarations from public MCP inventories and preserv
     dimensions: ["metadata"],
     left_occurrence_id: packedChild?.occurrence_id,
     right_occurrence_id: unpackedChild?.occurrence_id,
+    left_executable: false,
+    right_executable: false,
     left_artifact_id: packedChild?.artifact_id,
     right_artifact_id: unpackedChild?.artifact_id,
     evidence_links: [packed.evidence_id, unpacked.evidence_id],

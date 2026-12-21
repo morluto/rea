@@ -35,6 +35,8 @@ it("compares UnityFS member declarations without their layout", async () => {
       dimensions: ["metadata"],
       left_occurrence_id: occurrenceAt(left, nfc).occurrence_id,
       right_occurrence_id: occurrenceAt(flagged, nfc).occurrence_id,
+      left_executable: false,
+      right_executable: false,
       left_artifact_id: occurrenceAt(left, nfc).artifact_id,
       right_artifact_id: occurrenceAt(flagged, nfc).artifact_id,
       evidence_links: [left.evidence_id, flagged.evidence_id],
