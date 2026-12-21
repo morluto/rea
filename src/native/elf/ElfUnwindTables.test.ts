@@ -1285,7 +1285,7 @@ it("does not decode FDEs against a CIE with an unrecognized augmentation letter"
 
 it("decodes FDEs against a CIE with the AArch64 MTE tagged-frame letter", async () => {
   const report = await parse(
-    elfUnwindFixture({ header: "match", mteTaggedFrame: true }),
+    elfUnwindFixture({ header: "match", machine: 183, mteTaggedFrame: true }),
   );
   expect(report.cies.map((cie) => cie.augmentation.text)).toEqual([
     "zRSG",
