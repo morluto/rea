@@ -3090,6 +3090,7 @@
 * **contracts:** state procedure_pseudo_code withheld-summary recovery ([#21824](https://github.com/morluto/rea/issues/21824)) ([0da458c](https://github.com/morluto/rea/commit/0da458c71489ce629d56ddebc8d1ffc8d1203ec3))
 * **contracts:** state read_bytes budgeted delivery and withheld-summary recovery ([#21691](https://github.com/morluto/rea/issues/21691)) ([7c3bd23](https://github.com/morluto/rea/commit/7c3bd2384c2024f31006a808fe37347e72e33714))
 * **contracts:** state xrefs budgeted delivery and withheld-summary recovery ([#21679](https://github.com/morluto/rea/issues/21679)) ([81011a1](https://github.com/morluto/rea/commit/81011a12394f65837c1e84012e679bf86ca622eb))
+* **contributing:** simplify PR intake and review ([#23152](https://github.com/morluto/rea/issues/23152)) ([ecacd6a](https://github.com/morluto/rea/commit/ecacd6abd9174cf2679a8c896741652e3ea54c23))
 * correct analysis guides and shipped skill workflows ([#23131](https://github.com/morluto/rea/issues/23131)) ([88b0fa3](https://github.com/morluto/rea/commit/88b0fa36059fbbf2350b00be5e5093a3cc6c2cd8))
 * correct JavaScript result delivery in the setup and Electron guides ([#22355](https://github.com/morluto/rea/issues/22355)) ([5fb4534](https://github.com/morluto/rea/commit/5fb4534a58678bf536c4085682a7b708087dcd3a))
 * correct which artifact format registrations are enforced ([#19021](https://github.com/morluto/rea/issues/19021)) ([790b1bb](https://github.com/morluto/rea/commit/790b1bb15ea75a23e0c143e4db31bf3878072f6d))
