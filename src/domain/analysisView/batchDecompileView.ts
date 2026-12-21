@@ -28,9 +28,10 @@ import {
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
 import type { SummaryAnalysisView } from "./analysisViewShape.js";
+import { WIDEST_VIEW_PAGE_COVERAGE } from "./analysisViewPageBudget.js";
 import {
-  analysisTextPage,
   analysisTextPageItemSchema,
+  byteBoundedAnalysisTextPage,
 } from "./analysisViewText.js";
 import { filterSet } from "./selectViewRows.js";
 
@@ -348,20 +349,36 @@ export const projectBatchDecompileView = createReportProjector(
       return pseudocodeRefusal(
         `Item ${String(view.index)} has status ${item.status} and no pseudocode; read its reason or error and limitations through the items collection.`,
       );
-    const page = analysisTextPage(item.pseudocode, view.offset, view.limit);
-    if (!page.ok) return page;
-    return ok({
+    const base = {
       kind: "batch-decompile" as const,
       view,
       ...shared,
       ...context,
-      item: {
-        index: view.index,
-        address: item.address,
-        procedure: item.procedure,
-        pseudocode_code_units: item.pseudocode.length,
-        ...page.value.item,
+    };
+    const identity = {
+      index: view.index,
+      address: item.address,
+      procedure: item.procedure,
+      pseudocode_code_units: item.pseudocode.length,
+    };
+    const page = byteBoundedAnalysisTextPage(
+      item.pseudocode,
+      view,
+      {
+        ...base,
+        item: {
+          ...identity,
+          text: "",
+          unit: "utf16-code-units" as const,
+        },
+        coverage: WIDEST_VIEW_PAGE_COVERAGE,
       },
+      "Pseudocode",
+    );
+    if (!page.ok) return page;
+    return ok({
+      ...base,
+      item: { ...identity, ...page.value.item },
       coverage: page.value.coverage,
     });
   },

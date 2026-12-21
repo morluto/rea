@@ -629,3 +629,51 @@ it("bounds playwright event-text pages within ANALYSIS_VIEW_PAGE_BYTES", () => {
     largeBody,
   );
 });
+
+it("bounds batch-decompile pseudocode pages within ANALYSIS_VIEW_PAGE_BYTES", () => {
+  const body = "中".repeat(600_000);
+  const pages = collectTextPages(
+    {
+      predicateType: ANALYSIS_EVIDENCE_PREDICATE,
+      evidenceId: PARENT_ID,
+      operation: "batch_decompile",
+      normalizedResult: {
+        items: [
+          {
+            address: "main",
+            procedure: {
+              status: "resolved",
+              address: "0x401000",
+              name: "main",
+            },
+            status: "ok",
+            pseudocode: body,
+            limitations: [],
+          },
+        ],
+        total: 1,
+        succeeded: 1,
+        failed: 0,
+        remaining: 0,
+      },
+      artifact: ARTIFACT,
+      limitations: [],
+    },
+    (offset) => ({
+      kind: "batch-decompile",
+      collection: "pseudocode",
+      index: 0,
+      offset,
+      limit: 600_000,
+    }),
+    (result) => {
+      if (result.kind !== "batch-decompile" || !("item" in result))
+        throw new Error("Expected a batch-decompile pseudocode page");
+      return { text: result.item.text, coverage: result.coverage };
+    },
+  );
+  for (const page of pages)
+    expect(page.bytes).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
+  expect(pages).toHaveLength(2);
+  expect(pages.map((page) => page.text).join("")).toBe(body);
+});
