@@ -32,19 +32,8 @@ stays selectable and keeps that label in the result.
 The one-shot CLI command `rea inspect-dart-aot` returns complete Evidence
 inline and has no `--detail` option.
 
-On an MCP server that retains Evidence and offers `inspect_analysis_view`,
-`inspect_dart_aot` with `detail` omitted returns complete Evidence inline
-when it fits the [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
-For larger results, the server returns a summary with `delivery.next` for
-paging the retained Evidence when that summary also fits and can be retained.
-Follow `delivery.next` when present. When the summary is withheld, MCP returns
-`resource_constraint` with the paging call under
-`details.reported_limits.agent_budget.next`; the complete Evidence remains
-retained. `details.reported_limits.agent_budget` also reports the effective
-budget and complete size. Page the retained record with that call instead of
-rerunning `inspect_dart_aot`. Other MCP sessions return complete Evidence within the transport
-limit. To request the full result inline, set `detail: "complete"`; the MCP
-transport limit still applies.
+On MCP, automatic delivery and recovery follow the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
 
 Explicit `detail: "summary"` returns the selected target/ABI/library
 identity, all snapshot headers, structural coverage, string-pool coverage and
