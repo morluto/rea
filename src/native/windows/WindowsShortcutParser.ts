@@ -1319,7 +1319,7 @@ export const parseWindowsShortcut = async (
 ): Promise<WindowsShortcut> => {
   assertArtifactReadActive(signal);
   if (bytes.length < SHELL_LINK_HEADER_BYTES) {
-    if (hasWindowsShortcutHeader(bytes))
+    if (hasWindowsShortcutHeader(bytes, bytes.length))
       throw truncatedInput(
         "windows-shortcut",
         `ShellLinkHeader needs ${String(SHELL_LINK_HEADER_BYTES)} bytes; the file holds ${String(bytes.length)}`,

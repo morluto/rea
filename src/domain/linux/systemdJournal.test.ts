@@ -53,11 +53,19 @@ const decodeAll = (bytes: Buffer, objectHeaderStart = 0, chunkSize = 64) => {
 };
 
 describe("hasSystemdJournalHeader", () => {
-  it("recognizes the 8-byte LPKSHHRH signature and rejects shorter or mismatched prefixes", () => {
-    expect(hasSystemdJournalHeader(MAGIC)).toBe(true);
-    expect(hasSystemdJournalHeader(makeJournalHeader())).toBe(true);
-    expect(hasSystemdJournalHeader(MAGIC.subarray(0, 7))).toBe(false);
-    expect(hasSystemdJournalHeader(Buffer.from("NOTJRNAL", "ascii"))).toBe(
+  it("recognizes the 8-byte LPKSHHRH signature or a whole file cut inside it and rejects mismatched prefixes", () => {
+    const header = makeJournalHeader();
+    expect(hasSystemdJournalHeader(MAGIC, MAGIC.length)).toBe(true);
+    expect(hasSystemdJournalHeader(header, header.length)).toBe(true);
+    expect(hasSystemdJournalHeader(MAGIC.subarray(0, 7), 7)).toBe(true);
+    expect(hasSystemdJournalHeader(MAGIC.subarray(0, 7), HEADER_SIZE)).toBe(
+      false,
+    );
+    expect(hasSystemdJournalHeader(Buffer.alloc(0), 0)).toBe(false);
+    expect(hasSystemdJournalHeader(Buffer.from("LPKX", "latin1"), 4)).toBe(
+      false,
+    );
+    expect(hasSystemdJournalHeader(Buffer.from("NOTJRNAL", "ascii"), 8)).toBe(
       false,
     );
   });

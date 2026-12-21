@@ -1,4 +1,8 @@
 import { API_SURFACE_EXAMPLE } from "./analysisViewApiSurfaceExample.js";
+import {
+  ipcChannelGroupsView,
+  packageFactsView,
+} from "./javascript/javascriptViewExamples.js";
 import { ENVIRONMENT_MANIFEST_EXAMPLE } from "./analysisViewEnvironmentManifestExample.js";
 import { inspectAnalysisViewInputSchema } from "../domain/analysisView/analysisViewRequest.js";
 import { analysisViewResultSchema } from "../domain/analysisView/analysisViewResult.js";
@@ -140,14 +144,12 @@ export const ANALYSIS_VIEW_TOOL_CONTRACTS = [
         },
       ),
       retainedViewExample(
-        "Count distinct IPC channels per operation in one retained source",
-        {
-          kind: "javascript-fact-groups",
-          where: { paths: ["preload.js"], kinds: ["ipc-channel"] },
-          group_by: ["operation", "channel"],
-          offset: 0,
-          limit: 256,
-        },
+        "Read root package metadata from a retained JavaScript application",
+        packageFactsView,
+      ),
+      retainedViewExample(
+        "Count distinct IPC channels per operation across the retained application",
+        ipcChannelGroupsView,
       ),
       retainedViewExample(
         "Read typed module reference facts from retained application Evidence",

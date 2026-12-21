@@ -53,6 +53,7 @@ import type { Logger } from "pino";
 import { JavaScriptRecoveryService } from "../application/javascript/JavaScriptRecoveryService.js";
 import { AndroidAnalysisService } from "../application/android/AndroidAnalysisService.js";
 import {
+  createJvmAnalysisService,
   createJebAnalysisService,
   createPcapAnalysisService,
   createApktoolResourceAnalysisService,
@@ -197,6 +198,7 @@ export const createServer = (
   });
   const {
     evmInterface,
+    solidityMetadata,
     sqliteDatabase,
     binaryLayout,
     recordedCrash,
@@ -269,6 +271,7 @@ export const createServer = (
     signalRecording,
     webRuntime,
     apktool,
+    jvm,
     jeb,
     adbDevice,
     cutter,
@@ -471,6 +474,7 @@ export const createServer = (
         modelArtifact,
         gpuCodeObjects,
         evmInterface,
+        solidityMetadata,
         goBinary,
         il2cppMetadata,
         rustBinary,
@@ -537,6 +541,7 @@ export const createServer = (
       registerServices({
         apktoolAnalysis: createApktoolResourceAnalysisService(apktool),
       }),
+    jvm: () => registerServices({ jvmAnalysis: createJvmAnalysisService(jvm) }),
     jeb: () => registerServices({ jebAnalysis: createJebAnalysisService(jeb) }),
     adb: () =>
       registerServices({

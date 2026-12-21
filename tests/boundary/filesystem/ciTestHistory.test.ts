@@ -731,3 +731,83 @@ it("reuses a same-repository timing artifact after a case-only name change", asy
     artifact_name: "test-timings-full",
   });
 });
+
+it("verifies a first-page fallback before requesting more timing artifacts", async () => {
+  const ids = [107, 106, 105, 104, 103];
+  const first = Array.from({ length: 100 }, (_, i) =>
+    artifact(107 - i, { name: "test-timings-fast" }),
+  );
+  const { result, calls } = await invoke(
+    [],
+    Object.fromEntries(
+      ids.map((id) => [id, run(id, { conclusion: "failure" })]),
+    ),
+    {
+      tier: "fast",
+      artifactPages: [first, "rate-limited"],
+      successfulRuns: [run(102)],
+    },
+  );
+  expect(JSON.parse(result.stdout)).toEqual({
+    run_ids: ["102"],
+    artifact_name: "test-timings-fast",
+  });
+  expect(calls).not.toContain("page=2");
+});
+
+it("reuses verified run listings for later timing artifact pages", async () => {
+  const name = "test-timings-fast";
+  const first = Array.from({ length: 100 }, (_, index) =>
+    artifact(107 - index, { name }),
+  );
+  const { result, calls } = await invoke(
+    [],
+    {},
+    {
+      tier: "fast",
+      artifactPages: [first, [artifact(7, { name })]],
+      successfulRuns: [run(7)],
+    },
+  );
+  expect(JSON.parse(result.stdout)).toEqual({
+    run_ids: ["7"],
+    artifact_name: name,
+  });
+  const requests = calls.trim().split("\n");
+  const successfulRunRequests = requests.filter((request) =>
+    request.includes("actions/workflows/ci.yml/runs"),
+  );
+  const secondPage = requests.findIndex(
+    (request) =>
+      request.includes("actions/artifacts") && request.includes("page=2"),
+  );
+  expect(successfulRunRequests).toHaveLength(1);
+  expect(requests.indexOf(successfulRunRequests[0]!)).toBeLessThan(secondPage);
+});
+
+it("keeps a direct attempt check available when timing artifact pages overlap", async () => {
+  const first = [
+    ...Array.from({ length: 96 }, (_, i) =>
+      artifact(200 + i, { expired: true }),
+    ),
+    ...[54, 53, 52, 51].map((id) => artifact(id)),
+  ];
+  const { result, calls } = await invoke(
+    [],
+    {
+      50: run(50, { conclusion: "cancelled", run_attempt: 2 }),
+    },
+    {
+      tier: "full",
+      artifactPages: [first, [artifact(51), artifact(50)]],
+      attemptJobs: { "50/2": portableJobs(50, 2) },
+    },
+  );
+  expect(JSON.parse(result.stdout)).toEqual({
+    run_ids: ["50"],
+    artifact_name: "test-timings-full",
+  });
+  expect(calls.match(/actions\/runs\/51\b/gu)).toHaveLength(1);
+  expect(calls).toContain("actions/runs/50/attempts/2/jobs");
+  expect(calls).not.toContain("actions/workflows");
+});

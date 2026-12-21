@@ -499,6 +499,65 @@ it("normalizes unsafe and duplicate volume names into distinct paths", async () 
   ]);
 });
 
+describe("a volume table copy whose names Linux UBI attach rejects", () => {
+  const slots = ubiVolumeTableSlots();
+  const named = (...names: readonly (string | Buffer)[]) =>
+    ubiVolumeTable(
+      names.map((name, id) => ({
+        id,
+        name: "",
+        nameBytes: Buffer.from(name),
+        type: "dynamic",
+        reservedPebs: 1,
+      })),
+      slots,
+    );
+  const unterminated = () => {
+    const table = named("rootfs");
+    table.writeUInt16BE(5, 14);
+    table.writeUInt32BE(~crc32(table.subarray(0, 168)) >>> 0, 168);
+    return table;
+  };
+
+  it.each([
+    ["an embedded NUL", () => named("a\0b"), "outside the UBI layout"],
+    ["a leading NUL", () => named("\0ab"), "outside the UBI layout"],
+    ["no NUL after name_len", unterminated, "outside the UBI layout"],
+    [
+      "a repeated name",
+      () => named("rootfs", "rootfs"),
+      "records 0 and 1 have the same name",
+    ],
+  ])("refuses a name with %s", async (_case, table, reason) => {
+    const fallback = await image(
+      ubiImage([
+        ...ubiLayoutPebs(RECORDS, {}, [
+          table(),
+          ubiVolumeTable(RECORDS, slots),
+        ]),
+        { kind: "free" },
+      ]),
+    );
+    expect(fallback.volumeTable).toMatchObject({
+      copiesFound: 2,
+      copiesValid: 1,
+      sourceLnum: 1,
+    });
+    expect(fallback.volumes.map((volume) => volume.name)).toEqual(["rootfs"]);
+
+    const none = await parse(
+      ubiImage([
+        ...ubiLayoutPebs(RECORDS, {}, [table(), table()]),
+        { kind: "free" },
+      ]),
+    );
+    expect(none).toMatchObject(
+      malformedResultContaining("no valid volume table"),
+    );
+    expect(none).toMatchObject(malformedResultContaining(reason));
+  });
+});
+
 it("counts missing LEBs from mapped entries when a volume declares billions", async () => {
   const records: UbiFixtureVolumeRecord[] = [
     { id: 0, name: "huge", type: "static", reservedPebs: 0xffff_fff0 },

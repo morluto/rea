@@ -1,4 +1,4 @@
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -176,6 +176,7 @@ const workflowSteps = z.object({
           z.object({
             name: z.string().optional(),
             uses: z.string().optional(),
+            run: z.string().optional(),
           }),
         )
         .optional(),
@@ -227,6 +228,58 @@ it.each(["ci.yml", "release.yml"])(
     });
   },
 );
+
+it("counts named npm ci steps from the repository workflows", async () => {
+  const directory = new URL("../../../.github/workflows/", import.meta.url);
+  const names = new Set<string>();
+  for (const filename of await readdir(directory)) {
+    if (!/\.ya?ml$/u.test(filename)) continue;
+    const { jobs } = workflowSteps.parse(
+      parse(await readFile(new URL(filename, directory), "utf8")),
+    );
+    for (const job of Object.values(jobs)) {
+      for (const { name, run } of job.steps ?? []) {
+        const first = run
+          ?.split(/\r?\n/u)
+          .map((line) => line.trim())
+          .find((line) => line && !line.startsWith("#"));
+        if (name && first && /^npm\s+ci(?:\s|$)/u.test(first)) names.add(name);
+      }
+    }
+  }
+  expect(names.size).toBeGreaterThan(0);
+  const fixture = await completedJobFixture("Dependency installs", {
+    steps: [
+      ...Array.from(names, (name) => ({ name, conclusion: "success" })),
+      { name: "Cache npm package downloads", conclusion: "success" },
+      {
+        name: "Install deps for another package manager",
+        conclusion: "success",
+      },
+      { name: "Install dependencies", conclusion: "skipped" },
+    ],
+  });
+  await runReporter(fixture);
+  const report = JSON.parse(
+    await readFile(join(fixture.outputDirectory, "report.json"), "utf8"),
+  );
+  expect(report.stepCosts.npmCi).toMatchObject(
+    Array.from(names, (name) => ({ name })),
+  );
+});
+
+it("keeps carriage returns in job names inside one summary row", async () => {
+  const name = "Build\r# section\r\nTest\nA|B";
+  const fixture = await completedJobFixture(name, { conclusion: "success" });
+  await runReporter(fixture);
+  expect(await readFile(fixture.summary, "utf8")).toContain(
+    "| Build # section Test A\\|B | completed |",
+  );
+  const report = JSON.parse(
+    await readFile(join(fixture.outputDirectory, "report.json"), "utf8"),
+  );
+  expect(report.jobs[0].name).toBe(name);
+});
 
 it("excludes skipped artifact steps even when GitHub supplies timestamps", async () => {
   const at = "2026-10-13T00:00:10Z";

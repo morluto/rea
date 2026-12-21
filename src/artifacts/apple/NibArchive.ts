@@ -1,6 +1,6 @@
 import { BinaryReader } from "../../domain/binaryContainer.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
-import { hasNibArchiveSignature } from "../../domain/apple/appleArchiveFormat.js";
+import { hasNibArchiveMagicPrefix } from "../../domain/apple/appleArchiveFormat.js";
 import { isInterfaceBuilderConnectionClass } from "../../domain/apple/interfaceBuilderKeyedArchive.js";
 import {
   malformedInput,
@@ -82,6 +82,8 @@ export const nibCollectionMembers = (
   return object.repeated_values?.[key] ?? [object.values[key]!];
 };
 
+const NIB_ARCHIVE_HEADER_BYTES = 50;
+
 const malformedNib = (detail: string, site?: { cause: unknown }) =>
   malformedInput("nib-archive", `NIBArchive ${detail}`, site);
 
@@ -89,9 +91,16 @@ export const decodeNibArchive = (
   bytes: Buffer,
   budget = new InterfaceBuilderDecodeBudget(DEFAULT_DECODE_BUDGET_BYTES),
 ): NibArchiveDocument => {
-  if (!hasNibArchiveSignature(bytes)) throw malformedNib("magic is invalid");
-  if (bytes.length < 50)
-    throw truncatedInput("nib-archive", "NIBArchive header is truncated");
+  if (!hasNibArchiveMagicPrefix(bytes)) throw malformedNib("magic is invalid");
+  if (bytes.length < NIB_ARCHIVE_HEADER_BYTES)
+    throw truncatedInput("nib-archive", "NIBArchive header is truncated", {
+      offset: 0,
+      field: "header",
+      extent: {
+        availableBytes: bytes.length,
+        requiredBytes: NIB_ARCHIVE_HEADER_BYTES,
+      },
+    });
 
   const header = new BinaryReader(bytes, true, "nib-archive");
   const formatVersion = header.u32(10);
@@ -510,7 +519,8 @@ const readOffset = (
   label: string,
 ): number => {
   const value = header.u32(offset);
-  if (value < 50) throw malformedNib(`${label} table offset is invalid`);
+  if (value < NIB_ARCHIVE_HEADER_BYTES)
+    throw malformedNib(`${label} table offset is invalid`);
   if (value > header.bytes.length)
     throw truncatedInput(
       "nib-archive",
@@ -569,7 +579,7 @@ const checkedEnd = (
 };
 
 const assertOrderedOffsets = (length: number, offsets: readonly number[]) => {
-  let previous = 50;
+  let previous = NIB_ARCHIVE_HEADER_BYTES;
   for (const offset of offsets) {
     if (offset < previous || offset > length)
       throw malformedNib("table offsets are out of order");

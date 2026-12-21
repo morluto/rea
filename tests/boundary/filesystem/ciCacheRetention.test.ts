@@ -847,21 +847,59 @@ exit 1
 `,
   );
   await chmod(gh, 0o755);
-  const invoke = (failure: string) =>
+  const invoke = (failure: string, dryRun?: string) =>
     execFileSync("node", ["scripts/ci/cache-retention.mjs"], {
       env: {
         PATH: `${root}${delimiter}${process.env.PATH ?? ""}`,
         CI_REPOSITORY: "owner/rea",
         CACHE_PREFIX: prefix,
         CACHE_KEEP_KEY: prefix + "3",
+        CACHE_RETENTION_DRY_RUN: dryRun,
         GH_FAILURE: failure,
       },
       encoding: "utf8",
       stdio: "pipe",
     });
-  expect(() => invoke("gh: Forbidden (HTTP 403)")).toThrow(/Forbidden/u);
+  for (const value of ["TRUE", "1", "true ", ""]) {
+    expect(() => invoke("unexpected deletion", value)).toThrow(
+      /CACHE_RETENTION_DRY_RUN/u,
+    );
+  }
+  expect(JSON.parse(invoke("unexpected deletion", "true"))).toMatchObject({
+    dryRun: true,
+    families: [{ deleteCount: 1 }],
+  });
+  expect(() => invoke("gh: Forbidden (HTTP 403)", "false")).toThrow(
+    /Forbidden/u,
+  );
   expect(() => invoke("gh: Host not found")).toThrow(/Host not found/u);
   expect(JSON.parse(invoke("gh: Not Found (HTTP 404)"))).toMatchObject({
     families: [{ deleteCount: 1 }],
   });
+});
+
+it("protects a distinct fallback when duplicate saves occupy both newest slots", () => {
+  const prefix = "rea-static-v1-Linux-X64-";
+  const keepKey = prefix + "current";
+  const entries = [
+    cache(1, prefix + "obsolete", "2026-10-20T01:00:00Z"),
+    cache(2, prefix + "previous", "2026-10-20T02:00:00Z"),
+    cache(3, keepKey, "2026-10-20T03:00:00Z"),
+    cache(4, keepKey, "2026-10-20T04:00:00Z"),
+  ];
+  for (const family of [{ prefix, keepKey }, { prefix }]) {
+    expect(
+      selectPrefixDeletions(entries, family).map((entry) => entry.id),
+    ).toEqual([1]);
+  }
+});
+
+it("still expires surplus copies when no distinct fallback exists", () => {
+  const prefix = "rea-static-v1-Linux-X64-";
+  const entries = [1, 2, 3, 4].map((id) =>
+    cache(id, prefix + "current", `2026-10-20T0${String(id)}:00:00Z`),
+  );
+  expect(
+    selectPrefixDeletions(entries, { prefix }).map((entry) => entry.id),
+  ).toEqual([1, 2]);
 });

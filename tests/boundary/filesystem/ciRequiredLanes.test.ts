@@ -676,7 +676,7 @@ it("makes the required gate wait for every CI lane, including future additions",
   );
 });
 
-it("runs architecture guards for fast code feedback before installing dependencies", async () => {
+it("runs architecture guards after installing their dependencies", async () => {
   const steps = z
     .array(
       z
@@ -695,10 +695,9 @@ it("runs architecture guards for fast code feedback before installing dependenci
     step.uses?.startsWith("actions/setup-node@"),
   );
   const install = steps.findIndex((step) => step.run === "npm ci");
-  expect(guard).toBeGreaterThanOrEqual(0);
   expect(setup).toBeGreaterThanOrEqual(0);
-  expect(install).toBeGreaterThan(guard);
-  expect(guard).toBeGreaterThan(setup);
+  expect(install).toBeGreaterThan(setup);
+  expect(guard).toBeGreaterThan(install);
   expect(steps[guard]?.if).toBe(
     "needs.changes.outputs.code == 'true' || needs.changes.outputs.comment_merge != ''",
   );
@@ -1241,6 +1240,77 @@ it.each([
       });
   },
 );
+
+it("matches Windows test coverage using the case-insensitive checkout path", async () => {
+  const root = await createTestTempDirectory("rea-ci-required-windows-case-");
+  const reportDirectory = join(root, ".cache/ci-windows-test-report");
+  await mkdir(reportDirectory, { recursive: true });
+  const reportPath = join(reportDirectory, "test-timings.json");
+  const windowsRoot = "D:\\a\\rea\\rea";
+  const flags = await scopeFlags();
+  const jobs = {
+    changes: {
+      result: "success",
+      outputs: {
+        ...Object.fromEntries(flags.map((flag) => [flag, "false"])),
+        code: "true",
+        tier: "fast",
+        test_mode: "selected",
+      },
+    },
+    static: { result: "success" },
+    build: { result: "success", outputs: { windows_curated: "true" } },
+    "test-shard": { result: "success" },
+    test: {
+      result: "success",
+      outputs: {
+        windows_test_files: JSON.stringify(["tests/Launcher.test.ts"]),
+      },
+    },
+    "windows-curated": { result: "success" },
+  };
+  const verify = (name: string) => {
+    const write = writeFile(
+      reportPath,
+      JSON.stringify({
+        version: 1,
+        success: true,
+        root: windowsRoot,
+        files: [{ name, state: "passed" }],
+      }),
+    );
+    return write.then(() =>
+      executeWorkflowFixture(
+        process.execPath,
+        [
+          fileURLToPath(
+            new URL("../../../scripts/ci/required.mjs", import.meta.url),
+          ),
+        ],
+        {
+          cwd: root,
+          env: {
+            ...workflowFixtureEnvironment(),
+            CI_JOBS: JSON.stringify(jobs),
+            GITHUB_EVENT_NAME: "pull_request",
+            CI_QUALIFICATION_DIRECTORY: "",
+          },
+        },
+      ),
+    );
+  };
+  await expect(
+    verify(windowsRoot + "\\Tests\\Launcher.test.ts"),
+  ).resolves.toMatchObject({
+    stdout: expect.stringContaining("Every selected CI lane passed"),
+  });
+  await expect(
+    verify(windowsRoot + "\\tests\\Other.test.ts"),
+  ).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining("Selected tests did not pass on Windows"),
+  });
+});
 
 it("rejects incomplete or malformed classification even when available jobs succeeded", async () => {
   const flags = await scopeFlags();

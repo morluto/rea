@@ -332,3 +332,23 @@ it("retains the exact binary descriptor owner when reading and closing fail", as
   expect(attempts).toBe(3);
   expect(result.error.cleanupIncomplete).toBe(false);
 });
+
+it("reports a source that ends inside the binary plist magic as truncated without conversion", async () => {
+  const { root, path } = await binaryPath();
+  await writeFile(path, Buffer.from("bpli", "latin1"));
+  const runner = new BinaryNativeRunner({ file: "ASCII text\n" });
+  const client = binaryClient(root, runner);
+
+  const result = await client.execute("inspect_plist", { path });
+  if (result.ok) throw new Error("Expected a truncated binary plist header");
+  expect(result.error).toMatchObject({
+    failure: {
+      kind: "truncated",
+      format: "plist",
+      field: "header",
+      offset: 0,
+      extent: { availableBytes: 4, requiredBytes: 8 },
+    },
+  });
+  expect(runner.tools).toEqual(["file"]);
+});

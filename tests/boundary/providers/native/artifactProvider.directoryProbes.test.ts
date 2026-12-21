@@ -5,7 +5,11 @@ import { join } from "node:path";
 import { createPackageWithOptions } from "@electron/asar";
 import { describe, expect, it } from "vitest";
 
+import { evtxLog } from "../../../fixtures/evtxLog.js";
 import { hermesBytecodeFixture } from "../../../fixtures/hermesBytecode.js";
+import { javaClassFile } from "../../../fixtures/javaClassFile.js";
+import { pythonPycEqualityGolden } from "../../../fixtures/python-pyc-equality/golden.js";
+import { writeDatabaseFixture } from "../../../fixtures/sqlite/writeDatabase.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { writeFixtureFiles } from "../../../support/workspace/writeFixtureFiles.js";
 import { createDirectAnalysis } from "../../../../src/composition/directAnalysis.js";
@@ -29,7 +33,7 @@ const MACH_O_STATIC_READERS = [
   "audit_release_exposure",
 ];
 
-const nextProbes = async (path: string) => {
+const inspectDirectory = async (path: string) => {
   const evidence = parseEvidence(
     await runProviderAnalysis(path, "inspect_artifact", {}).then(
       projectCliAnalysisResult,
@@ -42,13 +46,70 @@ const nextProbes = async (path: string) => {
   expect(
     inspection.unexplored_branches.map(({ next_probe }) => next_probe),
   ).toEqual(inspection.next_probes);
-  return inspection.next_probes;
+  return inspection;
 };
+
+const nextProbes = async (path: string) =>
+  (await inspectDirectory(path)).next_probes;
 
 const probeOperations = async (path: string): Promise<string[]> =>
   (await nextProbes(path)).map(({ operation }) => operation);
 
 describe("directory inspection probes", () => {
+  it.each([
+    {
+      name: "Hello.class",
+      format: "jvm-class",
+      operation: "inspect_jvm_members",
+      write: (path: string) => writeFile(path, javaClassFile()),
+    },
+    {
+      name: "notes.db",
+      format: "sqlite",
+      operation: "inspect_sqlite_database",
+      write: (path: string) =>
+        writeDatabaseFixture(
+          path,
+          "CREATE TABLE notes (id INTEGER PRIMARY KEY)",
+        ),
+    },
+    {
+      name: "events.evtx",
+      format: "evtx",
+      operation: "inspect_evtx_archive",
+      write: (path: string) => writeFile(path, evtxLog(1)),
+    },
+    {
+      name: "example.pyc",
+      format: "python-pyc",
+      operation: "inspect_python_pyc",
+      write: (path: string) =>
+        writeFile(
+          path,
+          Buffer.from(pythonPycEqualityGolden.pyc_base64, "base64"),
+        ),
+    },
+  ])(
+    "proposes $operation for the recognized directory member $name",
+    async ({ name, format, operation, write }) => {
+      const root = await createTestTempDirectory("rea-artifact-directory-");
+      await write(join(root, name));
+
+      const inspection = await inspectDirectory(root);
+      expect(
+        inspection.substeps[0]?.evidence.normalized_result.occurrences,
+      ).toContainEqual(
+        expect.objectContaining({
+          logical_path: name,
+          artifact_format: format,
+        }),
+      );
+      expect(inspection.next_probes.map((probe) => probe.operation)).toEqual([
+        operation,
+      ]);
+    },
+  );
+
   it("proposes native and plist probes for an application bundle without JavaScript", async () => {
     const root = await createTestTempDirectory("rea-artifact-bundle-");
     const bundle = join(root, "Fixture.app");

@@ -1,7 +1,11 @@
+import { gzipSync } from "node:zlib";
+
 import { describe, expect, it } from "vitest";
-import { tarHeader } from "../../tests/fixtures/tar.js";
+import { tarHeader, withGzipExtraField } from "../../tests/fixtures/tar.js";
 
 import {
+  gzipTarProbePrefixBytes,
+  hasGzipTarPrefix,
   parsePaxRecords,
   parseTarNumber,
   tarHeaderChecksumMatches,
@@ -159,5 +163,36 @@ describe("walkPaxRecords and parsePaxRecords", () => {
       offset: valid.length,
       reason: "pax record length exceeds its extended header",
     });
+  });
+  it("lets a later hdrcharset record override an earlier BINARY declaration", () => {
+    const payload = Buffer.from(
+      "21 hdrcharset=BINARY\n20 hdrcharset=UTF-8\n12 path=abc\n",
+    );
+    expect(parsePaxRecords(payload)).toEqual({
+      records: new Map([
+        ["hdrcharset", "UTF-8"],
+        ["path", "abc"],
+      ]),
+      latin1: [],
+      binary: false,
+    });
+    const binaryLast = Buffer.from(
+      "20 hdrcharset=UTF-8\n21 hdrcharset=BINARY\n12 path=abc\n",
+    );
+    expect(parsePaxRecords(binaryLast)).toMatchObject({ binary: true });
+  });
+});
+
+describe("hasGzipTarPrefix", () => {
+  it("does not claim a gzip member with reserved header flags", () => {
+    const member = withGzipExtraField(gzipSync(buildHeader()), 1);
+    expect(hasGzipTarPrefix(member)).toBe(true);
+    expect(gzipTarProbePrefixBytes(member)).toBeGreaterThan(member.length);
+    for (const reserved of [0x20, 0x40, 0x80]) {
+      const flagged = Buffer.from(member);
+      flagged[3] = (flagged[3] ?? 0) | reserved;
+      expect(hasGzipTarPrefix(flagged)).toBe(false);
+      expect(gzipTarProbePrefixBytes(flagged)).toBe(0);
+    }
   });
 });

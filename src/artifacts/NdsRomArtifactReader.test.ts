@@ -20,7 +20,9 @@ import { artifactInventoryResultSchema } from "../domain/artifactGraph.js";
 import {
   NDS_FIXTURE,
   NDS_FIXTURE_FILES,
+  ndsBannerFixture,
   ndsRomFixture,
+  ndsRomWithBanner,
   resealNdsHeader,
 } from "../domain/ndsRom.fixture.js";
 import { NdsRomArtifactReader } from "./NdsRomArtifactReader.js";
@@ -71,6 +73,110 @@ describe("Nintendo DS ROM reader", () => {
         ?.equals(NDS_FIXTURE_FILES.overlay),
     ).toBe(true);
   });
+
+  it.each([1, 2, 3, 0x103] as const)(
+    "lists a declared version %s banner with its bytes",
+    async (version) => {
+      const result = await read(ndsRomWithBanner(version));
+      expect(result.coverage).toEqual([
+        { status: "complete", limitations: [] },
+      ]);
+      expect(result.entries.map((entry) => entry.path)).toEqual([
+        "arm9.bin",
+        "arm7.bin",
+        "banner.bin",
+        "overlays/arm9/overlay_0000.bin",
+        "data/readme.txt",
+        "data/data/a.bin",
+      ]);
+      const banner = result.entries[2];
+      expect(banner?.formatMetadata).toEqual({
+        kind: "nds-entry",
+        role: "banner",
+        file_id: null,
+        ram_address: null,
+        entry_address: null,
+        overlay: null,
+      });
+      expect(
+        result.contents.get("banner.bin")?.equals(ndsBannerFixture(version)),
+      ).toBe(true);
+    },
+  );
+
+  it("reports a banner offset past the file as unknown coverage", async () => {
+    const rom = ndsRomFixture();
+    rom.writeUInt32LE(rom.length + 0x10000, 0x68);
+    const result = await read(resealNdsHeader(rom));
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          `DS banner at ${String(rom.length + 0x10000)} starts past the ${String(rom.length)}-byte file; it is not listed.`,
+        ],
+      },
+    ]);
+    expect(result.entries.map((entry) => entry.path)).not.toContain(
+      "banner.bin",
+    );
+  });
+
+  it("reports a truncated banner as unknown coverage", async () => {
+    const rom = ndsRomWithBanner(1).subarray(0, ndsRomFixture().length + 0x400);
+    const result = await read(Buffer.from(rom));
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          `DS banner at ${String(ndsRomFixture().length)} (2112 bytes) ends past the ${String(rom.length)}-byte file; it is not listed.`,
+        ],
+      },
+    ]);
+    expect(result.entries.map((entry) => entry.path)).not.toContain(
+      "banner.bin",
+    );
+  });
+
+  it("reports an unknown banner version as unknown coverage", async () => {
+    const rom = ndsRomWithBanner(1);
+    rom.writeUInt16LE(7, ndsRomFixture().length);
+    const result = await read(rom);
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          `DS banner at ${String(ndsRomFixture().length)} has version 0x0007, which is not 1, 2, 3 or 0x0103; its size is unknown and it is not listed.`,
+        ],
+      },
+    ]);
+    expect(result.entries.map((entry) => entry.path)).not.toContain(
+      "banner.bin",
+    );
+  });
+
+  it.each([
+    { version: 1, changedAt: 0x100, checksumOffset: "0x0002" },
+    { version: 2, changedAt: 0x840, checksumOffset: "0x0004" },
+    { version: 3, changedAt: 0x940, checksumOffset: "0x0006" },
+    { version: 0x103, changedAt: 0x1240, checksumOffset: "0x0008" },
+  ] as const)(
+    "reports a banner CRC mismatch at $checksumOffset and keeps the member",
+    async ({ version, changedAt, checksumOffset }) => {
+      const rom = ndsRomWithBanner(version);
+      const at = ndsRomFixture().length + changedAt;
+      rom[at] = rom[at]! ^ 0xff;
+      const result = await read(rom);
+      expect(result.coverage[0]).toEqual({
+        status: "unknown",
+        limitations: [
+          expect.stringContaining(
+            `DS banner CRC at banner offset ${checksumOffset} does not match`,
+          ),
+        ],
+      });
+      expect(result.entries.map((entry) => entry.path)).toContain("banner.bin");
+    },
+  );
 
   it("reports a payload appended past the cartridge capacity as unknown coverage", async () => {
     const base = ndsRomFixture();

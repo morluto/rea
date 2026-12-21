@@ -66,6 +66,7 @@ const captureInputValidation = <Schema extends StandardSchemaWithJSON>(
   tool: string,
   schema: Schema,
   pageable: boolean,
+  isViewReaderEnabled: () => boolean,
   record: () => EvidenceWriter["recordEvidence"] | undefined,
 ): Schema => {
   const standard = schema["~standard"];
@@ -90,6 +91,7 @@ const captureInputValidation = <Schema extends StandardSchemaWithJSON>(
             context.deliverySelection = {
               detail: isRecord(value) ? value.detail : undefined,
               pageable,
+              isViewReaderEnabled,
               record: record(),
             };
           return result;
@@ -386,6 +388,9 @@ export class EvidenceMcpServerCore extends RequestTrackingMcpServer {
                   name,
                   presented.inputSchema as StandardSchemaWithJSON,
                   this.advertisesTool(INSPECT_ANALYSIS_VIEW_OPERATION),
+                  () =>
+                    this.registrations.get(INSPECT_ANALYSIS_VIEW_OPERATION)
+                      ?.enabled === true,
                   () => this.recordEvidence,
                 ),
               }),

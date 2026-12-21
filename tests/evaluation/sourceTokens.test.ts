@@ -67,6 +67,53 @@ it("reads a regular expression after a generic declaration body", () => {
   ).toBe(true);
 });
 
+it("keeps division and comments after a function expression body", () => {
+  const expressions = [
+    "function() {} / 2",
+    "function named() {} / 2",
+    "async function() {} / 2",
+    "wrap(function() {} / 2)",
+    "(function() {} / 2)",
+    "`value: ${function() {} / 2}`",
+    "function<T>() {} / 2",
+    "function(): number {} / 2",
+    "function<T>(): T | undefined {} / 2",
+    "function(): () => { label: string } {} / 2",
+  ];
+  for (const expression of expressions) {
+    const source = `const value = ${expression}; // result`;
+    const offset = source.indexOf("/ 2");
+    const { tokens, comments } = tokenize(source);
+    expect(tokens.find(({ start }) => start === offset)).toMatchObject({
+      kind: "punct",
+      text: "/",
+    });
+    expect(comments.map(({ text }) => text)).toEqual(["// result"]);
+    expect(blankComments(source)).toBe(
+      source.replace("// result", " ".repeat(9)),
+    );
+  }
+});
+
+it("keeps function context when blanking comments after earlier tokens", () => {
+  const expression = "const value = function<T>(): T {} / 2;";
+  const note = " // result";
+  for (let i = 24; i < 40; i += 1) {
+    const code = "value; ".repeat(i) + expression;
+    expect(blankComments(code + note)).toBe(code + " ".repeat(note.length));
+  }
+});
+
+it("reads a regular expression after a function declaration", () => {
+  for (const statement of ["notes.of", "notes?.of", "async"]) {
+    const source = `${statement}\nfunction read() {} /label/u.test(name); // result`;
+    const offset = source.indexOf("/label");
+    const { tokens, comments } = tokenize(source);
+    expect(tokens.find(({ start }) => start === offset)?.kind).toBe("regex");
+    expect(comments.map(({ text }) => text)).toEqual(["// result"]);
+  }
+});
+
 it("reads a regular expression after a for-await statement head", () => {
   for (const source of [
     [
@@ -86,11 +133,31 @@ it("reads a regular expression after a for-await statement head", () => {
   }
 });
 
+it("keeps punctuation separate from decimals and compound operators", () => {
+  const source = "@wrap({x:[.5,...xs]}) class C{n=~1;}";
+  const { tokens } = tokenize(source);
+  expect(tokens.map(({ text }) => text)).toEqual(
+    "@ wrap ( { x : [ .5 , ... xs ] } ) class C { n = ~ 1 ; }".split(" "),
+  );
+  for (const { text, start } of tokens)
+    expect(source.slice(start, start + text.length)).toBe(text);
+});
+
 it("keeps division after an await expression", () => {
   const { tokens } = tokenize("const q = await (load()) / 2;");
   expect(
     tokens.some((token) => token.kind === "punct" && token.text === "/"),
   ).toBe(true);
+});
+
+it.each([
+  ["const value = a / b;", "const value = a / b;"],
+  ['const url = "https://example.org";', 'const url = "https://example.org";'],
+  ["a // b", "a     "],
+  ["a /* b */ c", "a         c"],
+])("blanks only comment spans in %s", (source, expected) => {
+  expect(blankComments(source)).toBe(expected);
+  expect(blankComments(source, tokenize(source).comments)).toBe(expected);
 });
 
 it("blanks line and block comments in place", () => {
