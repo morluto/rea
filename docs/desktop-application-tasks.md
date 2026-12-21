@@ -1,21 +1,23 @@
 # Desktop application tasks
 
-A [desktop application export](desktop-application-export.md) can carry one
-task: a prompt for a computer-use agent and checks that grade what the agent
-left in the application's files. An agent, not REA, writes the prompt and the
-checks from the change the capture recorded. For file checks, REA validates
-the task against the capture and keeps it only when its checks fail on the
-seed and all pass on the captured end state. The checks are declarative;
-optional [readers](#readers) run commands to interpret files, and
-[screen judges](#screen-judges) use a model when no file shows the change.
+A [desktop application export](desktop-application-export.md) can carry
+several tasks. Each task has a prompt and checks for the result the agent
+leaves in the app's files. Write the prompt and checks from the captured
+change. For a file-based task, every check must pass at its selected end
+checkpoint, and at least one must fail conclusively on the seed.
+
+Optional [readers](#readers) run commands to interpret files.
+[Screen judges](#screen-judges) can grade changes that leave no file evidence.
 The exported verifier uses the same checks and reader runner as REA.
 
 ```sh
 rea describe-desktop-application-task ./mousepad-capture --format json > draft.json
-# edit the draft's task into task.json: a name, the user's request, the checks
+# Edit normalized_result.task from draft.json and save it as task.json.
 rea export-desktop-application ./mousepad-capture ./mousepad-bundle --task task.json
 agent-env run ./mousepad-bundle --task add-milk --agent claude-code
 ```
+
+Configure a [model endpoint](#solve-rate) before running a solving agent.
 
 ## Describe the change
 
