@@ -278,9 +278,8 @@ Setup records MCP registrations that launch the installation performing setup
 directly: its absolute JavaScript runtime and entry script, followed by `mcp`
 (see [MCP Registry](#mcp-registry)). Client starts therefore run that
 installation instead of resolving a package. In the same plan, setup installs
-the matching skill and on-demand references and adds
-`startup_timeout_sec = 30` for Codex and Grok Build when no positive timeout
-is already configured. Codex also receives a
+the matching skill and on-demand references. It sets a 30-second minimum
+`startup_timeout_sec` for Codex and Grok Build. Codex also receives a
 `tool_timeout_sec` derived from known provider startup plus operation headroom.
 
 ## Limit REA to one project or agent profile
@@ -1556,54 +1555,12 @@ installation remains unavailable on Windows. Setup never installs Ghidra,
 Java, or Python. It preserves valid detected Ghidra/JDK settings in agent
 registrations. See [Windows Ghidra P0](../providers/windows-ghidra-p0.md) for provider diagnostics.
 
-`rea mcp add` registers the selected server launcher directly in client settings.
-It does not acquire a package or start the server. Omit `--command` to register
-the runtime and REA entrypoint currently executing the CLI. Use `--agent` to
-select clients; repeat it for a mixed selection. With no selection, REA uses
-detected user-level clients and Amp; if none of the other supported clients are
-detected, it selects their full registration catalog and Amp.
-
-REA preserves existing environment overrides, client policy, peer servers and
-unrelated settings. Registration checks the effective client environment
-before writing and reports the field to repair if it is invalid. A changed
-existing file gets a private backup. Repeating the same registration keeps
-the file and creates no new backup. The result reports exact
-`command` and `args`, each selected client's effective scope, and configured,
-unchanged, failed or not-started outcomes. A partial failure returns a nonzero
-status while retaining successful client outcomes and recovery paths.
-
-User-level registration for a client that `rea setup` also supports uses that
-client's setup definition, so the same native read rules apply, and doctor,
-update and uninstall inspect, refresh and remove what it wrote. For Kilo Code
-that is the last user-scope file Kilo loads (its config root, `KILO_CONFIG`,
-`~/.kilocode`, `~/.kilo`, then `KILO_CONFIG_DIR`); a relative Kilo path is
-reported as unresolved because Kilo's working directory is unknown.
-`KILO_CONFIG_CONTENT` is read as Kilo's highest layer and never edited: setup
-reports Kilo as needing manual repair when that value changes the `rea` entry,
-and doctor reports the registration Kilo actually loads. Uninstall changes no
-Kilo file when another layer or that value would keep a `rea` entry in effect,
-or expose a different one, after removal. Gemini CLI
-registration fails without writing when Gemini's system, defaults or trusted
-workspace settings exclude `rea`, leave it off a nonempty allowlist, or define
-a different `rea` entry with higher precedence. On Windows, registration refuses
-to write a Claude Desktop MSIX configuration the running app could overwrite,
-or any file this process's MSIX AppData redirection would divert.
-Because `rea mcp add` writes without an approval step, after it changes Claude
-Desktop's configuration it prints a notice on stderr: a running Claude Desktop
-can rewrite the file from memory and drop the registration, so quit it fully,
-rerun `rea mcp add`, then start it again. The JSON report is unchanged.
-fx registration follows `FX_HOME` and fails without writing when fx would
-refuse its value or when it contains `.` or `..` segments, which could name the
-home folder.
-
-`--no-global` writes only project-level settings. A selection containing Amp or
-another client without project storage fails before any writes; select those
-clients in a separate global registration. Managed `rea setup` remains available
-for its supported clients and additional setup tasks. Registration preserves
-Windows launcher paths and arguments as data. Windows ACL privacy cannot be
-verified through POSIX mode bits; Fx results distinguish requested Windows modes
-from verified POSIX modes. Controlled source tests do not establish real Windows
-client behavior.
+For direct MCP registration, see the [CLI options](cli.md#output-and-exit-status)
+and [client configuration](client-configuration.md). `rea mcp add` writes
+without an approval prompt. Use repeated `--agent` options to select clients.
+Without a selection, REA configures detected user-level clients and Amp. If
+it detects no other clients, it selects the full registration catalog.
+Use `rea setup` for a preview and additional setup steps.
 
 When `GHIDRA_INSTALL_DIR` is unset, doctor and the Ghidra provider also search
 `PATH` for `ghidra` or `ghidraRun`, resolve the selected launcher through its
@@ -2465,10 +2422,6 @@ Restart Cursor after the plugin is listed. If tools stay missing, read the
 plugin server's launch error. `rea doctor --client cursor` does not see
 Marketplace state and can report `missing`; do not run setup to repair a
 plugin-only install.
-
-Publishing the listing is a separate maintainer step at
-[cursor.com/marketplace/publish](https://cursor.com/marketplace/publish).
-This repository change does not submit the plugin.
 
 ## MCP Registry
 
