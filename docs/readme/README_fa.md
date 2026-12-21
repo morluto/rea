@@ -157,6 +157,9 @@ REA باینری‌های بومی، برنامه‌های JavaScript و Electro
 [اهداف پشتیبانی‌شده و پیش‌نیازها](../reference/supported-targets.md) و
 [راهنماها](https://rea.tools/fa/guides/) را ببینید.
 
+ایجنت شما همچنین می‌تواند هنگام اجرای یک برنامه درون آن را ببیند، مثلاً حافظهٔ
+آن را بخواند؛ با Frida، یا در Linux با GDB یا Rizin.
+
 <a id="choosing-a-deep-analysis-provider"></a>
 
 برای دیکامپایل بومی، ابزاری را انتخاب کنید که از قالب هدف و سیستم‌عامل شما
