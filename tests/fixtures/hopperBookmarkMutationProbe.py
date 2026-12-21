@@ -45,7 +45,6 @@ class FakeDocument:
                 self.names[address] = "" if name == "" else name
         elif name is not None and name != "":
             self.names[address] = name
-        # The native API return is not authoritative; the bridge reads state back.
         return False
 
     def renameBookmarkAtAddress(self, address, name):
@@ -88,7 +87,7 @@ def main():
     source = Path(bridge_path).read_text(encoding="utf-8")
     exec(compile(source, bridge_path, "exec"), namespace)
     namespace["REA_TARGET_PATH"] = FakeDocumentProvider.document.getExecutableFilePath()
-    namespace["_configure_hopper_api"](FakeDocumentProvider)
+    namespace["Document"] = FakeDocumentProvider
     namespace["_bind_session_document"]()
     dispatch = namespace["_dispatch"]
     address = "0x401000"

@@ -1,3 +1,8 @@
+import type { RequestAnalysisPort } from "../../../src/ports/AnalysisProvider.js";
+import type { ApktoolRequest } from "../../../src/domain/apktool/apktoolResourceAnalysis.js";
+import type { AdbRequest } from "../../../src/domain/adb/adbDeviceAnalysis.js";
+import { unknownTarget } from "../../../src/domain/targetIdentity.js";
+import { createFixtureProviderIdentity } from "../../fixtures/analysisExecution.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -9,14 +14,13 @@ import { z } from "zod";
 
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createAnalysisProfile } from "../../../src/domain/analysisProfile.js";
+import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
 import type {
   ProviderAvailability,
   AnalysisProvider,
-} from "../../../src/application/AnalysisProvider.js";
-import type { AndroidAnalysisPort } from "../../../src/application/android/AndroidAnalysisPort.js";
-import type { AdbDeviceAnalysisPort } from "../../../src/application/adb/AdbDeviceAnalysisPort.js";
-import type { ApktoolResourceAnalysisPort } from "../../../src/application/apktool/ApktoolResourceAnalysisPort.js";
+} from "../../../src/ports/AnalysisProvider.js";
+import type { AndroidAnalysisPort } from "../../../src/ports/android/AndroidAnalysisPort.js";
 import {
   createEvidenceBundle,
   evidenceBundleSchema,
@@ -24,9 +28,10 @@ import {
 import { ok } from "../../../src/domain/result.js";
 import { silentLogger } from "../../../src/logger.js";
 import { createServer } from "../../../src/server/createServer.js";
+import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const SNAPSHOT_PROFILE = createAnalysisProfile(
-  { id: "fixture", name: "Fixture analysis provider", version: "1" },
+  createFixtureProviderIdentity(),
   { fixture: true },
 );
 
@@ -42,22 +47,19 @@ const unusedHostToolExecution = async (): Promise<never> => {
   throw new Error("Host-tool execution is outside the target-free fixture");
 };
 
-// These fixed ports keep this fake-session harness independent of whichever
-// Android tools happen to be installed on the test host. The dedicated public
-// availability test below continues to exercise status projection separately.
 const androidAnalysis: AndroidAnalysisPort = {
   inspectAvailability: async () => HOST_TOOLS_NOT_CONFIGURED,
   close: async () => {},
   execute: unusedHostToolExecution,
 };
 
-const adbDeviceAnalysis: AdbDeviceAnalysisPort = {
+const adbDeviceAnalysis: RequestAnalysisPort<AdbRequest> = {
   inspectAvailability: async () => HOST_TOOLS_NOT_CONFIGURED,
   close: async () => {},
   execute: unusedHostToolExecution,
 };
 
-const apktoolAnalysis: ApktoolResourceAnalysisPort = {
+const apktoolAnalysis: RequestAnalysisPort<ApktoolRequest> = {
   inspectAvailability: async () => HOST_TOOLS_NOT_CONFIGURED,
   close: async () => {},
   execute: unusedHostToolExecution,
@@ -69,6 +71,13 @@ export interface SessionMcpHarness {
   readonly second: string;
   readonly closed: string[];
 }
+
+export const readInventory = async (mcp: Client) => {
+  const result = await mcp.callTool({ name: "binary_session", arguments: {} });
+  return toolContract("binary_session").outputSchema.parse(
+    result.structuredContent,
+  );
+};
 
 export const createSessionMcpHarness = async (
   root: string,
@@ -108,7 +117,10 @@ export const createSessionMcpHarness = async (
           }),
     },
   );
-  const mcp = new Client({ name: "session-test", version: "1.0.0" });
+  const mcp = new Client(
+    { name: "session-test", version: "1.0.0" },
+    { jsonSchemaValidator: createMcpSchemaValidation() },
+  );
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
   resources.push(mcp, server);
@@ -162,7 +174,7 @@ export const snapshotAndRecordUnknown = async (
     JSON.stringify(
       createEvidenceBundle([
         createEvidence(
-          undefined,
+          unknownTarget("not-observed"),
           { id: "fixture", name: "Fixture", version: "1" },
           { operation: "external_observation", parameters: {}, result: true },
         ),

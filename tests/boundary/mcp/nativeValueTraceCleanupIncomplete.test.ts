@@ -1,13 +1,15 @@
+import { noProviderEffects } from "../../fixtures/analysisExecution.js";
+import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
+import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import type { AnalysisOperationPort } from "../../../src/application/AnalysisProvider.js";
-import { CLEANUP_STOPPED_VALUE_TRACE } from "../../../src/application/native/NativeValueTrace.js";
+import type { AnalysisOperationPort } from "../../../src/ports/AnalysisProvider.js";
 import {
+  EXPECTED_CLEANUP_STOPPED_TRACE,
   failingValueTraceReads,
   valueTraceDiamond,
   valueTraceProvider as provider,
@@ -17,7 +19,7 @@ import {
 import type { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import { AnalysisCapabilityUnavailableError } from "../../../src/domain/analysisErrorCore.js";
 import { createAnalysisProfile } from "../../../src/domain/analysisProfile.js";
-import { parseEvidence } from "../../../src/domain/evidence.js";
+import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import { evidenceBundleSchema } from "../../../src/domain/evidenceBundle.js";
 import { nativeValueTraceSchema } from "../../../src/domain/native/nativeValueTrace.js";
 import { ok } from "../../../src/domain/result.js";
@@ -50,13 +52,11 @@ const childFailure = (operation: string, cleanup: boolean) => {
         }
       : undefined,
   );
-  // The owner retaining the worker binds this retry; the trace must keep it.
   return cleanup
     ? failure.bindCleanupRetry({ operation: "close_binary" })
     : failure;
 };
 
-/** Serve the diamond, failing each listed read, and record every dispatched read. */
 const failingDiamond = (
   failures: Partial<Record<ValueTraceDiamondRead, AnalysisError>>,
   options: { readonly sessionSubject?: boolean } = {},
@@ -80,7 +80,6 @@ const stops = [
     stop: { procedure: "0x1000", address: "0x1004" },
     procedures: ["0x1000"],
     calls: [],
-    // An unresolved call never discovers 0x2000.
     ordinaryReads: [0, 1, 2, 5],
   },
   {
@@ -88,7 +87,6 @@ const stops = [
     stop: { procedure: "0x2000", address: null },
     procedures: ["0x1000"],
     calls: ["0x1000/call-b->0x2000", "0x1000/call-c->0x3000"],
-    // A failed dossier has no call sites to resolve.
     ordinaryReads: [0, 1, 2, 3, 5],
   },
   {
@@ -117,7 +115,6 @@ describe("trace_native_values after a validated seed", () => {
 
       const { error } = parseMcpToolError(await client.callTool(trace));
 
-      // Nothing is dispatched after the read whose cleanup is unconfirmed.
       expect(reads).toEqual(ALL_READS.slice(0, ALL_READS.indexOf(read) + 1));
       expect(error).toMatchObject({
         code: "cleanup_incomplete",
@@ -131,7 +128,6 @@ describe("trace_native_values after a validated seed", () => {
         },
       });
       expect(JSON.stringify(error)).toContain(CHILD_FAILURE);
-      // Without an Evidence writer the admitted trace stays inline.
       const partial = parseEvidence(error.details?.partial_observation);
       expect(partial).toMatchObject({
         operation: "trace_native_values",
@@ -148,9 +144,8 @@ describe("trace_native_values after a validated seed", () => {
       });
       expect(admitted.unknowns).toContainEqual({
         ...stop,
-        reason: CLEANUP_STOPPED_VALUE_TRACE,
+        reason: EXPECTED_CLEANUP_STOPPED_TRACE,
       });
-      // The stopping failure is the outcome, not one of the trace's unknowns.
       expect(JSON.stringify(admitted.unknowns)).not.toContain(CHILD_FAILURE);
     },
   );
@@ -159,8 +154,6 @@ describe("trace_native_values after a validated seed", () => {
     "keeps an ordinary failure from $read as a located unknown and continues",
     async ({ read, stop, ordinaryReads }) => {
       const operation = read.split(":")[0] ?? "";
-      // A completed trace cites source Evidence, so continuation needs a
-      // session that can retain it. A fixed adapter still refuses that result.
       const { port, reads } = failingDiamond(
         {
           [read]: childFailure(operation, false),
@@ -214,7 +207,7 @@ describe("trace_native_values after a validated seed", () => {
       {
         procedure: "0x1000",
         address: "0x1008",
-        reason: CLEANUP_STOPPED_VALUE_TRACE,
+        reason: EXPECTED_CLEANUP_STOPPED_TRACE,
       },
     ]);
   });
@@ -236,7 +229,6 @@ describe("trace_native_values after a validated seed", () => {
   });
 });
 
-/** Serve the failing diamond through a production session with a committed profile. */
 const openSession = async (port: AnalysisOperationPort) => {
   const directory = await createTestTempDirectory("rea-value-trace-cleanup-");
   const target = join(directory, "fixture.com");
@@ -252,18 +244,9 @@ const openSession = async (port: AnalysisOperationPort) => {
           reason: null,
           cachePolicy: "live",
           limitations: [],
-          effects: {
-            mutatesArtifact: false,
-            launchesProcess: false,
-            mayShowUi: false,
-            mayAccessNetwork: false,
-            mayWriteFilesystem: false,
-            changesPermissions: false,
-            requiresRoot: false,
-          },
+          effects: noProviderEffects(),
         }),
       ),
-    // A committed profile lets the session retain each admitted read.
     resolveAnalysisProfile: async () =>
       ok({ profile: createAnalysisProfile(provider, { fixture: true }) }),
     createClient: () => ({
@@ -273,12 +256,11 @@ const openSession = async (port: AnalysisOperationPort) => {
     }),
   });
   const server = createServer({ kind: "session", session });
-  const client = new Client({ name: "value-trace-cleanup", version: "1" });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(client, server);
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const client = await connectFixtureClient(
+    server,
+    { name: "value-trace-cleanup", version: "1" },
+    resources,
+  );
   const opened = await client.callTool({
     name: "open_binary",
     arguments: { path: target, format: "dos-com" },
@@ -286,6 +268,51 @@ const openSession = async (port: AnalysisOperationPort) => {
   expect(opened.isError).not.toBe(true);
   return { client, session };
 };
+
+it("keeps the stopped trace and source-publication failure together", async () => {
+  const { port } = failingDiamond({
+    "analyze_function:0x2000": childFailure("analyze_function", true),
+  });
+  const source = createEvidence(unknownTarget("not-observed"), provider, {
+    operation: "analyze_function",
+    parameters: { procedure: "0x1000" },
+    result: { source: "observed" },
+  });
+  const client = await connect({
+    execute: async (operation, parameters, options) => {
+      const outcome = await port.execute(operation, parameters, options);
+      if (
+        outcome.ok &&
+        operation === "analyze_function" &&
+        parameters.procedure === "0x1000"
+      )
+        return ok({ ...outcome.value, sourceEvidence: [source] });
+      return outcome;
+    },
+  });
+
+  const { error } = parseMcpToolError(await client.callTool(trace));
+  expect(error.code).toBe("cleanup_incomplete");
+  const partial = parseEvidence(error.details?.partial_observation);
+  const admitted = nativeValueTraceSchema.parse(partial.normalized_result);
+  expect(admitted.procedures.map(({ address }) => address)).toEqual(["0x1000"]);
+  expect(admitted.traversal).toEqual({
+    status: "truncated",
+    reasons: ["cleanup_incomplete"],
+  });
+  expect(partial.evidence_links).toContain(source.evidence_id);
+  expect(error.details?.secondary_failures).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        code: "capability_unavailable",
+        details: expect.objectContaining({
+          provider_id: "rea",
+          operation: "trace_native_values",
+        }),
+      }),
+    ]),
+  );
+});
 
 it("retains the admitted trace and its completed sources as session Evidence", async () => {
   const { port, reads } = failingDiamond(
@@ -323,12 +350,11 @@ it("retains the admitted trace and its completed sources as session Evidence", a
   const retained = session.evidenceForAnalysis(reference.evidence_id);
   expect(retained).toMatchObject({
     operation: "trace_native_values",
-    subject: { format: "dos-com" },
+    subject: { identity: { format: "dos-com" } },
   });
   expect(
     nativeValueTraceSchema.parse(retained?.normalized_result).traversal,
   ).toEqual({ status: "truncated", reasons: ["cleanup_incomplete"] });
-  // Both dossiers completed before the stop stay linked as sources.
   const dossiers = (retained?.evidence_links ?? []).flatMap((link) => {
     const source = session.evidenceForAnalysis(link);
     return source?.operation === "analyze_function"

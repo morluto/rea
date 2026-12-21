@@ -2,9 +2,13 @@ import type { Stats } from "node:fs";
 import { open, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
+import {
+  cancelledBy,
+  carriedReason,
+  isAborted,
+} from "../domain/analysisErrorCore.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
-import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
+import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -13,10 +17,12 @@ import {
   assertArtifactReadActive,
   bindArtifactFileCleanup,
   withArtifactFileHandle,
-} from "../artifacts/ArtifactFileOperation.js";
-import { asarNodeSchema } from "../artifacts/AsarNode.js";
-import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
-import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
+  ArtifactReaderFailure,
+  ArtifactResourceScope,
+  admitAsarHeader,
+  asarHeaderAdmissionFailure,
+} from "../resources/index.js";
+import { asarNodeSchema } from "../domain/asarNode.js";
 import {
   regularFileState,
   sameRegularFileState,
@@ -24,13 +30,11 @@ import {
 } from "../filesystem/RegularFile.js";
 
 import {
-  admitAsarHeader,
-  asarHeaderAdmissionFailure,
-} from "../artifacts/AsarHeader.js";
-import {
   DEFAULT_ASAR_HEADER_ADMISSION,
   type AsarHeaderAdmission,
 } from "../config/asarHeaderAdmission.js";
+import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import { isRecord } from "../kernel/isRecord.js";
 
 type ElectronFileOperation =
   | "inspect_electron_page"
@@ -38,10 +42,6 @@ type ElectronFileOperation =
   | "observe_javascript_runtime"
   | "list_javascript_runtime_targets";
 
-/**
- * ASAR descriptor ownership for one host. Authorization and shutdown share
- * this scope so another host's file work does not block or fail this one.
- */
 export class ElectronFileScope {
   readonly #resources = new ArtifactResourceScope();
 
@@ -64,8 +64,7 @@ export class ElectronFileScope {
     } catch (cause: unknown) {
       if (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined)
         throw cause;
-      if (signal?.aborted === true)
-        throw new AnalysisCancelledError(operation, { cause: signal.reason });
+      if (isAborted(signal)) throw cancelledBy(operation, signal);
       throw cause;
     }
   }
@@ -75,10 +74,8 @@ export class ElectronFileScope {
   }
 }
 
-/** Electron providers that do not pass a host scope. */
 const processElectronFiles = new ElectronFileScope();
 
-/** Resolve one local file URL while rejecting remote hosts and encoded separators. */
 export const authorizedElectronFile = (
   value: string,
   signal?: AbortSignal,
@@ -88,12 +85,10 @@ export const authorizedElectronFile = (
 ): Promise<string | undefined> =>
   files.authorize(value, signal, operation, asarHeaderAdmission);
 
-/** Retry retained ASAR descriptor cleanup during provider shutdown. */
 export const retryElectronFileCleanup = (
   files: ElectronFileScope = processElectronFiles,
 ): Promise<void> => files.retryCleanup();
 
-/** Translate a retained ASAR descriptor failure at its provider boundary. */
 export const mapElectronFileAuthorizationFailure = (
   cause: unknown,
   providerId: string,
@@ -122,9 +117,7 @@ export const mapElectronFileAuthorizationFailure = (
     (physicalPrimary instanceof ArtifactReaderFailure &&
       physicalPrimary.reason === "cancelled");
   const primary = hasCancellation
-    ? new AnalysisCancelledError(operation, {
-        cause: cancellationReason,
-      })
+    ? cancelledBy(operation, carriedReason(cancellationReason))
     : physicalPrimary instanceof AnalysisError
       ? physicalPrimary
       : physicalPrimary === undefined
@@ -142,11 +135,11 @@ export const mapElectronFileAuthorizationFailure = (
   if (diagnostics !== undefined)
     (primary ?? cleanup).retainDiagnostics(diagnostics);
   if (primary === undefined) return cleanup;
-  const composed = analysisErrorWithCleanupFailure(
+  const composed = analysisErrorWithCleanupDependencies(
     primary,
     cleanup,
     operation,
-  ).bindCleanupDependencies([primary, cleanup]);
+  );
   bindArtifactFileCleanup(cause, composed);
   return composed;
 };
@@ -162,7 +155,6 @@ const resolveAuthorizedElectronFile = async (
   try {
     url = new URL(value);
   } catch (cause: unknown) {
-    // Non-URL input cannot authorize a local file.
     void cause;
     return undefined;
   }
@@ -178,7 +170,6 @@ const resolveAuthorizedElectronFile = async (
   try {
     path = fileURLToPath(url);
   } catch (cause: unknown) {
-    // Unconvertible file URLs cannot authorize a local file.
     void cause;
     return undefined;
   }
@@ -193,8 +184,6 @@ const resolveAuthorizedElectronFile = async (
     }
   } catch (cause: unknown) {
     throwIfAborted(signal);
-    // Electron serves packaged pages from inside app.asar, which the host
-    // filesystem cannot stat; resolve those through the archive header below.
     void cause;
   }
   throwIfAborted(signal);
@@ -206,11 +195,6 @@ const resolveAuthorizedElectronFile = async (
   );
 };
 
-/**
- * Resolve `<archive>.asar/<member>` the way Electron's file protocol does: the
- * first `.asar` path component that is a regular file is the archive, and the
- * remainder must name a regular file in its header (packed or unpacked).
- */
 const authorizedAsarMember = async (
   path: string,
   signal: AbortSignal | undefined,
@@ -247,7 +231,6 @@ const authorizedAsarMember = async (
       if (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined)
         throw cause;
       throwIfAborted(signal);
-      // An unreadable or malformed archive cannot authorize its members.
       void cause;
       return undefined;
     }
@@ -255,7 +238,6 @@ const authorizedAsarMember = async (
   return undefined;
 };
 
-// This is a retained-memory budget for JSON headers, shared across all archives.
 const MAX_CACHED_HEADERS = 8;
 const headerCache = new Map<
   string,
@@ -266,7 +248,6 @@ const headerCache = new Map<
     readonly headerBytes: number;
   }
 >();
-/** Read the two Chromium pickle headers on one handle before allocating JSON. */
 const asarFiles = async (
   archive: string,
   metadata: Stats,
@@ -278,7 +259,6 @@ const asarFiles = async (
   const identity = regularFileState(metadata);
   const cached = headerCache.get(archive);
   if (cached !== undefined && sameRegularFileState(cached.identity, metadata)) {
-    // A header cached under a larger caller's admission stays refused here.
     if (cached.headerBytes > admission.maximumBytes)
       throw asarHeaderAdmissionFailure(admission, cached.headerBytes);
     return cached.files;
@@ -320,7 +300,7 @@ const asarFiles = async (
       if (!sameRegularFileState(identity, afterRead))
         throw new Error("ASAR identity changed during header read");
       const parsed: unknown = JSON.parse(
-        new TextDecoder("utf-8", { fatal: true }).decode(json),
+        decodeStrictUtf8(json, "strip-signature"),
       );
       if (!isRecord(parsed) || !isRecord(parsed.files))
         throw new Error("ASAR header has no file tree");
@@ -345,8 +325,6 @@ const asarFiles = async (
   return admitted.files;
 };
 
-// File authorization interprets structure and size, not optional integrity or
-// executable declarations that belong to artifact analysis.
 const asarFileScopeNodeSchema = asarNodeSchema
   .pick({ files: true, link: true, size: true })
   .strip();
@@ -357,9 +335,6 @@ const isAsarRegularFile = (
 ): boolean => {
   let node: unknown = { files };
   for (const part of member) {
-    // Electron follows a directory link before looking up its child. Its
-    // co-declared file tree cannot establish the requested member's identity;
-    // link resolution is outside this authorization boundary.
     if (!isRecord(node) || Object.hasOwn(node, "link")) return false;
     const children = node.files;
     if (!isRecord(children) || !Object.hasOwn(children, part)) return false;
@@ -373,9 +348,6 @@ const isAsarRegularFile = (
     parsed.data.link === undefined
   );
 };
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const throwIfAborted = (signal?: AbortSignal): void => {
   assertArtifactReadActive(signal);

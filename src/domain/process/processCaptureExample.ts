@@ -11,7 +11,6 @@ const normalization = {
 const scenario = { executable_sha256: "0".repeat(64) };
 const comparisonContract = {};
 
-/** Minimal valid process capture retained as a public contract example. */
 export const EMPTY_PROCESS_CAPTURE_EXAMPLE = {
   manifest: {
     rea_version: "1.1.0",
@@ -31,6 +30,7 @@ export const EMPTY_PROCESS_CAPTURE_EXAMPLE = {
       state: "path_metadata_unchanged",
       reason: null,
     },
+    root_process: { state: "withheld-by-caller" },
     normalization_sha256: digestProcessCommitment(normalization),
   },
   normalization,

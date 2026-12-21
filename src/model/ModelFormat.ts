@@ -1,118 +1,208 @@
-/** Producing constraint for a model capacity refusal. Recovery uses this, not message text. */
-export const MODEL_CAPACITY_LIMITS = [
-  "header-bytes",
-  "report-bytes",
-  "representation-bytes",
-  "exact-offset",
-  "metadata-nesting",
-  "json-nesting",
-] as const;
+import { BinaryReader } from "../domain/binaryContainer.js";
+import { Budget } from "../domain/budget.js";
+import {
+  decodeLimit,
+  malformedInput,
+  type ParseFailureError,
+  truncatedInput,
+  unsupportedInput,
+} from "../domain/parseFailure.js";
+import {
+  isParseLimit,
+  parseLimitConstraint,
+} from "../domain/parseFailureAnalysisError.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
+import type { JsonValue } from "../domain/jsonValue.js";
 
-/** Which fixed model allowance refused the request. */
-export type ModelCapacityLimit = (typeof MODEL_CAPACITY_LIMITS)[number];
+export const MODEL_FORMAT = "model";
 
-/** Format failures stay separate from filesystem, capacity and cancellation failures. */
-export class ModelFormatFailure extends Error {
-  /** Set only for `kind: "capacity"`. */
-  readonly limit: ModelCapacityLimit | undefined;
-  constructor(kind: "format" | "unsupported", message: string);
-  constructor(kind: "capacity", message: string, limit: ModelCapacityLimit);
-  constructor(
-    readonly kind: "format" | "unsupported" | "capacity",
-    message: string,
-    limit?: ModelCapacityLimit,
-  ) {
-    super(message);
-    this.name = "ModelFormatFailure";
-    if (kind === "capacity" && limit === undefined)
-      throw new TypeError("Model capacity failures require a limit kind");
-    if (kind !== "capacity" && limit !== undefined)
-      throw new TypeError("Only model capacity failures carry a limit kind");
-    this.limit = limit;
+export const scalarMetadata = (value: JsonValue) => ({
+  value,
+  element_type: null,
+  element_count: null,
+  complete: true,
+});
+
+export const modelCapacityFailure = (
+  limit: ModelCapacityLimit,
+  detail: string,
+): ParseFailureError<"limit"> =>
+  decodeLimit(MODEL_FORMAT, detail, {
+    name: limit,
+    maximum: modelCapacityLimits[limit].maximum,
+  });
+
+export function rejectModel(
+  message: string,
+  site?: { readonly offset?: number; readonly field?: string },
+): never {
+  throw malformedInput(MODEL_FORMAT, message, site);
+}
+
+export type ModelContainer = "gguf" | "safetensors" | "pickle" | "zip";
+
+const GGUF_MAGIC = Buffer.from("GGUF");
+const ZIP_LOCAL_HEADER = Buffer.from([0x50, 0x4b, 3, 4]);
+
+const endsInsideGgufMagic = (head: Buffer, size: number): boolean =>
+  size > 0 &&
+  size < GGUF_MAGIC.length &&
+  head.equals(GGUF_MAGIC.subarray(0, size));
+
+export const classifyModelPrefix = (
+  prefix: Buffer,
+  size: number,
+): ModelContainer => {
+  const head = prefix.subarray(0, 4);
+  if (head.equals(GGUF_MAGIC) || endsInsideGgufMagic(head, size)) return "gguf";
+  const protocol = prefix[1] ?? 0;
+  const pickle =
+    prefix[0] === 0x80 &&
+    (prefix.length < 2 || (protocol >= 2 && protocol <= 5));
+  const zip = head.equals(ZIP_LOCAL_HEADER);
+  if (!pickle && !zip) {
+    rejectCutZipSignature(head, size);
+    return "safetensors";
   }
-}
+  if (size >= 9 && prefix.length >= 9) {
+    const length = new BinaryReader(prefix, true, MODEL_FORMAT).word(0, 64);
+    if (
+      length !== 0n &&
+      prefix[8] === 0x7b &&
+      length <= BigInt(MODEL_HEADER_BYTES)
+    )
+      return "safetensors";
+  }
+  return pickle ? "pickle" : "zip";
+};
 
-export function rejectModel(message: string): never {
-  throw new ModelFormatFailure("format", message);
-}
-
-export function rejectPickle(): never {
-  throw new ModelFormatFailure(
-    "unsupported",
-    "PyTorch pickle/ZIP model deserialization is unsupported; supply GGUF or safetensors instead",
+const rejectCutZipSignature = (head: Buffer, size: number): void => {
+  if (
+    size === 0 ||
+    size >= ZIP_LOCAL_HEADER.length ||
+    !head.equals(ZIP_LOCAL_HEADER.subarray(0, size))
+  )
+    return;
+  throw truncatedInput(
+    MODEL_FORMAT,
+    "File ends inside the four-byte ZIP local header signature.",
+    {
+      offset: 0,
+      field: "header",
+      extent: {
+        availableBytes: size,
+        requiredBytes: ZIP_LOCAL_HEADER.length,
+      },
+    },
   );
-}
+};
 
-// Shared header ceiling for GGUF and Safetensors. Safetensors counts declared
-// JSON bytes after the eight-byte length prefix; GGUF counts the complete
-// header. Retained rows and the serialized report have separate allowances.
+export const rejectForeignZip = (detail: string): never => {
+  throw unsupportedInput(
+    MODEL_FORMAT,
+    `${detail}; inspect_model_artifact reads GGUF, safetensors, PyTorch checkpoints and pickle streams`,
+  );
+};
+
 export const MODEL_HEADER_BYTES = 100_000_000;
 export const MODEL_REPORT_BYTES = 32 * 1024 * 1024;
 export const MODEL_ARRAY_PREVIEW = 8;
 export const MODEL_METADATA_NESTING = 32;
 export const MODEL_JSON_NESTING = 32;
 
-const fixedModelLimit = (allowance: string): string =>
-  `${allowance}. This release has no runtime override. Additional host memory does not raise it. Repeating the unchanged request fails the same way.`;
+// Report and representation refusals run after decoded facts may already be
+// retained as partial Evidence, so their recovery must not deny that record:
+// the byte kind carries no such denial, and the narrowing keeps the partial
+// facts usable without presenting them as a complete report.
+const partialEvidenceNarrowing =
+  "Use any partial Evidence returned with this refusal only for the facts decoded before the limit, and select a smaller complete model artifact when a complete report is needed.";
 
-/** Recovery for the allowance that actually refused the model. Host memory does not raise it. */
-export const modelCapacityRemediation = (limit: ModelCapacityLimit): string => {
-  switch (limit) {
-    case "header-bytes":
-      return fixedModelLimit("The model header allowance is 100,000,000 bytes");
-    case "report-bytes":
-      return fixedModelLimit(
-        `The retained model report allowance is ${String(MODEL_REPORT_BYTES)} bytes`,
-      );
-    case "representation-bytes":
-      return fixedModelLimit(
-        `The retained model representation allowance is ${String(MODEL_REPORT_BYTES)} bytes`,
-      );
-    case "exact-offset":
-      return fixedModelLimit(
-        `Exact host offset precision stops at ${String(Number.MAX_SAFE_INTEGER)}`,
-      );
-    case "metadata-nesting":
-      return fixedModelLimit(
-        `GGUF metadata nesting is limited to ${String(MODEL_METADATA_NESTING)} array frames`,
-      );
-    case "json-nesting":
-      return fixedModelLimit(
-        `Safetensors JSON nesting is limited to ${String(MODEL_JSON_NESTING)} levels`,
-      );
-  }
+const modelCapacityLimits = {
+  "header-bytes": {
+    kind: "parser",
+    unit: "bytes",
+    narrowing: undefined,
+    maximum: MODEL_HEADER_BYTES,
+    legacyMaximumKey: "maximum_header_bytes",
+    allowance: (maximum: number) =>
+      `The model header allowance is ${maximum.toLocaleString("en-US")} bytes`,
+  },
+  "report-bytes": {
+    kind: "bytes",
+    unit: "bytes",
+    narrowing: partialEvidenceNarrowing,
+    maximum: MODEL_REPORT_BYTES,
+    legacyMaximumKey: "maximum_report_bytes",
+    allowance: (maximum: number) =>
+      `The retained model report allowance is ${String(maximum)} bytes`,
+  },
+  "representation-bytes": {
+    kind: "bytes",
+    unit: "bytes",
+    narrowing: partialEvidenceNarrowing,
+    maximum: MODEL_REPORT_BYTES,
+    legacyMaximumKey: "maximum_representation_bytes",
+    allowance: (maximum: number) =>
+      `The retained model representation allowance is ${String(maximum)} bytes`,
+  },
+  "exact-offset": {
+    kind: "parser",
+    unit: undefined,
+    narrowing: undefined,
+    maximum: Number.MAX_SAFE_INTEGER,
+    legacyMaximumKey: "maximum_exact_offset",
+    allowance: (maximum: number) =>
+      `Exact host offset precision stops at ${String(maximum)}`,
+  },
+  "metadata-nesting": {
+    kind: "parser",
+    unit: "array frames",
+    narrowing: undefined,
+    maximum: MODEL_METADATA_NESTING,
+    legacyMaximumKey: "maximum_array_frames",
+    allowance: (maximum: number) =>
+      `GGUF metadata nesting is limited to ${String(maximum)} array frames`,
+  },
+  "json-nesting": {
+    kind: "parser",
+    unit: "levels",
+    narrowing: undefined,
+    maximum: MODEL_JSON_NESTING,
+    legacyMaximumKey: "maximum_json_depth",
+    allowance: (maximum: number) =>
+      `Safetensors JSON nesting is limited to ${String(maximum)} levels`,
+  },
+} as const;
+
+type ModelCapacityLimit = keyof typeof modelCapacityLimits;
+
+const isModelCapacityLimit = (name: string): name is ModelCapacityLimit =>
+  Object.hasOwn(modelCapacityLimits, name);
+
+export const modelCapacityConstraint = (operation: string, cause: unknown) => {
+  if (!isParseLimit(cause, MODEL_FORMAT)) return undefined;
+  const { name, maximum } = cause.failure.limit;
+  if (!isModelCapacityLimit(name)) return undefined;
+  const { allowance, kind, legacyMaximumKey, narrowing, unit } =
+    modelCapacityLimits[name];
+  return parseLimitConstraint(operation, "memory", cause, {
+    legacyMaximumKey,
+    ...fixedAllowanceOptions(allowance(maximum), kind, {
+      limit: maximum,
+      ...(unit === undefined ? {} : { unit }),
+      ...(narrowing === undefined ? {} : { narrowing }),
+    }),
+  });
 };
 
-/** Limits that belong to the producing constraint, without unrelated ceilings. */
-export const modelCapacityReportedLimits = (
-  limit: ModelCapacityLimit,
-): Readonly<Record<string, number>> => {
-  switch (limit) {
-    case "header-bytes":
-      return { maximum_header_bytes: MODEL_HEADER_BYTES };
-    case "report-bytes":
-      return { maximum_report_bytes: MODEL_REPORT_BYTES };
-    case "representation-bytes":
-      return { maximum_representation_bytes: MODEL_REPORT_BYTES };
-    case "exact-offset":
-      return { maximum_exact_offset: Number.MAX_SAFE_INTEGER };
-    case "metadata-nesting":
-      return { maximum_array_frames: MODEL_METADATA_NESTING };
-    case "json-nesting":
-      return { maximum_json_depth: MODEL_JSON_NESTING };
-  }
-};
-
-/** Charge representation growth before retaining rows or decoding long strings. */
 export class ModelReportBudget {
-  #remaining = MODEL_REPORT_BYTES;
+  readonly #bytes = new Budget(MODEL_REPORT_BYTES);
   charge(bytes: number): void {
-    if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > this.#remaining)
-      throw new ModelFormatFailure(
-        "capacity",
-        "Model facts exceed the 32 MiB retained representation budget. This release has no runtime override.",
+    this.#bytes.charge(bytes, () =>
+      modelCapacityFailure(
         "representation-bytes",
-      );
-    this.#remaining -= bytes;
+        "Model facts exceed the 32 MiB retained representation budget. This release has no runtime override.",
+      ),
+    );
   }
 }

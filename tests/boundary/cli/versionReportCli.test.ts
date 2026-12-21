@@ -18,8 +18,6 @@ cliTest(
     const { name, version } = packageSchema.parse(
       JSON.parse(await readFile("package.json", "utf8")),
     );
-    // Unique private values: the report must carry none of them. Literal
-    // report values such as "node" or "linux" cannot collide with these.
     const marker = `rea-private-${randomUUID()}`;
     const cwd = await createTestTempDirectory(`${marker}-cwd-`);
     const home = join(cwd, `${marker}-home`);
@@ -36,7 +34,6 @@ cliTest(
       environment,
     });
     expect(json.exitCode, json.stderr).toBe(0);
-    // Piped JSON is one compact document.
     expect(json.stdout.trimEnd().split("\n")).toHaveLength(1);
     const report = versionReportSchema.parse(JSON.parse(json.stdout));
     expect(report).toEqual({
@@ -51,6 +48,21 @@ cliTest(
       },
     });
     expect(json.stdout).not.toContain(marker);
+
+    for (const timing of [
+      "--timings=true",
+      "--timings=false",
+      "--no-timings",
+    ]) {
+      const timed = await cli.run({
+        arguments: ["--version", "--json", timing],
+        cwd,
+        environment,
+      });
+      expect(timed.exitCode, timed.stderr).toBe(0);
+      expect(versionReportSchema.parse(timed.json)).toEqual(report);
+      expect(timed.stderr).toBe(json.stderr);
+    }
 
     const jsonl = await cli.run({
       arguments: ["--version", "--format", "jsonl"],
@@ -69,13 +81,10 @@ cliTest(
     expect(yaml.stdout).toContain(`version: ${version}`);
     expect(yaml.stdout).toContain(`architecture: ${process.arch}`);
 
-    // Plain --version keeps the bare version string.
     const plain = await cli.run({ arguments: ["--version"], cwd });
     expect(plain.exitCode, plain.stderr).toBe(0);
     expect(plain.stdout).toBe(`${version}\n`);
 
-    // Valid other output controls keep the plain version; invalid
-    // combinations keep their existing output-flag error.
     const filtered = await cli.run({
       arguments: ["--version", "--json", "--filter-output", "version"],
       cwd,
@@ -91,7 +100,6 @@ cliTest(
       error: { code: "UNSUPPORTED_OUTPUT_COMBINATION" },
     });
 
-    // Help keeps precedence over --version.
     const help = await cli.run({
       arguments: ["--version", "--json", "--help"],
       cwd,

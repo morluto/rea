@@ -1,16 +1,18 @@
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it as test, onTestFinished } from "vitest";
 import { AndroidAnalysisService } from "../../../src/application/android/AndroidAnalysisService.js";
-import { androidResultSchemas } from "../../../src/domain/android/androidAnalysis.js";
+import {
+  ANDROID_CLASS_SEARCH_PAGE,
+  androidResultSchemas,
+} from "../../../src/domain/android/androidAnalysis.js";
 import { EvidenceIntegrityError } from "../../../src/domain/evidenceErrors.js";
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import { err } from "../../../src/domain/result.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
-import {
-  createJadxProtocolFixture,
-  verifyJadxFixtureCleanup,
-} from "../../fixtures/android/jadx.js";
+import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
+import { createJadxProtocolFixture } from "../../fixtures/android/jadx.js";
+import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const INVENTORY_CLASS_COUNT = 7096;
 
@@ -50,7 +52,6 @@ const callMetadata = (call: RawJadxCall) => ({
   fixture: responsePage(call).fixture_metadata,
 });
 
-/** Count names in complete source pages using the producer's raw JSON. */
 const rawInventoryNames = (raw: unknown): number =>
   listClassCalls(raw).reduce((sum, call) => {
     const items = responsePage(call).items;
@@ -59,7 +60,7 @@ const rawInventoryNames = (raw: unknown): number =>
     return sum + items.length;
   }, 0);
 
-test("delivers bounded search_android_classes Evidence while retaining the complete inventory", async () => {
+const connectJadxSearchFixture = async () => {
   const { provider, apk, launches } = await createJadxProtocolFixture(
     "search-audit-metadata",
     undefined,
@@ -72,31 +73,44 @@ test("delivers bounded search_android_classes Evidence while retaining the compl
     { kind: "session", session },
     { androidAnalysis: provider },
   );
-  const client = new Client({
-    name: "android-search-inventory-budget",
-    version: "1",
-  });
+  const client = new Client(
+    {
+      name: "android-search-inventory-budget",
+      version: "1",
+    },
+    { jsonSchemaValidator: createMcpSchemaValidation() },
+  );
   onTestFinished(async () => {
     await client.close();
     await server.close();
     await session.close();
+    await expectProviderLaunchCleanup(launches);
   });
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
   await client.connect(clientTransport);
 
-  const search = async (query: string) =>
+  const search = async (
+    query: string,
+    paging: { readonly limit?: number; readonly offset?: number } = {},
+  ) =>
     parseEvidence(
       (
         await client.callTool({
           name: "search_android_classes",
-          arguments: { path: apk, query },
+          arguments: { path: apk, query, ...paging },
         })
       ).structuredContent,
     );
 
+  return { apk, client, search, session };
+};
+
+test("delivers bounded search_android_classes Evidence while retaining the complete inventory", async () => {
+  const { apk, search, session } = await connectJadxSearchFixture();
   const single = await search("Target");
+  expect(single.parameters).toEqual({ path: apk, query: "Target" });
   expect(
     androidResultSchemas.search_android_classes.parse(single.normalized_result),
   ).toMatchObject({
@@ -105,14 +119,12 @@ test("delivers bounded search_android_classes Evidence while retaining the compl
     matches: ["fixture.Target"],
     coverage: "complete",
   });
-  // The inline raw record keeps the pagination audit, not the class names.
   const singleRaw = JSON.stringify(single.raw_result);
   expect(singleRaw).not.toContain("fixture.Class");
   const singlePages = listClassCalls(single.raw_result);
   expect(singlePages).toHaveLength(1);
   expect(responsePage(singlePages[0]!)).toMatchObject({ items_omitted: 1 });
   expect(Buffer.byteLength(JSON.stringify(single))).toBeLessThan(32 * 1024);
-  // Every matching producer row remains in the retained source record.
   const completeId = single.evidence_links[0];
   expect(completeId).toBeDefined();
   expect(completeId).toBe(
@@ -122,6 +134,7 @@ test("delivers bounded search_android_classes Evidence while retaining the compl
   const complete = session.evidenceById(completeId as string);
   expect(complete).toBeDefined();
   expect(complete?.operation).toBe("search_android_classes");
+  expect(complete?.parameters).toEqual(single.parameters);
   expect(rawInventoryNames(complete?.raw_result)).toBe(1);
   expect(
     listClassCalls(complete?.raw_result).flatMap(
@@ -130,15 +143,21 @@ test("delivers bounded search_android_classes Evidence while retaining the compl
   ).toEqual(["fixture.Target"]);
   expect(JSON.stringify(complete?.raw_result)).not.toContain("fixture.Class");
 
-  // Selection precedes paging: a match beyond the first unfiltered page is
-  // still found, and the complete inventory remains explicitly available.
-  const last = await search("Class7094");
+  const last = await search("Class7094", { limit: ANDROID_CLASS_SEARCH_PAGE });
+  expect(last.parameters).toEqual({
+    path: apk,
+    query: "Class7094",
+    limit: ANDROID_CLASS_SEARCH_PAGE,
+  });
+  expect(
+    session.evidenceById(last.evidence_links[0] as string)?.parameters,
+  ).toEqual(last.parameters);
   expect(last.normalized_result).toMatchObject({
     total_classes: INVENTORY_CLASS_COUNT,
     matches: ["fixture.Class7094"],
     coverage: "complete",
   });
-  const inventory = await search("");
+  const inventory = await search("", { limit: 20_000 });
   const inventorySource = session.evidenceById(
     inventory.evidence_links[0] as string,
   );
@@ -199,7 +218,7 @@ test("delivers bounded search_android_classes Evidence while retaining the compl
       offset: 0,
       next_offset: INVENTORY_CLASS_COUNT,
       total_classes: INVENTORY_CLASS_COUNT,
-      limit: 4096,
+      limit: 257,
       items_omitted: 0,
       fixture_metadata: {
         page_offset: 0,
@@ -207,10 +226,56 @@ test("delivers bounded search_android_classes Evidence while retaining the compl
       },
     },
   ]);
+});
 
-  await client.close();
-  await server.close();
-  await verifyJadxFixtureCleanup(launches);
+test("pages filtered class matches with bounded provider lookahead", async () => {
+  const { apk, client, search } = await connectJadxSearchFixture();
+
+  const page = await search("Class", { offset: 1, limit: 2 });
+  expect(page.normalized_result).toMatchObject({
+    matches: ["fixture.Class1", "fixture.Class2"],
+    coverage: "partial",
+  });
+  expect(listClassCalls(page.raw_result).map(responsePage)).toMatchObject([
+    { limit: 4, next_offset: 5, items_omitted: 4 },
+  ]);
+
+  const boundaryPage = await search("", { limit: 4096 });
+  expect(boundaryPage.normalized_result).toMatchObject({ coverage: "partial" });
+  expect(
+    listClassCalls(boundaryPage.raw_result).map(responsePage),
+  ).toMatchObject([
+    { limit: 4096, next_offset: 4096 },
+    { limit: 1, next_offset: 4097 },
+  ]);
+
+  const largePage = await search("Class7094", { limit: 20_000 });
+  expect(largePage.normalized_result).toMatchObject({
+    matches: ["fixture.Class7094"],
+    coverage: "complete",
+  });
+
+  const suffix = await search("Class709", { offset: 4 });
+  expect(suffix.normalized_result).toMatchObject({
+    matches: ["fixture.Class7093", "fixture.Class7094"],
+    coverage: "partial",
+  });
+  const exhausted = await search("Target", { offset: 1, limit: 1 });
+  expect(exhausted.normalized_result).toMatchObject({
+    matches: [],
+    coverage: "partial",
+  });
+  const rejected = await client.callTool({
+    name: "search_android_classes",
+    arguments: { path: apk, query: "", limit: 0, offset: -1 },
+  });
+  expect(rejected.isError).toBe(true);
+
+  const emptyPage = await search("fixture.Missing", { offset: 1 });
+  expect(emptyPage.normalized_result).toMatchObject({
+    matches: [],
+    coverage: "complete",
+  });
 });
 
 test("keeps the complete paged inventory inline without a retaining session", async () => {
@@ -222,9 +287,9 @@ test("keeps the complete paged inventory inline without a retaining session", as
   const result = await service.execute("search_android_classes", {
     path: apk,
     query: "",
+    limit: 20_000,
   });
   if (!result.ok) throw result.error;
-  // No retaining writer means the CLI receives the unmodified source pages.
   expect(rawInventoryNames(result.value.raw_result)).toBe(
     INVENTORY_CLASS_COUNT,
   );
@@ -271,7 +336,7 @@ test("keeps the complete paged inventory inline without a retaining session", as
     "items_omitted",
   );
   await provider.close();
-  await verifyJadxFixtureCleanup(launches);
+  await expectProviderLaunchCleanup(launches);
 });
 
 test("withholds inline summary when retaining complete Evidence fails", async () => {
@@ -292,6 +357,7 @@ test("withholds inline summary when retaining complete Evidence fails", async ()
   const result = await service.execute("search_android_classes", {
     path: apk,
     query: "",
+    limit: 20_000,
   });
 
   expect(result).toEqual({ ok: false, error: writeFailure });
@@ -314,5 +380,5 @@ test("withholds inline summary when retaining complete Evidence fails", async ()
   );
 
   await provider.close();
-  await verifyJadxFixtureCleanup(launches);
+  await expectProviderLaunchCleanup(launches);
 });

@@ -34,7 +34,7 @@ describe("adbHostFileName", () => {
     ["/data\0/local/tmp/file", "unsupported_character"],
     ["/data/local/tmp/a\0b", "unsupported_character"],
   ] as const)("refuses %s as %s", (devicePath, reason) => {
-    expect(adbHostFileName(devicePath)).toEqual({ ok: false, reason });
+    expect(adbHostFileName(devicePath, "linux")).toEqual({ ok: false, reason });
   });
 
   it.each([
@@ -46,6 +46,10 @@ describe("adbHostFileName", () => {
     ["/data/local/tmp/LPT9", "reserved_name"],
     ["/data/local/tmp/COM¹.txt", "reserved_name"],
     ["/data/local/tmp/lpt³", "reserved_name"],
+    ["/data/local/tmp/conin$", "reserved_name"],
+    ["/data/local/tmp/CONOUT$.txt", "reserved_name"],
+    ["/data/local/tmp/con .txt", "reserved_name"],
+    ["/data/local/tmp/com0", "reserved_name"],
     ["/data/local/tmp/report:2024", "unsupported_character"],
     ["/data/local/tmp/report.", "trailing_dot_or_space"],
     ["/data/local/tmp/report ", "trailing_dot_or_space"],

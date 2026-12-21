@@ -7,9 +7,6 @@ import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver
 import { pe } from "../../../src/domain/binaryTarget.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// Windows native snapshot admission rejects empty and forward-slash path
-// components, so the caller path it receives must already be one canonical
-// drive path whatever separator spelling the caller used (#4707).
 it.runIf(process.platform === "win32")(
   "hands native admission one drive path for every separator spelling",
   async () => {

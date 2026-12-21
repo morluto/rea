@@ -15,7 +15,13 @@ verifier whose authority is comparable to the original observation. The
 verifier must enumerate the obligation ID and its result must be present in the
 input Evidence bundle. Contradictions, duplicate definitions or owners,
 residual unknowns, missing dependencies, and unavailable authority keep closure
-open or failed.
+open or failed. A listed residual-unknown ID blocks that obligation even after
+the unknown record is resolved: evaluation records the ID and does not read the
+unknown's status. A reviewed obligation drops the ID when its definition no
+longer lists it and the ledger is rebuilt. A generated semantic-graph
+obligation copies those IDs from the graph on every rebuild, so they remain
+until the graph no longer lists them. The schema includes `characterized`; the
+evaluator does not assign that status.
 
 Original process authority requires observed `controlled-replay` Evidence with
 a supported process-capture provider and a valid capture payload. A matching
@@ -36,6 +42,7 @@ never claims closure:
 rea build-reconstruction-obligation-ledger \
   '{
     "evidence_bundle": {
+      "evidence_format": 2,
       "artifacts": [],
       "providers": [],
       "environments": [],
@@ -60,41 +67,20 @@ claim is not represented by those sources.
 
 ## Reviewed obligation examples
 
-Each example below is a complete `reviewed_obligations` element. Replace the
-sample Evidence ID with an authenticated review record already present in
-`evidence_bundle.records`. Stable IDs and versions make changes reviewable.
+Use the protocol example as the shape for one `reviewed_obligations`
+element. Choose cases and authorities for the behavior you need to prove.
+Replace the sample Evidence ID with an authenticated review record from
+`evidence_bundle.records`. Give each obligation a stable ID and version.
 
 ### CLI parsing
 
-```json
-{
-  "obligation_id": "cli.config.invalid-option",
-  "obligation_version": 1,
-  "title": "Reject an invalid configuration option with the supported CLI error",
-  "application_layer": "cli",
-  "family": "argument-parsing",
-  "target": {
-    "artifact_sha256": null,
-    "application_node_id": null,
-    "semantic_node_id": null,
-    "location": "rea --unknown-option"
-  },
-  "required": true,
-  "required_case_kinds": ["positive", "negative", "malformed"],
-  "required_original_authority": "process",
-  "required_fixture_authority": "packaged-process",
-  "required_verifier_authority": "packaged-process",
-  "requires_parser_type": true,
-  "dependency_obligation_ids": [],
-  "residual_unknown_ids": [],
-  "unavailable_authority": [],
-  "required_next_evidence": ["Capture the installed CLI for all three cases."],
-  "disposition": "active",
-  "review_evidence_ids": [
-    "ev_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  ]
-}
-```
+Reject an invalid configuration option with the supported CLI error.
+
+- Obligation `cli.config.invalid-option`, family `argument-parsing`. Set `application_layer` to `cli`.
+- Set `target.location` to `rea --unknown-option`.
+- Cases `positive`, `negative`, `malformed`. Set `requires_parser_type` to `true`.
+- Original authority `process`. Fixture and verifier authority `packaged-process`.
+- Capture the installed CLI for all three cases.
 
 ### Protocol handler
 
@@ -132,105 +118,33 @@ sample Evidence ID with an authenticated review record already present in
 
 ### Electron startup and background behavior
 
-```json
-{
-  "obligation_id": "electron.background.startup",
-  "obligation_version": 1,
-  "title": "Start the background process before exposing the renderer bridge",
-  "application_layer": "electron",
-  "family": "startup",
-  "target": {
-    "artifact_sha256": null,
-    "application_node_id": null,
-    "semantic_node_id": null,
-    "location": "main process startup"
-  },
-  "required": true,
-  "required_case_kinds": ["positive", "negative", "teardown"],
-  "required_original_authority": "runtime",
-  "required_fixture_authority": "renderer",
-  "required_verifier_authority": "renderer",
-  "requires_parser_type": false,
-  "dependency_obligation_ids": [],
-  "residual_unknown_ids": [],
-  "unavailable_authority": [],
-  "required_next_evidence": [
-    "Observe main/renderer ordering and application shutdown."
-  ],
-  "disposition": "active",
-  "review_evidence_ids": [
-    "ev_cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-  ]
-}
-```
+Start the background process before exposing the renderer bridge.
+
+- Obligation `electron.background.startup`, family `startup`. Set `application_layer` to `electron`.
+- Set `target.location` to `main process startup`.
+- Cases `positive`, `negative`, `teardown`. Set `requires_parser_type` to `false`.
+- Original authority `runtime`. Fixture and verifier authority `renderer`.
+- Observe main/renderer ordering and application shutdown.
 
 ### Persistence migration
 
-```json
-{
-  "obligation_id": "persistence.profile.migrate-v2",
-  "obligation_version": 1,
-  "title": "Migrate a version-one profile without losing unknown fields",
-  "application_layer": "persistence",
-  "family": "migration",
-  "target": {
-    "artifact_sha256": null,
-    "application_node_id": null,
-    "semantic_node_id": null,
-    "location": "profile schema v1 to v2"
-  },
-  "required": true,
-  "required_case_kinds": ["positive", "negative", "malformed"],
-  "required_original_authority": "runtime",
-  "required_fixture_authority": "integration",
-  "required_verifier_authority": "integration",
-  "requires_parser_type": true,
-  "dependency_obligation_ids": [],
-  "residual_unknown_ids": [],
-  "unavailable_authority": [],
-  "required_next_evidence": [
-    "Compare pre-migration and committed storage snapshots."
-  ],
-  "disposition": "active",
-  "review_evidence_ids": [
-    "ev_dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
-  ]
-}
-```
+Migrate a version-one profile without losing unknown fields.
+
+- Obligation `persistence.profile.migrate-v2`, family `migration`. Set `application_layer` to `persistence`.
+- Set `target.location` to `profile schema v1 to v2`.
+- Cases `positive`, `negative`, `malformed`. Set `requires_parser_type` to `true`.
+- Original authority `runtime`. Fixture and verifier authority `integration`.
+- Compare pre-migration and committed storage snapshots.
 
 ### Native ABI
 
-```json
-{
-  "obligation_id": "native-abi.helper.status",
-  "obligation_version": 1,
-  "title": "Preserve the helper status-code and output-buffer contract",
-  "application_layer": "native-abi",
-  "family": "ffi",
-  "target": {
-    "artifact_sha256": null,
-    "application_node_id": null,
-    "semantic_node_id": null,
-    "location": "helper_status(const uint8_t *, size_t, uint8_t *, size_t *)"
-  },
-  "required": true,
-  "required_case_kinds": ["positive", "negative", "malformed"],
-  "required_original_authority": "process",
-  "required_fixture_authority": "native-abi",
-  "required_verifier_authority": "native-abi",
-  "requires_parser_type": true,
-  "dependency_obligation_ids": [],
-  "residual_unknown_ids": [],
-  "unavailable_authority": [],
-  "required_next_evidence": [
-    "Run the ABI harness against the shipped and reconstructed libraries."
-  ],
-  "disposition": "active",
-  "review_evidence_ids": [
-    "ev_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
-  ]
-}
-```
+Preserve the helper status-code and output-buffer contract.
+
+- Obligation `native-abi.helper.status`, family `ffi`. Set `application_layer` to `native-abi`.
+- Set `target.location` to `helper_status(const uint8_t *, size_t, uint8_t *, size_t *)`.
+- Cases `positive`, `negative`, `malformed`. Set `requires_parser_type` to `true`.
+- Original authority `process`. Fixture and verifier authority `native-abi`.
+- Run the ABI harness against the shipped and reconstructed libraries.
 
 ## Manifest and closure
 
@@ -246,11 +160,14 @@ The proof producer must document the exact hashed inputs and any canonicalizatio
 so another verifier can reproduce that commitment; a path or symbol name alone
 does not define it.
 
+The example below uses synthetic paths, digests, and verifier output to show
+the manifest shape.
+
 ```json
 {
   "obligation_id": "protocol.rpc.cancel",
   "owner": {
-    "module_path": "src/protocol/requestRouter.ts",
+    "module_path": "example/src/request-router.ts",
     "symbol": "cancelRequest",
     "owner_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
   },
@@ -318,7 +235,7 @@ does not define it.
   "verifier": {
     "verifier_id": "rpc.cancel.conformance",
     "claim_id": "protocol.rpc.cancel.v1",
-    "command": "npm run test:protocol -- cancel",
+    "command": "./example/verify-cancellation",
     "authority": "protocol",
     "status": "pass",
     "result_evidence_id": "ev_5555555555555555555555555555555555555555555555555555555555555555",
@@ -353,6 +270,11 @@ the following `normalized_result` shape, defined by
 `reconstructionObligationProofSchema`. REA evaluates retained results; this
 operation label does not expose a proof executor or run the manifest command.
 
+This example uses one proof record for all four fixtures and the verifier in
+the cancellation manifest above. When sharing a record this way, use its
+Evidence ID in each fixture's `evidence_ids` and the verifier's
+`result_evidence_id`.
+
 ```json
 {
   "bindings": [
@@ -362,15 +284,30 @@ operation label does not expose a proof executor or run the manifest command.
       "owner_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
       "fixtures": [
         {
-          "fixture_id": "fixture.cancel.positive",
+          "fixture_id": "rpc.cancel.positive",
           "case_kind": "positive",
+          "passed": true
+        },
+        {
+          "fixture_id": "rpc.cancel.negative",
+          "case_kind": "negative",
+          "passed": true
+        },
+        {
+          "fixture_id": "rpc.cancel.malformed",
+          "case_kind": "malformed",
+          "passed": true
+        },
+        {
+          "fixture_id": "rpc.cancel.cancellation",
+          "case_kind": "cancellation",
           "passed": true
         }
       ],
       "verifiers": [
         {
-          "verifier_id": "verifier.cancel",
-          "claim_id": "claim.cancel",
+          "verifier_id": "rpc.cancel.conformance",
+          "claim_id": "protocol.rpc.cancel.v1",
           "passed": true
         }
       ]

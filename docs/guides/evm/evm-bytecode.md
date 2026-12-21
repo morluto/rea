@@ -17,8 +17,9 @@ rea inspect-evm-interface ./runtime.bin raw --json
 }
 ```
 
-Initial real verification covers flat legacy bytecode on Linux x64 and unchanged
-bundled EVMole 0.9.3. EOF-style EF00 containers return `unsupported_target`,
+The provider runs on Linux x64 only; other hosts report `capability_unavailable`
+with category `unsupported_provider`. The Linux x64 verifier checks flat legacy
+bytecode with the locked EVMole package. EOF-style EF00 containers return `unsupported_target`,
 with the selected path and format reason. Selected-path resolution errors
 `ENOENT`, `ENOTDIR`, `ELOOP`, and `ENAMETOOLONG` are `invalid_request` path
 issues. Permission, resource, cancellation, provider, and cleanup failures retain
@@ -45,8 +46,10 @@ util-linux compatibility, and REA does not substitute another command.
 - Carrier SHA-256 identifies the exact original file, including prefix/casing
   and whitespace. Decoded-byte SHA-256 identifies actual selected EVM bytes.
   Neither digest is the Ethereum Keccak code hash.
-- Full bytecode, upstream function offsets and original producer representation
-  are returned inline by default. Offsets are byte positions in decoded bytecode.
+- In MCP, full bytecode, upstream function offsets and original producer
+  representation are returned inline by default when they fit the agent result budget;
+  larger results follow the summary delivery below. Offsets are byte positions
+  in decoded bytecode.
 - Upstream also returns terminal metadata during selector recovery. Its reported
   values remain in `raw_result`; integer precision and non-text-key coverage are
   unknown in the JS binding. Full bytecode retains the original encoded metadata.
@@ -73,10 +76,18 @@ util-linux compatibility, and REA does not substitute another command.
 
 ## Selected interface delivery and retained views
 
-Existing CLI calls and MCP calls with omitted or `complete` detail keep the
-complete inline result. On a retaining MCP server, select `detail: "summary"`
-when the question needs every inferred function and its identity/uncertainty,
-without bytecode text or duplicated raw stdout:
+With `detail` omitted, `inspect_evm_interface` returns the complete result
+inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+On MCP, a session that retains Evidence and offers `inspect_analysis_view`
+can return a summary above the budget. Other sessions receive the complete
+result within the transport limit. The one-shot CLI has no summary delivery
+and returns the complete result. The linked budget reference explains paging
+and rerun options when an MCP summary is withheld. `detail: "complete"`
+requests the complete result inline.
+On a retaining MCP server, select
+`detail: "summary"` when the question needs every inferred function and its
+identity/uncertainty without bytecode text or duplicated raw stdout:
 
 ```json
 {
@@ -118,16 +129,25 @@ CLI keeps its existing complete result.
 
 ## Resource and lifecycle limits
 
-Inputs are limited to 4 MiB, complete replies to 16 MiB and combined diagnostic
-output to 1 MiB. An owned worker has a 256 MiB JavaScript heap; its profile
-maxima are 3 GiB virtual address space and 30 CPU seconds, with tighter inherited
-limits retained. The worker command deadline is
-`timeout_ms` (default 30000 ms, integer 1 through 2147483647) on the next call,
-or `--timeout-ms` on `rea inspect-evm-interface`. Omission keeps 30000 ms.
-Those byte, address-space, and CPU ceilings have no runtime override, and
-`timeout_ms` does not raise them. An oversized selected carrier returns a
-non-retryable `resource_constraint` with resource `file-size` and its fixed
-input allowance in `reported_limits.maximum_input_bytes`.
+Per-call `producer_limits` selects `input_bytes`, `output_bytes`,
+`diagnostic_bytes`, `address_space_bytes`, `file_bytes` and `cpu_seconds`.
+Omission keeps 4 MiB input, 16 MiB reply/file, 1 MiB diagnostics, 3 GiB address
+space and 30 CPU seconds. Omitted `file_bytes` follows the selected
+`output_bytes`, so raising the reply allowance does not silently meet the old
+file-write allowance. Explicit file limits remain independent. These fields
+accept positive safe integers; changes apply to the next call without a REA
+restart. The CLI accepts the same exact policy as JSON, for example:
+
+```sh
+rea inspect-evm-interface ./runtime.hex hex --producer-limits '{"input_bytes":8388608,"output_bytes":33554432}'
+```
+
+The owned worker's 256 MiB JavaScript heap remains separate. The worker command
+deadline is `timeout_ms` (default 30000 ms, integer 1 through 2147483647), or
+`--timeout-ms` on the CLI. Raising it does not raise producer, heap or client
+limits. An oversized carrier reports non-retryable `resource_constraint` with
+`reported_limits.maximum_input_bytes` and recovery naming
+`producer_limits.input_bytes`.
 Complete-reply allowance refusals use the same non-retryable resource family,
 with `reported_limits.maximum_reply_bytes`; malformed JSON remains unreadable
 output. This refusal leaves no complete report to retrieve through another
@@ -135,7 +155,7 @@ delivery channel. Virtual address space differs from resident memory. The worker
 soft/hard limits, reports its configured soft limits inline and leaves hard limits
 unchanged. WASM trap reservations are disabled
 so the engine can run within that virtual limit; actual memory is not equated to
-its 3 GiB allowance. Limits fail without partial success. Stable snapshots,
+the selected address-space allowance. Limits fail without partial success. Stable snapshots,
 private files and owned processes are cleaned independently of caller cancellation.
 Invalid-input, unsupported, cancellation, timeout and malformed-reply failures
 retain bounded stdout/stderr under `details.captured_output`, including whether

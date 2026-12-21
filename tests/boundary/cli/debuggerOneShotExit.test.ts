@@ -7,6 +7,10 @@ import { MCP_SHUTDOWN_FAILED } from "../../../src/main/messages.js";
 import { retainedDebuggerRemediation } from "../../../src/process/ownedDebuggerCleanupError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
+  expectProcessRunning,
+  processHasStopped,
+} from "../../support/process/observePosixProcess.js";
+import {
   cliProcessEnvironment,
   cliTest,
 } from "../../support/cli/cliFixture.js";
@@ -15,14 +19,8 @@ import type {
   TestProcesses,
 } from "../../support/process/processFixture.js";
 import { rizinTestInferiorTty } from "../providers/RizinTestInferiorTty.js";
+import { fakeGdbStartupPreamble } from "../providers/gdbTestHelpers.js";
 
-/**
- * Fake debuggers behind the compiled public entrypoint. Real Rizin and GDB are
- * not exercised: what they do once REA's end of their pipes closes is unverified.
- * Every retained mode stays alive after stdin ends, like a debugger that ignores
- * EOF, so a passing test also shows that REA did not stop what it reports retained.
- * A request neither fake models is noted, and that note fails the test.
- */
 const fakeDebuggerPrelude = `#!${process.execPath}
 const { appendFileSync } = require("node:fs");
 const note = (line) => appendFileSync(process.env.FAKE_DEBUGGER_LOG, line + "\\n");
@@ -64,6 +62,7 @@ onLines((line) => {
 `;
 
 const fakeGdb = `${fakeDebuggerPrelude}
+${fakeGdbStartupPreamble}
 process.stdout.write("(gdb)\\n");
 let tty = "";
 let inventoryRequests = 0;
@@ -143,18 +142,7 @@ type DebuggerName = keyof typeof debuggers;
 type FakeMode = "clean" | "malformed" | "unanswered";
 
 const EXIT_DEADLINE_MS = 20_000;
-const TEST_DEADLINE_MS = 2 * EXIT_DEADLINE_MS;
 
-const isAlive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-/** Launch the compiled CLI against one fake debugger, on any POSIX host. */
 const prepareLaunch = async (
   name: DebuggerName,
   mode: FakeMode,
@@ -166,8 +154,6 @@ const prepareLaunch = async (
   const provider = join(root, name);
   await writeFile(provider, debuggers[name].source);
   await chmod(provider, 0o755);
-  // Persistent debugger sessions are Linux-only behind this gate. These modes
-  // stop before any /proc read, so the same workflow also runs on macOS.
   const linuxGate = join(root, "linux-gate.mjs");
   await writeFile(
     linuxGate,
@@ -182,7 +168,8 @@ const prepareLaunch = async (
   };
   onTestFinished(async () => {
     const pid = await debuggerPid().catch(() => undefined);
-    if (pid !== undefined && isAlive(pid)) process.kill(pid, "SIGKILL");
+    if (pid !== undefined && !(await processHasStopped(pid)))
+      process.kill(pid, "SIGKILL");
     expect(
       (await notes()).filter((note) => note.startsWith("unmodeled ")),
     ).toEqual([]);
@@ -206,7 +193,6 @@ const prepareLaunch = async (
   };
 };
 
-/** Comparing with the formatter alone would still pass if it dropped the process. */
 const expectNamesProcess = (guidance: string, pid: number): void => {
   expect(guidance).toMatch(new RegExp(`\\b${String(pid)}\\b`, "u"));
 };
@@ -216,10 +202,15 @@ const expectRetainedOutcome = (
   result: ProcessResult,
   pid: number,
 ): void => {
-  expect(JSON.parse(result.stdout)).toMatchObject({
+  const output = JSON.parse(result.stdout) as {
+    remediation: { action: string };
+  };
+  expect(output).toMatchObject({
     code: "cleanup_incomplete",
     retryable: false,
-    remediation: { action: retainedDebuggerRemediation([pid]) },
+    remediation: {
+      action: retainedDebuggerRemediation([pid]),
+    },
     details: {
       operation: debuggers[name].operation,
       cleanup: "incomplete",
@@ -229,11 +220,10 @@ const expectRetainedOutcome = (
       },
     },
   });
-  expectNamesProcess(retainedDebuggerRemediation([pid]), pid);
+  expectNamesProcess(output.remediation.action, pid);
   expect(result.stdout).toContain(`"retained_debugger_pids":[${String(pid)}]`);
 };
 
-/** Serve one MCP stdio client that has started a debugger session. */
 const startMcpSession = async (
   processes: TestProcesses,
   name: DebuggerName,
@@ -255,9 +245,7 @@ const startMcpSession = async (
     child.stdin.write(
       `${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`,
     );
-    await expect
-      .poll(() => stdout, { timeout: EXIT_DEADLINE_MS })
-      .toContain(`"id":${String(id)}`);
+    await expect.poll(() => stdout).toContain(`"id":${String(id)}`);
   };
   await request(1, "initialize", {
     protocolVersion: "2025-06-18",
@@ -286,7 +274,6 @@ describe.skipIf(process.platform === "win32")(
       ["gdb", "unanswered"],
     ] as const)(
       "ends one-shot %s with a retained debugger whose cleanup is %s",
-      { timeout: TEST_DEADLINE_MS },
       async ([name, mode], { processes, cliCompileCache }) => {
         const tty = await rizinTestInferiorTty();
         const launch = await prepareLaunch(name, mode, cliCompileCache);
@@ -300,19 +287,14 @@ describe.skipIf(process.platform === "win32")(
         expect(result).toMatchObject({ exitCode: 1, signal: null });
         const pid = await launch.debuggerPid();
         expectRetainedOutcome(name, result, pid);
-        // REA reports the debugger as retained and did not stop it. Exiting
-        // closes its command stream; that is the only thing it sees from REA.
-        await expect
-          .poll(launch.notes, { timeout: EXIT_DEADLINE_MS })
-          .toContain("stdin-end");
+        await expect.poll(launch.notes).toContain("stdin-end");
         expect(await launch.notes()).not.toContain("sigterm");
-        expect(isAlive(pid)).toBe(true);
+        await expectProcessRunning(pid);
       },
     );
 
     cliTest.for(["rizin", "gdb"] as const)(
       "keeps a one-shot %s success and its exit status when cleanup is confirmed",
-      { timeout: TEST_DEADLINE_MS },
       async (name, { processes, cliCompileCache }) => {
         const tty = await rizinTestInferiorTty();
         const launch = await prepareLaunch(name, "clean", cliCompileCache);
@@ -330,15 +312,12 @@ describe.skipIf(process.platform === "win32")(
         });
         expect(result.stdout).not.toContain("retained_debugger_pids");
         const pid = await launch.debuggerPid();
-        await expect
-          .poll(() => isAlive(pid), { timeout: EXIT_DEADLINE_MS })
-          .toBe(false);
+        await expect.poll(() => processHasStopped(pid)).toBe(true);
       },
     );
 
     cliTest.for(["rizin", "gdb"] as const)(
       "ends one-shot %s with its signal status when interrupted during final cleanup",
-      { timeout: TEST_DEADLINE_MS },
       async (name, { processes, cliCompileCache }) => {
         const tty = await rizinTestInferiorTty();
         const launch = await prepareLaunch(name, "unanswered", cliCompileCache);
@@ -351,17 +330,10 @@ describe.skipIf(process.platform === "win32")(
         let stdout = "";
         child.stdout.on("data", (chunk: Buffer) => (stdout += String(chunk)));
         child.stdin.end();
-        // The unanswered request is issued by final cleanup, after the command.
-        await expect
-          .poll(launch.notes, { timeout: EXIT_DEADLINE_MS })
-          .toContain("inventory-request");
+        await expect.poll(launch.notes).toContain("inventory-request");
         child.kill("SIGINT");
-        await expect
-          .poll(() => child.exitCode, { timeout: EXIT_DEADLINE_MS })
-          .toBe(130);
-        await expect
-          .poll(() => stdout, { timeout: EXIT_DEADLINE_MS })
-          .toContain("retained_debugger_pids");
+        await expect.poll(() => child.exitCode).toBe(130);
+        await expect.poll(() => stdout).toContain("retained_debugger_pids");
 
         const pid = await launch.debuggerPid();
         expectRetainedOutcome(
@@ -370,7 +342,7 @@ describe.skipIf(process.platform === "win32")(
           pid,
         );
         expect(await launch.notes()).not.toContain("sigterm");
-        expect(isAlive(pid)).toBe(true);
+        await expectProcessRunning(pid);
       },
     );
 
@@ -380,7 +352,6 @@ describe.skipIf(process.platform === "win32")(
       ["rizin", "SIGTERM"],
     ] as const)(
       "ends the stdio MCP server holding a retained %s session on %s and names it",
-      { timeout: TEST_DEADLINE_MS },
       async ([name, trigger], { processes, cliCompileCache }) => {
         const tty = await rizinTestInferiorTty();
         const launch = await prepareLaunch(name, "malformed", cliCompileCache);
@@ -395,15 +366,14 @@ describe.skipIf(process.platform === "win32")(
         if (trigger === "SIGTERM") child.kill("SIGTERM");
         else child.stdin.end();
 
-        await expect
-          .poll(() => child.exitCode, { timeout: EXIT_DEADLINE_MS })
-          .toBe(1);
+        await expect.poll(() => child.exitCode).toBe(1);
         const pid = await launch.debuggerPid();
-        // Nothing else reports these once the server has exited.
-        await expect
-          .poll(stderr, { timeout: EXIT_DEADLINE_MS })
-          .toContain(`${retainedDebuggerRemediation([pid])}\n`);
-        expectNamesProcess(retainedDebuggerRemediation([pid]), pid);
+        const guidance = () =>
+          stderr()
+            .split("\n")
+            .find((line) => line === retainedDebuggerRemediation([pid]));
+        await expect.poll(guidance).toBeDefined();
+        expectNamesProcess(guidance()!, pid);
         const logs = stderr()
           .split("\n")
           .filter((line) => line.startsWith("{"))
@@ -416,7 +386,7 @@ describe.skipIf(process.platform === "win32")(
             expect.objectContaining({ msg, retained_debugger_pids: [pid] }),
           );
         expect(await launch.notes()).not.toContain("sigterm");
-        expect(isAlive(pid)).toBe(true);
+        await expectProcessRunning(pid);
       },
     );
   },

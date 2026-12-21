@@ -1,63 +1,73 @@
-import { createHash, randomUUID } from "node:crypto";
-import { readdir } from "node:fs/promises";
-import { join } from "node:path";
-import { isDeepStrictEqual } from "node:util";
+import { randomUUID } from "node:crypto";
 
 import { z } from "zod";
 
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
+import { planOutputTree } from "./DesktopOutputTree.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import {
   parseDesktopTask,
   type desktopTaskSchema,
   type DesktopTask,
 } from "../../domain/desktop/appTask.js";
+import { SETTLE_TIMING } from "../../domain/desktop/appSettle.js";
+import { appStateViews } from "../../domain/desktop/appStateViews.js";
 import {
   evaluateTaskChecks,
   type TaskCheckOutcome,
 } from "../../domain/desktop/appTaskChecks.js";
-import {
-  renderTaskSteps,
-  renderTaskVerifier,
-  taskVerifierArtifact,
-} from "../../domain/desktop/appTaskPython.js";
+import { isScreenTask } from "../../domain/desktop/appTaskScreen.js";
 import {
   admitWitnessStage,
-  appStateViews,
   stageExpectation,
-  stageVerdict,
-  unrestoredChecks,
-  unreadResetChecks,
+  assessWitnessStage,
   WITNESS_STAGES,
   type WitnessStage,
   type WitnessStageRecord,
 } from "../../domain/desktop/buildWitness.js";
+import type { JsonValue } from "../../domain/jsonValue.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { err, ok, type Result } from "../../domain/result.js";
-import { safeParseUtf8Json } from "../../domain/safeJson.js";
 import type {
   AgentEnvComputer,
   RecordingManifest,
 } from "../../desktop/AgentEnvComputer.js";
-import { AGENTENV_PROVIDER } from "../../desktop/AgentEnvComputerHelper.js";
-import { readHostFile } from "../../desktop/HostFileRead.js";
-import { isPortableBundleName } from "../environment/environmentBundle.js";
+import { AGENTENV_PROVIDER } from "../../desktop/AgentEnvProviderIdentity.js";
+import {
+  silentProgressReporter,
+  type ProgressReporter,
+} from "../../ports/ProgressReporter.js";
+import type { HostFileReader } from "../../ports/HostFileReader.js";
 import type { ReadonlyActionLog } from "./DesktopBuildActionLog.js";
-import { errorText } from "./DesktopBuildCommands.js";
+import { desktopOperationFailure } from "./DesktopCaptureRefusals.js";
+import { settledAppData, type BuildSettle } from "./DesktopBuildSettle.js";
+import { DesktopRemoteTaskReaders } from "./DesktopRemoteTaskReaders.js";
+import {
+  bundleTaskDifference,
+  judgeScreenTask,
+  type Graded,
+  type WitnessBundle,
+} from "./DesktopBuildWitnessBundle.js";
 import {
   writeWitnessRecord,
   type EndedWitness,
   type WitnessRecord,
 } from "./DesktopBuildWitnessRecord.js";
+import { errorMessage } from "../../kernel/errorMessage.js";
+import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 const CHECK = "check_build_task";
 const FRESH =
   "Close this computer and start a fresh one from the bundle with start_build_computer.";
 
-/** The computer routes the witness reads. */
 export type WitnessedComputer = Pick<
   AgentEnvComputer,
-  "appData" | "startRecording" | "endRecording" | "recordingSegments"
+  | "appData"
+  | "startRecording"
+  | "endRecording"
+  | "recordingSegments"
+  | "exec"
+  | "callTool"
 >;
 
 type WitnessSummary = {
@@ -69,12 +79,13 @@ type WitnessSummary = {
   readonly record: WitnessRecord | null;
 };
 
-/** One check of the task against the app's live state, and the witness stage it filed, if any. */
 export type CheckedTask = {
   readonly task: string;
   readonly passed: number;
   readonly failed: number;
   readonly results: TaskCheckOutcome[];
+  readonly settled: boolean;
+  readonly read_cut: boolean;
   readonly witness: WitnessSummary | null;
 };
 
@@ -85,68 +96,24 @@ const refused = (userMessage: string, remediationAction: string) =>
     conformsToInputContract: true,
   });
 
-const taskDigest = (task: DesktopTask) =>
-  createHash("sha256").update(JSON.stringify(task)).digest("hex");
+const taskDigest = (task: DesktopTask) => sha256Hex(JSON.stringify(task));
 
-/** Whether a folder can take the record: absent, or empty. */
-const usableFolder = async (directory: string): Promise<boolean> =>
-  readdir(directory).then(
-    (entries) => entries.length === 0,
-    (cause: unknown) =>
-      (cause as NodeJS.ErrnoException | undefined)?.code === "ENOENT",
-  );
+const recordDirectoryRefusal = (
+  expected: string,
+  requested: string | undefined,
+): AnalysisError | undefined =>
+  requested !== undefined && requested !== expected
+    ? refused(
+        `This witness's record belongs to ${expected}, not ${requested}.`,
+        "Ask again without directory or with the original folder; another witness needs a fresh computer.",
+      )
+    : undefined;
 
-/** The most bytes REA reads of each of the bundle's files for the task. */
-const BUNDLE_FILE_BYTES = 1024 * 1024;
-const stepsSchema = z.array(
-  z.looseObject({ type: z.string(), env_id: z.string().optional() }),
-);
-
-/** Why the bundle's steps and verifier for the task are not what the export writes for it; undefined when they are. */
-const bundleTaskDifference = async (
-  bundle: string,
-  task: DesktopTask,
-  signal: AbortSignal,
-): Promise<string | undefined> => {
-  const stepsPath = `tasks/${task.name}.json`;
-  const verifierPath = `artifacts/${taskVerifierArtifact(task)}/verify.py`;
-  const [steps, verifier] = await Promise.all(
-    [stepsPath, verifierPath].map((path) =>
-      readHostFile(join(bundle, path), BUNDLE_FILE_BYTES, signal),
-    ),
-  );
-  if (!Buffer.isBuffer(steps) || !Buffer.isBuffer(verifier))
-    return `the bundle at ${bundle} has no readable ${Buffer.isBuffer(steps) ? verifierPath : stepsPath}.`;
-  const parsed = safeParseUtf8Json(steps);
-  const listed = parsed.ok ? parsed.value : undefined;
-  const app = stepsSchema
-    .safeParse(listed)
-    .data?.find((step) => step.type === "deploy_env")?.env_id;
-  if (
-    app === undefined ||
-    !isDeepStrictEqual(listed, JSON.parse(renderTaskSteps(task, app)))
-  )
-    return `the bundle's ${stepsPath} differs from this task's steps.`;
-  return verifier.toString("utf8") === renderTaskVerifier(task, app)
-    ? undefined
-    : `the bundle's ${verifierPath} differs from this task's checks.`;
-};
-
-/**
- * A witness from its seed on: `open` while stages are checked, `saving`
- * once a stage ended it and until its record is written, which a repeat of
- * that stage's check retries, and `saved` after, with the record a repeat
- * returns again.
- */
 interface OpenWitness extends EndedWitness {
   state: "open" | "saving" | "saved";
   record?: WitnessRecord;
-  /** A manifest whose segments still need to be fetched. */
   pendingManifest?: RecordingManifest | undefined;
-  /**
-   * A published record whose handles are still open. The error already carries
-   * the record and the cleanup lease; every later close failure returns it.
-   */
+  logged?: Pick<ReadonlyActionLog, "entries" | "dropped">;
   published?:
     | {
         readonly error: AnalysisError;
@@ -155,7 +122,6 @@ interface OpenWitness extends EndedWitness {
     | undefined;
 }
 
-/** What the witness says of one filed stage. */
 const summaryOf = (
   filed: WitnessStageRecord,
   next: WitnessStage | null,
@@ -169,21 +135,18 @@ const summaryOf = (
   record,
 });
 
-/** The pass and fail counts of one set of results. */
-const counted = (task: DesktopTask, results: TaskCheckOutcome[]) => {
+const counted = (task: DesktopTask, { results, settled, read_cut }: Graded) => {
   const passed = results.filter((result) => result.passed).length;
-  return { task: task.name, passed, failed: results.length - passed, results };
+  return {
+    task: task.name,
+    passed,
+    failed: results.length - passed,
+    results,
+    settled,
+    read_cut,
+  };
 };
 
-/**
- * Grades an exported task against a build computer's app, as the bundle's
- * verifier does, and witnesses it: the seed, the edit, a near miss and the
- * seed again after a reset, recorded, with the action log, as Evidence.
- */
-/**
- * Retry closing a published witness. A further failure returns the original
- * error, which already carries the record and the cleanup lease.
- */
 export const retryPublishedCleanup = async (
   published: AnalysisError,
   release: () => Promise<void>,
@@ -198,19 +161,31 @@ export const retryPublishedCleanup = async (
 
 export class DesktopBuildWitness {
   #witness: OpenWitness | undefined;
-  /**
-   * The request id of this computer's one witness recording, fixed before any
-   * start is sent: a seed retried after a lost reply asks for the same id,
-   * and the computer answers the recording it already began.
-   */
+  readonly readers: DesktopRemoteTaskReaders;
   readonly #recordingRequest = `rea-witness:${randomUUID()}`;
 
-  /** `bundle` is the folder the computer was started from, if it was; the witness takes only the task it holds. */
+  readonly #bundle: WitnessBundle | undefined;
+  readonly #redact: (value: JsonValue) => JsonValue;
+  readonly #readHostFile: HostFileReader;
+
   constructor(
     private readonly computer: WitnessedComputer,
     private readonly actions: ReadonlyActionLog,
-    private readonly bundle?: string,
-  ) {}
+    private readonly settle: BuildSettle = SETTLE_TIMING,
+    options: {
+      readonly bundle?: WitnessBundle | undefined;
+      readonly redact?: (value: JsonValue) => JsonValue;
+      readonly readHostFile: HostFileReader;
+    },
+  ) {
+    this.#bundle = options.bundle;
+    this.#redact = options.redact ?? ((value) => value);
+    this.#readHostFile = options.readHostFile;
+    this.readers = new DesktopRemoteTaskReaders(
+      (argv, timeout, signal, requestId) =>
+        this.computer.exec(argv, timeout, signal, requestId),
+    );
+  }
 
   async check(
     input: {
@@ -219,8 +194,9 @@ export class DesktopBuildWitness {
       readonly directory?: string | undefined;
     },
     signal: AbortSignal,
+    progress: ProgressReporter = silentProgressReporter,
   ): Promise<Result<CheckedTask, AnalysisError>> {
-    const parsed = parseDesktopTask(input.task, isPortableBundleName);
+    const parsed = parseDesktopTask(input.task);
     if (!parsed.ok)
       return err(
         refused(
@@ -230,8 +206,15 @@ export class DesktopBuildWitness {
       );
     const task = parsed.value;
     const { stage } = input;
-    if (stage !== undefined && this.#witness?.state === "saving")
-      return this.#resave(this.#witness, task, stage, signal);
+    if (stage !== undefined && this.#witness?.state === "saving") {
+      const directoryRefusal = recordDirectoryRefusal(
+        this.#witness.directory,
+        input.directory,
+      );
+      return directoryRefusal === undefined
+        ? this.#resave(this.#witness, task, stage, signal)
+        : err(directoryRefusal);
+    }
     const saved =
       stage === undefined
         ? undefined
@@ -242,27 +225,47 @@ export class DesktopBuildWitness {
         ? undefined
         : await this.#admit(task, stage, input.directory, signal);
     if (admitted?.ok === false) return admitted;
-    const graded = await this.#grade(task, signal);
+    const graded = await this.#grade(task, signal, progress);
     if (!graded.ok) return graded;
-    const results = graded.value;
-    const checked = counted(task, results);
+    const checked = counted(task, graded.value);
     if (stage === undefined || admitted === undefined)
       return ok({ ...checked, witness: null });
-    const filed = await this.#file(stage, admitted.value, results, signal);
+    const filed = await this.#file(stage, admitted.value, graded.value, signal);
     return filed.ok ? ok({ ...checked, witness: filed.value }) : filed;
   }
 
-  /** The task's checks against the app's live views, one result per check. */
   async #grade(
     task: DesktopTask,
     signal: AbortSignal,
-  ): Promise<Result<TaskCheckOutcome[], AnalysisError>> {
+    progress: ProgressReporter,
+  ): Promise<Result<Graded, AnalysisError>> {
+    if (isScreenTask(task))
+      return judgeScreenTask(this.computer, this.#bundle, task, signal);
     try {
-      const views = appStateViews(
-        await this.computer.appData("data/get", signal),
+      const read = await settledAppData(
+        (turn) => this.computer.appData("data/get", turn),
+        this.settle,
+        signal,
+        (message) =>
+          progress
+            .report({ phase: CHECK, completed: 0, total: null, message })
+            .catch(() => undefined),
       );
+      const views = appStateViews(read.parts);
+      const readers = await this.readers.read(task.readers ?? [], signal);
       return views.ok
-        ? ok([...evaluateTaskChecks(task.checks, views.value)])
+        ? ok({
+            results: [
+              ...evaluateTaskChecks(
+                task.checks,
+                views.value,
+                readers,
+                this.#redact,
+              ),
+            ],
+            settled: read.settled,
+            read_cut: read.readCut,
+          })
         : err(
             refused(
               views.error,
@@ -274,34 +277,27 @@ export class DesktopBuildWitness {
         cause instanceof AnalysisError
           ? cause
           : new ProviderAdapterError(AGENTENV_PROVIDER, CHECK, {
-              userMessage: `Reading the app's state failed: ${errorText(cause)}`,
+              userMessage: `Reading the app's state failed: ${errorMessage(cause)}`,
               cause,
             }),
       );
     }
   }
 
-  /**
-   * File a stage's results; one that does not hold, or the last, ends the
-   * witness and writes its record. One its checks leave undecided files
-   * nothing and can be checked again.
-   */
   async #file(
     stage: WitnessStage,
     actionsBefore: number,
-    results: TaskCheckOutcome[],
+    { results, settled, read_cut }: Graded,
     signal: AbortSignal,
   ): Promise<Result<WitnessSummary, AnalysisError>> {
     const witness = this.#witness;
     if (witness === undefined) throw new TypeError("the stage was admitted");
-    const verdict = stageVerdict(stage, results, witness.stages);
+    const { verdict, unreadSeed, unrestored } = assessWitnessStage(
+      stage,
+      results,
+      witness.stages,
+    );
     if (verdict === "undecided") {
-      const unreadSeed =
-        stage === "after_reset"
-          ? unreadResetChecks(witness.stages, results).map(
-              (result) => result.id,
-            )
-          : [];
       return err(
         refused(
           `The checks cannot decide ${stage}: each failure that would settle it may come from a view that could not be read or is cut short (${[
@@ -317,16 +313,14 @@ export class DesktopBuildWitness {
       );
     }
     const held = verdict === "held";
-    const unrestored =
-      stage === "after_reset" && !held
-        ? unrestoredChecks(witness.stages, results).map((result) => result.id)
-        : [];
     const filed: WitnessStageRecord = {
       stage,
       actions_before: actionsBefore,
       checked_at: new Date().toISOString(),
       expectation: stageExpectation(stage),
       held,
+      settled,
+      read_cut,
       results,
       ...(unrestored.length === 0
         ? {}
@@ -343,7 +337,6 @@ export class DesktopBuildWitness {
     return this.#save(witness, filed, signal);
   }
 
-  /** Write the ended witness's record; until that succeeds the witness keeps every stage for a retry. */
   async #save(
     witness: OpenWitness,
     filed: WitnessStageRecord,
@@ -360,12 +353,19 @@ export class DesktopBuildWitness {
       witness.state = "saved";
       return ok(summaryOf(filed, null, witness.record));
     }
+    witness.logged ??= {
+      entries: [...this.actions.entries],
+      dropped: this.actions.dropped,
+    };
     const written = await writeWitnessRecord(
       this.computer,
       witness,
-      this.actions,
-      signal,
-      witness.pendingManifest,
+      witness.logged,
+      {
+        signal,
+        redact: this.#redact,
+        pendingManifest: witness.pendingManifest,
+      },
     );
     if (written.kind === "retry") {
       if (written.manifest !== undefined)
@@ -375,18 +375,15 @@ export class DesktopBuildWitness {
     witness.pendingManifest = undefined;
     witness.record = written.record;
     if (written.kind === "published") {
-      witness.published = { error: written.error, release: written.release };
+      if (written.release === undefined) witness.state = "saved";
+      else
+        witness.published = { error: written.error, release: written.release };
       return err(written.error);
     }
     witness.state = "saved";
     return ok(summaryOf(filed, null, written.record));
   }
 
-  /**
-   * The saved witness again, for a repeat of the check that ended it with the
-   * same task, such as after a cancelled call whose record was saved anyway;
-   * undefined for any other check.
-   */
   #savedAgain(
     task: DesktopTask,
     stage: WitnessStage,
@@ -400,21 +397,17 @@ export class DesktopBuildWitness {
       taskDigest(task) !== witness.digest
     )
       return undefined;
-    // A folder the record was not saved to gets nothing written, so it is refused.
-    if (directory !== undefined && directory !== witness.directory)
-      return err(
-        refused(
-          `This witness's record was saved to ${witness.directory}, not ${directory}.`,
-          "Ask again without directory or with the folder it was saved to; another witness needs a fresh computer.",
-        ),
-      );
+    const directoryRefusal = recordDirectoryRefusal(
+      witness.directory,
+      directory,
+    );
+    if (directoryRefusal !== undefined) return err(directoryRefusal);
     return ok({
-      ...counted(task, filed.results),
+      ...counted(task, filed),
       witness: summaryOf(filed, null, witness.record),
     });
   }
 
-  /** Repeat the check of the stage that ended the witness to retry writing its record, without checking again. */
   async #resave(
     witness: OpenWitness,
     task: DesktopTask,
@@ -435,11 +428,13 @@ export class DesktopBuildWitness {
       );
     const saved = await this.#save(witness, filed, signal);
     return saved.ok
-      ? ok({ ...counted(task, filed.results), witness: saved.value })
+      ? ok({
+          ...counted(task, filed),
+          witness: saved.value,
+        })
       : saved;
   }
 
-  /** Open the witness at its seed, or admit the next stage of the open one; its value is where its actions end. */
   async #admit(
     task: DesktopTask,
     stage: WitnessStage,
@@ -467,7 +462,6 @@ export class DesktopBuildWitness {
         );
   }
 
-  /** Open the witness with its folder and begin its recording. */
   async #open(
     task: DesktopTask,
     digest: string,
@@ -484,17 +478,32 @@ export class DesktopBuildWitness {
           "Give directory, a new or empty folder on this host for the record and recording.",
         ),
       );
-    if (!(await usableFolder(directory)))
-      return err(
-        refused(
-          `${directory} exists and is not empty.`,
-          "Give a new or empty folder.",
-        ),
-      );
-    const differs =
-      this.bundle === undefined
-        ? undefined
-        : await bundleTaskDifference(this.bundle, task, signal);
+    try {
+      await planOutputTree(directory, { operation: CHECK, field: "directory" });
+    } catch (cause: unknown) {
+      if (cause instanceof AnalysisError) return err(cause);
+      throw cause;
+    }
+    let differs: string | undefined;
+    if (this.#bundle !== undefined) {
+      try {
+        differs = await bundleTaskDifference(
+          this.#bundle.path,
+          task,
+          signal,
+          this.#readHostFile,
+        );
+      } catch (cause: unknown) {
+        return err(
+          desktopOperationFailure(
+            cause,
+            signal,
+            CHECK,
+            "Reading the bundle's task",
+          ),
+        );
+      }
+    }
     if (differs !== undefined)
       return err(
         refused(
@@ -520,18 +529,13 @@ export class DesktopBuildWitness {
     } catch (cause: unknown) {
       return err(
         new ProviderAdapterError(AGENTENV_PROVIDER, CHECK, {
-          userMessage: `The witness could not start its recording: ${errorText(cause)}`,
+          userMessage: `The witness could not start its recording: ${errorMessage(cause)}`,
           cause,
         }),
       );
     }
   }
 
-  /**
-   * A seed whose check failed after the witness opened, such as on a failed
-   * read of the app's state, is checked again with the same task and folder,
-   * keeping the recording it began.
-   */
   #retrySeed(
     witness: OpenWitness,
     digest: string,
@@ -549,7 +553,6 @@ export class DesktopBuildWitness {
         );
   }
 
-  /** The open witness a later stage continues, for the same task and without a folder. */
   #continuing(
     digest: string,
     directory: string | undefined,

@@ -9,16 +9,19 @@ import { expect, it, onTestFinished } from "vitest";
 import { PwntoolsLayoutProvider } from "../../../src/native/pwntools/PwntoolsLayoutProvider.js";
 import { PWNTOOLS_PROVIDER_IDENTITY } from "../../../src/native/pwntools/PwntoolsProviderIdentity.js";
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
+import { linuxResourceFailureFixture } from "../../fixtures/resourceFailureFixture.js";
 import { waitForProviderProcessReady } from "../../fixtures/providerProcess.js";
+import { processHasStopped } from "../../support/process/observePosixProcess.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.js";
 import { binaryLayoutFixture } from "../../fixtures/binaryDiagnostics/layout.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 
 const unsupportedHost = process.platform !== "linux" || process.arch !== "x64";
-const requestSchema = z.strictObject({
+const requestSchema = z.object({
   snapshot_path: z.string(),
   reply_path: z.string(),
+  producer_limits: z.object({ diagnostic_bytes: z.number() }),
 });
 
 it.runIf(!unsupportedHost).each([
@@ -53,15 +56,7 @@ it.runIf(!unsupportedHost).each([
           );
         return spawnOwnedProviderProcess({
           ...spawn,
-          command: process.execPath,
-          arguments: [
-            "-e",
-            failure === "EFBIG"
-              ? 'process.stdout.write("resource diagnostic", () => { process.exitCode = 76; })'
-              : failure === "SIGXFSZ"
-                ? 'process.on("SIGXFSZ", () => { process.removeAllListeners("SIGXFSZ"); process.kill(process.pid, "SIGXFSZ"); }); process.stdout.write("resource diagnostic", () => process.kill(process.pid, "SIGXFSZ")); setTimeout(() => {}, 1000);'
-                : `process.stdout.write("resource diagnostic", () => process.kill(process.pid, "${failure}"))`,
-          ],
+          ...linuxResourceFailureFixture(failure),
         });
       },
     );
@@ -79,7 +74,7 @@ it.runIf(!unsupportedHost).each([
     expect(result.error.message).toContain(
       failure === "EFBIG"
         ? "exact write failure cause is unknown"
-        : "exact signal cause is unknown",
+        : "exact cause is not independently established",
     );
     if (scenario !== "reported")
       expect(result.error.message).toContain("limit report unavailable");
@@ -87,7 +82,9 @@ it.runIf(!unsupportedHost).each([
       resource === "cpu" ? "CPU" : "file-size",
     );
     if (resource === "file-size") {
-      expect(projected.remediation.action).toContain("outputBytes");
+      expect(projected.remediation.action).toContain(
+        "producer_limits.file_bytes",
+      );
       expect(projected.remediation.action).toContain("67108864");
       expect(projected.remediation.action).toContain("file_size_bytes");
       expect(projected.remediation.action).not.toContain("address-space");
@@ -135,7 +132,7 @@ it.runIf(!unsupportedHost)(
       capturedOutput: { truncated: true, stderr: "" },
       diagnostics: {
         primary_error: {
-          code: "unreadable_output",
+          code: "resource_constraint",
         },
         cleanup_error: {
           code: "cleanup_incomplete",
@@ -154,8 +151,6 @@ it.runIf(!unsupportedHost)(
     );
     const output = result.error.capturedOutput?.stdout;
     if (!output) throw new Error("Expected retained truncated worker output");
-    // Preserve the cleanup owner's separate snapshot, but not a redundant
-    // captured_output copy in generic primary history.
     expect(projected).toHaveProperty(
       "details.diagnostics.cleanup_error.details.diagnostics.captured_output.stdout",
       output,
@@ -226,9 +221,14 @@ it
   },
 );
 
-it.runIf(!unsupportedHost).each([1048576, 1048577])(
-  "keeps complete diagnostics or fails explicitly when a valid reply emits %s bytes",
-  async (bytes) => {
+it.runIf(!unsupportedHost).each([
+  { bytes: 1048576, budget: undefined },
+  { bytes: 1048577, budget: undefined },
+  { bytes: 64, budget: 64 },
+  { bytes: 65, budget: 64 },
+])(
+  "enforces selected diagnostic retention for a valid reply: %j",
+  async ({ bytes, budget }) => {
     const { path } = await fixture();
     let ownedPath = "";
     const provider = new PwntoolsLayoutProvider(
@@ -239,6 +239,9 @@ it.runIf(!unsupportedHost).each([1048576, 1048577])(
         if (requestPath === undefined) throw new Error("Request path missing");
         const request = requestSchema.parse(
           JSON.parse(await readFile(requestPath, "utf8")),
+        );
+        expect(request.producer_limits.diagnostic_bytes).toBe(
+          budget ?? 1048576,
         );
         const {
           artifact: _artifact,
@@ -263,8 +266,13 @@ it.runIf(!unsupportedHost).each([1048576, 1048577])(
         });
       },
     );
-    const result = await provider.inspect({ path });
-    if (bytes === 1048576) {
+    const result = await provider.inspect({
+      path,
+      ...(budget === undefined
+        ? {}
+        : { producer_limits: { diagnostic_bytes: budget } }),
+    });
+    if (bytes <= (budget ?? 1048576)) {
       if (!result.ok) throw result.error;
       expect(result.value.diagnostics.stdout).toHaveLength(bytes);
       expect(result.value.diagnostics.truncated).toBe(false);
@@ -272,8 +280,14 @@ it.runIf(!unsupportedHost).each([1048576, 1048577])(
       if (result.ok)
         throw new Error("Excess diagnostics must not return partial success");
       expect(projectAnalysisError(result.error)).toMatchObject({
-        code: "unreadable_output",
-        details: { captured_output: { truncated: true } },
+        code: "resource_constraint",
+        details: {
+          captured_output: { truncated: true },
+          limit: {
+            parameter: "producer_limits.diagnostic_bytes",
+            effective_value: budget ?? 1048576,
+          },
+        },
       });
     }
     await expect(access(ownedPath)).rejects.toMatchObject({ code: "ENOENT" });
@@ -336,7 +350,7 @@ it.runIf(!unsupportedHost).each([
       },
     });
     expect(projected.remediation.action).toContain("memory");
-    expect(projected.remediation.action).toContain("address-space");
+    expect(projected.remediation.action).toContain("address_space_bytes");
     await expect(access(ownedPath)).rejects.toMatchObject({ code: "ENOENT" });
     expect(await readFile(path, "utf8")).toBe("source-owned-seam-bytes");
   },
@@ -384,21 +398,19 @@ it.runIf(!unsupportedHost).each(["cancelled", "output-limit", "process"])(
           scenario === "cancelled"
             ? "AnalysisCancelledError"
             : scenario === "output-limit"
-              ? "AnalysisOutputError"
+              ? "AnalysisResourceConstraintError"
               : "ProviderAdapterError",
         ...(scenario === "process"
           ? {
-              diagnostics: {
-                exit_code: 7,
-                stderr: "decoder exited unexpectedly",
-              },
+              diagnostics: { exit_code: 7 },
+              capturedOutput: { stderr: "decoder exited unexpectedly" },
             }
           : {}),
       },
     });
     if (pid === undefined) throw new Error("Decoder was not acquired");
     const acquiredPid = pid;
-    expect(() => process.kill(acquiredPid, 0)).toThrow();
+    expect(await processHasStopped(acquiredPid)).toBe(true);
     await expect(access(ownedPath)).rejects.toMatchObject({ code: "ENOENT" });
     expect(await readFile(path, "utf8")).toBe("source-owned-seam-bytes");
   },
@@ -442,7 +454,7 @@ it.runIf(!unsupportedHost)(
           request.reply_path,
           JSON.stringify({
             ok: false,
-            reason: "format",
+            reason: "malformed",
             message: "Malformed original ELF table.",
           }),
         );
@@ -463,7 +475,7 @@ it.runIf(!unsupportedHost)(
         cleanupIncomplete: true,
         cleanupResources: [root],
         diagnostics: {
-          primary_error: { category: "invalid_input" },
+          primary_error: { category: "unsupported_target" },
           cleanup_error: {
             code: "cleanup_incomplete",
             details: { diagnostics: { reason: "root cleanup failed" } },
@@ -513,7 +525,7 @@ it
   .runIf(!unsupportedHost)
   .each([
     "success",
-    "format",
+    "malformed",
     "unavailable",
     "unsupported",
     "output-limit",
@@ -547,16 +559,17 @@ it
         } = binaryLayoutFixture(path);
         const encodedReplies: Partial<Record<string, string | Buffer>> = {
           "invalid-utf8": Buffer.concat([
-            Buffer.from('{"ok":false,"reason":"format","message":"'),
+            Buffer.from('{"ok":false,"reason":"malformed","message":"'),
             Buffer.from([0xff]),
             Buffer.from('"}'),
           ]),
           "literal-replacement": JSON.stringify({
             ok: false,
-            reason: "format",
+            reason: "malformed",
             message: "valid �",
           }),
-          "bom-reply": '\uFEFF{"ok":false,"reason":"format","message":"valid"}',
+          "bom-reply":
+            '\uFEFF{"ok":false,"reason":"malformed","message":"valid"}',
         };
         const encodedReply = encodedReplies[scenario];
         if (encodedReply !== undefined)
@@ -568,7 +581,7 @@ it
               ? "broken-json"
               : JSON.stringify(
                   [
-                    "format",
+                    "malformed",
                     "unavailable",
                     "unsupported",
                     "output-limit",
@@ -600,7 +613,7 @@ it
     if (scenario === "literal-replacement")
       expect(result).toMatchObject({
         ok: false,
-        error: { issues: [{ message: "valid �" }] },
+        error: { failure: { kind: "malformed", detail: "valid �" } },
       });
     if (scenario === "success") {
       if (!result.ok) throw result.error;
@@ -615,8 +628,8 @@ it
         ok: false,
         error: {
           _tag:
-            scenario === "format" || scenario === "literal-replacement"
-              ? "AnalysisInputError"
+            scenario === "malformed" || scenario === "literal-replacement"
+              ? "AnalysisTargetFailureError"
               : scenario === "unavailable"
                 ? "ProviderSelectionError"
                 : scenario === "unsupported"
@@ -672,12 +685,10 @@ it.runIf(unsupportedHost)(
       ok: false,
       error: { _tag: "AnalysisCapabilityUnavailableError" },
     });
-    // Another target cannot satisfy a host requirement, so name it.
     if (result.ok) throw new Error("Expected a host refusal");
     const projected = projectAnalysisError(result.error);
     expect(projected.message).toContain("Linux x64");
     expect(projected.remediation.action).toContain("Linux x64");
-    // The refusal names this host, not the target, which was never read.
     expect(projected.message).toContain(
       `this host is ${process.platform}/${process.arch}`,
     );

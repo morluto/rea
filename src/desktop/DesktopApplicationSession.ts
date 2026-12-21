@@ -1,10 +1,21 @@
+import {
+  SamplingReadBatchFailure,
+  samplingInspectionFailures,
+} from "../process/capture/ProcessSamplingObservation.js";
+import {
+  ArtifactReaderFailure,
+  AnalysisCleanupLease,
+} from "../resources/index.js";
+import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
+import {
+  assertProcessOwnershipInspectionActive,
+  isProcessOwnershipInspectionCancellation,
+  waitForProcessOwnershipInspection,
+} from "../process/ProcessInspectionCancellation.js";
 import { randomUUID } from "node:crypto";
-import { setTimeout as delay } from "node:timers/promises";
 
-import { AnalysisCleanupLease } from "../artifacts/AnalysisCleanupLease.js";
 import {
   checkpointNameRefusal,
-  type DesktopCaptureEvent,
   type DesktopSession,
 } from "../domain/desktop/desktopCapture.js";
 import { ownedCommandResources } from "../process/OwnedCommand.js";
@@ -13,6 +24,7 @@ import {
   ProviderProcessSupervisor,
   spawnOwnedProviderProcess,
   type SpawnedOwnedProviderProcess,
+  type ProviderProcessInspectionCleanup,
 } from "../process/ProviderProcess.js";
 import { terminateTokenOwnedProcesses } from "../process/TokenOwnedTermination.js";
 import {
@@ -24,80 +36,22 @@ import {
   sampleProcesses,
   sampleTokenCarriers,
   trackProcess,
-  type WindowMatching,
 } from "./DesktopSessionObservations.js";
-import type { WindowSample, X11WindowObserver } from "./X11WindowObserver.js";
+import {
+  DesktopSessionCleanupError,
+  type CheckpointTrigger,
+  type DesktopSessionOutcome,
+  type DesktopSessionPlan,
+  type DesktopWindowObserver,
+  type UnresolvedCleanup,
+  type WindowSample,
+} from "../ports/DesktopApplicationSession.js";
 
 const STDERR_BYTES = 8 * 1024;
 const TERMINATION_GRACE_MS = 5_000;
 
-/** A cleanup that could not be confirmed, and the exact owners that can retry it. */
-export interface UnresolvedCleanup {
-  readonly reason: string;
-  readonly leases: readonly AnalysisCleanupLease[];
-}
-
-/** The session record and, when cleanup was not verified, what remains owned. */
-export interface DesktopSessionOutcome {
-  readonly session: DesktopSession;
-  readonly unreleased: UnresolvedCleanup | undefined;
-  /** Samples whose window list could not be read; their windows are unknown. */
-  readonly unreadableWindowSamples: number;
-}
-
-/** A session failed, and the processes it launched could not all be removed. */
-export class DesktopSessionCleanupError extends Error {
-  constructor(
-    readonly primary: unknown,
-    readonly cleanup: UnresolvedCleanup,
-  ) {
-    super(`desktop session cleanup is incomplete: ${cleanup.reason}`, {
-      cause: primary,
-    });
-    this.name = "DesktopSessionCleanupError";
-  }
-}
-
-/** A line the person or driver sent while the session runs. */
-export type SessionRequest =
-  | { readonly kind: "checkpoint"; readonly name: string | undefined }
-  | { readonly kind: "stop" };
-
-type CheckpointTrigger = "request" | "stop" | "exit";
-
-/** Everything the session loop needs from its caller. */
-export interface DesktopSessionPlan {
-  readonly argv: readonly string[];
-  readonly workingDirectory: string;
-  readonly environment: NodeJS.ProcessEnv;
-  readonly windows: X11WindowObserver;
-  readonly windowMatching: WindowMatching;
-  readonly roots: readonly string[];
-  readonly maxDurationMs: number;
-  readonly pollIntervalMs: number;
-  readonly nextRequest: () => SessionRequest | undefined;
-  readonly checkpoint: (
-    name: string,
-    trigger: CheckpointTrigger,
-    atMs: number,
-    openedFiles: ReadonlySet<string>,
-  ) => Promise<void>;
-  /** Progress text, with the event a driver waits on when there is one. */
-  readonly report: (
-    message: string,
-    event?: DesktopCaptureEvent,
-  ) => Promise<void>;
-  readonly signal: AbortSignal | undefined;
-}
-
-/**
- * Windows that already match the application by name before it is launched,
- * or why the window list cannot be read. A capture refuses to start beside
- * such windows: the launch could hand off to that instance, and its unsaved
- * state would sit outside the baseline.
- */
 export const runningApplicationWindows = async (
-  windows: X11WindowObserver,
+  windows: DesktopWindowObserver,
   names: ReadonlySet<string>,
   signal?: AbortSignal,
 ): Promise<WindowSample> => {
@@ -112,10 +66,6 @@ export const runningApplicationWindows = async (
     : sample;
 };
 
-/**
- * Sample processes, windows and open files. Returns the application's window
- * count, or undefined when the window list could not be read.
- */
 const sampleSession = async (
   plan: DesktopSessionPlan,
   observations: SessionObservations,
@@ -134,7 +84,7 @@ const sampleSession = async (
       signal,
     );
   else observations.unreadableWindowSamples += 1;
-  await sampleOpenFiles(observations, plan.roots);
+  await sampleOpenFiles(observations, plan.roots, signal);
   if (!observations.announced && observations.firstWindowMs !== null) {
     observations.announced = true;
     await plan.report(
@@ -150,15 +100,15 @@ const checkpointNow = (
   observations: SessionObservations,
   name: string,
   trigger: CheckpointTrigger,
+  atMs = observations.now(),
 ): Promise<void> =>
-  plan.checkpoint(
-    name,
-    trigger,
-    observations.now(),
-    new Set(observations.openedFiles.keys()),
-  );
+  plan.checkpoint(name, trigger, atMs, {
+    openedFiles: new Set(observations.openedFiles.keys()),
+    titles: [...observations.windows.values()]
+      .filter((window) => window.application)
+      .flatMap((window) => window.titles),
+  });
 
-/** Record a requested checkpoint, or report why its name was refused and carry on. */
 const requestCheckpoint = async (
   plan: DesktopSessionPlan,
   observations: SessionObservations,
@@ -174,16 +124,18 @@ const requestCheckpoint = async (
     });
     return;
   }
-  const chosen = name ?? `checkpoint-${String(observations.now())}`;
+  const atMs = observations.now();
+  let chosen = name;
+  if (chosen === undefined) {
+    const base = `checkpoint-${String(atMs)}`;
+    chosen = base;
+    for (let suffix = 2; taken.has(chosen); suffix += 1)
+      chosen = `${base}-${String(suffix)}`;
+  }
   taken.add(chosen);
-  await checkpointNow(plan, observations, chosen, "request");
+  await checkpointNow(plan, observations, chosen, "request", atMs);
 };
 
-/**
- * Whether no process the capture started is left. Run-token carriers no
- * parent link reached are looked for first, since a launcher can exit before
- * its worker is sampled; an unreadable process table leaves this unknown.
- */
 const noStartedProcessLeft = async (
   observations: SessionObservations,
   signal: AbortSignal,
@@ -192,12 +144,6 @@ const noStartedProcessLeft = async (
   (await sampleTokenCarriers(observations, signal)) &&
   observations.liveProcessIds(true).length === 0;
 
-/**
- * Watch until the application exits, a stop is requested or time runs out.
- * The application has exited after two consecutive samples in which the
- * launched process is gone, no started process is left and the window list
- * was read and holds none of its windows; an unread list counts as unknown.
- */
 const watch = async (
   plan: DesktopSessionPlan,
   observations: SessionObservations,
@@ -207,9 +153,8 @@ const watch = async (
   let quietSamples = 0;
   const taken = new Set<string>();
   for (;;) {
-    signal.throwIfAborted();
+    assertProcessOwnershipInspectionActive(signal);
     if (observations.now() >= plan.maxDurationMs) return "time_limit";
-    // One request per sample, so queued lines cannot starve observation.
     const request = plan.nextRequest();
     if (request?.kind === "stop") return "stop_requested";
     if (request !== undefined)
@@ -221,50 +166,68 @@ const watch = async (
       (await noStartedProcessLeft(observations, signal));
     quietSamples = quiet ? quietSamples + 1 : 0;
     if (quietSamples >= 2) return "application_exited";
-    await delay(plan.pollIntervalMs, undefined, { signal });
+    await waitForProcessOwnershipInspection(plan.pollIntervalMs, signal);
   }
 };
 
-/**
- * Ask the launched process, its process group and every process carrying the
- * run token to exit, wait up to the grace period, then remove whatever still
- * carries the token. Processes that only own a matching window, such as an
- * instance started outside the capture, are never signalled.
- */
+interface SessionRelease {
+  readonly cleanup: DesktopSession["cleanup"];
+  readonly inspectionCleanup?: ProviderProcessInspectionCleanup;
+}
+
 const release = async (
   spawned: SpawnedOwnedProviderProcess,
   supervisor: ProviderProcessSupervisor,
-): Promise<DesktopSession["cleanup"]> => {
-  // One SIGTERM each, since some applications treat a second one as a forced exit.
-  const { launchGroupSignalled } = await terminateTokenOwnedProcesses(
-    spawned.ownership,
-    TERMINATION_GRACE_MS,
-  );
+): Promise<SessionRelease> => {
+  const inspected = await supervisor.retryInspectionCleanup();
+  let launchGroupSignalled = false;
+  if (inspected.ok) {
+    const termination = await terminateTokenOwnedProcesses(
+      spawned.ownership,
+      TERMINATION_GRACE_MS,
+    );
+    launchGroupSignalled = termination.ok
+      ? termination.value.launchGroupSignalled
+      : termination.error.launchGroupSignalled;
+    if (!termination.ok)
+      supervisor.retainInspectionFailure(termination.error.cause);
+  }
   if (!launchGroupSignalled && supervisor.observedExit() === undefined) {
     spawned.process.kill("SIGTERM");
     await supervisor.waitForExit(TERMINATION_GRACE_MS);
   }
   let stopped = await supervisor.stop();
-  // An incomplete stop leaves the supervisor owning the processes; try once more.
-  if (stopped.status === "incomplete") stopped = await supervisor.stop();
-  return stopped.status === "incomplete"
-    ? { verified: false, reason: stopped.reason }
-    : { verified: true, reason: null };
+  let inspectionCleanup = inspected.ok
+    ? stopped.status === "incomplete"
+      ? stopped.inspectionCleanup
+      : undefined
+    : inspected.error;
+  if (stopped.status === "incomplete") {
+    stopped = await supervisor.stop();
+    if (inspectionCleanup === undefined && stopped.status === "incomplete")
+      inspectionCleanup = stopped.inspectionCleanup;
+  }
+  return {
+    cleanup:
+      stopped.status === "incomplete"
+        ? { verified: false, reason: stopped.reason }
+        : { verified: true, reason: null },
+    ...(inspectionCleanup === undefined ? {} : { inspectionCleanup }),
+  };
 };
 
-/**
- * Keep the supervisor owning processes whose release was not verified; its
- * lease stops them again and is labelled with the run token, pid and group.
- */
 const unreleased = (
   spawned: SpawnedOwnedProviderProcess,
   supervisor: ProviderProcessSupervisor,
-  cleanup: DesktopSession["cleanup"],
+  result: SessionRelease,
 ): UnresolvedCleanup | undefined =>
-  cleanup.verified
+  result.cleanup.verified
     ? undefined
     : {
-        reason: cleanup.reason ?? "cleanup was not verified",
+        reason: result.cleanup.reason ?? "cleanup was not verified",
+        ...(result.inspectionCleanup === undefined
+          ? {}
+          : { inspectionCleanup: result.inspectionCleanup }),
         leases: [
           new AnalysisCleanupLease(async () => {
             const stopped = await supervisor.stop();
@@ -278,27 +241,38 @@ const unreleased = (
  * The caller's environment without the agent environment's own variables,
  * such as its control token: agentenv launches the exported app without
  * them, and the app must not hold a credential to the computer it runs on.
+ * glibc writes a fatal error, such as an abort's reason, to stderr rather
+ * than the terminal, so a failed launch reports it.
  */
 const applicationEnvironment = (
   environment: NodeJS.ProcessEnv,
-): NodeJS.ProcessEnv =>
-  Object.fromEntries(
+): NodeJS.ProcessEnv => ({
+  ...Object.fromEntries(
     Object.entries(environment).filter(
       ([name]) => !name.startsWith("AGENTENV_"),
     ),
-  );
+  ),
+  LIBC_FATAL_STDERR_: "1",
+});
 
 const launch = async (
   plan: DesktopSessionPlan,
   runId: string,
   signal: AbortSignal,
 ) => {
-  const [command, ...arguments_] = plan.argv;
+  const argv =
+    plan.envProgramIndex === undefined
+      ? plan.argv
+      : plan.argv.toSpliced(
+          plan.envProgramIndex,
+          0,
+          `REA_PROCESS_RUN_ID=${runId}`,
+        );
+  const [command, ...arguments_] = argv;
   const spawned = await spawnOwnedProviderProcess({
     command: command ?? "",
     arguments: arguments_,
     runId,
-    // Desktop launchers often exec through env, a shell or a wrapper script.
     expectedCommand: null,
     cwd: plan.workingDirectory,
     hostEnvironment: applicationEnvironment(plan.environment),
@@ -312,17 +286,14 @@ const launch = async (
       cleanup:
         spawned.cleanup ?? (() => cleanupOwnedProcessGroup(spawned.ownership)),
     },
-    { maxDiagnosticBytes: { stdout: 0, stderr: STDERR_BYTES } },
+    {
+      maxDiagnosticBytes: { stdout: 0, stderr: STDERR_BYTES },
+      diagnosticRetention: "tail",
+    },
   );
   return { spawned, supervisor };
 };
 
-/**
- * Launch the application with a run token in its own process group and watch
- * it. Checkpoints run between samples. Cancellation ends the session without
- * further checkpoints and still releases the application; any other failure
- * releases it the same way before it is rethrown.
- */
 export const runDesktopSession = async (
   plan: DesktopSessionPlan,
 ): Promise<DesktopSessionOutcome> => {
@@ -337,9 +308,8 @@ export const runDesktopSession = async (
     plan.windowMatching,
   );
   let endReason: DesktopSession["end_reason"];
-  let cleanup: DesktopSession["cleanup"];
-  // Released at most once: a second release would signal the processes again.
-  let released: Promise<DesktopSession["cleanup"]> | undefined;
+  let releaseResult: SessionRelease;
+  let released: Promise<SessionRelease> | undefined;
   const releaseOnce = () => (released ??= release(spawned, supervisor));
   try {
     await trackProcess(observations, spawned.ownership.leaderPid, signal);
@@ -351,12 +321,26 @@ export const runDesktopSession = async (
         endReason === "stop_requested" ? "stop" : "time-limit",
         "stop",
       );
-    cleanup = await releaseOnce();
+    releaseResult = await releaseOnce();
+    assertProcessOwnershipInspectionActive(signal);
     await checkpointNow(plan, observations, "exit", "exit");
+    assertProcessOwnershipInspectionActive(signal);
   } catch (cause: unknown) {
-    cleanup = await releaseOnce();
-    if (!signal.aborted) {
-      const left = unreleased(spawned, supervisor, cleanup);
+    const inspections = samplingInspectionFailures(cause);
+    for (const inspection of inspections)
+      supervisor.retainInspectionFailure(inspection);
+    const cancelled =
+      cause instanceof AnalysisCancelledError ||
+      (cause instanceof ArtifactReaderFailure &&
+        cause.reason === "cancelled") ||
+      isProcessOwnershipInspectionCancellation(cause) ||
+      (cause instanceof SamplingReadBatchFailure &&
+        cause.otherFailures.length === 0 &&
+        inspections.length > 0 &&
+        inspections.every(isProcessOwnershipInspectionCancellation));
+    releaseResult = await releaseOnce();
+    if (!cancelled) {
+      const left = unreleased(spawned, supervisor, releaseResult);
       if (left === undefined) throw cause;
       throw new DesktopSessionCleanupError(cause, left);
     }
@@ -373,11 +357,11 @@ export const runDesktopSession = async (
     ...observedSession(observations),
     stderr: snapshot.stderr.text,
     stderr_truncated: snapshot.stderr.bytes < snapshot.stderr.observedBytes,
-    cleanup,
+    cleanup: releaseResult.cleanup,
   };
   return {
     session,
-    unreleased: unreleased(spawned, supervisor, cleanup),
+    unreleased: unreleased(spawned, supervisor, releaseResult),
     unreadableWindowSamples: observations.unreadableWindowSamples,
   };
 };

@@ -1,16 +1,17 @@
 import { lstat } from "node:fs/promises";
-import { Ajv2020 } from "ajv/dist/2020.js";
 
-/**
- * Verify canonical names, converted JSON Schemas, and session catalog metadata.
- * Only this operation needs built contracts; path checks remain source-only.
- */
 export const verifyCompleteToolCatalog = async (client, options) => {
-  const [{ requireMcpLifecycleResult, sortVerifierNames }, { TOOL_CONTRACTS }] =
-    await Promise.all([
-      import("./mcp-verifier-results.mjs"),
-      import("../../dist/contracts/toolContracts.js"),
-    ]);
+  const [
+    { Ajv2020 },
+    { requireMcpLifecycleResult, sortVerifierNames },
+    { TOOL_CONTRACTS },
+    dialect,
+  ] = await Promise.all([
+    import("ajv/dist/2020.js"),
+    import("./mcp-verifier-results.mjs"),
+    import("../../dist/contracts/toolContracts.js"),
+    import("../../dist/contracts/advertisedDialect.js"),
+  ]);
   const listed = await client.listTools(undefined, options);
   const canonical = sortVerifierNames(TOOL_CONTRACTS.map(({ name }) => name));
   const observed = sortVerifierNames(listed.tools.map(({ name }) => name));
@@ -36,6 +37,19 @@ export const verifyCompleteToolCatalog = async (client, options) => {
         );
     }
   }
+  const violations = listed.tools.flatMap((tool) => [
+    ...dialect.advertisedInputDialectViolations(tool),
+    ...dialect.advertisedOutputPatternViolations(tool),
+  ]);
+  if (violations.length > 0) {
+    const diagnostics = violations.map(
+      ({ tool, schema, path, rule, detail }) =>
+        `${tool} ${schema} ${path}: ${detail === undefined ? rule : `${rule} ${detail}`}`,
+    );
+    throw new Error(
+      `packaged MCP advertises constructs outside the portable schema dialect: ${diagnostics.join("; ")}`,
+    );
+  }
   const sessionDefinition = listed.tools.find(
     ({ name }) => name === "binary_session",
   );
@@ -43,8 +57,6 @@ export const verifyCompleteToolCatalog = async (client, options) => {
     throw new Error("packaged MCP omitted the binary_session definition");
   const status = await client.callTool(
     { name: "binary_session", arguments: {} },
-    // The SDK otherwise compiles every listed output schema on the first call.
-    // Keep its default validation for the actual named tool being exercised.
     { ...options, toolDefinition: sessionDefinition },
   );
   const expanded = requireMcpLifecycleResult(status, "binary_session");
@@ -57,7 +69,6 @@ export const verifyCompleteToolCatalog = async (client, options) => {
   return observed;
 };
 
-/** Check whether a path exists on disk. */
 export const pathExists = async (path) => {
   try {
     await lstat(path);
@@ -67,4 +78,25 @@ export const pathExists = async (path) => {
       return false;
     throw cause;
   }
+};
+
+export const runSettledConcurrent = async (items, concurrency, worker) => {
+  if (items.length === 0) return;
+  let index = 0;
+  const failures = [];
+  await Promise.allSettled(
+    Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+      while (failures.length === 0 && index < items.length) {
+        const current = index++;
+        try {
+          await worker(items[current]);
+        } catch (cause) {
+          failures.push(cause);
+        }
+      }
+    }),
+  );
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1)
+    throw new AggregateError(failures, "Concurrent verifier tasks failed");
 };

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { uniqueSorted } from "./canonicalOrdering.js";
+import { firstDuplicateIndex, uniqueSorted } from "./canonicalOrdering.js";
 import {
   compositeKey,
   compareUnicodeCodePoints,
@@ -10,12 +10,17 @@ import {
   readComparisonResult,
   type ParsedComparisonEvidence,
 } from "./comparisonEvidenceResult.js";
+import type { ComparisonEvidenceOperation } from "./comparisonEvidenceIdentity.js";
 import type { Evidence } from "./evidence.js";
+import { incrementCount } from "./valueCounts.js";
 import { evidenceInputSchema } from "./evidenceReference.js";
 import { err, ok, type Result } from "./result.js";
 import type { AnalysisInputError } from "./analysisErrorCore.js";
-import { EvidenceIntegrityError } from "./evidenceErrors.js";
-import { analysisInputErrorFromIssues } from "./inputIssueProjection.js";
+import { integrityError } from "./evidenceErrors.js";
+import {
+  analysisInputErrorFromIssues,
+  invalidAnalysisInputValue,
+} from "./inputIssueProjection.js";
 import { readEvidence } from "./evidenceValidation.js";
 import {
   hasComparisonEvidenceIdentity,
@@ -28,8 +33,13 @@ import {
 import { prefixedDigestSchema } from "./../domain/digests.js";
 
 const evidenceIdSchema = prefixedDigestSchema("ev");
+type ChangedBehaviorComparisonOperation = Exclude<
+  ComparisonEvidenceOperation,
+  "compare_web_screenshots"
+>;
+type ChangedBehaviorComparison =
+  ParsedComparisonEvidence<ChangedBehaviorComparisonOperation>;
 
-/** Input for aggregating existing comparison Evidence. */
 export const changedBehaviorInputSchema = z.strictObject({
   comparisons: z.array(evidenceInputSchema).min(1),
 });
@@ -38,7 +48,6 @@ const comparisonSelectionSchema = z.strictObject({
   comparisons: z.array(z.unknown()).min(1),
 });
 
-/** Admit the selection envelope without copying or authenticating full records. */
 export const readChangedBehaviorSelection = (
   input: unknown,
 ): Result<readonly unknown[], AnalysisInputError> => {
@@ -68,7 +77,6 @@ const findingSchema = z.object({
   limitations: z.array(z.string()),
 });
 
-/** Truthful aggregate: runtime observations remain separate from static candidates. */
 export const changedBehaviorResultSchema = z
   .object({
     behavior_status: z.enum([
@@ -118,29 +126,24 @@ type Finding = z.infer<typeof findingSchema>;
 type ProcessComparison = z.infer<typeof processCaptureComparisonSchema>;
 type RuntimeStatus = ProcessComparison["status"];
 
-/** Find observed runtime changes and separately report static change candidates. */
 interface FoundChangedBehavior {
   readonly result: ChangedBehaviorResult;
-  /** Authenticated IDs retained from the comparisons used to compute result. */
   readonly comparisonEvidenceIds: readonly string[];
 }
 
 export const findChangedBehavior = (input: unknown): FoundChangedBehavior => {
-  // The public input schema remains available to clients; this internal
-  // admission only checks the list shape because readEvidence below owns
-  // validation and authentication of each retained Evidence item.
   const selection = readChangedBehaviorSelection(input);
   if (!selection.ok) throw selection.error;
   const comparisons = selection.value;
   const evidence = comparisons.map((item, index) =>
-    parseComparisonEvidence(item, input, index),
+    parseComparisonEvidence(item, index),
   );
   const duplicateIndex = firstDuplicateIndex(
     evidence.map(({ evidence: { evidence_id: id } }) => id),
   );
   if (duplicateIndex !== undefined)
-    throw callerInputError(
-      input,
+    throw invalidAnalysisInputValue(
+      OPERATION,
       ["comparisons", duplicateIndex],
       "Changed-behavior analysis rejects duplicate comparison Evidence",
     );
@@ -160,13 +163,16 @@ export const findChangedBehavior = (input: unknown): FoundChangedBehavior => {
       ...item.evidence_links,
     ]),
   );
+  const counts = new Map<Finding["classification"], number>();
+  for (const finding of findings)
+    incrementCount(counts, finding.classification);
   const result = changedBehaviorResultSchema.parse({
     behavior_status: behaviorStatus(runtimeStatuses),
     summary: {
-      observed_changes: count(findings, "observed_change"),
-      static_candidates: count(findings, "derived_relationship"),
-      contradictions: count(findings, "contradiction"),
-      unresolved: count(findings, "unresolved_branch"),
+      observed_changes: counts.get("observed_change") ?? 0,
+      static_candidates: counts.get("derived_relationship") ?? 0,
+      contradictions: counts.get("contradiction") ?? 0,
+      unresolved: counts.get("unresolved_branch") ?? 0,
     },
     findings: {
       items: findings,
@@ -196,21 +202,23 @@ export const findChangedBehavior = (input: unknown): FoundChangedBehavior => {
 
 const parseComparisonEvidence = (
   input: unknown,
-  fullInput: unknown,
   index: number,
-): ParsedComparisonEvidence => {
+): ChangedBehaviorComparison => {
   const parsedEvidence = readEvidence(input);
   if (!parsedEvidence.ok) throw parsedEvidence.error;
   const evidence = parsedEvidence.value;
-  if (!isComparisonEvidenceOperation(evidence.operation))
-    throw callerInputError(
-      fullInput,
+  if (
+    !isComparisonEvidenceOperation(evidence.operation) ||
+    evidence.operation === "compare_web_screenshots"
+  )
+    throw invalidAnalysisInputValue(
+      OPERATION,
       ["comparisons", index],
       "Changed-behavior analysis requires process, artifact, or function comparison Evidence",
     );
-  const operation = evidence.operation;
+  const operation: ChangedBehaviorComparisonOperation = evidence.operation;
   if (!hasComparisonEvidenceIdentity(evidence))
-    throw evidenceIntegrityError(
+    throw integrityError(
       "Comparison Evidence operation, predicate, and provider disagree",
     );
   if (
@@ -218,7 +226,7 @@ const parseComparisonEvidence = (
       evidence.evidence_links.includes(id),
     )
   )
-    throw evidenceIntegrityError(
+    throw integrityError(
       "Comparison Evidence must cite both selected source observations",
     );
   const result = readComparisonResult(evidence, operation);
@@ -226,7 +234,7 @@ const parseComparisonEvidence = (
   return result.value;
 };
 
-const findingsFor = (comparison: ParsedComparisonEvidence): Finding[] => {
+const findingsFor = (comparison: ChangedBehaviorComparison): Finding[] => {
   if (comparison.operation === "compare_process_captures")
     return processFindings(comparison);
   if (comparison.operation === "compare_functions")
@@ -236,7 +244,7 @@ const findingsFor = (comparison: ParsedComparisonEvidence): Finding[] => {
 
 const processFindings = (
   comparison: Extract<
-    ParsedComparisonEvidence,
+    ChangedBehaviorComparison,
     { readonly operation: "compare_process_captures" }
   >,
 ): Finding[] => {
@@ -282,7 +290,6 @@ const processFindings = (
       ];
 };
 
-/** Unchanged dimensions do not establish equality while divergence stays unknown. */
 const unprovenEqualityReason = (
   result: ProcessComparison,
 ): string | undefined =>
@@ -292,12 +299,12 @@ const unprovenEqualityReason = (
 
 const functionFindings = (
   comparison: Extract<
-    ParsedComparisonEvidence,
+    ChangedBehaviorComparison,
     { readonly operation: "compare_functions" }
   >,
 ): Finding[] => {
   const { evidence, result } = comparison;
-  return result.dimensions.flatMap((dimension) => {
+  const exact = result.dimensions.flatMap((dimension) => {
     const finding = (status: "changed" | "unknown") =>
       makeFinding({
         evidence,
@@ -329,11 +336,30 @@ const functionFindings = (
       findings.push(finding("unknown"));
     return findings;
   });
+  const views = (result.normalized_views?.views ?? []).flatMap((view) =>
+    view.status === "unchanged"
+      ? []
+      : [
+          makeFinding({
+            evidence,
+            dimension: view.dimension,
+            scope: "static_candidate",
+            status: view.status,
+            classification:
+              view.status === "unknown"
+                ? "unresolved_branch"
+                : view.conclusion_kind,
+            limitations: view.limitations,
+            links: view.evidence_links,
+          }),
+        ],
+  );
+  return [...exact, ...views];
 };
 
 const artifactFindings = (
   comparison: Extract<
-    ParsedComparisonEvidence,
+    ChangedBehaviorComparison,
     { readonly operation: "compare_artifacts" }
   >,
 ): Finding[] => {
@@ -407,40 +433,10 @@ const behaviorStatus = (
 const isChange = (status: RuntimeStatus): boolean =>
   status === "added" || status === "removed" || status === "changed";
 
-const count = (
-  findings: readonly Finding[],
-  classification: Finding["classification"],
-): number =>
-  findings.filter((finding) => finding.classification === classification)
-    .length;
-
 const compareFindings = (left: Finding, right: Finding): number =>
   compareUnicodeCodePoints(
     compositeKey([left.scope, left.dimension, left.source_comparison_id]),
     compositeKey([right.scope, right.dimension, right.source_comparison_id]),
   );
 
-const firstDuplicateIndex = (values: readonly string[]): number | undefined => {
-  const seen = new Set<string>();
-  const index = values.findIndex((value) => {
-    if (seen.has(value)) return true;
-    seen.add(value);
-    return false;
-  });
-  return index < 0 ? undefined : index;
-};
-
 const OPERATION = "find_changed_behavior";
-
-const callerInputError = (
-  input: unknown,
-  path: readonly (string | number)[],
-  message: string,
-): AnalysisInputError =>
-  analysisInputErrorFromIssues(OPERATION, [], input, {
-    userMessage: message,
-    additionalIssues: [{ path, reason: "invalid_value", message }],
-  });
-
-const evidenceIntegrityError = (message: string): EvidenceIntegrityError =>
-  new EvidenceIntegrityError(message, { userMessage: message });

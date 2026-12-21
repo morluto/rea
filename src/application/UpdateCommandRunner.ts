@@ -1,4 +1,5 @@
-import spawn from "cross-spawn";
+import { spawn } from "cross-spawn";
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { spawn as spawnWindows } from "node:child_process";
 import { win32 } from "node:path";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
@@ -7,7 +8,7 @@ import {
   isWindowsBatchFile,
   windowsBatchCommand,
 } from "../process/WindowsBatchCommand.js";
-import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
+import { ArtifactResourceScope } from "../resources/index.js";
 import {
   ProviderProcessSupervisor,
   type ProviderProcessSnapshot,
@@ -17,11 +18,11 @@ import { err, ok, type Result } from "../domain/result.js";
 import { UpdateCommandProgress } from "./UpdateCommandProgress.js";
 import type { UpdateOutput } from "./Update.js";
 import { withoutPackageRunnerIdentity } from "./ClientRegistrationIdentity.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 
-export const UPDATE_COMMAND_OUTPUT_BYTES = 4 * 1024 * 1024;
+const UPDATE_COMMAND_OUTPUT_BYTES = 4 * 1024 * 1024;
 const UPDATE_PROBE_TIMEOUT_MS = 10_000;
 
-/** The runner owns whether the process started; callers need not infer it from text. */
 export interface UpdateCommandFailure {
   readonly kind: "launch" | "execution";
   readonly detail: string;
@@ -32,7 +33,6 @@ const commandFailure = (
   kind: UpdateCommandFailure["kind"] = "execution",
 ) => err({ kind, detail });
 
-/** Own metadata subprocesses through cancellation, final collection and cleanup retry. */
 export class UpdateCommandRunner {
   readonly #resources = new ArtifactResourceScope();
   readonly #controller = new AbortController();
@@ -64,9 +64,7 @@ export class UpdateCommandRunner {
         ),
       );
     } catch (cause: unknown) {
-      return commandFailure(
-        cause instanceof Error ? cause.message : String(cause),
-      );
+      return commandFailure(errorMessage(cause));
     } finally {
       deadline.dispose();
     }
@@ -93,9 +91,7 @@ export class UpdateCommandRunner {
         ),
       )
       .then((result) => (result.ok ? result : err(result.error.detail)))
-      .catch((cause: unknown) =>
-        err(cause instanceof Error ? cause.message : String(cause)),
-      );
+      .catch((cause: unknown) => err(errorMessage(cause)));
   }
 
   close(): Promise<void> {
@@ -119,13 +115,15 @@ const runUpdateProcess = async (
   const [executable, ...args] = command;
   if (executable === undefined)
     return commandFailure("No executable supplied.", "launch");
+  const { platform } = HOST_PLATFORM;
   const environment = snapshotEnvironment(
-    withoutPackageRunnerIdentity(selectedEnvironment),
+    withoutPackageRunnerIdentity(selectedEnvironment, platform),
+    platform,
   );
   let selectedExecutable = executable;
   let selectedArguments = args;
   let windowsVerbatimArguments = false;
-  if (process.platform === "win32") {
+  if (platform === "win32") {
     if (
       !win32.isAbsolute(executable) &&
       !/[\\/]/u.test(executable) &&
@@ -171,7 +169,7 @@ const runUpdateProcess = async (
     return commandFailure("Update command cancelled before launch.");
   let child;
   try {
-    child = (process.platform === "win32" ? spawnWindows : spawn)(
+    child = (platform === "win32" ? spawnWindows : spawn)(
       selectedExecutable,
       selectedArguments,
       {
@@ -183,10 +181,7 @@ const runUpdateProcess = async (
       },
     );
   } catch (cause: unknown) {
-    return commandFailure(
-      cause instanceof Error ? cause.message : String(cause),
-      "launch",
-    );
+    return commandFailure(errorMessage(cause), "launch");
   }
   let spawned = false;
   child.once("spawn", () => {
@@ -296,7 +291,6 @@ const runUpdateProcess = async (
       );
     return ok(retention === "diagnostics" ? "" : snapshot.stdout.text.trim());
   } finally {
-    // Failed stop ownership stays on the runner for a later cleanup attempt.
     if (!retained) supervisor.dispose();
     await progress?.close();
   }

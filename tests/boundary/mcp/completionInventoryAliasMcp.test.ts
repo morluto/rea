@@ -1,9 +1,10 @@
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
 
-import { createAnalysisExecution } from "../../../src/application/AnalysisProvider.js";
+import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import { ok } from "../../../src/domain/result.js";
 import { createServer } from "../../../src/server/createServer.js";
+import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const provider = { id: "fixed-fixture", name: "Fixed fixture", version: "1" };
 
@@ -27,6 +28,12 @@ const completeProcedure = async (client: Client, value: string) =>
     })
   ).completion;
 
+const fullPage = (total: number, ...values: string[]) => ({
+  values,
+  total,
+  hasMore: false,
+});
+
 it.each([false, true])(
   "completes every uniquely named procedure across inventory order (reversed: %s)",
   async (reversed) => {
@@ -43,7 +50,10 @@ it.each([false, true])(
           ),
       },
     });
-    const client = new Client({ name: "procedure-completion", version: "1" });
+    const client = new Client(
+      { name: "procedure-completion", version: "1" },
+      { jsonSchemaValidator: createMcpSchemaValidation() },
+    );
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();
 
@@ -59,31 +69,17 @@ it.each([false, true])(
         normalized_result: rows,
       });
 
-      expect(await completeProcedure(client, "")).toEqual({
-        values: ["0x1000", "0x2000", "0x3000", "bar", "foo", "other"],
-        total: 6,
-        hasMore: false,
-      });
-      expect(await completeProcedure(client, "bar")).toEqual({
-        values: ["bar"],
-        total: 1,
-        hasMore: false,
-      });
-      expect(await completeProcedure(client, "foo")).toEqual({
-        values: ["foo"],
-        total: 1,
-        hasMore: false,
-      });
-      expect(await completeProcedure(client, "shared")).toEqual({
-        values: [],
-        total: 0,
-        hasMore: false,
-      });
-      expect(await completeProcedure(client, "later")).toEqual({
-        values: [],
-        total: 0,
-        hasMore: false,
-      });
+      expect(await completeProcedure(client, "")).toEqual(
+        fullPage(6, "0x1000", "0x2000", "0x3000", "bar", "foo", "other"),
+      );
+      expect(await completeProcedure(client, "bar")).toEqual(
+        fullPage(1, "bar"),
+      );
+      expect(await completeProcedure(client, "foo")).toEqual(
+        fullPage(1, "foo"),
+      );
+      expect(await completeProcedure(client, "shared")).toEqual(fullPage(0));
+      expect(await completeProcedure(client, "later")).toEqual(fullPage(0));
     } finally {
       await client.close();
       await server.close();
@@ -106,10 +102,13 @@ it("evaluates later alias rows before the MCP completion limit is applied", asyn
       execute: async () => ok(createAnalysisExecution(rows, provider)),
     },
   });
-  const client = new Client({
-    name: "large-completion-inventory",
-    version: "1",
-  });
+  const client = new Client(
+    {
+      name: "large-completion-inventory",
+      version: "1",
+    },
+    { jsonSchemaValidator: createMcpSchemaValidation() },
+  );
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
   try {
@@ -123,21 +122,13 @@ it("evaluates later alias rows before the MCP completion limit is applied", asyn
       total: 119,
       hasMore: true,
     });
-    expect(await completeProcedure(client, "name_000")).toEqual({
-      values: [],
-      total: 0,
-      hasMore: false,
-    });
-    expect(await completeProcedure(client, "LATE_A")).toEqual({
-      values: ["late_alias"],
-      total: 1,
-      hasMore: false,
-    });
-    expect(await completeProcedure(client, "entry:119")).toEqual({
-      values: ["entry:119"],
-      total: 1,
-      hasMore: false,
-    });
+    expect(await completeProcedure(client, "name_000")).toEqual(fullPage(0));
+    expect(await completeProcedure(client, "LATE_A")).toEqual(
+      fullPage(1, "late_alias"),
+    );
+    expect(await completeProcedure(client, "entry:119")).toEqual(
+      fullPage(1, "entry:119"),
+    );
   } finally {
     await client.close();
     await server.close();

@@ -53,13 +53,6 @@ const listen = async (
   return { server, origin: `http://127.0.0.1:${String(address.port)}` };
 };
 
-// Chromium gives about:blank and blob: documents no service-worker container,
-// and sandboxed documents without allow-same-origin an opaque origin. None of
-// them can be controlled; same-origin descendants share their parent's
-// registrations, even through a container-less parent. An about:blank whose
-// initiator origin differs from its parent's, or a credentialless frame whose
-// nonced partition differs from its same-origin parent's, has no frame that
-// can report its registrations.
 const startSites = async () => {
   const nested = await listen((path) =>
     path === "/nest"
@@ -106,7 +99,6 @@ const startSites = async () => {
             ready();
           };
         </script>`;
-    // Registered before REA attaches, so the scenario policy cannot block it.
     if (path === "/credentialless-registered")
       return `<!doctype html><title>loading</title>
         <iframe credentialless src="/register-then-blank"></iframe>
@@ -326,8 +318,6 @@ it.skipIf(chromeExecutable === undefined)(
       processes,
       executable,
       async ({ capture }) => {
-        // The attached page's credentialless frame registered a worker in its
-        // nonced partition, then became about:blank; its parent sees none.
         const document = await capture("/ready");
         expect(document).toMatchObject({
           error: "Browser scenario capture failed",

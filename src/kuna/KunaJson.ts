@@ -1,6 +1,5 @@
 import { KunaDocumentError } from "./KunaDocumentError.js";
 
-/** Read a numeric u64 address from its exact JSON token, before rounding. */
 export const kunaAddressFromJsonNumber = (
   source: string | undefined,
   key: string,
@@ -17,14 +16,13 @@ export const kunaAddressFromJsonNumber = (
   return `0x${exact.toString(16)}`;
 };
 
-/** Parse numeric u64 addresses from their exact JSON tokens, before rounding. */
 export const parseKunaJson = (
   text: string,
   limit: number,
   addressKeys: ReadonlySet<string>,
 ): unknown => {
   if (Buffer.byteLength(text) > limit)
-    throw new KunaDocumentError("buffered_capacity");
+    throw new KunaDocumentError("buffered_capacity", { maximum_bytes: limit });
   return JSON.parse(
     text,
     (

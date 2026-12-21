@@ -1,28 +1,30 @@
 import { expect, it } from "vitest";
 import { buildBinary, type PlistValue } from "plist";
 import { MAX_JSON_DEPTH, jsonValueSchema } from "../../domain/jsonValue.js";
+import {
+  XML_ELEMENT_DEPTH_ALLOWANCE,
+  XML_ELEMENT_DEPTH_LIMIT,
+} from "../../domain/xmlDocument.js";
+import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { plistUidValue } from "../../domain/apple/plistUid.js";
 import { createPlistNumberProjection } from "../../domain/apple/plistNumbers.js";
-import {
-  nonFiniteRealLimitation,
-  projectPlistValue,
-  unknownScalarLimitation,
-} from "../../domain/apple/plistValue.js";
+import { projectPlistValue } from "../../domain/apple/plistValue.js";
 import { parseXmlPropertyList } from "../../domain/propertyListKeys.js";
 import {
   decodeBinaryPlistScalars,
   scanBinaryPlistScalars,
   UnsupportedBinaryPlistUidError,
-} from "../../artifacts/apple/PlistScalars.js";
+} from "../../domain/apple/plistScalars.js";
 
+import { plistDuplicateKeyLimitations } from "../../domain/apple/plistDuplicateKeys.js";
 import {
   parsePlistBinary,
   readPlistJson,
   parsePlistXml,
   parsePlistXmlSource,
 } from "./plist.js";
-import { estimateBinaryPlistExpansion } from "../../artifacts/apple/PropertyListDecodeBudget.js";
+import { estimateBinaryPlistExpansion } from "../../domain/apple/propertyListDecodeBudget.js";
 import {
   binaryPlistObjectTable,
   binaryPlistWithOverlappingDateAndData,
@@ -63,8 +65,7 @@ it.each([
 ] as const)(
   "bounds ordinary %s by the projected JSON capacity, including scalar wrappers",
   (encoding) => {
-    // One level for typed scalar fields and one for normalized_result.value.
-    const maximum = MAX_JSON_DEPTH - 2;
+    const maximum = MAX_JSON_DEPTH - 3;
     for (const depth of [maximum, maximum + 1]) {
       let binary: PlistValue = Buffer.from([0, 1]);
       if (encoding === "binary data")
@@ -88,23 +89,28 @@ it.each([
                   : undefined,
               );
       if (depth > maximum) {
-        expect(parsed.ok).toBe(false);
         if (parsed.ok) throw new Error("Expected nesting refusal");
-        if (parsed.error instanceof UnsupportedBinaryPlistUidError)
-          throw parsed.error;
+        if (!(parsed.error instanceof AnalysisError)) throw parsed.error;
         const failure = projectAnalysisError(parsed.error);
         expect(failure).toMatchObject({
           code: "resource_constraint",
           retryable: false,
-          details: { reported_limits: { maximum_nesting_depth: maximum } },
+          details: {
+            reported_limits: { boundary: "plist-nesting-depth", maximum },
+            refusal: {
+              kind: "fixed_ceiling",
+              allowance: "The native plist nesting allowance",
+              limit: maximum,
+              unit: "levels",
+            },
+          },
         });
-        expect(failure.remediation.action).toContain(
-          `${maximum}-level native plist nesting allowance (no runtime override)`,
-        );
       } else {
         if (!parsed.ok) throw parsed.error;
         expect(() =>
-          jsonValueSchema.parse({ value: parsed.value.value }),
+          jsonValueSchema.parse({
+            normalized_result: { value: parsed.value.value },
+          }),
         ).not.toThrow();
         let leaf: unknown = parsed.value.value;
         for (let level = 0; level < depth; level += 1) {
@@ -123,11 +129,39 @@ it.each([
   },
 );
 
+it("reports XML element depth from the native plist parser", () => {
+  const required = XML_ELEMENT_DEPTH_LIMIT + 1;
+  const parsed = parsePlistXmlSource(
+    Buffer.from(
+      `<plist>${"<array>".repeat(required)}${"</array>".repeat(required)}</plist>`,
+    ),
+  );
+  if (parsed.ok) throw new Error("Expected XML element-depth refusal");
+  if (!(parsed.error instanceof AnalysisError)) throw parsed.error;
+  expect(projectAnalysisError(parsed.error)).toMatchObject({
+    code: "resource_constraint",
+    retryable: false,
+    details: {
+      reported_limits: {
+        boundary: "xml-element-depth",
+        maximum: XML_ELEMENT_DEPTH_LIMIT,
+        required,
+      },
+      refusal: {
+        kind: "fixed_ceiling",
+        allowance: XML_ELEMENT_DEPTH_ALLOWANCE.name,
+        allowance_kind: "parser",
+        limit: XML_ELEMENT_DEPTH_LIMIT,
+        unit: "levels",
+      },
+    },
+  });
+});
+
 it.each(["<bogus/>", "<plist><data>ＡＡＥ=</data></plist>"])(
   "keeps malformed XML conversion %s separate from nesting refusal",
   (source) => {
     const parsed = parsePlistXml(source);
-    expect(parsed.ok).toBe(false);
     if (parsed.ok) throw new Error("Expected malformed conversion failure");
     expect(projectAnalysisError(parsed.error)).toMatchObject({
       code: "unreadable_output",
@@ -148,7 +182,6 @@ it("keeps malformed XML source structure separate from retained unknown scalars"
   const parsed = parsePlistXmlSource(
     Buffer.from("<plist><dict><key>missing</key></dict></plist>"),
   );
-  expect(parsed.ok).toBe(false);
   if (parsed.ok) throw new Error("Expected malformed source structure");
   expect(parsed.error.message).toContain("Missing value for key");
 });
@@ -197,7 +230,6 @@ const binaryDate = (secondsSince2001: number): Buffer => {
 };
 
 const binarySharedSubmillisecondDate = (): Buffer => {
-  // Array object 0 references the same date object 1 twice.
   const bytes = Buffer.alloc(66);
   bytes[8] = 0xa2;
   bytes[9] = 1;
@@ -209,7 +241,7 @@ const binarySharedSubmillisecondDate = (): Buffer => {
 
 const binaryWithUnreachableMalformedDate = (): Buffer => {
   const bytes = Buffer.alloc(54);
-  bytes.set([0x52, 0x6f, 0x6b, 0x30], 8); // Root "ok"; unused malformed date.
+  bytes.set([0x52, 0x6f, 0x6b, 0x30], 8);
   return binaryPlistObjectTable(bytes, [8, 11], 20);
 };
 
@@ -217,7 +249,7 @@ const binaryWithReachableAndUnreachableDate = (): Buffer => {
   const bytes = Buffer.alloc(67);
   bytes.set([0xa1, 1, 0x33], 8);
   bytes.writeDoubleBE(0.1005, 11);
-  bytes[19] = 0x30; // Unreachable malformed date marker.
+  bytes[19] = 0x30;
   return binaryPlistObjectTable(bytes, [8, 10, 19], 20);
 };
 
@@ -384,7 +416,6 @@ it("rejects a reachable date with a malformed marker", () => {
 
   const parsed = parsePlistBinary(bytes);
 
-  expect(parsed.ok).toBe(false);
   if (parsed.ok) throw new Error("Expected malformed reachable date rejection");
   expect(parsed.error.message).toContain("date marker 0x30 is invalid");
 });
@@ -556,9 +587,66 @@ it("keeps binary plist source values lost by XML conversion", () => {
   );
 });
 
+const binaryNumbers = (
+  first: bigint | number,
+  second: bigint | number,
+): Buffer => {
+  const bytes = Buffer.from(buildBinary({ first: 1.5, second: 2.5 }));
+  for (const [real, value] of [
+    [1.5, first],
+    [2.5, second],
+  ] as const) {
+    const source = Buffer.alloc(9);
+    source[0] = 0x23;
+    source.writeDoubleBE(real, 1);
+    const offset = bytes.indexOf(source);
+    if (offset < 0) throw new Error("binary plist fixture lost its real");
+    if (typeof value === "number") {
+      bytes.writeDoubleBE(value, offset + 1);
+      continue;
+    }
+    bytes[offset] = 0x13;
+    bytes.writeBigInt64BE(value, offset + 1);
+  }
+  return bytes;
+};
+
+it("keeps distinct binary integers exact when they round to the same number", () => {
+  expect(Number(3458783209544750624n)).toBe(Number(3458783209544750632n));
+  const parsed = parsePlistBinary(
+    binaryNumbers(3458783209544750624n, 3458783209544750632n),
+  );
+  if (!parsed.ok) throw parsed.error;
+  expect(parsed.value.value).toEqual({
+    first: { $plist_type: "integer", decimal: "3458783209544750624" },
+    second: { $plist_type: "integer", decimal: "3458783209544750632" },
+  });
+  expect(parsed.value.limitations).toContainEqual(
+    expect.stringContaining("2 unambiguous integer value(s)"),
+  );
+  expect(parsed.value.limitations).not.toContainEqual(
+    expect.stringContaining("cannot be associated unambiguously"),
+  );
+});
+
+it("classifies an integral real that rounds like an exactly decoded binary integer", () => {
+  const exact = 3458783209544750624n;
+  const parsed = parsePlistBinary(binaryNumbers(exact, Number(exact)));
+  if (!parsed.ok) throw parsed.error;
+  expect(parsed.value.value).toEqual({
+    first: { $plist_type: "integer", decimal: "3458783209544750624" },
+    second: Number(exact),
+  });
+  expect(parsed.value.limitations).toContainEqual(
+    expect.stringContaining("1 unambiguous integer value(s)"),
+  );
+  expect(parsed.value.limitations).not.toContainEqual(
+    expect.stringContaining("cannot be associated unambiguously"),
+  );
+});
+
 it("rejects a truncated binary plist source", () => {
   const parsed = parsePlistBinary(Buffer.from("bplist00bad"));
-  expect(parsed.ok).toBe(false);
   if (parsed.ok) throw new Error("Expected malformed binary plist");
   expect(parsed.error.message).toContain("trailer is truncated");
 });
@@ -616,8 +704,6 @@ it("keeps exact decimal text for JSON integers that XML shows are integers", () 
     ].join(""),
   );
   if (!parsed.ok) throw new Error("expected plist JSON to parse");
-  // JSON keeps each literal's digits, so integers that round to the same
-  // number stay distinct.
   expect(parsed.value.value).toEqual({
     Max: { $plist_type: "integer", decimal: "18446744073709551615" },
     Min: { $plist_type: "integer", decimal: "-9223372036854775808" },
@@ -880,12 +966,11 @@ it("keeps CFPropertyList's non-finite real spellings in XML evidence", () => {
   );
   expect(parsed.value.limitations).toEqual([
     expect.stringContaining("XML conversion"),
-    nonFiniteRealLimitation(3),
-    unknownScalarLimitation(1),
+    expect.stringMatching(/\b3 non-finite real value.*JSON number/iu),
+    expect.stringMatching(
+      /\b1 XML scalar value.*not be established.*literal.*reason/iu,
+    ),
   ]);
-  expect(unknownScalarLimitation(1)).toMatch(
-    /scalar.*not be established.*literal.*reason/iu,
-  );
 });
 
 it("retains nested own dictionary names consistently in native JSON, XML and binary projections", () => {
@@ -914,6 +999,70 @@ it("retains nested own dictionary names consistently in native JSON, XML and bin
       expect.stringContaining("omitted"),
     );
   }
+});
+
+it("projects a declared CarPlay scene from XML and binary plists", () => {
+  const xml =
+    "<plist><dict><key>UIApplicationSceneManifest</key><dict>" +
+    "<key>CPSupportsDashboardNavigationScene</key><true/>" +
+    "<key>UISceneConfigurations</key><dict>" +
+    "<key>CPTemplateApplicationSceneSessionRoleApplication</key><array><dict>" +
+    "<key>UISceneClassName</key><string>CPTemplateApplicationScene</string>" +
+    "<key>UISceneConfigurationName</key><string>CarPlay</string>" +
+    "<key>UISceneDelegateClassName</key><string>MyCarPlaySceneDelegate</string>" +
+    "</dict></array></dict></dict></dict></plist>";
+  const binary = Buffer.from(
+    buildBinary({
+      UIApplicationSceneManifest: {
+        CPSupportsDashboardNavigationScene: true,
+        UISceneConfigurations: {
+          CPTemplateApplicationSceneSessionRoleApplication: [
+            {
+              UISceneClassName: "CPTemplateApplicationScene",
+              UISceneConfigurationName: "CarPlay",
+              UISceneDelegateClassName: "MyCarPlaySceneDelegate",
+            },
+          ],
+        },
+      },
+    }),
+  );
+  for (const parsed of [parsePlistXml(xml), parsePlistBinary(binary)]) {
+    if (!parsed.ok) throw parsed.error;
+    expect(parsed.value.carplay).toEqual({
+      declared: true,
+      scenes: [
+        {
+          role: "CPTemplateApplicationSceneSessionRoleApplication",
+          configuration_name: "CarPlay",
+          scene_class_name: "CPTemplateApplicationScene",
+          delegate_class_name: "MyCarPlaySceneDelegate",
+        },
+      ],
+      scenes_total: 1,
+      scenes_truncated: false,
+      supports_dashboard_navigation_scene: true,
+      supports_instrument_cluster_navigation_scene: false,
+      instrument_cluster_navigation_scene_options_declared: false,
+    });
+  }
+  const plain = parsePlistXml(
+    "<plist><dict><key>CFBundleExecutable</key><string>Example</string></dict></plist>",
+  );
+  if (!plain.ok) throw plain.error;
+  expect(plain.value.carplay.declared).toBe(false);
+  expect(plain.value.carplay.scenes).toEqual([]);
+  const dataOptions = parsePlistXml(
+    "<plist><dict><key>UIApplicationSceneManifest</key><dict>" +
+      "<key>CPInstrumentClusterNavigationSceneOptions</key><data>AA==</data>" +
+      "</dict></dict></plist>",
+  );
+  if (!dataOptions.ok) throw dataOptions.error;
+  expect(dataOptions.value.carplay.declared).toBeNull();
+  expect(
+    dataOptions.value.carplay
+      .instrument_cluster_navigation_scene_options_declared,
+  ).toBeNull();
 });
 
 it.each([
@@ -998,3 +1147,65 @@ it.each(["\n", "\r\n", "\r", "\u2028", "\u2029"])(
     });
   },
 );
+
+const duplicateKeyLimitation = (names: string, replaced: number) =>
+  `1 dictionary(ies) declare a key more than once (${names}). REA kept the last value for each key; ${String(replaced)} earlier value(s) are not reported, and other plist readers may keep a different one.`;
+
+it("records binary dictionary keys declared more than once before the decoded value collapses them", () => {
+  const bytes = Buffer.from(buildBinary({ a: 1, b: 2, c: 3 }));
+  const key = bytes.indexOf(Buffer.from([0x51, 0x62]));
+  expect(key).toBeGreaterThan(0);
+  bytes[key + 1] = 0x61;
+  const parsed = parsePlistBinary(bytes);
+  if (!parsed.ok) throw parsed.error;
+  expect(parsed.value.value).toEqual({ a: 2, c: 3 });
+  expect(parsed.value.limitations).toEqual([duplicateKeyLimitation('"a"', 1)]);
+});
+
+it("records XML source dictionary keys declared more than once", () => {
+  const parsed = parsePlistXmlSource(
+    Buffer.from(
+      "<plist><dict><key>a</key><string>first</string><key>b</key><string>kept</string><key>a</key><string>last</string></dict></plist>",
+    ),
+  );
+  if (!parsed.ok) throw parsed.error;
+  expect(parsed.value.value).toEqual({ a: "last", b: "kept" });
+  expect(parsed.value.limitations).toEqual([duplicateKeyLimitation('"a"', 1)]);
+});
+
+it("reports no duplicate-key limitation when every key is distinct", () => {
+  const parsed = parsePlistXmlSource(
+    Buffer.from(
+      "<plist><dict><key>a</key><string>x</string><key>b</key><dict><key>a</key><string>y</string></dict></dict></plist>",
+    ),
+  );
+  if (!parsed.ok) throw parsed.error;
+  expect(parsed.value.limitations).toEqual([]);
+});
+
+it("counts OpenStep dictionary keys declared more than once", () => {
+  expect(
+    parseXmlPropertyList("{ a = 1; a = 2; b = { c = 3; c = 4; c = 5; }; }")
+      .duplicateKeys,
+  ).toEqual({
+    dictionaries: 2,
+    replaced: 3,
+    names: ["c", "a"],
+    namesOmitted: false,
+  });
+});
+
+it("lists each repeated key once, shortens long keys and marks omitted names", () => {
+  const long = "k".repeat(100);
+  const nine = Array.from({ length: 9 }, (_, index) => `n${String(index)}`);
+  const entries = [long, long, long, ...nine.flatMap((name) => [name, name])]
+    .map((key, index) => `"${key}" = ${String(index)};`)
+    .join(" ");
+  const parsed = parseXmlPropertyList(`{ ${entries} }`).duplicateKeys;
+  expect(parsed).toMatchObject({ replaced: 11, namesOmitted: true });
+  expect(plistDuplicateKeyLimitations(parsed)[0]).toContain(
+    `"${"k".repeat(64)}"… (100 UTF-16 code units), "n0"`,
+  );
+  const single = parseXmlPropertyList("{ a = 1; a = 2; a = 3; }").duplicateKeys;
+  expect(plistDuplicateKeyLimitations(single)[0]).toContain('("a").');
+});

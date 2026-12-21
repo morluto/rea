@@ -1,25 +1,24 @@
-import { ArtifactReaderFailure } from "../../artifacts/ArtifactReader.js";
+import type { ProviderProcessInspectionCleanup } from "../../process/ProviderProcess.js";
+import { toolSetupRemediation } from "../../domain/toolSetupRemediation.js";
 import {
   AnalysisCleanupLease,
   AnalysisCleanupLeaseGroup,
-} from "../../artifacts/AnalysisCleanupLease.js";
-import {
   ArtifactResourceRetryFailure,
   ArtifactResourceScope,
-} from "../../artifacts/ArtifactResourceScope.js";
+} from "../../resources/index.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
+import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
 import {
   ProviderAdapterError,
   type ProviderAdapterErrorOptions,
 } from "../../domain/providerAdapterError.js";
 import { describeValidationFailure } from "../../domain/validationFailure.js";
+import type { CaptureContentStore } from "../../ports/CaptureContentStore.js";
 import {
   DesktopSessionCleanupError,
+  XpropUnavailableError,
   type UnresolvedCleanup,
-} from "../../desktop/DesktopApplicationSession.js";
-import type { DesktopContentStore } from "../../desktop/DesktopContentStore.js";
-import { XpropUnavailableError } from "../../desktop/X11WindowObserver.js";
+} from "../../ports/DesktopApplicationSession.js";
 import type { CaptureFile } from "./DesktopCaptureOutput.js";
 import {
   DESKTOP_OPERATION,
@@ -28,9 +27,8 @@ import {
   unavailable,
 } from "./DesktopCaptureRefusals.js";
 
-/** The parts of the content store its cleanup uses. */
 type ContentOwner = Pick<
-  DesktopContentStore,
+  CaptureContentStore,
   "close" | "discard" | "directory"
 >;
 
@@ -41,10 +39,6 @@ const CAPTURE_FILE_UNCLOSED =
 const PROCESS_REMEDIATION =
   "Check for processes still carrying the listed run token and stop them before capturing again.";
 
-/**
- * Retry an owner's failed handle closes. Handles that fail again stay bound
- * through their exact leases; the owner itself backs any other failure.
- */
 const closeHandles = async (
   owner: { close(): Promise<void> },
   resource: string,
@@ -66,10 +60,20 @@ const closeHandles = async (
 const closeStoreHandles = (store: ContentOwner) =>
   closeHandles(store, store.directory, HANDLES_UNCLOSED);
 
-/**
- * One cleanup error for every unresolved owner. The error stays incomplete,
- * and lists their current resources, until each owner releases.
- */
+export class DesktopCaptureInspectionCleanupContext extends AggregateError {
+  constructor(
+    readonly inspectionCleanup: readonly ProviderProcessInspectionCleanup[],
+    options?: ErrorOptions,
+  ) {
+    super(
+      inspectionCleanup.flatMap((snapshot) => snapshot.causes),
+      "Desktop process inspection cleanup facts",
+      options,
+    );
+    this.name = "DesktopCaptureInspectionCleanupContext";
+  }
+}
+
 const cleanupError = (
   unresolved: readonly [UnresolvedCleanup, ...UnresolvedCleanup[]],
   options: (reason: string) => ProviderAdapterErrorOptions,
@@ -81,11 +85,29 @@ const cleanupError = (
       ...new Set(leases.flatMap((lease) => lease.cleanupResources ?? [])),
     ],
   };
+  const errorOptions = options(cleanup.reason);
+  const inspectionCleanup = [
+    ...new Set(
+      unresolved.flatMap((entry) =>
+        entry.inspectionCleanup === undefined ? [] : [entry.inspectionCleanup],
+      ),
+    ),
+  ];
   const error = new ProviderAdapterError(
     DESKTOP_PROVIDER.id,
     DESKTOP_OPERATION,
     {
-      ...options(cleanup.reason),
+      ...errorOptions,
+      ...(inspectionCleanup.length === 0
+        ? {}
+        : {
+            cause: new DesktopCaptureInspectionCleanupContext(
+              inspectionCleanup,
+              Object.hasOwn(errorOptions, "cause")
+                ? { cause: errorOptions.cause }
+                : undefined,
+            ),
+          }),
       cleanup,
     },
   );
@@ -96,11 +118,6 @@ const cleanupError = (
 const nonEmpty = <T>(items: readonly T[]): items is readonly [T, ...T[]] =>
   items.length > 0;
 
-/**
- * Close the store's retained-file handles after `capture.json` was written.
- * Returns the cleanup error for anything still owned, together with the
- * session's unreleased processes, or undefined when everything was released.
- */
 export const publishedCaptureCleanup = async (
   published: string,
   store: ContentOwner,
@@ -121,12 +138,6 @@ export const publishedCaptureCleanup = async (
   }));
 };
 
-/**
- * Remove what a capture that failed before publishing `capture.json` wrote,
- * each through the owner that wrote it, and close the handles the capture
- * file and the store still hold. Returns what could not be cleaned up, with
- * the owners that still hold it.
- */
 export const discardFailedCapture = async (
   store: ContentOwner,
   captureFile: Pick<CaptureFile, "close" | "discard" | "partial">,
@@ -168,11 +179,6 @@ const describe = (cause: unknown): string =>
     ? (cause.userMessage ?? cause.message)
     : describeValidationFailure(cause);
 
-/**
- * The error a capture that failed before publication reports: the failure
- * itself, or, when the session's processes or the discarded content could
- * not be cleaned up, a cleanup error that keeps the failure as its cause.
- */
 export const failedCaptureError = (
   cause: unknown,
   discarded: readonly UnresolvedCleanup[],
@@ -186,7 +192,7 @@ export const failedCaptureError = (
   if (!nonEmpty(unresolved)) return cause;
   const primary =
     cause instanceof DesktopSessionCleanupError ? cause.primary : cause;
-  return cleanupError(unresolved, (reason) => ({
+  const failure = cleanupError(unresolved, (reason) => ({
     cause: primary,
     ...(primary instanceof AnalysisError ? { cleanupPrimary: primary } : {}),
     userMessage: `Desktop capture could not complete: ${describe(primary)}; cleanup is incomplete: ${reason}.`,
@@ -196,35 +202,28 @@ export const failedCaptureError = (
         : PROCESS_REMEDIATION,
     diagnostics: { phase: "desktop_capture" },
   }));
+  return primary instanceof AnalysisError && primary.cleanupIncomplete
+    ? analysisErrorWithCleanupDependencies(primary, failure, DESKTOP_OPERATION)
+    : failure;
 };
 
-/** Project any capture failure into a typed analysis error. */
 export const projectFailure = (
   cause: unknown,
   signal: AbortSignal | undefined,
 ): AnalysisError => {
-  if (cause instanceof AnalysisError) return cause;
-  // A resource the inventory could not release stays reported, with its owner.
-  if (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined)
-    return desktopOperationFailure(
-      cause,
-      signal,
-      DESKTOP_OPERATION,
-      "Desktop capture",
-    );
-  if (signal?.aborted === true)
-    return new AnalysisCancelledError(DESKTOP_OPERATION, {
-      cause: signal.reason,
-    });
-  if (cause instanceof XpropUnavailableError)
-    return unavailable(
-      "executable_missing",
-      cause.message,
-      "Install x11-utils, or set REA_XPROP_COMMAND to an xprop executable.",
-    );
-  return new ProviderAdapterError(DESKTOP_PROVIDER.id, DESKTOP_OPERATION, {
-    cause,
-    diagnostics: { phase: "desktop_capture" },
-    userMessage: `Desktop capture could not complete: ${describeValidationFailure(cause)}`,
-  });
+  return desktopOperationFailure(
+    cause instanceof XpropUnavailableError
+      ? unavailable(
+          "executable_missing",
+          cause.message,
+          toolSetupRemediation(
+            "xprop",
+            "Install x11-utils, or set REA_XPROP_COMMAND to an xprop executable.",
+          ),
+        )
+      : cause,
+    signal,
+    DESKTOP_OPERATION,
+    "Desktop capture",
+  );
 };

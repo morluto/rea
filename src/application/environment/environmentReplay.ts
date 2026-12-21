@@ -1,3 +1,4 @@
+import { appendToMapList } from "../../domain/appendToMapList.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import {
@@ -7,6 +8,7 @@ import {
 import type { JsonValue } from "../../domain/jsonValue.js";
 import {
   iterateUrlQueryParameters,
+  parseUrlQueryParameterNames,
   recordedPathSegments,
 } from "../../domain/recordedTransportUrl.js";
 import { err, ok, type Result } from "../../domain/result.js";
@@ -19,13 +21,11 @@ import {
   type EnvironmentSource,
   type RecordedExchange,
 } from "./environmentSource.js";
+import { utf8HeadExcerpt } from "../../domain/utf8HeadExcerpt.js";
 
-/** Caller arguments as the MCP tool receives them. */
 export type ReplayArguments = Readonly<Record<string, unknown>>;
-/** Raw query spelling from an observed request; null means no `?` delimiter. */
 export type ObservedQuery = string | null;
 
-/** What one tool call returns: the recorded response and where it came from. */
 export interface ReplayResult {
   readonly status: number | null;
   readonly content_type: string | null;
@@ -36,7 +36,6 @@ export interface ReplayResult {
     readonly exact_match: boolean;
     readonly recorded_path: string;
     readonly recorded_query: string | null;
-    /** Set when the recorded path or query was cut to REPLAY_METADATA_LIMIT_BYTES; the Evidence record keeps it whole. */
     readonly recorded_line_truncated: boolean;
     readonly content_type_truncated: boolean;
     readonly body_recorded: boolean;
@@ -47,14 +46,21 @@ export interface ReplayResult {
 
 interface MatchScore {
   readonly pathMatches: number;
-  /** Path matches whose recorded segment equals the value as given, not only after decoding. */
   readonly verbatimMatches: number;
   readonly queryMatches: number;
   readonly observedOrderMatches: number;
   readonly exact: boolean;
 }
 
-/** Count how many supplied path and query values the recorded request line satisfies. */
+const recordedNamesSupplied = (
+  query: string | null,
+  supplied: ReadonlyMap<string, readonly string[]>,
+): boolean => {
+  for (const name of parseUrlQueryParameterNames(query ?? ""))
+    if (!supplied.has(name)) return false;
+  return true;
+};
+
 const scoreExchange = (
   tool: EnvironmentManifestTool,
   pathArguments: ReadonlyMap<string, string>,
@@ -62,6 +68,7 @@ const scoreExchange = (
   exchange: RecordedExchange,
   args: ReplayArguments,
   observedQuery?: ObservedQuery,
+  queryScope: "supplied" | "all-recorded" = "supplied",
 ): MatchScore => {
   const providedPaths: { index: number; value: string }[] = [];
   for (const param of tool.params) {
@@ -105,11 +112,8 @@ const scoreExchange = (
         ),
       ]
     : [];
-  for (const [name, value] of recordedPairs) {
-    const values = recorded.get(name) ?? [];
-    values.push(value);
-    recorded.set(name, values);
-  }
+  for (const [name, value] of recordedPairs)
+    appendToMapList(recorded, name, value);
   const matched = new Set<string>();
   for (const [name, values] of supplied) {
     const actual = recorded.get(name);
@@ -164,7 +168,9 @@ const scoreExchange = (
     exact:
       pathMatches === pathProvided &&
       queryMatches === queryProvided &&
-      (observedPairs === undefined || observedOrderMatches === 1),
+      (observedPairs === undefined || observedOrderMatches === 1) &&
+      (queryScope === "supplied" ||
+        recordedNamesSupplied(exchange.query, supplied)),
   };
 };
 
@@ -177,18 +183,26 @@ const outranks = (score: MatchScore, best: MatchScore): boolean =>
         ? score.queryMatches > best.queryMatches
         : score.observedOrderMatches > best.observedOrderMatches;
 
-/** Choose the record whose path segments, then verbatim spellings, then query values best match the call; ties keep manifest order. */
+export interface ReplaySelection {
+  readonly exchange: RecordedExchange;
+  readonly exact: boolean;
+}
+
 export const selectReplayExchange = (
   tool: EnvironmentManifestTool,
   exchanges: ReadonlyMap<number, RecordedExchange>,
   args: ReplayArguments,
-  observedQuery?: ObservedQuery,
-):
-  | { readonly exchange: RecordedExchange; readonly exact: boolean }
-  | undefined => {
+  options: {
+    readonly observedQuery?: ObservedQuery | undefined;
+    readonly eligibleOrdinals?: ReadonlySet<number>;
+  } = {},
+): ReplaySelection | undefined => {
+  const { observedQuery, eligibleOrdinals } = options;
   let best: { exchange: RecordedExchange; score: MatchScore } | undefined;
   const argumentsMap = environmentToolArguments(tool);
   for (const ordinal of tool.record_ordinals) {
+    if (eligibleOrdinals !== undefined && !eligibleOrdinals.has(ordinal))
+      continue;
     const exchange = exchanges.get(ordinal);
     if (exchange === undefined) continue;
     const score = scoreExchange(
@@ -208,58 +222,49 @@ export const selectReplayExchange = (
       ownMember(args, argument) === undefined ? [] : [name],
     ),
   );
-  const queryWasSupplied = suppliedQueryNames.size > 0;
-  const canInspectQuery = observedQuery !== undefined || queryWasSupplied;
-  const bestPairs = canInspectQuery
-    ? [
-        ...iterateUrlQueryParameters(
-          best.exchange.query ?? "",
-          suppliedQueryNames,
-        ),
-      ]
-    : [];
-  const orderAmbiguous =
-    observedQuery === undefined &&
-    queryWasSupplied &&
-    best.score.exact &&
-    tool.record_ordinals.some((ordinal) => {
-      const candidate = exchanges.get(ordinal);
-      if (
-        candidate === undefined ||
-        candidate.ordinal === best.exchange.ordinal
+  if (
+    observedQuery !== undefined ||
+    suppliedQueryNames.size === 0 ||
+    !best.score.exact
+  )
+    return { exchange: best.exchange, exact: best.score.exact };
+  const bestPairs = [
+    ...iterateUrlQueryParameters(best.exchange.query ?? "", suppliedQueryNames),
+  ];
+  const orderAmbiguous = tool.record_ordinals.some((ordinal) => {
+    const candidate = exchanges.get(ordinal);
+    if (candidate === undefined || candidate.ordinal === best.exchange.ordinal)
+      return false;
+    const score = scoreExchange(
+      tool,
+      argumentsMap.path,
+      argumentsMap.query,
+      candidate,
+      args,
+    );
+    if (
+      score.pathMatches !== best.score.pathMatches ||
+      score.verbatimMatches !== best.score.verbatimMatches ||
+      !score.exact
+    )
+      return false;
+    const pairs = [
+      ...iterateUrlQueryParameters(candidate.query ?? "", suppliedQueryNames),
+    ];
+    return (
+      pairs.length !== bestPairs.length ||
+      pairs.some(
+        ([name, value], index) =>
+          bestPairs[index]?.[0] !== name || bestPairs[index]?.[1] !== value,
       )
-        return false;
-      const score = scoreExchange(
-        tool,
-        argumentsMap.path,
-        argumentsMap.query,
-        candidate,
-        args,
-      );
-      if (
-        score.pathMatches !== best.score.pathMatches ||
-        score.verbatimMatches !== best.score.verbatimMatches ||
-        !score.exact
-      )
-        return false;
-      const pairs = [
-        ...iterateUrlQueryParameters(candidate.query ?? "", suppliedQueryNames),
-      ];
-      return (
-        pairs.length !== bestPairs.length ||
-        pairs.some(
-          ([name, value], index) =>
-            bestPairs[index]?.[0] !== name || bestPairs[index]?.[1] !== value,
-        )
-      );
-    });
+    );
+  });
   return {
     exchange: best.exchange,
-    exact: best.score.exact && !orderAmbiguous,
+    exact: !orderAmbiguous,
   };
 };
 
-/** Whether the arguments name one recorded request line exactly: every path value supplied and matching, every supplied query value matching, and every recorded query parameter supplied with its recorded value. */
 export const selectsRecordedLine = (
   tool: EnvironmentManifestTool,
   exchange: RecordedExchange,
@@ -267,62 +272,33 @@ export const selectsRecordedLine = (
   observedQuery?: ObservedQuery,
 ): boolean => {
   const argumentsMap = environmentToolArguments(tool);
-  if (
-    !tool.params.every(
+  return (
+    tool.params.every(
       (param) =>
         typeof ownMember(
           args,
           argumentsMap.path.get(param.name) ?? param.name,
         ) === "string",
-    ) ||
-    !scoreExchange(
+    ) &&
+    scoreExchange(
       tool,
       argumentsMap.path,
       argumentsMap.query,
       exchange,
       args,
       observedQuery,
+      "all-recorded",
     ).exact
-  )
-    return false;
-  const recorded = new Map<string, string[]>();
-  for (const [name, value] of iterateUrlQueryParameters(exchange.query ?? "")) {
-    const values = recorded.get(name) ?? [];
-    values.push(value);
-    recorded.set(name, values);
-  }
-  for (const [name, values] of recorded) {
-    const argument = argumentsMap.query.get(name);
-    const supplied = ownMember(args, argument ?? "");
-    if (
-      argument === undefined ||
-      (typeof supplied === "string"
-        ? values.length !== 1 || values[0] !== supplied
-        : !Array.isArray(supplied) ||
-          supplied.length !== values.length ||
-          !supplied.every((value, index) => value === values[index]))
-    )
-      return false;
-  }
-  return true;
+  );
 };
 
-/** The longest prefix of text whose UTF-8 encoding fits the byte limit, encoding only that prefix. */
-const utf8Prefix = (text: string, maxBytes: number): string => {
-  // encodeInto stops before the first character that does not fit, so `read` ends on a boundary.
-  const { read } = new TextEncoder().encodeInto(text, new Uint8Array(maxBytes));
-  return text.slice(0, read);
-};
-
-/** Base64 characters, in whole groups, whose bytes fit the replay limit. */
-const BASE64_LIMIT_CHARS = Math.floor(REPLAY_BODY_LIMIT_BYTES / 3) * 4;
+const BASE64_LIMIT_BYTES = Math.floor(REPLAY_BODY_LIMIT_BYTES / 3) * 4;
 
 interface ReplayBody {
   readonly body: JsonValue;
   readonly truncated: boolean;
 }
 
-/** The reply body and whether it was cut, as the source classifies the retained body. */
 const replayBody = (exchange: RecordedExchange): ReplayBody => {
   const body = replayedBody(exchange);
   switch (body.kind) {
@@ -331,10 +307,13 @@ const replayBody = (exchange: RecordedExchange): ReplayBody => {
     case "base64":
       return body.whole
         ? { body: body.encoded, truncated: false }
-        : { body: body.encoded.slice(0, BASE64_LIMIT_CHARS), truncated: true };
+        : {
+            body: utf8HeadExcerpt(body.encoded, BASE64_LIMIT_BYTES).text,
+            truncated: true,
+          };
     case "cut":
       return {
-        body: utf8Prefix(body.text, REPLAY_BODY_LIMIT_BYTES),
+        body: utf8HeadExcerpt(body.text, REPLAY_BODY_LIMIT_BYTES).text,
         truncated: true,
       };
     case "json":
@@ -344,22 +323,17 @@ const replayBody = (exchange: RecordedExchange): ReplayBody => {
   }
 };
 
-/** Recorded paths and queries are cut to this many UTF-8 bytes in replies. */
 export const REPLAY_METADATA_LIMIT_BYTES = 1024;
 
-/** Replay one tool call from the retained record that best matches its arguments. */
 export const replayEnvironmentTool = (
   source: EnvironmentSource,
   tool: EnvironmentManifestTool,
   args: ReplayArguments,
   observedQuery?: ObservedQuery,
 ): Result<ReplayResult, AnalysisError> => {
-  const selected = selectReplayExchange(
-    tool,
-    source.exchanges,
-    args,
+  const selected = selectReplayExchange(tool, source.exchanges, args, {
     observedQuery,
-  );
+  });
   if (selected === undefined)
     return err(
       new AnalysisInputError(
@@ -373,36 +347,37 @@ export const replayEnvironmentTool = (
   return ok(replayAnswer(source, selected.exchange, selected.exact));
 };
 
-/** A tool answer with one recorded exchange's status, content type and provenance; the body defaults to the recorded one. */
 export const replayAnswer = (
   source: EnvironmentSource,
   exchange: RecordedExchange,
   exact: boolean,
   { body, truncated }: ReplayBody = replayBody(exchange),
 ): ReplayResult => {
-  const recordedPath = utf8Prefix(exchange.path, REPLAY_METADATA_LIMIT_BYTES);
+  const recordedPath = utf8HeadExcerpt(
+    exchange.path,
+    REPLAY_METADATA_LIMIT_BYTES,
+  );
   const recordedQuery =
     exchange.query === null
       ? null
-      : utf8Prefix(exchange.query, REPLAY_METADATA_LIMIT_BYTES);
+      : utf8HeadExcerpt(exchange.query, REPLAY_METADATA_LIMIT_BYTES);
   const contentType =
     exchange.contentType === null
       ? null
-      : utf8Prefix(exchange.contentType, REPLAY_METADATA_LIMIT_BYTES);
+      : utf8HeadExcerpt(exchange.contentType, REPLAY_METADATA_LIMIT_BYTES);
   return {
     status: exchange.status,
-    content_type: contentType,
+    content_type: contentType?.text ?? null,
     body,
     replay: {
       record_ordinal: exchange.ordinal,
       evidence_id: source.evidenceId,
       exact_match: exact,
-      recorded_path: recordedPath,
-      recorded_query: recordedQuery,
+      recorded_path: recordedPath.text,
+      recorded_query: recordedQuery?.text ?? null,
       recorded_line_truncated:
-        recordedPath.length < exchange.path.length ||
-        (recordedQuery?.length ?? 0) < (exchange.query?.length ?? 0),
-      content_type_truncated: contentType !== exchange.contentType,
+        recordedPath.truncated || recordedQuery?.truncated === true,
+      content_type_truncated: contentType?.truncated === true,
       body_recorded: exchange.bodyText !== null,
       body_encoding: exchange.bodyEncoding ?? "utf-8",
       truncated,

@@ -1,5 +1,6 @@
-import type { ExecutionOptions } from "../AnalysisProvider.js";
-import type { RecordedCrashPort } from "./RecordedCrashPort.js";
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
+import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
+import type { RecordedCrashPort } from "../../ports/binaryDiagnostics/RecordedCrashPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 import { createEvidence, type Evidence } from "../../domain/evidence.js";
@@ -14,40 +15,25 @@ import { parseAnalysisInput } from "../AnalysisInput.js";
 
 const OPERATION = "inspect_recorded_crash";
 
-/** Shared CLI/MCP validation and Evidence composition for recorded crash inspection. */
-export class RecordedCrashService {
-  constructor(readonly provider: RecordedCrashPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
-  /** Bind complete observations to the caller-selected artifact before creating Evidence. */
+export class RecordedCrashService extends BinaryDiagnosticService<RecordedCrashPort> {
   async inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return this.#inspect(rawInput, options, (input) =>
-      this.provider.inspect(input, options),
-    );
+    return this.#inspect(rawInput, options, "inspect");
   }
 
-  /** Complete the owned one-shot lifecycle before validating and publishing Evidence. */
   inspectAndClose(
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return this.#inspect(rawInput, options, (input) =>
-      this.provider.inspectAndClose(input, options),
-    );
+    return this.#inspect(rawInput, options, "inspectAndClose");
   }
 
   async #inspect(
     rawInput: unknown,
     options: ExecutionOptions | undefined,
-    inspect: (
-      input: Parameters<RecordedCrashPort["inspect"]>[0],
-    ) => ReturnType<RecordedCrashPort["inspect"]>,
+    method: "inspect" | "inspectAndClose",
   ): Promise<Result<Evidence, AnalysisError>> {
     const input = parseAnalysisInput(
       OPERATION,
@@ -56,7 +42,7 @@ export class RecordedCrashService {
       options?.signal,
     );
     if (!input.ok) return input;
-    const inspected = await inspect(input.value);
+    const inspected = await this.provider[method](input.value, options);
     if (!inspected.ok) return inspected;
     const diagnostics = recordedCrashSchema.shape.diagnostics.safeParse(
       inspected.value.diagnostics,
@@ -95,12 +81,14 @@ export class RecordedCrashService {
           parameters: {
             path: input.value.path,
             include_debugger_context: input.value.include_debugger_context,
+            ...(input.value.producer_limits === undefined
+              ? {}
+              : { producer_limits: input.value.producer_limits }),
             ...(input.value.pwntools_timeout_ms === undefined
               ? {}
               : { pwntools_timeout_ms: input.value.pwntools_timeout_ms }),
           },
           result: value,
-          // The decoded report is the only representation; do not repeat it.
           rawResult: null,
           confidence:
             value.debugger.status === "available" ? "derived" : "observed",

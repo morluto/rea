@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, rm, unlink } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { TOOL_CONTRACTS } from "../dist/contracts/toolContracts.js";
@@ -32,14 +31,18 @@ import {
   measureMcpStartup,
   profileMcpModuleLoading,
 } from "./lib/mcp-startup-probe.mjs";
+import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 
 const root = process.cwd();
 const retentionDirectory = process.env.REA_VERIFIED_PACKAGE_DIRECTORY;
 const verifierRun = createVerifierRun();
-const workspace = await mkdtemp(join(tmpdir(), "rea-package-"));
+const fixture = await VerifierFixture.open({
+  prefix: "rea-package-",
+  private: false,
+});
+const workspace = fixture.path;
 const evidenceRoot = join(workspace, "evidence");
 const referenceRoot = join(workspace, "reference-source");
-let tarball;
 let mcpStartup;
 let mcpModuleLoading;
 let update;
@@ -49,9 +52,7 @@ let retainedPackage;
 let retentionMetadata;
 let commands;
 const releaseWorkspace = () =>
-  runStage("workspace cleanup", () =>
-    rm(workspace, { recursive: true, force: true }),
-  );
+  runStage("workspace cleanup", () => fixture.release());
 
 const runStage = async (name, action) => {
   const started = performance.now();
@@ -82,18 +83,20 @@ await withVerifierCleanup(async () => {
     });
     await mkdir(retentionDirectory, { recursive: true });
     await unlink(join(retentionDirectory, "manifest.json")).catch((cause) => {
-      if (
-        !(cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-      )
+      if (!(
+        cause instanceof Error &&
+        "code" in cause &&
+        cause.code === "ENOENT"
+      ))
         throw cause;
     });
   }
   repositorySkill = await runStage("repository skill", () =>
     verifyRepositorySkill({ commands, root, workspace }),
   );
-  ({ tarball } = await runStage("package archive", () =>
+  const { tarball, installSpec } = await runStage("package archive", () =>
     verifyPackagePack({ commands, root, workspace }),
-  ));
+  );
   const environmentData = await runStage("package environment", () =>
     verifyPackageEnvironment({
       root,
@@ -105,7 +108,7 @@ await withVerifierCleanup(async () => {
   const { cli, packageRunnerCli } = await runStage("package install", () =>
     verifyPackageInstall({
       commands,
-      tarball,
+      installSpec,
       prefix: environmentData.prefix,
       workspace,
       environment: environmentData.environment,
@@ -223,8 +226,6 @@ await withVerifierCleanup(async () => {
   const extractedDirectory = join(workspace, "extracted-plugin");
   await mkdir(extractedDirectory);
   await commands.exec("tar", ["-xzf", tarball, "-C", extractedDirectory]);
-  // Codex extracts npm plugins without installing dependencies. Run the real
-  // catalog/Evidence workflow from that isolated tree so npm cannot repair it.
   await runStage("extracted plugin MCP tools and evidence", () =>
     verifyPackageMcp({
       commands,

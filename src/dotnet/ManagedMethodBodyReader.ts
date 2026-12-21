@@ -1,13 +1,20 @@
+import {
+  malformedInput,
+  parseFailureFromCause,
+  unsupportedInput,
+} from "../domain/parseFailure.js";
+import { BinaryReader } from "../domain/binaryContainer.js";
 import type { ManagedMethodImplementationFlags } from "./ManagedMethodDefinitionRows.js";
 import {
   admitManagedProjection,
   type ManagedDecodeBudget,
-} from "./ManagedDecodeBudget.js";
-import type { ManagedPeLayout } from "./ManagedPeReader.js";
+} from "../domain/managed/managedDecodeBudget.js";
+import type { ManagedPeLayout } from "../domain/managed/managedPeReader.js";
 import type {
   ManagedMethodBody,
+  ParsedInstruction,
   ParsedTokenInstruction,
-} from "./ManagedMemberInspectorCore.js";
+} from "../domain/managed/managedMemberInspectorCore.js";
 import {
   decodeInstructions,
   parseExceptionRegions,
@@ -18,15 +25,18 @@ import {
   metadataTokenFact,
   type MetadataTokenFact,
   readMetadataBlob,
-  sha256Bytes,
-} from "./ManagedMetadataHeaps.js";
+} from "../domain/managed/managedMetadataHeaps.js";
 import {
   readLocalSignatureFacts,
   isParsedTokenInstruction,
-} from "./ManagedMemberInspectorCore.js";
-import { ManagedReaderFailure } from "./ManagedReaderFailure.js";
-import type { ManagedMetadataLayout } from "./ManagedMetadataLayout.js";
+} from "../domain/managed/managedMemberInspectorCore.js";
+import {
+  ManagedHeapAmbiguityFailure,
+  ManagedReaderFailure,
+} from "../domain/managed/managedReaderFailure.js";
+import type { ManagedMetadataLayout } from "../domain/managed/managedMetadataLayout.js";
 import type { ManagedParseIssue } from "../domain/managed/managedArtifact.js";
+import { sha256Hex } from "../kernel/sha256Hex.js";
 
 const EMPTY_CATCH_TOKENS: ReadonlyMap<number, MetadataTokenFact> = new Map();
 
@@ -56,11 +66,26 @@ interface MethodBodyHeader {
   readonly localSig: number;
 }
 
-const readMethodBodyHeader = (
-  bytes: Buffer,
+const requireMethodBodyBytes = (available: number, required: number): void => {
+  if (required > available)
+    throw malformedInput(
+      "cil-method-body",
+      "Method body leaves file-backed PE section data",
+    );
+};
+
+const admitInstruction = (
+  budget: ManagedDecodeBudget,
   offset: number,
-): MethodBodyHeader => {
-  const first = bytes.readUInt8(offset);
+  switchCount: number | undefined,
+): void => {
+  budget.admitTransient(256, offset);
+  if (switchCount !== undefined)
+    budget.admitTransient(64 + switchCount * 8, offset);
+};
+
+const readMethodBodyHeader = (reader: BinaryReader): MethodBodyHeader => {
+  const first = reader.u8(0);
   if ((first & 3) === 2)
     return {
       format: "tiny",
@@ -70,23 +95,59 @@ const readMethodBodyHeader = (
       ilSize: first >> 2,
       localSig: 0,
     };
-  if ((first & 3) !== 3) throw new RangeError("Unsupported method body header");
-  if (offset > bytes.length - 12)
-    throw new RangeError("Fat method body header leaves artifact");
-  const flagsAndSize = bytes.readUInt16LE(offset);
+  if ((first & 3) !== 3)
+    throw unsupportedInput("cil-method-body", "Unsupported method body header");
+  requireMethodBodyBytes(reader.bytes.length, 12);
+  const flagsAndSize = reader.u16(0);
   const headerDwords = flagsAndSize >>> 12;
   if (headerDwords < 3)
-    throw new RangeError("Fat method body header is smaller than 12 bytes");
-  const size = headerDwords * 4;
-  if (offset > bytes.length - size)
-    throw new RangeError("Method body header leaves artifact");
+    throw malformedInput(
+      "cil-method-body",
+      "Fat method body header is smaller than 12 bytes",
+    );
   return {
     format: "fat",
-    size,
+    size: headerDwords * 4,
     flags: flagsAndSize & 0x0fff,
-    maxStack: bytes.readUInt16LE(offset + 2),
-    ilSize: bytes.readUInt32LE(offset + 4),
-    localSig: bytes.readUInt32LE(offset + 8),
+    maxStack: reader.u16(2),
+    ilSize: reader.u32(4),
+    localSig: reader.u32(8),
+  };
+};
+
+export const methodInstructions = (
+  bytes: Buffer,
+  pe: ManagedPeLayout,
+  rva: number,
+  implementation: ManagedMethodImplementationFlags,
+  budget: ManagedDecodeBudget,
+): {
+  readonly instructions: readonly ParsedInstruction[];
+  readonly scanned: boolean;
+} => {
+  const none = { instructions: [], scanned: true };
+  if (
+    rva === 0 ||
+    implementation.codeType !== "il" ||
+    implementation.managedKind !== "managed" ||
+    implementation.pinvokeFlag ||
+    implementation.internalCall
+  )
+    return none;
+  const { offset, available } = pe.rvaFileRange(rva, "method.body");
+  const methodBytes = bytes.subarray(offset, offset + available);
+  const header = readMethodBodyHeader(
+    new BinaryReader(methodBytes, true, "cil-method-body"),
+  );
+  requireMethodBodyBytes(available, header.size + header.ilSize);
+  const il = methodBytes.subarray(header.size, header.size + header.ilSize);
+  const ilOffset = offset + header.size;
+  const decoded = decodeInstructions(il, (start, _hasReference, switchCount) =>
+    admitInstruction(budget, ilOffset + start, switchCount),
+  );
+  return {
+    instructions: decoded.parsed,
+    scanned: decoded.issue === null && decoded.truncated === 0,
   };
 };
 
@@ -98,7 +159,6 @@ export interface MethodBodyContext {
   readonly memberRefKinds: ReadonlyMap<string, "field" | "method">;
 }
 
-/** Decode admitted managed CIL, retaining unavailable implementation metadata as partial. */
 export const methodBody = (
   bytes: Buffer,
   pe: ManagedPeLayout,
@@ -109,14 +169,9 @@ export const methodBody = (
   readonly tokenInstructions: readonly ParsedTokenInstruction[];
   readonly catchTokens: ReadonlyMap<number, MetadataTokenFact>;
   readonly issues: readonly ManagedParseIssue[];
-  /**
-   * Whether every CIL instruction was decoded, independent of exception-region
-   * validity. A body with no CIL, absent or native, has nothing left unscanned.
-   */
   readonly scanned: boolean;
 } => {
   const issues: ManagedParseIssue[] = [];
-  // Without CIL there is nothing left unscanned.
   if (rva === 0)
     return {
       body: emptyMethodBody(rva, "absent", null),
@@ -128,10 +183,11 @@ export const methodBody = (
   const native =
     context.implementation.codeType !== "il" ||
     context.implementation.managedKind !== "managed" ||
-    context.implementation.pinvokeFlag;
+    context.implementation.pinvokeFlag ||
+    context.implementation.internalCall;
   if (native) {
     const issue =
-      "CIL decoding is unavailable for native, runtime, unmanaged, or P/Invoke implementations";
+      "CIL decoding is unavailable for native, runtime, InternalCall, unmanaged, or P/Invoke implementations";
     return {
       body: emptyMethodBody(rva, "partial", issue),
       tokenInstructions: [],
@@ -145,23 +201,17 @@ export const methodBody = (
       rva,
       "method.body",
     );
-    const header = readMethodBodyHeader(bytes, offset);
-    if (
-      header.size > methodExtent ||
-      header.ilSize > methodExtent - header.size
-    )
-      throw new RangeError("Method body leaves file-backed PE section data");
+    const methodBytes = bytes.subarray(offset, offset + methodExtent);
+    const reader = new BinaryReader(methodBytes, true, "cil-method-body");
+    const header = readMethodBodyHeader(reader);
+    const bodySize = header.size + header.ilSize;
+    requireMethodBodyBytes(methodExtent, bodySize);
     const ilOffset = offset + header.size;
-    if (ilOffset > bytes.length - header.ilSize)
-      throw new RangeError("Method IL bytes leave artifact");
-    const il = bytes.subarray(ilOffset, ilOffset + header.ilSize);
-    // Bound the actual instruction records before allocating them. One raw
-    // byte is only an upper bound on count; wide operands do not create a
-    // separate instruction for every byte. Retained output is charged below.
+    const il = methodBytes.subarray(header.size, bodySize);
     const decoded = decodeInstructions(
       il,
-      (start, hasReference) => {
-        context.budget.admitTransient(256, ilOffset + start);
+      (start, hasReference, switchCount) => {
+        admitInstruction(context.budget, ilOffset + start, switchCount);
         if (hasReference) context.budget.admitTransient(256, ilOffset + start);
       },
       (token) => context.memberRefKinds.get(token),
@@ -170,13 +220,17 @@ export const methodBody = (
     for (const instruction of decoded.parsed)
       opcodeCounts[instruction.opcode] =
         (opcodeCounts[instruction.opcode] ?? 0) + 1;
-    // Keep every decoded instruction: implicit constants such as ldc.i4.N
-    // are encoded in opcodes whose operand kind is "none".
     const anchors = decoded.parsed.map((instruction) => ({
       il_offset: instruction.offset,
       opcode: instruction.opcode,
       operand_kind: instruction.operandKind,
       operand: instruction.operand,
+      ...(instruction.switchTable === undefined
+        ? {}
+        : {
+            switch_targets: instruction.switchTable.targets,
+            switch_fallthrough: instruction.switchTable.fallthrough,
+          }),
     }));
     const normalized = Buffer.from(
       JSON.stringify(
@@ -233,7 +287,6 @@ export const methodBody = (
             bytes,
             context.metadataLayout,
             cursor.readIndex(context.metadataLayout.blobIndexSize),
-            context.metadataLayout.blob?.size ?? 0,
           );
           const signatureFacts = readLocalSignatureFacts(
             context.metadataLayout,
@@ -262,8 +315,12 @@ export const methodBody = (
             throw cause;
           if (!(cause instanceof ManagedReaderFailure)) throw cause;
           localSigIssue = cause.issue.detail;
-          localSigFailure = "malformed";
-          issues.push({ ...cause.issue, scope: signatureScope });
+          if (cause instanceof ManagedHeapAmbiguityFailure)
+            localSigFailure = "partial";
+          else {
+            localSigFailure = "malformed";
+            issues.push({ ...cause.issue, scope: signatureScope });
+          }
         }
       }
     }
@@ -273,8 +330,6 @@ export const methodBody = (
       exceptionRegions,
       localSigFailure,
     );
-    // Independent decoding failures must survive together. Present malformed
-    // instruction/section facts before local-signature limitations.
     const bodyIssues = [
       decoded.issue,
       exceptionRegions?.status === "malformed" ? exceptionRegions.issue : null,
@@ -293,9 +348,8 @@ export const methodBody = (
       local_var_sig_token: localSignature?.token ?? null,
       local_var_signature: localVarSignature,
       il_size: header.ilSize,
-      il_sha256: sha256Bytes(il),
-      normalized_il_sha256:
-        status === "present" ? sha256Bytes(normalized) : null,
+      il_sha256: sha256Hex(il),
+      normalized_il_sha256: status === "present" ? sha256Hex(normalized) : null,
       instruction_count: decoded.count,
       decoded_instruction_count: decoded.parsed.length,
       truncated_instructions: decoded.truncated,
@@ -306,7 +360,6 @@ export const methodBody = (
     };
     const admittedBody = admitManagedProjection(body, context.budget);
     const tokenInstructions: ParsedTokenInstruction[] = [];
-    // These records outlive transient decoding; the public projection contains only strings.
     for (const instruction of decoded.parsed) {
       if (!isParsedTokenInstruction(instruction)) continue;
       context.budget.reserve(
@@ -335,7 +388,7 @@ export const methodBody = (
       throw cause;
     if (
       !(cause instanceof ManagedReaderFailure) &&
-      !(cause instanceof RangeError)
+      parseFailureFromCause(cause) === undefined
     )
       throw cause;
     return {
@@ -350,7 +403,6 @@ export const methodBody = (
       issues,
     };
   } finally {
-    // IL and exception-section bookkeeping coexist until the body is built.
     context.budget.releaseTransient();
   }
 };

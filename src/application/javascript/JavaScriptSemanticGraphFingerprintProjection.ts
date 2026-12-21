@@ -1,5 +1,5 @@
 import {
-  createJavaScriptSemanticFingerprint,
+  createOwnedJavaScriptSemanticFingerprint,
   type JavaScriptSemanticEvidenceContextRegistry,
 } from "../../domain/javascript/javascriptSemanticGraph.js";
 import type {
@@ -10,7 +10,6 @@ import type { JavaScriptSemanticIr } from "../../domain/javascript/javascriptSem
 import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
 import { observedSemanticEvidence } from "./JavaScriptSemanticGraphEvidence.js";
 
-/** Bind domain fingerprint components to exact semantic function nodes. */
 export const projectSemanticFunctionFingerprints = (
   file: JavaScriptArtifactFile,
   ir: JavaScriptSemanticIr,
@@ -21,7 +20,7 @@ export const projectSemanticFunctionFingerprints = (
     const callable = callableNodes.get(fingerprint.callableId);
     if (callable === undefined) return [];
     return [
-      createJavaScriptSemanticFingerprint(
+      createOwnedJavaScriptSemanticFingerprint(
         {
           function_node_id: callable.node_id,
           algorithm: "rea.javascript-semantic-function",

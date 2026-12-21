@@ -1,6 +1,6 @@
 import type { FileHandle } from "node:fs/promises";
 
-import type { EspFlashImageMetadata } from "../domain/artifactFormatMetadata.js";
+import type { EspFlashImageMetadata } from "../domain/formatMetadata/firmwareMetadata.js";
 import { ESP_CHIP_TABLE_SOURCE } from "../domain/firmware/espChips.js";
 import {
   espErasedSlotLimitation,
@@ -20,7 +20,10 @@ import {
 import { offsetText } from "../domain/firmware/espImageStructures.js";
 import { ESP_OTA_SELECT_ENTRY_BYTES } from "../domain/firmware/espOtaData.js";
 import { isEspAppPartition } from "../domain/firmware/espPartitionTable.js";
-import { ArtifactReaderFailure } from "./ArtifactReader.js";
+import {
+  artifactFormatFailure,
+  ArtifactReaderFailure,
+} from "../resources/index.js";
 import {
   decodeEspFlashImage,
   firstUnerasedInRange,
@@ -34,10 +37,10 @@ import {
   type PositionalArtifactEntry,
 } from "./PositionalArtifactReader.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
+import { splitArtifactReaderAdmission } from "./ArtifactReaderAdmission.js";
 
 const LABEL = "ESP flash image";
 
-/** A located layout borrowed with the descriptor that produced it. */
 export interface EspFlashAdmission {
   readonly kind: "esp-flash-image";
   readonly source: StableRegularFileDescriptor;
@@ -48,13 +51,7 @@ type EspFlashImageFacts = NonNullable<
   EspFlashImageMetadata["bootloader"]
 >["facts"];
 
-/**
- * Inventory an ESP flash dump as its bootloader region, partition table and
- * partitions. The bootloader and app partitions are decoded as ESP images;
- * each entry is a positional read of the carrier, rechecked against its
- * identity.
- */
-export class EspFlashImageArtifactReader extends PositionalArtifactReader {
+export class EspFlashImageArtifactReader extends PositionalArtifactReader<EspFlashImageMetadata> {
   override readonly format = "esp-flash-image" as const;
   readonly #located: EspFlashLocation | undefined;
   readonly #selection: EspFlashSelection;
@@ -65,22 +62,14 @@ export class EspFlashImageArtifactReader extends PositionalArtifactReader {
     admitted?: EspFlashAdmission | StableRegularFileDescriptor,
     selection: EspFlashSelection = {},
   ) {
-    const admission =
-      admitted !== undefined && "kind" in admitted ? admitted : undefined;
-    super(
-      path,
-      LABEL,
-      admission?.source ??
-        (admitted as StableRegularFileDescriptor | undefined),
-    );
-    this.#located = admission?.location;
+    const { source, format } = splitArtifactReaderAdmission(admitted);
+    super(path, LABEL, source);
+    this.#located = format?.location;
     this.#selection = selection;
   }
 
-  formatMetadata(): EspFlashImageMetadata | undefined {
-    return this.#metadata === undefined
-      ? undefined
-      : structuredClone(this.#metadata);
+  override formatMetadata(): EspFlashImageMetadata | undefined {
+    return structuredClone(this.#metadata);
   }
 
   protected override async prepareEntries(
@@ -102,7 +91,6 @@ export class EspFlashImageArtifactReader extends PositionalArtifactReader {
     const facts = await this.#readFacts(context, plan);
     const images = await this.#decodeImages(context, plan);
     const written = await this.#readWritten(context, plan);
-    // A changed carrier is an identity failure, not a different layout.
     await this.verifyCarrier(signal);
     this.#metadata = layoutMetadata(location, plan, facts, images);
     const limitations = [
@@ -113,16 +101,13 @@ export class EspFlashImageArtifactReader extends PositionalArtifactReader {
           ]
         : []),
       ...facts.limitations,
-      ...erasedSlotLimitations(images, written),
+      ...slotLimitations(images, written),
     ];
     return {
       entries: plan.regions.map((region) =>
         regionEntry(region, written.get(region), fileSize),
       ),
-      coverage:
-        facts.coverage === "unknown" || limitations.length > 0
-          ? { status: facts.coverage, limitations }
-          : undefined,
+      coverage: { status: facts.coverage, limitations },
     };
   }
 
@@ -139,10 +124,12 @@ export class EspFlashImageArtifactReader extends PositionalArtifactReader {
       { explicit: true, ...(signal === undefined ? {} : { signal }) },
     );
     if (!located.ok)
-      throw new ArtifactReaderFailure(
-        "unavailable",
-        `${LABEL} layout is not recognized: ${located.error}`,
-      );
+      throw typeof located.error === "string"
+        ? new ArtifactReaderFailure(
+            "unavailable",
+            `${LABEL} layout is not recognized: ${located.error}`,
+          )
+        : artifactFormatFailure(located.error.failure);
     return located.value;
   }
 
@@ -175,15 +162,10 @@ export class EspFlashImageArtifactReader extends PositionalArtifactReader {
     return finishEspFlashLayout(plan, { otadataRecords, gapFirstUnerased });
   }
 
-  /**
-   * Where each partition the dump holds is not erased flash, from one read
-   * of the bytes the partitions cover, however many overlap.
-   */
   async #readWritten(
     context: EspFlashReadContext,
     plan: EspFlashPlan,
   ): Promise<ReadonlyMap<EspFlashRegion, EspFlashWrittenExtent>> {
-    // A partition the dump holds none of has nothing to observe.
     const held = plan.regions.filter(
       ({ partition, available }) => partition !== undefined && available > 0,
     );
@@ -199,11 +181,6 @@ export class EspFlashImageArtifactReader extends PositionalArtifactReader {
     return new Map(held.map((region, index) => [region, extents[index]!]));
   }
 
-  /**
-   * ESP image facts for the bootloader region and each app partition.
-   * Regions over the same bytes share one decode, however many the table
-   * declares.
-   */
   async #decodeImages(
     context: EspFlashReadContext,
     plan: EspFlashPlan,
@@ -226,30 +203,56 @@ export class EspFlashImageArtifactReader extends PositionalArtifactReader {
         );
         decoded.set(range, facts);
       }
-      // Each region owns its facts, so no metadata aliases another's.
       images.set(region, structuredClone(facts));
     }
     return images;
   }
 }
 
-/** App slots the bootloader finds empty that still hold written bytes. */
-const erasedSlotLimitations = (
+export const capturedImageExtent = (
+  path: string,
+  imageEnd: number,
+  missing: number,
+  end: "checksum" | "checksum and appended SHA-256",
+): string =>
+  `The dump contains the first ${String(imageEnd)} bytes of ${path} through the ${end}. The missing ${String(missing)} partition bytes follow that range. Check integrity and signatures separately.`;
+
+const slotLimitations = (
   images: ReadonlyMap<EspFlashRegion, EspFlashImageFacts>,
   written: ReadonlyMap<EspFlashRegion, EspFlashWrittenExtent>,
 ): string[] =>
-  [...images].flatMap(([region, image]) => {
-    const extent = written.get(region);
-    const limitation =
-      region.partition === undefined ||
-      image.status !== "erased" ||
-      extent === undefined
-        ? undefined
-        : espErasedSlotLimitation(region.path, extent);
-    return limitation === undefined ? [] : [limitation];
+  [...images].flatMap(([region, facts]) => {
+    if (region.partition === undefined) return [];
+    if (facts.status === "erased") {
+      const extent = written.get(region);
+      const limitation =
+        extent === undefined
+          ? undefined
+          : espErasedSlotLimitation(region.path, extent);
+      return limitation === undefined ? [] : [limitation];
+    }
+    const image = facts.image;
+    if (
+      region.availability !== "truncated" ||
+      image === null ||
+      image.image_end === null ||
+      image.image_end > region.available
+    )
+      return [];
+    const end =
+      image.appended_sha256.status === "not-appended"
+        ? "checksum"
+        : "checksum and appended SHA-256";
+    return [
+      capturedImageExtent(
+        region.path,
+        image.image_end,
+        region.length - region.available,
+        end,
+      ),
+    ];
   });
 
-/** One positional entry; a partition's declared flags stay metadata. */
 const regionEntry = (
   region: EspFlashRegion,
   written: EspFlashWrittenExtent | undefined,
@@ -263,24 +266,22 @@ const regionEntry = (
   declaredSize: region.available,
   compressedSize: null,
   executable: false,
-  // The table's encrypted flag says how a device stores the partition, not
-  // that these bytes are ciphertext.
   encrypted: false,
-  // A partition past the end holds no bytes: its entry is the empty range
-  // at the end of the file, which opens as an empty stream without a read.
-  byteOffset: Math.min(region.fileOffset, fileSize),
+  byteOffset: Math.min(Math.max(region.fileOffset, 0), fileSize),
   declaredIntegrity: null,
   unpacked: false,
   limitations:
-    region.available === 0
-      ? [
-          `${region.path} lies outside the dump: the file holds none of its ${String(region.length)} bytes.`,
-        ]
-      : region.available < region.length
+    region.availability === "empty"
+      ? [`${region.path} declares zero bytes.`]
+      : region.availability === "missing"
         ? [
-            `${region.path} is truncated: the dump holds ${String(region.available)} of its ${String(region.length)} bytes.`,
+            `${region.path} lies outside the dump: the file holds none of its ${String(region.length)} bytes.`,
           ]
-        : [],
+        : region.availability === "truncated"
+          ? [
+              `${region.path} is truncated: the dump holds ${String(region.available)} of its ${String(region.length)} bytes.`,
+            ]
+          : [],
   adapterKey: `esp-flash-image:${region.path}`,
   ...(region.partition === undefined
     ? {}
@@ -332,6 +333,7 @@ const layoutMetadata = (
         status: table.md5.status,
         stored: table.md5.stored,
         computed: table.md5.computed,
+        entries_after_checksum: table.md5.entriesAfterChecksum,
       },
     },
     partitions_outside_dump: table.partitions

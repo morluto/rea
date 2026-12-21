@@ -1,7 +1,5 @@
-/** Largest accepted session message, including the encoded command result. */
 export const MAX_CLI_SESSION_FRAME_BYTES = 64 * 1024 * 1024;
 
-/** Length-prefixed JSON frame shared by the session parent and worker. */
 export const encodeCliSessionFrame = (value) => {
   const body = Buffer.from(JSON.stringify(value));
   if (body.length > MAX_CLI_SESSION_FRAME_BYTES) {
@@ -20,7 +18,6 @@ const frameLimitError = (length) =>
     `CLI session frame is ${length} bytes; the limit is ${MAX_CLI_SESSION_FRAME_BYTES}`,
   );
 
-/** Read a big-endian length from the start of a chunk list without joining it. */
 const readFrameLength = (chunks) => {
   const first = chunks[0];
   if (first.length >= 4) return first.readUInt32BE(0);
@@ -35,17 +32,11 @@ const readFrameLength = (chunks) => {
   return header.readUInt32BE(0);
 };
 
-/**
- * Parse complete frames from a byte stream. An oversized or malformed frame
- * fails the reader instead of resynchronizing on a later length. Incomplete
- * chunks stay separate until one whole frame is buffered, then that frame is
- * joined once.
- */
 export const createCliSessionFrameReader = (onFrame) => {
   /** @type {Buffer[]} */
   const chunks = [];
   let buffered = 0;
-  return (chunk) => {
+  const read = (chunk) => {
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     chunks.push(bytes);
     buffered += bytes.length;
@@ -74,4 +65,10 @@ export const createCliSessionFrameReader = (onFrame) => {
       if (rest.length > 0) chunks.push(Buffer.from(rest));
     }
   };
+  return Object.assign(read, {
+    finish() {
+      if (buffered > 0)
+        throw new Error("CLI session ended with an incomplete frame");
+    },
+  });
 };

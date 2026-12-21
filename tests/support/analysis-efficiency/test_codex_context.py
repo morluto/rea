@@ -81,7 +81,7 @@ class PcapGraderWorkflowTests(unittest.TestCase):
                    'retained_counts': {'http_request_uris': 3}}
         prefix = ['http://example.test/one', 'http://example.test/two']
         coverage = {'status': 'page', 'examined': 2, 'total': 3, 'next_offset': 2, 'exhausted': False}
-        subject = {'digest': {'sha256': capture['target']['sha256']}, 'local_path': capture['target']['path']}
+        subject = {'identity': {'sha256': capture['target']['sha256']}, 'local_path': capture['target']['path']}
         summary = {'evidence_id': summary_id, 'operation': 'inspect_analysis_view',
                    'subject': copy.deepcopy(subject), 'evidence_links': [parent],
                    'limitations': ['source', 'view'],
@@ -153,7 +153,7 @@ class PcapGraderWorkflowTests(unittest.TestCase):
                     '--resource-log', str(resource), '--output', str(output)]
             with patch.object(sys, 'argv', argv), patch('sys.stdout', io.StringIO()), self.assertRaises(SystemExit) as stopped:
                 review['main']()
-            self.assertEqual(stopped.exception.code, 1)  # Unknown resource counters stay false.
+            self.assertEqual(stopped.exception.code, 1)
             return json.loads(output.read_text())
 
     def test_complete_grader_accepts_supported_receipts_and_equivalent_labels(self):
@@ -226,7 +226,7 @@ class PcapGraderWorkflowTests(unittest.TestCase):
         self.assertFalse(self.grade(answer, [receipt], reference, ['inspect_analysis_view'])['all_factual_checks_pass'])
         wrong_operation = copy.deepcopy(receipt);wrong_operation['operation'] = 'inspect_analysis_view'
         self.assertFalse(self.grade(answer, [wrong_operation], reference)['all_factual_checks_pass'])
-        for subject in [None, {'digest': {'sha256': 'e' * 64}, 'local_path': source['target']['path']}]:
+        for subject in [None, {'identity': {'sha256': 'e' * 64}, 'local_path': source['target']['path']}]:
             changed = copy.deepcopy(receipt);changed['subject'] = subject
             report = self.grade(answer, [changed], reference)
             self.assertTrue(report['factual_checks']['pcap_cited_capture'])
@@ -252,8 +252,8 @@ class PcapGraderWorkflowTests(unittest.TestCase):
     def test_cited_receipt_subjects_must_identify_the_reference_capture(self):
         for index in [0, 1]:
             for subject in [None, [], 'artifact', {}, {'digest': None},
-                            {'digest': {'sha256': 'e' * 64}, 'local_path': '/fixture/http.pcapng'},
-                            {'digest': {'sha256': 'd' * 64}, 'local_path': '/fixture/other.pcapng'}]:
+                            {'identity': {'sha256': 'e' * 64}, 'local_path': '/fixture/http.pcapng'},
+                            {'identity': {'sha256': 'd' * 64}, 'local_path': '/fixture/other.pcapng'}]:
                 with self.subTest(index=index, subject=subject):
                     answer, records, reference = self.fixture()
                     records[index]['subject'] = subject
@@ -612,7 +612,6 @@ class ContextCaptureTests(unittest.TestCase):
                 self.assertNotIn(marker, text)
             self.assertIn('caller-selected evidence and paths', text)
             self.assertIn('original-response', text)
-            # Windows mode bits do not describe access control; this is a POSIX assertion.
             if os.name == 'posix':
                 self.assertEqual((output / 'codex-tool-context.jsonl').stat().st_mode & 0o777, 0o600)
 

@@ -1,8 +1,9 @@
+import { withVerifierCleanup } from "../../../../scripts/lib/verifier-cleanup.mjs";
 import { batchDecompileResultSchema } from "../../../../src/domain/native/batchDecompile.js";
-import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect } from "vitest";
+import { z } from "zod";
 
 import { AnalysisProviderRegistry } from "../../../../src/application/binary/AnalysisProviderRegistry.js";
 import { composeBinarySession } from "../../../../src/application/binary/BinarySessionComposition.js";
@@ -11,12 +12,11 @@ import { SESSION_TOOL_CONTRACTS } from "../../../../src/contracts/sessionToolCon
 import { parseEvidence } from "../../../../src/domain/evidence.js";
 import { evidenceBundleSchema } from "../../../../src/domain/evidenceBundle.js";
 import { KunaProvider } from "../../../../src/kuna/KunaProvider.js";
-import { elfNoteFixture } from "../../../../src/native/elf/ElfNotes.fixture.js";
 import { createServer } from "../../../../src/server/createServer.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { mcpTest } from "../../../support/mcp/mcpFixture.js";
 import { writeFakeKuna } from "./fakeKuna.js";
-import { FUNCTIONS } from "./kunaSessionFixture.js";
+import { FUNCTIONS, writeKunaTarget } from "./kunaSessionFixture.js";
 
 const test = mcpTest.skipIf(process.platform === "win32");
 
@@ -37,13 +37,45 @@ const getEvidenceBundle = SESSION_TOOL_CONTRACTS.find(
   > => contract.name === "get_evidence_bundle",
 );
 
+const expectRetainedItems = async (
+  call: (
+    name: string,
+    arguments_: Record<string, unknown>,
+  ) => Promise<{ structuredContent?: unknown }>,
+  evidenceId: string,
+  broken: { readonly limitations: readonly string[] },
+  puts: { readonly limitations: readonly string[] },
+) => {
+  const items = z
+    .looseObject({ items: z.array(z.looseObject({ address: z.string() })) })
+    .parse(
+      parseEvidence(
+        (
+          await call("inspect_analysis_view", {
+            source: { kind: "retained-evidence", evidence_id: evidenceId },
+            view: { kind: "batch-decompile", collection: "items" },
+          })
+        ).structuredContent,
+      ).normalized_result,
+    ).items;
+  const row = (address: string) =>
+    items.find((item) => item.address === address);
+  expect(row("broken")).toMatchObject({
+    pseudocode_absence: { kind: "provider-failure" },
+    limitations: broken.limitations,
+  });
+  expect(row("puts")).toMatchObject({
+    pseudocode_absence: { kind: "not-in-export" },
+    limitations: puts.limitations,
+  });
+};
+
 test("keeps each Kuna no-pseudocode observation's limitations on its batch item", async ({
   mcp,
 }) => {
   const root = await createTestTempDirectory("rea-kuna-batch-mcp-");
   const kuna = await writeFakeKuna(root, { functions: FUNCTIONS });
-  const target = join(root, "program");
-  await writeFile(target, elfNoteFixture({ bits: 64, type: 2 }));
+  const target = await writeKunaTarget(root);
   const session = composeBinarySession(
     new AnalysisProviderRegistry(
       [
@@ -55,7 +87,7 @@ test("keeps each Kuna no-pseudocode observation's limitations on its batch item"
       "kuna",
     ),
   );
-  try {
+  await withVerifierCleanup(async () => {
     const client = await mcp.connect(
       createServer({ kind: "session", session }),
     );
@@ -66,14 +98,13 @@ test("keeps each Kuna no-pseudocode observation's limitations on its batch item"
       return response;
     };
     await call("open_binary", { path: target });
-    // Waiting for assembly completes the export, so every pseudocode read
-    // below comes from its per-function records.
     await call("procedure_assembly", { procedure: "main" });
 
     const direct = async (procedure: string) =>
       parseEvidence(
         (await call("procedure_pseudo_code", { procedure })).structuredContent,
       );
+    const mainDirect = await direct("main");
     const broken = await direct("broken");
     const importSlot = await direct("puts");
     expect(broken.normalized_result).toBeNull();
@@ -95,11 +126,8 @@ test("keeps each Kuna no-pseudocode observation's limitations on its batch item"
         })
       ).structuredContent,
     );
-    // The provider's version policy travels with this observation, while its
-    // profile commits only analysis inputs. Composed and retained views must
-    // preserve the same warning for agents reading those results.
     const verificationWarning =
-      "Kuna 1.833 is not REA's verified 1.990 release";
+      "Kuna 1.833 is not REA's verified 1.1000 release";
     expect(batch.limitations).toContainEqual(
       expect.stringContaining(verificationWarning),
     );
@@ -135,23 +163,25 @@ test("keeps each Kuna no-pseudocode observation's limitations on its batch item"
     expect(result).toMatchObject({ total: 4, succeeded: 1, failed: 3 });
     const [main, failed, imported, unknown] = result.items;
     expect(main).toMatchObject({ address: "main", status: "ok" });
-    expect(main).not.toHaveProperty("limitations");
+    if (mainDirect.limitations.length === 0)
+      expect(main).not.toHaveProperty("limitations");
+    else expect(main).toMatchObject({ limitations: mainDirect.limitations });
     const noPseudocode = {
       status: "unavailable",
       reason: "no_pseudocode",
     };
-    // The item keeps exactly the facts the provider reported for its own
-    // observation, as the single-function Evidence does.
     expect(failed).toMatchObject({
       address: "broken",
       procedure: { status: "resolved", address: "0x1080", name: "broken" },
       ...noPseudocode,
+      pseudocode_absence: { kind: "provider-failure" },
       limitations: broken.limitations,
     });
     expect(imported).toMatchObject({
       address: "puts",
       procedure: { status: "resolved", address: "0x2000" },
       ...noPseudocode,
+      pseudocode_absence: { kind: "not-in-export" },
       limitations: importSlot.limitations,
     });
     expect(imported).not.toEqual(
@@ -164,7 +194,6 @@ test("keeps each Kuna no-pseudocode observation's limitations on its batch item"
       error: { code: "invalid_request" },
     });
     expect(unknown).not.toHaveProperty("limitations");
-    // Aggregate caveats remain on the batch Evidence.
     expect(
       batch.limitations.some((limitation) =>
         limitation.endsWith(
@@ -173,7 +202,8 @@ test("keeps each Kuna no-pseudocode observation's limitations on its batch item"
       ),
     ).toBe(true);
 
-    // A batch-only bundle keeps the association without another provider read.
+    await expectRetainedItems(call, batch.evidence_id, broken, importSlot);
+
     const bundle = evidenceBundleSchema.parse(
       getEvidenceBundle.outputSchema.parse(
         (await call("get_evidence_bundle", {})).structuredContent,
@@ -183,8 +213,12 @@ test("keeps each Kuna no-pseudocode observation's limitations on its batch item"
       ({ evidence_id }) => evidence_id === batch.evidence_id,
     );
     expect(retained?.normalized_result).toEqual(batch.normalized_result);
-  } finally {
-    await mcp.close();
-    expect(await session.close()).toEqual({ ok: true, value: null });
-  }
-}, 60_000);
+  }, [
+    async () => {
+      await mcp.close();
+    },
+    async () => {
+      expect(await session.close()).toEqual({ ok: true, value: null });
+    },
+  ]);
+});

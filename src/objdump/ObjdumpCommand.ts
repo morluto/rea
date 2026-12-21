@@ -1,7 +1,6 @@
 import type { ObjdumpSelection } from "../domain/reverseEngineering.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 
-/** Build GNU objdump argv without invoking a shell or following DWARF links by default. */
 export const objdumpCommand = (input: ObjdumpSelection): readonly string[] => {
   if (input.operation === "architectures") return ["-i"];
   const argumentsByOperation = {
@@ -21,3 +20,23 @@ export const objdumpCommand = (input: ObjdumpSelection): readonly string[] => {
     absoluteCallerPath(input.path),
   ];
 };
+
+export const objdumpCommandLimitations = (
+  input: ObjdumpSelection,
+): readonly string[] => [
+  ...(input.operation === "architectures"
+    ? [
+        "The objdump implementation and version are unknown. The captured output is the selected command's response and does not establish support for an artifact.",
+      ]
+    : []),
+  ...(input.operation === "disassemble" && input.symbol !== undefined
+    ? [
+        "Disassembly is scoped to the caller-selected symbol using the provider's matching and symbol-boundary semantics; an empty match does not establish artifact-wide absence.",
+      ]
+    : []),
+  ...(input.operation === "dwarf" && input.follow_debug_links === true
+    ? [
+        "DWARF output may include local debug-link files whose identities are not bound to Evidence.",
+      ]
+    : []),
+];

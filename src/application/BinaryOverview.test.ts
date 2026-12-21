@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { EnhancedTools } from "./EnhancedTools.js";
-import { createAnalysisExecution } from "./AnalysisProvider.js";
+import { createAnalysisExecution } from "../ports/AnalysisProvider.js";
 import {
   AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
@@ -28,7 +28,6 @@ it("uses the provider-owned overview without requesting complete inventories", a
       );
     },
   });
-  // A provider or a snapshot saved before the record existed omits it.
   expect(await tools.execute("binary_overview", {})).toEqual(
     ok({
       ...result,

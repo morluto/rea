@@ -4,9 +4,8 @@ import { analyzeJavaScriptSemantics } from "../../domain/javascript/javascriptSe
 import { projectJavaScriptModuleSemantics } from "../../domain/javascript/javascriptModuleSemanticIr.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import {
-  javaScriptForwardedTransferRemediation,
+  javaScriptForwardedTransferRecovery,
   javaScriptTransferByteBudget,
-  javaScriptTransferCeilingRemediation,
   measureJavaScriptModuleTransfer,
 } from "./JavaScriptAnalysisTransfer.js";
 
@@ -35,18 +34,61 @@ it("distinguishes the adjustable transfer file ceiling from the fixed record and
       },
     },
   });
-  expect(projected.remediation.action).toBe(
-    javaScriptTransferCeilingRemediation(measured.bytes - 1),
+  expect(projected.remediation.action).toContain(String(measured.bytes - 1));
+  expect(projected.remediation.action).toMatch(
+    /8388608.byte.*2147483648.byte.*no runtime override/iu,
   );
-  const forwarded = javaScriptForwardedTransferRemediation(
-    caught.reportedLimits,
+  expect(projected.remediation.action).toMatch(
+    /source_paths.*effective file allowance/iu,
   );
-  expect(forwarded).toBe(projected.remediation.action);
-  const recordOnly = javaScriptForwardedTransferRemediation({
-    transfer_record_bytes: 8_388_608,
+  expect(projected.remediation.action).toMatch(/max_heap_mb does not raise/iu);
+  expect(projected.remediation.action).toMatch(/repeated unchanged/iu);
+  expect(projected.retry_class).toBe("change_first");
+  expect(projected.details).not.toHaveProperty("refusal");
+  const forwarded = javaScriptForwardedTransferRecovery(caught.reportedLimits);
+  expect(forwarded).toEqual({
+    measuredExhaustion: true,
+    remediationAction: projected.remediation.action,
   });
-  expect(recordOnly).toBe(javaScriptTransferCeilingRemediation(undefined));
-  expect(javaScriptForwardedTransferRemediation(null)).toBeUndefined();
+  const recordOnly = javaScriptForwardedTransferRecovery({
+    transfer_record_bytes: 8_388_608,
+  })?.remediationAction;
+  expect(recordOnly).toMatch(
+    /effective transfer file ceiling follows.*parent.*heap/iu,
+  );
+  expect(recordOnly).toMatch(/record ceiling.*maximum.*no runtime override/iu);
+  expect(javaScriptForwardedTransferRecovery(null)).toBeUndefined();
+});
+
+it("names the record ceiling as fixed when one fact exceeds it", () => {
+  const name = "a".repeat(9 * 1024 * 1024);
+  const module = projectJavaScriptModuleSemantics(
+    analyzeJavaScriptSemantics(`let ${name}=1;`),
+  );
+  let caught: unknown;
+  try {
+    measureJavaScriptModuleTransfer(module);
+  } catch (cause) {
+    caught = cause;
+  }
+  if (!(caught instanceof AnalysisResourceConstraintError))
+    throw new Error("Expected a transfer record refusal");
+  const projected = projectAnalysisError(caught);
+  expect(projected).toMatchObject({
+    retry_class: "never",
+    details: {
+      refusal: {
+        kind: "fixed_ceiling",
+        allowance: "The JavaScript transfer record allowance",
+        limit: 8_388_608,
+        unit: "bytes",
+      },
+    },
+  });
+  expect(projected.remediation.action).not.toContain("NODE_OPTIONS");
+  expect(
+    javaScriptForwardedTransferRecovery(caught.reportedLimits),
+  ).toMatchObject({ fixedAllowance: caught.fixedAllowance });
 });
 
 it("keeps the 2 GiB transfer file maximum fixed", () => {
@@ -54,6 +96,17 @@ it("keeps the 2 GiB transfer file maximum fixed", () => {
   expect(javaScriptTransferByteBudget(maximum * 8)).toBe(maximum);
   expect(javaScriptTransferByteBudget(maximum * 16)).toBe(maximum);
   expect(
-    javaScriptForwardedTransferRemediation({ transfer_file_bytes: maximum }),
-  ).toBe(javaScriptTransferCeilingRemediation(maximum));
+    javaScriptForwardedTransferRecovery({ transfer_file_bytes: maximum }),
+  ).toEqual({
+    retryable: false,
+    fixedAllowance: {
+      name: "The JavaScript transfer file allowance",
+      kind: "bytes",
+      limit: maximum,
+      unit: "bytes",
+      narrowing: expect.stringMatching(
+        /fewer source_paths, does not raise this maximum/u,
+      ),
+    },
+  });
 });

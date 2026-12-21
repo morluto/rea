@@ -9,6 +9,11 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { parseGraphqlContractSteps } from "./parseGraphqlContract.js";
+import { AnalysisCancelledError } from "../analysisErrorCore.js";
+import {
+  API_CONTRACT_FACT_BYTES,
+  API_CONTRACT_OPERATION,
+} from "./apiContract.js";
 import { graphqlContractSchema } from "./graphqlContract.js";
 import { projectAnalysisError } from "../analysisErrorProjection.js";
 import type { GraphqlSourceDocument } from "./GraphqlDocuments.js";
@@ -36,6 +41,39 @@ const successful = (schema: string, operations?: string) => {
   if (!result.ok) throw result.error;
   return graphqlContractSchema.parse(result.value);
 };
+
+it.each(["schema", "operations"] as const)(
+  "retains partial diagnostics when cancelling the %s document with misplaced definitions",
+  (role) => {
+    const schema =
+      role === "schema"
+        ? "{ field }\n".repeat(256)
+        : "type Query { field: String }";
+    const steps = parseGraphqlContractSteps(
+      source(schema, "schema"),
+      role === "operations"
+        ? source("scalar Value\n".repeat(256), role)
+        : undefined,
+    );
+    if (role === "operations") steps.next();
+    expect(steps.next().done).toBe(false);
+    const cancellation = new AnalysisCancelledError(API_CONTRACT_OPERATION);
+    const stopped = steps.throw(cancellation);
+    if (!stopped.done || stopped.value.ok)
+      throw new Error("Expected cancellation");
+    expect(stopped.value.error).toBe(cancellation);
+    const partial = graphqlContractSchema.parse(
+      cancellation.partialObservation,
+    );
+    expect(partial.diagnostics.length).toBeGreaterThan(0);
+    expect(partial.diagnostics.length).toBeLessThan(256);
+    expect(
+      partial.source_coverage[
+        role === "schema" ? "schema_declarations" : "operations"
+      ],
+    ).toBe("partial");
+  },
+);
 
 it("binds aliases and extension fields to exact SDL occurrences with list/null wrappers", () => {
   const schema =
@@ -111,6 +149,7 @@ it("uses declared roots and interface/inline-fragment type scopes", () => {
   expect(report.types.find((row) => row.name === "User")?.interfaces).toEqual([
     "Node",
   ]);
+  expect(report.references.length).toBeGreaterThan(0);
   expect(report.references.every((row) => row.state === "resolved")).toBe(true);
 });
 
@@ -225,7 +264,6 @@ it("retains partial source metadata and source-located neutral diagnostics on sc
   const result = parse(
     'type Query { field: "https://name:FAKE_GQL_SECRET@example.invalid" }',
   );
-  expect(result.ok).toBe(false);
   if (result.ok) throw new Error("Expected syntax refusal");
   expect(result.error._tag).toBe("AnalysisInputError");
   const partial = graphqlContractSchema.parse(result.error.partialObservation);
@@ -256,7 +294,6 @@ it("refuses deep ASTs through a typed resource result with retained schema facts
     "type Query { child: Query }",
     "{ child ".repeat(90) + "}".repeat(90),
   );
-  expect(result.ok).toBe(false);
   if (result.ok) throw new Error("Expected nesting admission refusal");
   expect(result.error._tag).toBe("AnalysisResourceConstraintError");
   expect(
@@ -298,6 +335,14 @@ it("retains a bounded prefix when expanded field facts exceed the shared allowan
   );
   if (result.ok) throw new Error("Expected fact capacity refusal");
   expect(result.error._tag).toBe("AnalysisResourceConstraintError");
+  const projected = projectAnalysisError(result.error);
+  expect(projected.retryable).toBe(false);
+  expect(projected.details?.refusal).toMatchObject({
+    kind: "fixed_ceiling",
+    allowance: "The API contract retained-facts allowance",
+    limit: API_CONTRACT_FACT_BYTES,
+    unit: "bytes",
+  });
   const report = graphqlContractSchema.parse(result.error.partialObservation);
   expect(report.fields.length).toBeGreaterThan(1000);
   expect(report.fields.length).toBeLessThan(18000);
@@ -336,5 +381,6 @@ it("matches full SDK field scope while pruning variable defaults, arguments and 
       row.result_type,
     ]),
   ).toEqual(expected);
+  expect(report.references.length).toBeGreaterThan(0);
   expect(report.references.every((row) => row.state === "resolved")).toBe(true);
 });

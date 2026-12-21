@@ -1,5 +1,5 @@
 import * as t from "@babel/types";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 
 import {
   analyzeJavaScriptSemantics,
@@ -10,33 +10,31 @@ import type { JavaScriptSemanticIr } from "./javascriptSemanticIr.js";
 import { traverseJavaScriptAst } from "./javascriptSemanticTraversal.js";
 import { parseJavaScriptSource } from "./javascriptSourceParser.js";
 
-/** Count AST ancestry lookups made while analyzing one source. */
 const ancestryReads = (
   source: string,
   inspect: (ir: JavaScriptSemanticIr) => void,
 ): number => {
   const original = WeakMap.prototype.get;
   let reads = 0;
-  const get = vi.spyOn(WeakMap.prototype, "get").mockImplementation(function (
-    this: WeakMap<object, unknown>,
-    key,
-  ) {
-    const value: unknown = original.call(this, key);
-    if (
-      typeof value === "object" &&
-      value !== null &&
-      "type" in value &&
-      typeof value.type === "string"
-    )
-      reads++;
-    return value;
-  });
+  let ir: JavaScriptSemanticIr;
   try {
-    inspect(analyzeJavaScriptSemantics(source));
-    return reads;
+    WeakMap.prototype.get = function (key) {
+      const value: unknown = original.call(this, key);
+      if (
+        typeof value === "object" &&
+        value !== null &&
+        "type" in value &&
+        typeof value.type === "string"
+      )
+        reads++;
+      return value;
+    };
+    ir = analyzeJavaScriptSemantics(source);
   } finally {
-    get.mockRestore();
+    WeakMap.prototype.get = original;
   }
+  inspect(ir);
+  return reads;
 };
 
 it.each(["const a=1;", "let a; a=1;"])(
@@ -93,7 +91,6 @@ it.each([
 ])(
   "keeps the expression depth budget across a chain of %s wrappers",
   (_, wrap) => {
-    // Reusing each wrapper's value for the next would nest without limit.
     const nesting = (length: number): number => {
       const ir = analyzeJavaScriptSemantics(
         `var s0={};${Array.from({ length: length - 1 }, (unused, index) => wrap(index)).join("")}`,
@@ -126,8 +123,6 @@ it.each([
 ])(
   "bounds nested closures that alias %s from the enclosing scope",
   (_, root, status) => {
-    // Each closure reads its parent's local once live and once at its own
-    // capture point; re-deriving the parent each time doubles work per level.
     const reads = (depth: number): number =>
       ancestryReads(
         `function f0(seed){ var s0=${root};${Array.from(
@@ -147,12 +142,10 @@ it.each([
     const smaller = reads(8);
     const larger = reads(16);
     expect(smaller).toBeGreaterThan(0);
-    // Doubling per level would multiply the reads by 256.
     expect(larger).toBeLessThan(8 * smaller);
   },
 );
 
-/** Count reads of short-circuit left operands while analyzing one source. */
 const logicalOperandReads = (
   source: string,
   inspect: (ir: JavaScriptSemanticIr) => void,
@@ -179,7 +172,6 @@ const logicalOperandReads = (
   return reads;
 };
 
-/** A left-nested chain `o0 op1 o1 op2 o2 ...` as written in tokenizers. */
 const logicalChain = (
   length: number,
   operand: (index: number) => string,
@@ -207,8 +199,6 @@ it.each([
 ])(
   "reads each operand of a long %s chain a bounded number of times",
   (_, operand, operator) => {
-    // Logical branch selection evaluates the left operand. Evaluating it again
-    // as a value branch at every level doubles the work per operand.
     const reads = (length: number): number =>
       logicalOperandReads(
         `function next(s){ var tok=${logicalChain(length, operand, operator)}; return tok; } module.exports=next;`,
@@ -221,19 +211,18 @@ it.each([
     const smaller = reads(8);
     const larger = reads(16);
     expect(smaller).toBeGreaterThan(0);
-    // Doubling per operand would multiply the reads by 256.
     expect(larger).toBeLessThan(4 * smaller);
   },
 );
 
 it("keeps established logical operands across a long chain", () => {
-  // Known-falsy operands select the right branch at every level; the value and
-  // provenance must still come from the one reachable operand.
-  const ir = analyzeJavaScriptSemantics(
-    `const tok = ${'false || null || 0 || "" || '.repeat(10)}require("electron").app;`,
-  );
-  expect(ir.coverage).toEqual({ status: "complete", omittedCount: 0 });
-  expect(onlyBinding(ir, "tok").provenance).toEqual({
+  const source = `const tok = ${'false || null || 0 || "" || '.repeat(10)}require("electron").app;`;
+  const parsed = parseJavaScriptSource(source, "main.cjs");
+  if (parsed === null) throw new Error("fixture did not parse");
+  const proven = analyzeParsedJavaScriptSemantics(parsed);
+  const candidate = analyzeJavaScriptSemantics(source);
+  expect(proven.coverage).toEqual({ status: "complete", omittedCount: 0 });
+  expect(onlyBinding(proven, "tok").provenance).toEqual({
     status: "module",
     origins: [
       {
@@ -243,5 +232,15 @@ it("keeps established logical operands across a long chain", () => {
       },
     ],
     reason: null,
+  });
+  expect(onlyBinding(candidate, "tok").provenance).toMatchObject({
+    status: "ambiguous",
+    origins: [
+      {
+        specifier: "electron",
+        importedPath: ["app"],
+        loaderAuthority: "candidate",
+      },
+    ],
   });
 });

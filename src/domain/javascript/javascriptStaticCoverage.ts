@@ -1,7 +1,9 @@
+import { javaScriptSemanticPrecisionSchema } from "./javascriptSemanticPrecision.js";
 import { z } from "zod";
+import { analysisParameterLimitSchema } from "../analysisSettingDefinitions.js";
 import { javaScriptSemanticResourceLimitSchema } from "./javascriptSemanticValueTypes.js";
+import { javaScriptRefusedPhaseSchema } from "./javascriptSemanticWorkAllowance.js";
 
-/** Independent observations from one inert static pass; no runtime completeness claim. */
 export const javaScriptStaticCoverageSchema = z.strictObject({
   syntax: z.discriminatedUnion("status", [
     z.strictObject({
@@ -25,13 +27,19 @@ export const javaScriptStaticCoverageSchema = z.strictObject({
         "dynamic-findings",
         "returned-reference-widening",
         "type-only-module-side-effect",
+        "conditional-loader",
+        "commonjs-wrapper-redeclaration",
       ]),
     ),
   }),
   examination: z.strictObject({
+    // domain-vocabulary: whether the static pass ran without hitting a semantic_precision budget, was limited by one, or was not run.
     status: z.enum(["complete", "limited", "not-examined"]),
     semantic_resource_limits: z.array(javaScriptSemanticResourceLimitSchema),
+    semantic_precision: javaScriptSemanticPrecisionSchema.optional(),
     electron_call_paths_limited: z.boolean(),
+    controls: z.array(analysisParameterLimitSchema).min(1).exactOptional(),
+    refused_phase: javaScriptRefusedPhaseSchema.exactOptional(),
   }),
   applicability: z.strictObject({ electron: z.enum(["observed", "unknown"]) }),
   unexamined_reason: z.string().min(1).exactOptional(),
@@ -41,7 +49,6 @@ export type JavaScriptStaticCoverage = z.infer<
   typeof javaScriptStaticCoverageSchema
 >;
 
-/** Preserve the established conservative summary, independently of finer facts. */
 export const javaScriptStaticParseStatus = (
   coverage: JavaScriptStaticCoverage,
 ): "complete" | "partial" | "failed" =>
@@ -49,14 +56,15 @@ export const javaScriptStaticParseStatus = (
   coverage.syntax.status === "not-examined"
     ? "failed"
     : coverage.syntax.status === "recovered" ||
-        (coverage.semantics.unknown_findings ?? 0) > 0 ||
+        coverage.examination.status === "not-examined" ||
+        coverage.semantics.unknown_findings !== 0 ||
+        coverage.semantics.uncertainty.includes("conditional-loader") ||
         coverage.examination.semantic_resource_limits.includes(
           "alias-selections",
         )
       ? "partial"
       : "complete";
 
-/** Unperformed work has no measured syntax, finding count or framework applicability. */
 export const unexaminedJavaScriptStaticCoverage = (
   reason: string,
 ): JavaScriptStaticCoverage => ({

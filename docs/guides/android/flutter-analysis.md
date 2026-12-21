@@ -29,15 +29,32 @@ stays selectable and keeps that label in the result.
 
 ## Optional retained AOT delivery
 
-MCP `inspect_dart_aot` keeps complete output when `detail` is omitted or
-`"complete"`. Explicit `detail: "summary"` returns the selected target/ABI/library
+The one-shot CLI command `rea inspect-dart-aot` returns complete Evidence
+inline and has no `--detail` option.
+
+On an MCP server that retains Evidence and offers `inspect_analysis_view`,
+`inspect_dart_aot` with `detail` omitted returns complete Evidence inline
+when it fits the [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+For larger results, the server returns a summary with `delivery.next` for
+paging the retained Evidence when that summary also fits and can be retained.
+Follow `delivery.next` when present. When the summary is withheld, MCP returns
+`resource_constraint` with the paging call under
+`details.reported_limits.agent_budget.next`; the complete Evidence remains
+retained. `details.reported_limits.agent_budget` also reports the effective
+budget and complete size. Page the retained record with that call instead of
+rerunning `inspect_dart_aot`. Other MCP sessions return complete Evidence within the transport
+limit. To request the full result inline, set `detail: "complete"`; the MCP
+transport limit still applies.
+
+Explicit `detail: "summary"` returns the selected target/ABI/library
 identity, all snapshot headers, structural coverage, string-pool coverage and
 original lower-bound counts without the string lists. It retains complete source
 Evidence and returns a distinct linked `inspect_analysis_view` summary. Analysis
-and the caller's ABI choice are unchanged; one-shot CLI output stays complete.
+and the caller's ABI choice are unchanged.
 
-Use `normalized_result.parent_evidence_id` as the retained source for
-`inspect_analysis_view`, with `view: {kind: "dart-aot", collection: "package_uris",
+For that explicit summary, use `normalized_result.parent_evidence_id` as the
+retained source for `inspect_analysis_view`, with
+`view: {kind: "dart-aot", collection: "package_uris",
 offset: 0, limit: 64}`. Collections are `package_uris`, `dart_uris` and
 `class_like_tokens`. Pages preserve the original strings and order, selected ABI,
 library identity and source coverage. `returned_counts` describe producer-returned
@@ -51,23 +68,22 @@ server; older servers keep the complete request after schema discovery.
 
 `inspect_dart_aot` reads one ABI's `libapp.so` in full and reports:
 
-- **Snapshot sections** — the four `_kDart*Snapshot*` symbols located
-  through the ELF **dynamic symbol table** (ELF32 and ELF64, little-endian,
-  every read bounds-checked), each with file offset, size, and — for data
-  sections, which carry the `f5f5dcdc` magic — the parsed header kind and
-  length (the stored length excludes the four magic bytes). Data headers
-  whose declared snapshot length does not fit their symbol retain their
-  observed fields and report partial coverage. Complete structural coverage
-  currently requires kind 3, the FullAOT value in the supported
-  [Dart 2.14 layout](https://github.com/dart-lang/sdk/blob/2.14.0/runtime/vm/snapshot.h).
-  Kind numbers vary across Dart releases; other values are preserved with
-  partial coverage, without guessing their interpretation.
-  Unified `_kDartSnapshotData` / `_kDartSnapshotText` exports are a different
-  unsupported profile. The [upstream VM-isolate removal](https://github.com/dart-lang/sdk/commit/d36adbacafee01d9852cf8e960cf2d8654d91e7e)
-  changes both the source layout and the FullAOT kind value. REA reports the
-  observed export names and library identity with a typed unsupported-profile
-  refusal when only unified exports are available; it does not alias one header
-  into two independent sources.
+- **Snapshot sections** — recognized `_kDart*Snapshot*` symbols from the ELF
+  **dynamic symbol table** (ELF32 and ELF64, little-endian, every read
+  bounds-checked). The legacy-split profile uses four symbols and the unified
+  profile uses two. The `sections` list also retains observed aliases and
+  exports from the other profile. Each entry reports its file offset, size,
+  and — for data sections, which carry the `f5f5dcdc` magic — the parsed
+  header kind and length (the stored length excludes the four magic bytes).
+  Data headers whose declared snapshot length does not fit their symbol
+  retain their observed fields and report partial coverage. `libapp.snapshot_profile`
+  identifies `legacy-split` for the kind 3 FullAOT layout in Dart 2.14 or
+  `unified` for the kind 2 FullAOT layout from the VM-isolate removal. It is
+  `null` when the data headers leave the profile unresolved. Older Evidence
+  can omit the field. Independent, conflicting profiles retain their source
+  exports and hashes with partial coverage and an unselected string pool.
+  [Dart 2.14 header](https://github.com/dart-lang/sdk/blob/2.14.0/runtime/vm/snapshot.h)
+  · [Dart SDK unified layout change](https://github.com/dart-lang/sdk/commit/d36adbacafee01d9852cf8e960cf2d8654d91e7e)
   Address resolution examines every overlapping `PT_LOAD` interpretation,
   including partial overlaps. Equivalent mappings are coalesced; conflicting
   mappings leave affected symbols unresolved and qualify coverage. Dynamic
@@ -75,10 +91,11 @@ server; older servers keep the complete request after schema discovery.
   A payload without exported snapshot symbols is refused rather
   than guessed at.
 - **The snapshot hash** from the header at the start of each exported data
-  symbol. Complete hash coverage requires a valid header from both the VM
-  and isolate; duplicate records inside one symbol cannot stand in for the
-  other's header. Aliased or overlapping data symbols report partial coverage.
-- **A string-pool projection from the isolate data section**: distinct
+  symbol. The split profile needs independent VM and isolate headers. The
+  unified profile needs one header, and aliases published at the same
+  role's file range count as one source.
+- **A string-pool projection from the selected data section** uses the split
+  isolate data or unified snapshot data. It includes distinct
   `package:` source URIs (the app's own and its dependencies' Dart files —
   a dependency inventory), `dart:` SDK URIs (which SDK libraries the app
   uses), and identifier-shaped tokens, each bounded with counts and
@@ -91,17 +108,21 @@ server; older servers keep the complete request after schema discovery.
 
 ## Interpret the result
 
-- **`flutter_detected`** is true when any `lib/<abi>/libapp.so` exists. A
-  negative answer reports complete coverage: absence is an answer.
+- **`flutter_detected`** is true when any `lib/<abi>/libapp.so` exists.
+  If `identify-flutter-build` returns `false`, check `normalized_result.abis`.
+  An APK with neither library returns an empty list and complete coverage.
+  An APK with only `lib/x86_64/libflutter.so` still returns `false`, but
+  coverage is partial. The `x86_64` entry retains the engine digest under
+  `libflutter.sha256`.
 - **`snapshot_hash`** is the Dart build hash observed 20 bytes after the
   snapshot magic (`f5 f5 dc dc`) inside `libapp.so`. Identification scans
-  byte patterns; AOT inspection reads the exported VM and isolate headers.
+  byte patterns, while AOT inspection reads headers at the exported data boundaries.
   `snapshot_hash_sources` counts the valid records observed by the chosen
   operation, and when they **disagree** the distinct values are
   kept in `snapshot_hash_candidates` with `snapshot_hash: null` and
   `coverage: "partial"` rather than silently picking one.
   Identification can retain a single byte-scanned hash from a unified payload;
-  its partial status does not establish truncation or support for that profile.
+  its partial status describes the byte scan's coverage.
 - **`elf_header_valid`** checks the supported little-endian ELF32/ELF64
   header, table entry widths, and full table extents against the library's
   actual byte length. Truncated, malformed, or unsupported headers report
@@ -151,13 +172,18 @@ server; older servers keep the complete request after schema discovery.
   `artifact_changed`. Provider-owned storage failures report a
   `resource_constraint` with their native I/O cause. Cancellation is checked
   during copying, metadata/symbol walks, string scanning, and after cleanup.
-- **Bounded reads.** APK snapshots are bounded at 2 GiB, including while
-  copying. Identification permits 768 MiB of cumulative library extraction;
-  declared sizes are checked before extraction. Library reads are bounded at 256 MiB each and ZIP
-  metadata at 8 MiB. Before reading, the AOT image buffer reserves the
-  admitted declared size plus one byte; the reported byte count is the number
-  actually read. Exceeded budgets report
-  `resource_constraint`.
+- **Bounded reads.** Both operations accept `apk_limits` (CLI
+  `--apk-limits` JSON) with these defaults: `apk_bytes` 2 GiB for the APK
+  snapshot, including while copying; `extraction_bytes` 768 MiB of cumulative
+  library extraction during identification, with declared sizes checked before
+  extraction; `library_bytes` 256 MiB per library read; and
+  `metadata_read_bytes` 8 MiB of ZIP metadata. Before reading, the AOT image
+  buffer reserves the admitted declared size plus one byte; the reported byte
+  count is the number actually read. An exceeded budget reports
+  `resource_constraint` with `details.limit` naming the `apk_limits` field, its
+  effective value and range; raise it on the next call for the same APK. Byte
+  fields accept any positive safe integer; libraries and metadata are held in
+  memory, so host heap remains an independent constraint.
 - **Engine notes.** Engine libraries are spooled into the owned root. ELF
   headers, note tables and note payloads share an 8 MiB metadata budget;
   up to 64 distinct build IDs and 1024 distinct nonempty note ranges are retained.
@@ -166,10 +192,12 @@ server; older servers keep the complete request after schema discovery.
   consume no inventory slots. Exceeding a bound preserves the candidates examined
   from retained ranges and reports partial coverage with `build_id: null`.
 - **Metadata and candidate capacity.** Both operations refuse duplicate
-  relevant library paths. Inventory is limited to 32 ABIs and 1024 bytes per
-  relevant library path, independently of compressed size. Identification
-  refuses more than 64 distinct snapshot hashes with `resource_constraint`
-  rather than silently dropping conflicting evidence.
+  relevant library paths. Inventory admits `apk_limits.abi_count` (32) ABIs
+  and `apk_limits.library_path_bytes` (1024; at most 196,605, the decoded UTF-8
+  size of the largest 65,535-byte stored ZIP name) bytes per relevant library path, independently of compressed size.
+  Identification refuses more than `apk_limits.snapshot_hash_candidates` (64)
+  distinct snapshot hashes with `resource_constraint` rather than silently
+  dropping conflicting evidence.
 - **Selected ABI.** AOT inspection applies the library budget to the selected
   ABI after selection; an oversized unselected library does not block it.
   Undefined dynamic-symbol imports are not treated as snapshot exports.
@@ -217,3 +245,44 @@ The Gallery workflow and all 147 focused Flutter tests also pass on macOS Sonoma
 including the conflicting-load and note-range-limit CLI/MCP regressions. Windows
 verification runs under a non-administrator account. Verifiers use a shared
 temporary parent so each CLI/MCP process can own and release its own snapshots.
+
+## Selecting and recovering string-pool observations
+
+`inspect_dart_aot` accepts `pool_policy`; the CLI uses `--pool-policy` JSON:
+
+```sh
+rea inspect-dart-aot app.apk --pool-policy '{"contains":"package:my_app/"}'
+rea inspect-dart-aot app.apk --pool-policy '{"uri_limit":2000,"token_limit":4000,"run_bytes":4096,"token_bytes":256}'
+```
+
+A literal, case-sensitive `contains` filter runs before distinct collection,
+so an omitted URI or identifier can be selected without returning every other
+string. URI/token counts describe matching entries; `printable_run_count` counts
+complete printable runs before filtering. Unset budgets preserve the defaults:
+500 returned entries per URI category, 2000 identifier-like tokens, 1024 bytes
+per printable run, and 128 bytes per identifier. Budget values must be positive
+safe integers. Collection retains at most twice the selected category limit;
+counts remain lower bounds when that capacity is reached. A run exceeding
+`run_bytes` is omitted whole, rather than reported as a fabricated prefix.
+The result names the budget reached, and `string_pool.policy` records the
+selected filter and effective values. A larger budget or a narrower selection
+applies to the next call without a REA restart; explicit choices stay in Evidence.
+
+For a larger package-URI inventory, select the category and its relevant budget:
+
+```sh
+rea inspect-dart-aot app.apk --pool-policy '{"contains":"package:","uri_limit":2048}'
+```
+
+The equivalent MCP input is `pool_policy: {contains: "package:", uri_limit: 2048}`.
+Check the result's limits and coverage; long runs and unsupported snapshot
+layouts remain separate limitations. The default is 500; raising it can deliver
+more strings than a complete overview needs. Use `detail: "summary"` for the MCP
+identity/count task described above.
+
+These controls do not raise `apk_limits`, ELF or response budgets, deserialize
+Dart objects, or establish typed class/function semantics. Retained
+`inspect_analysis_view` pages cover the returned selection; exhausting those
+pages does not recover facts that the producing pool scan omitted. Re-run the
+producer with the reported selection or budget change to obtain a new
+observation, checking its APK and library digests before comparing it.

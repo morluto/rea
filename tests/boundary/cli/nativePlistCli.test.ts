@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -7,12 +8,92 @@ import { describe, expect } from "vitest";
 
 import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
+import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
+
+const inspectPlist = (cli: TestCli, target: string, relativePath?: string) =>
+  cli.run({
+    arguments: [
+      "inspect-plist",
+      target,
+      ...(relativePath === undefined ? [] : ["--relative-path", relativePath]),
+      "--json",
+    ],
+    environment: {
+      REA_LOG_LEVEL: "silent",
+      REA_ANALYSIS_PROVIDER: "auto",
+    },
+  });
 
 describe.skipIf(process.platform !== "darwin")(
   "native plist CLI selection",
   () => {
-    // Targets are app-relative: the bundle, its program file, or a plist file.
+    cliTest(
+      "reports a cut binary plist header as truncated through native inspection",
+      async ({ cli }) => {
+        const directory = await createTestTempDirectory(
+          "rea-short-binary-plist-",
+        );
+        for (const signature of ["bplist", "bplist0"]) {
+          const path = join(directory, signature + ".plist");
+          await writeFile(path, signature);
+          const result = await inspectPlist(cli, path);
+          expect(result.exitCode, result.stderr).toBe(1);
+          expect(result.json).toMatchObject({
+            code: "unsupported_target",
+            details: {
+              format: "plist",
+              failure_kind: "truncated",
+              field: "header",
+              offset: 0,
+              available_bytes: signature.length,
+              required_bytes: 8,
+            },
+          });
+        }
+      },
+    );
+    cliTest(
+      "inspects an outside plist only as its own target",
+      async ({ cli }) => {
+        const directory = await createTestTempDirectory("rea-plist-cli-scope-");
+        const app = join(directory, "Example.app");
+        const info = join(app, "Contents/Info.plist");
+        const outside = join(directory, "Outside.plist");
+        await mkdir(join(app, "Contents"), { recursive: true });
+        await writeFile(info, "<plist><dict/></plist>");
+        const bytes =
+          "<plist><dict><key>Marker</key><string>standalone</string></dict></plist>";
+        await writeFile(outside, bytes);
+        const scoped = await cli.run({
+          arguments: [
+            "inspect-plist",
+            app,
+            "--relative-path",
+            outside,
+            "--json",
+          ],
+        });
+        expect(scoped.exitCode).toBe(1);
+        expect(scoped.json).toMatchObject({
+          code: "invalid_request",
+          details: {
+            issues: [{ path: ["relativePath"], reason: "invalid_value" }],
+          },
+        });
+        const standalone = await cli.run({
+          arguments: ["inspect-plist", outside, "--json"],
+        });
+        expect(standalone.exitCode, standalone.stderr).toBe(0);
+        expect(standalone.json).toMatchObject({
+          normalized_result: {
+            source_path: outside,
+            source_sha256: createHash("sha256").update(bytes).digest("hex"),
+            value: { Marker: "standalone" },
+          },
+        });
+      },
+    );
+
     cliTest.for([
       ["default", "", undefined, "default"],
       ["alternate", "", "Contents/Alternate.plist", "alternate"],
@@ -45,18 +126,7 @@ describe.skipIf(process.platform !== "darwin")(
             `<plist><dict><key>CFBundleExecutable</key><string>App</string><key>CFBundleIdentifier</key><string>${value}</string></dict></plist>`,
           );
         }
-        const result = await cli.run({
-          arguments: [
-            "inspect-plist",
-            join(app, target),
-            ...(selected === undefined ? [] : ["--relative-path", selected]),
-            "--json",
-          ],
-          environment: {
-            REA_LOG_LEVEL: "silent",
-            REA_ANALYSIS_PROVIDER: "auto",
-          },
-        });
+        const result = await inspectPlist(cli, join(app, target), selected);
         if (identifier === undefined) {
           expect(result.exitCode).toBe(1);
           expect(result.json).toMatchObject({ error: "Analysis failed" });
@@ -92,13 +162,7 @@ describe.skipIf(process.platform !== "darwin")(
 <key>nan</key><real>nan</real><key>control</key><real>1.25</real>
 </dict></plist>`);
         await writeFile(path, source);
-        const result = await cli.run({
-          arguments: ["inspect-plist", path, "--json"],
-          environment: {
-            REA_LOG_LEVEL: "silent",
-            REA_ANALYSIS_PROVIDER: "auto",
-          },
-        });
+        const result = await inspectPlist(cli, path);
         expect(result.exitCode, result.stderr).toBe(0);
         expect(result.json).toMatchObject({
           normalized_result: {
@@ -171,24 +235,15 @@ describe.skipIf(process.platform !== "darwin")(
             );
           }
         }
-        const result = await cli.run({
-          arguments: [
-            "inspect-plist",
-            target,
-            "--relative-path",
-            plist,
-            "--json",
-          ],
-          environment: {
-            REA_LOG_LEVEL: "silent",
-            REA_ANALYSIS_PROVIDER: "auto",
-          },
-        });
+        const result = await inspectPlist(cli, target, plist);
         expect(result.exitCode, result.stderr).toBe(0);
         expect(result.json).toMatchObject({
           normalized_result: {
             format,
             source_path: plist,
+            source_sha256: createHash("sha256")
+              .update(await readFile(plist))
+              .digest("hex"),
             value:
               dataRoot || emptyData
                 ? { $plist_type: "data", base64: emptyData ? "" : "3q2+7w==" }
@@ -229,8 +284,8 @@ describe.skipIf(process.platform !== "darwin")(
             "<key>CFBundleIdentifier</key><string>com.example.types</string>",
             "<key>Blob</key><data>AAEC</data>",
             "<key>Separators</key><string>a\u0085b\u2028c\u2029d</string>",
+            "<key>Returns</key><string>a\rb\r\nc\nd</string>",
             "<key>Built</key><date>2020-01-01T00:00:00Z</date>",
-            // Parse the unsigned extended year as a UTC field, without JS string-date inference.
             "<key>Far</key><date>11507-08-17T05:20:00Z</date>",
             "<key>Ratio</key><real>nan</real>",
             "<key>Nested</key><array><dict>",
@@ -248,13 +303,7 @@ describe.skipIf(process.platform !== "darwin")(
             "--",
             plist,
           ]);
-        const result = await cli.run({
-          arguments: ["inspect-plist", app, "--json"],
-          environment: {
-            REA_LOG_LEVEL: "silent",
-            REA_ANALYSIS_PROVIDER: "auto",
-          },
-        });
+        const result = await inspectPlist(cli, app);
         expect(result.exitCode).toBe(0);
         expect(result.json).toMatchObject({
           normalized_result: {
@@ -263,6 +312,7 @@ describe.skipIf(process.platform !== "darwin")(
               CFBundleIdentifier: "com.example.types",
               Blob: { $plist_type: "data", base64: "AAEC" },
               Separators: "a\u0085b\u2028c\u2029d",
+              Returns: "a\rb\r\nc\nd",
               Built: {
                 $plist_type: "date",
                 iso8601: "2020-01-01T00:00:00.000Z",
@@ -281,7 +331,6 @@ describe.skipIf(process.platform !== "darwin")(
               ],
             },
             bundle: { identifier: "com.example.types", executable: "App" },
-            // An XML source also records its successful native format validation.
             provenance:
               format === "xml"
                 ? [
@@ -329,13 +378,7 @@ describe.skipIf(process.platform !== "darwin")(
             "</dict></plist>",
           ].join(""),
         );
-        const result = await cli.run({
-          arguments: ["inspect-plist", app, "--json"],
-          environment: {
-            REA_LOG_LEVEL: "silent",
-            REA_ANALYSIS_PROVIDER: "auto",
-          },
-        });
+        const result = await inspectPlist(cli, app);
         expect(result.exitCode).toBe(0);
         expect(result.json).toMatchObject({
           normalized_result: {

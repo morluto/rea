@@ -1,9 +1,12 @@
+import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
 import type { ArtifactReaderAdmission } from "../ArtifactReaderAdmission.js";
+import type { ArtifactReaderLimits } from "../../domain/artifactReaderLimits.js";
 import type { AsarHeaderAdmission } from "../../config/asarHeaderAdmission.js";
+import type { ArtifactIntegrityPolicyName } from "../../domain/artifactIntegrityPolicy.js";
 import type {
   ArtifactReader,
   ArtifactReaderTraversal,
-} from "../ArtifactReader.js";
+} from "../../resources/index.js";
 import { artifactFormatDescriptor } from "../artifactFormats.js";
 import { createArtifactReader } from "../createArtifactReader.js";
 import type {
@@ -21,10 +24,12 @@ export const createReader = (
   readerAdmission?: ArtifactReaderAdmission,
   asarHeaderAdmission?: AsarHeaderAdmission,
   selectedPath?: string,
+  readerLimits?: ArtifactReaderLimits,
+  integrity?: ArtifactIntegrityPolicyName,
 ): ArtifactReader | undefined => {
   if (
     artifactFormatDescriptor(format)?.requiresDarwin === true &&
-    process.platform !== "darwin"
+    HOST_PLATFORM.platform !== "darwin"
   )
     return undefined;
   return createArtifactReader(path, format, {
@@ -33,10 +38,14 @@ export const createReader = (
     admission: readerAdmission,
     asarHeaderAdmission,
     selectedPath,
+    readerLimits,
+    integrity,
   });
 };
 
-/** Decide traversal scope and availability once, independently of diagnostic wording. */
+const rootInventoryLimitation =
+  "Inventory covers root bytes only; child container entries were not examined.";
+
 export const inventoryCoverage = (
   format: ArtifactOccurrence["artifact_format"],
   reader: ArtifactReader | undefined,
@@ -45,45 +54,39 @@ export const inventoryCoverage = (
   readonly coverage: ArtifactInventoryCoverage;
   readonly limitations: string[];
 } => {
-  if (reader !== undefined)
+  const descriptor = artifactFormatDescriptor(reader?.format ?? format);
+  if (reader !== undefined) {
+    const scope = descriptor?.readerScope ?? "container-entries";
     return {
-      coverage: { scope: "container-entries", status: traversal.status },
+      coverage: { scope, status: traversal.status },
       limitations: [
+        ...(scope === "root" ? [rootInventoryLimitation] : []),
         ...(isZipPackageFormat(reader.format)
           ? [ZIP_NON_ENTRY_LIMITATION]
           : []),
-        ...(artifactFormatDescriptor(reader.format)?.readerLimitation ===
-        undefined
+        ...(descriptor?.readerLimitation === undefined
           ? []
-          : [artifactFormatDescriptor(reader.format)!.readerLimitation!]),
+          : [descriptor.readerLimitation]),
         ...traversal.limitations,
       ],
     };
-  const absent = artifactFormatDescriptor(format)?.absentInventory ?? "root";
-  // dmg and pkg reach here only after classifyRootFormat matched their bytes.
-  if (absent === "platform")
+  }
+  const absent = descriptor?.absentInventory ?? "root";
+  const limitation =
+    absent === "platform"
+      ? `${format.toUpperCase()} root hash is observed; child inventory requires a native macOS adapter.`
+      : absent === "universal"
+        ? "Universal Mach-O slices require the native macOS lipo adapter."
+        : absent === "unavailable"
+          ? `${format} child inventory reader is unavailable.`
+          : undefined;
+  if (limitation !== undefined)
     return {
       coverage: { scope: "container-entries", status: "unknown" },
-      limitations: [
-        `${format.toUpperCase()} root hash is observed; child inventory requires a native macOS adapter.`,
-      ],
-    };
-  if (absent === "universal")
-    return {
-      coverage: { scope: "container-entries", status: "unknown" },
-      limitations: [
-        "Universal Mach-O slices require the native macOS lipo adapter.",
-      ],
-    };
-  if (absent === "unavailable")
-    return {
-      coverage: { scope: "container-entries", status: "unknown" },
-      limitations: [`${format} child inventory reader is unavailable.`],
+      limitations: [limitation],
     };
   return {
     coverage: { scope: "root", status: "complete" },
-    limitations: [
-      "Inventory covers root bytes only; child container entries were not examined.",
-    ],
+    limitations: [rootInventoryLimitation],
   };
 };

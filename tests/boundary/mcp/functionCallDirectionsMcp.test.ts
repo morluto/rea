@@ -1,3 +1,7 @@
+import {
+  fileIdentity,
+  fileSubjectDisplay,
+} from "../../fixtures/evidenceSubject.js";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterAll, expect, it } from "vitest";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
@@ -12,14 +16,12 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 
 const observe = (relationshipCoverage: RelationshipCoverage) => {
   const template = FUNCTION_COMPARISON_EXAMPLE.left;
-  if (template.subject === null)
-    throw new Error("Expected artifact-bound fixture");
   const dossier = functionDossierSchema.parse(template.normalized_result);
   return createEvidence(
     {
-      path: template.subject.local_path,
-      sha256: template.subject.digest.sha256,
-      format: template.subject.format,
+      path: fileSubjectDisplay(template.subject).local_path,
+      sha256: fileIdentity(template.subject).sha256,
+      format: fileIdentity(template.subject).format,
     },
     template.provider,
     {
@@ -36,7 +38,7 @@ const observe = (relationshipCoverage: RelationshipCoverage) => {
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
 
-const profiles = ["full", "compact"] as const;
+const profiles = ["compact"] as const;
 it.each(profiles)("preserves directional gaps (%s)", async (profile) => {
   const session = createTestBinarySession(() => {
     throw new Error("Offline call paths must not launch a provider");
@@ -54,9 +56,12 @@ it.each(profiles)("preserves directional gaps (%s)", async (profile) => {
   try {
     await server.connect(serverTransport);
     await client.connect(clientTransport);
-    const advertised = (await client.listTools()).tools.find(
-      ({ name }) => name === "build_call_path",
+    const { tools } = await client.listTools();
+    const callees = tools.find(({ name }) => name === "procedure_callees");
+    expect(callees?.description).toContain(
+      "relationship_coverage.discovery.callees.status",
     );
+    const advertised = tools.find(({ name }) => name === "build_call_path");
     if (advertised === undefined)
       throw new Error("Missing build_call_path contract");
     const ajv = schemaValidation.assertions;
@@ -116,14 +121,10 @@ it.each(profiles)("preserves directional gaps (%s)", async (profile) => {
             },
           ],
         };
-        if (profile === "full")
-          expect(ajv.validate(advertised.inputSchema, malformed)).toBe(false);
         const rejected = await client.callTool({
           name: "build_call_path",
           arguments: malformed,
         });
-        // Source admission belongs to the Evidence owner in both profiles;
-        // malformed supplied records fail integrity instead of SDK validation.
         expect(parseMcpToolError(rejected)).toMatchObject({
           error: {
             code: "evidence_integrity_mismatch",
@@ -156,7 +157,6 @@ it.each(profiles)("preserves directional gaps (%s)", async (profile) => {
           ]),
         },
       });
-      // Each scenario owns its Evidence and residual-unknown ledger.
       const closed = await session.close();
       if (!closed.ok) throw closed.error;
     }

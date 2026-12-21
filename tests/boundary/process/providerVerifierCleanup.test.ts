@@ -28,7 +28,6 @@ const cases = (["frida", "jeb"] as const).flatMap((provider) =>
   })),
 );
 
-/** Copy the actual script; substitute only the engine-facing module boundary. */
 const verifierFixture = async (provider: Provider) => {
   const root = await createTestTempDirectory("rea-provider-verifier-cleanup-");
   const temporary = join(root, "temporary");
@@ -41,10 +40,16 @@ const verifierFixture = async (provider: Provider) => {
     new URL(`../../../scripts/verify-${provider}.mjs`, import.meta.url),
     script,
   );
-  await copyFile(
-    new URL("../../../scripts/lib/verifier-cleanup.mjs", import.meta.url),
-    join(root, "scripts", "lib", "verifier-cleanup.mjs"),
-  );
+  for (const library of [
+    "verifier-cleanup.mjs",
+    "verifier-fixture.mjs",
+    "canonical-temporary-directory.mjs",
+    "verifier-source-loader.mjs",
+  ])
+    await copyFile(
+      new URL(`../../../scripts/lib/${library}`, import.meta.url),
+      join(root, "scripts", "lib", library),
+    );
   const closeBody = `
     await appendFile(process.env.REA_TEST_VERIFIER_CLOSE_LOG, "${provider}\\n");
     if (process.env.REA_TEST_VERIFIER_CLOSE_FAIL === "1")
@@ -103,8 +108,8 @@ export const createJebAnalysisProvider = () => ({
 `,
     );
     await writeFile(
-      join(root, "dist", "application", "jeb", "JebAnalysisService.js"),
-      `export class JebAnalysisService {
+      join(root, "dist", "application", "ProviderOperationServices.js"),
+      `export const createJebAnalysisService = () => ({
   async execute(operation) {
     ${primaryBody}
     const result = {
@@ -115,8 +120,8 @@ export const createJebAnalysisProvider = () => ({
     }[operation];
     if (result === undefined) throw new Error("Unexpected simulated operation: " + operation);
     return { ok: true, value: { normalized_result: result } };
-  }
-}
+  },
+});
 `,
     );
   }
@@ -124,8 +129,6 @@ export const createJebAnalysisProvider = () => ({
   return { root, script, temporary, closeLog: join(root, "close.log") };
 };
 
-// These are simulated provider outcomes exercising real verifier orchestration;
-// they establish no Frida instrumentation or JEB engine behavior.
 processTest.for(cases)(
   "$provider verifier preserves primary=$primary with closeFails=$closeFails",
   async ({ provider, primary, closeFails }, { processes }) => {
@@ -149,7 +152,6 @@ processTest.for(cases)(
           REA_TEST_VERIFIER_CLOSE_FAIL: closeFails ? "1" : "0",
           REA_TEST_VERIFIER_CLOSE_LOG: fixture.closeLog,
         },
-        timeoutMs: 10_000,
       },
     );
 

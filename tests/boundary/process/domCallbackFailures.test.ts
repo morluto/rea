@@ -41,8 +41,6 @@ processTest(
         api: "readiness",
       },
     ];
-    // Execute the real classic scripts with controlled DOM/bridge seams. This
-    // covers discarded event returns, not a live Electron or browser runtime.
     const source = `
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -88,23 +86,19 @@ for (const scenario of ${JSON.stringify(cases)}) {
   }
 }
 `;
-    const result = await processes.run(
-      process.execPath,
-      [
-        "--unhandled-rejections=strict",
-        "--input-type=module",
-        "--eval",
-        source,
-      ],
-      { timeoutMs: 10_000 },
-    );
+    const result = await processes.run(process.execPath, [
+      "--unhandled-rejections=strict",
+      "--input-type=module",
+      "--eval",
+      source,
+    ]);
     expect(result.signal, result.stderr).toBeNull();
     expect(result.exitCode, result.stderr).toBe(0);
   },
 );
 
 processTest(
-  "theme translation failure preserves the applied base theme and hides the toggle",
+  "theme translation failure keeps the toggle usable with fallback labels",
   async ({ processes }) => {
     const failureRoot = await createTestTempDirectory("rea-theme-failure-");
     const successRoot = await createTestTempDirectory("rea-theme-success-");
@@ -140,12 +134,15 @@ for (const [directory, fails] of ${JSON.stringify([
     ])}) {
   const errors = [], listeners = new Map(), clicks = new Map(), writes = [];
   const root = { dataset: {} }, meta = { content: "" };
-  let ready, finish, hidden = true;
+  let ready, finish, hidden = false;
   const settled = new Promise((resolve) => { finish = resolve; });
   const button = {
     get hidden() { return hidden; },
-    set hidden(value) { hidden = value; if (!value) finish(); },
-    setAttribute(key, value) { this[key] = value; },
+    set hidden(value) { hidden = value; },
+    setAttribute(key, value) {
+      this[key] = value;
+      if (key === "aria-label" && value === "translated:Switch to light mode") finish();
+    },
     addEventListener(type, callback) { clicks.set(type, callback); },
   };
   const path = join(directory, "theme.js");
@@ -156,14 +153,13 @@ for (const [directory, fails] of ${JSON.stringify([
     document: {
       documentElement: root,
       querySelector(selector) {
-        if (selector === 'meta[name="theme-color"]') return meta;
+        if (selector === 'meta[name="theme-color" i]') return meta;
         assert.equal(selector, "[data-theme-toggle]"); return button;
       },
       addEventListener(type, callback) { assert.equal(type, "DOMContentLoaded"); ready = callback; },
     },
     window: {
       localStorage: { getItem: () => null, setItem: (...values) => writes.push(values) },
-      matchMedia: () => ({ matches: true, addEventListener() {} }),
       addEventListener(type, callback) { listeners.set(type, callback); },
       dispatchEvent(event) { listeners.get(event.type)?.(event); },
     },
@@ -171,39 +167,30 @@ for (const [directory, fails] of ${JSON.stringify([
     console: { error: (...arguments_) => { errors.push(arguments_); finish(); } },
   });
   assert.equal(root.dataset.theme, "dark");
-  assert.equal(meta.content, "#1e1e2e");
-  assert.equal(hidden, true);
+  assert.equal(meta.content, "#0b0e11");
+  assert.equal(hidden, false);
   ready(); // No event dispatcher awaits this return value.
   await settled;
-  if (fails) {
-    assert.deepEqual(errors, [["Theme toggle initialization failed", globalThis.translationFailure]]);
-    assert.equal(hidden, true);
-    assert.equal(root.dataset.theme, "dark");
-    assert.equal(meta.content, "#1e1e2e");
-    assert.equal(clicks.size, 0);
-  } else {
-    assert.deepEqual(errors, []);
-    assert.equal(hidden, false);
-    assert.equal(button["aria-label"], "translated:Switch to light mode");
-    clicks.get("click")();
-    assert.equal(root.dataset.theme, "light");
-    assert.equal(meta.content, "#ffffff");
-    assert.equal(button["aria-label"], "translated:Switch to dark mode");
-    assert.deepEqual(writes, [["rea-theme", "light"]]);
-  }
+  assert.deepEqual(errors, fails ? [["Theme label translation failed", globalThis.translationFailure]] : []);
+  assert.equal(hidden, false);
+  assert.equal(root.dataset.theme, "dark");
+  assert.equal(meta.content, "#0b0e11");
+  const labelPrefix = fails ? "" : "translated:";
+  assert.equal(button["aria-label"], labelPrefix + "Switch to light mode");
+  clicks.get("click")(new Event("click", { cancelable: true }));
+  assert.equal(root.dataset.theme, "light");
+  assert.equal(meta.content, "#ffffff");
+  assert.equal(button["aria-label"], labelPrefix + "Switch to dark mode");
+  assert.deepEqual(writes, [["rea-theme", "light"]]);
 }
 `;
-    const result = await processes.run(
-      process.execPath,
-      [
-        "--experimental-vm-modules",
-        "--unhandled-rejections=strict",
-        "--input-type=module",
-        "--eval",
-        source,
-      ],
-      { timeoutMs: 10_000 },
-    );
+    const result = await processes.run(process.execPath, [
+      "--experimental-vm-modules",
+      "--unhandled-rejections=strict",
+      "--input-type=module",
+      "--eval",
+      source,
+    ]);
     expect(result.signal, result.stderr).toBeNull();
     expect(result.exitCode, result.stderr).toBe(0);
   },

@@ -1,15 +1,16 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { writeFile } from "node:fs/promises";
+import { isAbsolute, join, relative } from "node:path";
 import { expect, it } from "vitest";
 import type { DeviceManager } from "frida";
 
 import { createCli } from "../../../src/cli.js";
 import { FRIDA_TOOL_CONTRACTS } from "../../../src/contracts/fridaToolContracts.js";
-import type { FridaInstrumentationPort } from "../../../src/application/frida/FridaInstrumentationPort.js";
+import type { FridaInstrumentationPort } from "../../../src/ports/frida/FridaInstrumentationPort.js";
 import { AnalysisCapabilityUnavailableError } from "../../../src/domain/analysisErrorCore.js";
 import { FridaInstrumentationManager } from "../../../src/frida/FridaInstrumentationManager.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+// distinct-adapter: CLI checks one-shot Frida target/script/duration/remote option mapping, selected capture limits, spawn argument forwarding and invalid UTF-8 script-file identity. MCP boundary checks discovery failure remote-address retention without authentication, status summaries with complete retained Evidence and paged process discovery under changing enumeration order.
 
 it.each([
   {
@@ -107,14 +108,19 @@ it.each([
   });
 });
 
-it.each([false, true])(
-  "preserves canonical process discovery when CLI cleanup fails: %s",
-  async (cleanupFails) => {
+it.each([
+  { paging: false, cleanupFails: false },
+  { paging: false, cleanupFails: true },
+  { paging: true, cleanupFails: false },
+  { paging: true, cleanupFails: true },
+])(
+  "preserves CLI process discovery (paging: $paging, cleanup failed: $cleanupFails)",
+  async ({ paging, cleanupFails }) => {
     const provider: FridaInstrumentationPort =
       new FridaInstrumentationManager();
     const processes = [
-      { pid: 0, name: "idle", identifier: null },
       { pid: 71, name: "target", identifier: "example.target" },
+      { pid: 0, name: "idle", identifier: null },
     ];
     provider.listProcesses = async (selector) => {
       expect(selector).toEqual({ deviceId: "chosen-device" });
@@ -132,7 +138,13 @@ it.each([false, true])(
     };
     let stdout = "";
     await createCli({}, undefined, provider).serve(
-      ["list-frida-processes", "--device-id", "chosen-device", "--json"],
+      [
+        "list-frida-processes",
+        "--device-id",
+        "chosen-device",
+        ...(paging ? ["--offset", "1", "--limit", "20000"] : []),
+        "--json",
+      ],
       {
         env: {},
         exit: () => {},
@@ -143,7 +155,10 @@ it.each([false, true])(
     );
     const expected = {
       device_id: "chosen-device",
-      processes,
+      processes: paging
+        ? [{ pid: 71, name: "target", identifier: "example.target" }]
+        : processes,
+      ...(paging ? { total_processes: 2, truncated: true } : {}),
       cleanup_error: "earlier endpoint cleanup diagnostic",
     };
     if (cleanupFails)
@@ -311,9 +326,51 @@ it("maps one-shot Frida CLI target, script, duration, and remote options", async
       },
     },
   );
-  expect(exitCode).not.toBe(0);
+  expect(JSON.parse(stdout)).toMatchObject({
+    code: "invalid_request",
+    details: {
+      operation: "list_frida_devices",
+      issues: [{ path: ["remote", "address"], reason: "missing_argument" }],
+    },
+  });
   expect(calls).toHaveLength(3);
   expect(stdout).not.toContain("synthetic-secret-token");
+});
+
+it("records only the capture limit the caller selected and returns its Evidence", async () => {
+  const { calls, provider } = createFridaRecorder();
+  const cli = createCli({}, undefined, provider);
+  let stdout = "";
+  let exitCode = 0;
+  await cli.serve(
+    [
+      "instrument-with-frida",
+      "attach",
+      "71",
+      "--script",
+      "send(1)",
+      "--capture-json-nodes",
+      "100",
+      "--duration-ms",
+      "0",
+      "--json",
+    ],
+    {
+      env: {},
+      exit: (code) => {
+        exitCode = code;
+      },
+      stdout: (text) => {
+        stdout += text;
+      },
+    },
+  );
+  expect(exitCode, stdout).toBe(0);
+  const result = FRIDA_TOOL_CONTRACTS.find(
+    (contract) => contract.name === "instrument_with_frida",
+  )!.outputSchema.parse(JSON.parse(stdout));
+  expect(result.parameters.capture_limits).toStrictEqual({ json_nodes: 100 });
+  expect(calls[0]).toMatchObject({ operation: "start" });
 });
 
 it("forwards every selected spawn argument through the CLI and shared service", async () => {
@@ -369,7 +426,7 @@ it("forwards every selected spawn argument through the CLI and shared service", 
 });
 
 it("keeps Frida script-file identity in original bytes when UTF-8 decoding replaces invalid bytes", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "rea-frida-script-identity-"));
+  const directory = await createTestTempDirectory("rea-frida-script-identity-");
   const files = [
     {
       name: "ff.js",
@@ -391,104 +448,110 @@ it("keeps Frida script-file identity in original bytes when UTF-8 decoding repla
       bytes: Buffer.from("// ordinary ASCII\nsend(1);", "ascii"),
     },
   ];
-  try {
-    await Promise.all(
-      files.map(({ name, bytes }) => writeFile(join(directory, name), bytes)),
-    );
-    const loadedSources: string[] = [];
-    const deviceManager = {
-      async getDeviceById() {
-        return {
-          id: "local",
-          name: "Fixture device",
-          type: "local",
-          async getProcessByPid(pid: number) {
-            return { pid, name: "fixture" };
-          },
-          async attach() {
-            let detached = false;
-            return {
-              pid: 71,
-              detached: { connect() {}, disconnect() {} },
-              isDetached: () => detached,
-              async detach() {
-                detached = true;
-              },
-              async createScript(source: string) {
-                loadedSources.push(source);
-                return {
-                  message: { connect() {}, disconnect() {} },
-                  async load() {},
-                  async unload() {},
-                };
-              },
-            };
-          },
-        };
-      },
-    } as unknown as DeviceManager;
+  await Promise.all(
+    files.map(({ name, bytes }) => writeFile(join(directory, name), bytes)),
+  );
+  const loadedSources: string[] = [];
+  const deviceManager = {
+    async getDeviceById() {
+      return {
+        id: "local",
+        name: "Fixture device",
+        type: "local",
+        async getProcessByPid(pid: number) {
+          return { pid, name: "fixture" };
+        },
+        async attach() {
+          let detached = false;
+          return {
+            pid: 71,
+            detached: { connect() {}, disconnect() {} },
+            isDetached: () => detached,
+            async detach() {
+              detached = true;
+            },
+            async createScript(source: string) {
+              loadedSources.push(source);
+              return {
+                message: { connect() {}, disconnect() {} },
+                async load() {},
+                async unload() {},
+              };
+            },
+          };
+        },
+      };
+    },
+  } as unknown as DeviceManager;
 
-    for (const { name } of files) {
-      const provider = new FridaInstrumentationManager({ deviceManager });
-      let stdout = "";
-      let exitCode = 0;
-      await createCli({}, undefined, provider).serve(
-        [
-          "instrument-with-frida",
-          "attach",
-          "71",
-          "--script-file",
-          join(directory, name),
-          "--duration-ms",
-          "0",
-          "--json",
-        ],
-        {
-          env: {},
-          exit: (code) => {
-            exitCode = code;
-          },
-          stdout: (text) => {
-            stdout += text;
+  for (const { name } of files) {
+    const relativeSpelling = relative(process.cwd(), join(directory, name));
+    if (name === "ascii.js" && process.platform !== "win32")
+      expect(isAbsolute(relativeSpelling)).toBe(false);
+    const scriptFile =
+      name === "ascii.js" && !isAbsolute(relativeSpelling)
+        ? relativeSpelling
+        : join(directory, name);
+    const provider = new FridaInstrumentationManager({ deviceManager });
+    let stdout = "";
+    let exitCode = 0;
+    await createCli({}, undefined, provider).serve(
+      [
+        "instrument-with-frida",
+        "attach",
+        "71",
+        "--script-file",
+        scriptFile,
+        "--duration-ms",
+        "0",
+        "--json",
+      ],
+      {
+        env: {},
+        exit: (code) => {
+          exitCode = code;
+        },
+        stdout: (text) => {
+          stdout += text;
+        },
+      },
+    );
+    expect(exitCode).toBe(0);
+    const output = JSON.parse(stdout) as {
+      readonly normalized_result: { readonly source_path: string };
+    };
+    expect(isAbsolute(output.normalized_result.source_path)).toBe(true);
+    const bytes = files.find((file) => file.name === name)?.bytes;
+    if (bytes === undefined) throw new Error(`Missing fixture ${name}`);
+    const decodedSource = bytes.toString("utf8");
+    expect(loadedSources.at(-1)).toBe(decodedSource);
+    const rawDigest = createHash("sha256").update(bytes).digest("hex");
+    const loadedSourceDigest = createHash("sha256")
+      .update(decodedSource, "utf8")
+      .digest("hex");
+    const outputText = JSON.stringify(output);
+    if (name === "ff.js" || name === "fe.js") {
+      expect(rawDigest).not.toBe(loadedSourceDigest);
+      expect(output).toMatchObject({
+        normalized_result: { source_sha256: rawDigest },
+        raw_result: {
+          source_representation: {
+            encoding: "utf8",
+            decoding: "replacement",
+            loaded_source_sha256: loadedSourceDigest,
           },
         },
-      );
-      expect(exitCode).toBe(0);
-      const output: unknown = JSON.parse(stdout);
-      const bytes = files.find((file) => file.name === name)?.bytes;
-      if (bytes === undefined) throw new Error(`Missing fixture ${name}`);
-      const decodedSource = bytes.toString("utf8");
-      expect(loadedSources.at(-1)).toBe(decodedSource);
-      const rawDigest = createHash("sha256").update(bytes).digest("hex");
-      const loadedSourceDigest = createHash("sha256")
-        .update(decodedSource, "utf8")
-        .digest("hex");
-      const outputText = JSON.stringify(output);
-      if (name === "ff.js" || name === "fe.js") {
-        expect(rawDigest).not.toBe(loadedSourceDigest);
-        expect(output).toMatchObject({
-          normalized_result: { source_sha256: rawDigest },
-          raw_result: {
-            source_representation: {
-              encoding: "utf8",
-              decoding: "replacement",
-              loaded_source_sha256: loadedSourceDigest,
-            },
-          },
-          limitations: expect.arrayContaining([
-            expect.stringMatching(/replacement|original bytes/iu),
-          ]),
-        });
-      } else {
-        expect(output).toMatchObject({
-          normalized_result: { source_sha256: rawDigest },
-        });
-        expect(outputText).not.toContain("source_representation");
-      }
-      await provider.closeAll();
+        limitations: expect.arrayContaining([
+          expect.stringMatching(/replacement|original bytes/iu),
+        ]),
+      });
+    } else {
+      expect(output).toMatchObject({
+        normalized_result: { source_sha256: rawDigest },
+      });
+      expect(outputText).not.toContain("source_representation");
     }
-  } finally {
-    await rm(directory, { recursive: true, force: true });
+    await provider.closeAll();
   }
 });
 
@@ -587,6 +650,54 @@ it("preserves observed devices when CLI provider cleanup fails", async () => {
   });
 });
 
+it("forwards spawn arguments spelled like REA's own flags", async () => {
+  const { calls, provider } = createFridaRecorder();
+  const values = [
+    "--version",
+    "--help",
+    "-h",
+    "--schema",
+    "--json",
+    "--timings",
+    "--update",
+  ];
+  let stdout = "";
+  let exitCode = 0;
+  await createCli({}, undefined, provider).serve(
+    [
+      "instrument-with-frida",
+      "spawn",
+      "fixture-program",
+      "--script",
+      "send(1)",
+      ...values.flatMap((value) => ["--argument", value]),
+      "--duration-ms",
+      "0",
+      "--json",
+    ],
+    {
+      env: {},
+      exit: (code) => {
+        exitCode = code;
+      },
+      stdout: (text) => {
+        stdout += text;
+      },
+    },
+  );
+  expect(exitCode, stdout).toBe(0);
+  expect(JSON.parse(stdout)).toMatchObject({
+    operation: "instrument_with_frida",
+    parameters: { mode: "spawn", argv: values },
+  });
+  expect(calls).toContainEqual(
+    expect.objectContaining({
+      operation: "start",
+      input: expect.objectContaining({ argv: values }),
+    }),
+  );
+});
+
 it.each([
   [
     ["attach", "71", "--script", "send(1)", "--argument", ""],
@@ -646,53 +757,43 @@ it.each([
 );
 
 it("advances each Frida script source to the attach target error without attaching or spawning", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "rea-frida-script-source-"));
+  const directory = await createTestTempDirectory("rea-frida-script-source-");
   const scriptPath = join(directory, "source.js");
-  try {
-    await writeFile(scriptPath, "send(1);\n");
-    for (const scriptArguments of [
-      ["--script", "send(1)"],
-      ["--script-file", scriptPath],
-    ]) {
-      let starts = 0;
-      const provider = {
-        async startSession() {
-          starts += 1;
-          throw new Error("Frida must not attach or spawn for an invalid PID");
+  await writeFile(scriptPath, "send(1);\n");
+  for (const scriptArguments of [
+    ["--script", "send(1)"],
+    ["--script-file", scriptPath],
+  ]) {
+    let starts = 0;
+    const provider = {
+      async startSession() {
+        starts += 1;
+        throw new Error("Frida must not attach or spawn for an invalid PID");
+      },
+    } as unknown as FridaInstrumentationPort;
+    let stdout = "";
+    await createCli({}, undefined, provider).serve(
+      ["instrument-with-frida", "attach", "abc", ...scriptArguments, "--json"],
+      {
+        env: {},
+        exit: () => undefined,
+        stdout: (text) => {
+          stdout += text;
         },
-      } as unknown as FridaInstrumentationPort;
-      let stdout = "";
-      await createCli({}, undefined, provider).serve(
-        [
-          "instrument-with-frida",
-          "attach",
-          "abc",
-          ...scriptArguments,
-          "--json",
-        ],
-        {
-          env: {},
-          exit: () => undefined,
-          stdout: (text) => {
-            stdout += text;
+      },
+    );
+    expect(JSON.parse(stdout)).toMatchObject({
+      code: "invalid_request",
+      details: {
+        issues: [
+          {
+            path: ["target"],
+            reason: "invalid_value",
+            message: "attach mode needs a positive integer process ID.",
           },
-        },
-      );
-      expect(JSON.parse(stdout)).toMatchObject({
-        code: "invalid_request",
-        details: {
-          issues: [
-            {
-              path: ["target"],
-              reason: "invalid_value",
-              message: "attach mode needs a positive integer process ID.",
-            },
-          ],
-        },
-      });
-      expect(starts).toBe(0);
-    }
-  } finally {
-    await rm(directory, { recursive: true, force: true });
+        ],
+      },
+    });
+    expect(starts).toBe(0);
   }
 });

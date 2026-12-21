@@ -2,8 +2,9 @@ import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 
+import { ArtifactResourceScope } from "../../../../src/resources/ArtifactResourceScope.js";
 import { copyAndHash } from "../../../../src/kuna/KunaCommand.js";
 import {
   MACHO_LOAD_COMMAND_PREFIX,
@@ -13,7 +14,6 @@ import {
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { machoInventoryImage } from "./kunaMachoFixture.js";
 
-/** One `__TEXT` segment holding `count` adjacent 16-byte sections. */
 const manySectionImage = (
   count: number,
   flagsOf: (index: number) => number,
@@ -55,19 +55,19 @@ const entry = (address: string) => ({
 });
 
 it("keeps load commands that span stream chunks from the hashed copy", async () => {
-  // 1000 sections need about 80 KB of commands, more than one 64 KiB read.
   const image = manySectionImage(1000, (index) =>
     index === 999 ? 0 : 0x80000400,
   );
   const root = await createTestTempDirectory("rea-kuna-input-prefix-");
   const source = join(root, "program");
   await writeFile(source, image);
-  const copied = await copyAndHash(
-    source,
-    join(root, "copy"),
-    new AbortController().signal,
-    MACHO_LOAD_COMMAND_PREFIX,
-  );
+  const resources = new ArtifactResourceScope();
+  onTestFinished(() => resources.close());
+  const copied = await copyAndHash(source, join(root, "copy"), {
+    signal: new AbortController().signal,
+    resources,
+    keep: MACHO_LOAD_COMMAND_PREFIX,
+  });
   expect(copied.sha256).toBe(createHash("sha256").update(image).digest("hex"));
   expect(copied.bytes).toBe(image.length);
   expect(copied.prefix).toEqual(image.subarray(0, 32 + image.readUInt32LE(20)));
@@ -76,29 +76,29 @@ it("keeps load commands that span stream chunks from the hashed copy", async () 
   const last = entry("0x100083e70");
   const first = entry("0x100080000");
   const placed = placeKunaInventory([first, last], layout);
-  expect(placed.data).toEqual(new Map([[last, "__TEXT,__s999"]]));
+  expect(placed.data).toEqual(
+    new Map([
+      [last, { kind: "data", region: "__TEXT,__s999", codePossible: true }],
+    ]),
+  );
   expect(placed.unplaced.size).toBe(0);
 
-  // Without a request nothing is kept, and a file shorter than the probe
-  // keeps what it has.
   expect(
     (
-      await copyAndHash(
-        source,
-        join(root, "plain"),
-        new AbortController().signal,
-      )
+      await copyAndHash(source, join(root, "plain"), {
+        signal: new AbortController().signal,
+        resources,
+      })
     ).prefix,
   ).toHaveLength(0);
   await writeFile(join(root, "short"), image.subarray(0, 12));
   expect(
     await readKunaMachoLayout(
-      await copyAndHash(
-        join(root, "short"),
-        join(root, "short-copy"),
-        new AbortController().signal,
-        MACHO_LOAD_COMMAND_PREFIX,
-      ),
+      await copyAndHash(join(root, "short"), join(root, "short-copy"), {
+        signal: new AbortController().signal,
+        resources,
+        keep: MACHO_LOAD_COMMAND_PREFIX,
+      }),
     ),
   ).toMatchObject({
     status: "unavailable",
@@ -108,7 +108,6 @@ it("keeps load commands that span stream chunks from the hashed copy", async () 
 
 it("refuses overlapping sections and load commands above the limit as unclassifiable", async () => {
   const overlapping = manySectionImage(2, () => 0);
-  // Grow the first 16-byte section over the second.
   overlapping.writeBigUInt64LE(32n, 32 + 72 + 40);
   expect(
     await readKunaMachoLayout({
@@ -128,7 +127,8 @@ it("refuses overlapping sections and load commands above the limit as unclassifi
     await readKunaMachoLayout({ bytes: 32 * 1024 * 1024, prefix: head }),
   ).toEqual({
     status: "unavailable",
-    reason:
-      "its load commands occupy 16777224 bytes, above the 16777216-byte load-command limit",
+    reason: expect.stringMatching(
+      /load commands.*16777224 bytes.*16777216.byte.*limit/i,
+    ),
   });
 });

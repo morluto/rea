@@ -1,11 +1,10 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import type { Readable } from "node:stream";
+import { buffer } from "node:stream/consumers";
 
 import { expect, it } from "vitest";
 
-import { ArtifactReaderFailure } from "./ArtifactReader.js";
 import { UImageArtifactReader } from "./UImageArtifactReader.js";
+import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
+import { recognizeArtifactFormat } from "../domain/artifactFormatRecognition.js";
 import { buildMultiPayload, buildUImage } from "../../tests/fixtures/uimage.js";
 import {
   parseMultiImageTable,
@@ -14,21 +13,12 @@ import {
   UIMAGE_MAGIC,
 } from "../domain/uimageFormat.js";
 import { classifyArtifactBytesAtPath } from "../../tests/fixtures/artifactClassification.js";
-import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
+import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
 
-const collect = async (stream: Readable): Promise<Buffer> => {
-  const chunks: Buffer[] = [];
-  for await (const chunk of stream) chunks.push(chunk as Buffer);
-  return Buffer.concat(chunks);
-};
-
-const writeCarrier = async (name: string, bytes: Buffer): Promise<string> => {
-  const directory = await createTestTempDirectory("rea-uimage-");
-  const path = join(directory, name);
-  await writeFile(path, bytes);
-  return path;
-};
+const writeCarrier = (name: string, bytes: Buffer): Promise<string> =>
+  createTestTempFile("rea-uimage-", name, bytes);
 
 it("parses header facts with raw and named fields", () => {
   const bytes = buildUImage({
@@ -110,6 +100,19 @@ it("rejects a bad magic and a bad header CRC", () => {
   expect(parsed.ok).toBe(false);
   if (!parsed.ok)
     expect(parsed.error.message).toContain("header CRC32 mismatch");
+});
+
+it("reports a short uImage header as truncated with its extent", () => {
+  const parsed = parseUImageHeaderFields(buildUImage().subarray(0, 12));
+  expect(parsed).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "UImageTruncatedFailure",
+      availableBytes: 12,
+      requiredBytes: UIMAGE_HEADER_SIZE,
+      message: "uImage header is truncated: 12 bytes, expected 64",
+    },
+  });
 });
 
 it("splits a multi-image size table and rejects malformed tables", () => {
@@ -199,15 +202,35 @@ it("inventories a kernel image with its stored payload", async () => {
   });
   const reader = new UImageArtifactReader(path);
   try {
-    const entries = [];
-    for await (const item of reader.entries()) entries.push(item);
+    const entries = await collectEntries(reader);
     expect(entries).toHaveLength(1);
-    expect(
-      (await collect(await reader.open(entries[0]!))).equals(payload),
-    ).toBe(true);
+    expect((await buffer(await reader.open(entries[0]!))).equals(payload)).toBe(
+      true,
+    );
   } finally {
     await reader.close();
   }
+});
+
+it("keeps coverage unknown when bytes follow the declared payload", async () => {
+  const payload = Buffer.from("kernel-bytes");
+  const image = buildUImage({ type: 2, payload });
+  const appended = Buffer.from("appended-rootfs");
+  const path = await writeCarrier(
+    "uimage-appended",
+    Buffer.concat([image, appended]),
+  );
+  const snapshot = await scanCanonicalArtifactInventory(path);
+  expect(snapshot.manifest.root_format).toBe("uimage");
+  expect(
+    snapshot.occurrences
+      .filter((row) => row.logical_path !== ".")
+      .map((row) => [row.logical_path, row.declared_size]),
+  ).toEqual([["payload.bin", payload.length]]);
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations).toContain(
+    `${String(appended.length)} byte(s) after the uImage payload, starting at offset ${String(image.length)}, were not exposed as entries.`,
+  );
 });
 
 it("splits multi images and keeps compressed payloads as stored", async () => {
@@ -217,7 +240,7 @@ it("splits multi images and keeps compressed payloads as stored", async () => {
     "uimage-multi",
     buildUImage({
       type: 4,
-      name: "multi",
+      name: "multi-test",
       payload: buildMultiPayload([partA, partB]),
     }),
   );
@@ -226,13 +249,13 @@ it("splits multi images and keeps compressed payloads as stored", async () => {
   const root = snapshot.occurrences.find((row) => row.logical_path === ".");
   expect(root?.format_metadata).toMatchObject({
     type_name: "multi",
+    name: "multi-test",
     sub_image_count: 2,
   });
   expect(snapshot.limitations.join(" ")).toContain("size table");
   const reader = new UImageArtifactReader(multi);
   try {
-    const entries = [];
-    for await (const item of reader.entries()) entries.push(item);
+    const entries = await collectEntries(reader);
     expect(entries.map((item) => item.path).sort()).toEqual([
       "image-0.bin",
       "image-1.bin",
@@ -240,17 +263,17 @@ it("splits multi images and keeps compressed payloads as stored", async () => {
     ]);
     const byPath = new Map(entries.map((item) => [item.path, item]));
     expect(
-      (await collect(await reader.open(byPath.get("image-0.bin")!))).equals(
+      (await buffer(await reader.open(byPath.get("image-0.bin")!))).equals(
         partA,
       ),
     ).toBe(true);
     expect(
-      (await collect(await reader.open(byPath.get("image-1.bin")!))).equals(
+      (await buffer(await reader.open(byPath.get("image-1.bin")!))).equals(
         partB,
       ),
     ).toBe(true);
     expect(
-      (await collect(await reader.open(byPath.get("payload.bin")!))).equals(
+      (await buffer(await reader.open(byPath.get("payload.bin")!))).equals(
         buildMultiPayload([partA, partB]),
       ),
     ).toBe(true);
@@ -270,10 +293,9 @@ it("splits multi images and keeps compressed payloads as stored", async () => {
   ).toMatchObject({ compression_name: "gzip" });
   const gzipReader = new UImageArtifactReader(gzip);
   try {
-    const entries = [];
-    for await (const item of gzipReader.entries()) entries.push(item);
+    const entries = await collectEntries(gzipReader);
     expect(
-      (await collect(await gzipReader.open(entries[0]!))).equals(gzipPayload),
+      (await buffer(await gzipReader.open(entries[0]!))).equals(gzipPayload),
     ).toBe(true);
   } finally {
     await gzipReader.close();
@@ -281,8 +303,6 @@ it("splits multi images and keeps compressed payloads as stored", async () => {
 });
 
 it("splits a script image's size table like a multi image", async () => {
-  // mkimage writes the multi-file size table for scripts too, and U-Boot's
-  // `source` skips it: "scripts are just multi-image files with one component".
   const script = Buffer.from("setenv bootargs console=ttyS0\nbootz\n");
   const payload = buildMultiPayload([script]);
   const path = await writeCarrier(
@@ -298,17 +318,16 @@ it("splits a script image's size table like a multi image", async () => {
   expect(snapshot.limitations.join(" ")).toContain("size table");
   const reader = new UImageArtifactReader(path);
   try {
-    const entries = [];
-    for await (const item of reader.entries()) entries.push(item);
+    const entries = await collectEntries(reader);
     const byPath = new Map(entries.map((item) => [item.path, item]));
     expect([...byPath.keys()].sort()).toEqual(["image-0.bin", "payload.bin"]);
     expect(
-      (await collect(await reader.open(byPath.get("image-0.bin")!))).equals(
+      (await buffer(await reader.open(byPath.get("image-0.bin")!))).equals(
         script,
       ),
     ).toBe(true);
     expect(
-      (await collect(await reader.open(byPath.get("payload.bin")!))).equals(
+      (await buffer(await reader.open(byPath.get("payload.bin")!))).equals(
         payload,
       ),
     ).toBe(true);
@@ -317,9 +336,8 @@ it("splits a script image's size table like a multi image", async () => {
   }
 });
 
-it("fails closed on corrupt CRCs, truncation, and bad size tables", async () => {
-  const cases: [string, Buffer, RegExp][] = [
-    ["data CRC", buildUImage({ corruptDataCrc: true }), /data CRC32 mismatch/u],
+it("fails closed on corrupt header CRC, truncation, and default-policy data CRC mismatch", async () => {
+  const formatCases: [string, Buffer, RegExp][] = [
     [
       "header CRC",
       buildUImage({ corruptHeaderCrc: true }),
@@ -328,28 +346,85 @@ it("fails closed on corrupt CRCs, truncation, and bad size tables", async () => 
     [
       "truncated payload",
       buildUImage({ payload: Buffer.from("twelve-bytes") }).subarray(0, 70),
-      /truncated/u,
-    ],
-    [
-      "multi table without terminator",
-      buildUImage({
-        type: 4,
-        payload: Buffer.from([0, 0, 0, 3, 0x61, 0x62, 0x63]),
-      }),
-      /no zero terminator/u,
-    ],
-    [
-      "script without size table",
-      buildUImage({ type: 6, payload: Buffer.from("echo hi\n") }),
-      /no zero terminator/u,
+      /^uImage is truncated:/u,
     ],
   ];
-  for (const [label, bytes, pattern] of cases) {
+  for (const [label, bytes, pattern] of formatCases) {
     const path = await writeCarrier(
       `uimage-bad-${label.replaceAll(" ", "-")}`,
       bytes,
     );
     await expect(scanCanonicalArtifactInventory(path)).rejects.toThrow(pattern);
+  }
+
+  const badDataCrcPath = await writeCarrier(
+    "uimage-bad-data-crc",
+    buildUImage({ corruptDataCrc: true }),
+  );
+  await expect(
+    scanCanonicalArtifactInventory(badDataCrcPath),
+  ).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "declared-digest",
+    details: {
+      logicalPath: ".",
+      algorithm: "crc32",
+    },
+  });
+
+  const continued = await scanCanonicalArtifactInventory(badDataCrcPath, {
+    integrity: "record-and-continue",
+  });
+  expect(continued.manifest.root_format).toBe("uimage");
+  expect(
+    continued.occurrences.find((row) => row.logical_path === ".")
+      ?.format_metadata,
+  ).toMatchObject({ kind: "uimage", crc_verified: false });
+  expect(
+    continued.occurrences.find((row) => row.logical_path === "payload.bin"),
+  ).toBeDefined();
+  expect(continued.integrity_contradictions).toEqual([
+    expect.objectContaining({
+      logical_path: ".",
+      algorithm: "crc32",
+    }),
+  ]);
+});
+
+it("fails closed under default policy and retains payload.bin under record-and-continue on malformed multi/script size tables", async () => {
+  const cases: [string, Buffer][] = [
+    [
+      "multi-table-without-terminator",
+      buildUImage({
+        type: 4,
+        payload: Buffer.from([0, 0, 0, 3, 0x61, 0x62, 0x63]),
+      }),
+    ],
+    [
+      "script-without-size-table",
+      buildUImage({ type: 6, payload: Buffer.from("echo hi\n") }),
+    ],
+  ];
+  for (const [label, bytes] of cases) {
+    const path = await writeCarrier(`uimage-${label}`, bytes);
+    await expect(scanCanonicalArtifactInventory(path)).rejects.toThrow(
+      /no zero terminator/u,
+    );
+    const snapshot = await scanCanonicalArtifactInventory(path, {
+      integrity: "record-and-continue",
+    });
+    expect(snapshot.manifest.root_format).toBe("uimage");
+    expect(snapshot.coverage.status).toBe("unknown");
+    expect(snapshot.limitations.join(" ")).toContain("no zero terminator");
+    expect(
+      snapshot.occurrences.find((row) => row.logical_path === ".")
+        ?.format_metadata,
+    ).toMatchObject({ kind: "uimage", sub_image_count: 0, crc_verified: true });
+    expect(
+      snapshot.occurrences
+        .filter((row) => row.logical_path !== ".")
+        .map((row) => row.logical_path),
+    ).toEqual(["payload.bin"]);
   }
 });
 
@@ -360,10 +435,68 @@ it("rejects an entry that does not match its owning inventory", async () => {
     const entries = [];
     for await (const item of reader.entries()) entries.push(item);
     const forged = { ...entries[0]!, declaredSize: 999 };
-    await expect(reader.open(forged)).rejects.toBeInstanceOf(
-      ArtifactReaderFailure,
-    );
+    await expect(reader.open(forged)).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "entry-metadata",
+    });
+    const foreign = { ...entries[0]!, adapterKey: "foreign" };
+    await expect(reader.open(foreign)).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "foreign-entry",
+    });
   } finally {
     await reader.close();
   }
 });
+
+it("reports a uImage cut before the last signature byte as a truncated header", async () => {
+  const bytes = buildUImage().subarray(0, 3);
+  expect(classifyArtifactBytesAtPath("firmware.bin", bytes)).toEqual({
+    kind: "container",
+    format: "uimage",
+  });
+  const path = await writeCarrier("uimage-cut-signature", bytes);
+  expect(await parseBinaryTarget(path)).toMatchObject({
+    ok: true,
+    value: { kind: "archive", format: "uimage" },
+  });
+  const reader = new UImageArtifactReader(path);
+  try {
+    await expect(collectEntries(reader)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "uimage",
+        detail: "uImage header is truncated: 3 bytes, expected 64",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: 3, requiredBytes: UIMAGE_HEADER_SIZE },
+      },
+    });
+  } finally {
+    await reader.close();
+  }
+});
+
+it("keeps shorter and different uImage signature prefixes unrecognized", () => {
+  const image = buildUImage();
+  const otherLastByte = Buffer.from(image.subarray(0, 8));
+  otherLastByte[3] = 0x57;
+  for (const bytes of [image.subarray(0, 2), otherLastByte])
+    expect(classifyArtifactBytesAtPath("firmware.bin", bytes).format).toBe(
+      "file",
+    );
+});
+
+it.each([1, 2, 3])(
+  "keeps a %i-byte uImage signature prefix of a longer file unrecognized",
+  (length) => {
+    expect(
+      recognizeArtifactFormat({
+        prefix: buildUImage().subarray(0, length),
+        fileSize: UIMAGE_HEADER_SIZE,
+        espFlashLayout: false,
+      })?.format,
+    ).not.toBe("uimage");
+  },
+);

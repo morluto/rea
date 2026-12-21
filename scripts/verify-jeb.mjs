@@ -1,12 +1,15 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
-import { JebAnalysisService } from "../dist/application/jeb/JebAnalysisService.js";
+import { createJebAnalysisService } from "../dist/application/ProviderOperationServices.js";
 import { createJebAnalysisProvider } from "../dist/composition/jeb.js";
-import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
+import {
+  verifierFailureReasons,
+  withVerifierCleanup,
+} from "./lib/verifier-cleanup.mjs";
+import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 
 const run = promisify(execFile);
 
@@ -25,20 +28,22 @@ if (options.help) {
 }
 
 const provider = createJebAnalysisProvider(process.env);
-const service = new JebAnalysisService(provider);
+const service = createJebAnalysisService(provider);
+let fixture;
 let fixtureDirectory;
 try {
   const report = await withVerifierCleanup(async () => {
-    fixtureDirectory = await mkdtemp(join(tmpdir(), "rea-jeb-"));
+    fixture = await VerifierFixture.open({
+      prefix: "rea-jeb-",
+      private: false,
+    });
+    fixtureDirectory = fixture.path;
     const client = await service.execute("inspect_jeb_client", {});
     if (!client.ok) throw new Error(client.error.message);
     const engine = client.value.normalized_result.engine;
     if (engine.version === null)
       throw new Error("The JEB client did not report its version");
 
-    // JEB 5.48 headless clients do not advertise open_project; a project opened
-    // at engine start is the supported target-selection route there. Attempt the
-    // tool and record the engine's exact refusal when it is unavailable.
     let openRefusal = null;
     const target = await resolveTarget(options, fixtureDirectory);
     const opened = await service.execute("open_jeb_project", {
@@ -90,19 +95,15 @@ try {
   }, [
     async () => {
       await provider.close();
-      if (fixtureDirectory !== undefined) {
-        await rm(fixtureDirectory, { recursive: true, force: true });
-        fixtureDirectory = undefined;
-      }
+      await fixture?.release();
     },
   ]);
   process.stdout.write(`${JSON.stringify(report)}\n`);
 } catch (cause) {
-  if (fixtureDirectory !== undefined)
+  if (fixture !== undefined && !fixture.released)
     process.stderr.write(`JEB fixture retained at ${fixtureDirectory}\n`);
-  const causes = cause instanceof AggregateError ? cause.errors : [cause];
   process.stderr.write(
-    `JEB real-provider verification failed: ${causes.map((reason) => (reason instanceof Error ? reason.message : String(reason))).join("; ")}\n`,
+    `JEB real-provider verification failed: ${verifierFailureReasons(cause).join("; ")}\n`,
   );
   process.exitCode = 1;
 }

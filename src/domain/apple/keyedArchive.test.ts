@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { MAX_PLIST_DEPTH, plistNestingLimitMessage } from "./plistValue.js";
-import { projectKeyedArchive } from "./keyedArchive.js";
+import { MAX_PLIST_DEPTH } from "./plistValue.js";
+import {
+  keyedArchiveInputSchema,
+  projectKeyedArchive,
+} from "./keyedArchive.js";
 import { UnknownPlistScalar } from "./unknownPlistScalar.js";
 
 const deepValue = (depth: number): unknown => {
@@ -39,6 +42,26 @@ it("preserves an own root named __proto__ through selection and UID edge project
   );
 });
 
+describe("keyedArchiveInputSchema defaults", () => {
+  it("pages objects by default instead of returning the maximum page", () => {
+    const input = keyedArchiveInputSchema.parse({});
+    expect(input.limit).toBe(256);
+
+    const archive = {
+      $archiver: "NSKeyedArchiver",
+      $objects: Array.from({ length: 300 }, (_, index) => `value-${index}`),
+      $top: { root: { CF$UID: 1 } },
+    };
+    const result = projectKeyedArchive(archive, {
+      offset: input.offset,
+      limit: input.limit,
+    });
+    expect(result.objects).toHaveLength(256);
+    expect(result.truncated).toBe(true);
+    expect(result.next_offset).toBe(256);
+  });
+});
+
 describe("projectKeyedArchive input bound", () => {
   it("rejects over-deep decoded input at the plist projection limit", () => {
     expect(() =>
@@ -46,7 +69,7 @@ describe("projectKeyedArchive input bound", () => {
         offset: 0,
         limit: 1,
       }),
-    ).toThrow(plistNestingLimitMessage());
+    ).toThrow(/128 nesting levels/iu);
   });
 });
 
@@ -114,7 +137,15 @@ describe("projectKeyedArchive root reference projection", () => {
         },
         { offset: 0, limit: 1 },
       ),
-    ).toThrow(RangeError);
+    ).toThrow(
+      expect.objectContaining({
+        failure: expect.objectContaining({
+          kind: "limit",
+          format: "keyed-archive",
+          limit: { name: "keyed-archive-values-per-object", maximum: 200_000 },
+        }),
+      }),
+    );
   });
 });
 

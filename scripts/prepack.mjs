@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { access } from "node:fs/promises";
+import { access, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -43,20 +43,31 @@ if (await pathExists(join(root, "src"))) {
     throw new Error("Prepack could not resolve the active package manager");
   run(process.execPath, [packageManagerPath, "run", "build:cached"]);
   run(process.execPath, ["scripts/generate-skill-metadata.mjs", "--check"]);
+  run(process.execPath, [
+    "scripts/generate-cursor-plugin-skill.mjs",
+    "--check",
+  ]);
 } else {
   for (const path of [
+    "scripts/rea.mjs",
+    "scripts/plugin-mcp-launcher.mjs",
+    "scripts/lib/cli-compiled-runtime.mjs",
     "scripts/lib/cli-process-environment.mjs",
+    "scripts/lib/runtime-admission.mjs",
     "dist/main.js",
     "dist/mcp/main.js",
     "dist/cli-runtime/cli.js",
-    "dist/cli-runtime/cliOutput.js",
+    "dist/cli-runtime/cliOneShot.js",
     "dist/cli-runtime/cliBuiltinArguments.js",
     "dist/cli-runtime/cliResultOutput.js",
     "dist/cli-runtime/mcpDoctor.js",
     "dist/mcpDoctor.js",
     "dist/cli.js",
-    "dist/cliOutput.js",
+    "dist/cli/cliOutput.js",
     "skills/reverse-engineer-anything/SKILL.md",
-  ])
-    await access(join(root, path));
+  ]) {
+    const file = await stat(join(root, path));
+    if (!file.isFile() || file.size === 0)
+      throw new Error(`Incomplete package artifact: ${path}`);
+  }
 }

@@ -15,7 +15,6 @@ describe("build computer action log", () => {
       at,
     ]);
     log.begin("drag", "computer_drag", { path, button: "left" });
-    // Two-byte characters, so the cut must not split one.
     log.begin("type", "computer_type", { text: "é".repeat(LOGGED_TEXT_BYTES) });
     log.begin("key", "computer_key", { keys: ["Control", "x".repeat(2000)] });
     log.begin("click", "computer_click", { x: 1, y: 2 });
@@ -47,5 +46,21 @@ describe("build computer action log", () => {
     expect(log.lastApplied).toEqual({ key: 0, wait: LOGGED_ACTIONS });
     expect(log.entries).toHaveLength(LOGGED_ACTIONS);
     expect(log.entries.every((entry) => entry.action === "wait")).toBe(true);
+  });
+
+  it("keeps a secret's handle and never a known secret's value in any argument", () => {
+    const value = "e-Plum7-Kite-Throwaway-42";
+    const log = new BuildComputerActionLog((text) =>
+      text.replaceAll(value, "<secret:master>"),
+    );
+    log.begin("type_secret", "computer_type", { secret: "master" });
+    log.begin("type", "computer_type", { text: `pw ${value}\n` });
+    log.begin("key", "computer_key", { keys: [value] });
+    expect(log.entries.map((entry) => entry.arguments)).toEqual([
+      { secret: "master" },
+      { text: "pw <secret:master>\n" },
+      { keys: ["<secret:master>"] },
+    ]);
+    expect(JSON.stringify(log.entries)).not.toContain(value);
   });
 });

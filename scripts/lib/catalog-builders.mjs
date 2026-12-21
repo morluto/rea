@@ -1,6 +1,5 @@
 import { names } from "./catalog-core.mjs";
 
-/** Build tool-family counts and sorted tool-name lists. */
 export const toolFamilyCatalog = (sources) => {
   const families = sources.toolFamilies.TOOL_FAMILY_DEFINITIONS.map(
     ({ id, surface, contracts }) => ({
@@ -17,13 +16,12 @@ export const toolFamilyCatalog = (sources) => {
   if (
     familyTotal !== sources.toolContracts.TOOL_CONTRACTS.length ||
     familyTotal !==
-      sources.catalogIdentity.FULL_CATALOG_IDENTITY.counts.mcp_tools
+      sources.catalogIdentity.DEFAULT_CATALOG_IDENTITY.counts.mcp_tools
   )
     throw new Error("Tool family inventory does not match TOOL_CONTRACTS");
   return { total: familyTotal, families };
 };
 
-/** Derive provider capabilities from the same static declarations used by composition. */
 export const providerCatalog = (sources) => {
   const contractNames = new Set(
     sources.toolContracts.TOOL_CONTRACTS.map(({ name }) => name),
@@ -48,7 +46,7 @@ export const providerCatalog = (sources) => {
       let selectedOperations = operations;
       if (!Array.isArray(operations)) {
         const contracts =
-          sources.toolFamilies.TOOL_CONTRACT_GROUPS[operations.group];
+          sources.toolContracts.TOOL_CONTRACT_GROUPS[operations.group];
         if (contracts === undefined)
           throw new TypeError(
             `Provider ${identity.id} declares an unknown contract group: ${operations.group}`,
@@ -69,9 +67,9 @@ export const providerCatalog = (sources) => {
       id,
       name,
       version,
-      capabilities: [...capabilities].sort((left, right) =>
-        left.localeCompare(right),
-      ),
+      capabilities: [...capabilities].sort(),
     }))
-    .sort((left, right) => left.id.localeCompare(right.id));
+    .sort((left, right) =>
+      left.id < right.id ? -1 : left.id > right.id ? 1 : 0,
+    );
 };

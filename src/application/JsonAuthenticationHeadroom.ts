@@ -1,15 +1,39 @@
-import { jsonStringCodeUnits } from "../domain/jsonSerialization.js";
+import {
+  JsonKeyEncoder,
+  jsonStringCodeUnits,
+} from "../domain/jsonSerialization.js";
 import { getHeapStatistics } from "node:v8";
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { err, ok, type Result } from "../domain/result.js";
 
-/** Authentication clones parsed JSON and hashes its canonical commitment. */
 const AUTHENTICATION_COPIES = 2;
+const MAX_JSON_UTF16_EXPANSION = 6;
 
-/**
- * Parsed storage and optional UTF-16 serialization work. A bounded value scan
- * returns only a lower bound after exceeding maximumValueBytes.
- */
+export const estimateJsonArrayScalarEntry = (
+  value: string | null,
+  hasPrevious: boolean,
+): { valueBytes: number; serializedUtf16Bytes: number } => ({
+  valueBytes: 16 + (value === null ? 16 : 64 + value.length * 2),
+  serializedUtf16Bytes:
+    ((value === null ? 4 : jsonStringCodeUnits(value)) +
+      (hasPrevious ? 1 : 0)) *
+    2,
+});
+
+type StorageFrame =
+  | {
+      readonly kind: "array";
+      readonly value: readonly unknown[];
+      index: number;
+    }
+  | {
+      readonly kind: "object";
+      readonly value: Record<string, unknown>;
+      readonly keys: readonly string[];
+      index: number;
+    };
+
 export const estimateJsonStorage = (
   value: unknown,
   options: {
@@ -21,55 +45,72 @@ export const estimateJsonStorage = (
   const serialized = options.includeSerialized !== false;
   let valueBytes = 0;
   let serializedCharacters = 0;
-  const stack: Iterator<unknown>[] = [[value][Symbol.iterator]()];
-  while (stack.length > 0) {
-    if (valueBytes > maximum) break;
-    const next = stack[stack.length - 1]!.next();
-    if (next.done) {
-      stack.pop();
-      continue;
-    }
-    const item = next.value;
+  let encodedKeys: JsonKeyEncoder | undefined;
+  const stack: StorageFrame[] = [];
+  const visit = (item: unknown): void => {
     if (typeof item === "string") {
       valueBytes += 64 + item.length * 2;
       if (serialized && valueBytes <= maximum)
         serializedCharacters += jsonStringCodeUnits(item);
     } else if (Array.isArray(item)) {
       valueBytes += 128 + item.length * 16;
-      serializedCharacters += 2 + Math.max(0, item.length - 1);
-      stack.push(item.values());
+      if (serialized) serializedCharacters += 2 + Math.max(0, item.length - 1);
+      if (item.length > 0) stack.push({ kind: "array", value: item, index: 0 });
     } else if (typeof item === "object" && item !== null) {
       valueBytes += 128;
-      serializedCharacters += 2;
-      stack.push(
-        (function* () {
-          let count = 0;
-          for (const key in item) {
-            if (!Object.hasOwn(item, key)) continue;
-            valueBytes += 64 + key.length * 2;
-            if (serialized && valueBytes <= maximum)
-              serializedCharacters +=
-                jsonStringCodeUnits(key) + 1 + (count++ === 0 ? 0 : 1);
-            yield (item as Record<string, unknown>)[key];
-          }
-        })(),
-      );
+      if (serialized) serializedCharacters += 2;
+      const keys = Object.keys(item);
+      if (keys.length > 0)
+        stack.push({
+          kind: "object",
+          value: item as Record<string, unknown>,
+          keys,
+          index: 0,
+        });
     } else {
       valueBytes += 16;
-      serializedCharacters +=
-        typeof item === "number"
-          ? String(item).length
-          : item === true
-            ? 4
-            : item === false
-              ? 5
-              : 4;
+      if (serialized)
+        serializedCharacters +=
+          typeof item === "number"
+            ? String(item).length
+            : item === true
+              ? 4
+              : item === false
+                ? 5
+                : 4;
+    }
+  };
+  visit(value);
+  while (stack.length > 0 && valueBytes <= maximum) {
+    const frame = stack[stack.length - 1]!;
+    if (frame.kind === "array") {
+      if (frame.index >= frame.value.length) {
+        stack.pop();
+        continue;
+      }
+      const item = frame.value[frame.index];
+      frame.index += 1;
+      visit(item);
+    } else {
+      if (frame.index >= frame.keys.length) {
+        stack.pop();
+        continue;
+      }
+      const key = frame.keys[frame.index]!;
+      const isFirst = frame.index === 0;
+      frame.index += 1;
+      valueBytes += 64 + key.length * 2;
+      if (serialized && valueBytes <= maximum) {
+        const encoded = (encodedKeys ??= new JsonKeyEncoder()).encode(key);
+        serializedCharacters +=
+          (encoded?.length ?? jsonStringCodeUnits(key)) + 1 + (isFirst ? 0 : 1);
+      }
+      visit(frame.value[key]);
     }
   }
   return { valueBytes, serializedUtf16Bytes: serializedCharacters * 2 };
 };
 
-/** Refuse before authentication when live heap headroom cannot hold its validation and commitment working copies. */
 export const requireAuthenticationHeadroom = (
   value: unknown,
   options: {
@@ -77,13 +118,63 @@ export const requireAuthenticationHeadroom = (
     readonly path: string;
     readonly description: string;
     readonly availableBytes?: number;
+    readonly serializedCodeUnitLimit?: number;
+    readonly additional?: {
+      readonly valueBytes: number;
+      readonly serializedUtf16Bytes: number;
+    };
   },
 ): Result<void, AnalysisResourceConstraintError> => {
   const availableBytes =
     options.availableBytes ?? getHeapStatistics().total_available_size;
-  const { valueBytes, serializedUtf16Bytes } = estimateJsonStorage(value);
-  // Canonical hashing and manifest normalization can still encode scalars or
-  // metadata; account for their escaped representations before allocating them.
+  const reservedValueBytes = options.additional?.valueBytes ?? 0;
+  const reservedSerializedBytes = options.additional?.serializedUtf16Bytes ?? 0;
+  const serializedByteLimit =
+    (options.serializedCodeUnitLimit ?? Number.POSITIVE_INFINITY) * 2;
+  const maximumValueBytes = Math.min(
+    (availableBytes / AUTHENTICATION_COPIES -
+      reservedValueBytes -
+      reservedSerializedBytes) /
+      (1 + MAX_JSON_UTF16_EXPANSION),
+    (serializedByteLimit - reservedSerializedBytes) / MAX_JSON_UTF16_EXPANSION,
+  );
+  if (
+    maximumValueBytes >= 0 &&
+    estimateJsonStorage(value, { maximumValueBytes, includeSerialized: false })
+      .valueBytes <= maximumValueBytes
+  )
+    return ok(undefined);
+
+  const estimate = estimateJsonStorage(value);
+  const valueBytes = estimate.valueBytes + reservedValueBytes;
+  const serializedUtf16Bytes =
+    estimate.serializedUtf16Bytes + reservedSerializedBytes;
+  const serializedCodeUnits = serializedUtf16Bytes / 2;
+  if (
+    options.serializedCodeUnitLimit !== undefined &&
+    serializedCodeUnits > options.serializedCodeUnitLimit
+  )
+    return err(
+      new AnalysisResourceConstraintError(
+        options.operation,
+        "memory",
+        `${options.description}: expanded JSON exceeds the single-string serialization limit.`,
+        {
+          input_path: options.path,
+          serialized_json_code_units: serializedCodeUnits,
+          maximum_serialized_json_code_units: options.serializedCodeUnitLimit,
+        },
+        fixedAllowanceOptions(
+          "The single-string JSON serialization limit",
+          "report",
+          {
+            limit: options.serializedCodeUnitLimit,
+            unit: "code_units",
+            narrowing: "Reduce the selected facts before serialization.",
+          },
+        ),
+      ),
+    );
   const requiredBytes =
     (valueBytes + serializedUtf16Bytes) * AUTHENTICATION_COPIES;
   if (requiredBytes <= availableBytes) return ok(undefined);
@@ -98,6 +189,11 @@ export const requireAuthenticationHeadroom = (
         serialized_json_utf16_bytes: serializedUtf16Bytes,
         authentication_bytes: requiredBytes,
         available_heap_bytes: availableBytes,
+      },
+      {
+        measuredExhaustion: true,
+        remediationAction:
+          "Insufficient heap headroom in the REA process. Free memory in the REA process or restart REA and retry. For a Node.js launch, increase --max-old-space-size=<MiB> on the Node command. If the command does not set a heap flag, you can set it through NODE_OPTIONS.",
       },
     ),
   );

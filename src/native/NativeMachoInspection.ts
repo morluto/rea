@@ -1,39 +1,47 @@
+import { parseFailureFromCause } from "../domain/parseFailure.js";
+import { LC } from "../domain/apple/machoLoadCommandCodes.js";
+import { machoSliceEncryptionLimitations } from "../domain/apple/machoEncryptionLimitations.js";
+import type { BundleExecutableProvenance } from "../domain/apple/bundleExecutableProvenance.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { EvidenceLocation } from "../domain/evidence.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisOutputError,
-  AnalysisUnsupportedTargetError,
+  unsupportedTarget,
 } from "../domain/analysisErrorCore.js";
 import {
   inspectMachoSchema,
   type NativeCommandInvocation,
 } from "../domain/native/nativeInspection.js";
-import { jsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
+import { ownedJsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
 import { machoRuntimeSymbolName } from "../domain/native/machoSymbolName.js";
+import { keyedBy, uniqueKeyed } from "../domain/keyedCollection.js";
 import { err, ok, type Result } from "../domain/result.js";
-import type { NativeCommandCapture } from "./CommandRunner.js";
+import type { MachoSliceSelectionRefusal } from "../domain/apple/machoSliceSelection.js";
+import type { NativeCommandCapture } from "../providers/NativeCommandRunner.js";
+import { chainedImportNames } from "../domain/apple/appleMachoFixups.js";
 import {
-  MACHO_ARCHITECTURE_POLICIES,
-  machoToolArchitectureName,
-  selectMachoArchitecture,
-} from "./MachoArchitectureSelection.js";
+  architectureBaseName,
+  selectLipoArchitecture,
+  type SelectedLipoArchitecture,
+} from "../domain/apple/machoArchitectureSelection.js";
 import {
   parseDyldExportAddressRow,
+  parseDyldExportLine,
   parseDyldExports,
   parseDyldImports,
 } from "./parsers/dyldInfo.js";
-import { parseLipoCapture, type LipoArchitecture } from "./parsers/lipo.js";
+
+import { parseLipoCapture } from "./parsers/lipo.js";
 import { withoutEchoedPathHeader } from "./parsers/echoedPath.js";
 import {
   projectMachoBinary,
   type BinaryMachoProjection,
 } from "./MachoBinaryProjection.js";
-import type { MachoCommandNames } from "./MachoCommandNames.js";
+import type { MachoCommandNames } from "../domain/apple/machoCommandNames.js";
 import type { ResolvedMachoSlice } from "./NativeMachoSelectedSlice.js";
 import { reconcileMachoUuid } from "./parsers/machoUuid.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
-import { machoCpuSubtypeBase } from "../domain/apple/machoCpuIdentity.js";
 import type {
   MachoEncryptionFacts,
   MachoSliceEncryption,
@@ -50,6 +58,19 @@ import {
   parseDyldFileTypeRefusal,
   unusableNativeCommandOutput,
 } from "./NativeMachoCommandDiagnostics.js";
+import { invariantViolation } from "../domain/internalInvariant.js";
+import { NATIVE_COMMAND_OUTPUT_BUDGET_BYTES } from "../domain/native/nativeCommandOutput.js";
+import {
+  lipoDescribesCpu,
+  type LipoArchitecture,
+} from "../domain/apple/lipo.js";
+
+type ParsedDyldExport = ReturnType<typeof parseDyldExports>[number];
+
+interface CoveredDyldExports {
+  readonly nmNames: ReadonlySet<string>;
+  readonly dyldExports: ParsedDyldExport[];
+}
 
 interface NativeMachoObservation {
   readonly result: JsonValue;
@@ -57,15 +78,14 @@ interface NativeMachoObservation {
   readonly locations: readonly EvidenceLocation[];
 }
 
-/** Structural encryption facts, or why the target bytes were not read. */
 export type MachoEncryptionRead =
   | MachoEncryptionFacts
   | { readonly status: "unread"; readonly reason: string };
 
 interface NativeMachoInspectionContext {
   readonly target: BinaryTarget;
+  readonly bundleProvenance?: BundleExecutableProvenance;
   readonly signal?: AbortSignal;
-  /** Read load-command encryption facts from the bytes the tools inspect. */
   readonly readEncryption: (
     signal?: AbortSignal,
   ) => Promise<MachoEncryptionRead>;
@@ -78,10 +98,15 @@ interface NativeMachoInspectionContext {
   readonly invocation: (
     capture: NativeCommandCapture,
   ) => NativeCommandInvocation;
-  readonly resolveSlice?: (
+  readonly resolveSlice: (
     selected: LipoArchitecture,
   ) => Promise<ResolvedMachoSlice>;
-  /** Borrow binary framing from the same identity-bound target as the tools. */
+  readonly readSliceRange?: (
+    offset: number,
+    size: number | null,
+    at: number,
+    length: number,
+  ) => Promise<Uint8Array>;
   readonly readCommandNames: (
     offset: number,
     size: number | null,
@@ -89,11 +114,47 @@ interface NativeMachoInspectionContext {
   ) => Promise<MachoCommandNames>;
 }
 
+const readChainedImportNames = async (
+  context: NativeMachoInspectionContext,
+  binary: MachoCommandNames,
+  offset: number,
+  size: number | null,
+): Promise<Result<readonly (string | null)[], string> | undefined> => {
+  if (context.readSliceRange === undefined) return undefined;
+  const chainedFixups = uniqueKeyed(
+    keyedBy(binary.commands, ({ command }) => command),
+    LC.DYLD_CHAINED_FIXUPS,
+  );
+  if (!chainedFixups.ok)
+    return err(
+      `the slice declares ${String(chainedFixups.error.ordinals.length)} LC_DYLD_CHAINED_FIXUPS commands`,
+    );
+  const fields = chainedFixups.value?.fixedFields;
+  const at = fields?.dataoff;
+  const length = fields?.datasize;
+  if (at === undefined || length === undefined)
+    return err("its load command fields are not decoded");
+  if (length > NATIVE_COMMAND_OUTPUT_BUDGET_BYTES)
+    return err(
+      `its ${length}-byte payload exceeds the ${NATIVE_COMMAND_OUTPUT_BUDGET_BYTES}-byte native read budget`,
+    );
+  const bytes = await context.readSliceRange(offset, size, at, length);
+  try {
+    return ok(
+      chainedImportNames(
+        Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+      ),
+    );
+  } catch (cause) {
+    const failure = parseFailureFromCause(cause);
+    if (failure !== undefined) return err(failure.message);
+    throw cause;
+  }
+};
+
+const MH_DSYM = 10;
 const DISCOVERY_COMMANDS = [["lipo", ["-detailed_info"]]] as const;
 
-// llvm-nm's default dyld-info pass fakes up symbols the symbol table lacks
-// from dyld metadata. It takes seconds on large apps (Keynote arm64: 5.8 s
-// versus 0.01 s without it), and under -gU it can only add export-trie names.
 const SYMBOL_TABLE_EXPORTS = ["nm", ["-gjU", "--no-dyldinfo"]] as const;
 const SYMBOL_TABLE_IMPORTS = ["nm", ["-gju", "--no-dyldinfo"]] as const;
 const DYLD_INFO_EXPORTS = ["nm", ["-gjU"]] as const;
@@ -108,10 +169,8 @@ const REQUIRED_SLICE_COMMANDS = [
 const OPTIONAL_VTOOL_COMMAND = ["vtool", ["-show-build"]] as const;
 const VTOOL_UNAVAILABLE_LIMITATION =
   "vtool is unavailable; build metadata is normalized from binary load commands.";
-/** Recorded when vtool refuses the universal container and slice facts remain. */
-export const VTOOL_CONTAINER_REFUSAL_LIMITATION =
+const VTOOL_CONTAINER_REFUSAL_LIMITATION =
   "vtool declined the universal container as not Mach-O; build metadata is normalized from binary load commands.";
-/** Inspect one Mach-O with the required native commands and normalized output. */
 export const inspectNativeMacho = async (
   context: NativeMachoInspectionContext,
 ): Promise<Result<NativeMachoObservation, AnalysisError>> => {
@@ -122,11 +181,11 @@ export const inspectNativeMacho = async (
       [...prefix, context.target.path],
       context.signal,
     );
-    if (!captured.ok) return err(captured.error);
+    if (!captured.ok) return captured;
     captures.push(captured.value);
   }
   const lipo = captures.find(({ tool }) => tool === "lipo");
-  if (lipo === undefined) throw new TypeError("Missing lipo capture");
+  if (lipo === undefined) throw invariantViolation("Missing lipo capture");
   const parsedLipo = parseLipoCapture(
     lipo,
     "inspect_macho",
@@ -134,23 +193,13 @@ export const inspectNativeMacho = async (
   );
   if (!parsedLipo.ok) return parsedLipo;
   const { format, architectures } = parsedLipo.value;
-  const selection = selectArchitecture(context.target, architectures);
-  if (selection.status === "absent")
+  const lipoSelection = selectArchitecture(context.target, architectures);
+  if (!lipoSelection.ok)
     return err(
-      new AnalysisOutputError(
-        "inspect_macho",
-        `lipo did not list ${selection.architecture}; refusing to read another slice`,
-      ),
+      new AnalysisOutputError("inspect_macho", lipoSelection.error.message),
     );
-  if (selection.status === "ambiguous")
-    return err(
-      new AnalysisOutputError(
-        "inspect_macho",
-        `lipo listed multiple slices addressable as ${selection.architecture}; refusing to associate a slice offset with an ambiguous tool selection`,
-      ),
-    );
-  const selectedArchitecture =
-    selection.status === "selected" ? selection.toolName : null;
+  const selection = lipoSelection.value;
+  const selectedArchitecture = selection?.toolName ?? null;
   const runSliceCommand = ([tool, prefix]: readonly [
     string,
     readonly string[],
@@ -172,13 +221,9 @@ export const inspectNativeMacho = async (
           ? (capture) => isVtoolContainerRefusal(capture)
           : undefined,
     );
-  // vtool knows no variant subtypes, so no spelling selects an arm64e.x1 slice.
   const vtoolSelectsSlice =
     selectedArchitecture === null ||
     !toolArchitectureName("vtool", selectedArchitecture).includes(".");
-  // Slice commands only read the selected artifact, so launch them together.
-  // Every launch settles before return; declared order fixes provenance and
-  // which failure is reported.
   const [required, optional] = await Promise.all([
     Promise.all(
       REQUIRED_SLICE_COMMANDS.map((command) => runSliceCommand(command)),
@@ -186,7 +231,7 @@ export const inspectNativeMacho = async (
     vtoolSelectsSlice ? runSliceCommand(OPTIONAL_VTOOL_COMMAND) : null,
   ]);
   for (const captured of required) {
-    if (!captured.ok) return err(captured.error);
+    if (!captured.ok) return captured;
     if (
       (captured.value.exitCode !== 0 || captured.value.signal !== null) &&
       dyldSliceRefusal(captured.value) === null &&
@@ -213,9 +258,9 @@ export const inspectNativeMacho = async (
   const nmIndex = captures.findIndex(({ tool }) => tool === "nm");
   const dyldExports = captures.filter(({ tool }) => tool === "dyld_info")[1];
   if (nmIndex < 0 || dyldExports === undefined)
-    throw new TypeError("Missing nm or dyld_info export capture");
+    throw invariantViolation("Missing nm or dyld_info export capture");
   const selected =
-    selection.status === "selected"
+    selection !== null
       ? selection.architecture
       : architectures.length === 1
         ? architectures[0]
@@ -230,16 +275,7 @@ export const inspectNativeMacho = async (
   const range =
     format === "thin"
       ? { offset: 0, size: null }
-      : context.resolveSlice !== undefined
-        ? await context.resolveSlice(selected!)
-        : { offset: selected!.file_offset, size: selected!.size };
-  if (range.offset === null || (format === "fat" && range.size === null))
-    return err(
-      new AnalysisOutputError(
-        "inspect_macho",
-        "The selected binary slice range is unavailable",
-      ),
-    );
+      : await context.resolveSlice(selected!);
   if (
     format === "fat" &&
     (selected!.file_offset === null || selected!.size === null)
@@ -253,20 +289,19 @@ export const inspectNativeMacho = async (
     size,
     "declaration" in range ? range : undefined,
   );
-  const load = projectMachoBinary(binary);
   const unbackedTextFailure = captures.find(isUnbackedTextDyldFailure);
   if (unbackedTextFailure !== undefined) {
-    if (!["10", "DSYM", "MH_DSYM"].includes(load.fileType ?? ""))
+    if (binary.header.fileType !== MH_DSYM)
       return err(unusableNativeCommandOutput(unbackedTextFailure));
     return err(
-      new AnalysisUnsupportedTargetError(
+      unsupportedTarget(
         "inspect_macho",
         context.target.path,
-        "The selected Mach-O is a dSYM companion whose unbacked text sections are unsupported by dyld_info inspection",
+        "macho",
+        "The selected Mach-O is a dSYM companion whose unbacked text sections are unsupported by dyld_info inspection; select the matching linked executable",
         {
+          field: "filetype",
           capturedOutput: nativeMachoCapturedOutput(unbackedTextFailure),
-          remediationAction:
-            "Select the matching linked Mach-O executable for native inspection; this operation does not inspect dSYM companions with unbacked text sections.",
         },
       ),
     );
@@ -275,18 +310,18 @@ export const inspectNativeMacho = async (
     const refusal = parseDyldFileTypeRefusal(fileTypeFailure);
     if (refusal === null) continue;
     const { fileType, diagnostic } = refusal;
-    const typeName = fileType === "4" ? "CORE" : "FVMLIB";
-    if (![fileType, typeName, `MH_${typeName}`].includes(load.fileType ?? ""))
+    if (binary.header.fileType !== fileType)
       return err(unusableNativeCommandOutput(fileTypeFailure));
+    const typeName = fileType === 4 ? "CORE" : "FVMLIB";
     return err(
-      new AnalysisUnsupportedTargetError(
+      unsupportedTarget(
         "inspect_macho",
         context.target.path,
-        `dyld_info refused the selected Mach-O file type MH_${typeName} (${fileType}): ${diagnostic}`,
+        "macho",
+        `dyld_info refused the selected Mach-O file type MH_${typeName} (${fileType}); it reads linked executables and relocatable objects: ${diagnostic}`,
         {
+          field: "filetype",
           capturedOutput: nativeMachoCapturedOutput(fileTypeFailure),
-          remediationAction:
-            "Select a linked Mach-O executable or relocatable object for native inspection; dyld_info refused the selected file type.",
         },
       ),
     );
@@ -294,26 +329,38 @@ export const inspectNativeMacho = async (
   const uuidlessDyldFailure = captures.find(isMissingUuidDyldFailure);
   if (
     uuidlessDyldFailure !== undefined &&
-    load.commands.some(({ kind }) => kind === "LC_UUID")
+    binary.commands.some(({ command }) => command === LC.UUID)
   )
     return err(conflictingUuidCommandEvidence(uuidlessDyldFailure));
-  // A stripped symbol table (strip -T) can omit names the export trie keeps.
-  // Only then does llvm-nm's dyld-info pass add names, and its exact names
-  // disambiguate dyld_info rows. Refusals above are not export rows.
-  if (
-    dyldSliceRefusal(dyldExports) === null &&
-    !namesEveryExport(captures[nmIndex]!.stdout, dyldExports)
-  ) {
-    const withDyldInfo = await runSliceCommand(DYLD_INFO_EXPORTS);
-    if (!withDyldInfo.ok) return err(withDyldInfo.error);
-    captures[nmIndex] = withDyldInfo.value;
+  const load = projectMachoBinary(binary);
+  const imageBase =
+    load.segments.find(
+      (segment) =>
+        segment.file_offset === 0 &&
+        segment.file_size !== null &&
+        segment.file_size > 0 &&
+        segment.file_size <= binary.sliceSize,
+    )?.vm_address ?? null;
+  let precomputedExports: CoveredDyldExports | undefined;
+  if (dyldSliceRefusal(dyldExports) === null) {
+    const coverage = analyzeExportCoverage(
+      captures[nmIndex]!.stdout,
+      dyldExports,
+      imageBase,
+    );
+    if (coverage.covered) precomputedExports = coverage;
+    else {
+      const withDyldInfo = await runSliceCommand(DYLD_INFO_EXPORTS);
+      if (!withDyldInfo.ok) return withDyldInfo;
+      captures[nmIndex] = withDyldInfo.value;
+    }
   }
   const dyldImports = captures.find(
     ({ tool, arguments: arguments_ }) =>
       tool === "dyld_info" && arguments_[0] === "-imports",
   );
   if (dyldImports === undefined)
-    throw new TypeError("Missing dyld_info import capture");
+    throw invariantViolation("Missing dyld_info import capture");
   const hasChainedFixups = load.commands.some(
     ({ kind }) => kind === "LC_DYLD_CHAINED_FIXUPS",
   );
@@ -321,59 +368,55 @@ export const inspectNativeMacho = async (
     sliceOutput(dyldImports),
     hasChainedFixups,
   );
-  if (parsedImports.needsNameInventory) {
-    const importNames = await runSliceCommand(SYMBOL_TABLE_IMPORTS);
-    if (!importNames.ok) return err(importNames.error);
-    captures.push(importNames.value);
-    parsedImports = parseDyldImports(
-      sliceOutput(dyldImports),
-      hasChainedFixups,
-      new Set(parseNmSymbolNames(importNames.value.stdout)),
-    );
+  if (parsedImports.needsNameInventory || parsedImports.needsImportTable) {
+    const chainedTable = hasChainedFixups
+      ? await readChainedImportNames(context, binary, offset, size)
+      : undefined;
+    if (chainedTable?.ok === true)
+      parsedImports = parseDyldImports(
+        sliceOutput(dyldImports),
+        hasChainedFixups,
+        undefined,
+        chainedTable.value,
+      );
+    else if (!parsedImports.needsNameInventory) {
+      if (chainedTable !== undefined)
+        limitations.push(
+          `The chained-fixup import table is unusable (${chainedTable.error}); chained import names ending in a +0x suffix stay ambiguous.`,
+        );
+    } else {
+      if (chainedTable !== undefined)
+        limitations.push(
+          `The chained-fixup import table is unusable (${chainedTable.error}); chained import names are matched against the undefined symbol table instead.`,
+        );
+      const importNames = await runSliceCommand(SYMBOL_TABLE_IMPORTS);
+      if (!importNames.ok) return importNames;
+      captures.push(importNames.value);
+      parsedImports = parseDyldImports(
+        sliceOutput(dyldImports),
+        hasChainedFixups,
+        parseNmSymbolNames(importNames.value.stdout),
+      );
+    }
   }
   const encryption = await context.readEncryption(context.signal);
   const selectedArchitectureName =
-    (selection.status === "selected" ? selection.architecture.name : null) ??
+    selection?.architecture.name ??
     (architectures.length === 1 ? (architectures[0]?.name ?? null) : null);
   const containerOffset =
     selectedArchitectureName === null ? undefined : offset;
-  const observed = normalizeMacho(
-    captures,
-    format,
-    context.invocation,
-    limitations,
-    load,
-    binary.sliceSize,
-    parsedImports.items,
-    captures[nmIndex]!,
-    { format, architectures, encryption },
-    {
-      name: selectedArchitectureName,
-      container_file_offset: containerOffset ?? null,
-    },
-  );
-  const outsideEntrypoint = observed.entrypoints.items.some(
+  const outsideEntrypoint = load.entrypoints.some(
     ({ file_offset }) => file_offset >= binary.sliceSize,
   );
-  const normalized = outsideEntrypoint
-    ? inspectMachoSchema.parse({
-        ...observed,
-        entrypoints: {
-          ...observed.entrypoints,
-          exhaustive: false,
-          total: null,
-          limitations: [
-            ...observed.entrypoints.limitations,
-            "An entrypoint lies outside the selected Mach-O slice.",
-          ],
-        },
-      })
-    : observed;
   const locationLimitations =
     containerOffset === undefined
-      ? []
+      ? [
+          selectedArchitectureName === null
+            ? "The selected Mach-O slice is unknown; slice-based evidence locations are unavailable."
+            : "The selected Mach-O slice's container file offset was not observed; slice-based evidence locations are unavailable.",
+        ]
       : [
-          ...(normalized.entrypoints.items.some(
+          ...(load.entrypoints.some(
             ({ file_offset }) =>
               file_offset >= binary.sliceSize ||
               !Number.isSafeInteger(containerOffset + file_offset),
@@ -382,7 +425,7 @@ export const inspectNativeMacho = async (
                 "Some entrypoint file locations are outside the selected slice or exceed the supported integer range.",
               ]
             : []),
-          ...(normalized.segments.items.some(
+          ...(load.segments.some(
             ({ file_offset, file_size }) =>
               file_offset === null ||
               file_size === null ||
@@ -394,25 +437,34 @@ export const inspectNativeMacho = async (
               ]
             : []),
         ];
-  const result =
-    containerOffset === undefined
-      ? inspectMachoSchema.parse({
-          ...normalized,
-          limitations: [
-            ...normalized.limitations,
-            selectedArchitectureName === null
-              ? "The selected Mach-O slice is unknown; slice-based evidence locations are unavailable."
-              : "The selected Mach-O slice's container file offset was not observed; slice-based evidence locations are unavailable.",
-          ],
-        })
-      : locationLimitations.length === 0
-        ? normalized
-        : inspectMachoSchema.parse({
-            ...normalized,
-            limitations: [...normalized.limitations, ...locationLimitations],
-          });
+  const result = normalizeMacho(
+    captures,
+    format,
+    context.invocation,
+    [...limitations, ...locationLimitations],
+    load,
+    imageBase,
+    parsedImports.items,
+    captures[nmIndex]!,
+    { format, architectures, encryption },
+    {
+      name: selectedArchitectureName,
+      container_file_offset: containerOffset ?? null,
+    },
+    outsideEntrypoint,
+    precomputedExports,
+  );
   return ok({
-    result: jsonValueSchema.parse(result),
+    result: {
+      ...result,
+      ...(context.bundleProvenance === undefined
+        ? {}
+        : {
+            bundle_provenance: ownedJsonValueSchema.parse(
+              context.bundleProvenance,
+            ),
+          }),
+    } as JsonValue,
     limitations: result.limitations,
     locations: fileOffsetLocations(result, containerOffset, binary.sliceSize),
   });
@@ -424,7 +476,7 @@ const normalizeMacho = (
   toInvocation: (capture: NativeCommandCapture) => NativeCommandInvocation,
   additionalLimitations: readonly string[],
   load: BinaryMachoProjection,
-  sliceSize: number,
+  imageBase: string | null,
   parsedImports: ReturnType<typeof parseDyldImports>["items"],
   exportNames: NativeCommandCapture,
   slices: {
@@ -436,6 +488,8 @@ const normalizeMacho = (
     readonly name: string | null;
     readonly container_file_offset: number | null;
   },
+  outsideEntrypoint: boolean,
+  precomputedExports?: CoveredDyldExports,
 ) => {
   const { architectures } = slices;
   const encryption = encryptionCoverage(slices);
@@ -446,23 +500,12 @@ const normalizeMacho = (
   const exportsRefusal = dyldSliceRefusal(dyldExportsCapture);
   const imports =
     importsRefusal === null ? parsedImports.map(withRuntimeName) : [];
-  const imageBase =
-    load.segments.find(
-      (segment) =>
-        segment.file_offset === 0 &&
-        segment.file_size !== null &&
-        segment.file_size > 0 &&
-        segment.file_size <= sliceSize,
-    )?.vm_address ?? null;
-  const nmExports = parseNmExports(exportNames.stdout);
-  const dyldExports = parseDyldExports(
-    sliceOutput(dyldExportsCapture),
-    imageBase,
-    new Set(nmExports.map(({ name }) => name)),
-  );
-  const exports = uniqueSymbols([...dyldExports, ...nmExports]).map(
-    withRuntimeName,
-  );
+  const nmNames =
+    precomputedExports?.nmNames ?? parseNmSymbolNames(exportNames.stdout);
+  const dyldExports =
+    precomputedExports?.dyldExports ??
+    parseDyldExports(sliceOutput(dyldExportsCapture), imageBase, nmNames);
+  const exports = mergeMachoExports(dyldExports, nmNames).map(withRuntimeName);
   const dwarfdump = byTool("dwarfdump");
   const uuid = reconcileMachoUuid(
     load.commands,
@@ -504,7 +547,9 @@ const normalizeMacho = (
         ]
       : []),
     ...encryption.limitations,
-    ...encryption.items.flatMap(encryptionLimitation),
+    ...encryption.items.flatMap((slice) =>
+      machoSliceEncryptionLimitations(slice),
+    ),
   ];
   return inspectMachoSchema.parse({
     format: containerFormat === "fat" ? "mach-o-universal" : "mach-o",
@@ -514,11 +559,19 @@ const normalizeMacho = (
     file_type: load.fileType,
     flags: load.flags,
     uuid: uuid.value,
-    entrypoints: covered(
-      load.entrypoints,
-      load.entrypointLimitations.length === 0,
-      load.entrypointLimitations,
-    ),
+    entrypoints: outsideEntrypoint
+      ? {
+          ...covered(load.entrypoints, false, [
+            ...load.entrypointLimitations,
+            "An entrypoint lies outside the selected Mach-O slice.",
+          ]),
+          total: null,
+        }
+      : covered(
+          load.entrypoints,
+          load.entrypointLimitations.length === 0,
+          load.entrypointLimitations,
+        ),
     architectures: covered(architectures, true),
     build_metadata: covered(
       load.builds,
@@ -572,7 +625,6 @@ const normalizeMacho = (
   });
 };
 
-/** Label each slice with the one lipo record sharing its physical identity. */
 const encryptionCoverage = ({
   format,
   architectures,
@@ -590,7 +642,7 @@ const encryptionCoverage = ({
       limitations: [
         encryption.status === "not-mach-o"
           ? "Encryption load commands were not read: the structural reader did not recognize a Mach-O image."
-          : `Encryption load commands were not read: ${encryption.reason}`,
+          : `Encryption load commands were not read: ${encryption.status === "failed" ? encryption.failure.detail : encryption.reason}`,
       ],
     };
   const items = encryption.slices.map((slice) => {
@@ -614,37 +666,8 @@ const lipoDescribesSlice = (
     ? format === "thin" && slice.container_file_offset === 0
     : architecture.file_offset === slice.container_file_offset) &&
   (architecture.size === null || architecture.size === slice.size) &&
-  (architecture.cpu_type_code === null ||
-    slice.cpu_type === null ||
-    architecture.cpu_type_code === slice.cpu_type) &&
-  (slice.cpu_subtype === null ||
-    (architecture.cpu_subtype_code === null
-      ? architecture.cpu_subtype_base === null ||
-        architecture.cpu_subtype_base === machoCpuSubtypeBase(slice.cpu_subtype)
-      : architecture.cpu_subtype_code === slice.cpu_subtype));
+  lipoDescribesCpu(architecture, slice.cpu_type, slice.cpu_subtype);
 
-const encryptionLimitation = (slice: MachoSliceEncryption): string[] => {
-  const name =
-    slice.architecture === null
-      ? `slice at offset ${slice.container_file_offset}`
-      : `${slice.architecture} slice`;
-  if (slice.status === "malformed" || slice.status === "unknown")
-    return [
-      `Encryption status of the ${name} is ${slice.status}: ${slice.reason ?? "no reason recorded"}.`,
-    ];
-  const { range } = slice;
-  if (slice.status !== "encrypted" || range === null) return [];
-  const cryptid = slice.commands[0]?.cryptid ?? null;
-  return range.container_start === range.container_end
-    ? [
-        `The ${name} declares encryption (cryptid ${cryptid}) over an empty range; no bytes are marked as ciphertext.`,
-      ]
-    : [
-        `Bytes ${range.container_start}-${range.container_end} (input file offsets, end exclusive) of the ${name} are ciphertext (cryptid ${cryptid}); disassembly, decompilation, strings and references derived from them do not describe program code.`,
-      ];
-};
-
-/** Slice output without the echoed operand path, which can contain any text. */
 const sliceOutput = (capture: NativeCommandCapture): string =>
   withoutEchoedPathHeader(capture.stdout, capture.arguments.at(-1));
 
@@ -652,51 +675,49 @@ const captureLookup =
   (captures: readonly NativeCommandCapture[]) =>
   (tool: string, occurrence = 0): NativeCommandCapture => {
     const capture = captures.filter((item) => item.tool === tool)[occurrence];
-    if (capture === undefined) throw new TypeError(`Missing ${tool} capture`);
+    if (capture === undefined)
+      throw invariantViolation(`Missing ${tool} capture`);
     return capture;
   };
 
-/**
- * Whether every dyld_info export row names a symbol-table export. A row this
- * parser cannot read counts as uncovered, so an unfamiliar format falls back.
- */
-const namesEveryExport = (
+const analyzeExportCoverage = (
   nmOutput: string,
-  dyldExports: NativeCommandCapture,
-): boolean => {
-  const names = new Set(parseNmSymbolNames(nmOutput));
-  return sliceOutput(dyldExports)
-    .split("\n")
-    .every((rawLine, index) => {
-      // Keep a trailing carriage return: it belongs to the exported name.
-      const line = rawLine.trimStart();
-      if (
-        line.length === 0 ||
-        (index === 0 && line.endsWith(":")) ||
-        /^-?exports:$/u.test(line) ||
-        /^offset\s+symbol$/u.test(line)
-      )
-        return true;
-      const rows = parseDyldExports(line, null, names);
-      // The parser withholds a row only when nm names both of its readings.
-      if (rows.length === 0)
-        return names.has(parseDyldExportAddressRow(line)?.text ?? "");
-      return rows.length === 1 && names.has(rows[0]!.name);
-    });
+  dyldExportsCapture: NativeCommandCapture,
+  imageBase: string | null,
+):
+  | ({ readonly covered: true } & CoveredDyldExports)
+  | { readonly covered: false } => {
+  const nmNames = parseNmSymbolNames(nmOutput);
+  const output = sliceOutput(dyldExportsCapture);
+  const offsets = /^\s*offset\s+symbol\s*$/mu.test(output);
+  const parsed: ParsedDyldExport[] = [];
+  const lines = output.split("\n");
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index]!.trimStart();
+    if (
+      line.length === 0 ||
+      (index === 0 && line.endsWith(":")) ||
+      /^-?exports:$/u.test(line) ||
+      /^offset\s+symbol$/u.test(line)
+    )
+      continue;
+    const row = parseDyldExportLine(line, offsets, imageBase, nmNames);
+    if (row === null) {
+      if (!nmNames.has(parseDyldExportAddressRow(line)?.text ?? ""))
+        return { covered: false };
+      continue;
+    }
+    if (!nmNames.has(row.name)) return { covered: false };
+    parsed.push(row);
+  }
+  return { covered: true, nmNames, dyldExports: parsed };
 };
 
-// nm -j ends each name with LF; a carriage return before it is part of the name.
-const parseNmSymbolNames = (output: string): string[] =>
-  output.split("\n").filter((name) => name.length > 0);
-
-const parseNmExports = (output: string) =>
-  parseNmSymbolNames(output).map((name) => ({
-    name,
-    address: null,
-    weak: null,
-    reexport: null,
-    source: "nm",
-  }));
+const parseNmSymbolNames = (output: string): ReadonlySet<string> => {
+  const names = new Set<string>();
+  for (const name of output.split("\n")) if (name.length !== 0) names.add(name);
+  return names;
+};
 
 const covered = <Value>(
   items: readonly Value[],
@@ -716,13 +737,27 @@ const withRuntimeName = <Value extends { readonly name: string | null }>(
   runtime_name: machoRuntimeSymbolName(symbol.name),
 });
 
-const uniqueSymbols = <Value extends { readonly name: string }>(
-  items: readonly Value[],
-): Value[] => {
-  const unique = new Map<string, Value>();
-  for (const item of items)
-    if (!unique.has(item.name)) unique.set(item.name, item);
-  return [...unique.values()].sort((left, right) =>
+const mergeMachoExports = (
+  dyldExports: readonly ParsedDyldExport[],
+  nmNames: ReadonlySet<string>,
+): ParsedDyldExport[] => {
+  const observed = new Set<string>();
+  const exports: ParsedDyldExport[] = [];
+  for (const item of dyldExports) {
+    if (observed.has(item.name)) continue;
+    observed.add(item.name);
+    exports.push(item);
+  }
+  for (const name of nmNames)
+    if (!observed.has(name))
+      exports.push({
+        name,
+        address: null,
+        weak: null,
+        reexport: null,
+        source: "nm",
+      });
+  return exports.sort((left, right) =>
     compareUnicodeCodePoints(left.name, right.name),
   );
 };
@@ -763,7 +798,6 @@ const fileOffsetLocations = (
   return locations;
 };
 
-/** Project architecture slices into evidence file-offset locations. */
 export const architectureLocations = (
   architectures: readonly {
     readonly file_offset: number | null;
@@ -786,15 +820,6 @@ export const architectureLocations = (
   return locations;
 };
 
-/**
- * lipo appends the pointer-auth ABI version to arm64e (`arm64e.v1`). Only
- * dyld_info accepts that spelling; the other Apple tools select the slice by
- * its CPU-family name. Other variants are distinct subtypes (`arm64e.x1`)
- * that the tools address only by their exact name.
- */
-const architectureBaseName = (architecture: string): string =>
-  architecture.replace(/\.v\d+$/u, "");
-
 const toolArchitectureName = (tool: string, architecture: string): string =>
   tool === "dyld_info" ? architecture : architectureBaseName(architecture);
 
@@ -809,53 +834,20 @@ const selectedArchitectureArguments = (
     : ["-arch", toolArchitecture];
 };
 
-type ArchitectureSelection =
-  | { readonly status: "unfiltered" }
-  | {
-      readonly status: "selected";
-      readonly architecture: LipoArchitecture;
-      readonly toolName: string;
-    }
-  | { readonly status: "ambiguous"; readonly architecture: string }
-  | { readonly status: "absent"; readonly architecture: string };
-
 const selectArchitecture = (
   target: BinaryTarget,
   available: readonly LipoArchitecture[],
-): ArchitectureSelection => {
-  // BinaryTarget lists CPU families and lipo lists slices. A universal file
-  // can hold several slices of one family (arm64e and arm64e.x1), and slice
-  // tools without -arch print every slice.
-  if (
-    target.kind !== "executable" ||
-    (target.availableArchitectures.length < 2 && available.length < 2)
-  )
-    return { status: "unfiltered" };
-  const normalized =
-    target.architecture === "x86" ? "i386" : target.architecture;
-  const policy = MACHO_ARCHITECTURE_POLICIES[target.architecture];
-  const selected =
-    policy === undefined
-      ? available.find(({ name }) => name === normalized)
-      : selectMachoArchitecture(policy, available);
-  if (selected !== undefined) {
-    const toolName =
-      policy === undefined
-        ? selected.name
-        : machoToolArchitectureName(policy, selected);
-    const selector = architectureBaseName(toolName);
-    if (
-      available.some((candidate) => {
-        if (candidate === selected) return false;
-        const candidateName =
-          policy === undefined
-            ? candidate.name
-            : machoToolArchitectureName(policy, candidate);
-        return architectureBaseName(candidateName) === selector;
-      })
-    )
-      return { status: "ambiguous", architecture: selector };
-    return { status: "selected", architecture: selected, toolName };
-  }
-  return { status: "absent", architecture: normalized };
-};
+): Result<SelectedLipoArchitecture | null, MachoSliceSelectionRefusal> =>
+  target.kind !== "executable" ||
+  (target.availableArchitectures.length < 2 && available.length < 2)
+    ? ok(null)
+    : selectLipoArchitecture(
+        target.format === "mach-o-universal"
+          ? {
+              mode: "admitted",
+              architecture: target.architecture,
+              slice: target.universalSlice,
+            }
+          : { mode: "architecture", architecture: target.architecture },
+        available,
+      );

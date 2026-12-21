@@ -1,10 +1,13 @@
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
+import { elfNoteFixture } from "../../../../src/native/elf/ElfNotes.fixture.js";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { awaitAcknowledgement } from "../../../fixtures/lifecycleAcknowledgement.js";
 
 import { onTestFinished } from "vitest";
 
-import type { AnalysisClient } from "../../../../src/application/AnalysisProvider.js";
+import type { AnalysisClient } from "../../../../src/ports/AnalysisProvider.js";
 import type { BinaryTarget } from "../../../../src/domain/binaryTargetTypes.js";
 import type { JsonValue } from "../../../../src/domain/jsonValue.js";
 import type { KunaProcessLauncher } from "../../../../src/kuna/KunaCommand.js";
@@ -29,6 +32,15 @@ export const FUNCTIONS = [
   },
 ] as const;
 
+export const writeKunaTarget = async (
+  root: string,
+  bytes: Uint8Array | string = elfNoteFixture({ bits: 64, type: 2 }),
+): Promise<string> => {
+  const path = join(root, "program");
+  await writeFile(path, bytes);
+  return path;
+};
+
 export const session = async (
   prefix: string,
   behavior: FakeKunaBehavior = {},
@@ -43,8 +55,7 @@ export const session = async (
 ) => {
   const root = await createTestTempDirectory(prefix);
   const kuna = await writeFakeKuna(root, { functions: FUNCTIONS, ...behavior });
-  const targetPath = join(root, "program");
-  await writeFile(targetPath, image.bytes);
+  const targetPath = await writeKunaTarget(root, image.bytes);
   const target: BinaryTarget = {
     path: targetPath,
     sha256: createHash("sha256").update(image.bytes).digest("hex"),
@@ -62,7 +73,6 @@ export const session = async (
       ...(singleFunctionRuns === undefined ? {} : { singleFunctionRuns }),
     },
   );
-  // Finished hooks run in reverse order: clients, shared cache, then root.
   onTestFinished(async () => {
     const closed = await provider.closeOwnedResources();
     if (!closed.ok) throw closed.error;
@@ -104,10 +114,6 @@ export const exportsOf = async (kuna: string) =>
     ({ argv }) => argv[0] === "decompile-project",
   );
 
-/**
- * Launch for real, but have cleanup of the selected subcommand report an
- * unproven stop until `release` is called, as a lost ownership proof would.
- */
 export const unprovenCleanupLauncher = (subcommand: string) => {
   let proven = false;
   const launcher: KunaProcessLauncher = async (options) => {
@@ -124,4 +130,29 @@ export const unprovenCleanupLauncher = (subcommand: string) => {
     };
   };
   return { launcher, release: () => (proven = true) };
+};
+
+export const awaitKunaCommand = async (
+  kuna: string,
+  command: string,
+  operation: Promise<unknown>,
+): Promise<void> => {
+  let waiting = true;
+  const acknowledged = (async () => {
+    while (waiting) {
+      if ((await fakeKunaCalls(kuna)).some(({ argv }) => argv[0] === command))
+        return;
+      await delay(10);
+    }
+  })();
+  try {
+    await awaitAcknowledgement(
+      acknowledged,
+      operation,
+      `Kuna ${command} child`,
+    );
+  } finally {
+    waiting = false;
+    await Promise.allSettled([acknowledged]);
+  }
 };

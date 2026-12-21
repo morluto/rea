@@ -1,11 +1,3 @@
-/**
- * Parsers for the exact adb and Package Manager output formats REA consumes.
- *
- * Each parser preserves what the tool actually printed: unparseable lines are
- * sampled and counted rather than silently dropped, and derived
- * classifications carry their evidence basis.
- */
-
 import {
   adbHostFileName,
   type AdbHostFileNameReason,
@@ -16,23 +8,64 @@ import {
 } from "./AdbUnparsedLines.js";
 import {
   ADB_DEVICE_STATES,
-  type AdbDeviceState,
+  type AdbDeviceObservation,
 } from "../domain/adb/adbDeviceAnalysis.js";
 
-/** One device exactly as `adb devices -l` reports it. */
-export interface AdbDeviceEntry {
+import { parseAdbTransportIdentity } from "../domain/adb/adbTransportIdentity.js";
+
+const NO_SERIAL_PLACEHOLDER = "(no serial number)";
+
+const DEVICE_FIELD = /^([a-z_]+):(.*)$/u;
+
+const NO_PERMISSIONS_HELP = /^permissions(?:;|$)/u;
+
+interface AdbDeviceLine {
   readonly serial: string;
-  readonly state: AdbDeviceState;
-  readonly transport: "usb" | "tcp" | "unknown";
-  readonly product: string | null;
-  readonly model: string | null;
-  readonly device: string | null;
-  readonly transport_id: number | null;
-  readonly kind: "emulator" | "physical" | "unknown";
-  readonly kind_basis: "emulator_serial_prefix" | "usb_transport" | "none";
+  readonly state: AdbDeviceObservation["state"];
+  readonly fields: ReadonlyMap<string, string>;
 }
 
-const DEVICE_LINE = /^(\S+)\s+(.*)$/u;
+const parseAdbDeviceLine = (line: string): AdbDeviceLine | null => {
+  const tokens = Array.from(line.matchAll(/\S+/gu));
+  if (tokens[0]?.index !== 0) return null;
+  const fields = new Map<string, string>();
+  let end = tokens.length;
+  for (; end > 2; end -= 1) {
+    const field = DEVICE_FIELD.exec(tokens[end - 1]![0]);
+    if (field === null) break;
+    const [, key, value] = field;
+    if (key === "transport_id" && end !== tokens.length) continue;
+    if (!fields.has(key!)) fields.set(key!, value!);
+  }
+  const stateToken = tokens[end - 1]!;
+  const state =
+    end > 1
+      ? ADB_DEVICE_STATES.find((name) => name === stateToken[0])
+      : undefined;
+  if (state !== undefined)
+    return {
+      serial: line.slice(0, stateToken.index).trimEnd(),
+      state,
+      fields,
+    };
+  const noPermissions = tokens.findIndex(
+    (token, index) =>
+      index > 0 &&
+      index + 1 < end &&
+      token[0] === "no" &&
+      NO_PERMISSIONS_HELP.test(tokens[index + 1]![0]),
+  );
+  return noPermissions === -1
+    ? null
+    : {
+        serial: line.slice(0, tokens[noPermissions]!.index).trimEnd(),
+        state: "no permissions",
+        fields,
+      };
+};
+
+const isAdbMdnsTcpSerial = (serial: string): boolean =>
+  serial.endsWith("._adb._tcp") || serial.endsWith("._adb-tls-connect._tcp");
 
 const normalizeAdbOutputLine = (rawLine: string): string => rawLine.trimEnd();
 
@@ -40,13 +73,18 @@ export const isSuccessfulDaemonStartNotice = (line: string): boolean =>
   line === "* daemon started successfully" ||
   line === "* daemon started successfully *";
 
-/** Host-side startup line, shared by failure and successful probe parsing. */
+export const hasSuccessfulDaemonStartNotice = (output: string): boolean =>
+  output
+    .split(/\r?\n/u)
+    .some((rawLine) =>
+      isSuccessfulDaemonStartNotice(normalizeAdbOutputLine(rawLine)),
+    );
+
 export const isDaemonStartingNotice = (line: string): boolean =>
   /^\* daemon not running(?:; starting now at [^\r\n]*|\. starting it now on port \d+ \*)$/u.test(
     line,
   );
 
-/** No diagnostics beyond a completed, recognized startup sequence. */
 export const hasOnlySuccessfulAdbStartupNotices = (output: string): boolean => {
   let started = false;
   for (let offset = 0; offset < output.length;) {
@@ -62,25 +100,15 @@ export const hasOnlySuccessfulAdbStartupNotices = (output: string): boolean => {
   return started;
 };
 
-const metadataValue = (remainder: string, key: string): string | null => {
-  const match = new RegExp(`(?:^|\\s)${key}:(\\S+)`, "u").exec(remainder);
-  return match === null ? null : match[1]!;
-};
-
-/**
- * Parse `adb devices -l` device lines. The banner, blank lines, and the
- * daemon startup notices adb prints on first use are recognized separately;
- * every other unrecognized line is sampled and counted for honest reporting.
- */
 export const parseAdbDevicesOutput = (
   stdout: string,
   stderr = "",
 ): {
-  devices: readonly AdbDeviceEntry[];
+  devices: readonly AdbDeviceObservation[];
   unparsedLines: AdbUnparsedLines;
   daemonStarted: boolean;
 } => {
-  const devices: AdbDeviceEntry[] = [];
+  const devices: AdbDeviceObservation[] = [];
   const unparsed = collectUnparsedLines();
   let daemonStarted = false;
   for (const rawLine of stdout.split(/\r?\n/u)) {
@@ -91,34 +119,24 @@ export const parseAdbDevicesOutput = (
     }
     if (line === "" || line.startsWith("List of devices attached")) continue;
     if (line.startsWith("* daemon")) continue;
-    const match = DEVICE_LINE.exec(line);
-    const state = ADB_DEVICE_STATES.find((candidate) => {
-      const remainder = match?.[2];
-      if (remainder === undefined || !remainder.startsWith(candidate))
-        return false;
-      const next = remainder[candidate.length];
-      // adb prints no-permissions as `no permissions[ (reason)]; see [URL]` and
-      // omits the reason on a host where it finds no udev problem to name,
-      // such as one without a plugdev group, so `;` can follow it directly.
-      return (
-        next === undefined ||
-        /\s/u.test(next) ||
-        (candidate === "no permissions" && next === ";")
-      );
-    });
-    if (match === null || state === undefined) {
+    const parsed = parseAdbDeviceLine(line);
+    if (parsed === null) {
       if (rawLine.trim() !== "") unparsed.add(rawLine);
       continue;
     }
-    const serial = match[1]!;
-    const remainder = match[2]!.slice(state.length);
-    const usb = metadataValue(remainder, "usb");
-    const transportIdText = metadataValue(remainder, "transport_id");
-    const parsedTransportId =
-      transportIdText === null || !/^\d+$/u.test(transportIdText)
-        ? null
-        : Number(transportIdText);
-    const isEmulator = /^emulator-\d+$/u.test(serial);
+    const { state, fields } = parsed;
+    const serial =
+      parsed.serial === NO_SERIAL_PLACEHOLDER ? null : parsed.serial;
+    const field = (key: "usb" | "product" | "model" | "device") => {
+      const value = fields.get(key);
+      return value === undefined || value === "" ? null : value;
+    };
+    const usb = field("usb");
+    const transportIdentity = parseAdbTransportIdentity(
+      fields.get("transport_id") ?? null,
+      rawLine,
+    );
+    const isEmulator = serial !== null && /^emulator-\d+$/u.test(serial);
     const kind = isEmulator
       ? ("emulator" as const)
       : usb !== null
@@ -130,13 +148,15 @@ export const parseAdbDevicesOutput = (
       transport:
         usb !== null
           ? "usb"
-          : isEmulator || serial.includes(":")
+          : isEmulator ||
+              (serial !== null &&
+                (serial.includes(":") || isAdbMdnsTcpSerial(serial)))
             ? "tcp"
             : "unknown",
-      product: metadataValue(remainder, "product"),
-      model: metadataValue(remainder, "model"),
-      device: metadataValue(remainder, "device"),
-      transport_id: parsedTransportId,
+      product: field("product"),
+      model: field("model"),
+      device: field("device"),
+      transport_identity: transportIdentity,
       kind,
       kind_basis:
         kind === "emulator"
@@ -147,21 +167,11 @@ export const parseAdbDevicesOutput = (
     });
   }
   if (!daemonStarted && stderr !== "") {
-    for (const rawLine of stderr.split(/\r?\n/u)) {
-      const line = normalizeAdbOutputLine(rawLine);
-      if (isSuccessfulDaemonStartNotice(line)) {
-        daemonStarted = true;
-        break;
-      }
-    }
+    daemonStarted = hasSuccessfulDaemonStartNotice(stderr);
   }
   return { devices, unparsedLines: unparsed.facts(), daemonStarted };
 };
 
-/**
- * Properties projected from a `getprop` dump. The whitelist keeps device
- * inspection to build identity facts; a full dump is out of scope.
- */
 const DEVICE_PROPERTY_WHITELIST = [
   "ro.build.version.release",
   "ro.build.version.sdk",
@@ -183,7 +193,6 @@ export interface AdbDeviceProperty {
   readonly value: string;
 }
 
-/** Parse a full `getprop` dump into `[name]: [value]` pairs. */
 export const parseGetpropOutput = (
   stdout: string,
 ): {
@@ -209,7 +218,6 @@ export const parseGetpropOutput = (
   };
 };
 
-/** One installed package exactly as `pm list packages -f` reports it. */
 export interface AdbPackageEntry {
   readonly package_name: string;
   readonly base_apk_device_path: string;
@@ -217,7 +225,6 @@ export interface AdbPackageEntry {
 
 const PACKAGE_LINE = /^package:(.+)=([^\s=]+)$/u;
 
-/** Parse `pm list packages -f` lines, sampling and counting unrecognized lines. */
 export const parsePackageListOutput = (
   stdout: string,
 ): {
@@ -242,7 +249,6 @@ export const parsePackageListOutput = (
   return { packages, unparsedLines: unparsed.facts() };
 };
 
-/** Quote raw device paths for prose without allowing bidi or invisible text. */
 export const displayDevicePath = (devicePath: string): string => {
   let excerpt = "";
   let count = 0;
@@ -261,21 +267,15 @@ export const displayDevicePath = (devicePath: string): string => {
   return excerpt.length === devicePath.length ? quoted : `${quoted} (excerpt)`;
 };
 
-/** One APK of an installed package exactly as `pm path` reports it. */
 export interface AdbPackagePathEntry {
   readonly device_path: string;
   readonly file_name: string;
   readonly role: "base" | "split" | "unknown";
 }
 
-/**
- * Parse `pm path PACKAGE` lines. The base/split role is derived from the file
- * name (`base.apk`, `split_*.apk`), which is the only signal the output
- * carries; any other name reports an unknown role.
- */
 export const parsePmPathOutput = (
   stdout: string,
-  platform: NodeJS.Platform = process.platform,
+  platform: NodeJS.Platform,
 ): {
   paths: readonly AdbPackagePathEntry[];
   rejectedPaths: readonly {

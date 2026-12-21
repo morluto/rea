@@ -11,45 +11,34 @@ import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisOutputError,
   AnalysisResourceConstraintError,
+  OwnerCancellation,
 } from "../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { KunaDocumentError } from "./KunaDocumentError.js";
 import { kunaAddressFromJsonNumber } from "./KunaJson.js";
+import { strictUtf8Decoder } from "../domain/strictUtf8.js";
+import { errorMessage } from "../kernel/errorMessage.js";
+import { detachText } from "../kernel/detachText.js";
 
-/**
- * stream-json 3's synchronous tokenizer behind `parser`, which its
- * declarations omit. Each call returns the tokens `text` completes; `none`
- * flushes the end of input.
- */
 const { jsonParser } = streamJsonParser as unknown as {
   readonly jsonParser: (
     options: ParserOptions,
   ) => (text: string | typeof none) => Many<Token> | typeof none;
 };
 
-/** One array of flat row objects in a Kuna JSON document. */
 export interface KunaJsonRows {
-  /** Scalar fields kept from each row; other fields are skipped unassembled. */
   readonly fields: ReadonlySet<string>;
-  /** Kept numeric u64 fields, read from their exact tokens as hex, or null. */
   readonly addresses: ReadonlySet<string>;
-  /** Array fields that must be empty, kept as `[]`. */
   readonly empty: ReadonlySet<string>;
-  /** Fields that must be null, rejected before any other value is assembled. */
   readonly nulls: ReadonlySet<string>;
 }
 
-/** The members of one Kuna JSON document that a reader interprets. */
 export interface KunaJsonDocument {
-  /** Root scalar members kept in the header. */
   readonly header: ReadonlySet<string>;
-  /** Root object members whose listed scalar fields are kept in the header. */
   readonly sections: ReadonlyMap<string, ReadonlySet<string>>;
-  /** Root array members of rows, each passed to `acceptRow`. */
   readonly rows: ReadonlyMap<string, KunaJsonRows>;
 }
 
-/** What the document established once Kuna stopped writing. */
 export interface KunaJsonCompletion {
   readonly header: Readonly<Record<string, unknown>>;
   readonly sha256: string;
@@ -77,24 +66,12 @@ type Frame =
     }
   | { readonly kind: "empty"; readonly field: string };
 
-/** Charge for one retained row beyond its UTF-16 text. */
 const ROW_OVERHEAD_BYTES = 256;
-/** Projected retention admitted between heap samples. */
 const ADMISSION_INTERVAL_BYTES = 64 * 1024;
-/** Per-row reserve for the owner's arrays, sorting and projections. */
 const ROW_REFERENCE_BYTES = 16;
 
-const describe = (cause: unknown): string =>
-  cause instanceof Error ? cause.message : String(cause);
-
-/**
- * Longest key or kept number assembled. Kuna's field names and u64 decimals
- * are far shorter, so a longer key names no kept field and a longer kept
- * number is not one Kuna writes.
- */
 const MAX_TOKEN_CODE_UNITS = 64;
 
-/** Parse one row with its schema, naming the first field that is not Kuna's. */
 export const parseKunaRow = <Schema extends z.ZodType>(
   schema: Schema,
   member: string,
@@ -108,34 +85,14 @@ export const parseKunaRow = <Schema extends z.ZodType>(
   });
 };
 
-/** V8 copies shorter substrings instead of slicing them. */
 const SLICED_STRING_MIN_LENGTH = 13;
 
-/**
- * Copy kept text out of the decoded chunk the tokenizer sliced it from, so a
- * retained row does not keep that whole chunk alive. UTF-16 code units copy
- * losslessly, including lone surrogates.
- */
 const detached = (text: string): string =>
-  text.length < SLICED_STRING_MIN_LENGTH
-    ? text
-    : Buffer.from(text, "utf16le").toString("utf16le");
+  text.length < SLICED_STRING_MIN_LENGTH ? text : detachText(text);
 
-/**
- * Validate a Kuna JSON document as Kuna writes it, without buffering it.
- *
- * Every scalar arrives in chunks and is assembled only as far as it can
- * matter: keys up to the longest field name, kept numbers up to the longest
- * u64, and kept strings, which can carry target-derived text of any length,
- * admitted against live heap headroom as they grow, as are retained rows.
- * Ignored values are dropped unassembled. The first contradiction aborts
- * `rejected`, letting the owner stop Kuna early. The writable side never
- * fails, so the command's own outcome stays authoritative; `complete` reports
- * what the document established.
- */
 export abstract class KunaJsonDocumentReader<Parsed> extends Writable {
   readonly #hash = createHash("sha256");
-  readonly #decoder = new TextDecoder("utf-8", { fatal: true });
+  readonly #decoder = strictUtf8Decoder("strip-signature");
   readonly #tokens = jsonParser({
     packKeys: false,
     packNumbers: false,
@@ -150,15 +107,11 @@ export abstract class KunaJsonDocumentReader<Parsed> extends Writable {
   #failure: AnalysisError | undefined;
   #closed = false;
   #key: string | undefined;
-  /** Containers still open inside an ignored value. */
   #skipping = 0;
-  /** Key the scalar being read is kept under; undefined discards it. */
   #target: string | undefined;
-  /** Whether `#target` holds a numeric u64 address. */
   #targetIsAddress = false;
-  /** Whether the scalar being assembled is a key. */
   #inKey = false;
-  /** The key or kept scalar assembled so far. */
+  // not-an-allowance: the scalar being assembled; keys are capped at MAX_TOKEN_CODE_UNITS and kept values are charged through #charge.
   #text = "";
   #rows = 0;
   #projectedBytes = 0;
@@ -172,29 +125,23 @@ export abstract class KunaJsonDocumentReader<Parsed> extends Writable {
     super();
   }
 
-  /** Validate and retain one row; throw to reject the document. */
   protected abstract acceptRow(
     member: string,
     row: Readonly<Record<string, unknown>>,
   ): void;
 
-  /** Release retained rows once the document is rejected. */
   protected abstract discardRows(): void;
 
-  /** The validated document, once Kuna has exited successfully on `input`. */
   abstract finish(input: string): Result<Parsed, AnalysisError>;
 
-  /** Aborted at the first contradiction or refused retention. */
   get rejected(): AbortSignal {
     return this.#rejection.signal;
   }
 
-  /** Why `rejected` aborted, if it has. */
   get rejection(): AnalysisError | undefined {
     return this.#rejection.signal.aborted ? this.#failure : undefined;
   }
 
-  /** An output error naming this document. */
   protected unusable(reason: string): AnalysisOutputError {
     return new AnalysisOutputError(this.producer, reason, {
       userMessage: `${this.label} cannot be used: ${reason}`,
@@ -213,14 +160,12 @@ export abstract class KunaJsonDocumentReader<Parsed> extends Writable {
         this.#feed(this.#decoder.decode(chunk, { stream: true }));
       } catch (cause: unknown) {
         this.#reject(cause);
-        this.#rejection.abort();
+        this.#rejection.abort(OwnerCancellation.noLongerNeeded);
       }
     callback();
   }
 
   override _final(callback: (error?: Error | null) => void): void {
-    // Kuna has stopped writing, so an incomplete document is recorded for
-    // `complete` without signalling: its exit status may explain it.
     if (this.#failure === undefined)
       try {
         this.#feed(this.#decoder.decode());
@@ -231,7 +176,6 @@ export abstract class KunaJsonDocumentReader<Parsed> extends Writable {
     callback();
   }
 
-  /** The kept header and source identity, once Kuna has exited successfully. */
   protected complete(): Result<KunaJsonCompletion, AnalysisError> {
     if (this.#failure !== undefined) return err(this.#failure);
     if (
@@ -254,10 +198,10 @@ export abstract class KunaJsonDocumentReader<Parsed> extends Writable {
         : cause instanceof KunaDocumentError
           ? new AnalysisOutputError(this.producer, cause.code, {
               cause,
-              diagnostics: { code: cause.code, ...cause.detail },
+              diagnostics: { code: cause.code, ...cause.facts },
               userMessage: `${this.label} cannot be used`,
             })
-          : this.unusable(describe(cause));
+          : this.unusable(errorMessage(cause));
     this.#text = "";
     this.#inKey = false;
     this.#header = {};
@@ -270,7 +214,6 @@ export abstract class KunaJsonDocumentReader<Parsed> extends Writable {
       for (const token of getManyValues(tokens)) this.#consume(token);
   }
 
-  /** Consume a token inside an ignored value; false once none is open. */
   #skip(token: Token): boolean {
     if (this.#skipping === 0) return false;
     if (token.name === "startObject" || token.name === "startArray")
@@ -328,13 +271,11 @@ export abstract class KunaJsonDocumentReader<Parsed> extends Writable {
     }
   }
 
-  /** Append a scalar fragment within its bound; false for other tokens. */
   #assemble(token: Token): boolean {
     if (token.name !== "stringChunk" && token.name !== "numberChunk")
       return false;
     const chunk = token.value;
     if (this.#inKey) {
-      // A key longer than every kept field name is truncated unmatched.
       if (this.#text.length <= MAX_TOKEN_CODE_UNITS)
         this.#text += chunk.slice(
           0,
@@ -352,7 +293,6 @@ export abstract class KunaJsonDocumentReader<Parsed> extends Writable {
     return true;
   }
 
-  /** Decide where a scalar value goes, before any of it is assembled. */
   #aim(kind: "string" | "number" | "null" | "boolean"): void {
     const frame = this.#frames.at(-1);
     const key = this.#key!;
@@ -401,7 +341,6 @@ export abstract class KunaJsonDocumentReader<Parsed> extends Writable {
     }
   }
 
-  /** The key a kept field is stored under, or undefined to discard it. */
   #kept(
     values: Record<string, unknown>,
     key: string,
@@ -438,7 +377,6 @@ export abstract class KunaJsonDocumentReader<Parsed> extends Writable {
     return frame.values;
   }
 
-  /** Open a root member: rows, a section, or a value this reader skips. */
   #openMember(
     kind: "object" | "array",
     key: string,
@@ -548,13 +486,10 @@ export abstract class KunaJsonDocumentReader<Parsed> extends Writable {
     }
   }
 
-  /** Admit growth against live headroom rather than a fixed document size. */
   #charge(bytes: number, assemblingCodeUnits: number): void {
     this.#projectedBytes += bytes;
     if (this.#projectedBytes < this.#nextAdmission) return;
     const heap = getHeapStatistics();
-    // Reserve the next interval, the owner's per-row references, and a flat
-    // copy of the string still being assembled.
     const requiredBytes =
       ADMISSION_INTERVAL_BYTES +
       this.#rows * ROW_REFERENCE_BYTES +
@@ -572,6 +507,7 @@ export abstract class KunaJsonDocumentReader<Parsed> extends Writable {
           heap_size_limit_bytes: heap.heap_size_limit,
         },
         {
+          measuredExhaustion: true,
           remediationAction:
             "Close other targets in this REA process, or start REA with a larger Node.js heap (--max-old-space-size), then reopen the target.",
         },

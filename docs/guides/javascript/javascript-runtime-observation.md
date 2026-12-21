@@ -111,14 +111,24 @@ separate from the caller-selected observation window. A stalled handshake or
 command reports `provider_timeout` and retains observations already received;
 caller cancellation still reports cancellation.
 
+The CLI option `--observation-ms` (MCP `observation_ms`) sets the extra
+wait after both enable commands finish. It defaults to 100 milliseconds.
+REA starts listening before sending either command, so a value of `0` skips
+the extra wait but can still return scripts parsed before attachment.
+For example, the running `app.mjs` above can appear in
+`normalized_result.scripts.items` even when
+`normalized_result.capture.observation_ms` is zero. That field describes
+the requested wait, not the total time spent attached.
+
 The direct observations are:
 
 - `Debugger.scriptParsed`, establishing that a bounded script location was
-  parsed in the observed execution context;
+  parsed with the reported execution-context ID; association with a particular
+  context lifetime is known only when its creation was observed;
 - `Debugger.scriptFailedToParse`, retained only as a bounded invalid-script
   count in `scripts.parse_failed_total`. A well-formed parse-failure
   event is distinct from malformed protocol data and does not make loaded
-  script coverage unavailable. Older Evidence may omit this count;
+  script coverage unavailable;
 - `Runtime.executionContextCreated`,
   `Runtime.executionContextDestroyed`, and
   `Runtime.executionContextsCleared`, establishing context lifecycle within
@@ -140,12 +150,21 @@ variants of one file remain separate observations. Older Evidence may omit
 
 ## Node and Electron roles
 
-The caller declares one role: `node`, `electron-main`, `electron-preload`, or
+The caller may declare one role: `node`, `electron-main`, `electron-preload`, or
 `electron-renderer`. Node and Electron-main declarations require a protocol
 target of type `node`; preload and renderer declarations require `page`.
 Inspector does not authenticate the operating-system PID or distinguish an
 Electron role, so Evidence records the role authority as
 `caller-declared-unverified`.
+
+For the plain Node process started above, REA accepts both
+`--runtime-kind node` and `--runtime-kind electron-main`. A successful
+observation with the latter flag does not establish that Electron is running.
+If the role is uncertain, omit the flag and check `normalized_result.target`:
+`protocol_type` remains `node`, while `runtime_kind` is `unknown` and
+`runtime_kind_authority` is `not-declared`. Declaring `electron-renderer`
+on this target fails with `target_unavailable` and
+`details.reason: "target_not_allowed"`.
 
 If final script-location authorization fails, collected script and context facts
 remain available in the typed failure with explicitly unverified locations.
@@ -163,8 +182,13 @@ and collection overhead, and projected URL fields. Each CDP message also has a
 16 MiB transport limit. A message over that limit fails with `payload_limit`;
 when the aggregate budget is reached, later metadata events are dropped and
 the partial result reports `events_dropped`, `truncated: true`, and
-`retained_metadata_budget_exceeded`. Repeated context transitions update the
-current context record instead of accumulating duplicate objects. Scripts are
+`retained_metadata_budget_exceeded`. Context records retain each observed lifetime, and scripts refer to the context
+lifetime active when parsed. The reported numeric execution-context ID is
+retained separately on both records; a script with no observed context creation
+has an unknown context key. Repeated transitions within one lifetime update its
+record; the state records the last observed lifecycle event and does not prove
+that the context is still live. This changes context keys and Evidence identities from older captures;
+recapture observations to obtain lifetime associations. Scripts are
 validated after capture, deduplicated by stable metadata, and canonically
 sorted. Wall-clock timestamps and protocol script IDs are excluded from the
 durable result, so identical inputs and captured metadata produce the same
@@ -188,8 +212,51 @@ Closing REA's connection does not stop the caller-owned runtime.
 
 Pass the resulting observation Evidence and an
 `analyze_javascript_application` Evidence record to
-`reconcile_javascript_runtime`. The reconciliation accepts this provider
-alongside passive web and Electron page captures. Exact file or URL mappings
+`reconcile_javascript_runtime`. Both may be complete Evidence inline or
+`{ "kind": "retained-evidence", "evidence_id": "..." }` references resolved
+from the current session. For the static layer, a retained
+`inspect_analysis_view` summary of `analyze_javascript_application` also
+resolves to its complete parent.
+
+In an MCP session that retains Evidence and offers `inspect_analysis_view`,
+`analyze_javascript_application` with `detail` omitted returns the complete
+graph inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+For a larger graph, use the summary's `normalized_result.parent_evidence_id`
+as the static layer's `analysis.evidence_id` below. Request `detail: "complete"`
+to send the graph inline, subject to the MCP transport limit.
+
+If the summary and delivery metadata exceed the budget or the summary cannot
+be retained, MCP returns `resource_constraint`. Use
+`details.reported_limits.agent_budget.evidence_id` when present. It identifies
+the retained complete graph, so you can reconcile it in the same session
+without running static analysis again. To inspect that graph first, pass
+`details.reported_limits.agent_budget.next.arguments` to `inspect_analysis_view`.
+
+Replace both example IDs below with the static and runtime IDs from your session.
+
+```json
+{
+  "static_layers": [
+    {
+      "role": "application",
+      "analysis": {
+        "kind": "retained-evidence",
+        "evidence_id": "ev_0000000000000000000000000000000000000000000000000000000000000001"
+      }
+    }
+  ],
+  "runtime_observations": [
+    {
+      "kind": "retained-evidence",
+      "evidence_id": "ev_0000000000000000000000000000000000000000000000000000000000000002"
+    }
+  ]
+}
+```
+
+The reconciliation accepts this provider alongside passive web and Electron
+page captures. Exact file or URL mappings
 supplied with the request can correlate script presence with JavaScript Application Graph
 assets. Because this provider never reads source bytes, matches normally use a
 unique authorized location and remain weaker than captured-byte identity.

@@ -1,4 +1,4 @@
-import canonicalize from "canonicalize";
+import { sameJsonValue } from "../comparisonSemantics.js";
 
 import {
   digestProcessCommitment,
@@ -10,7 +10,6 @@ import type {
   ProcessCaptureFinalization,
   UnverifiedProcessCapture,
 } from "./processCapture.js";
-/** One pure semantic validation failure in a shaped process capture. */
 export interface ProcessCaptureValidationIssue {
   readonly path: string;
   readonly message: string;
@@ -21,11 +20,6 @@ type RequireInvariant = (
   path: string,
   message: string,
 ) => void;
-
-const sameJsonValue = (left: unknown, right: unknown): boolean => {
-  const encoded = canonicalize(left);
-  return encoded !== undefined && encoded === canonicalize(right);
-};
 
 const orderedTimestamps = (values: readonly number[]): boolean =>
   values.every((value, index) => {
@@ -46,6 +40,9 @@ const validateCommitments = (
     : manifest.executable_sha256 === null &&
         manifest.executable_identity.reason !==
           null, "manifest.executable_identity", "launch identity and executable digest do not agree");
+  require((manifest.root_process.state === "withheld-by-caller") ===
+    capture.normalization
+      .pids, "manifest.root_process", "root process identity must be withheld exactly when PID normalization is selected");
   for (const [field, value] of [
     ["full_scenario_sha256", manifest.scenario],
     ["comparison_contract_sha256", manifest.comparison_contract],
@@ -77,8 +74,6 @@ const validateOrdering = (
     require(orderedTimestamps(
       values.map(({ at_ms }) => at_ms),
     ), name, "timestamps must be ordered");
-  // Interactions are dispatched in sequence, so their recorded dispatch
-  // times cannot decrease; comparison ranks a changed interaction by it.
   require(orderedTimestamps(
     capture.interaction_events.map(({ dispatched_at_ms }) => dispatched_at_ms),
   ), "interaction_events", "dispatch timestamps must be ordered");
@@ -120,11 +115,6 @@ const validateEventJournal = (
     expectedSize, "event_journal", "nonempty journal must reference every captured observation");
 };
 
-/**
- * The committed comparison contract carries `finalization_ms` exactly when the
- * committed scenario does, with the same value. Independent of the exit, so a
- * partial capture with an unavailable exit is still checked.
- */
 export const finalizationManifestIssue = (
   committedScenario?: Readonly<Record<string, unknown>>,
   committedComparison?: Readonly<Record<string, unknown>>,
@@ -146,7 +136,6 @@ type FinalizationAttempts = Pick<
   >[];
 };
 
-/** Ensure incomplete exit and sibling finalization observations preserve one fact. */
 export const finalizationAgreementIssue = (
   exitFinalization: ProcessCaptureFinalization | undefined,
   observedFinalization: ProcessCaptureFinalization | undefined,
@@ -157,11 +146,6 @@ export const finalizationAgreementIssue = (
     ? "exit finalization and finalization observation must agree"
     : undefined;
 
-/**
- * Cross-field rule for `exit.finalization`, shared by complete and partial
- * captures. Returns the violated rule, or undefined when the record is
- * consistent.
- */
 export const finalizationConsistencyIssue = (
   exit:
     | {
@@ -184,8 +168,6 @@ export const finalizationConsistencyIssue = (
   if (manifestIssue !== undefined) return manifestIssue;
   const finalization = exit?.finalization ?? options?.finalization;
   if (finalization === undefined) {
-    // A deadline that fired under a committed interval must have attempted
-    // finalization; cancellation before the deadline legitimately has none.
     const committed = committedScenario?.["finalization_ms"];
     return (exit?.reason === "timeout" || exit?.reason === "idle_timeout") &&
       typeof committed === "number" &&
@@ -331,8 +313,6 @@ const validateCoverage = (
       (name === "raw_terminal"
         ? (details.raw_terminal.redacted_bytes ?? 0)
         : 0);
-    // Retained bytes describe the safe frames exactly. Removed private bytes
-    // remain charged to admitted input even when no whole frame was omitted.
     require(retention.retained_frames === count &&
       retention.observed_frames >= count &&
       retention.retained_bytes === bytes &&
@@ -451,7 +431,6 @@ const validateCoverage = (
   }
 };
 
-/** Recompute commitments and cross-field invariants without side effects. */
 export const collectProcessCaptureIssues = (
   capture: UnverifiedProcessCapture,
 ): readonly ProcessCaptureValidationIssue[] => {

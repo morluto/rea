@@ -1,17 +1,21 @@
+import { hexLiteral as hex } from "../domain/hexLiteral.js";
+import { malformedInput } from "../domain/parseFailure.js";
 import type {
   NativeMetadataEvidence,
   NativeMetadataLocation,
   ObjcSwiftMetadata,
 } from "../domain/native/objcSwiftMetadata.js";
-import { issue, type FacetDecodeFacts } from "./AppleDispatchDecodeFacts.js";
+import {
+  issue,
+  type FacetDecodeFacts,
+} from "../domain/apple/appleDispatchDecodeFacts.js";
 import {
   unresolvedSwiftRelativeReason,
   type SwiftRelativeField,
   type SwiftRelativeValue,
 } from "./AppleSwiftDispatchFacets.js";
-import { expectedSwiftMetadataReadFailure } from "./AppleSwiftMetadataReadFailure.js";
+import { expectedAppleMetadataReadFailure } from "./AppleMetadataReadFailure.js";
 
-/** Byte readers shared with the validated Mach-O metadata boundary. */
 export interface SwiftNominalReaders {
   u32(address: bigint): number;
   relative(address: bigint, kind: SwiftRelativeField): SwiftRelativeValue;
@@ -22,7 +26,16 @@ export interface SwiftNominalReaders {
   admit(): boolean;
 }
 
-/** A `__swift5_types` descriptor whose kind and own name were read. */
+export const SWIFT_TYPE_RECORD_SECTIONS: ReadonlySet<string> = new Set([
+  "__swift5_types",
+  "__swift5_types2",
+]);
+
+export interface SwiftTypeRecord {
+  readonly address: bigint;
+  readonly section: string;
+}
+
 export interface SwiftNominalDescriptor {
   readonly record: bigint;
   readonly descriptor: bigint;
@@ -31,17 +44,11 @@ export interface SwiftNominalDescriptor {
   readonly context: SwiftContextFacts;
 }
 
-/** A `__swift5_types` record that may be a class whose name is unknown. */
 export interface SwiftNominalRecordFailure {
   readonly record: bigint;
   readonly message: string;
 }
 
-/**
- * Receives each descriptor with its shared context facts, so a
- * consumer spends the record budget in record order rather than after every
- * declaration.
- */
 export interface SwiftNominalVisitor {
   descriptor(descriptor: SwiftNominalDescriptor): void;
   failure(failure: SwiftNominalRecordFailure): void;
@@ -57,25 +64,15 @@ const ANONYMOUS = 2;
 const PROTOCOL = 3;
 const GENERIC = 0x80;
 const CLASS_IS_ACTOR = 0x80;
-/** Swift nesting is shallow; a longer chain is malformed or cyclic. */
 const MAXIMUM_CONTEXT_DEPTH = 32;
-/** Same bound as one metadata name, so nesting cannot multiply name storage. */
 const MAXIMUM_QUALIFIED_NAME_LENGTH = 4096;
 
-const hex = (value: bigint) => `0x${value.toString(16)}`;
-
-/**
- * Facts of one context. `depth` counts contexts up to and including its
- * module, so a cached result is valid wherever a walk reaches it.
- */
 export interface SwiftContextFacts {
   readonly module: string | null;
-  /** Dotted named path below the module; null when unresolved. */
   readonly path: string | null;
   readonly depth: number;
   readonly anonymous: boolean;
   readonly reason: string | null;
-  /** The walk stopped at its own bound; the result depends on its start. */
   readonly walkLimited: boolean;
 }
 
@@ -96,7 +93,6 @@ const tooDeep = (): SwiftContextFacts =>
     `Swift context parent chain exceeds ${MAXIMUM_CONTEXT_DEPTH} contexts or is cyclic`,
   );
 
-/** One snapshot-scoped owner of nominal names and parent-context identity. */
 export const createSwiftContextReader = (
   read: Pick<SwiftNominalReaders, "u32" | "relative" | "string">,
 ) => {
@@ -111,10 +107,14 @@ export const createSwiftContextReader = (
     if (known !== undefined) return known;
     const value = read.relative(descriptor + 8n, field);
     if (value.kind !== "target")
-      throw new RangeError(unresolvedSwiftRelativeReason(value, field));
+      throw malformedInput(
+        "macho",
+        unresolvedSwiftRelativeReason(value, field),
+      );
     const name = read.string(value.target);
     if (name.length === 0)
-      throw new RangeError(
+      throw malformedInput(
+        "macho",
         `Swift ${field === "protocolName" ? "protocol" : "type"} descriptor name is empty`,
       );
     names.set(descriptor, name);
@@ -131,7 +131,6 @@ export const createSwiftContextReader = (
     );
   };
 
-  /** One level below `parent`, bounded in depth and qualified-name length. */
   const child = (
     parent: SwiftContextFacts,
     facts: Partial<SwiftContextFacts>,
@@ -195,8 +194,6 @@ export const createSwiftContextReader = (
       case ANONYMOUS:
         return child(parentOf(context, walk), { anonymous: true });
       case EXTENSION: {
-        // The extended type is a mangled name, often in another module, so
-        // the declaring module is known but the qualified path is not.
         const parent = parentOf(context, walk);
         return child(parent, {
           path: null,
@@ -213,15 +210,13 @@ export const createSwiftContextReader = (
   const contextOf = (context: bigint, walk: number): SwiftContextFacts => {
     const known = contexts.get(context);
     if (known !== undefined) return known;
-    // Bound recursion on cyclic or over-deep chains; this stop depends on
-    // where the walk began, so neither it nor its descendants are cached.
     if (walk > MAXIMUM_CONTEXT_DEPTH)
       return { ...tooDeep(), walkLimited: true };
     let facts: SwiftContextFacts;
     try {
       facts = readContext(context, walk);
     } catch (cause) {
-      const reason = expectedSwiftMetadataReadFailure(cause);
+      const reason = expectedAppleMetadataReadFailure(cause);
       if (reason === null) throw cause;
       facts = unresolved(reason);
     }
@@ -238,14 +233,9 @@ export const createSwiftContextReader = (
 };
 export type SwiftContextReader = ReturnType<typeof createSwiftContextReader>;
 
-/**
- * Decode `__swift5_types` nominal type descriptors into `swift_decls`.
- * Each context is read once, so shared parents add one relative-pointer
- * record regardless of how many types they contain.
- */
 export const decodeSwiftNominalTypes = (input: {
   readers: SwiftNominalReaders;
-  entries: readonly bigint[];
+  entries: readonly SwiftTypeRecord[];
   result: ObjcSwiftMetadata;
   visitor: SwiftNominalVisitor;
   contextReader: SwiftContextReader;
@@ -274,13 +264,13 @@ export const decodeSwiftNominalTypes = (input: {
             reason: `Swift metadata accessor ${hex(value.target)} is not in executable mapped code`,
           };
     } catch (cause) {
-      const reason = expectedSwiftMetadataReadFailure(cause);
+      const reason = expectedAppleMetadataReadFailure(cause);
       if (reason === null) throw cause;
       return { address: null, reason };
     }
   };
 
-  for (const record of input.entries) {
+  for (const { address: record, section } of input.entries) {
     if (!read.admit()) {
       issues.push(
         issue(
@@ -294,14 +284,14 @@ export const decodeSwiftNominalTypes = (input: {
     }
     examined++;
     let descriptor: bigint;
-    // Unknown until read; an unread kind may be a class.
     let kind: number | null = null;
     let flags: number;
     let name: string;
     try {
       const value = read.relative(record, "typeMetadataRecord");
       if (value.kind !== "target")
-        throw new RangeError(
+        throw malformedInput(
+          "macho",
           unresolvedSwiftRelativeReason(value, "typeMetadataRecord"),
         );
       descriptor = value.target;
@@ -320,7 +310,7 @@ export const decodeSwiftNominalTypes = (input: {
       }
       name = typeName(descriptor);
     } catch (cause) {
-      const message = expectedSwiftMetadataReadFailure(cause);
+      const message = expectedAppleMetadataReadFailure(cause);
       if (message === null) throw cause;
       if (kind === null || kind === CLASS) visitor.failure({ record, message });
       issues.push(issue(FACET, "type_decode_failed", message, hex(record)));
@@ -353,7 +343,7 @@ export const decodeSwiftNominalTypes = (input: {
           : { status: "partial", reason },
       evidence: read.evidence(
         record,
-        "Swift __swift5_types record of the nominal type descriptor at location",
+        `Swift ${section} record of the nominal type descriptor at location`,
       ),
     });
     if (reason === null) decoded++;

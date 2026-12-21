@@ -1,11 +1,16 @@
 import { z } from "zod";
 
+export const decompileAnalysisSchema = z.enum([
+  "independent_fresh",
+  "call_destination",
+]);
+
 export const procedurePseudocodeSelectionSchema = z.strictObject({
   procedure: z.string(),
   document: z.string().optional(),
+  analysis: decompileAnalysisSchema.optional(),
 });
 
-/** A returned null remains distinct from a returned, empty pseudocode string. */
 export const procedurePseudocodeSummarySchema = z.strictObject({
   selection: procedurePseudocodeSelectionSchema,
   pseudocode: z.discriminatedUnion("available", [

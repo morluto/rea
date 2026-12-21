@@ -11,6 +11,11 @@ import {
 } from "../../../tests/fixtures/wasm/artifact.js";
 import { ok } from "../../domain/result.js";
 import { createAnalysisProfile } from "../../domain/analysisProfile.js";
+import type { WasmArtifactPort } from "../../ports/wasm/WasmArtifactPort.js";
+
+const serviceWithInspect = (inspect: WasmArtifactPort["inspect"]) =>
+  new WasmArtifactService({ close: () => Promise.resolve(), inspect });
+
 it.each([
   { path: "relative" },
   { path: "/module", glue_paths: ["relative"] },
@@ -20,12 +25,21 @@ it.each([
     path: "/module",
     command_timeout_ms,
   })),
+  ...[
+    "max_input_bytes",
+    "max_tool_bytes",
+    "max_output_bytes",
+    "max_interface_bytes",
+    "max_artifact_paths",
+  ].flatMap((name) =>
+    [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, "1000", null].map((value) => ({
+      path: "/module",
+      [name]: value,
+    })),
+  ),
 ])("rejects invalid selection before effects: %j", async (input) => {
-  const service = new WasmArtifactService({
-    close: () => Promise.resolve(),
-    inspect: () => {
-      throw new Error("Must not execute");
-    },
+  const service = serviceWithInspect(() => {
+    throw new Error("Must not execute");
   });
   expect(await service.inspect(input)).toMatchObject({
     ok: false,
@@ -33,15 +47,32 @@ it.each([
   });
 });
 
+it("reports the path count that admits every oversized selection field", async () => {
+  const service = serviceWithInspect(() => {
+    throw new Error("Must not execute");
+  });
+  expect(
+    await service.inspect({
+      path: "/module",
+      glue_paths: ["/a.js", "/b.js"],
+      candidate_paths: ["/a.wasm", "/b.wasm", "/c.wasm"],
+      max_artifact_paths: 1,
+    }),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisResourceConstraintError",
+      limit: { parameter: "max_artifact_paths", required_value: 3 },
+    },
+  });
+});
+
 it("preserves the selected command budget in provider input and Evidence", async () => {
   const value = wasmArtifactFixture();
   value.tool_profile.timeout_ms = 42_000;
-  const service = new WasmArtifactService({
-    close: () => Promise.resolve(),
-    inspect: async (input) => {
-      expect(input).toMatchObject({ command_timeout_ms: 42_000 });
-      return ok(wasmArtifactExecution(value));
-    },
+  const service = serviceWithInspect(async (input) => {
+    expect(input).toMatchObject({ command_timeout_ms: 42_000 });
+    return ok(wasmArtifactExecution(value));
   });
   const result = await service.inspect({
     path: value.artifact.path,
@@ -52,19 +83,21 @@ it("preserves the selected command budget in provider input and Evidence", async
   expect(result.value.normalized_result).toEqual(value);
 });
 
-it("rejects a provider report that silently changes the selected command budget", async () => {
-  const value = wasmArtifactFixture();
-  const service = new WasmArtifactService({
-    close: () => Promise.resolve(),
-    inspect: async () => ok(wasmArtifactExecution(value)),
-  });
-  expect(
-    await service.inspect({
-      path: value.artifact.path,
-      command_timeout_ms: 42_000,
-    }),
-  ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
-});
+it.each([{ command_timeout_ms: 42_000 }, { max_output_bytes: 1024 }])(
+  "rejects a provider report that silently changes the selected budget: %j",
+  async (selection) => {
+    const value = wasmArtifactFixture();
+    const service = serviceWithInspect(async () =>
+      ok(wasmArtifactExecution(value)),
+    );
+    expect(
+      await service.inspect({
+        path: value.artifact.path,
+        ...selection,
+      }),
+    ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
+  },
+);
 it.each(["path", "subject-path", "digest", "wat", "candidates", "glue"])(
   "rejects mismatched upstream observation: %s",
   async (problem) => {
@@ -73,24 +106,22 @@ it.each(["path", "subject-path", "digest", "wat", "candidates", "glue"])(
     if (problem === "wat") value.wat.sha256 = "b".repeat(64);
     if (problem === "candidates") value.candidates = [];
     const execution = wasmArtifactExecution(value);
-    const service = new WasmArtifactService({
-      close: () => Promise.resolve(),
-      inspect: () =>
-        Promise.resolve(
-          ok({
-            ...execution,
-            subject: {
-              path:
-                problem === "subject-path"
-                  ? "/different"
-                  : "/artifacts/module.wasm",
-              format: "file",
-              sha256:
-                problem === "digest" ? "b".repeat(64) : value.artifact.sha256,
-            },
-          }),
-        ),
-    });
+    const service = serviceWithInspect(() =>
+      Promise.resolve(
+        ok({
+          ...execution,
+          subject: {
+            path:
+              problem === "subject-path"
+                ? "/different"
+                : "/artifacts/module.wasm",
+            format: "file",
+            sha256:
+              problem === "digest" ? "b".repeat(64) : value.artifact.sha256,
+          },
+        }),
+      ),
+    );
     expect(
       await service.inspect({
         path: "/artifacts/module.wasm",
@@ -102,12 +133,9 @@ it.each(["path", "subject-path", "digest", "wat", "candidates", "glue"])(
 it("cancels before provider work and delivers observed Evidence on success", async () => {
   const value = wasmArtifactFixture();
   let calls = 0;
-  const service = new WasmArtifactService({
-    close: () => Promise.resolve(),
-    inspect: () => {
-      calls++;
-      return Promise.resolve(ok(wasmArtifactExecution(value)));
-    },
+  const service = serviceWithInspect(() => {
+    calls++;
+    return Promise.resolve(ok(wasmArtifactExecution(value)));
   });
   const controller = new AbortController();
   const reason = Object.freeze({ requested: "wasm-stop" });
@@ -142,19 +170,17 @@ it.each([false, true])(
     const coverage = {
       status: "unknown",
       reason: "No call graph examined",
+      limited_directions: ["callers", "callees"] as ["callers", "callees"],
     } as const;
     const controller = new AbortController();
-    const service = new WasmArtifactService({
-      close: () => Promise.resolve(),
-      inspect: async () => {
-        if (cancel) controller.abort();
-        return ok({
-          ...execution,
-          rawResult: { stdout: "retained command output" },
-          analysisProfile: profile,
-          relationshipCoverage: coverage,
-        });
-      },
+    const service = serviceWithInspect(async () => {
+      if (cancel) controller.abort();
+      return ok({
+        ...execution,
+        rawResult: { stdout: "retained command output" },
+        analysisProfile: profile,
+        relationshipCoverage: coverage,
+      });
     });
 
     const result = await service.inspect(
@@ -181,12 +207,9 @@ it("preserves malformed-output failure when cancellation arrives with it", async
   const value = wasmArtifactFixture();
   const controller = new AbortController();
   const malformed = { ...wasmArtifactExecution(value), result: {} };
-  const service = new WasmArtifactService({
-    close: () => Promise.resolve(),
-    inspect: async () => {
-      controller.abort();
-      return ok(malformed);
-    },
+  const service = serviceWithInspect(async () => {
+    controller.abort();
+    return ok(malformed);
   });
 
   expect(
@@ -204,12 +227,9 @@ it("gives cancellation precedence over malformed raw input", async () => {
   const controller = new AbortController();
   controller.abort();
   let calls = 0;
-  const service = new WasmArtifactService({
-    close: () => Promise.resolve(),
-    inspect: () => {
-      calls++;
-      return Promise.resolve(ok(wasmArtifactExecution()));
-    },
+  const service = serviceWithInspect(() => {
+    calls++;
+    return Promise.resolve(ok(wasmArtifactExecution()));
   });
   const malformed = { path: "relative.wasm" };
   expect(
@@ -225,6 +245,7 @@ it("gives cancellation precedence over malformed raw input", async () => {
 it("uses runtime defaults only for omitted budgets, preserving explicit input and reset", async () => {
   const settings = new AnalysisSettings({});
   const accepted: number[] = [];
+  const sources: (string | undefined)[] = [];
   const authored: (number | undefined)[] = [];
   const service = new WasmArtifactService(
     {
@@ -233,6 +254,7 @@ it("uses runtime defaults only for omitted budgets, preserving explicit input an
         const value = wasmArtifactFixture();
         value.tool_profile.timeout_ms = options!.commandTimeoutMs!;
         accepted.push(options!.commandTimeoutMs!);
+        sources.push(options!.commandTimeoutSource);
         authored.push(input.command_timeout_ms);
         return ok(wasmArtifactExecution(value));
       },
@@ -260,15 +282,15 @@ it("uses runtime defaults only for omitted budgets, preserving explicit input an
   });
   expect((await settings.run(() => service.inspect({ path }))).ok).toBe(true);
   expect(accepted).toEqual([123000, 42000, 30000]);
+  expect(sources).toEqual(["runtime", "request", "default"]);
   expect(authored).toEqual([undefined, 42000, undefined]);
 });
 
 it("replays imported rebound WASM Evidence in views and comparisons", async () => {
   const report = wasmArtifactFixture();
-  const service = new WasmArtifactService({
-    close: () => Promise.resolve(),
-    inspect: async () => ok(wasmArtifactExecution(report)),
-  });
+  const service = serviceWithInspect(async () =>
+    ok(wasmArtifactExecution(report)),
+  );
   const completed = await service.inspect({ path: report.artifact.path });
   if (!completed.ok) throw completed.error;
   const rebound = rebindEvidenceToTargetPath(completed.value, {
@@ -310,3 +332,37 @@ it("replays imported rebound WASM Evidence in views and comparisons", async () =
     ).ok,
   ).toBe(true);
 });
+
+it.each([
+  { release: "1.0.42", knownCommit: true, accepted: true },
+  { release: "1.0.42", knownCommit: false, accepted: true },
+  { release: "1.0.44", knownCommit: false, accepted: true },
+  { release: "1.0.44", knownCommit: true, accepted: false },
+])(
+  "admits only release-consistent WABT provenance ($release, known commit $knownCommit)",
+  async ({ release, knownCommit, accepted }) => {
+    const value = wasmArtifactFixture();
+    value.tool_profile.release = release;
+    if (!knownCommit) value.tool_profile.source_commit = null;
+    for (const command of value.tool_profile.commands)
+      command.version_banner = `${release}\n`;
+    const service = new WasmArtifactService({
+      close: async () => {},
+      inspect: async () => ok(wasmArtifactExecution(value)),
+    });
+    const result = await service.inspect({ path: value.artifact.path });
+    if (accepted) {
+      if (!result.ok) throw result.error;
+      expect(result.value.normalized_result).toMatchObject({
+        tool_profile: {
+          release,
+          source_commit: value.tool_profile.source_commit,
+        },
+      });
+    } else
+      expect(result).toMatchObject({
+        ok: false,
+        error: { _tag: "AnalysisOutputError" },
+      });
+  },
+);

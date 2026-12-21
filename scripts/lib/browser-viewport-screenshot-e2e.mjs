@@ -3,10 +3,16 @@ import { chromium } from "playwright-core";
 import { CdpConnection } from "../../dist/browser/CdpConnection.js";
 import { discoverCdpEndpoint } from "../../dist/browser/CdpEndpoint.js";
 import { captureCdpScreenshot } from "../../dist/browser/CdpScreenshot.js";
-import { comparePngScreenshots } from "../../dist/browser/PngVisualDiff.js";
-import { createWebScreenshotArtifact } from "../../dist/domain/webScreenshot.js";
+import { newPlaywrightCdpSession } from "../../dist/browser/PlaywrightCdpSession.js";
+import { comparePngScreenshots } from "../../dist/domain/pngVisualDiff.js";
+import {
+  compareWebScreenshotsInputSchema,
+  createWebScreenshotArtifact,
+} from "../../dist/domain/webScreenshot.js";
 
-/** Exercise the production capture boundary on a real, undersized surface. */
+const compareScreenshots = (input) =>
+  comparePngScreenshots(compareWebScreenshotsInputSchema.parse(input));
+
 export async function verifyViewportScreenshotE2e(endpoint, origin) {
   const browser = await chromium.connectOverCDP(endpoint);
   const context = await browser.newContext({
@@ -30,7 +36,11 @@ export async function verifyViewportScreenshotE2e(endpoint, origin) {
       target.webSocket.url,
       "capture_web_screenshot",
     );
-    const emulation = await context.newCDPSession(page);
+    const emulation = await newPlaywrightCdpSession(
+      context,
+      page,
+      "capture_web_screenshot",
+    );
     const cases = [];
     for (const scale of [1, 2]) {
       await connection.send("Emulation.setDeviceMetricsOverride", {
@@ -39,8 +49,6 @@ export async function verifyViewportScreenshotE2e(endpoint, origin) {
         deviceScaleFactor: 0,
         mobile: false,
       });
-      // A capture on another CDP session can restore its own device metrics.
-      // Establish the fixture independently for each page-scale case.
       await emulation.send("Emulation.clearDeviceMetricsOverride");
       await emulation.send("Emulation.setDeviceMetricsOverride", {
         width: 1280,
@@ -127,7 +135,7 @@ export async function verifyViewportScreenshotE2e(endpoint, origin) {
           scale: cssVisualViewport.scale,
         },
       });
-      const compared = comparePngScreenshots({
+      const compared = compareScreenshots({
         before: recovered,
         after: createWebScreenshotArtifact(Buffer.from(control.data, "base64")),
         channel_threshold: 0,
@@ -137,7 +145,6 @@ export async function verifyViewportScreenshotE2e(endpoint, origin) {
         "identical",
         `Viewport capture must retain every control pixel: ${JSON.stringify({ scale, compared })}`,
       );
-      // A stable, same-session viewport must still return a normal screenshot.
       await connection.send("Emulation.setDeviceMetricsOverride", {
         width: 1280,
         height: 720,
@@ -159,7 +166,7 @@ export async function verifyViewportScreenshotE2e(endpoint, origin) {
       });
       assert.deepEqual(screenshot.viewport, expectedViewport);
       assert.equal(
-        comparePngScreenshots({
+        compareScreenshots({
           before: screenshot.artifact,
           after: recovered,
           channel_threshold: 0,

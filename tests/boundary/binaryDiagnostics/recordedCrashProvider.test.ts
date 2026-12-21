@@ -310,8 +310,6 @@ it
     );
     onTestFinished(async () => {
       cleanupAllowed = true;
-      // The test retains its creation handle even when the provider must refuse
-      // an exec'd worker with a foreign token, or a regression leaves it live.
       if (debuggerProcess !== undefined)
         await stopProviderProcessFixture(debuggerProcess);
       await provider.close();
@@ -471,7 +469,9 @@ const expectOptionalContextFailure = (
       details: {
         diagnostics: {
           preceding_output: { stdout: "basic stage diagnostic" },
-          stderr: "debugger failed",
+        },
+        captured_output: {
+          stderr: expect.stringContaining("debugger failed"),
         },
       },
     });
@@ -550,7 +550,6 @@ it.runIf(host)(
     expect(projected.remediation.action).toContain("above 1500");
     expect(projected.remediation.action).not.toContain("above 30000");
   },
-  10_000,
 );
 
 const fixture = async (

@@ -1,9 +1,8 @@
 import { onTestFinished } from "vitest";
-import type { AnalysisClient } from "../../src/application/AnalysisProvider.js";
+import type { AnalysisClient } from "../../src/ports/AnalysisProvider.js";
 import { ArtifactProvider } from "../../src/artifacts/ArtifactProvider.js";
 import type { BinaryTarget } from "../../src/domain/binaryTargetTypes.js";
 
-/** Retain test ownership until every artifact client is closed. */
 export const createOwnedArtifactClient = (
   target: BinaryTarget,
 ): AnalysisClient => {

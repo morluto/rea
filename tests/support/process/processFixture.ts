@@ -7,9 +7,10 @@ import {
 
 import { test as base } from "vitest";
 
+import { runningTestDeadline } from "../runningTestDeadline.js";
+
 const SHUTDOWN_GRACE_MS = 1_000;
 
-/** Captured output and termination state from one child process. */
 export interface ProcessResult {
   readonly exitCode: number | null;
   readonly signal: NodeJS.Signals | null;
@@ -17,13 +18,11 @@ export interface ProcessResult {
   readonly stderr: string;
 }
 
-/** Options for a bounded, output-capturing child process invocation. */
 export interface ProcessRunOptions extends SpawnOptionsWithoutStdio {
   readonly timeoutMs?: number;
   readonly input?: string | Uint8Array;
 }
 
-/** Registry for child processes owned by one test. */
 export interface TestProcesses {
   spawn(
     command: string,
@@ -38,7 +37,6 @@ export interface TestProcesses {
   shutdown(): Promise<void>;
 }
 
-/** Wait for a child process to exit within a timeout, reporting completion. */
 export const waitForExit = (
   child: ChildProcess,
   timeoutMs: number,
@@ -70,7 +68,6 @@ const stopChild = async (
   return waitForExit(child, SHUTDOWN_GRACE_MS);
 };
 
-/** Create a child-process registry for a fixture composition root. */
 export const createTestProcessRegistry = (
   spawnChild: (
     command: string,
@@ -98,12 +95,20 @@ export const createTestProcessRegistry = (
   return {
     spawn,
     run: async (command, arguments_, options = {}) => {
-      const { input, timeoutMs, ...spawnOptions } = options;
+      const {
+        input,
+        timeoutMs = runningTestDeadline(),
+        ...spawnOptions
+      } = options;
       const child = spawn(command, arguments_, spawnOptions);
       const stdout: Buffer[] = [];
       const stderr: Buffer[] = [];
       child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
       child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
+      let inputFailure: Error | undefined;
+      child.stdin.once("error", (error: NodeJS.ErrnoException) => {
+        if (error.code !== "EPIPE") inputFailure = error;
+      });
       if (input === undefined) child.stdin.end();
       else child.stdin.end(input);
 
@@ -134,7 +139,6 @@ export const createTestProcessRegistry = (
                   child.kill("SIGKILL");
                 }
                 closeTimeout = setTimeout(() => {
-                  // An inherited output pipe may stay open after the leader exits.
                   rejectUnclosed?.(timeoutFailure());
                   child.stdout.destroy();
                   child.stderr.destroy();
@@ -166,6 +170,7 @@ export const createTestProcessRegistry = (
           cause: result,
         });
       }
+      if (inputFailure !== undefined) throw inputFailure;
       return result;
     },
     shutdown: async () => {
@@ -196,7 +201,6 @@ export const createTestProcessRegistry = (
   };
 };
 
-/** Vitest API extended with a bounded child-process registry. */
 export const processTest = base.extend<{ processes: TestProcesses }>({
   // oxlint-disable-next-line no-empty-pattern -- Vitest parses fixture dependencies from object destructuring.
   processes: async ({}, use) => {

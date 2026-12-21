@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { constants, type Stats } from "node:fs";
 import {
   chmod,
@@ -18,21 +18,21 @@ import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
+import { AnalysisCleanupRelease } from "../domain/analysisCleanupRelease.js";
 import { safeParseJson } from "../domain/safeJson.js";
 import { appendCallerPath } from "../filesystem/callerPath.js";
 import type { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { withOwnedRegularFile } from "../filesystem/OwnedRegularFile.js";
 import { readStableFileBytes } from "../filesystem/readStableFileBytes.js";
 import { execFileOutput } from "./ExecFileOutput.js";
+import { sha256Hex } from "../kernel/sha256Hex.js";
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 
-/** Bumped when the entry layout or the key material changes meaning. */
 const CACHE_FORMAT = 2;
 const HELPER_NAME = "reader";
 const MANIFEST_NAME = "manifest.json";
 const MAX_MANIFEST_BYTES = 4096;
-// The compiled helper is about 240 KiB; refuse to hash anything far larger.
 const MAX_HELPER_BYTES = 16 * 1024 * 1024;
-// xcrun answers a lookup in milliseconds; a stalled one only forgoes reuse.
 const TOOLCHAIN_LOOKUP_TIMEOUT_MS = 15_000;
 
 const manifestSchema = z.strictObject({
@@ -42,20 +42,11 @@ const manifestSchema = z.strictObject({
   size: z.int().positive(),
 });
 
-// Sticky directories let only an entry's owner rename or remove it.
 const STICKY = 0o1000;
 
-const sha256 = (value: string | Uint8Array): string =>
-  createHash("sha256").update(value).digest("hex");
-
-/** Per-user namespace REA owns for the compiled Darwin ownership helper. */
 export const defaultDarwinHelperCacheDirectory = (home: string): string =>
   appendCallerPath(home, "Library/Caches/rea/process-helper", "darwin");
 
-/**
- * Only the default toolchain shares a helper: a caller-selected compiler or
- * module cache keeps every helper write inside the boundary the caller chose.
- */
 export const darwinHelperCacheDirectory = (selection: {
   readonly home: string | undefined;
   readonly compilerSelected: boolean;
@@ -68,15 +59,9 @@ export const darwinHelperCacheDirectory = (selection: {
     ? undefined
     : defaultDarwinHelperCacheDirectory(selection.home);
 
-/** Only the current user may have written an entry REA will execute. */
 const privatelyOwned = (stats: Stats, uid: number): boolean =>
   stats.uid === uid && (stats.mode & 0o022) === 0;
 
-/**
- * No other user can rename an entry on the path: each real ancestor belongs
- * to this user or root and is not writable by others, unless it is a sticky
- * root-owned directory, where only an entry's owner may rename it.
- */
 const ancestorsTrusted = async (
   path: string,
   uid: number,
@@ -94,7 +79,6 @@ const ancestorsTrusted = async (
   }
 };
 
-/** Every real directory from the cache root up to the filesystem root. */
 const realAncestors = (path: string): string[] => {
   const paths = [path];
   for (let current = path; dirname(current) !== current;) {
@@ -104,8 +88,6 @@ const realAncestors = (path: string): string[] => {
   return paths;
 };
 
-// Rights an ACL can grant beyond the POSIX mode bits that permit replacing an
-// entry or its contents.
 const ACL_WRITE_RIGHTS: ReadonlySet<string> = new Set([
   "write",
   "append",
@@ -119,11 +101,6 @@ const ACL_WRITE_RIGHTS: ReadonlySet<string> = new Set([
   "delete_child",
 ]);
 
-/**
- * `ls -le` lists each ACL entry as `N: principal [inherited] allow|deny
- * rights`. macOS homes carry `deny delete` entries by default; only an
- * `allow` of a write-class right lets someone the mode bits exclude write.
- */
 export const aclListingGrantsWrite = (listing: string): boolean =>
   listing.split("\n").some((line) => {
     const entry =
@@ -134,49 +111,33 @@ export const aclListingGrantsWrite = (listing: string): boolean =>
     );
   });
 
-const isMissing = (cause: unknown): boolean =>
-  cause instanceof Error && "code" in cause && cause.code === "ENOENT";
-
-/** Identity of a file whose bytes shape the compiled helper. */
 const fileIdentity = async (path: string) => {
   const real = await realpath(path);
   const facts = await stat(real);
   return { path: real, size: facts.size, mtime_ms: facts.mtimeMs };
 };
 
-/** Result of looking up the helper for this exact source and toolchain. */
 export type DarwinHelperLookup =
   | { readonly kind: "hit"; readonly executable: string }
   | { readonly kind: "miss"; readonly key: string }
   | { readonly kind: "unavailable" };
 
-/**
- * Content-addressed reuse of the compiled ownership helper across REA
- * processes. Every failure falls back to the per-process compile: the cache
- * never fails an ownership operation and never executes an entry that is not
- * a private, current-user, digest-verified copy for this key. A published
- * entry is never replaced, so a running reader's helper path stays valid.
- * Same-user tampering is outside this boundary, as it is for the per-process
- * helper.
- */
-export const createDarwinHelperCache = (options: {
-  readonly directory: string;
-  readonly sources: readonly string[];
-  /** The xcrun that resolves the toolchain the compile will use. */
-  readonly xcrun: string;
-  readonly environment: Readonly<NodeJS.ProcessEnv>;
-}) => {
-  const uid = process.getuid?.();
-  // Failed closes and removals stay owned until close() retries them.
-  const retained = new Map<string, () => Promise<void>>();
-  // The first unresolved close failure; later ones depend on it.
-  let cleanupAnchor: ProviderCleanupError | undefined;
-  let key: Promise<string> | undefined;
+const settleAll = async <Values extends readonly unknown[]>(pending: {
+  readonly [Index in keyof Values]: Promise<Values[Index]>;
+}): Promise<Values> => {
+  const result = Promise.all(pending) as Promise<Values>;
+  await Promise.allSettled([result, ...pending]);
+  return result;
+};
 
-  const xcrun = async (
-    arguments_: readonly string[],
-    signal: AbortSignal | undefined,
-  ): Promise<string> => {
+export const resolveDarwinToolchain = async (
+  options: {
+    readonly xcrun: string;
+    readonly environment: Readonly<NodeJS.ProcessEnv>;
+  },
+  signal?: AbortSignal,
+) => {
+  const xcrun = async (arguments_: readonly string[]): Promise<string> => {
     const { stdout } = await execFileOutput(options.xcrun, arguments_, {
       env: options.environment,
       timeout: TOOLCHAIN_LOOKUP_TIMEOUT_MS,
@@ -190,24 +151,34 @@ export const createDarwinHelperCache = (options: {
     return path;
   };
 
-  /** Wait for every started read before reporting the first failure. */
-  const settleAll = async <Values extends readonly unknown[]>(pending: {
-    readonly [Index in keyof Values]: Promise<Values[Index]>;
-  }): Promise<Values> => {
-    await Promise.allSettled(pending);
-    return Promise.all(pending) as Promise<Values>;
-  };
+  const [compilerPath, sdkPath] = await settleAll<[string, string]>([
+    xcrun(["--find", "swiftc"]),
+    xcrun(["--show-sdk-path"]),
+  ]);
+  return { compilerPath, sdkPath };
+};
 
-  /** xcrun owns toolchain selection; key on what it resolves. */
+export const createDarwinHelperCache = (options: {
+  readonly directory: string;
+  readonly sources: readonly string[];
+  readonly xcrun: string;
+  readonly environment: Readonly<NodeJS.ProcessEnv>;
+}) => {
+  const uid = process.getuid?.();
+  const retained = new Map<string | OwnedFileHandle, () => Promise<void>>();
+  let cleanupRelease: AnalysisCleanupRelease | undefined;
+  let key: Promise<string> | undefined;
+
   const computeKey = async (signal: AbortSignal | undefined) => {
-    const [sources, compilerPath, sdkPath] = await settleAll<
-      [string[], string, string]
+    const [sources, { compilerPath, sdkPath }] = await settleAll<
+      [string[], Awaited<ReturnType<typeof resolveDarwinToolchain>>]
     >([
       Promise.all(
-        options.sources.map(async (source) => sha256(await readFile(source))),
+        options.sources.map(async (source) =>
+          sha256Hex(await readFile(source)),
+        ),
       ),
-      xcrun(["--find", "swiftc"], signal),
-      xcrun(["--show-sdk-path"], signal),
+      resolveDarwinToolchain(options, signal),
     ]);
     const [compiler, sdk] = await settleAll<
       [
@@ -218,19 +189,18 @@ export const createDarwinHelperCache = (options: {
       fileIdentity(compilerPath),
       fileIdentity(join(sdkPath, "SDKSettings.json")),
     ]);
-    return sha256(
+    return sha256Hex(
       JSON.stringify({
         format: CACHE_FORMAT,
         sources,
         compiler,
         sdk,
-        architecture: process.arch,
+        architecture: HOST_PLATFORM.architecture,
         os_release: release(),
       }),
     );
   };
 
-  /** A cancelled or failed key computation is retried by the next lookup. */
   const cacheKey = (signal: AbortSignal | undefined): Promise<string> => {
     if (key !== undefined) return key;
     const pending = computeKey(signal);
@@ -241,12 +211,11 @@ export const createDarwinHelperCache = (options: {
     return pending;
   };
 
-  /** On macOS, no ACL may grant a write that the mode bits withhold. */
   const withoutAclWriteGrants = async (
     paths: readonly string[],
     signal: AbortSignal | undefined,
   ): Promise<boolean> => {
-    if (process.platform !== "darwin") return true;
+    if (HOST_PLATFORM.platform !== "darwin") return true;
     const { stdout } = await execFileOutput(
       "/bin/ls",
       ["-lde", "--", ...paths],
@@ -261,7 +230,6 @@ export const createDarwinHelperCache = (options: {
     return !aclListingGrantsWrite(stdout);
   };
 
-  /** The real cache root, created privately, with only trusted ancestors. */
   const trustedRoot = async (owner: number): Promise<string | undefined> => {
     await mkdir(options.directory, { recursive: true, mode: 0o700 });
     const named = await lstat(options.directory);
@@ -271,10 +239,9 @@ export const createDarwinHelperCache = (options: {
   };
 
   const retainClose = (owner: OwnedFileHandle): void => {
-    retained.set(`file handle ${String(owner.handle.fd)}`, () => owner.close());
+    retained.set(owner, () => owner.close());
   };
 
-  /** Hash the opened descriptor itself; FIFOs and links never block or pass. */
   const readEntryFile = (
     path: string,
     owner: number,
@@ -325,7 +292,7 @@ export const createDarwinHelperCache = (options: {
     );
     return helper !== undefined &&
       helper.byteLength === manifest.data.size &&
-      sha256(helper) === manifest.data.sha256
+      sha256Hex(helper) === manifest.data.sha256
       ? executable
       : undefined;
   };
@@ -341,11 +308,10 @@ export const createDarwinHelperCache = (options: {
       try {
         entryStats = await lstat(entry);
       } catch (cause: unknown) {
-        if (isMissing(cause)) return { kind: "miss", key: entryKey };
+        if (systemCodeFromError(cause) === "ENOENT")
+          return { kind: "miss", key: entryKey };
         throw cause;
       }
-      // An invalid entry is left in place: removing it could race another
-      // process that has just verified or published that path.
       if (!entryStats.isDirectory() || !privatelyOwned(entryStats, uid))
         return { kind: "unavailable" };
       const executable = await verifiedHelper(entry, entryKey, uid);
@@ -375,11 +341,6 @@ export const createDarwinHelperCache = (options: {
     });
   };
 
-  /**
-   * Atomically publish a verified copy and return the shared helper to run.
-   * macOS assesses each new executable file on its first launch (about 0.3 s),
-   * so running the shared copy pays that once for every later process.
-   */
   const publish = async (
     entryKey: string,
     compiled: string,
@@ -405,7 +366,7 @@ export const createDarwinHelperCache = (options: {
         JSON.stringify({
           format: CACHE_FORMAT,
           key: entryKey,
-          sha256: sha256(helper),
+          sha256: sha256Hex(helper),
           size: helper.byteLength,
         }),
         { mode: 0o600, flag: "wx" },
@@ -416,28 +377,30 @@ export const createDarwinHelperCache = (options: {
         staging = undefined;
         return join(entry, HELPER_NAME);
       } catch {
-        // A concurrent publisher won; run its entry only once it verifies.
         const winner = await lookup(signal);
         return winner.kind === "hit" ? winner.executable : undefined;
       }
     } catch {
-      // Publication is an optimization; the caller keeps its own helper.
       return undefined;
     } finally {
       if (staging !== undefined) await removeStaging(staging);
     }
   };
 
-  /** Retry every retained close or removal; unresolved ones stay owned. */
   const close = async (): Promise<void> => {
     const failed: string[] = [];
-    // Deleting the visited entry while iterating a Map is well defined.
+    const causes: unknown[] = [];
     for (const [resource, cleanup] of retained) {
       try {
         await cleanup();
         retained.delete(resource);
-      } catch {
-        failed.push(resource);
+      } catch (cause: unknown) {
+        failed.push(
+          typeof resource === "string"
+            ? resource
+            : `file handle ${String(resource.handle.fd)}`,
+        );
+        causes.push(cause);
       }
     }
     if (failed.length > 0) {
@@ -448,15 +411,18 @@ export const createDarwinHelperCache = (options: {
           reason:
             "Darwin ownership-helper cache resources remain owned until cleanup succeeds.",
         },
-        { operation: "prepare_owned_process" },
+        {
+          cause: new AggregateError(
+            causes,
+            "Darwin helper cache cleanup failed",
+          ),
+          operation: "prepare_owned_process",
+        },
       );
-      // Every returned failure clears once a later retry releases them all.
-      if (cleanupAnchor === undefined) cleanupAnchor = failure;
-      else failure.bindCleanupDependencies([cleanupAnchor]);
-      throw failure;
+      throw (cleanupRelease ??= new AnalysisCleanupRelease()).bind(failure);
     }
-    cleanupAnchor?.resolveCleanup();
-    cleanupAnchor = undefined;
+    cleanupRelease?.confirm();
+    cleanupRelease = undefined;
   };
 
   return { lookup, publish, close };

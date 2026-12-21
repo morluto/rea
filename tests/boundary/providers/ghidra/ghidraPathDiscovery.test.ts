@@ -18,7 +18,7 @@ it.skipIf(process.platform === "win32")(
       await mkdir(join(directory, "support"), { recursive: true });
       await writeFile(
         join(directory, "Ghidra/application.properties"),
-        "application.version=12.1.4\n",
+        "application.version=12.2\n",
       );
       const launcher = join(directory, "ghidraRun");
       await writeFile(
@@ -48,7 +48,6 @@ it.skipIf(process.platform === "win32")(
       GHIDRA_INSTALL_DIR: undefined,
       REA_PATH_TEST_MARKER: marker,
     };
-    // A real exec search establishes what the empty components select.
     for (const path of paths.slice(0, 4))
       await execute("ghidra", [], {
         cwd: root,

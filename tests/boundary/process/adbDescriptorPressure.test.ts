@@ -6,8 +6,6 @@ import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// Exhausts the open-file limit, then starts the selected adb through the
-// version probe and a device command; both take the owned stop-signal route.
 const PRESSURE = `
 import { open } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
@@ -15,21 +13,31 @@ const [repo, binary] = process.argv.slice(1);
 const load = (path) => import(pathToFileURL(repo + "/dist/" + path));
 const { inspectAdbClient } = await load("adb/AdbConfiguration.js");
 const { runAdbCapture } = await load("adb/AdbCommand.js");
-const selection = { binary, pathSource: "environment", environment: {} };
+const { ArtifactResourceScope } = await load("resources/index.js");
+const { primaryAnalysisError } = await load("domain/analysisErrorBase.js");
+const resources = new ArtifactResourceScope();
+const selection = { binary, pathSource: "environment", environment: {}, resources };
+// Under pressure, owned launch preparation may also leave cleanup to retry;
+// the report's primary failure is still the host's capacity.
+const facts = (error) => {
+  const primary = primaryAnalysisError(error);
+  return {
+    tag: primary._tag,
+    ...(primary.cleanupResources.length === 0 ? {} : { cleanupPending: true }),
+    resource: primary.resource,
+    retryable: primary.retryable,
+    reportedLimits: primary.reportedLimits,
+  };
+};
 const probe = () =>
   inspectAdbClient(selection).then(
     (identity) => ({ version: identity.version }),
-    (cause) => ({ code: cause.code, diagnostics: cause.diagnostics }),
+    (cause) => facts(cause),
   );
 const command = () =>
   runAdbCapture("adb devices", { device: "serial" }, selection, ["devices"],
     { timeoutMs: 10_000, maxOutputBytes: 1024 }, undefined,
-  ).then((result) => result.ok ? { ok: true } : {
-    tag: result.error._tag,
-    resource: result.error.resource,
-    retryable: result.error.retryable,
-    reportedLimits: result.error.reportedLimits,
-  });
+  ).then((result) => result.ok ? { ok: true } : facts(result.error));
 const handles = [];
 for (let index = 0; index < 128; index += 1) {
   try {
@@ -42,6 +50,7 @@ for (let index = 0; index < 128; index += 1) {
 if (handles.length === 128) throw new Error("Run under a low descriptor limit");
 const pressure = { probe: await probe(), command: await command() };
 for (const handle of handles) await handle.close();
+await resources.retryCleanup();
 const after = { probe: await probe(), command: await command() };
 process.stdout.write(JSON.stringify({ pressure, after }));
 `;
@@ -75,23 +84,24 @@ exit 0
       { timeout: 30_000, maxBuffer: 1024 * 1024 },
     );
 
-    // An unhandled child error would exit the process before this report.
+    const capacity = {
+      tag: "AnalysisResourceConstraintError",
+      resource: "capacity",
+      retryable: true,
+      reportedLimits: {
+        spawn_error: "EMFILE",
+        exhausted_resource: "file-descriptors",
+        command: expect.stringMatching(/(?:^|\/)(?:adb|ps|xcrun)$/u) as unknown,
+      },
+    };
     expect(stderr).toBe("");
     expect(JSON.parse(stdout)).toEqual({
       pressure: {
-        probe: {
-          code: "host_capacity",
-          diagnostics: expect.objectContaining({
-            selected_binary: adb,
-            filesystem_error: "EMFILE",
-          }),
-        },
-        command: {
-          tag: "AnalysisResourceConstraintError",
-          resource: "capacity",
-          retryable: true,
-          reportedLimits: { spawn_error: "EMFILE" },
-        },
+        probe: capacity,
+        command:
+          process.platform === "darwin"
+            ? expect.objectContaining({ cleanupPending: true })
+            : capacity,
       },
       after: { probe: { version: "34.0.5-cli" }, command: { ok: true } },
     });

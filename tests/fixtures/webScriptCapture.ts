@@ -1,3 +1,4 @@
+import { unknownTarget } from "../../src/domain/targetIdentity.js";
 import { createHash } from "node:crypto";
 
 import { sanitizeBrowserUrl } from "../../src/domain/browserObservation.js";
@@ -6,7 +7,6 @@ import { DEFAULT_BROWSER_SCENARIO_CAPTURE_LIMITS } from "../../src/domain/browse
 import { browserScenarioEventSchema } from "../../src/domain/browserScenarioCaptureValues.js";
 import { createEvidence } from "../../src/domain/evidence.js";
 
-/** Source-owned script capture with independently authored bytes. */
 export const scriptScenarioFixture = (
   scripts = [
     {
@@ -126,10 +126,9 @@ export const scriptScenarioFixture = (
   });
 };
 
-/** Complete Evidence envelope for authentication and file-boundary tests. */
 export const scriptCaptureEvidenceFixture = () =>
   createEvidence(
-    undefined,
+    unknownTarget("not-observed"),
     { id: "source-fixture", name: "Source fixture", version: "1" },
     {
       operation: "capture_browser_scenario",

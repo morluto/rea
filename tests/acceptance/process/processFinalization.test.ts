@@ -2,7 +2,6 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { access, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { expect, onTestFinished } from "vitest";
 
@@ -23,6 +22,8 @@ import {
   itWithCaptureCapability as captureTest,
 } from "../../boundary/process/processCaptureCapability.js";
 import { expectSerializedUnverifiedHostCleanup } from "../../support/hostCleanup.js";
+import { processHasStopped } from "../../support/process/observePosixProcess.js";
+import { waitFor } from "../../support/testWait.js";
 
 const finalizationFixture = fileURLToPath(
   new URL("../../fixtures/processFinalization.mjs", import.meta.url),
@@ -117,60 +118,25 @@ const captureViaMcp = async (
   };
 };
 
-const waitFor = async (
-  description: string,
-  predicate: () => Promise<boolean>,
-  deadlineMs = 7_500,
-): Promise<void> => {
-  const deadline = Date.now() + deadlineMs;
-  while (!(await predicate())) {
-    if (Date.now() >= deadline)
-      throw new Error(`timed out waiting for ${description}`);
-    await delay(25);
-  }
-};
-
-const fixturePid = async (root: string): Promise<number> => {
-  let pid = Number.NaN;
-  await waitFor("the finalization fixture PID", async () => {
-    try {
-      pid = Number.parseInt(await readFile(join(root, "pid.txt"), "utf8"), 10);
-      return Number.isSafeInteger(pid) && pid > 0;
-    } catch {
-      return false;
-    }
+const fixturePid = (root: string): Promise<number> =>
+  waitFor(async () => {
+    const pid = Number(await readFile(join(root, "pid.txt"), "utf8"));
+    expect(Number.isSafeInteger(pid) && pid > 0, "fixture PID").toBe(true);
+    return pid;
   });
-  return pid;
-};
 
 const waitForFinalization = async (root: string): Promise<number> => {
-  // The fixture writes the PID before it can receive SIGTERM, so once the
-  // marker exists the PID file is complete.
-  await waitFor("the finalization fixture to receive SIGTERM", async () => {
-    try {
-      await access(join(root, "sigterm-received"));
-      return true;
-    } catch {
-      return false;
-    }
-  });
+  await waitFor(() => access(join(root, "sigterm-received")));
   return fixturePid(root);
 };
 
-const waitForProcessExit = async (pid: number): Promise<void> =>
-  waitFor(`finalization fixture ${String(pid)} to exit`, async () => {
-    try {
-      process.kill(pid, 0);
-      return false;
-    } catch (error: unknown) {
-      return (
-        typeof error === "object" &&
-        error !== null &&
-        "code" in error &&
-        error.code === "ESRCH"
-      );
-    }
+const waitForProcessExit = async (pid: number): Promise<void> => {
+  await waitFor(async () => {
+    expect(await processHasStopped(pid), "the captured PID has exited").toBe(
+      true,
+    );
   });
+};
 
 const finalizationFromPartial = (partial: unknown) => {
   const parsed = partialProcessCaptureObservationSchema.parse(partial);
@@ -192,7 +158,7 @@ const completedCaptureFromOutcome = (outcome: CaptureOutcome) => {
 const expectCooperativeFinalization = async (
   outcome: CaptureOutcome,
   root: string,
-  expectedExitCode = 0,
+  expectedExitCode: number,
 ): Promise<void> => {
   const capture = completedCaptureFromOutcome(outcome);
   expect(capture.exit.reason, "the deadline remains the exit reason").toBe(
@@ -274,45 +240,29 @@ const expectIgnoringFinalization = (outcome: CaptureOutcome): void => {
   ).toBeUndefined();
 };
 
-cliCaptureTest.for(["CLI", "MCP"] as const)(
-  "captures a cooperative finalizer through the compiled %s workflow",
-  { timeout: 20_000 },
-  async (adapter, { cli }) => {
-    const root = await createTestTempDirectory("rea-finalization-accept-");
-    const scenario = captureScenario("cooperative", root, {
-      timeout_ms: 1_500,
-      finalization_ms: 1_500,
-    });
-    const outcome =
-      adapter === "CLI"
-        ? await captureViaCli(cli, root, scenario)
-        : await captureViaMcp(scenario);
-    await expectCooperativeFinalization(outcome, root);
-  },
-);
-
-cliCaptureTest.for(["CLI", "MCP"] as const)(
-  "records the non-zero exit code of a finalizer through the compiled %s workflow",
-  { timeout: 20_000 },
-  async (adapter, { cli }) => {
+cliCaptureTest.for([
+  { adapter: "CLI", exitCode: 0 },
+  { adapter: "MCP", exitCode: 3 },
+] as const)(
+  "captures a cooperative finalizer with exit $exitCode through the compiled $adapter workflow",
+  async ({ adapter, exitCode }, { cli }) => {
     const root = await createTestTempDirectory("rea-finalization-accept-");
     const scenario = captureScenario(
       "cooperative",
       root,
       { timeout_ms: 1_500, finalization_ms: 1_500 },
-      3,
+      exitCode,
     );
     const outcome =
       adapter === "CLI"
         ? await captureViaCli(cli, root, scenario)
         : await captureViaMcp(scenario);
-    await expectCooperativeFinalization(outcome, root, 3);
+    await expectCooperativeFinalization(outcome, root, exitCode);
   },
 );
 
 cliCaptureTest.for(["CLI", "MCP"] as const)(
   "forces SIGKILL after the finalization interval through the compiled %s workflow",
-  { timeout: 20_000 },
   async (adapter, { cli }) => {
     const root = await createTestTempDirectory("rea-finalization-accept-");
     const scenario = captureScenario("ignoring", root, {
@@ -386,12 +336,10 @@ captureTest(
       observeProcessStartIdentity(childPid),
     ).resolves.toBeUndefined();
   },
-  20_000,
 );
 
 cliCaptureTest.for(["CLI", "MCP"] as const)(
   "keeps the default identity through the compiled %s workflow without finalization_ms",
-  { timeout: 20_000 },
   async (adapter, { cli }) => {
     const root = await createTestTempDirectory("rea-finalization-default-");
     const scenario = captureScenario("ignoring", root, { timeout_ms: 500 });
@@ -460,8 +408,6 @@ captureTest(
       "rea-finalization-cli-cancel-",
     );
     const cliScenarioPath = join(cliRoot, "scenario.json");
-    // Match the other finalization cases' observation window. The old 300 ms
-    // deadline could signal the fixture before it installed its handlers.
     await writeFile(
       cliScenarioPath,
       JSON.stringify(
@@ -498,7 +444,7 @@ captureTest(
       await cliClosed;
     });
     const cliFixturePid = await waitForFinalization(cliRoot);
-    const cliStarted = Date.now();
+    const cliStarted = performance.now();
     cli.kill("SIGINT");
     const cliExit = await cliClosed;
     await waitForProcessExit(cliFixturePid);
@@ -506,7 +452,7 @@ captureTest(
       130,
     );
     expect(
-      Date.now() - cliStarted,
+      performance.now() - cliStarted,
       "CLI cancellation does not wait for the grace interval",
     ).toBeLessThan(8_000);
     const cliDocument: unknown = JSON.parse(stdout);
@@ -558,8 +504,6 @@ captureTest(
       controller.abort();
       await observedCall;
     });
-    // Start the fixture's readiness wait after the server begins this capture;
-    // SDK schema preparation before dispatch is not target startup time.
     await Promise.race([
       captureStarted,
       call.then(() => {
@@ -567,7 +511,7 @@ captureTest(
       }),
     ]);
     const mcpFixturePid = await waitForFinalization(mcpRoot);
-    const mcpStarted = Date.now();
+    const mcpStarted = performance.now();
     controller.abort(new Error("cancel finalization acceptance fixture"));
     await expect(
       call,
@@ -579,9 +523,8 @@ captureTest(
       "the server accepts a follow-up request after cancelling the capture",
     ).resolves.toMatchObject({ tools: expect.any(Array) });
     expect(
-      Date.now() - mcpStarted,
+      performance.now() - mcpStarted,
       "MCP cancellation does not wait for the grace interval",
     ).toBeLessThan(8_000);
   },
-  20_000,
 );

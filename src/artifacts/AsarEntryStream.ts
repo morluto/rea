@@ -1,23 +1,104 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
+import { addAbortListener } from "node:events";
+import type { FileHandle } from "node:fs/promises";
 import type { FileHandleChunkStream } from "../filesystem/readFileHandleChunks.js";
 import { Readable } from "node:stream";
 
-import { ArtifactReaderFailure } from "./ArtifactReader.js";
-import {
-  assertAsarReadActive,
-  asarCancellationFailure,
-  asarFailure,
-} from "./AsarFailure.js";
+import { ArtifactReaderFailure } from "../resources/index.js";
+import { invariantViolation } from "../domain/internalInvariant.js";
+import { asarCancellationFailure, asarFailure } from "./AsarFailure.js";
 
-/** Close an ASAR file handle before honoring cancellation of an empty member. */
-export const closeAsarHandle = async (
-  close: () => Promise<void>,
+const ASAR_READ_CHUNK_BYTES = 256 * 1024;
+
+export const readValidatedAsarRange = (
+  handle: Pick<FileHandle, "read">,
+  start: number,
+  expectedBytes: number,
+  entryPath: string,
+  archivePath: string,
   signal?: AbortSignal,
-): Promise<void> => {
-  await close();
-  assertAsarReadActive(signal);
+): Readable => {
+  let position = start;
+  let remaining = expectedBytes;
+  let readState: "idle" | "pending" | "failed" = "idle";
+  let reading = false;
+  let ended = false;
+  const output = new Readable({
+    read() {
+      if (reading || ended || output.destroyed) return;
+      reading = true;
+      void pump().finally(() => {
+        reading = false;
+      });
+    },
+  });
+  const fail = (cause: unknown): void => {
+    ended = true;
+    output.destroy(asarFailure(archivePath, `read ${entryPath}`, cause));
+  };
+  const cancelIfAborted = (): boolean => {
+    if (!isAborted(signal)) return false;
+    fail(asarCancellationFailure(signal.reason));
+    return true;
+  };
+  const pump = async (): Promise<void> => {
+    while (remaining > 0 && !ended && !output.destroyed) {
+      if (cancelIfAborted()) return;
+      const length = Math.min(ASAR_READ_CHUNK_BYTES, remaining);
+      const buffer = Buffer.allocUnsafe(length);
+      readState = "pending";
+      let bytesRead: number;
+      try {
+        ({ bytesRead } = await handle.read(buffer, 0, length, position));
+        readState = "idle";
+      } catch (cause: unknown) {
+        readState = "failed";
+        if (output.destroyed) return;
+        fail(cause);
+        return;
+      }
+      if (output.destroyed) return;
+      if (bytesRead <= 0 || bytesRead > length) {
+        fail(
+          new ArtifactReaderFailure(
+            "integrity",
+            `ASAR entry size disagrees with its header: ${entryPath}`,
+            { integrityCheck: "declared-size" },
+          ),
+        );
+        return;
+      }
+      position += bytesRead;
+      remaining -= bytesRead;
+      const chunk =
+        bytesRead === buffer.length ? buffer : buffer.subarray(0, bytesRead);
+      if (cancelIfAborted()) return;
+      const wantMore = output.push(chunk);
+      if (output.destroyed || cancelIfAborted()) return;
+      if (remaining === 0) {
+        ended = true;
+        output.push(null);
+        return;
+      }
+      if (!wantMore) break;
+    }
+  };
+  output.on("error", () => undefined);
+  const onAbort = (): void => {
+    if (readState === "idle" && !output.destroyed && !output.readableEnded) {
+      ended = true;
+      output.destroy(asarCancellationFailure(signal!.reason));
+    }
+  };
+  const subscription = signal && addAbortListener(signal, onAbort);
+  output.once("close", () => {
+    ended = true;
+    subscription?.[Symbol.dispose]();
+  });
+  if (isAborted(signal)) onAbort();
+  return output;
 };
 
-/** Validate and contextualize bytes read from one ASAR member source. */
 export const readValidatedAsarEntry = (
   source: FileHandleChunkStream,
   expectedBytes: number | undefined,
@@ -33,13 +114,15 @@ export const readValidatedAsarEntry = (
       return new ArtifactReaderFailure(
         "integrity",
         `ASAR entry read coverage is incomplete: ${entryPath}`,
+        { integrityCheck: "read-coverage" },
       );
     if (expectedExtent !== undefined && coverage.bytes !== expectedExtent)
       return new ArtifactReaderFailure(
         "integrity",
         `ASAR entry size disagrees with its header: ${entryPath}`,
+        { integrityCheck: "declared-size" },
       );
-    if (signal?.aborted) return asarCancellationFailure(signal.reason);
+    if (isAborted(signal)) return asarCancellationFailure(signal.reason);
     return undefined;
   };
   const output = Readable.from(
@@ -51,8 +134,7 @@ export const readValidatedAsarEntry = (
           if (next.done) break;
           const chunk: unknown = next.value;
           if (!Buffer.isBuffer(chunk) && !(chunk instanceof Uint8Array))
-            throw new ArtifactReaderFailure(
-              "format",
+            throw invariantViolation(
               `ASAR entry did not return bytes: ${entryPath}`,
             );
           const coverage = source.readCoverage();
@@ -60,8 +142,9 @@ export const readValidatedAsarEntry = (
             throw new ArtifactReaderFailure(
               "integrity",
               `ASAR entry exceeded its declared size: ${entryPath}`,
+              { integrityCheck: "declared-size" },
             );
-          if (coverage.kind === "complete" && signal?.aborted) {
+          if (coverage.kind === "complete" && isAborted(signal)) {
             const failure = completionFailure();
             if (failure !== undefined) throw failure;
           }
@@ -81,8 +164,6 @@ export const readValidatedAsarEntry = (
       }
     })(),
   );
-  // Cancellation can precede the caller's first read while it prepares output.
-  // Retain the stream error for that consumer without an unhandled error event.
   output.on("error", () => undefined);
   const onSourceError = (cause: unknown): void => {
     const completedCancellation =
@@ -110,11 +191,11 @@ export const readValidatedAsarEntry = (
       if (failure !== undefined) output.destroy(failure);
     }
   };
-  signal?.addEventListener("abort", onAbort, { once: true });
+  const subscription = signal && addAbortListener(signal, onAbort);
   output.once("close", () => {
-    signal?.removeEventListener("abort", onAbort);
+    subscription?.[Symbol.dispose]();
     if (!source.destroyed) source.destroy();
   });
-  if (signal?.aborted) onAbort();
+  if (isAborted(signal)) onAbort();
   return output;
 };

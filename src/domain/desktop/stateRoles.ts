@@ -2,26 +2,15 @@ import type {
   DesktopApplicationCapture,
   DesktopStateChange,
 } from "./desktopCapture.js";
+import type { DesktopStatePath } from "./desktopState.js";
 import { isWithinAny } from "./desktopStateDiff.js";
+import { isLockName } from "./runtimeFiles.js";
+import { SQLITE_SIDECARS } from "./stateFormats.js";
 
-/** Why a path is, or is not, treated as the application's state. */
-export type DesktopStateReason =
-  | "state_directory"
-  | "opened_by_application"
-  | "named_in_window_title"
-  | "selected_path"
-  | "dconf_application_keys"
-  | "desktop_service"
-  | "desktop_trash";
+export type DesktopStateReason = DesktopStatePath["reasons"][number];
 
-/** How a later step should treat a path. */
-export type DesktopStateRole =
-  | "application_state"
-  | "document"
-  | "shared_desktop"
-  | "unrelated";
+export type DesktopStateRole = DesktopStatePath["role"];
 
-/** Home-relative locations that desktop services and toolkits share. */
 const SHARED_DESKTOP_PATHS = [
   ".cache",
   ".config/dconf",
@@ -35,14 +24,8 @@ const SHARED_DESKTOP_PATHS = [
   ".ICEauthority",
 ];
 
-/** The freedesktop Trash in the home, where files the user deleted wait under their own names. */
 const DESKTOP_TRASH = ".local/share/Trash";
 
-/**
- * Lowercase names that identify the application in dconf keys. The desktop
- * entry's display name is left out: generic names such as "Settings" would
- * claim other applications' groups.
- */
 export const applicationNames = (
   capture: DesktopApplicationCapture,
 ): ReadonlySet<string> => {
@@ -64,7 +47,6 @@ export const applicationNames = (
   );
 };
 
-/** Whether a dconf group such as `org/xfce/mousepad/state` names the application. */
 export const isApplicationDconfGroup = (
   group: string,
   names: ReadonlySet<string>,
@@ -74,21 +56,14 @@ export const isApplicationDconfGroup = (
     .split("/")
     .some((segment) => names.has(segment));
 
-const homePath = (path: string, home: string) =>
+export const relativeHomePath = (path: string, home: string): string | null =>
   path.startsWith(`${home}/`) ? path.slice(home.length + 1) : null;
 
-/**
- * A state directory relative to whatever home spells it: from its first
- * hidden segment, such as `.config/app`. The capture keeps content roots in
- * their physical spelling but state directories as the environment spelled
- * them, so this compares them when a link sits in between.
- */
 const hiddenTail = (path: string): string | null => {
   const index = path.indexOf("/.");
   return index < 0 ? null : path.slice(index + 1);
 };
 
-/** The state directory a path lies in, or the folder beside one whose name differs only in letter case that the application may create during the capture, as the path spells it. */
 export const stateDirectoryOf = (
   path: string,
   directories: readonly string[],
@@ -97,49 +72,83 @@ export const stateDirectoryOf = (
     const parent = directory.slice(0, directory.lastIndexOf("/") + 1);
     if (!path.startsWith(parent)) continue;
     const folder = path.slice(parent.length).split("/")[0] ?? "";
+    const name = directory.slice(parent.length).toLowerCase();
+    const own = folder.toLowerCase();
     if (
       folder.length > 0 &&
-      folder.toLowerCase() === directory.slice(parent.length).toLowerCase()
+      (own === name ||
+        (own.startsWith(name) &&
+          /^-?\d+(?:\.\d+)*$/u.test(own.slice(name.length))))
     )
       return `${parent}${folder}`;
   }
   return undefined;
 };
 
-/** Facts about the whole capture that every path's reasons draw on. */
 export interface DesktopRoleFacts {
   readonly home: string;
   readonly stateDirectories: readonly string[];
   readonly stateTails: readonly string[];
   readonly selectedRoots: readonly string[];
+  readonly selections: readonly {
+    readonly path: string;
+    readonly physical: string;
+  }[];
   readonly titles: readonly string[];
   readonly openedFiles: ReadonlySet<string>;
+  readonly sqliteSidecars?: ReadonlySet<string>;
 }
 
-/** Compute the shared role facts once per capture. */
+const sqliteSidecarRoots = (
+  roots: readonly string[],
+  selected: ReadonlySet<string>,
+): ReadonlySet<string> => {
+  const present = new Set(roots);
+  return new Set(
+    roots.filter(
+      (root) =>
+        !selected.has(root) &&
+        SQLITE_SIDECARS.some(
+          ({ suffix }) =>
+            root.endsWith(suffix) && present.has(root.slice(0, -suffix.length)),
+        ),
+    ),
+  );
+};
+
 export const roleFacts = (
   capture: DesktopApplicationCapture,
 ): DesktopRoleFacts => {
   const { application, session, state, host } = capture;
   const named = application.state_directories.map((entry) => entry.path);
-  // A symlinked state directory is walked, and its files recorded, under its physical spelling.
-  const stateDirectories = [
-    ...new Set([...named, ...(state.state_directories ?? [])]),
-  ];
+  const directories = new Set([...named, ...(state.state_directories ?? [])]);
+  const stateDirectories = [...directories];
   const stateTails = named
     .map(hiddenTail)
     .filter((tail): tail is string => tail !== null);
+  const tails = new Set(stateTails);
+  const selections = [...(state.selected_paths ?? [])].sort(
+    (left, right) => right.physical.length - left.physical.length,
+  );
+  const selected = new Set(
+    selections.flatMap(({ path, physical }) => [path, physical]),
+  );
+  const sqliteSidecars = sqliteSidecarRoots(state.content_roots, selected);
   return {
     home: host.home,
     stateDirectories,
     stateTails,
+    sqliteSidecars,
     selectedRoots: state.content_roots.filter((root) => {
-      const relative = homePath(root, host.home);
+      const relative = relativeHomePath(root, host.home);
       return (
-        !stateDirectories.includes(root) &&
-        (relative === null || !stateTails.includes(relative))
+        !sqliteSidecars.has(root) &&
+        (selected.has(root) ||
+          (!directories.has(root) &&
+            (relative === null || !tails.has(relative))))
       );
     }),
+    selections,
     titles: session.windows
       .filter((window) => window.application)
       .flatMap((window) => window.titles),
@@ -149,45 +158,52 @@ export const roleFacts = (
 
 const FILENAME_CHARACTER = /[\p{L}\p{M}\p{N}._~-]/u;
 
-/** Whether a title holds a spelling not joined to other file name characters. */
-const spelledIn = (title: string, spelling: string): boolean => {
+const NEVER_NAMED = [".cache", ".config/dconf"];
+
+const spelledIn = (title: string, spelling: string, bare = false): boolean => {
   for (
     let at = title.indexOf(spelling);
     at >= 0;
     at = title.indexOf(spelling, at + 1)
   ) {
-    const before = title[at - 1];
-    const after = title[at + spelling.length];
+    const end = at + spelling.length;
+    const before = Array.from(title.slice(Math.max(0, at - 2), at)).at(-1);
+    const after = Array.from(title.slice(end, end + 2))[0];
     if (
       (before === undefined || !FILENAME_CHARACTER.test(before)) &&
-      (after === undefined || !FILENAME_CHARACTER.test(after))
+      (after === undefined || !FILENAME_CHARACTER.test(after)) &&
+      after !== "/" &&
+      !(bare && before === "/")
     )
       return true;
   }
   return false;
 };
 
-/** Whether an application window title spells the file's name or home path. */
-const namedInTitle = (path: string, facts: DesktopRoleFacts): boolean => {
+export const namedInTitles = (
+  path: string,
+  home: string,
+  titles: readonly string[],
+): boolean => {
   const name = path.split("/").at(-1) ?? "";
-  const relative = homePath(path, facts.home);
-  const spellings = [
-    ...(name.length >= 3 ? [name] : []),
-    ...(relative === null ? [] : [`~/${relative}`]),
-  ];
-  return facts.titles.some((title) =>
-    spellings.some((spelling) => spelledIn(title, spelling)),
+  const relative = relativeHomePath(path, home);
+  if (relative !== null && isWithinAny(relative, NEVER_NAMED)) return false;
+  const bare = name.lastIndexOf(".") <= 0;
+  return titles.some(
+    (title) =>
+      (name.length >= 3 && spelledIn(title, name, bare)) ||
+      (relative !== null && spelledIn(title, `~/${relative}`)) ||
+      spelledIn(title, path),
   );
 };
 
-/** Evidence the capture holds about one path, given its own changes. */
 export const stateReasons = (
   facts: DesktopRoleFacts,
   path: string,
   changes: readonly DesktopStateChange[],
   dconfApplicationKeys: boolean,
 ): readonly DesktopStateReason[] => {
-  const relative = homePath(path, facts.home);
+  const relative = relativeHomePath(path, facts.home);
   const reasons: DesktopStateReason[] = [];
   if (
     changes.some((change) => change.in_state_directory) ||
@@ -201,7 +217,19 @@ export const stateReasons = (
     facts.openedFiles.has(path)
   )
     reasons.push("opened_by_application");
-  if (namedInTitle(path, facts)) reasons.push("named_in_window_title");
+  if (
+    namedInTitles(path, facts.home, facts.titles) ||
+    facts.selections.some(
+      ({ path: selected, physical }) =>
+        isWithinAny(path, [physical]) &&
+        namedInTitles(
+          `${selected}${path.slice(physical.length)}`,
+          facts.home,
+          facts.titles,
+        ),
+    )
+  )
+    reasons.push("named_in_window_title");
   if (isWithinAny(path, facts.selectedRoots)) reasons.push("selected_path");
   if (dconfApplicationKeys) reasons.push("dconf_application_keys");
   if (relative !== null && isWithinAny(relative, SHARED_DESKTOP_PATHS))
@@ -211,14 +239,26 @@ export const stateReasons = (
   return reasons;
 };
 
-/**
- * The role that follows from a path's reasons, strongest first. A file in the
- * desktop Trash is shared whatever else names it, since the user deleted it.
- * A file the application holds open is a document when a title or the caller
- * names it.
- */
+export const selectedHomePath = (
+  facts: DesktopRoleFacts,
+  path: string,
+): string | null => {
+  const selection = facts.selections.find(({ physical }) =>
+    isWithinAny(path, [physical]),
+  );
+  return (
+    (selection === undefined
+      ? null
+      : relativeHomePath(
+          `${selection.path}${path.slice(selection.physical.length)}`,
+          facts.home,
+        )) ?? relativeHomePath(path, facts.home)
+  );
+};
+
 export const stateRole = (
   reasons: readonly DesktopStateReason[],
+  selectedAs: string | null = null,
 ): DesktopStateRole => {
   if (reasons.includes("desktop_trash")) return "shared_desktop";
   const shared = reasons.includes("desktop_service");
@@ -227,11 +267,12 @@ export const stateRole = (
     (reasons.includes("state_directory") && !shared)
   )
     return "application_state";
-  if (
-    reasons.includes("named_in_window_title") ||
-    reasons.includes("selected_path")
-  )
-    return "document";
+  if (reasons.includes("named_in_window_title")) return "document";
+  if (reasons.includes("selected_path"))
+    return selectedAs !== null &&
+      (selectedAs.startsWith(".") || isLockName(selectedAs))
+      ? "application_state"
+      : "document";
   if (reasons.includes("opened_by_application") && !shared)
     return "application_state";
   if (shared) return "shared_desktop";

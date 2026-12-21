@@ -1,13 +1,18 @@
 import type { LiteralFeatureMatch } from "../domain/native/literalFeatureMatch.js";
-import { nativeInventoryRowsSchemas } from "../domain/native/nativeInventory.js";
+import {
+  searchProceduresFact,
+  searchStringsFact,
+} from "../domain/native/nativeOperationFacts.js";
+import { executeFact } from "./AnalysisOperationFacts.js";
 import type {
   AnalysisExecution,
   AnalysisOperation,
-} from "./AnalysisProvider.js";
+  AnalysisOperationPort,
+} from "../ports/AnalysisProvider.js";
 import {
-  AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
   AnalysisOutputError,
+  cancelledBy,
 } from "../domain/analysisErrorCore.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -30,39 +35,32 @@ type ObserveCall = (
   signal?: AbortSignal,
 ) => Promise<Result<AnalysisExecution, AnalysisError>>;
 
-type LiteralSearchSource = readonly [
-  "search_strings" | "search_procedures",
-  "string" | "procedure",
-];
-
 interface ReferenceTraceRequest {
   readonly matches: readonly LiteralFeatureMatch[];
   readonly signal?: AbortSignal;
 }
-
-const LITERAL_SEARCH_SOURCES: readonly LiteralSearchSource[] = [
-  ["search_strings", "string"],
-  ["search_procedures", "procedure"],
-];
 
 export interface LiteralTraceInput {
   readonly query: string;
   readonly case_sensitive: boolean;
 }
 
-/** Trace matching strings and procedures through provider xrefs. */
 export const traceLiteralFeature = async (
-  call: AnalysisCall,
-  observe: ObserveCall,
+  analysis: AnalysisOperationPort,
   input: LiteralTraceInput,
   signal?: AbortSignal,
 ): EnhancedResult => {
-  const searched = await literalMatches(
-    call,
-    input,
-    LITERAL_SEARCH_SOURCES,
-    signal,
-  );
+  const observe: ObserveCall = (name, arguments_, operationSignal) =>
+    analysis.execute(
+      name,
+      arguments_,
+      operationSignal === undefined ? {} : { signal: operationSignal },
+    );
+  const call: AnalysisCall = async (name, arguments_, operationSignal) => {
+    const observed = await observe(name, arguments_, operationSignal);
+    return observed.ok ? ok(observed.value.result) : observed;
+  };
+  const searched = await literalMatches(analysis, input, signal);
   if (!searched.ok) return searched;
   const traced = await traceReferences(call, observe, {
     matches: searched.value.matches,
@@ -80,44 +78,42 @@ export const traceLiteralFeature = async (
 };
 
 const literalMatches = async (
-  call: AnalysisCall,
+  analysis: AnalysisOperationPort,
   input: LiteralTraceInput,
-  sources: readonly LiteralSearchSource[],
   signal?: AbortSignal,
 ): Promise<Result<{ matches: LiteralFeatureMatch[] }, AnalysisError>> => {
-  const matches: LiteralFeatureMatch[] = [];
-  for (const [tool, type] of sources) {
-    const result = await call(
-      tool,
-      {
-        pattern: input.query,
-        mode: "literal",
-        case_sensitive: input.case_sensitive,
-      },
-      signal,
-    );
-    if (!result.ok) return result;
-    const items = (
-      type === "string"
-        ? nativeInventoryRowsSchemas.strings
-        : nativeInventoryRowsSchemas.names
-    ).safeParse(result.value);
-    if (!items.success)
-      return err(
-        new AnalysisOutputError(
-          tool,
-          "provider returned an invalid search result",
-        ),
-      );
-    for (const item of items.data) {
-      matches.push(
-        type === "string"
-          ? { ...item, type: "string" }
-          : { ...item, type: "procedure" },
-      );
-    }
-  }
-  return ok({ matches });
+  const parameters = {
+    pattern: input.query,
+    mode: "literal",
+    case_sensitive: input.case_sensitive,
+  };
+  const options = signal === undefined ? {} : { signal };
+  const strings = await executeFact(
+    analysis,
+    searchStringsFact,
+    parameters,
+    options,
+  );
+  if (!strings.ok) return strings;
+  const procedures = await executeFact(
+    analysis,
+    searchProceduresFact,
+    parameters,
+    options,
+  );
+  if (!procedures.ok) return procedures;
+  return ok({
+    matches: [
+      ...strings.value.fact.map((item) => ({
+        ...item,
+        type: "string" as const,
+      })),
+      ...procedures.value.fact.map((item) => ({
+        ...item,
+        type: "procedure" as const,
+      })),
+    ],
+  });
 };
 
 const traceReferences = async (
@@ -133,9 +129,7 @@ const traceReferences = async (
   const references: TraceReference[] = [];
   const residual: string[] = [];
   let truncated = false;
-  // References identify targets by address, independently of search alternatives.
   const tracedTargets = new Set<string>();
-  // A source address is resolved once however many matches reference it.
   const containing = new Map<string, TraceContainingProcedure>();
   const imageCoverageGaps = new Set<string>();
   for (const match of request.matches) {
@@ -147,8 +141,6 @@ const traceReferences = async (
       request.signal,
     );
     if (!observed.ok) return observed;
-    // Only an explicit producer report of truncation is a coverage gap; a
-    // provider that reports nothing keeps its previous, unqualified result.
     if (observed.value.referencesTruncated === true) {
       truncated = true;
       residual.push(
@@ -212,11 +204,7 @@ const traceReferences = async (
           )
             return resolved;
           if (request.signal?.aborted === true)
-            return err(
-              new AnalysisCancelledError("trace_feature", {
-                cause: request.signal.reason,
-              }),
-            );
+            return err(cancelledBy("trace_feature", request.signal));
           containingProcedure = {
             query_address: source,
             status: "unavailable",

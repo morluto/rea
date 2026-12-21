@@ -1,11 +1,24 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
-import { JADX_BRIDGE_IDENTITY } from "../../../src/android/JadxRelease.ts";
+import {
+  JADX_RELEASE,
+  jadxBridgeIdentity,
+} from "../../../src/android/JadxRelease.ts";
 
-// An actual child MCP server exercising the production stdio/process seam.
-// It is a protocol fixture, not evidence of JADX decompiler support.
+const packagedBridgeVersion = () => {
+  const identity = jadxBridgeIdentity();
+  if (!identity.ok) throw new Error(identity.error);
+  return identity.value.version;
+};
+
 const mode = process.env.REA_FAKE_JADX_MODE ?? "normal";
+if (mode === "start-heap-exhausted") {
+  process.stderr.write(
+    'Exception in thread "main" java.lang.OutOfMemoryError: Java heap space\n',
+  );
+  process.exit(1);
+}
 const server = new McpServer({
   name: mode === "empty-server-identity" ? "" : "rea-jadx-bridge",
   version:
@@ -13,7 +26,7 @@ const server = new McpServer({
       ? ""
       : mode === "version"
         ? "99.0.0"
-        : JADX_BRIDGE_IDENTITY.version,
+        : packagedBridgeVersion(),
 });
 const requestedCount = Number.parseInt(
   process.env.REA_FAKE_JADX_CLASS_COUNT ?? "",
@@ -40,6 +53,7 @@ const methods = [
     signature: "onCreate(Bundle): void",
     dex_descriptor: "(Landroid/os/Bundle;)V",
     is_constructor: false,
+    access_flags: [],
     def_pos: 0,
   },
   {
@@ -48,6 +62,7 @@ const methods = [
     signature: "choose(String): void",
     dex_descriptor: "(Ljava/lang/String;)V",
     is_constructor: false,
+    access_flags: [],
     def_pos: 0,
   },
   {
@@ -56,6 +71,7 @@ const methods = [
     signature: "choose(int): void",
     dex_descriptor: "(I)V",
     is_constructor: false,
+    access_flags: [],
     def_pos: 0,
   },
 ];
@@ -65,7 +81,8 @@ const register = (name, handler) =>
   server.registerTool(name, { inputSchema: z.looseObject({}) }, handler);
 register("rea_jvm_status", () =>
   json({
-    engine_reported_version: mode === "engine-version" ? "0.7.0" : "0.7.1",
+    engine_reported_version:
+      mode === "engine-version" ? "0.7.0" : JADX_RELEASE.version,
     max_heap_bytes:
       mode === "heap-failure" || mode === "other-memory-failure"
         ? 67108864
@@ -138,6 +155,11 @@ register("rea_native_declarations", ({ path }) => {
       mode === "partial-native-inventory"
         ? ["Controlled unreadable second DEX member"]
         : [],
+    manifest_splits: {
+      status: "observed",
+      required_split_types: [],
+      split_required: false,
+    },
   });
 });
 register("get_app_info", () => {
@@ -220,7 +242,7 @@ register("get_method_body", ({ method_name, overload_index }) => {
   const selected = methods.filter((method) => method.name === method_name)[
     overload_index
   ];
-  return json({
+  const identity = {
     class_name: "fixture.Target",
     method_name,
     full_name: `fixture.Target.${method_name}`,
@@ -228,7 +250,18 @@ register("get_method_body", ({ method_name, overload_index }) => {
       mode === "wrong-method" ? overload_index + 1 : overload_index,
     overload_count: method_name === "choose" ? 2 : 1,
     dex_descriptor:
-      mode === "wrong-descriptor" ? "()V" : selected.dex_descriptor,
+      mode === "wrong-descriptor" || mode === "unavailable-wrong-descriptor"
+        ? "()V"
+        : selected.dex_descriptor,
+  };
+  if (mode === "unavailable-body" || mode === "unavailable-wrong-descriptor")
+    return json({
+      ...identity,
+      mode: "unavailable",
+      body_unavailable_reason: `Disassembly could not establish one selected method: ${selected.raw_name}${selected.dex_descriptor}`,
+    });
+  return json({
+    ...identity,
     mode:
       mode === "smali" || mode === "selected-overload-smali" ? "smali" : "java",
     fell_back: mode === "smali" || mode === "selected-overload-smali",
@@ -277,6 +310,4 @@ for (const name of ["get_xrefs_to_class", "get_xrefs_to_method"])
     }),
   );
 await server.connect(new StdioServerTransport());
-// A refused cleanup must leave a live process for verified fixture teardown.
-// Otherwise stdin EOF races the ownership scan with the server's natural exit.
 if (mode === "cleanup-failure") setInterval(() => {}, 1000);

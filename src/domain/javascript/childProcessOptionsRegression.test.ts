@@ -126,8 +126,6 @@ describe("child-process options detection", () => {
   });
 
   it("reads env as Node does, where a falsy value inherits the parent environment", () => {
-    // Node's normalizeSpawnArguments does `const env = options.env || { ...process.env }`,
-    // so a nullish or otherwise falsy env supplies nothing and the child inherits.
     const cases = [
       ["absent", `spawn("tool")`, false],
       ["null", `spawn("tool", [], { env: null })`, false],
@@ -137,7 +135,8 @@ describe("child-process options detection", () => {
       ["negative-zero", `spawn("tool", [], { env: -0 })`, false],
       ["bigint-zero", `spawn("tool", [], { env: 0n })`, false],
       ["zero-float", `spawn("tool", [], { env: 0.0 })`, false],
-      ["nan", `spawn("tool", [], { env: NaN })`, true],
+      ["nan", `spawn("tool", [], { env: NaN })`, false],
+      ["shadowed-nan", `((NaN) => spawn("tool", [], { env: NaN }))({})`, true],
       ["empty-string", `spawn("tool", [], { env: "" })`, false],
       ["false", `spawn("tool", [], { env: false })`, false],
       ["empty-object", `spawn("tool", [], { env: {} })`, true],

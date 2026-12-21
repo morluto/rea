@@ -109,14 +109,17 @@ const createElectronActiveBoundaryPatches = ({
         event,
         event === "will-download" ? "blocked" : "observed",
         {
-          target: identity(args[0], "webContents"),
+          target: identity(
+            event === "will-download" ? args[2] : args[0],
+            "webContents",
+          ),
           argument_shape_values: args,
           error: event === "will-download",
         },
       );
     });
     const originalPermissionRequest = session.setPermissionRequestHandler;
-    if (typeof originalPermissionRequest === "function")
+    if (typeof originalPermissionRequest === "function") {
       session.setPermissionRequestHandler =
         function blockedPermissionRequest() {
           return originalPermissionRequest.call(
@@ -131,8 +134,10 @@ const createElectronActiveBoundaryPatches = ({
             },
           );
         };
+      session.setPermissionRequestHandler(null);
+    }
     const originalPermissionCheck = session.setPermissionCheckHandler;
-    if (typeof originalPermissionCheck === "function")
+    if (typeof originalPermissionCheck === "function") {
       session.setPermissionCheckHandler = function blockedPermissionCheck() {
         return originalPermissionCheck.call(this, (webContents, permission) => {
           recordRuntime("permission", "permission-check", "blocked", {
@@ -143,6 +148,8 @@ const createElectronActiveBoundaryPatches = ({
           return false;
         });
       };
+      session.setPermissionCheckHandler(null);
+    }
     const originalCertificate = session.setCertificateVerifyProc;
     if (typeof originalCertificate === "function")
       session.setCertificateVerifyProc = function blockedCertificate() {
@@ -197,6 +204,7 @@ const createElectronActiveBoundaryPatches = ({
 
   const patchSessionManager = (sessionModule, app) => {
     if (sessionModule === null || sessionModule === undefined) return;
+    app?.on("session-created", patchSession);
     if (app === undefined || app.isReady())
       patchSession(sessionModule.defaultSession);
     else app.once("ready", () => patchSession(sessionModule.defaultSession));
@@ -343,8 +351,6 @@ const createElectronActiveBoundaryPatches = ({
     };
   };
 
-  // Each blocked method keeps the return contract of the Electron API it
-  // replaces, so a target that checks the result sees an ordinary refusal.
   const blockedShellResults = {
     openExternal: () =>
       Promise.reject(new Error("External shell effects are blocked")),
@@ -352,9 +358,7 @@ const createElectronActiveBoundaryPatches = ({
       Promise.reject(new Error("External shell effects are blocked")),
     trashItem: () =>
       Promise.reject(new Error("External shell effects are blocked")),
-    // Synchronous `void`: reveals a path in the host file manager.
     showItemInFolder: () => undefined,
-    // Synchronous `boolean`: creates or replaces a Windows shortcut file.
     writeShortcutLink: () => false,
   };
 

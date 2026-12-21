@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { expect } from "vitest";
 import { z } from "zod";
 
-import { analysisErrorProjectionSchema } from "../../../src/contracts/errorSchemas.js";
+import { analysisErrorProjectionSchema } from "../../../src/domain/analysisErrorProjectionSchema.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { wasmArtifactSchema } from "../../../src/domain/wasm/wasmArtifact.js";
 import { observeProcessStartIdentity } from "../../../src/process/ProcessOwnershipObservation.js";
@@ -32,7 +32,6 @@ const commandTraceSchema = z.object({
 const fixtureUrl = (name: string) =>
   fileURLToPath(new URL(`../../fixtures/wasm/${name}`, import.meta.url));
 
-/** Real shell/Node launchers with authored WABT output, not installed WABT engines. */
 const createFixture = async () => {
   const root = await createTestTempDirectory("rea-wabt-launcher-");
   const artifact = join(root, "selected module.wasm");
@@ -169,8 +168,6 @@ cliTest.skipIf(process.platform === "win32")(
         true,
       );
     } finally {
-      // The authored shim self-exits even on the unfixed cleanup-refusal path.
-      // Observe its actual process lifetime; token-owned cleanup can use SIGKILL.
       const commands = (await readFile(fixture.trace, "utf8"))
         .trim()
         .split("\n")
@@ -181,10 +178,8 @@ cliTest.skipIf(process.platform === "win32")(
       if (decoder === undefined)
         throw new Error("No decoder process was observed");
       await expect
-        .poll(
-          () =>
-            observeProcessStartIdentity(decoder.pid, undefined, decoder.run_id),
-          { timeout: 6000 },
+        .poll(() =>
+          observeProcessStartIdentity(decoder.pid, undefined, decoder.run_id),
         )
         .toBeUndefined();
     }

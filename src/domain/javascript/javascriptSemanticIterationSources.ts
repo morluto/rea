@@ -14,30 +14,24 @@ import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 
 import { semanticCopiedReferencePath } from "./javascriptSemanticCopiedReferencePaths.js";
 import { semanticMethodDefinitionExpression } from "./javascriptSemanticEvaluationOrder.js";
+import { javaScriptExecutions } from "./javascriptSemanticExecutionPoints.js";
 import { childNodes } from "./javascriptSemanticTraversal.js";
 import type {
   IterationSourceValue,
   SemanticIterationSource,
 } from "./javascriptSemanticIterationFacts.js";
 
-export type {
-  IterationSourceValue,
-  SemanticIterationSource,
-} from "./javascriptSemanticIterationFacts.js";
-
-/** A property value obtained by destructuring or an own-enumerable copy. */
 export interface SemanticPropertyReadSource
   extends IterationSourceValue, SourceGuards {
   readonly mutation: t.Node;
   readonly lookup: "prototype" | "own";
+  readonly invoke?: true;
 }
 
 interface PatternSource extends IterationSourceValue {
-  // A rest binding is a fresh array whose children retain their source indices.
   readonly restStartIndex?: number;
 }
 
-/** Select an assigned slot while retaining fresh rest-copy identity and offsets. */
 export const semanticStoredSourceSelection = (
   source: SemanticIterationSource,
   selected: JavaScriptSemanticPropertyPath,
@@ -127,8 +121,6 @@ const visit = (
   pattern = unwrapJavaScriptExpression(pattern).node;
   const { sources, mutation } = context;
   if (t.isMemberExpression(pattern)) {
-    // Property stores have no lexical alias binding. Preserve the selected
-    // reference's escape rather than claiming later writes cannot reach it.
     if (source !== undefined)
       add(
         sources,
@@ -216,8 +208,6 @@ const visit = (
             mutation,
             lookup: "own",
           });
-        // A rest copy owns its scalar slots; only selected child references
-        // escape when that fresh copy is stored through a member target.
         visit(context, property.argument, rest, guards);
         continue;
       }
@@ -238,7 +228,17 @@ const visit = (
   }
   if (t.isArrayPattern(pattern)) {
     if (source !== undefined && source.restStartIndex === undefined)
-      add(sources, source, mutation, guards);
+      sources.push({
+        kind: "iteration",
+        node: source.node,
+        projection: source.projection,
+        mutation,
+        ...(t.isVariableDeclarator(mutation) ||
+        t.isAssignmentExpression(mutation)
+          ? { arrayPattern: pattern }
+          : {}),
+        ...guards,
+      });
     const selectedGuards = {
       ...guards,
       iterationSources: [
@@ -277,8 +277,6 @@ const emptySourceFacts: SemanticSourceFacts = {
   iterations: [],
   propertyReads: [],
 };
-// Immutable AST subtree summaries are reused by enclosing and nested catches.
-// Property reads can invoke getters; tags and coercions can execute user code.
 const guardedExecutions = new WeakMap<t.Node, boolean>();
 const guardedBodyMayCall = (body: t.BlockStatement): boolean => {
   const pending: { node: t.Node; parent: t.Node | null; finish: boolean }[] = [
@@ -298,20 +296,10 @@ const guardedBodyMayCall = (body: t.BlockStatement): boolean => {
         pending.push({ node: child, parent: node, finish: false });
     } else {
       const direct =
-        t.isCallExpression(node) ||
-        t.isOptionalCallExpression(node) ||
-        t.isNewExpression(node) ||
-        t.isTaggedTemplateExpression(node) ||
-        t.isMemberExpression(node) ||
-        t.isOptionalMemberExpression(node) ||
-        t.isBinaryExpression(node) ||
-        t.isUnaryExpression(node) ||
-        t.isUpdateExpression(node) ||
-        t.isSpreadElement(node) ||
-        t.isForOfStatement(node) ||
-        t.isAwaitExpression(node) ||
-        ((t.isVariableDeclarator(node) || t.isAssignmentExpression(node)) &&
-          semanticSourceFacts(node, parent).propertyReads.length > 0);
+        javaScriptExecutions(node, parent).length > 0 ||
+        (t.isIdentifier(node) &&
+          parent !== null &&
+          t.isReferenced(node, parent));
       guardedExecutions.set(
         node,
         direct ||
@@ -326,22 +314,20 @@ const sourceFacts = new WeakMap<
   { readonly parent: t.Node | null; readonly facts: SemanticSourceFacts }
 >();
 
-/** One owner for pattern projections, guards, iteration and copy-read sources. */
 const semanticSourceFacts = (
   node: t.Node,
   parent: t.Node | null,
 ): SemanticSourceFacts => {
-  if (
-    !(
-      t.isVariableDeclarator(node) ||
-      t.isAssignmentExpression(node) ||
-      t.isForOfStatement(node) ||
-      t.isSpreadElement(node) ||
-      t.isYieldExpression(node) ||
-      t.isCatchClause(node) ||
-      t.isFunction(node)
-    )
-  )
+  if (!(
+    t.isVariableDeclarator(node) ||
+    t.isAssignmentExpression(node) ||
+    t.isForOfStatement(node) ||
+    t.isSpreadElement(node) ||
+    t.isAwaitExpression(node) ||
+    t.isYieldExpression(node) ||
+    t.isCatchClause(node) ||
+    t.isFunction(node)
+  ))
     return emptySourceFacts;
   const cached = sourceFacts.get(node);
   if (cached?.parent === parent) return cached.facts;
@@ -372,11 +358,15 @@ const semanticSourceFacts = (
         mutation: node,
         lookup: "own",
       });
-  } else if (
-    t.isYieldExpression(node) &&
-    node.delegate &&
-    node.argument != null
-  )
+  } else if (t.isAwaitExpression(node))
+    propertyReads.push({
+      node: node.argument,
+      projection: ["then"],
+      mutation: node,
+      lookup: "prototype",
+      invoke: true,
+    });
+  else if (t.isYieldExpression(node) && node.delegate && node.argument != null)
     add(sources, { node: node.argument, projection: [] }, node, {});
   else if (
     t.isCatchClause(node) &&
@@ -387,9 +377,6 @@ const semanticSourceFacts = (
     visit(context, node.param, { node: node.param, projection: [null] });
   else if (t.isFunction(node))
     for (const parameter of runtimeFunctionParameters(node))
-      // A caller-supplied value is unknown, not an absent property-read source.
-      // Retain the owning pattern as an unresolved source, including alongside
-      // default-value projections, instead of dropping its property lookups.
       visit(context, parameter, { node: parameter, projection: [] });
   const facts = { iterations: sources, propertyReads };
   sourceFacts.set(node, { parent, facts });
@@ -402,7 +389,6 @@ export const semanticIterationSources = (
 ): readonly SemanticIterationSource[] =>
   semanticSourceFacts(node, parent).iterations;
 
-/** Pattern reads from an explicitly retained source, including thrown values. */
 export const semanticPatternPropertyReadSources = (
   pattern: t.Node,
   source: IterationSourceValue,

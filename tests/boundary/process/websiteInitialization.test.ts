@@ -7,7 +7,7 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { processTest } from "../../support/process/processFixture.js";
 
 processTest(
-  "reports the original website translation import failure at the startup boundary",
+  "reports the original error when website labels fall back to English",
   async ({ processes }) => {
     const root = await createTestTempDirectory("rea-website-initialization-");
     const main = join(root, "main.mjs");
@@ -24,23 +24,31 @@ processTest(
         "throw globalThis.translationFailure;\n",
       ),
     ]);
-    // Execute the public startup code; this does not exercise browser DOM behavior.
     const source = `
 import assert from "node:assert/strict";
+globalThis.document = {
+  getElementById: () => null,
+  querySelector: () => null,
+  querySelectorAll: () => [],
+};
+globalThis.window = {
+  addEventListener() {},
+  location: { hash: "" },
+};
 globalThis.translationFailure = new Error("selected translation import failed");
 const reported = new Promise((resolve) => {
   console.error = (...arguments_) => resolve(arguments_);
 });
 await import(${JSON.stringify(pathToFileURL(main).href)});
 const [message, cause] = await reported;
-assert.equal(message, "Website initialization failed");
+assert.equal(message, "Website label translation failed");
 assert.equal(cause, globalThis.translationFailure);
 `;
-    const result = await processes.run(
-      process.execPath,
-      ["--input-type=module", "--eval", source],
-      { timeoutMs: 10_000 },
-    );
+    const result = await processes.run(process.execPath, [
+      "--input-type=module",
+      "--eval",
+      source,
+    ]);
     expect(result.signal, result.stderr).toBeNull();
     expect(result.exitCode, result.stderr).toBe(0);
   },

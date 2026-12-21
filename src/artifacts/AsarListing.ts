@@ -1,23 +1,29 @@
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
 
-import { asarDeclaredSizeSchema, asarNodeSchema } from "./AsarNode.js";
-import { ArtifactReaderFailure, type ArtifactEntry } from "./ArtifactReader.js";
+import {
+  asarNodeSchema,
+  isAsarDeclaredSize,
+  RoundedAsarSize,
+} from "../domain/asarNode.js";
+import {
+  ArtifactReaderFailure,
+  malformedArtifact,
+  type ArtifactEntry,
+} from "../resources/index.js";
 import { assertAsarReadActive } from "./AsarFailure.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
-
-/** Capacity for expanded paths and listing records, independent of packed bytes. */
-const MAX_LISTING_BYTES = 64 * 1024 * 1024;
-const BLOCK_INTEGRITY_LIMITATION =
+import { quotedExcerpt } from "../domain/excerpt.js";
+import {
+  DEFAULT_ASAR_LISTING_ADMISSION,
+  type AsarListingAdmission,
+} from "../config/asarListingAdmission.js";
+export const BLOCK_INTEGRITY_LIMITATION =
   "ASAR block integrity declarations were not validated. Whole-file digest comparison does not establish block integrity or Electron runtime acceptance.";
-/** Source text quoted in listing diagnostics; longer values keep their length. */
 const MAX_QUOTED_SOURCE_UNITS = 256;
 const quoteSource = (value: string): string =>
-  value.length <= MAX_QUOTED_SOURCE_UNITS
-    ? JSON.stringify(value)
-    : `${JSON.stringify(value.slice(0, MAX_QUOTED_SOURCE_UNITS))}... (${String(value.length)} UTF-16 code units)`;
-// Listing keeps a member whose size cannot bound its content, as it keeps an
-// unreadable offset; only reading that member fails.
+  quotedExcerpt(value, MAX_QUOTED_SOURCE_UNITS);
 const asarListingNodeSchema = asarNodeSchema.extend({
   size: z.unknown().optional(),
 });
@@ -30,22 +36,27 @@ const malformedMetadata = (subject: string, error: z.ZodError) => {
       ),
     ),
   ].join(", ");
-  return new ArtifactReaderFailure(
-    "format",
+  return malformedArtifact(
+    "asar",
     `${subject} metadata is malformed (${fields})`,
-    { cause: error },
+    {
+      cause: error,
+      field: fields,
+    },
   );
 };
 
-/** Interpret one declared size once; an invalid one keeps a source fact, not a number. */
 const readDeclaredSize = (
   value: unknown,
 ): { readonly size: number | null; readonly limitation?: string } => {
+  if (typeof value === "number" && isAsarDeclaredSize(value))
+    return { size: value };
   if (value === undefined) return { size: null };
-  const parsed = asarDeclaredSizeSchema.safeParse(value);
-  if (parsed.success) return { size: parsed.data };
-  // JSON.parse has already rounded a number beyond the safe-integer range or
-  // turned it into Infinity, so its source spelling is unknown here.
+  if (value instanceof RoundedAsarSize)
+    return {
+      size: null,
+      limitation: `ASAR entry declares numeric size ${value.excerpt}, which does not exactly represent a non-negative safe integer.`,
+    };
   if (
     typeof value === "number" &&
     !(Number.isFinite(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER)
@@ -82,7 +93,6 @@ export type AsarListedEntry = AsarListedFacts &
     | { readonly kind: "directory" | "symlink"; readonly size: number | null }
     | {
         readonly kind: "file";
-        /** Null when the declared size cannot bound the member's content. */
         readonly size: number | null;
         readonly packedOffset: number | undefined;
       }
@@ -100,26 +110,35 @@ function* ownChildren(files: Record<string, unknown>) {
     if (Object.hasOwn(files, name)) yield [name, files[name]] as const;
 }
 
-/** Decode each node once; admit expanded paths before concatenation and retain no recursive lookup. */
 export const readAsarListing = async (
   header: unknown,
   signal?: AbortSignal,
+  admission: AsarListingAdmission = DEFAULT_ASAR_LISTING_ADMISSION,
 ): Promise<AsarListedEntry[]> => {
   const parsedRoot = asarListingNodeSchema.safeParse(header);
   if (!parsedRoot.success)
     throw malformedMetadata("ASAR root", parsedRoot.error);
   const root = parsedRoot.data;
   if (root.files === undefined)
-    throw new ArtifactReaderFailure("format", "ASAR root has no files table");
+    throw malformedArtifact("asar", "ASAR root has no files table", {
+      field: "files",
+    });
   const entries: AsarListedEntry[] = [];
   const pending = [{ parent: "", children: ownChildren(root.files) }];
   let retainedBytes = 0;
   const admitRetainedBytes = (bytes: number): void => {
     retainedBytes += bytes;
-    if (retainedBytes > MAX_LISTING_BYTES)
+    if (retainedBytes > admission.maximumBytes)
       throw new ArtifactReaderFailure(
         "limit",
-        "ASAR expanded listing exceeds its 64 MiB representation budget",
+        `ASAR expanded listing exceeds its ${String(admission.maximumBytes)} byte representation budget (source ${admission.source}). On MCP, set asar.max_listing_bytes with update_analysis_settings, then retry the same archive; the change applies to the next operation without restarting REA. For CLI, set REA_ASAR_MAX_LISTING_BYTES in the invocation environment. The budget must be a positive safe integer in bytes. Header admission and worker heaps do not raise this independent retention budget.`,
+        {
+          admission: {
+            kind: "asar-listing",
+            ...admission,
+            requiredBytes: retainedBytes,
+          },
+        },
       );
   };
   let examined = 0;
@@ -136,15 +155,13 @@ export const readAsarListing = async (
       continue;
     }
     const [name, raw] = next.value;
-    // A header member is one component, not a host path to normalize. POSIX
-    // backslashes remain literal; Windows cannot represent them as components.
     if (
       name.length === 0 ||
       name === "." ||
       name === ".." ||
       name.includes("/") ||
       name.includes("\0") ||
-      (process.platform === "win32" && name.includes("\\"))
+      (HOST_PLATFORM.platform === "win32" && name.includes("\\"))
     )
       throw new ArtifactReaderFailure(
         "path",
@@ -152,8 +169,6 @@ export const readAsarListing = async (
       );
     const units =
       frame.parent.length + name.length + (frame.parent.length === 0 ? 0 : 1);
-    // UTF-16 storage, plus records and traversal bookkeeping. Charge every
-    // occurrence even when the engine can share a string prefix.
     admitRetainedBytes(units * 2 + 256);
     const path = frame.parent.length === 0 ? name : `${frame.parent}/${name}`;
     const parsed = asarListingNodeSchema.safeParse(raw);
@@ -165,8 +180,8 @@ export const readAsarListing = async (
       metadata.link === undefined &&
       metadata.size === undefined
     )
-      throw new ArtifactReaderFailure(
-        "format",
+      throw malformedArtifact(
+        "asar",
         `ASAR entry ${quoteSource(path)} has no directory, link or file metadata`,
       );
     const declaration = metadata.integrity;
@@ -178,7 +193,6 @@ export const readAsarListing = async (
       metadata.size,
     );
     if (sizeLimitation !== undefined) {
-      // Quoted source text is already bounded; charge the retained copy.
       admitRetainedBytes(sizeLimitation.length * 2 + 64);
       limitations.push(sizeLimitation);
     }
@@ -187,14 +201,10 @@ export const readAsarListing = async (
       (Object.hasOwn(declaration, "blockSize") ||
         Object.hasOwn(declaration, "blocks"))
     ) {
-      // Only declaration presence is observed. Do not interpret or copy an
-      // arbitrarily shaped block table, or imply its hashes were checked.
       admitRetainedBytes(BLOCK_INTEGRITY_LIMITATION.length * 2 + 64);
       limitations.push(BLOCK_INTEGRITY_LIMITATION);
     }
     if (declaration !== undefined && !supportedIntegrity) {
-      // JSON escaping can expand one source code unit to six characters.
-      // Admit its UTF-16 storage and explanatory text before rendering it.
       admitRetainedBytes(
         (declaration.algorithm.length + declaration.hash.length) * 12 + 512,
       );

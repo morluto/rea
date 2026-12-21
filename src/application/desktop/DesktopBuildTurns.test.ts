@@ -5,7 +5,6 @@ import { expect, it } from "vitest";
 import { ok } from "../../domain/result.js";
 import { DesktopBuildTurns } from "./DesktopBuildTurns.js";
 
-/** A call that notes its start and runs until the test ends it. */
 const gated = (log: string[], name: string) => {
   let end = (): void => undefined;
   const ended = new Promise<void>((resolve) => {
@@ -57,11 +56,14 @@ it("keeps the place of a call cancelled while it waits, so the one after it stil
     return ok("last");
   });
   await settled();
-  caller.abort(new Error("the client went away"));
-  expect(await cancelled).toMatchObject({
+  const reason = { caller: "the client went away" };
+  caller.abort(reason);
+  const cancellation = await cancelled;
+  expect(cancellation).toMatchObject({
     ok: false,
     error: { _tag: "AnalysisCancelledError", operation: "cancelled" },
   });
+  expect(!cancellation.ok && cancellation.error.cause).toBe(reason);
   await settled();
   expect(log).toEqual(["running"]);
   running.end();
@@ -73,7 +75,6 @@ it("keeps the place of a call cancelled while it waits, so the one after it stil
 it("on close cancels the call running, refuses those waiting and runs once the running one has ended", async () => {
   const turns = new DesktopBuildTurns();
   const log: string[] = [];
-  // It finishes after the abort, as a step whose output was already committed would.
   const running = turns.run("running", signal(), async (turn) => {
     await new Promise((resolve) => turn.addEventListener("abort", resolve));
     await settled();

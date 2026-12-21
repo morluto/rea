@@ -1,7 +1,7 @@
 import { access, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { CLAUDE_DESKTOP_PACKAGE_FAMILY } from "../../../src/application/ClaudeDesktopConfigLocation.js";
+import { CLAUDE_DESKTOP_PACKAGE_FAMILY } from "../../fixtures/claudeDesktop.js";
 import {
   runUninstall,
   systemUninstallHost,
@@ -12,8 +12,6 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 beforeEach(clearClientLocationEnvironment);
 afterEach(() => vi.unstubAllEnvs());
 
-// Explicit win32 skill destinations must be exercised on the native filesystem.
-// A junction models the package's redirected AppData without symlink privilege.
 it.runIf(process.platform === "win32").each([true, false])(
   "preflights native managed skill removal with redirected AppData: %s",
   async (redirected) => {

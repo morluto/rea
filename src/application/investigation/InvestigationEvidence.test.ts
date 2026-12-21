@@ -3,10 +3,11 @@ import { expect, it } from "vitest";
 import { createEvidence, type Evidence } from "../../domain/evidence.js";
 import { createEvidenceBundle } from "../../domain/evidenceBundle.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
-import { analysisErrorProjectionSchema } from "../../contracts/errorSchemas.js";
+import { analysisErrorProjectionSchema } from "../../domain/analysisErrorProjectionSchema.js";
 import { InvestigationRecords } from "./InvestigationRecords.js";
 import {
   createInvestigationEvidenceClosureChecker,
+  collectInvestigationEvidenceClosure,
   resolveInvestigationEvidenceClosure,
 } from "./InvestigationEvidence.js";
 
@@ -157,4 +158,80 @@ it("reuses a complete shared source graph without weakening missing-source check
   expect(check([missing])).toBe(false);
   expect(lookups).toBe(3);
   expect(check([source.evidence_id, missing])).toBe(false);
+});
+
+it("checks a shared broken source path once without rejecting its healthy siblings", () => {
+  const missing = `ev_${"0".repeat(64)}`;
+  const healthy = observation("/healthy");
+  const waiting = observation("/waiting", [healthy.evidence_id]);
+  const shared = observation("/shared", [missing]);
+  const branch = observation("/branch", [shared.evidence_id]);
+  const other = observation("/other", [
+    shared.evidence_id,
+    healthy.evidence_id,
+  ]);
+  const records = new Map(
+    [healthy, waiting, shared, branch, other].map((record) => [
+      record.evidence_id,
+      record,
+    ]),
+  );
+  const reads: string[] = [];
+  const check = createInvestigationEvidenceClosureChecker({
+    evidenceForAnalysis(id) {
+      reads.push(id);
+      return records.get(id);
+    },
+  });
+  expect(check([branch.evidence_id, healthy.evidence_id])).toBe(false);
+  expect(check([other.evidence_id])).toBe(false);
+  expect(check([healthy.evidence_id])).toBe(true);
+  expect(check([waiting.evidence_id, shared.evidence_id])).toBe(false);
+  expect(reads).not.toContain(waiting.evidence_id);
+  expect(check([waiting.evidence_id])).toBe(true);
+  expect(reads.filter((id) => id === shared.evidence_id)).toHaveLength(1);
+  expect(reads.filter((id) => id === missing)).toHaveLength(1);
+});
+
+it("collects other reachable sources after a missing ancestor", () => {
+  const missing = `ev_${"0".repeat(64)}`;
+  const first = observation("/reachable");
+  const incomplete = observation("/incomplete", [missing]);
+  const records = new InvestigationRecords();
+  for (const record of [first, incomplete]) {
+    const added = records.recordEvidence(record);
+    if (!added.ok) throw added.error;
+  }
+  const result = collectInvestigationEvidenceClosure(records, [
+    first.evidence_id,
+    incomplete.evidence_id,
+  ]);
+  expect(result.result).toMatchObject({
+    ok: false,
+    error: { reason: "missing" },
+  });
+  expect(result.records.map((record) => record.evidence_id).sort()).toEqual(
+    [first.evidence_id, incomplete.evidence_id].sort(),
+  );
+});
+
+it("keeps the first missing dependency in reverse traversal order when it is also a seed", () => {
+  const missingFirst = `ev_${"f".repeat(64)}`;
+  const missingSecond = `ev_${"0".repeat(64)}`;
+  const source = observation("/reconvergent", [missingSecond, missingFirst]);
+  const records = new InvestigationRecords();
+  const added = records.recordEvidence(source);
+  if (!added.ok) throw added.error;
+  const seeds = [missingFirst, source.evidence_id];
+  const expectedFailure = {
+    ok: false,
+    error: { reason: "missing", evidenceId: missingFirst },
+  };
+
+  expect(resolveInvestigationEvidenceClosure(records, seeds)).toMatchObject(
+    expectedFailure,
+  );
+  const collected = collectInvestigationEvidenceClosure(records, seeds);
+  expect(collected.result).toMatchObject(expectedFailure);
+  expect(collected.records).toEqual([source]);
 });

@@ -3,9 +3,12 @@ import { join } from "node:path";
 
 import { expect } from "vitest";
 
-import { historicalSourceGraphSchema } from "../../../src/domain/referenceSourceGraph.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { importReferenceSourceGraph } from "../../support/cli/referenceSource.js";
+
+const mainRelationship = (to: string, resolution: "internal" | "unresolved") =>
+  expect.objectContaining({ from_path: "main.cjs", to, resolution });
 
 cliTest(
   "keeps package selection unknown when its manifest is excluded",
@@ -25,18 +28,7 @@ cliTest(
       writeFile(join(root, "pkg", "index.js"), "module.exports = 2;\n"),
     ]);
 
-    const result = await cli.run({
-      arguments: ["import-reference-source", root, "--json"],
-      environment: {
-        HOME: config,
-        XDG_CONFIG_HOME: config,
-        XDG_CACHE_HOME: config,
-      },
-    });
-    expect(result.exitCode, result.stderr + JSON.stringify(result.json)).toBe(
-      0,
-    );
-    const graph = historicalSourceGraphSchema.parse(result.json);
+    const graph = await importReferenceSourceGraph(cli, root, config);
     expect(graph.exclusions).toContainEqual({
       path: "pkg/package.json",
       entry_kind: "file",
@@ -54,11 +46,7 @@ cliTest(
       parse_state: "parsed",
     });
     expect(graph.relationships).not.toContainEqual(
-      expect.objectContaining({
-        from_path: "main.cjs",
-        to: "pkg/index.js",
-        resolution: "internal",
-      }),
+      mainRelationship("pkg/index.js", "internal"),
     );
   },
 );
@@ -112,18 +100,7 @@ cliTest(
       ),
       writeFile(join(root, "ignored", "index.js"), "module.exports = 7;"),
     ]);
-    const result = await cli.run({
-      arguments: ["import-reference-source", root, "--json"],
-      environment: {
-        HOME: config,
-        XDG_CONFIG_HOME: config,
-        XDG_CACHE_HOME: config,
-      },
-    });
-    expect(result.exitCode, result.stderr + JSON.stringify(result.json)).toBe(
-      0,
-    );
-    const graph = historicalSourceGraphSchema.parse(result.json);
+    const graph = await importReferenceSourceGraph(cli, root, config);
     expect(graph.exclusions).toContainEqual({
       path: "excluded/dist",
       entry_kind: "directory",
@@ -138,41 +115,17 @@ cliTest(
     });
     expect(graph.relationships).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({
-          from_path: "main.cjs",
-          to: "excluded",
-          resolution: "unresolved",
-        }),
-        expect.objectContaining({
-          from_path: "main.cjs",
-          to: "visible/lib/index.js",
-          resolution: "internal",
-        }),
-        expect.objectContaining({
-          from_path: "main.cjs",
-          to: "missing/index.js",
-          resolution: "internal",
-        }),
-        expect.objectContaining({
-          from_path: "main.cjs",
-          to: "ignored",
-          resolution: "unresolved",
-        }),
+        mainRelationship("excluded", "unresolved"),
+        mainRelationship("visible/lib/index.js", "internal"),
+        mainRelationship("missing/index.js", "internal"),
+        mainRelationship("ignored", "unresolved"),
       ]),
     );
     expect(graph.relationships).not.toContainEqual(
-      expect.objectContaining({
-        from_path: "main.cjs",
-        to: "excluded/index.js",
-        resolution: "internal",
-      }),
+      mainRelationship("excluded/index.js", "internal"),
     );
     expect(graph.relationships).not.toContainEqual(
-      expect.objectContaining({
-        from_path: "main.cjs",
-        to: "ignored/index.js",
-        resolution: "internal",
-      }),
+      mainRelationship("ignored/index.js", "internal"),
     );
   },
 );

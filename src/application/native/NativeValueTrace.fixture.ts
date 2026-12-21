@@ -1,14 +1,18 @@
 import {
   createAnalysisExecution,
   type AnalysisOperationPort,
-} from "../AnalysisProvider.js";
+} from "../../ports/AnalysisProvider.js";
 import { ghidraFunctionDossier } from "../../domain/ghidraValues.fixture.js";
 import { functionDossierSchema } from "../../domain/native/functionDossier.js";
 import { jsonValueSchema } from "../../domain/jsonValue.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { err, ok } from "../../domain/result.js";
 
-/** Simulated provider seam for value traces; not a real decompiler observation. */
+export const EXPECTED_CLEANUP_STOPPED_TRACE =
+  "Trace stopped because the provider did not confirm cleanup of resources it owns";
+export const EXPECTED_UNRECORDED_VALUE_FLOW =
+  "Native def-use was not recorded for this procedure.";
+
 export const valueTraceSubject = {
   path: "/fixture",
   sha256: "a".repeat(64),
@@ -27,7 +31,6 @@ export const pcodeScalar = {
   constant_hex: "3",
 };
 
-/** A live one-input, one-output operation; a CALL passes one argument. */
 export const pcodeOperation = (
   id: string,
   address: string,
@@ -69,6 +72,12 @@ export const nativeFlowDossier = (
     native_value_flow: {
       available: true,
       provenance: "ghidra-high-pcode",
+      limits: {
+        max_operations: 3_000,
+        max_inputs_per_operation: 64,
+        max_edges: 12_000,
+      },
+      limits_reached: [],
       operations,
       def_use: [],
       effects: [],
@@ -92,9 +101,9 @@ interface StaticProcedure {
 
 interface GraphOptions {
   readonly sessionSubject?: boolean;
+  readonly procedureAliases?: Readonly<Record<string, string>>;
 }
 
-/** A static call graph whose call sites resolve to the listed destinations. */
 export const staticValueGraph = (
   procedures: Readonly<Record<string, StaticProcedure>>,
   calls: Readonly<
@@ -105,7 +114,6 @@ export const staticValueGraph = (
   >,
   options: GraphOptions = {},
 ) => {
-  // A production session binds an omitted subject to its opened target.
   const subject =
     options.sessionSubject === true ? {} : { subject: valueTraceSubject };
   const base = functionDossierSchema.parse(ghidraFunctionDossier());
@@ -130,7 +138,7 @@ export const staticValueGraph = (
                   : "direct",
               mechanism: ambiguous ? "computed" : "direct",
               targets: targets.map(({ destination, status }) => ({
-                address: destination,
+                address: options.procedureAliases?.[destination] ?? destination,
                 procedure: destination,
                 status,
                 basis: "provider-reference",
@@ -145,8 +153,9 @@ export const staticValueGraph = (
       }
       if (operation !== "analyze_function")
         throw new Error(`Unexpected native trace operation: ${operation}`);
-      const address = String(parameters.procedure);
-      analyzed.push(address);
+      const selector = String(parameters.procedure);
+      const address = options.procedureAliases?.[selector] ?? selector;
+      analyzed.push(selector);
       const facts = procedures[address];
       if (facts === undefined) throw new Error(`Unexpected ${address}`);
       const dossier = functionDossierSchema.parse(
@@ -177,11 +186,6 @@ const copies = (address: string, count: number) =>
   }));
 const parameter = [{ ordinal: 0, name: "value", data_type: "/int" }];
 
-/**
- * 0x1000 calls 0x2000 and 0x3000, and 0x2000 also calls 0x3000. With
- * max_depth 1, each one-argument call binds to its callee's single parameter:
- * 11 nodes and 9 edges, reached in breadth-first order.
- */
 export const valueTraceDiamond = (options: GraphOptions = {}) =>
   staticValueGraph(
     {
@@ -217,10 +221,6 @@ export const valueTraceDiamond = (options: GraphOptions = {}) =>
     options,
   );
 
-/**
- * The diamond's reads with max_depth 1 when nothing fails. 0x2000's call to
- * 0x3000 is resolved but not followed, because 0x3000 is already queued.
- */
 export const VALUE_TRACE_DIAMOND_READS = [
   "analyze_function:0x1000",
   "resolve_native_call_targets:0x1004",
@@ -231,7 +231,6 @@ export const VALUE_TRACE_DIAMOND_READS = [
 ] as const;
 export type ValueTraceDiamondRead = (typeof VALUE_TRACE_DIAMOND_READS)[number];
 
-/** Fail each listed `operation:selector` trace read and record every trace read. */
 export const failingValueTraceReads = (
   port: AnalysisOperationPort,
   failures: Partial<Record<ValueTraceDiamondRead, AnalysisError>>,
@@ -255,3 +254,23 @@ export const failingValueTraceReads = (
   };
   return { port: failing, reads };
 };
+
+export const valueTraceUnboundArguments = (options: GraphOptions = {}) =>
+  staticValueGraph(
+    {
+      "0x1000": {
+        operations: [
+          {
+            ...pcodeOperation("call", "0x1010", "CALL"),
+            inputs: Array.from({ length: 4 }, () => pcodeScalar),
+          },
+        ],
+      },
+      "0x2000": {
+        operations: [pcodeOperation("return", "0x2010", "RETURN")],
+        parameters: [{ ordinal: 0, name: "fixed", data_type: "/int" }],
+      },
+    },
+    { "0x1010": [{ destination: "0x2000", status: "direct" }] },
+    options,
+  );

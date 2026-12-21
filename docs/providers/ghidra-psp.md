@@ -18,7 +18,9 @@ single-precision hard float (`fpAbi=2`), no ISA extension or ASEs,
 PSPDEV v20261001's GNU readelf 2.44 and its 24-byte section dump. Missing,
 uninspected, contradictory and other producer declarations are refused.
 The PSP profile is not an exception to the generic MIPS32r2/o32 policy; that
-separate gate is unchanged. Profile revision v2 records this corrected boundary.
+separate gate is unchanged. The analysis profile records this boundary as
+`mips_support_lane: "psp-elf32-exec-eabi32-allegrex"` and commits the REA
+producer identity; it carries no versioned PSP profile revision marker.
 
 PRX, relocatable/shared images, PBP/ISO/CSO containers, runtime emulation and live
 code overlays are outside this first profile. Other hosts and flag combinations
@@ -32,9 +34,10 @@ Install the extension in the selected Ghidra distribution at
 User-home installations are not searched because REA uses an isolated analysis
 home. REA never downloads, installs, rebuilds or vendors the extension.
 
-The published compatibility experiment used Ghidra **12.1.3**, extension
-**v21.4**, PSPDEV **v20261001** and JDK 21. New public-provider results must be
-reported separately from that historical bridge experiment. The extension's
+The published compatibility experiment was recorded on Ghidra **12.1.3** (no
+longer accepted); not yet re-run on 12.2. It used extension **v21.4**, PSPDEV
+**v20261001** and JDK 21. New public-provider results must be reported
+separately from that historical bridge experiment. The extension's
 `version` property declares its compatible **Ghidra version**, not its release
 tag; the property must match the selected installation. Other same-version
 builds are not described as independently verified merely because they pass

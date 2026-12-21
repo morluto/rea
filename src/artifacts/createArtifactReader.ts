@@ -1,13 +1,10 @@
 import type { ArtifactOccurrence } from "../domain/artifactGraph.js";
-import type { ArtifactReader } from "./ArtifactReader.js";
+import type { ArtifactReader } from "../resources/index.js";
 import {
   ARTIFACT_FORMATS,
   type ArtifactReaderConstruction,
 } from "./artifactFormats.js";
 
-export type { ArtifactReaderConstruction } from "./artifactFormats.js";
-
-/** Formats with an artifact entry reader; availability policy belongs to the caller. */
 export type ArtifactReaderFormat = {
   [Id in keyof typeof ARTIFACT_FORMATS]: (typeof ARTIFACT_FORMATS)[Id] extends {
     readonly createReader: (
@@ -29,7 +26,6 @@ export function createArtifactReader(
   format: ArtifactOccurrence["artifact_format"],
   options: ArtifactReaderConstruction,
 ): ArtifactReader | undefined;
-/** Construct a reader without acquiring or transferring its source ownership. */
 export function createArtifactReader(
   path: string,
   format: ArtifactOccurrence["artifact_format"],

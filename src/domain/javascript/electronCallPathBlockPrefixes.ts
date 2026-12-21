@@ -1,7 +1,6 @@
 import * as t from "@babel/types";
 import { childNodes } from "./javascriptSemanticTraversal.js";
 
-/** Syntax alone can establish an exit, but never a branch's contextual truth. */
 export type ElectronStatementFallthrough =
   | { readonly kind: "exit" }
   | {
@@ -15,7 +14,6 @@ interface Completion {
   readonly fallthrough: boolean;
   readonly exits: boolean;
   readonly breaks: ReadonlySet<string>;
-  /** Unsupported control flow may leave the current labelled statement. */
   readonly uncertain: boolean;
 }
 
@@ -45,6 +43,8 @@ interface PrefixEntry {
   readonly fact: ElectronStatementFallthrough;
 }
 
+type StatementList = t.BlockStatement | t.SwitchCase;
+
 interface BlockIndex {
   readonly positions: WeakMap<t.Node, number>;
   readonly entries: readonly PrefixEntry[];
@@ -57,7 +57,7 @@ interface BlockIndex {
  * to the invocation's symbolic environment and can establish unknown coverage.
  */
 export class ElectronCallPathBlockPrefixes {
-  readonly #blocks = new WeakMap<t.BlockStatement, BlockIndex>();
+  readonly #blocks = new WeakMap<StatementList, BlockIndex>();
   readonly #facts = new WeakMap<
     t.Statement,
     ElectronStatementFallthrough | null
@@ -68,7 +68,6 @@ export class ElectronCallPathBlockPrefixes {
     private readonly parents?: WeakMap<t.Node, t.Node>,
   ) {}
 
-  /** Retain jumps that may leave an unsupported construct, without entering functions. */
   private possibleJumps(root: t.Node): Completion | undefined {
     const breaks = new Set<string>();
     let uncertain = false;
@@ -89,7 +88,6 @@ export class ElectronCallPathBlockPrefixes {
         (t.isBreakStatement(node) || t.isContinueStatement(node)) &&
         node.label
       ) {
-        // Labels inside this unsupported construct consume their own jumps.
         let parent = this.parents?.get(node);
         let local = false;
         while (parent && parent !== root) {
@@ -111,7 +109,6 @@ export class ElectronCallPathBlockPrefixes {
     return { ...FALLTHROUGH, breaks, uncertain };
   }
 
-  /** Track local breaks separately so unreachable statements cannot invent an exit. */
   private completion(
     node: t.Node | null | undefined,
     depth = 0,
@@ -120,7 +117,7 @@ export class ElectronCallPathBlockPrefixes {
     if (depth >= 128) return UNKNOWN;
     if (!this.admitVisit()) return undefined;
     if (t.isReturnStatement(node) || t.isThrowStatement(node)) return EXIT;
-    if (t.isBreakStatement(node))
+    if (t.isBreakStatement(node) || t.isContinueStatement(node))
       return {
         fallthrough: false,
         exits: false,
@@ -162,13 +159,14 @@ export class ElectronCallPathBlockPrefixes {
 
   private exits(
     node: t.Node | null | undefined,
-    block: t.BlockStatement,
+    block: StatementList,
   ): boolean | undefined {
     const result = this.completion(node);
     if (result === undefined || result.fallthrough || result.uncertain)
       return result === undefined ? undefined : false;
     for (const label of result.breaks) {
-      if (!label || !this.parents) return false;
+      if (!label && t.isSwitchCase(block)) continue;
+      if (!this.parents) return false;
       let matched = false;
       for (
         let parent = this.parents.get(block), n = 0;
@@ -177,7 +175,11 @@ export class ElectronCallPathBlockPrefixes {
       ) {
         if (!this.admitVisit()) return undefined;
         if (t.isFunction(parent)) break;
-        if (t.isLabeledStatement(parent) && parent.label.name === label) {
+        if (
+          label
+            ? t.isLabeledStatement(parent) && parent.label.name === label
+            : t.isLoop(parent) || t.isSwitchStatement(parent)
+        ) {
           matched = true;
           break;
         }
@@ -189,7 +191,7 @@ export class ElectronCallPathBlockPrefixes {
 
   statement(
     statement: t.Statement,
-    block: t.BlockStatement,
+    block: StatementList,
   ): ElectronStatementFallthrough | null | undefined {
     const cached = this.#facts.get(statement);
     if (cached !== undefined) return cached;
@@ -218,7 +220,7 @@ export class ElectronCallPathBlockPrefixes {
   }
 
   *before(
-    block: t.BlockStatement,
+    block: StatementList,
     child: t.Node,
   ): Generator<
     void,
@@ -229,7 +231,8 @@ export class ElectronCallPathBlockPrefixes {
     if (index === undefined) {
       const positions = new WeakMap<t.Node, number>();
       const entries: PrefixEntry[] = [];
-      for (const [position, statement] of block.body.entries()) {
+      const statements = t.isSwitchCase(block) ? block.consequent : block.body;
+      for (const [position, statement] of statements.entries()) {
         if (!this.admitVisit()) return undefined;
         positions.set(statement, position);
         const fact = this.statement(statement, block);

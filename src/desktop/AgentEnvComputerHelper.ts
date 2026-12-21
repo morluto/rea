@@ -1,7 +1,7 @@
+import { addAbortListener } from "node:events";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { constants } from "node:fs";
-import { access, open, realpath } from "node:fs/promises";
+import { open, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -17,18 +17,25 @@ import {
   spawnOwnedProviderProcess,
   type SpawnedOwnedProviderProcess,
 } from "../process/ProviderProcess.js";
+import {
+  ArtifactFileCleanupFailure,
+  withArtifactFileHandle,
+  type ArtifactResourceScope,
+} from "../resources/index.js";
+import { isExecutableFileSync } from "../filesystem/regularFileProbe.js";
+import { errorMessage } from "../kernel/errorMessage.js";
+import type { ComputerRelease } from "../domain/desktop/computerRelease.js";
+import { AGENTENV_PROVIDER } from "./AgentEnvProviderIdentity.js";
+import { AGENTENV_BRIDGE_SOURCES } from "./AgentEnvBridgeSources.js";
 
 const execFileAsync = promisify(execFile);
 
-export const AGENTENV_PROVIDER = "agentenv";
-const HELPER = fileURLToPath(
-  new URL("../../bridge/agentenv/computer.py", import.meta.url),
-);
+const HELPER = fileURLToPath(AGENTENV_BRIDGE_SOURCES.computer);
 const HANDSHAKE_BYTES = 64 * 1024;
 const STDERR_BYTES = 16 * 1024;
 const TEARDOWN_MS = 120_000;
 const RUNNER_REMEDIATION =
-  "Set REA_AGENT_ENV_COMMAND to the absolute path of the agent-env program of an agentenv-framework install (a venv, uv tool or pipx), then restart REA.";
+  "Put agent-env on PATH, or set REA_AGENT_ENV_COMMAND to the absolute path of the agent-env program of an agentenv-framework install (a venv, uv tool or pipx), then restart REA. rea doctor --provider desktop_build checks the build host.";
 
 const handshakeSchema = z.union([
   z.strictObject({
@@ -39,20 +46,7 @@ const handshakeSchema = z.union([
   }),
   z.strictObject({ error: z.string() }),
 ]);
-/** The helper's one JSON line: where the kept computer is, or why there is none. */
 export type Handshake = z.infer<typeof handshakeSchema>;
-
-/** How a computer's teardown ended: confirmed by agentenv or by removing its containers, or not confirmed. */
-export type ComputerRelease =
-  | {
-      readonly verified: true;
-      readonly teardown: "agentenv" | "container_label";
-    }
-  | {
-      readonly verified: false;
-      readonly reason: string;
-      readonly resources: readonly string[];
-    };
 
 const unavailable = (operation: string, reason: string, cause?: unknown) =>
   new AnalysisCapabilityUnavailableError(AGENTENV_PROVIDER, operation, reason, {
@@ -61,43 +55,44 @@ const unavailable = (operation: string, reason: string, cause?: unknown) =>
     ...(cause === undefined ? {} : { cause }),
   });
 
-const executable = async (path: string): Promise<boolean> =>
-  access(path, constants.X_OK).then(
-    () => true,
-    () => false,
+const readHead = async (
+  path: string,
+  resources?: ArtifactResourceScope,
+): Promise<string> =>
+  withArtifactFileHandle(
+    path,
+    await open(path, "r"),
+    resources,
+    undefined,
+    async (file) => {
+      const { buffer, bytesRead } = await file.read(
+        Buffer.alloc(512),
+        0,
+        512,
+        0,
+      );
+      return buffer.subarray(0, bytesRead).toString("utf8");
+    },
   );
 
-const readHead = async (path: string): Promise<string> => {
-  const file = await open(path, "r");
-  try {
-    const { buffer, bytesRead } = await file.read(Buffer.alloc(512), 0, 512, 0);
-    return buffer.subarray(0, bytesRead).toString("utf8");
-  } finally {
-    await file.close();
-  }
-};
-
-/**
- * The Python the agentenv runner runs with, so the helper can import
- * `agent_env`: the interpreter its console script names on its `#!` line,
- * or the `python3` beside the resolved script in its venv.
- */
 export const agentEnvInterpreter = async (
   environment: Readonly<NodeJS.ProcessEnv>,
   operation: string,
+  resources?: ArtifactResourceScope,
 ): Promise<string> => {
   const command = environment.REA_AGENT_ENV_COMMAND;
   if (command === undefined || !isAbsolute(command))
     throw unavailable(
       operation,
-      "Build computers need REA_AGENT_ENV_COMMAND, the absolute path of agentenv's agent-env program; REA runs its helper with that runner's Python.",
+      "Build computers need REA_AGENT_ENV_COMMAND, the absolute path of agentenv's agent-env program, or agent-env on PATH; REA runs its helper with that runner's Python.",
     );
   let program: string;
   let head: string;
   try {
     program = await realpath(command);
-    head = await readHead(program);
+    head = await readHead(program, resources);
   } catch (cause: unknown) {
+    if (cause instanceof ArtifactFileCleanupFailure) throw cause;
     throw unavailable(
       operation,
       `REA_AGENT_ENV_COMMAND ${command} cannot be read.`,
@@ -111,21 +106,15 @@ export const agentEnvInterpreter = async (
       : []),
     join(dirname(program), "python3"),
   ])
-    if (await executable(candidate)) return candidate;
+    if (isExecutableFileSync(candidate)) return candidate;
   throw unavailable(
     operation,
     `REA_AGENT_ENV_COMMAND ${command} names no Python: its first line names no python interpreter and no python3 sits beside it.`,
   );
 };
 
-/** What a Docker container name may hold, so a sandbox id outside it names no container. */
 const CONTAINER_NAME = /^[A-Za-z0-9_.-]+$/u;
 
-/**
- * The `docker ps` filters that find one sandbox's containers: agentenv's
- * local provider runs a computer as `agent-<sandbox id>` without a label, and
- * labels only the containers and relays of its VM and closed-network modes.
- */
 const sandboxFilters = (sandbox: string): readonly string[] => [
   ...(CONTAINER_NAME.test(sandbox)
     ? [`name=^agent-${sandbox.replaceAll(".", "\\.")}$`]
@@ -133,8 +122,7 @@ const sandboxFilters = (sandbox: string): readonly string[] => [
   `label=agentenv.sandbox=${sandbox}`,
 ];
 
-/** Remove the containers of one sandbox REA's helper named, by their exact name and label; undefined once removed. */
-const removeSandbox = async (
+export const removeSandbox = async (
   environment: Readonly<NodeJS.ProcessEnv>,
   sandbox: string,
 ): Promise<string | undefined> => {
@@ -159,7 +147,7 @@ const removeSandbox = async (
       await execFileAsync(docker, ["rm", "-f", ...containers], options);
     return undefined;
   } catch (cause: unknown) {
-    return `Removing sandbox ${sandbox}'s containers failed: ${cause instanceof Error ? cause.message : String(cause)}. ${manual}`;
+    return `Removing sandbox ${sandbox}'s containers failed: ${errorMessage(cause)}. ${manual}`;
   }
 };
 
@@ -173,17 +161,10 @@ const parseHandshake = (line: string): Handshake => {
   return { error: "the helper wrote something other than its handshake" };
 };
 
-/**
- * REA's helper process holding one computer up: an owned, supervised child
- * run with the agentenv runner's Python. It reads the first JSON line and
- * keeps draining stdout, so a handshake arriving after a cancelled wait still
- * names the sandbox teardown must reach.
- */
 export class ComputerHelper {
   readonly #supervisor: ProviderProcessSupervisor;
   readonly #handshake: Promise<Handshake | undefined>;
   #sandboxId: string | undefined;
-  /** The helper said no computer came up, and exits on its own after its teardown. */
   #failed = false;
   #token: string | null = null;
   #stopped:
@@ -207,7 +188,6 @@ export class ComputerHelper {
       },
       {
         captureStdout: false,
-        // A failed build's error comes last, after its package installs.
         maxDiagnosticBytes: { stdout: 0, stderr: STDERR_BYTES },
         diagnosticRetention: "tail",
       },
@@ -220,12 +200,6 @@ export class ComputerHelper {
     });
   }
 
-  /**
-   * Spawn the helper for a bundle folder; it deploys the bundle's smoke task.
-   * Python writes no bytecode, in the helper or the children that inherit its
-   * environment, such as agentenv's own import of the bundle's app class, so
-   * the bundle's files stay as they were shared.
-   */
   static async spawn(options: {
     readonly bundle: string;
     readonly environment: Readonly<NodeJS.ProcessEnv>;
@@ -258,7 +232,12 @@ export class ComputerHelper {
       if (first !== undefined) continue;
       first = line.ok
         ? parseHandshake(line.value)
-        : { error: "the helper's handshake line is too long" };
+        : {
+            error:
+              line.error._tag === "ControlLineMalformedUtf8"
+                ? "the helper's handshake is not valid UTF-8"
+                : "the helper's handshake line is too long",
+          };
       if ("sandbox_id" in first) {
         this.#sandboxId = first.sandbox_id;
         this.#token = first.control_token;
@@ -267,18 +246,19 @@ export class ComputerHelper {
     }
   }
 
-  /** The handshake, or undefined when the helper ended without one; cancellation rejects with its reason. */
-  handshake(signal: AbortSignal): Promise<Handshake | undefined> {
+  async handshake(signal: AbortSignal): Promise<Handshake | undefined> {
     signal.throwIfAborted();
+    let subscription: Disposable | undefined;
     const aborted = new Promise<never>((_, reject) => {
-      signal.addEventListener("abort", () => reject(signal.reason), {
-        once: true,
-      });
+      subscription = addAbortListener(signal, () => reject(signal.reason));
     });
-    return Promise.race([this.#handshake, aborted]);
+    try {
+      return await Promise.race([this.#handshake, aborted]);
+    } finally {
+      subscription?.[Symbol.dispose]();
+    }
   }
 
-  /** The helper's stderr tail with the control token removed, and how it exited. */
   output(): AnalysisCapturedOutput {
     const snapshot = this.#supervisor.snapshot();
     const token = this.#token;
@@ -296,11 +276,6 @@ export class ComputerHelper {
     };
   }
 
-  /**
-   * Close stdin once the helper holds a computer; let one that reported its
-   * failure finish its own teardown; else SIGTERM. SIGTERM after a grace,
-   * then clear its process group.
-   */
   async #stop() {
     const child = this.spawned.process;
     const holding = this.#sandboxId !== undefined;
@@ -318,16 +293,11 @@ export class ComputerHelper {
       : { exit };
   }
 
-  /**
-   * Bring the computer down. The helper's exit 0 or 2 means agentenv tore
-   * down everything it kept; otherwise the containers of the sandbox it
-   * named are removed by their `agentenv.sandbox` label. A failed release
-   * can be retried.
-   */
   async release(): Promise<ComputerRelease> {
-    const { exit, stopped } = await (this.#stopped ??= this.#stop());
+    const attempt = (this.#stopped ??= this.#stop());
+    const { exit, stopped } = await attempt;
     if (stopped !== undefined) {
-      this.#stopped = undefined;
+      if (this.#stopped === attempt) this.#stopped = undefined;
       return {
         verified: false,
         reason: `REA's agentenv helper did not stop: ${stopped}`,
@@ -336,6 +306,7 @@ export class ComputerHelper {
         ],
       };
     }
+    await this.#handshake.catch(() => undefined);
     if (exit === 0 || exit === 2)
       return { verified: true, teardown: "agentenv" };
     const sandbox = this.#sandboxId;

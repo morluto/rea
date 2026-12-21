@@ -1,26 +1,24 @@
 import * as t from "@babel/types";
 
 import { builtinDataEffectCallablePath } from "./javascriptSemanticDataEffectHelpers.js";
-import type { JavaScriptBindingIndex } from "./javascriptSemanticState.js";
+import { semanticBindingAtRead } from "./javascriptSemanticMutationInitializers.js";
+import {
+  semanticStableInitializer,
+  type JavaScriptBindingIndex,
+} from "./javascriptSemanticState.js";
 import { completeSemanticSteps } from "./javascriptSemanticTraversal.js";
 import { evaluateSemanticExpressionProvenance } from "./javascriptSemanticValues.js";
 import {
   isUnmodifiedGlobalReference,
+  isUnmodifiedImportMetaProperty,
   isUnmodifiedImportMetaUrl,
-} from "./javascriptSemanticAmbientWrites.js";
+} from "./javascriptSemanticGlobalReference.js";
 import { unwrapJavaScriptExpression } from "./javascriptAstValues.js";
 import type { JavaScriptStaticPathIntrinsicQuery } from "./javascriptStaticAnalysisHelpers.js";
 
-/** Prove path and URL intrinsic identity before applying native semantics. */
-export const createStaticPathIntrinsicQuery = (
-  index: JavaScriptBindingIndex,
-): JavaScriptStaticPathIntrinsicQuery => {
-  const facts = new WeakMap<t.Node, Map<string, boolean>>();
-  const nativeMethod = (
-    callee: t.Node,
-    method: string,
-    modules: readonly string[],
-  ): boolean => {
+export const createNodeBuiltinExportQuery =
+  (index: JavaScriptBindingIndex) =>
+  (callee: t.Node, method: string, modules: readonly string[]): boolean => {
     const provenance = evaluateSemanticExpressionProvenance(
       callee,
       index.bindings,
@@ -42,27 +40,77 @@ export const createStaticPathIntrinsicQuery = (
           path[1] === method))
     );
   };
-  const sourceFile = (node: t.Node | undefined): boolean => {
+
+export const createStaticPathIntrinsicQuery = (
+  index: JavaScriptBindingIndex,
+  nativeMethod = createNodeBuiltinExportQuery(index),
+): JavaScriptStaticPathIntrinsicQuery => {
+  const facts = new WeakMap<t.Node, Map<string, boolean>>();
+  const constantInitializer = (read: t.Identifier): t.Node | undefined => {
+    const binding = index.bindingForReferenceAt(read);
+    const initializer = semanticStableInitializer(binding, index.bindings);
+    if (
+      binding === undefined ||
+      binding.mutable ||
+      binding.declarationKinds.size !== 1 ||
+      !binding.declarationKinds.has("const") ||
+      initializer === undefined ||
+      initializer.projection.length !== 0
+    )
+      return undefined;
+    completeSemanticSteps(index.indexMemberMutationFactsSteps());
+    return semanticBindingAtRead(binding, read, index.bindings)
+      .hasDefiniteInitializer
+      ? initializer.node
+      : undefined;
+  };
+  const admitConstantSubstitution = (substituted: number): boolean => {
+    if (substituted < index.bindings.precision.expression_depth) return true;
+    index.bindings.observations.valueResourceLimits.add("expression-depth");
+    return false;
+  };
+  const constantTarget = (
+    input: t.Node,
+    readConstant: JavaScriptStaticPathIntrinsicQuery["constantInitializer"],
+  ): t.Node => {
+    let node = unwrapJavaScriptExpression(input).node;
+    while (t.isIdentifier(node)) {
+      const initializer = readConstant?.(node);
+      if (initializer === undefined) break;
+      node = unwrapJavaScriptExpression(initializer).node;
+    }
+    return node;
+  };
+  const sourceFile = (
+    node: t.Node | undefined,
+    readConstant: JavaScriptStaticPathIntrinsicQuery["constantInitializer"],
+  ): boolean => {
     if (node === undefined) return false;
-    node = unwrapJavaScriptExpression(node).node;
+    node = constantTarget(node, readConstant);
     if (t.isIdentifier(node, { name: "__filename" }))
       return isUnmodifiedGlobalReference(node, index.bindings, "__filename");
     return (
-      t.isCallExpression(node) &&
-      node.arguments.length === 1 &&
-      nativeMethod(node.callee, "fileURLToPath", ["url"]) &&
-      isUnmodifiedImportMetaUrl(node.arguments[0], index.bindings)
+      isUnmodifiedImportMetaProperty(node, index.bindings, "filename") ||
+      (t.isCallExpression(node) &&
+        node.arguments.length === 1 &&
+        nativeMethod(node.callee, "fileURLToPath", ["url"]) &&
+        isUnmodifiedImportMetaUrl(node.arguments[0], index.bindings))
     );
   };
-  return (callee, fact) => {
+  const query: JavaScriptStaticPathIntrinsicQuery = (
+    callee,
+    fact,
+    readConstant,
+  ) => {
     if (fact === "source-directory") {
-      callee = unwrapJavaScriptExpression(callee).node;
+      callee = constantTarget(callee, readConstant);
       return t.isIdentifier(callee, { name: "__dirname" })
         ? isUnmodifiedGlobalReference(callee, index.bindings, "__dirname")
-        : t.isCallExpression(callee) &&
-            callee.arguments.length === 1 &&
-            nativeMethod(callee.callee, "dirname", ["path", "path/posix"]) &&
-            sourceFile(callee.arguments[0]);
+        : isUnmodifiedImportMetaProperty(callee, index.bindings, "dirname") ||
+            (t.isCallExpression(callee) &&
+              callee.arguments.length === 1 &&
+              nativeMethod(callee.callee, "dirname", ["path", "path/posix"]) &&
+              sourceFile(callee.arguments[0], readConstant));
     }
     const kind = fact ?? "resolve";
     const cached = facts.get(callee)?.get(kind);
@@ -85,4 +133,8 @@ export const createStaticPathIntrinsicQuery = (
     entry.set(kind, proven);
     return proven;
   };
+  return Object.assign(query, {
+    constantInitializer,
+    admitConstantSubstitution,
+  });
 };

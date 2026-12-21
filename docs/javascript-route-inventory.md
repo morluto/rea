@@ -21,21 +21,77 @@ Select a compact view in either MCP analysis call:
 }
 ```
 
-Keep the original analysis inputs in that call. For the CLI, pass the same
-selection as `--view '<JSON>' --detail summary --evidence_output routes.json`.
-The complete Evidence bundle is written without overwriting existing files.
-Unselected delivery retains the existing complete result. A web-bundle summary
-requires an explicit route or web-bundle view; application summaries also support the existing
-general summary when `view` is omitted.
+Keep the original analysis inputs in that call. On the CLI, pass only the
+inner `view` object to `--view` and set `--detail` separately. For example:
 
-Use the returned `normalized_result.parent_evidence_id` with
+```sh
+rea analyze-javascript-application ./app --detail summary --evidence_output routes.json \
+  --view '{"kind":"javascript-routes","collection":"routes","where":{"path_prefix":"/reports"},"fields":["path","classification","confidence"],"limit":20}' --json
+```
+
+The CLI reply lists the selected routes in `summary.normalized_result.items`.
+Its `summary.normalized_result.parent_evidence_id` identifies the complete
+record in `routes.json`. Choose a new filename for each export. To get a
+general summary from either tool, request summary detail and omit the view.
+
+On MCP, use the returned `normalized_result.parent_evidence_id` with
 `inspect_analysis_view` on the same connection. The CLI's exported bundle can be
-reopened with `inspect-evidence-bundle`; its `records` contain the complete
-Evidence. `inspect_analysis_view`'s `evidence-file` source accepts either one
-Evidence record or an exported bundle with the selected `evidence_id`.
-Views do not reopen source files or
-reconnect to a browser. Historical Evidence without `route_inventory` is
-unmeasured, rather than an empty route set.
+reopened with `inspect-evidence-bundle`. Its `records` contain the complete
+Evidence. This command requires an absolute path even when the export used
+`--evidence_output routes.json`. Passing `{"path":"routes.json"}` returns
+`invalid_request`. If you saved the CLI reply as `reply.json`, use the
+absolute path in the receipt.
+
+```sh
+rea inspect-evidence-bundle "$(jq -c '{path: .evidence_bundle.path}' reply.json)" --json
+```
+
+For a selected page, the CLI's `inspect-analysis-view` accepts the relative
+path `routes.json` from the export directory. Its `evidence-file` source accepts either
+one Evidence record or an exported bundle with the selected `evidence_id`.
+Views read retained or exported Evidence. A parent without `route_inventory`
+has unmeasured routes.
+
+## Select a route and its descendants
+
+The `path_prefix` in the example above also matches `/reports-old`.
+To restrict the results to `/reports` and paths below it, query the
+saved bundle twice. Use `{"paths":["/reports"]}` for the route itself
+and `{"path_prefix":"/reports/"}` for its descendants.
+
+For example, replace `PARENT_ID` with the parent Evidence ID from the
+summary to list just the descendants.
+
+```sh
+rea inspect-analysis-view '{
+  "source": {"kind":"evidence-file","path":"routes.json","evidence_id":"PARENT_ID"},
+  "view": {"kind":"javascript-routes","collection":"routes",
+           "where":{"path_prefix":"/reports/"},"fields":["path"]}
+}' --json
+```
+
+If the returned paths include `/reports/:id`, use that exact pattern
+in `where.paths` to retrieve it again. A filter for `/reports/42` can
+return no rows even when the parameterized route is present.
+
+## Delivery when detail is omitted
+
+Both tools return complete Evidence inline when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget).
+Above the budget, they can return a summary with the full size and budget in
+`delivery`. Follow `delivery.next` when present to page the retained record
+without rerunning analysis.
+
+If the CLI reports `delivery.retained: "not-retained"`,
+`delivery.rerun.retained` gives the arguments to rerun and save the report.
+`delivery.rerun.complete` gives the arguments to rerun and print it inline.
+MCP servers need Evidence retention and `inspect_analysis_view` to return a
+budgeted summary. Without either, they deliver complete Evidence subject to
+transport limits.
+
+Use `detail: "complete"` (CLI `--detail complete`) to request full inline
+delivery. For explicit CLI summary delivery, keep `--evidence_output` to save
+the complete bundle before exit.
 
 ## Page captured endpoint observations and inferences
 
@@ -51,8 +107,11 @@ Both row collections accept exact `indices`, `values`, `script_keys`, `fields`,
 `kinds`. Filters combine with AND, and an explicit empty selector matches no
 rows. Every row retains its `source_index` in the original collection, including
 when other fields are omitted. This identity is scoped to the parent Evidence
-and collection. Original ordering and separate occurrences of duplicate values
-are preserved; request endpoint `location` or inference `basis` for source details.
+and collection. Original ordering is preserved. Endpoints are deduplicated
+across scripts by value and mechanism: the retained row keeps the first
+occurrence's `location`, and `occurrences` and `script_keys` record how many
+scripts contained the same finding and which ones; request endpoint
+`location` or inference `basis` for source details.
 
 Follow `coverage.next_offset` until `coverage.exhausted`; those fields describe
 the selected rows, independently of producer `completeness`. Each response also
@@ -93,8 +152,9 @@ filename-only discoveries have no invented AST range.
 
 The shared parser handles literal router calls, nested route objects, typed
 `_$` trees with explicitly inferred property-name fallbacks, Next App Router
-page paths, and navigation targets. It follows stable lexical bindings and
-keeps unresolved parents, mutations, spreads, and dynamic fields explicit.
+page paths, Expo Router `require.context` keys, and navigation targets. It
+follows stable lexical bindings and keeps unresolved parents, mutations,
+spreads, and dynamic fields explicit.
 Index-route flags use the same value-at-read boundary as path fields: erased
 type wrappers and initialized stable boolean aliases preserve `true`/`false`;
 uninitialized or unresolved flags retain an interpretation unknown instead of
@@ -151,6 +211,24 @@ which maps `%5F` to `_`; private-folder checks apply to the source spelling
 before that escape is mapped. When classifying a chunk URL, REA reads its
 pathname, then applies these same Next-specific rules. This is static source-path
 interpretation, not browser request-path decoding or reachability.
+
+Metro compiles `require.context` into
+`Object.defineProperties({}, {"./file.tsx": getter, ...})`, and Expo Router web
+exports bundle the app directory this way. The scanner checks an unshadowed
+`Object.defineProperties` call on a new object, with statically visible getters
+for every file. When every key is a `./`-relative `.js`, `.jsx`, `.ts` or `.tsx`
+file and at least one is a `_layout` or `+` file, each other key becomes an `expo-router-context-key`
+occurrence at the key literal. Expo Router file conventions convert it: groups,
+including `(a,b)` group arrays, contribute no segment; `[id]` maps to `:id` and
+`[...rest]` to `:rest+`; a trailing `index` names its directory; platform
+extensions select the same route; and `+api` files keep their API path.
+Layouts and other `+` files, such as `+not-found` and `+html`, are not URL
+patterns. These occurrences have low confidence and `inferred` derivation. A
+bundled key does not establish which platform, navigator or server serves the
+file, so it adds no classification of its own; the existing path-name
+heuristic still applies, and `./login.tsx` becomes `/login`, classified
+`system` by `path-name-heuristic`. A file map without a layout or `+` file
+keeps an interpretation unknown instead of becoming routes.
 
 Known capture omissions remain inline in `summary.reported_capture_omissions`
 and queryable as `unknowns` of kind `capture-omission`. Each keeps a stable gap ID,

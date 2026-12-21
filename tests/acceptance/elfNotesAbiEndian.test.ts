@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256 as descriptorHash } from "../support/sha256.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
@@ -11,15 +11,10 @@ import {
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
-// Literal big-endian descriptors keep the expected values independent of the
-// fixture's integer writers and the parser's byte-order branch.
 const knownAbi = Buffer.from("00000000010203041020304080010203", "hex");
 const unknownAbi = Buffer.from("01000000010203041020304080010203", "hex");
 const extendedAbi = Buffer.concat([knownAbi, Buffer.from("01020304", "hex")]);
 const shortAbi = knownAbi.subarray(0, 12);
-const descriptorHash = (bytes: Buffer): string =>
-  createHash("sha256").update(bytes).digest("hex");
-
 for (const { bits, ownership, machine } of [
   { bits: 32, ownership: "program", machine: 20 },
   { bits: 64, ownership: "section", machine: 21 },
@@ -51,7 +46,7 @@ for (const { bits, ownership, machine } of [
       });
       await writeFile(path, bytes);
 
-      const output = await cli.sharedCliRun!({
+      const output = await cli.run({
         arguments: ["inspect-elf-notes", path, "--json"],
       });
       expect(output.exitCode, output.stderr).toBe(0);
@@ -64,7 +59,7 @@ for (const { bits, ownership, machine } of [
         const evidence = schema.parse(value);
         expect(evidence.subject).toMatchObject({
           local_path: path,
-          digest: { sha256: descriptorHash(bytes) },
+          identity: { sha256: descriptorHash(bytes) },
         });
         const report = evidence.normalized_result;
         expect(report).toMatchObject({
@@ -92,7 +87,6 @@ for (const { bits, ownership, machine } of [
           minor: 0x10203040,
           subminor: 0x80010203,
         });
-        // Unexpected lengths stay raw; no ABI values are invented or truncated.
         for (const index of [2, 3])
           expect(report.entries[index]?.gnu?.abi_tag).toBeNull();
         expect(report.entries[4]).toMatchObject({

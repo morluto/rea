@@ -10,23 +10,15 @@ import { analysisCliErrorEnvelopeSchema } from "../../../src/contracts/errorSche
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { parseProcessCapture } from "../../../src/domain/process/processCaptureParsing.js";
-import type { ProcessCapture } from "../../../src/domain/process/processCaptureParsing.js";
 import { silentLogger } from "../../../src/logger.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import { itWithCaptureCapability } from "./processCaptureCapability.js";
+import { processCaptureResult } from "../../support/process/processCaptureResult.js";
 
 const PROGRESS_INTERVAL_MS = 100;
-
-const captureResult = (value: unknown): ProcessCapture => {
-  const normalized = toolContract(
-    "capture_process_scenario",
-  ).outputSchema.parse(value).normalized_result;
-  if ("status" in normalized && normalized.status === "planned")
-    throw new Error("expected process capture output");
-  return normalized as ProcessCapture;
-};
 
 const progressLineSchema = z.object({
   rea_progress: z.object({
@@ -201,8 +193,6 @@ const assertRateBound = (
   intermediateCount: number,
   elapsedMs: number,
 ): void => {
-  // Pipe/transport buffering can deliver correctly spaced sends together.
-  // Exact send spacing belongs to the reporter's controlled-clock test.
   expect(intermediateCount).toBeGreaterThan(1);
   expect(intermediateCount).toBeLessThanOrEqual(
     Math.floor(elapsedMs / PROGRESS_INTERVAL_MS) + 1,
@@ -271,7 +261,6 @@ itWithCaptureCapability(
     expect(Math.max(...elapsed) - Math.min(...elapsed)).toBeGreaterThanOrEqual(
       1_000,
     );
-    // Frames count retained PTY chunks; child writes may be split or coalesced.
     for (const [index, update] of running.entries()) {
       expect(update.details.frames).toBeLessThanOrEqual(recorded.frames.length);
       const previous = running[index - 1];
@@ -321,6 +310,7 @@ itWithCaptureCapability(
         TMPDIR: missingTempRoot,
         TMP: missingTempRoot,
         TEMP: missingTempRoot,
+        REA_DARWIN_MODULE_CACHE_PATH: join(missingTempRoot, "modules"),
       },
     });
 
@@ -332,18 +322,14 @@ itWithCaptureCapability(
       code: "process_capture_failed",
       details: { execution_failure: expect.stringContaining(missingTempRoot) },
     });
-    // Darwin prepares its native inspector before acquiring capture resources.
-    // Other hosts reach the capture root allocation, whose failure is accounted.
-    const cleanupState =
-      process.platform === "darwin" ? "unverified" : "not_required";
     expect(capture.lines.at(-1)?.update).toMatchObject({
       phase: "cleanup",
       terminal: true,
       details: {
         disposition: "failed",
-        owned_process_group: cleanupState,
-        terminal_renderer: cleanupState,
-        temporary_root: cleanupState,
+        owned_process_group: "not_required",
+        terminal_renderer: "not_required",
+        temporary_root: "not_required",
       },
     });
   },
@@ -472,7 +458,7 @@ itWithCaptureCapability(
       "capture_process_scenario",
     ).outputSchema.parse(silent.structuredContent);
     expect(
-      captureResult(evidence)
+      processCaptureResult(evidence)
         .frames.map((frame) => frame.data)
         .join(""),
     ).toContain("SILENT_CHILD_OK");
@@ -530,7 +516,7 @@ itWithCaptureCapability(
     const tokenEvidence = toolContract(
       "capture_process_scenario",
     ).outputSchema.parse(captured.structuredContent);
-    const tokenCapture = captureResult(tokenEvidence);
+    const tokenCapture = processCaptureResult(tokenEvidence);
     const output = tokenCapture.frames.map((frame) => frame.data).join("");
     expect(output).toContain("TOKEN_CHILD_STARTED");
     expect(output).toContain("TOKEN_CHILD_DONE");
@@ -573,7 +559,7 @@ itWithCaptureCapability(
     const timedOutEvidence = toolContract(
       "capture_process_scenario",
     ).outputSchema.parse(timedOut.structuredContent);
-    expect(captureResult(timedOutEvidence).exit.reason).toBe("timeout");
+    expect(processCaptureResult(timedOutEvidence).exit.reason).toBe("timeout");
     expect(timeoutProgress.every(({ total }) => total === undefined)).toBe(
       true,
     );
@@ -583,8 +569,7 @@ itWithCaptureCapability(
     );
 
     const cancelling = await connectProgressClient(true);
-    // Prepare the SDK's full output-schema cache before timing capture control.
-    await cancelling.client.callTool({ name: "binary_session", arguments: {} });
+    await callOk(cancelling.client, "binary_session");
     const controller = new AbortController();
     const stall = setTimeout(() => controller.abort(), 5_000);
     onTestFinished(() => clearTimeout(stall));
@@ -607,12 +592,10 @@ itWithCaptureCapability(
     );
     try {
       await expect
-        .poll(
-          () =>
-            cancelling.notifications.some((note) =>
-              note.params.message?.startsWith("running:"),
-            ),
-          { timeout: 4_000 },
+        .poll(() =>
+          cancelling.notifications.some((note) =>
+            note.params.message?.startsWith("running:"),
+          ),
         )
         .toBe(true);
       controller.abort();
@@ -627,13 +610,11 @@ itWithCaptureCapability(
       controller.abort();
       await completion;
     }
-    // Cancellation ends the client wait before the server releases its tree.
-    // Bound the notification wait so a missing cleanup event reaches teardown.
     const cleanupMessage = () =>
       cancelling.notifications
         .map((note) => note.params.message)
         .find((message) => message?.startsWith("cleanup:"));
-    await expect.poll(cleanupMessage, { timeout: 15_000 }).toBeDefined();
+    await expect.poll(cleanupMessage).toBeDefined();
     expect(cleanupMessage()).toContain("disposition=cancelled");
     expect(cleanupMessage()).toContain("owned_process_group=cleaned");
     expect(JSON.stringify(cancelling.notifications)).not.toMatch(

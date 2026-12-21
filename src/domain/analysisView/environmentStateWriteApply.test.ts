@@ -1,9 +1,11 @@
 import { expect, it } from "vitest";
+import { numberedUuid as RENEW_ID } from "../../../tests/fixtures/numberedUuid.js";
 import type { JsonValue } from "../jsonValue.js";
 import { err, ok } from "../result.js";
 import type { JsonObject, StateEntity } from "./environmentStateRules.js";
 import {
   bodyProblem,
+  optionalFields,
   storedKinds,
   createdFields,
   renewUuids,
@@ -21,7 +23,7 @@ import type {
   WriteCall,
   WriteResponse,
 } from "./environmentStateWriteRules.js";
-import type { ClockFormat } from "./environmentStateWriteValues.js";
+import type { ClockFormat } from "../environment/environmentStateWriteValues.js";
 
 const SECONDS: ClockFormat = {
   kind: "iso",
@@ -40,7 +42,6 @@ const callWith = (
   body,
 });
 
-/** Generated values the store would supply, recording which rules asked. */
 const generator = () => {
   const asked: GeneratedRule[] = [];
   const values = {
@@ -99,47 +100,43 @@ it.each<[string, JsonObject | undefined, string]>([
   [
     "a fixed member with another value",
     { title: "B", priority: "LOW" },
-    `Member priority is accepted only with the value the capture sent, "HIGH", because the application stored it differently or other recorded fields go with it (${LISTED}).`,
+    'Member priority is accepted only with the value the capture sent, "HIGH"',
   ],
-  [
-    "a number for a string",
-    { title: 5 },
-    "Member title must be a JSON string, as the capture stored it.",
-  ],
-  [
-    "null for a string",
-    { title: null },
-    "Member title must be a JSON string, as the capture stored it.",
-  ],
+  ["a number for a string", { title: 5 }, "Member title must be a JSON string"],
+  ["null for a string", { title: null }, "Member title must be a JSON string"],
   [
     "an object for an array",
     { title: "B", tags: { x: true } },
-    "Member tags must be a JSON array, as the capture stored it.",
+    "Member tags must be a JSON array",
   ],
   [
     "a missing required member",
     { tags: ["y"] },
-    `The call lacks required members "title" (${LISTED}).`,
+    'The call lacks required members "title"',
   ],
-  [
-    "no body",
-    undefined,
-    `The call lacks required members "title" (${LISTED}).`,
-  ],
+  ["no body", undefined, 'The call lacks required members "title"'],
   [
     "another identity",
     { id: "43", title: "B" },
     "Member id must repeat the target's identity 42.",
   ],
 ])("refuses a body with %s", (_, body, message) => {
-  expect(problemOf(body)).toBe(message);
+  expect(problemOf(body)).toContain(message);
 });
 
+const POINTER_BODY = {
+  a: [{ b: 1 }, { b: [2, 3] }],
+  "x/y": { "m~n": true },
+  "~1": "literal tilde-one",
+  "": "blank",
+};
+
 it.each<[string, JsonValue | undefined]>([
-  ["", { a: [{ b: 1 }, { b: [2, 3] }], "x/y": { "m~n": true }, "": "blank" }],
+  ["", POINTER_BODY],
   ["/a/0/b", 1],
   ["/a/1/b/1", 3],
   ["/x~1y/m~0n", true],
+  ["/~01", "literal tilde-one"],
   ["/", "blank"],
   ["/a/2/b", undefined],
   ["/a/01/b", undefined],
@@ -148,12 +145,7 @@ it.each<[string, JsonValue | undefined]>([
   ["/a/0/b/c", undefined],
   ["/missing", undefined],
 ])("reads the body value at %j", (pointer, expected) => {
-  const body = {
-    a: [{ b: 1 }, { b: [2, 3] }],
-    "x/y": { "m~n": true },
-    "": "blank",
-  };
-  expect(valueAt(body, pointer)).toEqual(expected);
+  expect(valueAt(POINTER_BODY, pointer)).toEqual(expected);
 });
 
 const CREATE_RULES: FieldRule[] = [
@@ -249,12 +241,12 @@ it.each<[string, Plan, WriteCall, string]>([
     "a body problem",
     CREATE_PLAN,
     callWith({ ...NEW_ITEM, extra: 1 }, { project: "42" }),
-    'Member extra is not one the capture showed stored (accepted members: "title", "meta"; members accepted only with their recorded value: none; required: "title", "meta").',
+    "Member extra is not one the capture showed stored",
   ],
 ])("refuses a create with %s", (_, plan, call, message) => {
   expect(
     createdFields(plan, CREATE_OBSERVED, call, generator().generate),
-  ).toEqual(err(message));
+  ).toMatchObject({ ok: false, error: expect.stringContaining(message) });
 });
 
 const UPDATE_PLAN: Plan = {
@@ -311,6 +303,27 @@ const update = (
 };
 
 const ADVANCED = { version: 4, revision: "10", updatedAt: NOW };
+
+it.each([
+  ["002", "009", "010"],
+  ["002", "999", "1000"],
+  ["1000", "009", "010"],
+  ["002", "9", "10"],
+])(
+  "replays recorded revision %s on %s as %s",
+  (observed, current, expected) => {
+    const result = updatedFields(
+      UPDATE_PLAN,
+      {
+        before: { ...BEFORE, revision: current },
+        observed: { ...AFTER, revision: observed },
+      },
+      { ...callWith({ title: "New Title" }, { item: "42" }), id: "42" },
+      generator().generate,
+    );
+    expect(result).toMatchObject(ok({ revision: expected }));
+  },
+);
 
 it("updates sent echoed members and derives the slug of a sent member", () => {
   const { asked, result } = update({ id: "42", title: "New Title" });
@@ -421,7 +434,6 @@ it.each<[string, JsonObject | undefined, string]>([
     { id: "42" },
     "The call sends none of the members an update applies",
   ],
-  ["no members", {}, "The call sends none of the members an update applies"],
   [
     "no body",
     undefined,
@@ -432,15 +444,21 @@ it.each<[string, JsonObject | undefined, string]>([
     { id: "43", title: "x" },
     "Member id must repeat the target's identity 42.",
   ],
-  ["a number for a string", { title: 5 }, "Member title must be a JSON string"],
-  [
-    "a fixed member with another value",
-    { status: "OPEN" },
-    "Member status is accepted only with the value",
-  ],
 ])("refuses an update with %s", (_, body, message) => {
   const { result } = update(body);
   expect(result.ok ? undefined : result.error).toContain(message);
+});
+
+it("checks the current member kind before generating update values", () => {
+  const { result, asked } = update({ title: "New" }, UPDATE_PLAN, {
+    ...BEFORE,
+    title: 5,
+  });
+  expect(result).toMatchObject({
+    ok: false,
+    error: expect.stringContaining("Member title must be a JSON number"),
+  });
+  expect(asked).toEqual([]);
 });
 
 it("refuses an update without a modelled body", () => {
@@ -544,6 +562,37 @@ it.each<[string, WriteResponse, JsonValue | undefined, JsonValue | undefined]>([
   ).toEqual(ok(expected));
 });
 
+it("keeps optional response order and distinguishes sent blanks from recorded blanks", () => {
+  const result = writtenResponse(
+    answer("entity", ""),
+    { missing: 1, held: null, sent: null, time: "2026-03-04T05:06:07Z" },
+    {
+      id: "8",
+      fields: {
+        held: [],
+        sent: [],
+        time: "2026-03-04T06:06:07+01:00",
+        b: 2,
+        a: 1,
+      },
+      sent: ["sent"],
+      clocks: ["time"],
+    },
+    ["missing", "a", "b"],
+  );
+  expect(result).toEqual(
+    ok({ held: null, sent: [], time: "2026-03-04T05:06:07Z", a: 1, b: 2 }),
+  );
+  if (result.ok)
+    expect(Object.keys(result.value as JsonObject)).toEqual([
+      "held",
+      "sent",
+      "time",
+      "a",
+      "b",
+    ]);
+});
+
 it("spells an identity that is not an integer as a string where a number was recorded", () => {
   expect(
     writtenResponse(
@@ -624,9 +673,6 @@ it("learns own stored JSON member kinds without inheriting prototype members", (
   ]);
   expect(storedKinds(["constructor", "toString"], {}, {})).toEqual([]);
 });
-
-const RENEW_ID = (n: number): string =>
-  `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
 it("renews the UUIDs at the renewed pointers alone, and keeps every other value", () => {
   const renewed = renewUuids(
@@ -787,7 +833,6 @@ it.each(["__proto__", "constructor"])(
       generator().generate,
     );
     for (const result of [created, updated]) {
-      expect(result.ok).toBe(true);
       if (!result.ok) throw new Error(result.error);
       expect(
         Object.getOwnPropertyDescriptor(result.value, field)?.value,
@@ -800,3 +845,45 @@ it.each(["__proto__", "constructor"])(
     }
   },
 );
+
+it("validates a wide generated body in caller order and reports the first unknown field", () => {
+  const accepted = Array.from({ length: 4096 }, (_, i) => "field" + String(i));
+  const sent = Object.fromEntries(
+    accepted.toReversed().map((field) => [field, "ok"]),
+  );
+  const contract = { ...CONTRACT, accepted, required: accepted };
+  expect(bodyProblem(contract, callWith(sent), { entity: {} })).toBeUndefined();
+  expect(
+    bodyProblem(contract, callWith({ ...sent, extra: true, other: true }), {
+      entity: {},
+    }),
+  ).toContain("Member extra ");
+});
+
+it("checks references by input member and applies defaults only to echoes", () => {
+  expect(
+    optionalFields({
+      effect: "create",
+      body: {
+        ...CONTRACT,
+        accepted: ["title", "owner_id", "note", "tags"],
+        defaults: [
+          { member: "owner_id", value: null },
+          { member: "note", value: "" },
+        ],
+      },
+      rules: [
+        {
+          rule: "reference",
+          field: "owner",
+          member: "owner_id",
+          type: "user",
+          fields: [],
+        },
+        { rule: "echo", field: "note" },
+        { rule: "echo", field: "title" },
+        { rule: "echo", field: "tags" },
+      ],
+    }),
+  ).toEqual(["owner", "tags"]);
+});

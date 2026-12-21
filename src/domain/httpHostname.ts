@@ -1,12 +1,10 @@
 import { isIPv6 } from "node:net";
 import { z } from "zod";
 
-/** Parse a complete hostname/IP, never URL components, into the SDK's hostname identity. */
 export const normalizeHttpHostname = (host: string): string | undefined => {
   const unbracketed =
     host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
   const ipv6 = isIPv6(unbracketed);
-  // URL parsing alone discards userinfo, paths and default ports, and decodes escapes.
   if (
     /[\s\x00-\x1F\x7F%\x2F\x5C?#@]/u.test(host) ||
     (!ipv6 && host.includes(":"))
@@ -19,7 +17,6 @@ export const normalizeHttpHostname = (host: string): string | undefined => {
   }
 };
 
-/** Canonical HTTP hostname identity, parsed before consumers use it for lookup or matching. */
 export const httpHostnameSchema = z
   .string()
   .transform((source, context) => {

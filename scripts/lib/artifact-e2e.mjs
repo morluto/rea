@@ -5,9 +5,12 @@ import { createVerifierCommands } from "./verify-commands.mjs";
 import { createOwnedMcpStdioTransport } from "./owned-mcp-stdio.mjs";
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
 import { INLINE_EVIDENCE_MCP_ENVIRONMENT } from "./mcp-verification-environment.mjs";
+import { withCanonicalOutputSchema } from "./canonical-output-schema.mjs";
+import {
+  completeEvidenceCliArguments,
+  completeEvidenceClient,
+} from "./complete-evidence.mjs";
 
-// Bind parsed definitions to this connection. Hot/cold catalogs may add tools;
-// refresh a missing name once without throwing away already validated bindings.
 const toolBindings = new WeakMap();
 const readDefinitions = (client) =>
   client.listTools().then(({ tools }) => {
@@ -56,7 +59,6 @@ const advertisedTool = async (client, name) => {
   return tool;
 };
 
-/** Call an advertised tool with SDK output validation of its actual schema. */
 export async function artifactMcpCall(client, parameters, options = {}) {
   options.signal?.throwIfAborted();
   assert.equal(
@@ -64,17 +66,13 @@ export async function artifactMcpCall(client, parameters, options = {}) {
     undefined,
     "Artifact verification owns the advertised schema; pass request options only",
   );
-  const toolDefinition = await advertisedTool(client, parameters.name);
-  assert.notEqual(
-    toolDefinition.outputSchema,
-    undefined,
-    `MCP tool omitted its output schema: ${parameters.name}`,
+  const toolDefinition = withCanonicalOutputSchema(
+    await advertisedTool(client, parameters.name),
   );
   options.signal?.throwIfAborted();
   return client.callTool(parameters, { ...options, toolDefinition });
 }
 
-/** Retain the exact command owner when a verifier cannot finish cleanup. */
 class ArtifactVerifierCleanupError extends Error {
   constructor(cause, cleanupOwner) {
     super("Artifact verifier cleanup is incomplete", { cause });
@@ -104,12 +102,10 @@ const environment = () => {
       : {}),
     REA_LOG_LEVEL: "silent",
     REA_ANALYSIS_PROVIDER: "auto",
-    // Artifact workflows have no deep-provider prerequisite or GUI authority.
     HOPPER_LAUNCHER_PATH: "/rea-unconfigured-deep-provider/hopper",
   };
 };
 
-/** Execute the compiled CLI with production providers and no test adapters. */
 export async function artifactCli(
   command,
   target,
@@ -120,7 +116,32 @@ export async function artifactCli(
     .normalized_result;
 }
 
-/** Execute the compiled CLI and return its complete Evidence record. */
+const executeArtifactCli = async (
+  owner,
+  command,
+  target,
+  arguments_,
+  { timeoutMs, signal },
+) =>
+  owner.exec(
+    process.execPath,
+    [
+      fileURLToPath(new URL("../rea.mjs", import.meta.url)),
+      ...(await completeEvidenceCliArguments([
+        command,
+        target,
+        ...arguments_,
+        "--json",
+      ])),
+    ],
+    {
+      env: environment(),
+      timeout: timeoutMs,
+      maxBuffer: 16 * 1024 * 1024,
+      signal,
+    },
+  );
+
 export async function artifactCliEvidence(
   command,
   target,
@@ -130,22 +151,10 @@ export async function artifactCliEvidence(
   signal?.throwIfAborted();
   const owner = commands ?? (await createVerifierCommands());
   const execute = () =>
-    owner.exec(
-      process.execPath,
-      [
-        fileURLToPath(new URL("../rea.mjs", import.meta.url)),
-        command,
-        target,
-        ...arguments_,
-        "--json",
-      ],
-      {
-        env: environment(),
-        timeout: timeoutMs,
-        maxBuffer: 16 * 1024 * 1024,
-        signal,
-      },
-    );
+    executeArtifactCli(owner, command, target, arguments_, {
+      timeoutMs,
+      signal,
+    });
   const { stdout } =
     commands === undefined
       ? await withVerifierCleanup(execute, [() => closeOwnedCommands(owner)])
@@ -155,6 +164,39 @@ export async function artifactCliEvidence(
   assert.equal(evidence.error, undefined, stdout);
   assert.ok(evidence.normalized_result, "CLI omitted normalized result");
   return evidence;
+}
+
+export async function artifactCliFailure(
+  command,
+  target,
+  arguments_ = [],
+  { timeoutMs = 60000, signal } = {},
+) {
+  signal?.throwIfAborted();
+  const owner = await createVerifierCommands();
+  const exited = await withVerifierCleanup(async () => {
+    try {
+      const { stdout } = await executeArtifactCli(
+        owner,
+        command,
+        target,
+        arguments_,
+        { timeoutMs, signal },
+      );
+      throw new Error(`${command} unexpectedly succeeded: ${stdout}`);
+    } catch (cause) {
+      if (cause?.name !== "VerifierCommandExitError") throw cause;
+      return cause;
+    }
+  }, [() => closeOwnedCommands(owner)]);
+  const { stdout } = exited.snapshot;
+  assert.ok(
+    stdout.bytes === stdout.observedBytes && stdout.invalidUtf8 !== true,
+    `${command} stdout was not retained completely`,
+  );
+  const record = JSON.parse(stdout.text);
+  assert.equal(typeof record.code, "string", stdout.text);
+  return record;
 }
 
 const withOpenedArtifactMcp = async (
@@ -175,13 +217,13 @@ const withOpenedArtifactMcp = async (
     signal: options.signal,
   });
   owner.adopt(transport, "artifact MCP process");
-  const client = new Client({ name: "artifact-real-e2e", version: "1" });
+  const client = completeEvidenceClient(
+    new Client({ name: "artifact-real-e2e", version: "1" }),
+  );
   let clientClose;
   const closeClient = () =>
     (clientClose ??= Promise.resolve().then(() => client.close()));
   const abortTransport = () => {
-    // Keep the same promise for finalization; concurrent SDK closes can return
-    // before the first close has observed the child exit.
     void closeClient().catch(() => undefined);
   };
   options.signal?.addEventListener("abort", abortTransport, { once: true });
@@ -219,12 +261,10 @@ const withOpenedArtifactMcp = async (
   }
 };
 
-/** Run a real stdio MCP subprocess with an explicitly opened binary target. */
 export async function withArtifactMcp(target, verify, options = {}) {
   return withOpenedArtifactMcp(target, "open_binary", verify, options);
 }
 
-/** Run a real stdio MCP subprocess with an explicitly opened bundle resource root. */
 export async function withBundleResourcesMcp(target, verify, options = {}) {
   return withOpenedArtifactMcp(
     target,
@@ -234,7 +274,6 @@ export async function withBundleResourcesMcp(target, verify, options = {}) {
   );
 }
 
-/** Require a successful structured MCP tool result rather than its text rendering. */
 export async function artifactMcpResult(
   client,
   name,

@@ -1,58 +1,91 @@
-import type { OptionalProviderLoadFailures } from "../application/OptionalObservationProviders.js";
+import type { RequestAnalysisPort } from "../ports/AnalysisProvider.js";
+import type { HostPlatform } from "../platform/HostPlatform.js";
+import type { JvmRequest } from "../domain/jvm/jvmAnalysis.js";
+import type { ApktoolRequest } from "../domain/apktool/apktoolResourceAnalysis.js";
+import type { FlutterRequest } from "../domain/flutter/flutterBuildAnalysis.js";
+import type { PcapRequest } from "../domain/pcap/pcapAnalysis.js";
+import type { AdbRequest } from "../domain/adb/adbDeviceAnalysis.js";
+import { createUefiAnalysisService } from "../application/ProviderOperationServices.js";
+import type { UefiAnalysisPort } from "../ports/uefi/UefiAnalysisPort.js";
+import { createUefiAnalysisProvider } from "./uefi.js";
+import type { OptionalProviderLoadFailures } from "../ports/OptionalObservationProviders.js";
 import {
   locateWiresharkTool,
   selectWiresharkTool,
 } from "../pcap/PcapConfiguration.js";
 import type { AnalysisSettingsReader } from "../domain/analysisSettings.js";
 import { CapabilityScope } from "../application/CapabilityScope.js";
-import type { CapabilityAvailabilityFacts } from "../application/CapabilityAvailability.js";
+import type {
+  CapabilityAvailabilityFacts,
+  OptionalAvailabilityFeatures,
+} from "../application/CapabilityAvailability.js";
 import {
   CAPABILITY_DECLARATIONS,
   type CapabilityDeclarationId,
 } from "./capabilityDeclarations.js";
 import { isAbsolute } from "node:path";
 import { createGpuCodeObjectsService } from "./gpu.js";
-import { createPacketCaptureService, tsharkHostSupported } from "./captures.js";
-import {
-  createSignalRecordingService,
-  sigrokHostSupported,
-} from "./signals.js";
+import { createPacketCaptureService } from "./captures.js";
+import { tsharkHostSupported } from "../captures/TsharkCaptureProvider.js";
+import { createSignalRecordingService } from "./signals.js";
+import { sigrokHostSupported } from "../signals/SigrokRecordingProvider.js";
 import { wasmArtifactModule } from "./wasm.js";
 import { apkSignatureModule } from "./apkSignature.js";
+import { evmInterfaceModule } from "./evm.js";
+import { createSolidityMetadataBindingService } from "./solidityMetadata.js";
 import {
-  evmInterfaceModule,
   evmHostSupported,
   evmLimiterAvailability,
-} from "./evm.js";
+} from "../evm/EvmoleInterfaceProvider.js";
 import { createSqliteDatabaseService } from "./sqlite.js";
 import { createDesktopApplicationService } from "./desktop.js";
 import { DesktopBuildComputers } from "../application/desktop/DesktopBuildComputers.js";
+import { readHostFile } from "../desktop/HostFileRead.js";
 import { createGoBinaryService } from "./go.js";
 import { createRustBinaryService } from "./rust.js";
 import { createBeamService } from "./erlang.js";
+import { createV8CodeCacheService } from "./v8CodeCache.js";
+import { createMavenGradleMetadataService } from "./mavenGradleMetadata.js";
 import { createModelArtifactService } from "./model.js";
 import { createIl2cppMetadataService } from "./il2cpp.js";
+import { createLabviewArtifactService } from "./labview.js";
 import { createElectronFuseService } from "./electronFuses.js";
+import { createReleaseExposureService } from "./releaseExposure.js";
 import { createPythonPycService } from "./pythonPyc.js";
+import { createBamlService } from "./baml.js";
+import { createProtobufDescriptorsService } from "./protobufDescriptors.js";
+import { createManagedFeatureInventoryService } from "./managedFeatureInventory.js";
+import { createDebPackageService } from "./debPackage.js";
+import { createNugetNupkgService } from "./nugetNupkg.js";
+import { createPythonWheelService } from "./pythonWheel.js";
+import { createVsixPackageService } from "./vsixPackage.js";
+import { createOciImageLayoutService } from "./ociImageLayout.js";
+import { createYaraMatchesService } from "./yara.js";
 import { createWebNetworkCaptureService } from "./webNetworkCaptures.js";
 import { createWebSourceLocationService } from "./webSourceLocations.js";
 import { createWebModuleTraceService } from "./webModules.js";
 import { createWebRuntimeService } from "./webRuntime.js";
+import { createJavaScriptRecoveryProvider } from "./javascriptRecovery.js";
+import { wakaruHostSupported } from "../javascript/recovery/WakaruCommand.js";
+import { ArtifactResourceScope } from "../resources/index.js";
+import { inspectOwnedProcessPrerequisites } from "../providers/ownedProcessAvailability.js";
 import {
-  createJavaScriptRecoveryProvider,
-  wakaruHostSupported,
-} from "./javascriptRecovery.js";
-import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
+  loadProcessCapturePty,
+  processCaptureHostRefusal,
+} from "../process/capture/ProcessCaptureCapability.js";
 import { createReverseEngineeringService } from "./reverseEngineering.js";
+import type {
+  ReverseEngineeringService,
+  CommandProviderLaunchFailures,
+} from "../application/reverse/ReverseEngineeringService.js";
 import { FirmwareAnalysisService } from "../application/firmware/FirmwareAnalysisService.js";
-import {
-  createFirmwareAnalysisProvider,
-  firmwareHostSupported,
-} from "./firmware.js";
+import { createFirmwareAnalysisProvider } from "./firmware.js";
+import { firmwareHostSupported } from "../firmware/FirmwareCommand.js";
 import { createAndroidAnalysisProvider } from "./android.js";
 import { createPcapAnalysisProvider } from "./pcap.js";
 import { createFlutterBuildAnalysisProvider } from "./flutter.js";
 import { createApktoolResourceAnalysisProvider } from "./apktool.js";
+import { createJvmAnalysisProvider } from "./jvm.js";
 import { createJebAnalysisProvider } from "./jeb.js";
 import { createAdbDeviceAnalysisProvider } from "./adb.js";
 import { createFridaInstrumentationProvider } from "./frida.js";
@@ -63,21 +96,35 @@ import {
 } from "./debuggerSessions.js";
 import { persistentDebuggerHostSupported } from "../process/PersistentDebuggerHost.js";
 import { pcapCaptureHostSupported } from "../domain/pcap/pcapAnalysis.js";
-import {
-  createPeLoadConfigService,
-  createBinaryHardeningService,
-  createPeCertificatesService,
-  createPeImportsService,
-  createNativeExportsService,
-  createPeResourcesService,
-  createRecordedCrashService,
-  createBinaryLayoutService,
-  pwntoolsHostSupported,
-  createDevicetreeService,
-  createElfNotesService,
-  createAppleIpsService,
-  createKernelModuleService,
-} from "./binaryDiagnostics.js";
+import { createPeLoadConfigService } from "./binaryDiagnostics/peLoadConfig.js";
+import { createPeUnwindRangesService } from "./binaryDiagnostics/peUnwindRanges.js";
+import { createMachoFunctionStartsService } from "./binaryDiagnostics/machoFunctionStarts.js";
+import { createPeOverlayService } from "./binaryDiagnostics/peOverlay.js";
+import { createBinaryHardeningService } from "./binaryDiagnostics/binaryHardening.js";
+import { createPeCertificatesService } from "./binaryDiagnostics/peCertificates.js";
+import { createPeImportsService } from "./binaryDiagnostics/peImports.js";
+import { createNativeExportsService } from "./binaryDiagnostics/nativeExports.js";
+import { createPeResourcesService } from "./binaryDiagnostics/peResources.js";
+import { createUniffiLibraryService } from "./binaryDiagnostics/uniffiLibrary.js";
+import { createWindowsShortcutService } from "./binaryDiagnostics/windowsShortcut.js";
+import { createFirmwareArchitectureCandidatesService } from "./binaryDiagnostics/firmwareArchitectureCandidates.js";
+import { createRecordedCrashService } from "./binaryDiagnostics/recordedCrash.js";
+import { createBinaryLayoutService } from "./binaryDiagnostics/binaryLayout.js";
+import { createDevicetreeService } from "./binaryDiagnostics/devicetree.js";
+import { createEspNvsService } from "./binaryDiagnostics/espNvs.js";
+import { createFirmwareMmioService } from "./binaryDiagnostics/firmwareMmio.js";
+import { createFirmwareVectorTableService } from "./binaryDiagnostics/firmwareVectorTable.js";
+import { createElfNotesService } from "./binaryDiagnostics/elfNotes.js";
+import { createDwarfUnitsService } from "./binaryDiagnostics/dwarfUnits.js";
+import { createNativeToolchainService } from "./binaryDiagnostics/nativeToolchain.js";
+import { createElfDebugLinkService } from "./binaryDiagnostics/elfDebugLink.js";
+import { createNativeInitializersService } from "./binaryDiagnostics/nativeInitializers.js";
+import { createElfUnwindRangesService } from "./binaryDiagnostics/elfUnwindRanges.js";
+import { createAppleIpsService } from "./binaryDiagnostics/appleIps.js";
+import { createKernelModuleService } from "./binaryDiagnostics/kernelModule.js";
+import { createElfDependenciesService } from "./binaryDiagnostics/elfDependencies.js";
+import { createKernelBuildConfigService } from "./binaryDiagnostics/kernelBuildConfig.js";
+import { pwntoolsHostSupported } from "../native/pwntools/PwntoolsDecoder.js";
 
 import type { PacketCaptureService } from "../application/captures/PacketCaptureService.js";
 import type { SignalRecordingService } from "../application/signals/SignalRecordingService.js";
@@ -90,29 +137,38 @@ import type { GoBinaryService } from "../application/go/GoBinaryService.js";
 import type { ElectronFuseService } from "../application/electron/ElectronFuseService.js";
 import type { RustBinaryService } from "../application/rust/RustBinaryService.js";
 import type { PythonPycService } from "../application/python/PythonPycService.js";
+import type { BamlService } from "../application/managed/BamlService.js";
+import type { ProtobufDescriptorsService } from "../application/managed/ProtobufDescriptorsService.js";
+import type { ManagedFeatureInventoryService } from "../application/managed/ManagedFeatureInventoryService.js";
+import type { DebPackageService } from "../application/deb/DebPackageService.js";
+import type { NugetNupkgService } from "../application/nuget/NugetNupkgService.js";
+import type { PythonWheelService } from "../application/python/PythonWheelService.js";
+import type { VsixPackageService } from "../application/vsix/VsixPackageService.js";
+import type { OciImageLayoutService } from "../application/oci/OciImageLayoutService.js";
+import type { YaraMatchesService } from "../application/yara/YaraMatchesService.js";
 import type { BeamService } from "../application/erlang/BeamService.js";
+import type { V8CodeCacheService } from "../application/v8CodeCache/V8CodeCacheService.js";
+import type { MavenGradleMetadataService } from "../application/java/MavenGradleMetadataService.js";
 import type { RecordedCrashService } from "../application/binaryDiagnostics/RecordedCrashService.js";
 import type { BinaryLayoutService } from "../application/binaryDiagnostics/BinaryLayoutService.js";
-import type { BrowserObservationPort } from "../application/BrowserObservationPort.js";
-import type { BrowserScenarioCapturePort } from "../application/BrowserScenarioCapturePort.js";
-import type { ElectronActiveObservationPort } from "../application/javascript/ElectronActiveObservationPort.js";
-import type { ElectronObservationPort } from "../application/javascript/ElectronObservationPort.js";
-import type { JavaScriptRuntimeObservationPort } from "../application/javascript/JavaScriptRuntimeObservationPort.js";
-import type { FridaInstrumentationPort } from "../application/frida/FridaInstrumentationPort.js";
+import type { BrowserObservationPort } from "../ports/BrowserObservationPort.js";
+import type { BrowserScenarioCapturePort } from "../ports/BrowserScenarioCapturePort.js";
+import type { ElectronActiveObservationPort } from "../ports/javascript/ElectronActiveObservationPort.js";
+import type { ElectronObservationPort } from "../ports/javascript/ElectronObservationPort.js";
+import type { JavaScriptRuntimeObservationPort } from "../ports/javascript/JavaScriptRuntimeObservationPort.js";
+import type { FridaInstrumentationPort } from "../ports/frida/FridaInstrumentationPort.js";
 import type { WebModuleTraceService } from "../application/WebModuleTraceService.js";
 import type { WebSourceLocationService } from "../application/WebSourceLocationService.js";
 import type { WebRuntimeService } from "../application/WebRuntimeService.js";
 import type { WebNetworkCaptureService } from "../application/WebNetworkCaptureService.js";
-import type { JavaScriptRecoveryPort } from "../application/javascript/JavaScriptRecoveryPort.js";
-import type { FirmwareAnalysisPort } from "../application/firmware/FirmwareAnalysisPort.js";
-import type { AndroidAnalysisPort } from "../application/android/AndroidAnalysisPort.js";
-import type { ApktoolResourceAnalysisPort } from "../application/apktool/ApktoolResourceAnalysisPort.js";
-import type { PcapAnalysisPort } from "../application/pcap/PcapAnalysisPort.js";
-import type { FlutterBuildAnalysisPort } from "../application/flutter/FlutterBuildAnalysisPort.js";
-import type { JebAnalysisPort } from "../application/jeb/JebAnalysisPort.js";
-import type { AdbDeviceAnalysisPort } from "../application/adb/AdbDeviceAnalysisPort.js";
+import type { JavaScriptRecoveryPort } from "../ports/javascript/JavaScriptRecoveryPort.js";
+import type { FirmwareAnalysisPort } from "../ports/firmware/FirmwareAnalysisPort.js";
+import type { AndroidAnalysisPort } from "../ports/android/AndroidAnalysisPort.js";
+import type { JebAnalysisPort } from "../ports/jeb/JebAnalysisPort.js";
+import type { BuildSettle } from "../application/desktop/DesktopBuildSettle.js";
+import type { BuildComputerDefaults } from "../desktop/BuildComputerEnvironment.js";
+import type { ComputerStartTiming } from "../desktop/AgentEnvComputer.js";
 
-/** Typed injection inputs shared by a capability host, independent of transport. */
 export interface CapabilityServiceOptions {
   readonly packetCapture?: PacketCaptureService;
   readonly signalRecording?: SignalRecordingService;
@@ -125,9 +181,21 @@ export interface CapabilityServiceOptions {
   readonly il2cppMetadata?: Il2cppMetadataService;
   readonly rustBinary?: RustBinaryService;
   readonly pythonPyc?: PythonPycService;
+  readonly baml?: BamlService;
+  readonly protobufDescriptors?: ProtobufDescriptorsService;
+  readonly managedFeatureInventory?: ManagedFeatureInventoryService;
+  readonly debPackage?: DebPackageService;
+  readonly nugetNupkg?: NugetNupkgService;
+  readonly pythonWheel?: PythonWheelService;
+  readonly vsixPackage?: VsixPackageService;
+  readonly ociImageLayout?: OciImageLayoutService;
+  readonly yaraMatches?: YaraMatchesService;
   readonly erlangBeam?: BeamService;
+  readonly v8CodeCache?: V8CodeCacheService;
+  readonly mavenGradleMetadata?: MavenGradleMetadataService;
   readonly electronFuses?: ElectronFuseService;
   readonly recordedCrash?: RecordedCrashService;
+  readonly uefiAnalysis?: UefiAnalysisPort;
   readonly firmwareAnalysis?: FirmwareAnalysisPort;
   readonly javascriptRecovery?: JavaScriptRecoveryPort;
   readonly webModuleTrace?: WebModuleTraceService;
@@ -135,11 +203,12 @@ export interface CapabilityServiceOptions {
   readonly webRuntime?: WebRuntimeService;
   readonly webNetworkCapture?: WebNetworkCaptureService;
   readonly androidAnalysis?: AndroidAnalysisPort;
-  readonly apktoolAnalysis?: ApktoolResourceAnalysisPort;
-  readonly pcapAnalysis?: PcapAnalysisPort;
-  readonly flutterAnalysis?: FlutterBuildAnalysisPort;
+  readonly apktoolAnalysis?: RequestAnalysisPort<ApktoolRequest>;
+  readonly pcapAnalysis?: RequestAnalysisPort<PcapRequest>;
+  readonly flutterAnalysis?: RequestAnalysisPort<FlutterRequest>;
+  readonly jvmAnalysis?: RequestAnalysisPort<JvmRequest>;
   readonly jebAnalysis?: JebAnalysisPort;
-  readonly adbDeviceAnalysis?: AdbDeviceAnalysisPort;
+  readonly adbDeviceAnalysis?: RequestAnalysisPort<AdbRequest>;
   readonly browserObservation?: BrowserObservationPort;
   readonly browserScenarioCapture?: BrowserScenarioCapturePort;
   readonly electronObservation?: ElectronObservationPort;
@@ -148,7 +217,13 @@ export interface CapabilityServiceOptions {
   readonly electronActiveObservation?: ElectronActiveObservationPort;
   readonly javascriptRuntimeObservation?: JavaScriptRuntimeObservationPort;
   readonly fridaInstrumentation?: FridaInstrumentationPort;
+  readonly desktopBuildSettle?: BuildSettle;
+  readonly desktopBuildDefaults?: BuildComputerDefaults;
+  readonly desktopBuildStartTiming?: ComputerStartTiming;
+  readonly reverseEngineering?: ReverseEngineeringService;
 }
+
+const TSHARK_AVAILABILITY_CACHE_MS = 1_000;
 
 const tsharkLocatable = (environment: Readonly<NodeJS.ProcessEnv>): boolean => {
   try {
@@ -159,7 +234,6 @@ const tsharkLocatable = (environment: Readonly<NodeJS.ProcessEnv>): boolean => {
       ) !== undefined
     );
   } catch {
-    // A relative REA_TSHARK_COMMAND is configuration the tool reports at execution.
     return false;
   }
 };
@@ -169,8 +243,9 @@ export interface CapabilityHostContext {
   readonly providerEnvironment: Readonly<NodeJS.ProcessEnv>;
   readonly settings: AnalysisSettingsReader;
   readonly options: CapabilityServiceOptions;
+  readonly host: HostPlatform;
   readonly platform: NodeJS.Platform;
-  readonly arch: string;
+  readonly arch: NodeJS.Architecture;
 }
 
 interface CapabilityInstance<Value> {
@@ -223,7 +298,6 @@ const sharedObservationOwnership = (context: CapabilityHostContext) =>
 const closeObservation = (value: { close?: () => Promise<void> } | undefined) =>
   value?.close?.() ?? Promise.resolve();
 
-/** Each entry binds construction, ownership and observed availability once. */
 const modules = {
   wasmArtifact: service(
     ({ environment, options, settings }) =>
@@ -239,9 +313,11 @@ const modules = {
   apkSignature: service(({ environment, options }) =>
     apkSignatureModule.create(environment, options.apkSignature),
   ),
+  solidityMetadata: service(() => createSolidityMetadataBindingService()),
   evmInterface: service(
-    ({ environment, options }) =>
-      options.evmInterface ?? evmInterfaceModule.create(environment),
+    ({ environment, options, platform, arch }) =>
+      options.evmInterface ??
+      evmInterfaceModule.create(environment, { platform, architecture: arch }),
     ({ environment, options, platform, arch }) => ({
       hostUnsupported: {
         evmInterface: outsideHost(
@@ -260,7 +336,7 @@ const modules = {
         : {
             probes: {
               evmLimiterAvailability: (signal: AbortSignal) =>
-                evmLimiterAvailability(environment, { signal }),
+                evmLimiterAvailability(environment, { platform, arch, signal }),
             },
           }),
     }),
@@ -270,8 +346,9 @@ const modules = {
       options.sqliteDatabase ?? createSqliteDatabaseService(environment),
   ),
   binaryLayout: service(
-    ({ environment, options }) =>
-      options.binaryLayout ?? createBinaryLayoutService(environment),
+    ({ environment, options, platform, arch }) =>
+      options.binaryLayout ??
+      createBinaryLayoutService(environment, { platform, architecture: arch }),
     (context) => ({
       hostUnsupported: {
         binaryLayout: outsideHost(
@@ -287,8 +364,12 @@ const modules = {
     }),
   ),
   recordedCrash: service(
-    ({ environment, options }) =>
-      options.recordedCrash ?? createRecordedCrashService(environment),
+    ({ environment, options, platform, arch }) =>
+      options.recordedCrash ??
+      createRecordedCrashService(environment, {
+        platform,
+        architecture: arch,
+      }),
     (context) => ({
       hostUnsupported: {
         recordedCrash: outsideHost(
@@ -305,7 +386,8 @@ const modules = {
   ),
   webSourceLocation: service(
     ({ environment, options }) =>
-      options.webSourceLocation ?? createWebSourceLocationService(environment),
+      options.webSourceLocation ??
+      createWebSourceLocationService(environment, true),
   ),
   webModuleTrace: service(
     ({ environment, options }) =>
@@ -320,7 +402,14 @@ const modules = {
   ),
   desktopApplication: service(() => createDesktopApplicationService()),
   desktopBuildComputers: capability(
-    ({ providerEnvironment }) => new DesktopBuildComputers(providerEnvironment),
+    ({ providerEnvironment, options }) =>
+      new DesktopBuildComputers(
+        providerEnvironment,
+        readHostFile,
+        options.desktopBuildSettle,
+        options.desktopBuildDefaults,
+        options.desktopBuildStartTiming,
+      ),
     (value) => value.closeAll(),
   ),
   goBinary: service(
@@ -332,26 +421,84 @@ const modules = {
   erlangBeam: service(
     ({ options }) => options.erlangBeam ?? createBeamService(),
   ),
+  v8CodeCache: service(
+    ({ options }) => options.v8CodeCache ?? createV8CodeCacheService(),
+  ),
+  mavenGradleMetadata: service(
+    ({ options }) =>
+      options.mavenGradleMetadata ?? createMavenGradleMetadataService(),
+  ),
   modelArtifact: service(() => createModelArtifactService()),
   gpuCodeObjects: service(() => createGpuCodeObjectsService()),
   il2cppMetadata: service(
     ({ options }) => options.il2cppMetadata ?? createIl2cppMetadataService(),
   ),
   peResources: service(() => createPeResourcesService()),
+  uniffiLibrary: service(() => createUniffiLibraryService()),
+  labviewArtifact: service(() => createLabviewArtifactService()),
   nativeExports: service(() => createNativeExportsService()),
   devicetree: service(() => createDevicetreeService()),
+  espNvs: service(() => createEspNvsService()),
+  firmwareMmio: service(() => createFirmwareMmioService()),
+  firmwareVectorTable: service(() => createFirmwareVectorTableService()),
   elfNotes: service(() => createElfNotesService()),
+  dwarfUnits: service(() => createDwarfUnitsService()),
+  nativeToolchain: service(() => createNativeToolchainService()),
+  elfDebugLink: service(() => createElfDebugLinkService()),
+  nativeInitializers: service(() => createNativeInitializersService()),
+  elfUnwindRanges: service(() => createElfUnwindRangesService()),
   appleIps: service(() => createAppleIpsService()),
   kernelModule: service(() => createKernelModuleService()),
+  elfDependencies: service(() => createElfDependenciesService()),
+  kernelBuildConfig: service(() => createKernelBuildConfigService()),
   peLoadConfig: service(() => createPeLoadConfigService()),
+  peOverlay: service(() => createPeOverlayService()),
+  peUnwindRanges: service(() => createPeUnwindRangesService()),
+  machoFunctionStarts: service(() => createMachoFunctionStartsService()),
   binaryHardening: service(() => createBinaryHardeningService()),
   peCertificates: service(() => createPeCertificatesService()),
   peImports: service(() => createPeImportsService()),
+  windowsShortcut: service(() => createWindowsShortcutService()),
+  firmwareArchitectureCandidates: service(() =>
+    createFirmwareArchitectureCandidatesService(),
+  ),
   electronFuses: service(
     ({ options }) => options.electronFuses ?? createElectronFuseService(),
   ),
+  releaseExposure: service(({ environment, settings }) =>
+    createReleaseExposureService(environment, settings),
+  ),
   pythonPyc: service(
     ({ options }) => options.pythonPyc ?? createPythonPycService(),
+  ),
+  baml: service(({ options }) => options.baml ?? createBamlService()),
+  protobufDescriptors: service(
+    ({ options }) =>
+      options.protobufDescriptors ?? createProtobufDescriptorsService(),
+  ),
+  managedFeatureInventory: service(
+    ({ options }) =>
+      options.managedFeatureInventory ?? createManagedFeatureInventoryService(),
+  ),
+  debPackage: service(
+    ({ options }) => options.debPackage ?? createDebPackageService(),
+  ),
+  nugetNupkg: service(
+    ({ options }) => options.nugetNupkg ?? createNugetNupkgService(),
+  ),
+  pythonWheel: service(
+    ({ options }) => options.pythonWheel ?? createPythonWheelService(),
+  ),
+  vsixPackage: service(
+    ({ options }) => options.vsixPackage ?? createVsixPackageService(),
+  ),
+  ociImageLayout: service(
+    ({ options }) => options.ociImageLayout ?? createOciImageLayoutService(),
+  ),
+  yaraMatches: service(
+    ({ environment, options, platform, settings }) =>
+      options.yaraMatches ??
+      createYaraMatchesService(environment, settings, platform),
   ),
   webNetworkCapture: service(
     ({ environment, options, settings }) =>
@@ -359,9 +506,12 @@ const modules = {
       createWebNetworkCaptureService(environment, settings),
   ),
   javascriptRecovery: capability(
-    ({ environment, options }) =>
+    ({ environment, options, platform, arch }) =>
       options.javascriptRecovery ??
-      createJavaScriptRecoveryProvider(environment),
+      createJavaScriptRecoveryProvider(environment, undefined, {
+        platform,
+        architecture: arch,
+      }),
     (value) => value.close?.() ?? Promise.resolve(),
     ({ environment, options, platform, arch }) => ({
       hostUnsupported: {
@@ -378,14 +528,52 @@ const modules = {
       },
     }),
   ),
-  artifactResources: service(() => new ArtifactResourceScope()),
-  reverseEngineering: service(({ providerEnvironment }) =>
-    createReverseEngineeringService(providerEnvironment),
+  artifactResources: service(
+    () => new ArtifactResourceScope(),
+    ({ host }, resources) => ({
+      probes: {
+        processPrerequisites: async (signal, tools) => {
+          const capture =
+            tools.capture &&
+            processCaptureHostRefusal(host.platform) === undefined;
+          if (!capture && !tools.javascript) return {};
+          const ownedProcessAvailability =
+            await inspectOwnedProcessPrerequisites(
+              host,
+              resources,
+              signal,
+              "binary_session",
+            );
+          if (ownedProcessAvailability !== undefined)
+            return { ownedProcessAvailability };
+          if (!capture) return {};
+          const pty = await loadProcessCapturePty();
+          return pty.ok
+            ? {}
+            : {
+                processCapturePtyFailure:
+                  pty.error.remediationAction ?? pty.error.reason,
+              };
+        },
+      },
+    }),
+  ),
+  reverseEngineering: service(
+    ({ providerEnvironment, options }) =>
+      options.reverseEngineering ??
+      createReverseEngineeringService(providerEnvironment),
+    (_context, value) => ({
+      observeCommandProviderFailures: () => value.observedLaunchFailures(),
+    }),
   ),
   firmwareAnalysis: service(
-    ({ environment, options }) =>
+    ({ environment, options, platform, arch }) =>
       new FirmwareAnalysisService(
-        options.firmwareAnalysis ?? createFirmwareAnalysisProvider(environment),
+        options.firmwareAnalysis ??
+          createFirmwareAnalysisProvider(environment, undefined, {
+            platform,
+            architecture: arch,
+          }),
       ),
     ({ environment, options, platform }) => ({
       hostUnsupported: {
@@ -410,8 +598,14 @@ const modules = {
       },
     }),
   ),
+  uefiAnalysis: service(({ options }) =>
+    createUefiAnalysisService(
+      options.uefiAnalysis ?? createUefiAnalysisProvider(),
+    ),
+  ),
   gdbSessions: capability(
-    ({ providerEnvironment }) => createGdbSessionManager(providerEnvironment),
+    ({ providerEnvironment, platform }) =>
+      createGdbSessionManager(providerEnvironment, { platform }),
     (value) => value.closeAll(),
     ({ platform }) => ({
       hostUnsupported: {
@@ -420,8 +614,8 @@ const modules = {
     }),
   ),
   rizinDebugSessions: capability(
-    ({ providerEnvironment }) =>
-      createRizinDebugSessionManager(providerEnvironment),
+    ({ providerEnvironment, platform }) =>
+      createRizinDebugSessionManager(providerEnvironment, { platform }),
     (value) => value.closeAll(),
   ),
   android: service(
@@ -436,8 +630,8 @@ const modules = {
     }),
   ),
   pcap: service(
-    ({ environment, options }) =>
-      options.pcapAnalysis ?? createPcapAnalysisProvider(environment),
+    ({ environment, options, platform }) =>
+      options.pcapAnalysis ?? createPcapAnalysisProvider(environment, platform),
     ({ options, platform }) => ({
       hostUnsupported: {
         pcapCapture: outsideHost(
@@ -448,8 +642,9 @@ const modules = {
     }),
   ),
   flutter: service(
-    ({ options }) =>
-      options.flutterAnalysis ?? createFlutterBuildAnalysisProvider(),
+    ({ environment, options, settings }) =>
+      options.flutterAnalysis ??
+      createFlutterBuildAnalysisProvider(environment, settings),
   ),
   fridaInstrumentation: capability(
     ({ options }) =>
@@ -465,25 +660,60 @@ const modules = {
     }),
   ),
   packetCapture: service(
-    ({ environment, options }) =>
-      options.packetCapture ?? createPacketCaptureService(environment),
-    ({ environment, options, platform }) => ({
-      hostUnsupported: {
-        packetCapture: outsideHost(
-          options.packetCapture,
-          tsharkHostSupported(platform),
-        ),
-      },
-      optionalFeatures: {
-        packetCaptureEnabled:
-          options.packetCapture !== undefined ||
-          (tsharkHostSupported(platform) && tsharkLocatable(environment)),
-      },
-    }),
+    ({ environment, options, platform }) =>
+      options.packetCapture ??
+      createPacketCaptureService(environment, platform),
+    ({ environment, options, platform }) => {
+      let cached:
+        | {
+            readonly command: string | undefined;
+            readonly path: string | undefined;
+            readonly pathExt: string | undefined;
+            readonly locatable: boolean;
+            readonly expiresAt: number;
+          }
+        | undefined;
+      const locatable = (): boolean => {
+        const command = environment.REA_TSHARK_COMMAND;
+        const path = environment.PATH;
+        const pathExt = environment.PATHEXT;
+        const now = performance.now();
+        if (
+          cached === undefined ||
+          cached.command !== command ||
+          cached.path !== path ||
+          cached.pathExt !== pathExt ||
+          now >= cached.expiresAt
+        ) {
+          cached = {
+            command,
+            path,
+            pathExt,
+            locatable: tsharkLocatable(environment),
+            expiresAt: now + TSHARK_AVAILABILITY_CACHE_MS,
+          };
+        }
+        return cached.locatable;
+      };
+      return {
+        hostUnsupported: {
+          packetCapture: outsideHost(
+            options.packetCapture,
+            tsharkHostSupported(platform),
+          ),
+        },
+        observeOptionalFeatures: () => ({
+          packetCaptureEnabled:
+            options.packetCapture !== undefined ||
+            (tsharkHostSupported(platform) && locatable()),
+        }),
+      };
+    },
   ),
   signalRecording: service(
-    ({ environment, options }) =>
-      options.signalRecording ?? createSignalRecordingService(environment),
+    ({ environment, options, platform }) =>
+      options.signalRecording ??
+      createSignalRecordingService(environment, platform),
     ({ environment, options, platform }) => ({
       hostUnsupported: {
         signalRecording: outsideHost(
@@ -504,12 +734,22 @@ const modules = {
     (value) => value.provider.close?.() ?? Promise.resolve(),
   ),
   apktool: service(
-    ({ environment, options }) =>
+    ({ environment, options, platform }) =>
       options.apktoolAnalysis ??
-      createApktoolResourceAnalysisProvider(environment),
+      createApktoolResourceAnalysisProvider(environment, platform),
     (_context, value) => ({
       probes: {
         apktoolAnalysisAvailability: (signal: AbortSignal) =>
+          value.inspectAvailability(signal),
+      },
+    }),
+  ),
+  jvm: service(
+    ({ environment, options }) =>
+      options.jvmAnalysis ?? createJvmAnalysisProvider(environment),
+    (_context, value) => ({
+      probes: {
+        jvmAnalysisAvailability: (signal: AbortSignal) =>
           value.inspectAvailability(signal),
       },
     }),
@@ -525,8 +765,9 @@ const modules = {
     }),
   ),
   adbDevice: service(
-    ({ environment, options }) =>
-      options.adbDeviceAnalysis ?? createAdbDeviceAnalysisProvider(environment),
+    ({ environment, options, platform }) =>
+      options.adbDeviceAnalysis ??
+      createAdbDeviceAnalysisProvider(environment, platform),
     (_context, value) => ({
       probes: {
         adbAnalysisAvailability: (signal: AbortSignal) =>
@@ -534,8 +775,8 @@ const modules = {
       },
     }),
   ),
-  cutter: service(({ providerEnvironment }) =>
-    createCutterBridgeService(providerEnvironment),
+  cutter: service(({ providerEnvironment, settings }) =>
+    createCutterBridgeService(providerEnvironment, { read: settings }),
   ),
   browserObservation: capability(
     ({ options }) => options.browserObservation,
@@ -602,8 +843,14 @@ export type CapabilityServices = {
   >["value"];
 };
 
-/** Compose every service and its cleanup together, retaining precise typed ports. */
-export const createCapabilityServices = (context: CapabilityHostContext) => {
+export const createCapabilityServices = (
+  hostContext: Omit<CapabilityHostContext, "platform" | "arch">,
+) => {
+  const context: CapabilityHostContext = {
+    ...hostContext,
+    platform: hostContext.host.platform,
+    arch: hostContext.host.architecture,
+  };
   const scope = new CapabilityScope();
   const hostUnsupported: NonNullable<
     CapabilityAvailabilityFacts["hostUnsupported"]
@@ -613,9 +860,10 @@ export const createCapabilityServices = (context: CapabilityHostContext) => {
   > = {};
   const probes: NonNullable<CapabilityAvailabilityFacts["probes"]> = {};
   const failureObservers: (() => OptionalProviderLoadFailures)[] = [];
+  const commandFailureObservers: (() => CommandProviderLaunchFailures)[] = [];
+  const optionalFeatureObservers: (() => Partial<OptionalAvailabilityFeatures>)[] =
+    [];
   const availability = { hostUnsupported, optionalFeatures };
-  // This is a key-preserving map of a source-owned typed declaration, not an
-  // external value parser or a generic operation dispatcher.
   const services = Object.fromEntries(
     Object.entries(modules).map(([id, create]) => {
       const instance = create(context);
@@ -633,6 +881,13 @@ export const createCapabilityServices = (context: CapabilityHostContext) => {
       Object.assign(probes, instance.availability?.probes);
       const observeFailure = instance.availability?.observeProviderLoadFailures;
       if (observeFailure !== undefined) failureObservers.push(observeFailure);
+      const observeCommandFailure =
+        instance.availability?.observeCommandProviderFailures;
+      if (observeCommandFailure !== undefined)
+        commandFailureObservers.push(observeCommandFailure);
+      const observeOptional = instance.availability?.observeOptionalFeatures;
+      if (observeOptional !== undefined)
+        optionalFeatureObservers.push(observeOptional);
       return [
         id,
         instance.ownership === "host"
@@ -647,6 +902,26 @@ export const createCapabilityServices = (context: CapabilityHostContext) => {
     probes,
     observeProviderLoadFailures: (): OptionalProviderLoadFailures =>
       Object.assign({}, ...failureObservers.map((observe) => observe())),
+    observeCommandProviderFailures: (): CommandProviderLaunchFailures =>
+      Object.assign({}, ...commandFailureObservers.map((observe) => observe())),
+    observeOptionalFeatures: (): Partial<OptionalAvailabilityFeatures> =>
+      Object.assign(
+        {},
+        ...optionalFeatureObservers.map((observe) => observe()),
+      ),
+    createManagedBinarySession: async () => {
+      const { createManagedBinarySession } = await import("./binary.js");
+      return createManagedBinarySession();
+    },
+    createArtifactPathInspection: async () => {
+      const { createArtifactPathInspection } =
+        await import("./artifactSession.js");
+      return createArtifactPathInspection(
+        context.providerEnvironment,
+        context.platform,
+        context.settings,
+      );
+    },
     close: () => scope.close(),
   };
 };

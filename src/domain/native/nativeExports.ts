@@ -1,10 +1,18 @@
 import { z } from "zod";
+import { knownCoverageStatusSchema } from "../coverage.js";
 import { isUtf8 } from "node:buffer";
 
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import { canonicalBase64Schema } from "../stringPatterns.js";
+import { peHeaderAnomaliesSchema } from "./peHeaderAnomalies.js";
+import { peImageBaseSchema } from "./peAddressSpace.js";
+import {
+  parameterBudgetLimitFor,
+  parameterBudgetSchema,
+  type ParameterBudget,
+} from "../parameterBudget.js";
+import { maxStructureBytesSchema } from "./nativeStructureBudget.js";
 
-/** ELF strings declare bytes rather than an encoding; Latin-1 is only a lossless display fallback. */
 export const decodeElfExportName = (bytes: Buffer) => {
   const utf8 = isUtf8(bytes);
   return {
@@ -18,78 +26,99 @@ export const decodeElfExportName = (bytes: Buffer) => {
 
 const uint = z.number().int().min(0).max(0xffffffff);
 const address = z.string().regex(/^0x[0-9a-f]+$/u);
-// PE ordinals are the DWORD OrdinalBase plus an index into the DWORD-sized
-// export address table. The last valid index is one less than its entry count.
 const MAX_PE_EXPORT_ORDINAL = 0xffffffff + 0xfffffffe;
 
-/** Hard ceiling on the caller-selected input read budget. */
 export const MAX_INSPECT_NATIVE_EXPORTS_FILE_BYTES = 536870912;
-/** Fixed bound on reported export rows, so one library cannot flood a reply. */
-export const MAX_NATIVE_EXPORT_ROWS = 262144;
+export const DEFAULT_NATIVE_EXPORTS_READ_BYTES = 268435456;
+export const DEFAULT_NATIVE_EXPORT_ROWS = 262144;
+export const DEFAULT_NATIVE_EXPORT_TEXT_BYTES = 16 * 1024 * 1024;
 
-/** One explicitly selected PE or ELF library or executable. */
+export const NATIVE_EXPORT_BUDGETS = {
+  max_entries: {
+    minimum: 1,
+    maximum: 4_194_304,
+    default_value: DEFAULT_NATIVE_EXPORT_ROWS,
+    unit: "count",
+  },
+  max_text_bytes: {
+    minimum: 1,
+    maximum: 256 * 1024 * 1024,
+    default_value: DEFAULT_NATIVE_EXPORT_TEXT_BYTES,
+    unit: "bytes",
+  },
+} as const satisfies Record<string, ParameterBudget>;
+export type NativeExportBudget = keyof typeof NATIVE_EXPORT_BUDGETS;
+
+export const nativeExportBudgetLimit =
+  parameterBudgetLimitFor<NativeExportBudget>(NATIVE_EXPORT_BUDGETS);
+
 export const inspectNativeExportsInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to a PE or ELF image",
+  ),
+  max_structure_bytes: maxStructureBytesSchema,
+  max_entries: parameterBudgetSchema(
+    NATIVE_EXPORT_BUDGETS.max_entries,
+  ).describe(
+    "Maximum export rows, and declared dynamic symbols, to decode (default 262144); exceeding it fails without partial success",
+  ),
+  max_text_bytes: parameterBudgetSchema(
+    NATIVE_EXPORT_BUDGETS.max_text_bytes,
+  ).describe(
+    "Maximum export name and version text retained across rows (default 16 MiB)",
   ),
   max_file_bytes: z
     .number()
     .int()
     .min(64)
     .max(MAX_INSPECT_NATIVE_EXPORTS_FILE_BYTES)
-    .default(268435456)
-    .describe("Maximum stable artifact bytes to read (default 256 MiB)"),
+    .default(DEFAULT_NATIVE_EXPORTS_READ_BYTES)
+    .describe(
+      "Maximum bytes this reader reads from the artifact: headers, tables and the ranges they reference (default 256 MiB). The file may be larger; its one hashing pass is not counted",
+    ),
 });
 export type InspectNativeExportsInput = z.infer<
   typeof inspectNativeExportsInputSchema
 >;
 
-/**
- * One PE export-address-table slot as the export directory states it. A
- * forwarder has no address in this image; an ordinal-only export has no name.
- */
 const peExportSchema = z.strictObject({
   name: z.string().min(1).nullable(),
   ordinal: z.number().int().min(0).max(MAX_PE_EXPORT_ORDINAL),
+  rva: z
+    .number()
+    .int()
+    .min(1)
+    .max(0xffffffff)
+    .optional()
+    .describe(
+      "Export-address-table RVA as stored; address is the image base plus this RVA, and a forwarder's RVA locates its forwarder string. The parser always records it; Evidence saved before this field existed omits it.",
+    ),
   address: address.nullable(),
   forwarder: z.string().min(1).nullable(),
 });
 
-/**
- * One defined, default- or protected-visibility global, weak or unique
- * dynamic symbol. `visibility` is "unknown" in historical Evidence where
- * dynamic symbol visibility was not recorded. `version` is null when the
- * symbol carries no version and "unknown" when the version table could not be
- * read; a hidden version is not the default one a by-name lookup selects.
- */
 const elfExportSchema = z.strictObject({
   name: z.string().min(1),
-  /** Exact non-ASCII name bytes; ELF string tables do not declare text encoding. */
-  name_bytes_base64: canonicalBase64Schema.nullable().default(null),
-  /** Whether `name` was decoded as UTF-8; null means this field was not recorded in older Evidence. */
-  name_utf8_decodable: z.boolean().nullable().default(null),
-  /** `st_value` as stored; on 32-bit ARM, bit 0 of a function marks Thumb code. */
+  name_bytes_base64: canonicalBase64Schema.nullable(),
+  name_utf8_decodable: z.boolean(),
   value: address,
   size: z.string().regex(/^[0-9]+$/u),
   type: z.enum(["function", "ifunc", "object", "tls", "other"]),
   binding: z.enum(["global", "weak", "unique"]),
-  visibility: z.enum(["default", "protected", "unknown"]).default("unknown"),
+  visibility: z.enum(["default", "protected"]),
   version: z.union([
     z.null(),
     z.literal("unknown"),
     z.strictObject({
       index: z.number().int().min(2).max(0x7fff),
       name: z.string().min(1).nullable(),
-      /** Exact non-ASCII version-name bytes; ELF strings do not declare encoding. */
-      name_bytes_base64: canonicalBase64Schema.nullable().default(null),
-      /** Null means older Evidence did not retain version-name encoding facts. */
-      name_utf8_decodable: z.boolean().nullable().default(null),
+      name_bytes_base64: canonicalBase64Schema.nullable(),
+      name_utf8_decodable: z.boolean().nullable(),
       hidden: z.boolean(),
     }),
   ]),
 });
 
-/** Parsed table issue; rows it affects are counted, not silently dropped. */
 const nativeExportIssueSchema = z.strictObject({
   code: z.enum([
     "malformed_entry",
@@ -108,20 +137,18 @@ const artifactSchema = z.strictObject({
 });
 
 const coverageSchema = z.strictObject({
-  /** complete: every table entry was read; partial: issues name the gaps. */
-  status: z.enum(["complete", "partial", "unsupported"]),
+  status: z.enum([...knownCoverageStatusSchema.options, "unsupported"]),
   reason: z.string().min(1).nullable(),
   examined_entries: uint,
   exports: uint,
 });
 
-/** Static export inventory of one PE or ELF image, read without execution. */
 export const peNativeExportsSchema = z.strictObject({
   artifact: artifactSchema,
   format: z.literal("pe"),
   architecture: z.string().min(1),
   bits: z.union([z.literal(32), z.literal(64)]),
-  /** Null when the image declares no export directory. */
+  image_base: peImageBaseSchema,
   export_directory: z
     .strictObject({
       rva: uint,
@@ -131,9 +158,12 @@ export const peNativeExportsSchema = z.strictObject({
       timestamp: uint,
     })
     .nullable(),
-  exports: z.array(peExportSchema).max(MAX_NATIVE_EXPORT_ROWS),
+  exports: z
+    .array(peExportSchema)
+    .max(NATIVE_EXPORT_BUDGETS.max_entries.maximum),
   coverage: coverageSchema,
   issues: z.array(nativeExportIssueSchema),
+  header_anomalies: peHeaderAnomaliesSchema.optional(),
   limitations: z.array(z.string().min(1)),
 });
 
@@ -143,7 +173,9 @@ export const elfNativeExportsSchema = z.strictObject({
   architecture: z.string().min(1),
   bits: z.union([z.literal(32), z.literal(64)]),
   byte_order: z.enum(["little", "big"]),
-  exports: z.array(elfExportSchema).max(MAX_NATIVE_EXPORT_ROWS),
+  exports: z
+    .array(elfExportSchema)
+    .max(NATIVE_EXPORT_BUDGETS.max_entries.maximum),
   coverage: coverageSchema,
   issues: z.array(nativeExportIssueSchema),
   limitations: z.array(z.string().min(1)),
@@ -168,15 +200,23 @@ export const nativeExportsSchema = z
       },
       path: (string | number)[],
     ) => {
-      // Historical omissions remain unknown. Complete encoding facts must agree
-      // with the producer's UTF-8-or-Latin-1 display interpretation.
-      if (row.name_bytes_base64 === null || row.name_utf8_decodable === null)
-        return;
-      const bytes = Buffer.from(row.name_bytes_base64, "base64");
-      const decoded = decodeElfExportName(bytes);
+      const expected =
+        row.name === null
+          ? { name: null, name_bytes_base64: null, name_utf8_decodable: null }
+          : row.name_bytes_base64 === null
+            ? /^[\x00-\x7f]*$/u.test(row.name)
+              ? {
+                  name: row.name,
+                  name_bytes_base64: null,
+                  name_utf8_decodable: true,
+                }
+              : undefined
+            : decodeElfExportName(Buffer.from(row.name_bytes_base64, "base64"));
       if (
-        decoded.name_utf8_decodable !== row.name_utf8_decodable ||
-        decoded.name !== row.name
+        expected === undefined ||
+        expected.name !== row.name ||
+        expected.name_bytes_base64 !== row.name_bytes_base64 ||
+        expected.name_utf8_decodable !== row.name_utf8_decodable
       )
         context.addIssue({
           code: "custom",

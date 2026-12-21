@@ -1,14 +1,15 @@
+import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type { Client } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import {
   createAnalysisExecution,
   type AnalysisOperationPort,
-} from "../../../src/application/AnalysisProvider.js";
+} from "../../../src/ports/AnalysisProvider.js";
 import { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import { createAnalysisProfile } from "../../../src/domain/analysisProfile.js";
 import { AnalysisCapabilityUnavailableError } from "../../../src/domain/analysisErrorCore.js";
@@ -18,6 +19,7 @@ import { evidenceBundleSchema } from "../../../src/domain/evidenceBundle.js";
 import { err, ok } from "../../../src/domain/result.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { cleanupStoppedTraversal } from "../../../src/application/CallRelationshipTraversal.js";
+import { createFixtureProviderIdentity } from "../../fixtures/analysisExecution.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -30,11 +32,7 @@ import {
 
 afterEach(closeEnhancedToolResources);
 
-const provider = {
-  id: "fixture",
-  name: "Fixture analysis provider",
-  version: "1",
-} as const;
+const provider = createFixtureProviderIdentity();
 const directions = [
   ["forward", "procedure_callees"],
   ["backward", "procedure_callers"],
@@ -60,7 +58,6 @@ const childFailure = (operation: string, cleanup: boolean) =>
       : undefined,
   );
 
-/** Answer each selector's relationship read and record every read in order. */
 const relationshipPort = (
   relationships: Relationships,
   reads: string[],
@@ -157,14 +154,12 @@ describe.each(directions)("%s relationship reads", (direction, operation) => {
           execution_failure: "capability_unavailable",
         },
       });
-      // Without an Evidence writer the admitted result stays inline.
       const partial = parseEvidence(error.details?.partial_observation);
       expect(partial).toMatchObject({
         operation: tool,
         confidence: "derived",
         parameters: call(tool, direction).arguments,
       });
-      // The stop names 0x2 and its one queued sibling; the formatter owns prose.
       const stopped = cleanupStoppedTraversal("0x2", 1);
       if (tool === "get_call_graph")
         expect(partial.normalized_result).toEqual({
@@ -301,7 +296,6 @@ it.each(tools)(
   },
 );
 
-/** Serve one fixed provider through a production session with a committed profile. */
 const openSession = async (port: AnalysisOperationPort) => {
   const directory = await createTestTempDirectory("rea-call-graph-cleanup-");
   const target = join(directory, "fixture.com");
@@ -313,18 +307,16 @@ const openSession = async (port: AnalysisOperationPort) => {
       close: async () => ok(null),
     }),
     {
-      // A committed profile lets the session retain each admitted read.
       resolveAnalysisProfile: async () =>
         ok({ profile: createAnalysisProfile(provider, { fixture: true }) }),
     },
   );
   const server = createServer({ kind: "session", session });
-  const client = new Client({ name: "call-graph-cleanup", version: "1" });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  resources.push(client, server);
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const client = await connectFixtureClient(
+    server,
+    { name: "call-graph-cleanup", version: "1" },
+    resources,
+  );
   const opened = await client.callTool({
     name: "open_binary",
     arguments: { path: target, format: "dos-com" },
@@ -333,7 +325,6 @@ const openSession = async (port: AnalysisOperationPort) => {
   return { client, session };
 };
 
-/** Resolve a failure's retained partial and prove a complete export keeps it. */
 const retainedPartial = async (
   client: Client,
   session: ReturnType<typeof createTestBinarySession>,
@@ -385,13 +376,12 @@ it.each(tools)(
     const retained = await retainedPartial(client, session, error);
     expect(retained).toMatchObject({
       operation: tool,
-      subject: { format: "dos-com" },
+      subject: { identity: { format: "dos-com" } },
       normalized_result:
         tool === "get_call_graph"
           ? { graph: { "0": [{ address: "0x1", status: "ok" }] } }
           : { goal_status: "unknown", truncated: true },
     });
-    // The admitted read stays linked as the partial result's source.
     expect(retained?.evidence_links).toHaveLength(1);
     expect(
       session.evidenceForAnalysis(retained?.evidence_links?.[0] ?? ""),

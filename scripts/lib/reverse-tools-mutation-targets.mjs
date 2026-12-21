@@ -58,13 +58,11 @@ const isCommandHandler = (node, command) => {
   const call = property.parent.parent;
   if (
     !ts.isCallExpression(call) ||
-    !ts.isPropertyAccessExpression(call.expression) ||
-    !ts.isIdentifier(call.expression.expression) ||
-    call.expression.expression.text !== "cli" ||
-    call.expression.name.text !== "command"
+    !ts.isIdentifier(call.expression) ||
+    call.expression.text !== "registerCliCommand"
   )
     return false;
-  const selected = call.arguments[0];
+  const selected = call.arguments[1];
   return (
     selected !== undefined &&
     ts.isPropertyAccessExpression(selected) &&
@@ -136,7 +134,6 @@ const matches = (node, selector, source) => {
   }
 };
 
-/** Parse a source once and resolve one owned region for every requested selector. */
 export const mutationRanges = (path, selectors) => {
   if (!Array.isArray(selectors) || selectors.length === 0)
     throw new Error(`Mutation selectors must be nonempty: ${path}`);

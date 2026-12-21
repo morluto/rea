@@ -63,8 +63,6 @@ napi_value wrap(napi_env env, std::unique_ptr<Resource> value) {
 void publishRuntimeHandle(napi_env env, napi_value observation, std::unique_ptr<Runtime>& value) {
   auto handle = object(env);
   check(napi_type_tag_object(env, handle, &RESOURCE_TAG));
-  // Complete the result before transferring cleanup ownership. Any earlier
-  // N-API failure leaves the unpublished runtime in its environment owner.
   set(env, observation, "handle", handle);
   check(napi_wrap(env, handle, value.get(), finalize, nullptr, nullptr));
   value.release();
@@ -95,7 +93,8 @@ napi_value failureValue(napi_env env, const Failure& failure) {
                          L" (Win32 " + std::to_wstring(failure.cleanupWin32) + L")";
     }
     auto text = string(env, renderedMessage);
-    napi_value error; napi_create_error(env, nullptr, text, &error);
+    napi_value error;
+    check(napi_create_error(env, nullptr, text, &error));
     const char* code = failure.win32 == ERROR_FILE_NOT_FOUND || failure.win32 == ERROR_PATH_NOT_FOUND ? "ENOENT"
                      : failure.win32 == ERROR_ACCESS_DENIED ? "EACCES" : "ERR_REA_WINDOWS_NATIVE";
     set(env, error, "code", string(env, std::string(code)));
@@ -113,16 +112,36 @@ napi_value failureValue(napi_env env, const Failure& failure) {
     return error;
 }
 
+bool exceptionPending(napi_env env) noexcept {
+  bool pending = false;
+  if (napi_is_exception_pending(env, &pending) != napi_ok) return true;
+  return pending;
+}
+
+void deliverFailure(napi_env env, napi_deferred deferred, const Failure& failure) noexcept {
+  if (exceptionPending(env)) return;
+  napi_value error = nullptr;
+  try {
+    error = failureValue(env, failure);
+  } catch (...) {
+    if (exceptionPending(env)) return;
+    napi_value message = nullptr;
+    if (napi_create_string_utf8(env, "Native failure could not be reported", NAPI_AUTO_LENGTH, &message) != napi_ok)
+      return;
+    if (napi_create_error(env, nullptr, message, &error) != napi_ok) return;
+  }
+  if (error == nullptr) return;
+  if (deferred != nullptr) napi_reject_deferred(env, deferred, error);
+  else napi_throw(env, error);
+}
+
 static void cleanupRuntimeContext(void* data) noexcept {
   std::unique_ptr<RuntimeContext> context(static_cast<RuntimeContext*>(data));
   if (!context->pending) return;
   try { closeRuntime(*context->pending); }
   catch (const Failure& failure) {
-    // Environment teardown cannot retain an owner or return an error. Report
-    // terminal cleanup failure instead of claiming the directory was removed.
     std::fprintf(stderr, "REA Windows runtime cleanup failed (Win32 %lu) path=\"",
                  static_cast<unsigned long>(failure.win32));
-    // Emit reversible UTF-16 escapes without allocation or CRT locale conversion.
     for (wchar_t unit : failure.path) {
       if (unit == L'"' || unit == L'\\') std::fputc('\\', stderr);
       if (unit >= 0x20 && unit <= 0x7e) std::fputc(static_cast<int>(unit), stderr);
@@ -152,14 +171,21 @@ static napi_value call(napi_env env, napi_callback_info info) {
       require(values.empty(), "Inspect takes no arguments", L"", ERROR_INVALID_PARAMETER);
       return inspect(env, context.pending);
     }
+    if (operation.rfind(L"process_sample_", 0) == 0)
+      return processSampleCall(env, operation, values);
     if (operation.rfind(L"process_", 0) == 0) return processCall(env, operation, values);
+    if (operation.rfind(L"ui_", 0) == 0) return uiCall(env, operation, values);
     return filesystemCall(env, operation, values, context);
   } catch (const Failure& failure) {
-    auto error = failureValue(env, failure);
-    napi_throw(env, error);
+    deliverFailure(env, nullptr, failure);
     return nullptr;
   } catch (const std::exception& failure) {
-    napi_throw_error(env, "ERR_REA_WINDOWS_NATIVE", failure.what());
+    if (!exceptionPending(env))
+      napi_throw_error(env, "ERR_REA_WINDOWS_NATIVE", failure.what());
+    return nullptr;
+  } catch (...) {
+    if (!exceptionPending(env))
+      napi_throw_error(env, "ERR_REA_WINDOWS_NATIVE", "Unknown native failure");
     return nullptr;
   }
 }
@@ -167,8 +193,6 @@ static napi_value call(napi_env env, napi_callback_info info) {
 static napi_value initialize(napi_env env, napi_value exports) {
   auto context = std::make_unique<RuntimeContext>();
   if (napi_add_env_cleanup_hook(env, cleanupRuntimeContext, context.get()) != napi_ok) return nullptr;
-  // The environment owns callback data before a function can expose it. Failed
-  // initialization still leaves a valid context for the registered cleanup hook.
   auto* data = context.release();
   napi_value function;
   if (napi_create_function(env, "call", NAPI_AUTO_LENGTH, call, data, &function) != napi_ok) return nullptr;
@@ -176,13 +200,10 @@ static napi_value initialize(napi_env env, napi_value exports) {
   return exports;
 }
 
-} // namespace rea
+}
 
 NAPI_MODULE(NODE_GYP_MODULE_NAME, rea::initialize)
 
-// Node-API symbols are delay-imported from "node.exe". Resolve them against the
-// host executable so Node.js, Bun, and other Node-API hosts load the addon
-// regardless of their executable file name.
 static FARPROC WINAPI reaHostHook(unsigned event, PDelayLoadInfo info) {
   if (event != dliNotePreLoadLibrary || _stricmp(info->szDll, "node.exe") != 0) return nullptr;
   return reinterpret_cast<FARPROC>(GetModuleHandleW(nullptr));

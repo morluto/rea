@@ -1,21 +1,16 @@
-import { RuleTester } from "oxlint/plugins-dev";
-import { describe, it } from "vitest";
+import { createRuleTester } from "../../support/createRuleTester.js";
 
 import cancellationCauseRule from "../../../scripts/lint/cancellation-cause.mjs";
-
-RuleTester.describe = describe;
-RuleTester.it = it;
 
 const core =
   'import { AnalysisCancelledError } from "./domain/analysisErrorCore.js";';
 const options =
-  'import type { ExecutionOptions } from "./application/AnalysisProvider.js";';
+  'import type { ExecutionOptions } from "./ports/AnalysisProvider.js";';
 
-new RuleTester({
+createRuleTester({
   languageOptions: { parserOptions: { lang: "ts" }, sourceType: "module" },
 }).run("cancellation-cause", cancellationCauseRule, {
   valid: [
-    // The corrected WABT pre-abort branch retains even null or object reasons.
     `${core}\n${options}\nfunction run(options?: ExecutionOptions) {
       if (options?.signal?.aborted)
         throw new AnalysisCancelledError("inspect", {
@@ -62,7 +57,6 @@ new RuleTester({
     `${core}\nfunction run(signal?: AbortSignal) {
       if (signal?.aborted) throw new Error("cancelled");
     }`,
-    // Names alone are insufficient: these are unrelated local structures.
     `${core}\ntype AbortSignal = { aborted: boolean };
       function run(signal: AbortSignal) {
         if (signal.aborted) throw new AnalysisCancelledError("inspect");
@@ -115,7 +109,7 @@ new RuleTester({
     },
     {
       code: `${core}\nimport type { ExecutionOptions as Options } from
-        "./application/AnalysisProvider.js";
+        "./ports/AnalysisProvider.js";
         function run(options?: Options) {
           if (options?.signal?.aborted)
             return err(new AnalysisCancelledError("inspect"));

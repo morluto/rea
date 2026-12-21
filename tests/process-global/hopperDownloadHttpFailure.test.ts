@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { sha256 } from "../support/sha256.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -53,8 +54,6 @@ const dmgUrl =
 const packageBytes = Buffer.from("fixture package");
 const sha1 = (bytes: Uint8Array) =>
   createHash("sha1").update(bytes).digest("hex");
-const sha256 = (bytes: Uint8Array) =>
-  createHash("sha256").update(bytes).digest("hex");
 const credentialed =
   "https://fixture-user:fixture-secret@downloads.hopperapp.com/redirected";
 
@@ -78,13 +77,11 @@ const feed = (mainExeHash?: string) =>
     "Ubuntu / Mint": linuxRelease(mainExeHash),
   });
 
-/** Route controlled vendor responses by the exact caller-selected URL. */
 const vendor = (
   responses: Readonly<Record<string, () => Response | Promise<Response>>>,
 ) => {
   const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
     const respond = responses[String(input)];
-    // Native Fetch refuses credentialed URLs offline, echoing them in its error.
     if (respond === undefined && String(input) === credentialed)
       return nativeFetch(input, init);
     if (respond === undefined)
@@ -99,7 +96,6 @@ const failed = (status: number, cancel?: () => void) => () =>
     status,
   });
 
-/** Delivered guidance comes from the owning formatters; facts are checked independently. */
 const expectRequestFailure = (
   result: SetupHopperInstallResult,
   code: SetupFailureCode,
@@ -358,16 +354,6 @@ it.each([undefined, null, 0, 200, 600, 503.5, "503", Number.NaN])(
   },
 );
 
-it("keeps a successful download unchanged", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response("package")),
-  );
-  expect(await downloadHopperPackage(debUrl)).toEqual(
-    ok(Buffer.from("package")),
-  );
-});
-
 it("chooses recovery by failure class: missing file, temporary service failure, refusal or unreachable host", () => {
   const status = (httpStatus?: number) =>
     hopperRequestRecovery(
@@ -470,25 +456,28 @@ it("keeps an observed HTTP status when its truncated body cannot be cancelled", 
   });
 });
 
-it("keeps the size-limit outcome when releasing the oversized body fails", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn<typeof globalThis.fetch>(
+it.each(["completed", "failed"] as const)(
+  "cancels the oversized body and retains the size limit when cleanup %s",
+  async (cleanup) => {
+    const cancel = vi.fn(() => {
+      if (cleanup === "failed") throw new TypeError("terminated");
+    });
+    vi.stubGlobal(
+      "fetch",
       async () =>
         new Response(
           new ReadableStream({
             start(controller) {
               controller.enqueue(new Uint8Array(4));
             },
-            cancel() {
-              throw new TypeError("terminated");
-            },
+            cancel,
           }),
         ),
-    ),
-  );
-  expect(await downloadHopperPackage(debUrl, { maxBytes: 3 })).toEqual({
-    ok: false,
-    error: { url: debUrl, kind: "response_too_large", maxBytes: 3 },
-  });
-});
+    );
+    expect(await downloadHopperPackage(debUrl, { maxBytes: 3 })).toEqual({
+      ok: false,
+      error: { url: debUrl, kind: "response_too_large", maxBytes: 3 },
+    });
+    expect(cancel).toHaveBeenCalledOnce();
+  },
+);

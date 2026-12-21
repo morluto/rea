@@ -10,19 +10,33 @@ This family is present on repository main and in npm 4.1.0. Check the
 connected server's tool list before selecting it.
 
 On Linux, JADX launches an REA-owned process and requires a procps-compatible
-`ps` on REA's `PATH`; see the shared
+system `ps`; see the shared
 [Linux process prerequisite](../../getting-started/installation.md#linux-owned-process-prerequisite).
+
+A/B OTA `payload.bin` files are a separate offline artifact, not a JADX
+package. See [Android OTA update payloads](../firmware/android-ota-payload.md).
 
 ## Optional package delivery
 
-The MCP `inspect_android_package` request keeps complete output when `detail` is
-omitted or `"complete"`. Select `detail: "summary"` explicitly to receive all
-package, SDK and permission declarations, engine identity and class/resource
-counts without decoded manifest text or duplicate raw provider replies. A
-retaining session keeps the complete original Evidence and returns a distinct
-linked `inspect_analysis_view` summary. This changes delivery, not JADX analysis.
+An MCP `inspect_android_package` call that omits `detail` returns the complete
+package inline when its Evidence fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and can return a summary for larger packages. Automatic summaries require
+a retaining session that offers `inspect_analysis_view`. If the summary and
+delivery facts together exceed the budget or the summary cannot be retained,
+MCP returns `resource_constraint`. Pass `details.reported_limits.agent_budget.next.arguments`
+to `inspect_analysis_view` to page the complete record without restarting JADX.
+Explicit `detail: "complete"` bypasses the agent budget but remains subject
+to the MCP transport limit.
 
-Use the returned `normalized_result.parent_evidence_id` with
+The summary carries package, SDK and permission declarations, engine
+identity, class/resource counts, the manifest's length and component counts by
+kind, exported declaration, exported default and declaration coverage. It omits
+the decoded manifest text, component rows and duplicate raw provider replies.
+A retaining session keeps the complete Evidence and returns a linked
+`inspect_analysis_view` summary.
+
+Use the summary's `normalized_result.parent_evidence_id` with
 `inspect_analysis_view`, source kind `retained-evidence`, and
 `view: {kind: "android", facet: "manifest", offset: 0, limit: 4096}` to read the
 exact decoded manifest without reopening the APK. Offsets and limits count UTF-16
@@ -30,7 +44,10 @@ code units; follow `coverage.next_offset`. The page preserves `source_status` an
 `reported_total_bytes`: exhausting retained text does not make a partial decoded
 manifest complete. Complete source Evidence remains exportable under the existing
 session lifetime. Servers without retention reject summary before starting JADX.
-One-shot CLI output remains complete by default. Select `--detail summary` with
+One-shot CLI output returns complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+Larger results can return a summary with `delivery` metadata. Pass
+`--detail complete` for the full result inline. Select `--detail summary` with
 `--evidence_output /local/capture.json` to retain complete Evidence before returning
 a linked view. Older servers require the existing complete request after schema discovery. APK authenticity and runtime behavior remain
 unverified.
@@ -40,7 +57,11 @@ unverified.
 `inspect_android_package` also returns a static inventory of declared
 activities, aliases, services, receivers and providers from the decoded
 manifest. The binary XML decoder preserves component class spelling, including
-`$` in nested classes, without applying JADX class aliases. `declared_name`
+`$` in nested classes, without applying JADX class aliases. The component
+inventory and [Apktool metadata](apktool-resource-analysis.md) read the same
+decoded manifest structure. The document root must be `<manifest>` in no
+namespace, and the package comes from its unqualified `package` attribute.
+A missing or empty attribute leaves the package unknown. `declared_name`
 preserves the decoded source attribute; `name` resolves a
 relative name only when the manifest package is known and the resolved copy
 fits the UTF-8 byte budget. An unresolved package or exhausted name budget
@@ -60,8 +81,7 @@ references are not expanded at this parser boundary. Repeated inherited
 values share one inventory-wide byte budget.
 Provider `android:readPermission` and `android:writePermission` overrides are
 not projected as separate fields; their presence marks the inventory partial
-and is called out in `limitations`. Relative component names are not resolved
-against a manifest package with surrounding whitespace.
+and is called out in `limitations`.
 Class-name segments follow DEX `SimpleName` characters, including a leading
 digit or hyphen, rather than Java source identifier rules. Relative-name
 expansion does not prove class existence, DEX-version compatibility or runtime
@@ -101,10 +121,9 @@ complete decoded manifest. Component, filter, data and metadata `location` value
 use one-based lines/columns and UTF-16 offsets into that manifest. A component's
 `declaration_index` preserves its original declaration ordinal, including gaps.
 
-`declaration_coverage` distinguishes complete, partial and unknown observations.
-Historical Evidence omits newly introduced fields and defaults coverage to
-`unknown`; omission never establishes absence. Current records contain the fields,
-with null for absent or unresolved scalar declarations. The inventory retains at
+`declaration_coverage` distinguishes complete and partial observations. Every
+record contains the declaration fields, with null for absent or unresolved scalar
+declarations. The inventory retains at
 most 32 filters and 64 nested action/category/data/metadata records per component,
 and shares a 1 MiB structured-value copy budget across components. Omitted values
 or unsupported filter constructs mark coverage partial and include a limitation;
@@ -145,7 +164,7 @@ type tokens or establish runtime eligibility.
 ## Supply tools
 
 Use a **full JDK 17 or newer** (including its compiler module) and
-[**jadx-headless-mcp 0.7.1**](https://github.com/1013503897/jadx-headless-mcp/releases/download/v0.7.1/jadx-headless-mcp-0.7.1-all.jar).
+[**jadx-headless-mcp 0.8.0**](https://github.com/1013503897/jadx-headless-mcp/releases/download/v0.8.0/jadx-headless-mcp-0.8.0-all.jar).
 Verify the downloaded JAR's SHA-256 against
 [REA's pinned release metadata](https://github.com/morluto/rea/blob/main/src/android/JadxRelease.ts)
 before using it. The following download and verification commands work for npm
@@ -157,43 +176,38 @@ On macOS or Linux, choose a destination and verify the pinned digest:
 ```sh
 mkdir -p "$HOME/.local/share/rea/android" &&
 cd "$HOME/.local/share/rea/android" &&
-curl -fL -o jadx-headless-mcp-0.7.1-all.jar https://github.com/1013503897/jadx-headless-mcp/releases/download/v0.7.1/jadx-headless-mcp-0.7.1-all.jar &&
+curl -fL -o jadx-headless-mcp-0.8.0-all.jar https://github.com/1013503897/jadx-headless-mcp/releases/download/v0.8.0/jadx-headless-mcp-0.8.0-all.jar &&
 if command -v sha256sum >/dev/null; then
-  echo '6e5eacf500b64292bfb73c49797c1958f6ee44646e43e868039ae7feb573ff75  jadx-headless-mcp-0.7.1-all.jar' | sha256sum -c -
+  echo '4b9a01c23845c123c217840182d2b5f2c26a7ca20dec3d08810b310fc80a2372  jadx-headless-mcp-0.8.0-all.jar' | sha256sum -c -
 else
-  echo '6e5eacf500b64292bfb73c49797c1958f6ee44646e43e868039ae7feb573ff75  jadx-headless-mcp-0.7.1-all.jar' | shasum -a 256 -c -
+  echo '4b9a01c23845c123c217840182d2b5f2c26a7ca20dec3d08810b310fc80a2372  jadx-headless-mcp-0.8.0-all.jar' | shasum -a 256 -c -
 fi &&
-export REA_JADX_MCP_JAR="$PWD/jadx-headless-mcp-0.7.1-all.jar"
+export REA_JADX_MCP_JAR="$PWD/jadx-headless-mcp-0.8.0-all.jar"
 ```
 
 On Windows, run the equivalent in PowerShell:
 
 ```powershell
-$jar = Join-Path $HOME '.local\share\rea\android\jadx-headless-mcp-0.7.1-all.jar'
+$jar = Join-Path $HOME '.local\share\rea\android\jadx-headless-mcp-0.8.0-all.jar'
 New-Item -ItemType Directory -Force (Split-Path $jar) | Out-Null
-Invoke-WebRequest -Uri 'https://github.com/1013503897/jadx-headless-mcp/releases/download/v0.7.1/jadx-headless-mcp-0.7.1-all.jar' -OutFile $jar
-if ((Get-FileHash -Algorithm SHA256 $jar).Hash.ToLowerInvariant() -ne '6e5eacf500b64292bfb73c49797c1958f6ee44646e43e868039ae7feb573ff75') { throw 'JADX JAR SHA-256 does not match REA pinned metadata' }
+Invoke-WebRequest -Uri 'https://github.com/1013503897/jadx-headless-mcp/releases/download/v0.8.0/jadx-headless-mcp-0.8.0-all.jar' -OutFile $jar
+if ((Get-FileHash -Algorithm SHA256 $jar).Hash.ToLowerInvariant() -ne '4b9a01c23845c123c217840182d2b5f2c26a7ca20dec3d08810b310fc80a2372') { throw 'JADX JAR SHA-256 does not match REA pinned metadata' }
 $env:REA_JADX_MCP_JAR = $jar
 ```
 
 REA runs its packaged Java metadata bridge in source-file mode against the
 unmodified engine JAR. REA does not install Java, an Android SDK, JADX, a device
-service or an emulator. Set the path in the shell or MCP server environment:
+service or an emulator. Set `REA_JADX_MCP_JAR` in the shell or MCP server
+environment, as above. To select an existing JDK rather than `java` on `PATH`,
+also set `JAVA_HOME=/absolute/path/existing-jdk`.
 
-```sh
-export REA_JADX_MCP_JAR=/absolute/path/jadx-headless-mcp-0.7.1-all.jar
-# Optional: select an existing JDK rather than java on PATH.
-export JAVA_HOME=/absolute/path/existing-jdk
-```
-
-On Windows x64, use a REA package with its matching bundled Windows native
-controls **including owned protocol stdin support**. This Windows boundary is
-new on repository main; an older released package can still reject this host.
-PowerShell accepts paths containing spaces without additional escaping
-inside these environment values:
+On Windows x64, use a REA package (6.2.0 or later) with its matching bundled
+Windows native controls **including owned protocol stdin support**. PowerShell
+accepts paths containing spaces without additional escaping inside these
+environment values:
 
 ```powershell
-$env:REA_JADX_MCP_JAR = 'D:\tools\jadx-headless-mcp-0.7.1-all.jar'
+$env:REA_JADX_MCP_JAR = 'D:\tools\jadx-headless-mcp-0.8.0-all.jar'
 $env:JAVA_HOME = 'D:\tools\jdk-21'
 rea inspect-android-package 'D:\targets\Example.apk'
 ```
@@ -217,7 +231,7 @@ metadata-bridge records covered macOS arm64/OpenJDK 21 and Windows x64/JDK 21;
 this protocol revision has not been rerun on those hosts or Linux/JDK 25.
 Windows x64 uses an owned Job Object with bidirectional stdio, atomic job
 assignment and kill-on-owner-close. Real Windows verification uses JDK 21 and
-the pinned JADX 0.7.1 JAR; see the real verification lane below.
+the pinned JADX 0.8.0 JAR; see the real verification lane below.
 
 ## Answer an analyst question
 
@@ -234,7 +248,12 @@ rea trace-android-references /path/Example.apk example.MainActivity --method-nam
 
 Equivalent MCP methods are `inspect_android_package`, `search_android_classes`,
 `inspect_android_class`, `inspect_android_method` and `trace_android_references`.
-Every request includes `path`. Class/method operations use `class_name`,
+Every request includes `path`. `search_android_classes` also accepts optional
+`limit` (`>= 1`, default 256) and `offset` (`>= 0`) pagination (CLI `--limit`
+and `--offset`), so large APKs stop JADX pagination early once the requested
+page is filled. A result that returns every match reports
+`coverage: "complete"`, and a page that omits matches reports
+`coverage: "partial"`. Class/method operations use `class_name`,
 `method_name` and optional `overload_index` as applicable. For example:
 
 ```json
@@ -248,6 +267,15 @@ Every request includes `path`. Class/method operations use `class_name`,
   }
 }
 ```
+
+For class searches, `offset` is the zero-based index among matches, and
+`limit` is the maximum number of matches to return. Pass `--offset` and
+`--limit` on the CLI or `offset` and `limit` in an MCP request. Omitting
+`limit` returns at most 256 matches; an empty query on a large APK lists tens
+of thousands of classes. `next_offset` is the offset of the next page, or null
+when no match follows this one. Keep the same APK and query when advancing to
+`next_offset`. A page reports `partial` when it omits matching rows, including
+earlier pages. `duplicate_names` counts occurrences within the returned page.
 
 Use `inspect_android_class` to choose an overload. REA rejects an ambiguous
 method request rather than silently selecting the first match. Method reference
@@ -273,6 +301,34 @@ inherited method lookup or possible runtime dispatch. Class-only queries and
 class/method inspection still require an APK definition; an external target has
 no invented body. Unknown class/method names remain input errors.
 
+Direct invoke sites retain exact DEX code-unit offsets separately from each
+containing node's unknown `dex_offset`. `direct_invokes_exhaustive: false`
+means instruction rows were bounded by the local bridge frame budget; `null`
+means the producer did not establish instruction coverage. Using-node totals
+and coverage do not imply complete instruction evidence.
+`direct_invokes_coverage` reports counts of using nodes with complete, partial,
+or unknown positions, plus the number of retained instruction sites. This
+aggregate makes position truncation visible without scanning every caller.
+
+A trace grows with the number of using nodes. An MCP call that omits
+`detail` returns the trace inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and can return a summary for larger traces. The summary includes the
+target, `total`, direct-invoke coverage and
+counts by kind, top class and package, with the 32 most referenced packages.
+Page the using nodes with
+`view: {kind: "android-references", facet: ...}`, in the call with
+`detail: "summary"` or later through `inspect_analysis_view`:
+
+- `top-classes`: distinct `top_class` names with their package and using-node
+  count, sorted by name.
+- `references`: using nodes with their `index`, and only the `fields` you name.
+
+Both filter by exact `kinds`, `packages` (the top class's name before its last
+dot) and `top_classes`. Use `packages: [""]` for classes in the unnamed
+package. A top class can itself be a nested synthetic class, so group by the
+name before the first `$` when you need outer classes.
+
 External prototype and caller metadata use a bridge-frame-derived representation
 allowance that reserves space for retained raw calls and CLI/MCP copies. Exhausting
 it returns a typed `resource_constraint`, rather than a truncated caller list
@@ -283,6 +339,8 @@ The bridge checks prototype expansion before copying descriptors or joining
 displayed signatures. It reuses one bounded prototype inventory for the exact
 class/method selection in the current APK session; replacing the session or
 selection invalidates that retained result.
+
+Each method in `inspect_android_class` and `inspect_android_method` reports `access_flags`: the subset of `abstract`, `bridge`, `native`, `static` and `synthetic` declared for that method, so native JNI entry points and compiler-generated methods are identifiable without decompiling each one. An empty list means none of those five flags is declared; visibility and other modifiers are not reported. Retained Evidence from before this field existed omits `access_flags`, which means the flags are unknown rather than empty.
 
 `inspect_android_class` also reports `dex_static_value` for each `static final`
 field whose class definition encodes a value in its DEX static values, so
@@ -305,8 +363,9 @@ overload even when Java code generation renames a method. If the selected Java
 body was omitted, including a method merged into a synthetic bridge, REA returns
 its original smali with the `java_body_unavailable` marker. The marker describes
 missing Java; it does not infer why the method was omitted or name a replacement.
-Unresolved or duplicate disassembly identities fail instead of attributing another
-method's instructions to the selection.
+If disassembly cannot establish one complete block for the selected method, the
+result keeps that method's identity and reports `body_status: "not_available"`
+with a `body_unavailable_reason`. Both `representation` and `source` are null.
 
 Native and abstract methods are identified from access flags
 captured before code generation. They report `body_status: "not_available"`, an
@@ -331,29 +390,63 @@ rea inspect-android-class /path/Example.apk a.b --mapping-path /path/mapping.txt
   --detail summary --evidence_output /tmp/class-evidence.json
 ```
 
-For agent workflows, select `detail: "summary"` on class and method inspection.
-It preserves the complete normalized member inventory or selected method body,
-including mapping annotations, while retaining duplicate raw provider calls in
-the complete parent Evidence. The reply links that parent's identity and digest;
-export it with `export_evidence_bundle` or read its summary again through
-`inspect_analysis_view`. CLI summaries require `--evidence_output` and return
-the portable bundle path. Omitted or `complete` detail preserves complete inline
-Evidence. Search and reference operations retain their existing contracts.
-Symbol summary views admit at most **1 MiB**, including view context. An admitted
-method's source can already consume that amount; a larger combined summary
-fails explicitly instead of silently truncating facts. MCP refusal includes
-the retained parent ID. Select complete detail, or inspect one method rather
-than a whole class, when the requested summary does not fit.
+Class and method inspection follow the same budget. With `detail` omitted,
+REA returns the result inline when it fits and can return a summary for
+larger results. A method summary is
+the selected body with its normalized facts and mapping annotations. A class
+summary counts methods, constructors, overloaded method names, fields, encoded
+static values and inner classes, lists overloaded method names with their
+overload counts, and keeps the mapping's identity and record counts.
+Page members with
+`view: {kind: "android-class", facet: ...}`, in the call with `detail: "summary"`
+or later through `inspect_analysis_view`:
 
-The mapping path must be absolute. Selectors still take the observed names, such as
+- `methods`: one row per overload. The row's `index` is its position in the
+  full methods array. Filter by exact `names`, `name_prefixes` or `constructors`.
+- `fields`: filter by `names`, `name_prefixes` or `static_values`.
+- `inner-classes`, and `mapping-symbols` for the selected mapping.
+
+To inspect an overload, use the row's `name` and `overload_index` together.
+For example, suppose a class lists `<init>`, `setup()`, `seek(int)` and
+`seek(long)` in that order. This view skips the constructor and starts at
+the second matching method.
+
+```json
+{
+  "kind": "android-class",
+  "facet": "methods",
+  "name_prefixes": ["se"],
+  "offset": 1,
+  "limit": 1
+}
+```
+
+The result is `seek(int)` with `index: 2` and `overload_index: 0`. Pass
+`seek --overload-index 0` to `inspect-android-method` for that APK and
+class. Using the view offset of 1 as the overload index would select
+`seek(long)`. To page to that row, keep the filter and use
+`coverage.next_offset`, which is 2 here.
+
+The reply links the complete parent's identity and digest; export it with
+`export_evidence_bundle`. CLI summaries require `--evidence_output` and return
+the portable bundle path. Symbol summary views admit at most **1 MiB**,
+including view context. An admitted method's source can already consume that
+amount; a larger summary fails explicitly instead of silently truncating facts.
+MCP refusal includes the retained parent ID; select complete detail when the
+requested summary does not fit.
+
+The mapping path must be absolute. Mapping records accept optional spacing
+around `->` and spaces or tabs between a member type and its name.
+Selectors still take the observed names, such as
 `a.b`, and observed rows are unchanged. The result adds one `mapping` block with
 the file's path, SHA-256 and size, the header values the file reports
 (`compiler`, `compiler_version`, `min_api`, `map_version`, `pg_map_id`,
 `pg_map_hash`), valid record counts and up to 16 malformed line samples. Its
 `symbols` list has one entry per observed class, inner class, method and field;
 `inspect_android_method` lists the class and the selected method. `coverage`
-counts each resolution status. With summary delivery, these unchanged facts are
-under the view's `summary` field; the view separately reports source coverage.
+counts each resolution status. A method summary keeps these facts under the
+view's `summary` field; a class summary pages its symbols with facet
+`mapping-symbols`.
 
 Lookups use the bridge's raw DEX names, not JADX display aliases such as a
 renamed reserved word. Each symbol resolves as:
@@ -410,6 +503,14 @@ original ZIP spelling. Omitted filters include all scoped facts; `[]` matches
 none. Class selection never narrows the global inventory used for table-class
 attribution.
 
+Only libraries inside the selected APK are examined. `native_inventory.manifest_splits`
+reports the root manifest's `android:requiredSplitTypes` and the
+`<application>` `android:isSplitRequired` flag, decoded without loading the APK.
+When the manifest requires splits, or those requirements cannot be read, native
+libraries may live in split APKs that were not examined: `library_inventory` is
+then `partial` with an unknown that says so, and a binding with no candidate is
+`unknown` rather than `unmatched`.
+
 Independent `declarations`, `libraries`, `candidates` and `bindings` collections
 have stable IDs and source ordinals. Candidates retain APK/library digests,
 ABI, function addresses and file offsets. Table candidates also retain section,
@@ -419,8 +520,11 @@ and their relocation sources. JNI exports follow the
 failed escaping does not acquire an invented export match. Tables require
 NUL-terminated [Modified UTF-8 strings](https://docs.oracle.com/en/java/javase/21/docs/specs/jni/types.html#modified-utf-8-strings),
 valid descriptors and executable load mappings. REL, RELA and RELR retain
-separate provenance; unsupported packed relocations and unresolved pointer
-spans stay explicit unknowns.
+separate provenance. RELR accepts standard and older Android dynamic tags. Android APS2-compressed REL/RELA records keep their logical
+`encoding` and add `packing: { format: "aps2", group_entry_index: ... }`;
+`record_file_offset` identifies the shared group header and the index identifies
+the member within it. APS1 and unresolved pointer spans stay explicit unknowns.
+APS2 uses the [shared ELF decode-work allowance](../native/native-initializers.md#paging-and-limits).
 
 A static `JNINativeMethod` entry names no class. Attribute it uniquely only
 when exactly one declaration in the complete recorded native inventory has
@@ -435,9 +539,11 @@ is `unknown`, never `unmatched`. ELF/ABI label mismatches preserve facts without
 asserting a binding. No result establishes library loading, runtime registration
 or method invocation.
 
-Summary returns the first 64 selected binding rows, their declaration/candidate
-closure and every selected library's identity, coverage and failure reason;
-counts and page coverage describe the full selected binding set. Selected
+Summary returns the first 16 selected binding rows, their declaration/candidate
+closure and the first 16 selected libraries' identity, coverage and failure
+reason, so a large APK's summary stays within the default agent result budget.
+Counts and page coverage describe the full selected binding set, and
+`library_coverage` says how many libraries the summary omits. Selected
 declaration IDs have separate preview coverage, so native declarations remain
 visible even when the APK has no bundled ABI libraries. Complete
 Evidence stays retained. Read exact fields or further pages without reopening
@@ -460,8 +566,12 @@ Collections also include `declarations`, `candidates` and `libraries`, with
 exact filters and batch lookup by declaration/candidate/library IDs. `row_index`
 is the original parent collection index; DEX and
 ZIP source ordinals stay separate. Complete detail returns the full report.
-CLI uses the same selection and delivery contracts. Its common one-shot
-default remains complete; summary delivery requires an explicit Evidence path:
+CLI uses the same selection and delivery contracts. One-shot CLI output returns
+complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and delivery facts for larger results, with a summary if it fits. Select
+`--detail complete` for
+the full report inline. Explicit `--detail summary` requires an Evidence path:
 
 ```sh
 rea inspect-android-jni-bindings /absolute/Example.apk \
@@ -545,10 +655,47 @@ and each upstream request and reply collected before the failure. Failed replies
 remain available even when their payload cannot be interpreted. Cancellation
 also stops target hashing before provider admission.
 
-These operations do not execute the APK or provide split APK/AAB handling,
+The JADX package, class, method and reference operations do not execute the APK
+or provide split APK/AAB handling,
 signature validation, full resource-table semantics, native-library analysis or
 Android runtime capture. An `.aab` suffix is a ZIP archive, not an APK, so
 Android tools and the application graph do not treat it as a standalone APK.
+JADX package, class, method, and reference operations also admit a ZIP root
+whose name does not already select another package family when the central
+directory lists a root `AndroidManifest.xml` or `classes*.dex` entry
+(`classes.dex`, `classes2.dex`, and further numbered members). The probe reads
+at most 8 MiB across all candidate central directories, in addition to the
+ZIP format's bounded end-record tail. It checks each candidate's fixed header
+before reading its directory prefix. A completely examined directory with
+neither entry stays `zip`. Unsupported, malformed, unreadable, or unexamined
+directory data leaves Android classification unknown and also keeps `zip`;
+this does not establish that Android entries are absent. Android operations
+then refuse that ZIP. Inspect its archive inventory, and use an `.apk` path
+only when it is independently known to be a standalone Android package.
+The caller's path is kept when content classification succeeds; renaming the
+file to `.apk` is not required. A selected `.aab` path stays a ZIP even when
+it is an alias to an extensionless file.
+An [Android library](https://developer.android.com/studio/projects/android-library#aar-contents)
+uses an `.aar` archive. Its required manifest alone keeps it in ZIP inventory.
+If `classes.jar` is present, extract that occurrence and inspect the JAR
+separately. Those class files are JVM bytecode.
+
+A root `classes.dex` or numbered DEX entry in an AAR selects the JADX
+workflow for package, class, method and reference requests. It does not
+change the archive inventory used by `project-android-application-graph`.
+For example, inspect an AAR containing `AndroidManifest.xml` and
+`classes2.dex`.
+
+```sh
+rea inspect-artifact library.aar --detail complete --json |
+  jq -r '.normalized_result.substeps[] | select(.operation == "inventory_artifact")
+    | .evidence.normalized_result.manifest.root_format'
+```
+
+The result is `zip`. Passing that inspection to the Android graph command
+returns `invalid_request` at `root_format`. For the application graph,
+inspect the standalone APK built with the library.
+
 Existing artifact inventory/extraction tools can supply archive evidence.
 Inventory records an APK root only for ZIP bytes whose name ends in `.apk`.
 The projection adds a limitation when no root `AndroidManifest.xml` was
@@ -556,28 +703,63 @@ observed, because such a ZIP may not be an APK. Nested members take a ZIP or
 ASAR family from their bytes; an unread member keeps an unknown format.
 Inventory keeps ZIP names that differ only in case and records that a
 case-insensitive destination cannot store both spellings. Extraction fails
-only when that destination directory cannot keep both names. Project that
-Evidence with the execution-free inventory tool:
+only when that destination directory cannot keep both names. Project the
+inspection with the CLI and `jq`. The `inventory_evidence` array takes complete
+Evidence objects:
 
 ```sh
-rea project-android-application-graph '{"inventory_evidence":[<inventory_artifact Evidence>]}'
+rea inspect-artifact Example.apk --detail complete --json > inspection.json
+jq -s '{inventory_evidence: .}' inspection.json > projection-input.json
+rea project-android-application-graph projection-input.json --json
 ```
+
+For MCP, call `inspect_artifact` with the package's absolute `path` and
+`detail: "summary"`. On the same connection, replace `ev_...` below with the
+summary's `normalized_result.parent_evidence_id`:
 
 ```json
 {
   "name": "project_android_application_graph",
   "arguments": {
-    "inventory_evidence": ["<inventory_artifact Evidence>"]
+    "inventory_evidence": [
+      { "kind": "retained-evidence", "evidence_id": "ev_..." }
+    ]
   }
 }
 ```
 
 The projection reports exact component paths and hashes, runtime-family hints,
-and path-based bridge hypotheses. File and slice occurrences supply component
-endpoints; directory trees and symlinks retain their identities in the source
-inventory without being classified as code files. It does not decode DEX or
-claim observed runtime calls. DEX/JVM runtime hints summarize the classified
-bytecode component lists. Framework hints match complete native library names,
+and path-based bridge hypotheses. Each native library includes its
+`abi_directory` from the stored path of a direct APK member named
+`lib/<abi>/<name>.so`. A null value means the member does not establish that
+directory. The field preserves the stored spelling. Inspect the binary to
+establish its machine architecture.
+
+When a projected `path` looks like a direct library but `abi_directory`
+is null, check the occurrence's `source_path` in the complete inventory.
+For example, two APKs can both show `lib/arm64-v8a/libsample.so` in the
+graph. A ZIP entry stored under that exact name reports `arm64-v8a`.
+An entry stored as `./lib/arm64-v8a/libsample.so` retains the leading
+`./` in `source_path` and reports null. The logical path drops the prefix,
+so splitting the graph path would assign the same ABI directory to both.
+
+File and slice occurrences supply component endpoints. Directory trees and
+symlinks retain their identities in
+the source inventory without being classified as code files.
+
+Check each component's `format` before interpreting `runtime_families`.
+For example, package the same Java class as `assets/misnamed.dex` and
+`assets/extra.bin`. Both paths appear in `components.jvm_classes` with
+`format: "jvm-class"` and the same SHA-256. Neither appears in
+`components.dex`. The observed class format takes precedence over the
+`.dex` suffix.
+
+If both entries contain ordinary text instead, the `.dex` path alone can
+put a row with `format: "file"` in `components.dex` and add the
+`dalvik-art` runtime hint. The projection does not decode DEX or establish
+which code ran.
+
+Framework hints match complete native library names,
 such as
 `libreactnativejni.so`, `libreactnative.so`, `libhermes.so`,
 `libhermes_executor.so`, `libflutter.so`, and `libunity.so`; unrelated names
@@ -664,9 +846,13 @@ uses native memory. A typed JVM memory allocation failure during APK loading
 reports `resource_constraint` with the observed maximum heap in bytes. Known
 heap failures name `REA_JADX_HEAP_MIB` in remediation; other memory regions
 remain unknown. A healthy doctor configuration check does not establish that
-any particular APK fits. Failures before the bridge can report a typed result
-and upstream errors from other operations retain their existing diagnostics;
-error text alone does not establish memory exhaustion.
+any particular APK fits. If the launcher stops before the bridge answers and
+its retained stderr carries HotSpot's `java.lang.OutOfMemoryError: Java heap
+space` or `GC overhead limit exceeded`, REA reports `resource_constraint` with
+`observed_max_heap_bytes: null`, since no runtime fact measured the heap, and
+the same `REA_JADX_HEAP_MIB` remediation. Other failures before the bridge can
+report a typed result and upstream errors from other operations retain their
+existing diagnostics; error text alone does not establish memory exhaustion.
 
 Independent REA instances have independent queues. Whole
 operations have a **120-second** execution deadline by default, starting after
@@ -687,7 +873,7 @@ bounds each upstream call. Timeout recovery reports the effective milliseconds
 and range, with `details.limit` identifying the runtime setting. An invalid
 provider-local launch value can also be repaired by a runtime override; reset
 exposes that invalid launch value again. See the
-[settings design](../../design/limits-and-recovery.md#invalid-launch-configuration).
+[analysis settings and recovery](../../reference/limits-and-recovery.md#invalid-launch-configuration).
 A passing JADX configuration check in `rea doctor` reports its launch-derived
 `operation_timeout_ms`; it does not inspect another running server's overrides. Explicit
 cancellation still ends the operation immediately, and partial observations
@@ -731,7 +917,7 @@ Download the explicit public fixtures once; this installs no tools:
 
 ```sh
 npm run fixtures:android
-export REA_JADX_MCP_JAR="$PWD/_reference/apk-integration/jadx-headless-mcp-0.7.1-all.jar"
+export REA_JADX_MCP_JAR="$PWD/_reference/apk-integration/jadx-headless-mcp-0.8.0-all.jar"
 export REA_ANDROID_TEST_APK="$PWD/_reference/apk-integration/ApiDemos-debug.apk"
 npm run verify:android
 ```
@@ -762,13 +948,3 @@ refuses to overwrite a different existing file. APK/JAR files live under ignored
 `_reference/` and are excluded from package contents. The lane exercises actual
 REA CLI and MCP results with the real engine, separately from synthetic protocol
 regressions. It needs no Gradle build, emulator, Android SDK or Ghidra.
-
-Direct invoke sites retain exact DEX code-unit offsets separately from each
-containing node's unknown `dex_offset`. `direct_invokes_exhaustive: false`
-means instruction rows were bounded by the local bridge frame budget; `null`
-means the producer did not establish instruction coverage. Using-node totals
-and coverage do not imply complete instruction evidence.
-`direct_invokes_coverage` reports counts of using nodes with complete, partial,
-or unknown positions, plus the number of retained instruction sites. This
-aggregate makes position truncation visible without scanning every caller;
-older retained Evidence may omit it, which means the aggregate was unexamined.

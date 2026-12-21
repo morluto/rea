@@ -1,7 +1,5 @@
-import {
-  NATIVE_OBSERVATION_OPERATIONS,
-  containingProcedureResolutionSchema,
-} from "../native/nativeObservation.js";
+import { containingProcedureResolutionSchema } from "../native/nativeObservation.js";
+import { NATIVE_OBSERVATION_OPERATIONS } from "../native/nativeOperations.js";
 import { z } from "zod";
 import { digestSchema } from "../digests.js";
 import { evidenceSchema } from "../evidence.js";
@@ -10,7 +8,7 @@ import {
   partialRelationshipCoverageSchema,
   unknownRelationshipCoverageSchema,
 } from "../relationshipCoverage.js";
-import { analysisErrorProjectionSchema } from "../../contracts/errorSchemas.js";
+import { analysisErrorProjectionSchema } from "../analysisErrorProjectionSchema.js";
 
 export const nativeObservationOperationSchema = z.enum(
   NATIVE_OBSERVATION_OPERATIONS,

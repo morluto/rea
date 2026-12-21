@@ -1,12 +1,10 @@
+import { expectInvalidInspectionInputs } from "../../../tests/support/expectInvalidInspectionInputs.js";
 import { expect, it } from "vitest";
 import { BeamService } from "./BeamService.js";
 import { ERLANG_BEAM_PROVIDER_IDENTITY } from "../../erlang/ErlangBeamProviderIdentity.js";
 import type { ErlangBeam } from "../../domain/erlang/beam.js";
 import { ok } from "../../domain/result.js";
-import {
-  AnalysisCancelledError,
-  AnalysisInputError,
-} from "../../domain/analysisErrorCore.js";
+import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
 
 const identity = ERLANG_BEAM_PROVIDER_IDENTITY;
 const report: ErlangBeam = {
@@ -24,41 +22,22 @@ const report: ErlangBeam = {
   lambdas: null,
   code: null,
   module: null,
-  coverage: { status: "complete", examined_chunks: 0, atoms: 0 },
+  coverage: {
+    status: "complete",
+    examined_chunks: 0,
+    atoms: 0,
+    trailing_bytes: 0,
+  },
   limitations: ["No atom table was present."],
 };
 
-it("rejects a relative path and extra arguments before reading", async () => {
-  let calls = 0;
-  const service = new BeamService({
-    close: async () => {},
-    identity,
-    inspect: () => {
-      calls += 1;
-      return Promise.resolve(ok(report));
-    },
-  });
-  const relative = await service.inspect({ path: "app.beam" });
-  const extra = await service.inspect({
-    path: report.artifact.path,
-    extra: true,
-  });
-  const nul = await service.inspect({ path: "/artifacts/app\0.beam" });
-  expect(relative.ok).toBe(false);
-  expect(extra.ok).toBe(false);
-  expect(nul.ok).toBe(false);
-  if (!relative.ok)
-    expect(relative.error).toMatchObject({
-      _tag: "AnalysisInputError",
-      issues: [{ path: ["path"] }],
-    });
-  if (!extra.ok) expect(extra.error).toBeInstanceOf(AnalysisInputError);
-  if (!nul.ok)
-    expect(nul.error).toMatchObject({
-      _tag: "AnalysisInputError",
-      issues: [{ path: ["path"] }],
-    });
-  expect(calls).toBe(0);
+it("rejects relative paths, extra arguments, and NUL paths before reading", async () => {
+  await expectInvalidInspectionInputs(
+    report,
+    "app.beam",
+    (inspect) => new BeamService({ close: async () => {}, identity, inspect }),
+    "/artifacts/app\0.beam",
+  );
 });
 
 it("discards an observation if the caller cancels while the provider completes", async () => {

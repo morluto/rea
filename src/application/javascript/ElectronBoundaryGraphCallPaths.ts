@@ -1,3 +1,4 @@
+import { appendToMapList } from "../../domain/appendToMapList.js";
 import { javascriptSourceRangeKey } from "../../domain/javascript/javascriptSourceCoordinates.js";
 import type { ApplicationNode } from "../../domain/javascript/javascriptApplicationGraphSchemas.js";
 import { IPC_COVERAGE_LIMITED_PAIRING_BASIS } from "../../domain/javascript/javascriptApplicationGraphSchemas.js";
@@ -10,11 +11,12 @@ import type {
 } from "./ElectronBoundaryAnalysis.js";
 import {
   addElectronInferenceEdge,
+  ELECTRON_CANDIDATE_LIMITATION,
   electronFindingSourceNode,
+  electronGraphFiles,
 } from "./ElectronBoundaryGraphContext.js";
 import {
   artifactLocalIdentity,
-  javascriptAnalysisCoverage,
   type JavaScriptArtifactGraphContext,
   type JavaScriptArtifactGraphCoverage,
 } from "./JavaScriptArtifactGraphContext.js";
@@ -27,15 +29,12 @@ interface ProjectedPath {
   readonly nodes: readonly ApplicationNode[];
 }
 
-/** Retain context-specific wrapper paths, then join only unique IPC records. */
 export const addElectronCallPaths = (
   context: JavaScriptArtifactGraphContext,
   ipc: ElectronIpcContext,
 ): void => {
   const projected: ProjectedPath[] = [];
-  for (const { file, javascript } of context.analysis.files) {
-    if (javascript === null) continue;
-    const coverage = javascriptAnalysisCoverage(javascript);
+  for (const { file, javascript, coverage } of electronGraphFiles(context)) {
     for (const path of javascript.electron.call_paths ?? []) {
       const pathId = electronCallPathId(file.path, path);
       const nodes = path.steps.map((step, index) =>
@@ -64,6 +63,9 @@ export const addElectronCallPaths = (
                 module_runtime: step.module_runtime,
                 conditions: path.conditions,
                 resolution: "candidate",
+                ...(path.loader_authority === "candidate"
+                  ? { loader_authority: "candidate" }
+                  : {}),
               },
               evidence: staticInferenceEvidence({
                 sha256: file.sha256,
@@ -71,8 +73,14 @@ export const addElectronCallPaths = (
                 range: step.location,
                 operation: "substitute-electron-wrapper",
                 coverage,
+                ...(path.loader_authority === "candidate"
+                  ? { confidence: "low" as const }
+                  : {}),
                 limitations: [
                   "Lexical wrapper substitution is a static candidate; guards, runtime overrides and execution remain unverified.",
+                  ...(path.loader_authority === "candidate"
+                    ? [ELECTRON_CANDIDATE_LIMITATION]
+                    : []),
                 ],
               }),
             },
@@ -82,12 +90,7 @@ export const addElectronCallPaths = (
       const first = nodes[0],
         entry = path.steps[0];
       const owner = entry
-        ? electronFindingSourceNode(
-            context,
-            file,
-            entry.module_key,
-            entry.module_runtime ?? undefined,
-          )
+        ? electronFindingSourceNode(context, file, entry)
         : undefined;
       if (first && entry && owner)
         addElectronInferenceEdge(context, {
@@ -98,6 +101,7 @@ export const addElectronCallPaths = (
           coverage,
           relation: "contains",
           operation: "locate-electron-wrapper-path",
+          loaderAuthority: path.loader_authority,
           properties: {
             path_id: pathId,
             entry: path.entry,
@@ -123,6 +127,7 @@ export const addElectronCallPaths = (
             ? "maps_to"
             : "calls",
           operation: "trace-electron-wrapper-path",
+          loaderAuthority: path.loader_authority,
           properties: {
             path_id: pathId,
             entry: path.entry,
@@ -138,6 +143,7 @@ export const addElectronCallPaths = (
       projected.push({ file, path, coverage, nodes });
     }
   }
+  const projectedByKey = indexProjectedPaths(projected);
   const wrapperCandidates = [
     ...ipc.pairings.map((pairing) => ({ ...pairing, coverageLimited: false })),
     ...ipc.states.flatMap(({ transmission, coverageLimitedCandidate }) =>
@@ -153,14 +159,23 @@ export const addElectronCallPaths = (
     ),
   ];
   for (const { transmission, handler, coverageLimited } of wrapperCandidates) {
-    const sources = projected.filter(
-      (p) => p.path.entry_kind === "bridge-member" && matches(p, transmission),
+    const sources = lookupProjectedPaths(
+      projectedByKey,
+      "bridge-member",
+      transmission,
     );
-    const targets = projected.filter(
-      (p) => p.path.entry_kind === "ipc-handler" && matches(p, handler),
+    const targets = lookupProjectedPaths(
+      projectedByKey,
+      "ipc-handler",
+      handler,
     );
     for (const from of sources)
       for (const to of targets) {
+        if (
+          from.path.loader_authority === "candidate" ||
+          to.path.loader_authority === "candidate"
+        )
+          continue;
         const source = from.nodes.at(-1),
           target = to.nodes[0];
         if (!source || !target) continue;
@@ -194,6 +209,53 @@ export const addElectronCallPaths = (
         });
       }
   }
+};
+
+type ProjectedPathIndex = Readonly<
+  Record<
+    "bridge-member" | "ipc-handler",
+    ReadonlyMap<string, ReadonlyMap<string, readonly ProjectedPath[]>>
+  >
+>;
+
+const indexProjectedPaths = (
+  projected: readonly ProjectedPath[],
+): ProjectedPathIndex => {
+  const indexed: Record<
+    "bridge-member" | "ipc-handler",
+    Map<string, Map<string, ProjectedPath[]>>
+  > = {
+    "bridge-member": new Map(),
+    "ipc-handler": new Map(),
+  };
+  for (const entry of projected) {
+    const { entry_kind: entryKind, channel } = entry.path;
+    if (
+      channel === null ||
+      (entryKind !== "bridge-member" && entryKind !== "ipc-handler")
+    )
+      continue;
+    let byChannel = indexed[entryKind].get(entry.file.path);
+    if (byChannel === undefined) {
+      byChannel = new Map();
+      indexed[entryKind].set(entry.file.path, byChannel);
+    }
+    appendToMapList(byChannel, channel, entry);
+  }
+  return indexed;
+};
+
+const lookupProjectedPaths = (
+  indexed: ProjectedPathIndex,
+  entryKind: "bridge-member" | "ipc-handler",
+  record: ElectronIpcRecord,
+): ProjectedPath[] => {
+  const channel = record.finding.channel;
+  if (channel === null) return [];
+  const candidates = indexed[entryKind].get(record.file.path)?.get(channel);
+  return candidates === undefined
+    ? []
+    : candidates.filter((entry) => matches(entry, record));
 };
 
 const matches = (

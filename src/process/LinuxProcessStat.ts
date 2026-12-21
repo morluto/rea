@@ -1,23 +1,19 @@
 import type { ProcessLifecycle } from "./ProcessLifecycle.js";
 
-/** Native process facts parsed from one Linux `/proc/<pid>/stat` record. */
+const PF_EXITING = 0x00000004;
+const PF_KTHREAD = 0x00200000;
+
 export interface LinuxProcessStat {
   readonly pid: number;
-  /** The kernel's short command name (comm), possibly truncated; display only. */
   readonly name: string;
   readonly startTime: string;
   readonly lifecycle: ProcessLifecycle | undefined;
   readonly parentPid: number;
   readonly processGroupId: number;
   readonly sessionId: number;
+  readonly kernelThread: boolean | undefined;
 }
 
-/**
- * Parse the changing command field by its final `)`, then validate the native
- * identity and relation fields. Zero is valid for the native group/session
- * facts; -1 for group/session means lock_task_sighand could not supply them
- * during teardown. Preserve these sentinels separately from the start identity.
- */
 export const parseLinuxProcessStat = (
   value: string,
 ): LinuxProcessStat | undefined => {
@@ -63,13 +59,14 @@ export const parseLinuxProcessStat = (
   )
     return undefined;
 
-  // Field 9 is task flags. PF_EXITING can precede state Z and procfs token
-  // access can already fail during that interval. Neither proves terminal exit.
   const flagsText = fields[6];
   const flags =
     flagsText !== undefined && /^\d+$/u.test(flagsText)
       ? Number(flagsText)
       : Number.NaN;
+  const kernelThread = Number.isSafeInteger(flags)
+    ? (flags & PF_KTHREAD) !== 0
+    : undefined;
   const lifecycle: ProcessLifecycle | undefined =
     state === "Z"
       ? "zombie"
@@ -77,7 +74,7 @@ export const parseLinuxProcessStat = (
         ? "dead"
         : !Number.isSafeInteger(flags)
           ? undefined
-          : (flags & 0x00000004) !== 0
+          : (flags & PF_EXITING) !== 0
             ? "exiting"
             : "non-zombie";
 
@@ -89,5 +86,6 @@ export const parseLinuxProcessStat = (
     parentPid,
     processGroupId,
     sessionId,
+    kernelThread,
   };
 };

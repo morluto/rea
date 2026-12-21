@@ -6,9 +6,14 @@ import {
 import { isTypeOnlyExportDeclaration } from "./javascriptModuleDeclaration.js";
 import {
   javaScriptRuntimeContext,
+  javaScriptStrictnessAt,
   javaScriptThisOwner,
 } from "./javascriptSourceParser.js";
 import { semanticPropertyReadSources } from "./javascriptSemanticIterationSources.js";
+import {
+  isSemanticDirectEvalSite,
+  semanticGlobalCodeSites,
+} from "./javascriptSemanticEffectRecord.js";
 
 import {
   delayedInstanceFieldValue,
@@ -36,7 +41,7 @@ import {
 } from "./javascriptSemanticState.js";
 
 interface StatementPosition {
-  readonly body: readonly t.Statement[];
+  readonly owner: t.Program | t.BlockStatement;
   readonly index: number;
   readonly declaratorIndex: number;
 }
@@ -44,6 +49,7 @@ interface StatementPosition {
 interface BindingReadPosition {
   readonly position: StatementPosition | null;
   readonly repeatingLoop: t.Loop | undefined;
+  readonly initializer?: t.VariableDeclarator;
 }
 
 interface ExpressionSiblings {
@@ -58,12 +64,6 @@ interface ExpressionAncestry {
   readonly siblings: WeakMap<t.Node, ExpressionSiblings | null>;
 }
 
-/**
- * Initializer positions depend only on a node and its parent map, which one
- * analysis builds once and never changes. Different mutations and initializers
- * re-derive the same positions along shared ancestry, so retain the first
- * result for as long as its parent map is reachable.
- */
 interface InitializerPositionCache {
   readonly direct: WeakMap<t.Node, StatementPosition | null>;
   readonly topLevel: WeakMap<t.Node, StatementPosition | null>;
@@ -72,10 +72,7 @@ interface InitializerPositionCache {
   readonly read: WeakMap<t.Node, BindingReadPosition>;
   readonly enclosingFunction: WeakMap<t.Node, t.Function | null>;
   readonly functionPosition: WeakMap<t.Function, StatementPosition | null>;
-  readonly statementIndices: WeakMap<
-    readonly t.Statement[],
-    ReadonlyMap<t.Statement, number>
-  >;
+  readonly listIndices: WeakMap<readonly t.Node[], ReadonlyMap<t.Node, number>>;
   readonly moduleFunctionReads: WeakMap<
     readonly t.Statement[],
     {
@@ -90,8 +87,6 @@ interface InitializerPositionCache {
     t.Node,
     ReadonlyMap<t.Node, number> | null
   >;
-  // One source context bounds retained ancestry facts to O(AST), even when
-  // an expression contains many distinct writes. Reuse its descendant paths.
   expressionAncestry: ExpressionAncestry | undefined;
 }
 
@@ -113,13 +108,47 @@ const initializerPositionCache = (
     read: new WeakMap(),
     enclosingFunction: new WeakMap(),
     functionPosition: new WeakMap(),
-    statementIndices: new WeakMap(),
+    listIndices: new WeakMap(),
     moduleFunctionReads: new WeakMap(),
     evaluationChildren: new WeakMap(),
     expressionAncestry: undefined,
   };
   initializerPositionCaches.set(parents, created);
   return created;
+};
+
+type StatementPositionResolver = (
+  node: t.Node,
+  parents: WeakMap<t.Node, t.Node>,
+) => StatementPosition | null;
+
+const cachedStatementPosition =
+  (
+    mode: "topLevel" | "direct" | "mutation" | "reference",
+    compute: StatementPositionResolver,
+  ): StatementPositionResolver =>
+  (node, parents) => {
+    const cache = initializerPositionCache(parents)[mode];
+    const cached = cache.get(node);
+    if (cached !== undefined) return cached;
+    const position = compute(node, parents);
+    cache.set(node, position);
+    return position;
+  };
+
+const siblingIndex = (
+  node: t.Node,
+  siblings: readonly t.Node[],
+  parents: WeakMap<t.Node, t.Node>,
+): number => {
+  if (siblings.length <= 1) return siblings[0] === node ? 0 : -1;
+  const cache = initializerPositionCache(parents).listIndices;
+  let indices = cache.get(siblings);
+  if (indices === undefined) {
+    indices = new Map(siblings.map((entry, index) => [entry, index]));
+    cache.set(siblings, indices);
+  }
+  return indices.get(node) ?? -1;
 };
 
 const statementPosition = (
@@ -136,21 +165,15 @@ const statementPosition = (
       : statement;
   const parent = parents.get(enclosing);
   if (!t.isProgram(parent) && !t.isBlockStatement(parent)) return null;
-  const cache = initializerPositionCache(parents).statementIndices;
-  let positions = cache.get(parent.body);
-  if (positions === undefined) {
-    positions = new Map(parent.body.map((entry, index) => [entry, index]));
-    cache.set(parent.body, positions);
-  }
-  const index = positions.get(enclosing) ?? -1;
+  const index = siblingIndex(enclosing, parent.body, parents);
   return index < 0
     ? null
     : {
-        body: parent.body,
+        owner: parent,
         index,
         declaratorIndex:
           t.isVariableDeclaration(statement) && declarator !== undefined
-            ? statement.declarations.indexOf(declarator)
+            ? siblingIndex(declarator, statement.declarations, parents)
             : -1,
       };
 };
@@ -159,13 +182,20 @@ const positionPrecedes = (
   left: StatementPosition,
   right: StatementPosition,
 ): boolean =>
-  left.body === right.body &&
+  left.owner === right.owner &&
   (left.index < right.index ||
     (left.index === right.index &&
       left.declaratorIndex >= 0 &&
       left.declaratorIndex < right.declaratorIndex));
 
-/** Statement position of a node evaluated once by the program, outside loops and functions. */
+const sameStatementPosition = (
+  left: StatementPosition,
+  right: StatementPosition,
+): boolean =>
+  left.owner === right.owner &&
+  left.index === right.index &&
+  left.declaratorIndex === right.declaratorIndex;
+
 const computeTopLevelStatementPosition = (
   node: t.Node | undefined,
   parents: WeakMap<t.Node, t.Node>,
@@ -194,22 +224,16 @@ const computeTopLevelStatementPosition = (
   return null;
 };
 
-// Effect ordering asks for the same capture and effect positions once per
-// candidate record, so a growing record set would repeat each ancestry walk.
+const cachedTopLevelStatementPosition = cachedStatementPosition(
+  "topLevel",
+  computeTopLevelStatementPosition,
+);
 const topLevelStatementPosition = (
   node: t.Node | undefined,
   parents: WeakMap<t.Node, t.Node>,
-): StatementPosition | null => {
-  if (node === undefined) return null;
-  const cache = initializerPositionCache(parents);
-  const cached = cache.topLevel.get(node);
-  if (cached !== undefined) return cached;
-  const computed = computeTopLevelStatementPosition(node, parents);
-  cache.topLevel.set(node, computed);
-  return computed;
-};
+): StatementPosition | null =>
+  node === undefined ? null : cachedTopLevelStatementPosition(node, parents);
 
-/** Order effects only in a non-repeating top-level activation. */
 export const semanticTopLevelEffectFollowsCapture = (
   capture: t.Node,
   effect: t.Node | undefined,
@@ -219,33 +243,75 @@ export const semanticTopLevelEffectFollowsCapture = (
   const after = topLevelStatementPosition(effect, parents);
   if (before === null || after === null) return false;
   if (positionPrecedes(before, after)) return true;
-  if (
-    before.body !== after.body ||
-    before.index !== after.index ||
-    before.declaratorIndex !== after.declaratorIndex
-  )
-    return false;
-  return expressionEvaluationOrder(capture, effect, parents) === "before";
+  return (
+    sameStatementPosition(before, after) &&
+    expressionEvaluationOrder(capture, effect, parents) === "before"
+  );
 };
 
-const scopeExitMarkers = new WeakMap<t.Node, t.EmptyStatement>();
-const scopeExitOwners = new WeakMap<t.Node, t.Node>();
+const scopeEffectMarkers = {
+  acquire: new WeakMap<t.Node, t.EmptyStatement>(),
+  exit: new WeakMap<t.Node, t.EmptyStatement>(),
+};
+const scopeEffectOwners = new WeakMap<
+  t.Node,
+  {
+    readonly scope: t.Node;
+    readonly positionOwner: t.Node;
+    readonly phase: "acquire" | "exit";
+  }
+>();
 
-/** A derived scope-end effect keeps disposal separate from initializer evaluation. */
-export const semanticScopeExitEffect = (scope: t.Node): t.Node => {
-  const cached = scopeExitMarkers.get(scope);
+const semanticScopeEffect = (
+  scope: t.Node,
+  positionOwner: t.Node,
+  phase: "acquire" | "exit",
+): t.Node => {
+  const markers = scopeEffectMarkers[phase];
+  const cached = markers.get(scope);
   if (cached !== undefined) return cached;
   const marker = t.emptyStatement();
-  if (scope.end !== undefined) {
-    marker.start = scope.end;
-    marker.end = scope.end;
+  const boundary = phase === "acquire" ? "start" : "end";
+  if (scope[boundary] !== undefined) {
+    marker.start = scope[boundary];
+    marker.end = scope[boundary];
   }
   if (scope.loc != null)
-    marker.loc = { ...scope.loc, start: scope.loc.end, end: scope.loc.end };
-  scopeExitMarkers.set(scope, marker);
-  scopeExitOwners.set(marker, scope);
+    marker.loc = {
+      ...scope.loc,
+      start: scope.loc[boundary],
+      end: scope.loc[boundary],
+    };
+  markers.set(scope, marker);
+  scopeEffectOwners.set(marker, { scope, positionOwner, phase });
   return marker;
 };
+
+export const semanticScopeExitEffect = (
+  scope: t.Node,
+  positionOwner = scope,
+): t.Node => semanticScopeEffect(scope, positionOwner, "exit");
+
+export const semanticArrayPatternAcquisitionEffect = (
+  scope: t.ArrayPattern,
+  positionOwner: t.Node | undefined,
+): t.Node => semanticScopeEffect(scope, positionOwner ?? scope, "acquire");
+
+export const semanticArrayPatternCloseScope = (
+  effect: t.Node | undefined,
+): t.ArrayPattern | undefined => {
+  const owner =
+    effect === undefined ? undefined : scopeEffectOwners.get(effect);
+  return owner?.phase === "exit" && t.isArrayPattern(owner.scope)
+    ? owner.scope
+    : undefined;
+};
+
+export const isSemanticArrayPatternEffect = (
+  effect: t.Node | undefined,
+): boolean =>
+  effect !== undefined &&
+  t.isArrayPattern(scopeEffectOwners.get(effect)?.scope);
 
 const withinScopeExit = (
   reference: t.Node,
@@ -273,22 +339,26 @@ const withinScopeExit = (
   return false;
 };
 
-/** Include expression order when a write operation contains the read site. */
 export const semanticEffectFollowsReference = (
   reference: t.Node,
   effect: t.Node | undefined,
   parents: WeakMap<t.Node, t.Node>,
 ): boolean => {
   if (reference === effect) return false;
-  const exit = effect === undefined ? undefined : scopeExitOwners.get(effect);
+  const exit = effect === undefined ? undefined : scopeEffectOwners.get(effect);
   if (exit !== undefined) {
-    if (withinScopeExit(reference, exit, parents)) return true;
-    effect = exit;
+    if (
+      (exit.phase === "exit" || reference === exit.scope) &&
+      withinScopeExit(reference, exit.scope, parents)
+    )
+      return true;
+    effect = exit.scope;
   }
   let current: t.Node | undefined = reference;
   let child: t.Node | undefined;
   while (current !== undefined && current !== effect) {
-    if (t.isFunction(current)) break;
+    if (t.isFunction(current) || delayedInstanceFieldValue(current, child))
+      break;
     child = current;
     current = parents.get(current);
   }
@@ -332,12 +402,12 @@ export const semanticEffectTiming = (
   state: JavaScriptSemanticAnalysisState,
 ): JavaScriptSemanticEffectTiming => {
   if (effect === undefined) return "unknown";
-  const exit = scopeExitOwners.get(effect);
+  const exit = scopeEffectOwners.get(effect);
   if (exit !== undefined) {
-    if (withinScopeExit(site, exit, state.parentsByNode)) return "after";
-    effect = exit;
+    if (withinScopeExit(site, exit.scope, state.parentsByNode))
+      return exit.phase === "exit" || site === exit.scope ? "after" : "before";
+    effect = exit.scope;
   }
-  // Invocation receives arguments after their values have been selected.
   if (
     site === effect &&
     (t.isCallExpression(site) ||
@@ -354,17 +424,9 @@ export const semanticEffectTiming = (
     if (cardinality === "empty") return "after";
     if (cardinality === "nonempty") {
       const loopParent = state.parentsByNode.get(loop);
-      const crossesFunction = (node: t.Node): boolean => {
-        let current: t.Node | undefined = node;
-        while (current !== undefined) {
-          if (t.isFunction(current)) return true;
-          current = state.parentsByNode.get(current);
-        }
-        return false;
-      };
       if (
         loopParent === state.program &&
-        !crossesFunction(site) &&
+        runsInProgramActivation(site, state.program, state.parentsByNode) &&
         typeof loop.start === "number" &&
         typeof loop.end === "number" &&
         typeof site.start === "number"
@@ -381,21 +443,43 @@ export const semanticEffectTiming = (
   return "unknown";
 };
 
+const runsInProgramActivation = (
+  node: t.Node,
+  program: t.Node,
+  parents: WeakMap<t.Node, t.Node>,
+): boolean => {
+  let child: t.Node | undefined;
+  for (
+    let current: t.Node | undefined = node;
+    current !== undefined && current !== program;
+    current = parents.get(current)
+  ) {
+    if (t.isFunction(current) || delayedInstanceFieldValue(current, child))
+      return false;
+    child = current;
+  }
+  return true;
+};
+
 const semanticEnclosingIteration = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
 ): t.ForInStatement | t.ForOfStatement | undefined => {
-  let current: t.Node | undefined = node;
-  while (current !== undefined) {
+  let child: t.Node | undefined;
+  for (
+    let current: t.Node | undefined = node;
+    current !== undefined;
+    current = state.parentsByNode.get(current)
+  ) {
     if (t.isForInStatement(current) || t.isForOfStatement(current))
       return current;
-    if (t.isFunction(current)) return undefined;
-    current = state.parentsByNode.get(current);
+    if (t.isFunction(current) || delayedInstanceFieldValue(current, child))
+      return undefined;
+    child = current;
   }
   return undefined;
 };
 
-/** Memoize descendant paths toward the currently compared source expression. */
 const expressionSiblings = (
   earlier: t.Node,
   later: t.Node,
@@ -442,7 +526,6 @@ const expressionSiblings = (
   return result;
 };
 
-/** Index existing child arrays once; wide literals/calls need no repeated copies. */
 const expressionChildIndices = (
   node: t.Node,
   parents: WeakMap<t.Node, t.Node>,
@@ -452,8 +535,10 @@ const expressionChildIndices = (
   if (cached !== undefined) return cached;
   const children = ((): readonly (t.Node | null)[] | null => {
     if (t.isSequenceExpression(node)) return node.expressions;
-    if (t.isArrayExpression(node)) return node.elements;
-    if (t.isObjectExpression(node)) return node.properties;
+    if (t.isArrayExpression(node) || t.isArrayPattern(node))
+      return node.elements;
+    if (t.isObjectExpression(node) || t.isObjectPattern(node))
+      return node.properties;
     if (t.isObjectProperty(node))
       return node.computed ? [node.key, node.value] : [node.value];
     if (
@@ -487,7 +572,6 @@ const expressionChildIndices = (
   return indices;
 };
 
-/** Unproved ordering stays distinct from proof that a write follows the read. */
 const expressionEvaluationOrder = (
   earlier: t.Node,
   later: t.Node | undefined,
@@ -508,10 +592,10 @@ const expressionEvaluationOrder = (
   return earlierIndex < laterIndex ? "before" : "after";
 };
 
-const computeDirectInitializerPosition = (
-  node: t.Node,
-  parents: WeakMap<t.Node, t.Node>,
-): StatementPosition | null => {
+const computeDirectInitializerPosition: StatementPositionResolver = (
+  node,
+  parents,
+) => {
   if (t.isClassDeclaration(node) && node.id !== null)
     return statementPosition(node, parents);
   if (
@@ -530,29 +614,24 @@ const computeDirectInitializerPosition = (
   if (
     t.isAssignmentExpression(parent) &&
     parent.right === node &&
-    t.isIdentifier(parent.left)
+    (t.isIdentifier(parent.left) ||
+      (parent.operator === "=" &&
+        (t.isObjectPattern(parent.left) || t.isArrayPattern(parent.left))))
   ) {
     return directMutationPosition(parent, parents);
   }
   return null;
 };
 
-const directInitializerPosition = (
-  node: t.Node,
-  parents: WeakMap<t.Node, t.Node>,
-): StatementPosition | null => {
-  const cache = initializerPositionCache(parents);
-  const cached = cache.direct.get(node);
-  if (cached !== undefined) return cached;
-  const computed = computeDirectInitializerPosition(node, parents);
-  cache.direct.set(node, computed);
-  return computed;
-};
+const directInitializerPosition = cachedStatementPosition(
+  "direct",
+  computeDirectInitializerPosition,
+);
 
-const computeDirectMutationPosition = (
-  node: t.Node,
-  parents: WeakMap<t.Node, t.Node>,
-): StatementPosition | null => {
+const computeDirectMutationPosition: StatementPositionResolver = (
+  node,
+  parents,
+) => {
   if (t.isForOfStatement(node)) return statementPosition(node, parents);
   if (t.isVariableDeclarator(node)) {
     const declaration = parents.get(node);
@@ -596,19 +675,11 @@ const computeDirectMutationPosition = (
   }
 };
 
-const directMutationPosition = (
-  node: t.Node,
-  parents: WeakMap<t.Node, t.Node>,
-): StatementPosition | null => {
-  const cache = initializerPositionCache(parents);
-  const cached = cache.mutation.get(node);
-  if (cached !== undefined) return cached;
-  const computed = computeDirectMutationPosition(node, parents);
-  cache.mutation.set(node, computed);
-  return computed;
-};
+const directMutationPosition = cachedStatementPosition(
+  "mutation",
+  computeDirectMutationPosition,
+);
 
-/** Prove that an unconditional member replacement precedes this read. */
 export const semanticDefiniteEffectPrecedesReference = (
   effect: t.Node,
   reference: t.Node,
@@ -620,14 +691,11 @@ export const semanticDefiniteEffectPrecedesReference = (
     return false;
   if (positionPrecedes(before, after.position)) return true;
   return (
-    before.body === after.position.body &&
-    before.index === after.position.index &&
-    before.declaratorIndex === after.position.declaratorIndex &&
+    sameStatementPosition(before, after.position) &&
     expressionEvaluationOrder(effect, reference, parents) === "before"
   );
 };
 
-/** Order a selected value before a later effect in this non-repeating body. */
 export const semanticReadPrecedesEffectWithinActivation = (
   read: t.Node,
   effect: t.Node,
@@ -639,14 +707,11 @@ export const semanticReadPrecedesEffectWithinActivation = (
     return false;
   if (positionPrecedes(before.position, after)) return true;
   return (
-    before.position.body === after.body &&
-    before.position.index === after.index &&
-    before.position.declaratorIndex === after.declaratorIndex &&
+    sameStatementPosition(before.position, after) &&
     expressionEvaluationOrder(read, effect, parents) === "before"
   );
 };
 
-/** Order straight-line source effects in one activation, preserving deferred/repeating unknowns. */
 export const semanticEffectTimingWithinActivation = (
   site: t.Node,
   effect: t.Node | undefined,
@@ -665,11 +730,10 @@ export const semanticEffectTimingWithinActivation = (
   return semanticEffectTiming(site, effect, state);
 };
 
-const computeReferenceInitializerPosition = (
-  node: t.Node,
-  parents: WeakMap<t.Node, t.Node>,
-): StatementPosition | null => {
-  // Defaults live inside the declaration pattern rather than its initializer.
+const computeReferenceInitializerPosition: StatementPositionResolver = (
+  node,
+  parents,
+) => {
   let current = node;
   while (true) {
     const direct = directInitializerPosition(current, parents);
@@ -682,7 +746,7 @@ const computeReferenceInitializerPosition = (
       return directMutationPosition(parent, parents);
     if (t.isFunction(parent))
       return t.isBlockStatement(parent.body)
-        ? { body: parent.body.body, index: -1, declaratorIndex: -1 }
+        ? { owner: parent.body, index: -1, declaratorIndex: -1 }
         : null;
     if (
       parent === undefined ||
@@ -700,32 +764,37 @@ const computeReferenceInitializerPosition = (
   }
 };
 
-const referenceInitializerPosition = (
-  node: t.Node,
-  parents: WeakMap<t.Node, t.Node>,
-): StatementPosition | null => {
-  const cache = initializerPositionCache(parents);
-  const cached = cache.reference.get(node);
-  if (cached !== undefined) return cached;
-  const computed = computeReferenceInitializerPosition(node, parents);
-  cache.reference.set(node, computed);
-  return computed;
-};
+const referenceInitializerPosition = cachedStatementPosition(
+  "reference",
+  computeReferenceInitializerPosition,
+);
 
-/** Parameter-to-body copies and ordinary expressions share one position owner. */
 const initializerPosition = (
   initializer: JavaScriptSemanticBindingState["initializers"][number],
   parents: WeakMap<t.Node, t.Node>,
   reference = false,
 ): StatementPosition | null => {
   if (initializer.entryBody !== undefined)
-    return { body: initializer.entryBody.body, index: -1, declaratorIndex: -1 };
+    return { owner: initializer.entryBody, index: -1, declaratorIndex: -1 };
   return reference
     ? referenceInitializerPosition(initializer.node, parents)
     : directInitializerPosition(initializer.node, parents);
 };
 
-/** Resolve origins at their use or capture, never at a later transitive effect. */
+const positionedInitializers = (
+  binding: JavaScriptSemanticBindingState,
+  parents: WeakMap<t.Node, t.Node>,
+) => [
+  ...binding.initializers.map((initializer) => ({
+    initializer,
+    position: initializerPosition(initializer, parents),
+  })),
+  ...binding.referenceInitializers.map((initializer) => ({
+    initializer,
+    position: initializerPosition(initializer, parents, true),
+  })),
+];
+
 export const semanticMutationInitializers = (
   binding: JavaScriptSemanticBindingState,
   mutation: t.Node,
@@ -738,16 +807,7 @@ export const semanticMutationInitializers = (
     directMutationPosition(mutation, parents) ??
     referenceInitializerPosition(mutation, parents);
   if (mutationPosition === null) return binding;
-  const origins = [
-    ...binding.initializers.map((initializer) => ({
-      initializer,
-      position: initializerPosition(initializer, parents),
-    })),
-    ...binding.referenceInitializers.map((initializer) => ({
-      initializer,
-      position: initializerPosition(initializer, parents, true),
-    })),
-  ];
+  const origins = positionedInitializers(binding, parents);
   if (
     origins.some(
       ({ position }) =>
@@ -761,8 +821,6 @@ export const semanticMutationInitializers = (
     parents,
   );
   return {
-    // A proven earlier assignment replaces even an import-equals value. A
-    // capture before or inside an uncertain assignment retains the full binding.
     directOrigins: replacesEntry ? [] : binding.directOrigins,
     initializers: binding.initializers.filter((initializer) =>
       retained.has(initializer),
@@ -773,7 +831,6 @@ export const semanticMutationInitializers = (
   };
 };
 
-/** Function ownership is independent of uncertain ordering within a loop. */
 const bindingEnclosingFunction = (
   read: t.Node,
   parents: WeakMap<t.Node, t.Node>,
@@ -805,7 +862,6 @@ const bindingEnclosingFunction = (
   return result ?? undefined;
 };
 
-/** Reuse immutable ancestry facts across reads nested in the same expression. */
 const bindingReadPosition = (
   read: t.Node,
   parents: WeakMap<t.Node, t.Node>,
@@ -842,29 +898,66 @@ const bindingReadPosition = (
     if (node === undefined) continue;
     const parent = parents.get(node);
     let position: StatementPosition | null = null;
+    let initializer: t.VariableDeclarator | undefined;
     if (t.isVariableDeclarator(parent)) {
       const declaration = parents.get(parent);
       if (t.isVariableDeclaration(declaration))
         position = statementPosition(declaration, parents, parent);
+      if (node === parent.init) initializer = parent;
     } else if (
       t.isStatement(parent) &&
       !t.isLoop(parent) &&
       !t.isFunction(parent)
     )
       position = statementPosition(parent, parents);
-    if (position !== null && position !== result.position)
-      result = { ...result, position };
+    if (position !== null)
+      result = {
+        repeatingLoop: result.repeatingLoop,
+        position,
+        ...(initializer === undefined ? {} : { initializer }),
+      };
     cache.set(node, result);
   }
   return result;
 };
 
-/** Repeated member reads share unknown ordering, while retaining their source sites. */
+export const semanticBindingMayRejectAssignmentAt = (
+  binding: JavaScriptSemanticBindingState,
+  access: t.Node,
+  { parentsByNode }: JavaScriptSemanticAnalysisState,
+): boolean => {
+  const { declarationKinds } = binding;
+  if (
+    binding.runtimeImport ||
+    declarationKinds.has("const") ||
+    declarationKinds.has("using") ||
+    declarationKinds.has("await using") ||
+    binding.selfNameAssignment === "always-throws" ||
+    (binding.selfNameAssignment === "throws-in-strict-mode" &&
+      javaScriptStrictnessAt(access, parentsByNode) !== "sloppy")
+  )
+    return true;
+  const declarator = binding.letDeclarator;
+  if (declarator == null || declarationKinds.size !== 1) return false;
+  const declaration = parentsByNode.get(declarator);
+  if (!t.isVariableDeclaration(declaration)) return false;
+  const { position, initializer } = bindingReadPosition(access, parentsByNode);
+  const end = statementPosition(declaration, parentsByNode, declarator);
+  if (position === null || end === null) return false;
+  if (initializer === declarator) return true;
+  let before: StatementPosition | null = position;
+  while (before !== null && before.owner !== end.owner) {
+    before = t.isBlockStatement(before.owner)
+      ? statementPosition(before.owner, parentsByNode)
+      : null;
+  }
+  return before !== null && positionPrecedes(before, end);
+};
+
 export const semanticCaptureOrderingIdentity = (
   capture: t.Node,
   parents: WeakMap<t.Node, t.Node>,
 ): t.Node => {
-  // Calls can have a distinct invocation effect at their own selection site.
   if (!t.isMemberExpression(capture) && !t.isOptionalMemberExpression(capture))
     return capture;
   const loop = bindingReadPosition(capture, parents).repeatingLoop;
@@ -876,7 +969,6 @@ export const semanticCaptureOrderingIdentity = (
     parent = parents.get(child)
   )
     child = parent;
-  // These inputs run once, before the repeating portion of the loop.
   if (
     (t.isForStatement(loop) && child === loop.init) ||
     ((t.isForInStatement(loop) || t.isForOfStatement(loop)) &&
@@ -886,16 +978,12 @@ export const semanticCaptureOrderingIdentity = (
   return loop;
 };
 
-/** Select a local alias at its read, before any later straight-line reassignment. */
 type SemanticBindingRead = {
   readonly status: "ordered" | "unresolved";
-  /** A retained initializer executes on paths reaching this particular read. */
   readonly hasDefiniteInitializer: boolean;
-  /** Unresolved reads retain all possible origins for conservative alias effects. */
   readonly binding: JavaScriptSemanticBindingState;
 };
 
-/** A hoisted function needs a module-level use after initialization, not a later declaration. */
 const moduleFunctionFirstRead = (
   declaration: t.FunctionDeclaration,
   body: readonly t.Statement[],
@@ -1005,7 +1093,6 @@ const moduleFunctionFirstRead = (
         }
         if (globalReceivers.has(current)) continue;
         if (visiting.has(current)) {
-          // A back edge has no finite identity proof; retain uncertainty.
           globalReceivers.set(current, null);
           continue;
         }
@@ -1127,7 +1214,7 @@ const moduleFunctionFirstRead = (
               if (
                 effect.node === undefined ||
                 position === null ||
-                position.body !== body
+                position.owner.body !== body
               ) {
                 bound = null;
                 break;
@@ -1180,7 +1267,6 @@ const moduleFunctionFirstRead = (
       }
       return receiverBounds.get(root) ?? null;
     };
-    // A single owner-specific bound serves every literal read in this body.
     const prototypeBounds = new Map<
       SemanticPrototypeOwner,
       ReceiverBound | null
@@ -1190,7 +1276,7 @@ const moduleFunctionFirstRead = (
       for (const effect of state?.prototypeMutationSites ?? []) {
         if (effect.owner !== owner && effect.owner !== "Object") continue;
         const position = directMutationPosition(effect.node, parents);
-        if (position === null || position.body !== body) {
+        if (position === null || position.owner.body !== body) {
           bound = null;
           break;
         }
@@ -1206,7 +1292,6 @@ const moduleFunctionFirstRead = (
       prototypeBounds.set(owner, bound);
     }
     const receiverAtRead = (input: t.Node, read: t.Node): boolean | null => {
-      // Allocation provenance follows the same initializer DAG as receiver identity.
       const identity = globalReceiver(input);
       for (const owner of receiverPrototypeOwners.get(input) ?? []) {
         const bound = prototypeBounds.get(owner);
@@ -1216,7 +1301,7 @@ const moduleFunctionFirstRead = (
           if (
             position.position === null ||
             position.repeatingLoop ||
-            position.position.body !== body
+            position.position.owner.body !== body
           )
             return null;
           if (position.position.index > bound.index) return null;
@@ -1243,7 +1328,7 @@ const moduleFunctionFirstRead = (
       if (
         position.position === null ||
         position.repeatingLoop ||
-        position.position.body !== body
+        position.position.owner.body !== body
       )
         return null;
       if (position.position.index < bound.index) return identity;
@@ -1268,7 +1353,6 @@ const moduleFunctionFirstRead = (
       if (fn == null || active.has(fn)) return;
       const current = indexedReads.get(fn);
       if (current === null || current === undefined) return;
-      // Indirect activations and live exports have no proven module timing.
       indexedReads.set(
         fn,
         active.size > 0 || t.isExportSpecifier(parent)
@@ -1296,11 +1380,10 @@ const moduleFunctionFirstRead = (
             definitionKeys.set(node, parent);
           }
           if (t.isFunction(node)) active.add(node);
-          // Direct eval sees lexical module/CommonJS bindings too. Its
-          // scope-owned sites are complete before ambient indexing starts.
           if (
             t.isCallExpression(node) &&
-            state?.opaqueEffects.sites.has(node)
+            state !== undefined &&
+            isSemanticDirectEvalSite(node, state)
           ) {
             if (unknownPropertyRead !== null)
               unknownPropertyRead =
@@ -1326,8 +1409,6 @@ const moduleFunctionFirstRead = (
                 source.projection.length > 1;
               if (!projected && receiverAtRead(source.node, node) === false)
                 continue;
-              // Select the receiver through the shared property-reference owner.
-              // Unknown/iterated sources retain possible activation.
               if (projected && source.iterationSources === undefined) {
                 let receiver: t.Node | undefined = source.node;
                 for (const key of source.projection.slice(0, -1)) {
@@ -1432,8 +1513,6 @@ const moduleFunctionFirstRead = (
                       )
                     );
                   })()));
-            // Classic scripts expose hoisted functions through the global object.
-            // Property names are not referenced identifiers; keep their read timing too.
             if (!ownMethod && receiverAtRead(receiver, node) !== false) {
               name = selected;
               if (name === null) {
@@ -1455,7 +1534,6 @@ const moduleFunctionFirstRead = (
         },
       });
     }
-    // Unknown global keys share one timing fact across the module functions.
     for (const fn of functions.values()) {
       if (fn == null) continue;
       const current = indexedReads.get(fn);
@@ -1468,9 +1546,7 @@ const moduleFunctionFirstRead = (
         );
     }
   }
-  // Callee resolution can query timing during the ambient walk. Source reads
-  // stay fixed; consume each newly observed opaque call once without rescanning.
-  const sites = state?.opaqueEffects.globalSites ?? [];
+  const sites = state === undefined ? [] : semanticGlobalCodeSites(state);
   while (retained.opaqueSitesIndexed < sites.length) {
     const site = sites[retained.opaqueSitesIndexed++];
     const position =
@@ -1522,8 +1598,6 @@ export const semanticBindingAtRead = (
     binding.referenceInitializers.length === 0 &&
     !binding.definitions.some(({ kind }) => kind === "assignment")
   ) {
-    // The class self name is initialized before fields/static blocks run and
-    // before a body method can be invoked, but not during heritage/key evaluation.
     const owner = soleInitializer.node;
     let child = read;
     let memberPart: t.Node | undefined;
@@ -1559,25 +1633,26 @@ export const semanticBindingAtRead = (
         : initializerPosition(reference, parents, true)
       : initializerPosition(initializer, parents);
   const { position, repeatingLoop } = bindingReadPosition(read, parents);
-  // Coverage and latest-value selection are independent. A preceding write
-  // can cover entry even when another write's order remains unknown.
+  const initializerCoversRead = (
+    entry: Parameters<typeof initializerPosition>[0],
+    isReference: boolean,
+  ): boolean => {
+    const source = initializerPosition(entry, parents, isReference);
+    return (
+      source !== null &&
+      position !== null &&
+      positionPrecedes(source, position) &&
+      !initializerMayRetainEntry(entry, binding, parents)
+    );
+  };
   const hasDefiniteInitializer =
     position !== null &&
-    [
-      ...binding.initializers,
-      ...binding.referenceInitializers.filter(({ assignment }) => assignment),
-    ].some((initializer) => {
-      const source = initializerPosition(
-        initializer,
-        parents,
-        binding.referenceInitializers.includes(initializer),
-      );
-      return (
-        source !== null &&
-        positionPrecedes(source, position) &&
-        !initializerMayRetainEntry(initializer, binding, parents)
-      );
-    });
+    (binding.initializers.some((entry) =>
+      initializerCoversRead(entry, false),
+    ) ||
+      binding.referenceInitializers.some(
+        (entry) => entry.assignment && initializerCoversRead(entry, true),
+      ));
   if (
     !repeatingLoop &&
     origin !== undefined &&
@@ -1626,11 +1701,11 @@ export const semanticBindingAtRead = (
     moduleConstBinding &&
     sourcePosition !== null &&
     functionPosition !== null &&
-    sourcePosition.body === functionPosition.body &&
+    sourcePosition.owner === functionPosition.owner &&
     t.isFunctionDeclaration(enclosingFunction)
       ? moduleFunctionFirstRead(
           enclosingFunction,
-          sourcePosition.body,
+          sourcePosition.owner.body,
           parents,
           state,
         )
@@ -1639,7 +1714,7 @@ export const semanticBindingAtRead = (
     moduleConstBinding &&
     sourcePosition !== null &&
     functionPosition !== null &&
-    sourcePosition.body === functionPosition.body &&
+    sourcePosition.owner === functionPosition.owner &&
     (t.isFunctionDeclaration(enclosingFunction)
       ? firstFunctionRead !== null && sourcePosition.index < firstFunctionRead
       : positionPrecedes(sourcePosition, functionPosition));
@@ -1647,9 +1722,8 @@ export const semanticBindingAtRead = (
     repeatingLoop ||
     sourcePosition === null ||
     position === null ||
-    sourcePosition.body !== position.body;
+    sourcePosition.owner !== position.owner;
   if (uncertainOrder && moduleConstInitializedBeforeActivation)
-    // Initialization coverage does not order a capture in another activation.
     return { status: "unresolved", binding, hasDefiniteInitializer: true };
   if (uncertainOrder)
     return { status: "unresolved", binding, hasDefiniteInitializer };
@@ -1670,7 +1744,6 @@ export const semanticBindingAtRead = (
     binding: {
       ...binding,
       ...selected.binding,
-      // Later assignment definitions do not describe the value captured here.
       definitions: binding.definitions.filter(
         ({ kind }) => kind !== "assignment",
       ),
@@ -1693,20 +1766,11 @@ const selectInitializers = (
     }
   | undefined => {
   if (position === null) return undefined;
-  const origins = [
-    ...binding.initializers.map((initializer) => ({
-      initializer,
-      position: initializerPosition(initializer, parents),
-    })),
-    ...binding.referenceInitializers.map((initializer) => ({
-      initializer,
-      position: initializerPosition(initializer, parents, true),
-    })),
-  ];
+  const origins = positionedInitializers(binding, parents);
   const preceding: typeof origins = [];
   for (const origin of origins) {
     const source = origin.position;
-    if (source === null || source.body !== position.body) return undefined;
+    if (source === null || source.owner !== position.owner) return undefined;
     if (positionPrecedes(source, position)) preceding.push(origin);
     else if (!positionPrecedes(position, source)) {
       if (
@@ -1719,7 +1783,6 @@ const selectInitializers = (
         read,
         parents,
       );
-      // Failure to prove precedence is not proof that the write happens later.
       if (order === "unresolved") return undefined;
       if (order === "before") preceding.push(origin);
     }
@@ -1729,9 +1792,6 @@ const selectInitializers = (
     binding,
     parents,
   );
-  // Preserve the owner's identity when selection removes no facts. Consumers
-  // can then reuse the binding's dependency-aware provenance memo rather than
-  // treating every equivalent read as a new temporal snapshot.
   if (
     binding.initializers.every((initializer) => retained.has(initializer)) &&
     binding.referenceInitializers.every((initializer) =>
@@ -1752,9 +1812,6 @@ const selectInitializers = (
   };
 };
 
-/** Logical writes may keep prior aliases. An RHS fact alone does not prove an
- * empty local: the complete binding must exclude incoming/default/other writes.
- */
 const initializerMayRetainEntry = (
   initializer: JavaScriptSemanticBindingState["initializers"][number],
   binding: JavaScriptSemanticBindingState,
@@ -1787,7 +1844,6 @@ const initializerMayRetainEntry = (
   return !emptyLocal;
 };
 
-/** Certain writes replace prior origins; short-circuit writes retain both. */
 const retainedInitializerOrigins = (
   origins: readonly {
     readonly initializer: JavaScriptSemanticBindingState["initializers"][number];
@@ -1821,7 +1877,6 @@ const retainedInitializerOrigins = (
   };
 };
 
-/** Locate an initializer or completed return-expression capture in its body. */
 export const semanticCapturePosition = (
   node: t.Node,
   parents: WeakMap<t.Node, t.Node>,
@@ -1851,7 +1906,6 @@ export const semanticCapturePosition = (
   }
 };
 
-/** Intermediate values must themselves have been initialized before capture. */
 export const semanticBindingPrecedesCapture = (
   binding: JavaScriptSemanticBindingState,
   capture: t.Node,
@@ -1869,7 +1923,25 @@ export const semanticBindingPrecedesCapture = (
   );
 };
 
-/** A preceding initializer and capture in one body precede its later effect. */
+export const semanticBindingPrecedesInvocation = (
+  binding: JavaScriptSemanticBindingState,
+  call: t.CallExpression | t.OptionalCallExpression,
+  parents: WeakMap<t.Node, t.Node>,
+): boolean => {
+  const read = bindingReadPosition(call, parents);
+  if (read.position === null || read.repeatingLoop !== undefined) return false;
+  return binding.initializers.some((initializer) => {
+    const declaration = parents.get(initializer.node);
+    const initialized = initializerPosition(initializer, parents);
+    return (
+      t.isVariableDeclarator(declaration) &&
+      declaration.init === initializer.node &&
+      initialized !== null &&
+      positionPrecedes(initialized, read.position!)
+    );
+  });
+};
+
 export const semanticBindingEffectFollowsCapture = (
   binding: JavaScriptSemanticBindingState,
   capture: t.Node,
@@ -1884,34 +1956,29 @@ export const semanticBindingEffectFollowsCapture = (
   );
 };
 
-/** A local declaration resets its lexical value before an ordinary member read. */
 export const semanticBindingEffectFollowsRead = (
   binding: JavaScriptSemanticBindingState,
   read: t.Node,
   effect: t.Node,
   parents: WeakMap<t.Node, t.Node>,
 ): boolean => {
-  const initializer = binding.initializers[0];
-  if (binding.initializers.length !== 1 || initializer === undefined)
-    return false;
-  const declaration = parents.get(initializer.node);
-  // A logical/compound assignment may preserve a value from a prior call.
-  if (
-    !t.isVariableDeclarator(declaration) ||
-    declaration.init !== initializer.node
-  )
-    return false;
-  const initialized = initializerPosition(initializer, parents);
   const selected = bindingReadPosition(read, parents).position;
   return (
-    initialized !== null &&
     selected !== null &&
-    positionPrecedes(initialized, selected) &&
+    binding.initializers.some((initializer) => {
+      const declaration = parents.get(initializer.node);
+      if (
+        !t.isVariableDeclarator(declaration) ||
+        declaration.init !== initializer.node
+      )
+        return false;
+      const initialized = initializerPosition(initializer, parents);
+      return initialized !== null && positionPrecedes(initialized, selected);
+    }) &&
     semanticReadPrecedesEffectWithinActivation(read, effect, parents)
   );
 };
 
-/** Ignore later escapes only while reading earlier references in one activation. */
 export const semanticEscapeFollowsCapture = (
   binding: JavaScriptSemanticBindingState,
   capture: t.Node,
@@ -1925,8 +1992,6 @@ export const semanticEscapeFollowsCapture = (
     !semanticBindingPrecedesCapture(binding, capture, parents)
   )
     return false;
-  // A literal allocates here. Aliases are evaluated at the same capture point,
-  // so an outer/persistent origin still receives all of its own escape effects.
   const origin = unwrapJavaScriptExpression(initializer.node).node;
   if (
     !t.isObjectExpression(origin) &&
@@ -1937,18 +2002,26 @@ export const semanticEscapeFollowsCapture = (
   )
     return false;
   const capturePosition = semanticCapturePosition(capture, parents);
-  const exit = scopeExitOwners.get(escape);
+  const exit = scopeEffectOwners.get(escape);
   if (exit !== undefined) {
-    // Unlike a source-global ordering proof, this binding was initialized in
-    // the captured body. Its later sibling scope exits follow this activation.
-    const exitPosition = t.isStatement(exit)
-      ? statementPosition(exit, parents)
-      : null;
+    const { scope, positionOwner } = exit;
+    const exitPosition = t.isStatement(scope)
+      ? statementPosition(scope, parents)
+      : directMutationPosition(positionOwner, parents);
     return (
-      withinScopeExit(capture, exit, parents) ||
+      (t.isArrayPattern(scope) &&
+        ((t.isVariableDeclarator(positionOwner) &&
+          positionOwner.init === capture) ||
+          (t.isAssignmentExpression(positionOwner) &&
+            positionOwner.right === capture))) ||
+      (exit.phase === "exit" && withinScopeExit(capture, scope, parents)) ||
       (capturePosition !== null &&
         exitPosition !== null &&
-        positionPrecedes(capturePosition, exitPosition))
+        (positionPrecedes(capturePosition, exitPosition) ||
+          (t.isArrayPattern(scope) &&
+            sameStatementPosition(capturePosition, exitPosition) &&
+            expressionEvaluationOrder(capture, positionOwner, parents) ===
+              "before")))
     );
   }
   const escapePosition = directMutationPosition(escape, parents);
@@ -1959,7 +2032,6 @@ export const semanticEscapeFollowsCapture = (
   );
 };
 
-/** Explicit wrapper facts and program `var` redeclarations retain their lexical identity. */
 export const commonJsWrapperBindingDeclaration = (
   node: t.Node,
   name: string,
@@ -1980,17 +2052,13 @@ export const commonJsWrapperBindingDeclaration = (
     ![...binding.declarationKinds].every((kind) => kind === "var")
   )
     return undefined;
-  // The index owns explicit wrapper parameters, including ones with no source
-  // redeclaration. Babel's module classification does not invalidate that fact.
   if (binding.hostOrigin === "commonjs-wrapper") return binding;
-  // Without an explicit host fact, preserve the legacy script-var inference.
-  return state.program.sourceType === "script" &&
+  return javaScriptRuntimeContext(state.program) === "commonjs" &&
     binding.declarationKinds.size > 0
     ? binding
     : undefined;
 };
 
-/** Retained value and pattern stores share one source-ordered write boundary. */
 export const semanticBindingHasPriorValueWrite = (
   site: t.Node,
   binding: JavaScriptSemanticBindingState,
@@ -1998,6 +2066,7 @@ export const semanticBindingHasPriorValueWrite = (
 ): boolean => {
   if (binding.definitions.some(({ kind }) => kind === "function")) return true;
   const writes = state.bindingWrites.get(binding.bindingId) ?? [];
+  const writeSet = new Set(writes);
   const read = semanticBindingAtRead(binding, site, state);
   const retained =
     read.status === "ordered"
@@ -2013,7 +2082,7 @@ export const semanticBindingHasPriorValueWrite = (
     ...binding.referenceInitializers,
   ]) {
     let owner: t.Node | undefined = source.node;
-    while (owner !== undefined && !writes.includes(owner))
+    while (owner !== undefined && !writeSet.has(owner))
       owner = state.parentsByNode.get(owner);
     if (owner !== undefined) {
       representedWrites.add(owner);
@@ -2032,7 +2101,6 @@ export const semanticBindingHasPriorValueWrite = (
   );
 };
 
-/** A program-level `var` redeclaration still denotes its untouched CJS wrapper parameter. */
 export const isUnmodifiedCommonJsWrapperBinding = (
   node: t.Node,
   name: string,
@@ -2045,7 +2113,6 @@ export const isUnmodifiedCommonJsWrapperBinding = (
   );
 };
 
-/** Identify a global name only when no lexical or dynamic environment shadows it. */
 export const isUnshadowedGlobal = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,

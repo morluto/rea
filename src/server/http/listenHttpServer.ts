@@ -1,7 +1,8 @@
-import { once } from "node:events";
+import { addAbortListener, once } from "node:events";
 import type { Server } from "node:http";
 
-/** Cancel DNS/bind through Node's listener owner without coupling later shutdown to the startup signal. */
+import { isAbortOf } from "../../process/SignalAbort.js";
+
 export const listenHttpServer = async (
   server: Server,
   host: string,
@@ -10,18 +11,18 @@ export const listenHttpServer = async (
 ): Promise<void> => {
   signal?.throwIfAborted();
   const startup = new AbortController();
-  const cancel = () => startup.abort(signal?.reason);
-  signal?.addEventListener("abort", cancel, { once: true });
+  const abortListener =
+    signal === undefined
+      ? undefined
+      : addAbortListener(signal, () => {
+          startup.abort(signal.reason);
+        });
   try {
     server.listen({ host, port, signal: startup.signal });
     await once(server, "listening", { signal: startup.signal });
     startup.signal.throwIfAborted();
   } catch (cause: unknown) {
-    if (
-      startup.signal.aborted &&
-      (cause === startup.signal.reason ||
-        (cause instanceof Error && cause.name === "AbortError"))
-    ) {
+    if (isAbortOf(cause, startup.signal)) {
       await new Promise<void>((resolve, reject) => {
         server.close((error) => {
           if (
@@ -37,6 +38,6 @@ export const listenHttpServer = async (
     }
     throw cause;
   } finally {
-    signal?.removeEventListener("abort", cancel);
+    abortListener?.[Symbol.dispose]();
   }
 };

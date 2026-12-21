@@ -1,8 +1,10 @@
 import * as t from "@babel/types";
+import { Budget } from "../budget.js";
 import { jsonValueByteLength } from "../jsonValueByteLength.js";
 import type { JsonValue } from "../jsonValue.js";
 import { JAVASCRIPT_STATIC_FACT_BYTES } from "./javascriptAnalysisResourceControls.js";
 import {
+  stringValue,
   semanticMemberChain,
   isObjectPrototypeSetter,
   semanticStaticPropertyName,
@@ -15,7 +17,6 @@ import {
   calleeName,
   range as sourceRange,
   STATIC_ROUTE_CALL_NAMES,
-  stringValue,
 } from "./javascriptStaticAnalysisHelpers.js";
 import { traverseJavaScriptValueAstSteps } from "./javascriptSemanticTraversal.js";
 import {
@@ -31,30 +32,39 @@ import {
 } from "./javascriptSemanticAliasSelections.js";
 import { semanticProjectedSourcesAtRead } from "./javascriptSemanticProjectedSources.js";
 import { semanticBindingAtRead } from "./javascriptSemanticMutationInitializers.js";
+import { semanticMemberWriteNodes } from "./javascriptSemanticEffectLog.js";
+import { javaScriptRuntimeContext } from "./javascriptSourceParser.js";
 import {
   semanticObjectPropertyReferences,
   semanticArrayPropertyReferences,
-  type JavaScriptSemanticObjectReference,
 } from "./javascriptSemanticObjectReferences.js";
-import { classifyNextAppRoutePath, routePath } from "./javascriptRoutePaths.js";
+import type { JavaScriptSemanticObjectReference } from "./javascriptSemanticObjectReference.js";
+import {
+  classifyExpoRouterContextKey,
+  classifyNextAppRoutePath,
+  routePath,
+} from "./javascriptRoutePaths.js";
+import { globalReferenceNamespace } from "./javascriptSemanticGlobalReference.js";
 import type {
   JavaScriptRouteCandidate,
   JavaScriptRouteSegment,
   JavaScriptRouteSourceFacts,
 } from "./javascriptRouteFacts.js";
 
-// Copy the parser interface into the JSON fact representation at its owner.
 const range = (node: t.Node): JavaScriptRouteSegment["location"] => {
   const value = sourceRange(node);
   return { start: { ...value.start }, end: { ...value.end } };
 };
 
 type Mechanism = JavaScriptRouteCandidate["mechanism"];
+interface RouteValueProof {
+  readonly node: t.Node;
+  readonly unproven: t.Identifier | undefined;
+}
 type LegacyRoute = {
   node: t.Node;
   value: string;
   mechanism: string;
-  /** Set when only the property name, not a router record, suggests a route. */
   interpretation?: "candidate";
 };
 interface SegmentLink {
@@ -72,8 +82,6 @@ interface Frame {
   readonly ancestry?: Ancestry;
   readonly fallback?: { key: string; node: t.Node };
 }
-// Callable bodies execute separately. Recognized navigation owns structured
-// destination data; unrelated containers retain their independent values.
 const isRouteValueBoundary = (node: t.Node, structured: boolean): boolean =>
   t.isFunction(node) ||
   t.isClass(node) ||
@@ -149,6 +157,27 @@ const navigationRecognition = (
     ? (name !== "push" && name !== "replace") ||
       navigationReceivers.has(receiver)
     : undefined;
+function* hasContextGetter(value: t.Node): Generator<void, boolean> {
+  const descriptor = unwrapJavaScriptExpression(value).node;
+  if (!t.isObjectExpression(descriptor)) return false;
+  let getter = false;
+  for (const field of descriptor.properties) {
+    yield;
+    if (
+      t.isSpreadElement(field) ||
+      (t.isObjectProperty(field) && isObjectPrototypeSetter(field))
+    )
+      return false;
+    const name = semanticStaticPropertyKey(field.key, field.computed);
+    if (name === null || name === "value" || name === "writable") return false;
+    if (name !== "get") continue;
+    getter = t.isObjectMethod(field)
+      ? field.kind === "method"
+      : t.isFunction(unwrapJavaScriptExpression(field.value).node);
+  }
+  return getter;
+}
+
 const localNavigationFields = new Set(["pathname", "query", "search", "hash"]);
 const nextNames = new Set(["TURBOPACK", "webpackChunk_N_E", "__NEXT_DATA__"]);
 const isRouteChildKey = (key: string, typed: boolean): boolean =>
@@ -162,7 +191,6 @@ interface RouteRecordShape {
   readonly hasView: boolean;
   readonly hasIndex: boolean;
 }
-/** Read the static keys that identify a router record. */
 const routeRecordShape = (node: t.ObjectExpression): RouteRecordShape => {
   let typed = false,
     hasPath = false,
@@ -180,10 +208,8 @@ const routeRecordShape = (node: t.ObjectExpression): RouteRecordShape => {
   }
   return { typed, hasPath, hasChildren, hasView, hasIndex };
 };
-/** A path-bearing record that also names a view, children, or typed route. */
 const isRouterRecord = (shape: RouteRecordShape): boolean =>
   shape.typed || shape.hasView || shape.hasChildren;
-/** Follow data-bearing edges, not references used only to select or describe it. */
 const isNavigationDataEdge = (node: t.Node, parent: t.Node | null): boolean => {
   if (parent === null) return true;
   if (
@@ -208,7 +234,6 @@ const isNavigationDataEdge = (node: t.Node, parent: t.Node | null): boolean => {
   if (t.isLogicalExpression(parent)) {
     const left = unwrapJavaScriptExpression(parent.left).node;
     const truthiness = staticJavaScriptTruthiness(left);
-    // A falsy && result cannot be a rooted path or structured route value.
     if (parent.operator === "&&")
       return node === parent.right && truthiness !== false;
     if (parent.operator === "||")
@@ -221,7 +246,6 @@ const isNavigationDataEdge = (node: t.Node, parent: t.Node | null): boolean => {
   if (t.isObjectProperty(parent)) return node === parent.value;
   return true;
 };
-/** Shared syntax owner; both consumers borrow their existing AST walk and lexical index. */
 export class JavaScriptRouteScan {
   readonly #result: JavaScriptRouteSourceFacts = {
     candidates: [],
@@ -239,6 +263,7 @@ export class JavaScriptRouteScan {
       readonly value: t.Node | undefined;
       readonly pathname: t.Node | undefined;
       readonly occurrence: t.Node | undefined;
+      readonly unproven: t.Identifier | undefined;
     }
   >();
   readonly #automaticRoots = new Map<t.ObjectExpression, boolean>();
@@ -251,11 +276,11 @@ export class JavaScriptRouteScan {
   readonly #nextPaths: { value: string; node: t.Node; computed: boolean }[] =
     [];
   readonly #literalPaths: { value: string; node: t.Node }[] = [];
+  readonly #contextMaps: t.ObjectExpression[] = [];
   readonly #propertyValues = new WeakSet<t.Node>();
   readonly #dynamicValues = new WeakMap<t.Node, DynamicRouteValueOwner>();
   readonly #expressionParents = new WeakMap<t.Node, t.Node>();
   readonly #fieldsCache = new WeakMap<t.ObjectExpression, Fields>();
-  // One key scan per object, however many path or route properties it repeats.
   readonly #shapeCache = new WeakMap<t.ObjectExpression, RouteRecordShape>();
   readonly #routeParents = new WeakMap<
     t.ObjectExpression,
@@ -263,7 +288,7 @@ export class JavaScriptRouteScan {
   >();
   readonly #routeChildren: t.ObjectExpression[] = [];
   #nextRuntime = false;
-  #factBytes: number;
+  readonly #bytes: Budget;
   #workBytes = 0;
 
   private constructor(
@@ -271,7 +296,7 @@ export class JavaScriptRouteScan {
     readonly onLegacyRoute?: (fact: LegacyRoute) => void,
     readonly factByteBudget = JAVASCRIPT_STATIC_FACT_BYTES,
   ) {
-    this.#factBytes = jsonValueByteLength({
+    const metadataBytes = jsonValueByteLength({
       candidates: [],
       unresolved: [],
       capacity: {
@@ -281,16 +306,14 @@ export class JavaScriptRouteScan {
         accounted_work_bytes: factByteBudget,
       },
     });
-    if (
-      !Number.isSafeInteger(factByteBudget) ||
-      factByteBudget < this.#factBytes
-    )
+    if (!Number.isSafeInteger(factByteBudget) || factByteBudget < metadataBytes)
       throw new RangeError(
         "Route accounting budget must fit its coverage metadata",
       );
+    this.#bytes = new Budget(factByteBudget);
+    this.#bytes.tryCharge(metadataBytes);
   }
 
-  /** Establish navigation data ownership before either adapter interprets syntax. */
   static *createSteps(
     root: t.Node,
     index: JavaScriptBindingIndex,
@@ -344,27 +367,29 @@ export class JavaScriptRouteScan {
       if (this.#result.capacity !== null) return;
       const value = this.#resolve(node, site, this.index);
       const field =
-        value !== undefined && t.isObjectExpression(value)
-          ? this.#fields(value).values.get("pathname")?.value
+        value !== undefined && t.isObjectExpression(value.node)
+          ? this.#fields(value.node).values.get("pathname")?.value
           : undefined;
       const pathname =
         field === undefined
           ? undefined
           : this.#resolve(field, site, this.index);
+      const unproven = value?.unproven ?? pathname?.unproven;
       this.#navigationValues.set(node, {
-        value,
-        pathname,
+        value: unproven === undefined ? value?.node : undefined,
+        pathname: unproven === undefined ? pathname?.node : undefined,
+        unproven,
         occurrence:
-          value !== unwrapJavaScriptExpression(node).node
+          value !== undefined &&
+          value.node !== unwrapJavaScriptExpression(node).node
             ? node
             : field !== undefined &&
-                pathname !== unwrapJavaScriptExpression(field).node
+                pathname !== undefined &&
+                pathname.node !== unwrapJavaScriptExpression(field).node
               ? field
               : undefined,
       });
     }
-    // Structural data references share one bounded ownership closure. A source
-    // initializer can serve many use sites; freshness remains per request above.
     const pending: t.Node[] = [];
     const seen = new WeakSet<t.Node>();
     const nonValueReferences = new WeakSet<t.Node>();
@@ -412,8 +437,6 @@ export class JavaScriptRouteScan {
               if (key !== null) {
                 const fields = this.#fields(parent);
                 const effective = fields.values.get(key);
-                // Unknown spreads/keys may preserve earlier data. Only a known
-                // final slot or method proves that this reference was discarded.
                 overwritten =
                   fields.dynamicNames.has(key) ||
                   (effective !== undefined && effective !== node);
@@ -445,8 +468,6 @@ export class JavaScriptRouteScan {
             ])
               for (const source of sources)
                 if (!this.#queue(source.node)) return;
-            // Different reads may select different values; unresolved order
-            // retains its possible sources instead of becoming absence.
             const binding = semanticBindingAtRead(
               declared,
               node,
@@ -491,7 +512,6 @@ export class JavaScriptRouteScan {
       this.#queue(node)
     )
       this.#dynamicValues.set(node, owner);
-    // Legacy projections receive the same owned literal observations even when the new facet is full.
     if (t.isObjectProperty(node)) {
       this.#property(node, parent);
       return;
@@ -526,8 +546,6 @@ export class JavaScriptRouteScan {
           (t.isTemplateLiteral(node)
             ? (node.quasis[0]?.value.cooked ?? node.quasis[0]?.value.raw)
             : undefined);
-        // A rooted fragment establishes a dynamic navigation observation, not
-        // a whole route. Unrelated array.push(value) calls add no route noise.
         if (
           dynamic.navigation &&
           !dynamic.reported &&
@@ -592,7 +610,6 @@ export class JavaScriptRouteScan {
           node,
           value,
           mechanism: `property:${name}`,
-          // A path key alone also names data records such as patch operations.
           ...(t.isObjectExpression(parent) &&
           isRouterRecord(this.#shape(parent))
             ? {}
@@ -633,6 +650,23 @@ export class JavaScriptRouteScan {
         this.onLegacyRoute?.({ node, value, mechanism: `call:${fullName}` });
     }
     if (this.#result.capacity !== null || t.isNewExpression(node)) return;
+    if (fullName === "Object.defineProperties") {
+      const [target, map] = node.arguments;
+      if (
+        node.arguments.length === 2 &&
+        t.isObjectExpression(target) &&
+        target.properties.length === 0 &&
+        t.isObjectExpression(map) &&
+        map.properties.length > 0 &&
+        globalReferenceNamespace(node.callee, this.index.bindings, [
+          "Object",
+          "defineProperties",
+        ]) === null &&
+        this.#queue(map)
+      )
+        this.#contextMaps.push(map);
+      return;
+    }
     if (structuredCalls.has(name)) {
       if (this.#queue(node))
         this.#calls.push({
@@ -650,13 +684,10 @@ export class JavaScriptRouteScan {
     const recognized = navigationRecognition(name, parts.at(-2) ?? "");
     if (recognized === true) this.#navigation(first);
     else if (recognized === false) {
-      // Method spelling alone does not make array/string data a destination.
       const value = this.#resolve(first, undefined, this.index);
-      if (value !== undefined) this.#propertyValues.add(value);
+      if (value !== undefined) this.#propertyValues.add(value.node);
     }
     if (name === "addRoute" && node.arguments.length === 2) {
-      // This overload can name a parent rather than a URL. Resolve its record
-      // only after the shared binding index is complete.
       this.#ownDynamicValue(first, false);
       this.#propertyValues.add(unwrapJavaScriptExpression(first).node);
       if (this.#queue(node))
@@ -697,14 +728,9 @@ export class JavaScriptRouteScan {
   }
 
   #object(node: t.ObjectExpression): void {
-    // Structured navigation owns these data containers before either automatic
-    // roots or parent edges are discovered. Callable bodies are already outside
-    // that ownership at the traversal boundary.
     if (this.#dynamicValues.has(node) || this.#result.capacity !== null) return;
     const { typed, hasPath, hasChildren, hasView, hasIndex } =
       this.#shape(node);
-    // Only router children establish path ancestry. Ordinary object wrappers
-    // can contain routes without contributing URL segments.
     if (!typed && hasChildren && this.#queue(node))
       this.#routeChildren.push(node);
     if (
@@ -741,6 +767,10 @@ export class JavaScriptRouteScan {
           false,
         );
     }
+    for (const map of this.#contextMaps) {
+      if (this.#result.capacity !== null) return this.#result;
+      yield* this.#expoRouterContextSteps(map);
+    }
     if (
       this.#calls.length > 0 ||
       this.#automaticRoots.size > 0 ||
@@ -766,7 +796,11 @@ export class JavaScriptRouteScan {
       }
       if (call.namedParent === true) {
         const record = this.#resolve(first, call.node, index);
-        if (record !== undefined && t.isFunction(record)) {
+        if (
+          record !== undefined &&
+          record.unproven === undefined &&
+          t.isFunction(record.node)
+        ) {
           this.#registeredPath(call.node.arguments[0]!);
         } else {
           this.#claimConfiguration(first, index, false);
@@ -825,12 +859,9 @@ export class JavaScriptRouteScan {
     for (const literal of this.#literalPaths) {
       if (this.#result.capacity !== null) break;
       yield;
-      // Alias initializers may have been visited before their registration.
-      // Decide generic-constant admission only after all specific owners finish.
       if (this.#propertyValues.has(literal.node)) continue;
       const path = routePath(literal.value, { navigation: true });
       if (path === undefined) continue;
-      // These remain inferred candidates. The inventory owner additionally binds them to app roots across sources.
       if (this.#nextRuntime || roots.has(path.split("/")[1]!))
         this.#emit(
           path,
@@ -849,6 +880,48 @@ export class JavaScriptRouteScan {
     return this.#result;
   }
 
+  *#expoRouterContextSteps(map: t.ObjectExpression): Generator<void> {
+    let conventions = false;
+    for (const property of map.properties) {
+      yield;
+      if (
+        !this.#queue(property) ||
+        !t.isObjectProperty(property) ||
+        property.computed ||
+        !t.isStringLiteral(property.key) ||
+        !(yield* hasContextGetter(property.value))
+      )
+        return;
+      const file = classifyExpoRouterContextKey(property.key.value);
+      if (file === undefined) return;
+      if (file.kind !== "route") conventions = true;
+    }
+    if (!conventions) {
+      this.#unknown(
+        "expo-router-context-key",
+        map,
+        "The bundled require.context file map has no Expo Router layout or special route file, so its keys do not establish file routes.",
+      );
+      return;
+    }
+    for (const property of map.properties) {
+      yield;
+      if (this.#result.capacity !== null) return;
+      if (!t.isObjectProperty(property) || !t.isStringLiteral(property.key))
+        continue;
+      const { key } = property;
+      const file = classifyExpoRouterContextKey(key.value);
+      if (file?.kind !== "route") continue;
+      this.#emit(
+        file.path,
+        "expo-router-context-key",
+        [{ value: key.value, location: range(key), origin: "literal" }],
+        key,
+        true,
+      );
+    }
+  }
+
   *#indexRouteParents(index: JavaScriptBindingIndex): Generator<void> {
     for (const parent of this.#routeChildren) {
       const value = this.#fields(parent).values.get("children")?.value;
@@ -857,8 +930,9 @@ export class JavaScriptRouteScan {
         seen = new Set<t.Node>();
       while (pending.length > 0 && this.#result.capacity === null) {
         yield;
-        const raw = pending.pop()!,
-          node = this.#resolve(raw, parent, index);
+        const raw = pending.pop()!;
+        const resolved = this.#resolve(raw, parent, index);
+        const node = resolved?.node;
         if (
           node === undefined ||
           (!t.isArrayExpression(node) && !t.isObjectExpression(node))
@@ -893,7 +967,6 @@ export class JavaScriptRouteScan {
     reported = false,
     structured = false,
   ): void {
-    // Leaf references have no descendants to suppress.
     if (
       !t.isIdentifier(node) &&
       !isRouteValueBoundary(node, structured) &&
@@ -904,6 +977,14 @@ export class JavaScriptRouteScan {
 
   #navigation(node: t.Node): void {
     const prepared = this.#navigationValues.get(node);
+    if (prepared?.unproven !== undefined) {
+      this.#unknown(
+        "navigation-target",
+        node,
+        "The navigation destination is an unisolated program variable, so a runtime replacement cannot be excluded.",
+      );
+      return;
+    }
     const unwrapped =
       prepared === undefined
         ? unwrapJavaScriptExpression(node).node
@@ -929,8 +1010,6 @@ export class JavaScriptRouteScan {
       const pathname = fields.values.get("pathname");
       if (local && pathname !== undefined)
         destination = prepared?.pathname ?? pathname.value;
-      // The destination owns its query/search/hash data, including href-like
-      // properties. Callable bodies remain independent syntax contexts.
       this.#ownDynamicValue(node, true, true, true);
     }
     destination = unwrapJavaScriptExpression(destination).node;
@@ -982,8 +1061,6 @@ export class JavaScriptRouteScan {
         continue;
       }
       if (t.isObjectProperty(property) && isObjectPrototypeSetter(property)) {
-        // Inheritance may supply an unresolved lookup, but cannot replace an
-        // explicit own slot, including a computed or shorthand __proto__.
         unknownKeys = true;
         continue;
       }
@@ -1009,15 +1086,23 @@ export class JavaScriptRouteScan {
     node: t.Node,
     site: t.Node | undefined,
     index: JavaScriptBindingIndex,
-  ): t.Node | undefined {
+  ): RouteValueProof | undefined {
     const seen = new Set<t.Node>();
+    let unproven: t.Identifier | undefined;
     for (;;) {
       node = unwrapJavaScriptExpression(node).node;
-      if (!t.isIdentifier(node)) return node;
+      if (!t.isIdentifier(node)) return { node, unproven };
       if (seen.has(node) || !this.#queue(node)) return;
       seen.add(node);
       const binding = index.bindingForReferenceAt(node);
       if (binding === undefined) return;
+      if (
+        unproven === undefined &&
+        binding.declarationKinds.has("var") &&
+        index.bindings.scopesById.get(binding.scopeId)?.kind === "program" &&
+        javaScriptRuntimeContext(index.bindings.program) === "unknown"
+      )
+        unproven = node;
       const read = semanticBindingAtRead(binding, node, index.bindings);
       if (!read.hasDefiniteInitializer) return;
       const initializer = semanticStableInitializer(
@@ -1027,14 +1112,13 @@ export class JavaScriptRouteScan {
       if (
         initializer === undefined ||
         initializer.projection.length !== 0 ||
-        (site !== undefined && index.referenceMayHaveChangedAt(site, node))
+        (site !== undefined && index.mayObserve(site, node))
       )
         return;
       node = initializer.node;
     }
   }
 
-  /** Select members without admitting their entire receiver as navigation data. */
   *#memberValues(
     node: t.MemberExpression | t.OptionalMemberExpression,
     mechanism: Mechanism = "navigation-target",
@@ -1043,17 +1127,10 @@ export class JavaScriptRouteScan {
     if (chain === undefined || !t.isIdentifier(chain.root)) return;
     const binding = this.index.bindingForReferenceAt(chain.root);
     if (binding === undefined) return;
-    // Admit possible source expansion before the semantic owner allocates its
-    // selected-source list. Repeated reads share cached object field parsing.
     for (const sources of [binding.initializers, binding.referenceInitializers])
       for (const source of sources) if (!this.#queue(source.node)) return;
-    for (const write of binding.memberWrites) {
-      if (!this.#queue(write.node ?? node)) return;
-      for (const source of write.assignedSources ?? [])
-        if (!this.#queue(source.node)) return;
-    }
-    // Value flow excludes proven replacements; lifetime identity eligibility
-    // would keep them and incorrectly hide otherwise independent routes.
+    for (const site of semanticMemberWriteNodes(binding))
+      if (!this.#queue(site ?? node)) return;
     const sources = semanticProjectedSourcesAtRead(
       binding,
       chain.root,
@@ -1066,7 +1143,6 @@ export class JavaScriptRouteScan {
       yield* this.#selectedValues(source.node, source.path, mechanism);
   }
 
-  /** Follow copied data slots without claiming their excluded source siblings. */
   *#initializerValues(
     initializer: JavaScriptSemanticBindingState["referenceInitializers"][number],
     mechanism: Mechanism = "navigation-target",
@@ -1076,7 +1152,6 @@ export class JavaScriptRouteScan {
     yield* this.#selectedValues(initializer.node, projection, mechanism);
   }
 
-  /** Member reads and copied initializers share the same selected-slot walk. */
   *#selectedValues(
     source: t.Node,
     projection: SemanticAliasSelectionPath,
@@ -1092,8 +1167,6 @@ export class JavaScriptRouteScan {
         target: { values: null, visited: new WeakMap() },
       },
     ];
-    // A lookup stays active only while evaluating its returned references.
-    // The caller's remaining members run after that value has been obtained.
     const active = new WeakMap<t.Node, Set<string>>();
     while (pending.length > 0 && this.#result.capacity === null) {
       const work = pending.pop()!;
@@ -1130,8 +1203,16 @@ export class JavaScriptRouteScan {
         }
         const selected = this.#resolve(node, undefined, this.index);
         if (selected === undefined) continue;
-        if (!t.isObjectExpression(selected) && !t.isArrayExpression(selected)) {
-          for (const branch of this.#selectionBranches(selected))
+        if (
+          selected.unproven !== undefined &&
+          mechanism !== "navigation-target"
+        )
+          continue;
+        if (
+          !t.isObjectExpression(selected.node) &&
+          !t.isArrayExpression(selected.node)
+        ) {
+          for (const branch of this.#selectionBranches(selected.node))
             if (
               !this.#retainSelection(pending, branch, projection, depth, target)
             )
@@ -1143,7 +1224,7 @@ export class JavaScriptRouteScan {
           pending.push({
             kind: "lookup",
             node,
-            receiver: selected,
+            receiver: selected.node,
             key,
             projection,
             depth,
@@ -1183,8 +1264,6 @@ export class JavaScriptRouteScan {
         if (
           !this.#retainSelection(
             pending,
-            // The reference owner identifies the allocation directly; a
-            // declaration identifier here is not a read before initialization.
             reference.ownerInitializer ?? reference.node,
             reference.path,
             0,
@@ -1213,7 +1292,6 @@ export class JavaScriptRouteScan {
     node: t.ObjectExpression | t.ArrayExpression,
     key: SelectedRouteLookup["key"],
   ): readonly JavaScriptSemanticObjectReference[] {
-    // Admit the literal before canonical owners allocate their indexed results.
     if (t.isObjectExpression(node)) {
       this.#fields(node);
       return this.#result.capacity === null
@@ -1222,7 +1300,7 @@ export class JavaScriptRouteScan {
     }
     for (const element of node.elements)
       if (element !== null && !this.#queue(element)) return [];
-    return semanticArrayPropertyReferences(node, [key]);
+    return semanticArrayPropertyReferences(node, [key], this.index.bindings);
   }
 
   #retainSelection(
@@ -1237,7 +1315,6 @@ export class JavaScriptRouteScan {
     return true;
   }
 
-  /** Ownership is per interpretation; return whether inferred roots were found. */
   #claimConfiguration(
     root: t.Node,
     index: JavaScriptBindingIndex,
@@ -1255,22 +1332,20 @@ export class JavaScriptRouteScan {
     ): void => {
       if (raw == null) return;
       const node = unwrapJavaScriptExpression(raw).node;
-      if (
-        !(
-          t.isObjectExpression(node) ||
-          t.isArrayExpression(node) ||
-          t.isIdentifier(node) ||
-          t.isMemberExpression(node) ||
-          t.isOptionalMemberExpression(node) ||
-          t.isConditionalExpression(node) ||
-          t.isLogicalExpression(node) ||
-          t.isSequenceExpression(node) ||
-          t.isAssignmentExpression(node) ||
-          t.isSpreadElement(node) ||
-          t.isCallExpression(node) ||
-          t.isOptionalCallExpression(node)
-        )
-      )
+      if (!(
+        t.isObjectExpression(node) ||
+        t.isArrayExpression(node) ||
+        t.isIdentifier(node) ||
+        t.isMemberExpression(node) ||
+        t.isOptionalMemberExpression(node) ||
+        t.isConditionalExpression(node) ||
+        t.isLogicalExpression(node) ||
+        t.isSequenceExpression(node) ||
+        t.isAssignmentExpression(node) ||
+        t.isSpreadElement(node) ||
+        t.isCallExpression(node) ||
+        t.isOptionalCallExpression(node)
+      ))
         return;
       // Invalid selected data must not reappear through an independent syntax
       // interpretation. Reuse the classifier that discovered those roots.
@@ -1294,8 +1369,6 @@ export class JavaScriptRouteScan {
       const { node, typed } = pending.pop()!;
       if (t.isIdentifier(node)) {
         const binding = index.bindingForReferenceAt(node);
-        // All source initializers belong to this binding, even when mutation,
-        // conditional execution or projection prevents trusting a current value.
         for (const sources of [
           binding?.initializers ?? [],
           binding?.referenceInitializers ?? [],
@@ -1313,8 +1386,6 @@ export class JavaScriptRouteScan {
               property.key,
               property.computed,
             );
-            // Owning a route does not own the component/loader inputs it uses.
-            // Follow the same route relationships consumed by the route walker.
             if (key === null || isRouteChildKey(key, typed))
               admit(property.value, typed);
           } else if (t.isSpreadElement(property))
@@ -1356,17 +1427,15 @@ export class JavaScriptRouteScan {
   ): Generator<void> {
     const mechanism = typed ? "typed-route-tree" : "nested-route-object",
       frames: Frame[] = [];
-    // null is the known URL root; undefined retains an unknown ancestry.
-    // An absolute literal can re-establish a known root below either state.
     this.#frame(frames, {
       node: root,
       parent: options.unknownParent === true ? undefined : null,
     });
     while (frames.length > 0 && this.#result.capacity === null) {
       yield;
-      const frame = frames.pop()!,
-        node = this.#resolve(frame.node, site, index);
-      if (node === undefined) {
+      const frame = frames.pop()!;
+      const proof = this.#resolve(frame.node, site, index);
+      if (proof === undefined) {
         this.#claimConfiguration(frame.node, index, typed, true);
         this.#unknown(
           mechanism,
@@ -1375,6 +1444,13 @@ export class JavaScriptRouteScan {
         );
         continue;
       }
+      if (proof.unproven !== undefined)
+        this.#unknown(
+          mechanism,
+          frame.node,
+          "The route configuration comes from an unisolated program variable, so a runtime replacement cannot be excluded and this route set may be incomplete.",
+        );
+      const node = proof.node;
       let cyclic = false;
       for (
         let parent = frame.ancestry;
@@ -1446,8 +1522,10 @@ export class JavaScriptRouteScan {
         emit = property !== undefined;
       if (property !== undefined) {
         const literal = this.#resolve(property.value, site, index);
-        if (literal !== undefined) this.#propertyValues.add(literal);
-        const value = literal === undefined ? undefined : stringValue(literal);
+        const proven = literal?.unproven === undefined ? literal : undefined;
+        if (literal !== undefined) this.#propertyValues.add(literal.node);
+        const value =
+          proven === undefined ? undefined : stringValue(proven.node);
         if (
           value === undefined ||
           (value !== "" && routePath(value, { relative: true }) === undefined)
@@ -1464,7 +1542,7 @@ export class JavaScriptRouteScan {
             previous: value.startsWith("/") ? null : link!,
             segment: {
               value,
-              location: range(literal!),
+              location: range(proven!.node),
               origin: "literal",
             },
             inferred: false,
@@ -1488,8 +1566,9 @@ export class JavaScriptRouteScan {
         emit = true;
       } else if (!typed) {
         const flag = own.get("index")?.value;
-        const value =
+        const proof =
           flag === undefined ? undefined : this.#resolve(flag, site, index);
+        const value = proof?.unproven === undefined ? proof?.node : undefined;
         emit = t.isBooleanLiteral(value) && value.value;
         if (flag !== undefined && !t.isBooleanLiteral(value))
           this.#unknown(
@@ -1592,25 +1671,24 @@ export class JavaScriptRouteScan {
     }
   }
   #remaining(): number {
-    return this.factByteBudget - this.#factBytes - this.#workBytes;
+    return this.#bytes.remaining;
   }
   #capacity(): void {
     this.#result.capacity ??= {
       kind: "route-work-or-facts",
       limit_bytes: this.factByteBudget,
-      accounted_fact_bytes: this.#factBytes,
+      accounted_fact_bytes: this.#bytes.used - this.#workBytes,
       accounted_work_bytes: this.#workBytes,
     };
   }
   #reserve(kind: "fact" | "work", value: JsonValue): boolean {
     if (this.#result.capacity !== null) return false;
     const bytes = jsonValueByteLength(value, this.#remaining()) + 1;
-    if (bytes > this.#remaining()) {
+    if (!this.#bytes.tryCharge(bytes)) {
       this.#capacity();
       return false;
     }
-    if (kind === "fact") this.#factBytes += bytes;
-    else this.#workBytes += bytes;
+    if (kind === "work") this.#workBytes += bytes;
     return true;
   }
   #queue(node: t.Node, value: string | null = null): boolean {

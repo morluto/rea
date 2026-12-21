@@ -1,9 +1,9 @@
 import { promptArgumentsSchema } from "./promptArguments.js";
 import type { EvidenceMcpServer } from "./EvidenceMcpServer.js";
-import { currentMcpRequestSignal } from "./EvidenceMcpServerCore.js";
+import { currentMcpRequestSignal } from "./ErrorEvidenceTransport.js";
 import type { RegisteredPrompt } from "@modelcontextprotocol/server";
 
-import type { AnalysisOperationPort } from "../application/AnalysisProvider.js";
+import type { AnalysisOperationPort } from "../ports/AnalysisProvider.js";
 import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
 import {
   guidedPromptArgumentValues,
@@ -16,12 +16,10 @@ import {
   type PromptCompletionSource,
 } from "./promptCompletion.js";
 
-/** Live prompt registry whose updates emit MCP prompts/list_changed. */
 export interface GuidedPromptRegistry {
   update(contract: PromptContract): void;
 }
 
-/** Register every guided workflow and its session-scoped argument completers. */
 export const registerGuidedPrompts = (
   server: EvidenceMcpServer,
   analysis: AnalysisOperationPort,
@@ -30,15 +28,12 @@ export const registerGuidedPrompts = (
   const source = createPromptCompletionSource(analysis, session);
   const completion = server.bindPromptCompletion({
     async complete(kind, value, context) {
-      // Completions can query the same providers as tools. Cancellation alone
-      // does not mean their provider cleanup has finished.
       return server.runRequest(currentMcpRequestSignal(), () =>
         source.complete(kind, value, context),
       );
     },
   });
   const prompts = new Map<string, RegisteredPrompt>();
-  // The shared projection keeps required tools and removes disabled routes.
   for (const contract of promptsForToolFamilies(server.advertisedToolFamilies))
     prompts.set(contract.name, registerPrompt(server, contract, completion));
   return {

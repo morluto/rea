@@ -1,14 +1,19 @@
+import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import {
   cliTest,
-  runFileCli,
+  type CliInvocation,
   type TestCli,
 } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { inspectViewBundleArgs } from "../../support/cli/inspectEvidenceView.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import {
+  expectAdapterErrorParity,
+  parseMcpToolError,
+} from "../../fixtures/mcpToolError.js";
 import {
   nativeMatchingNamedInventory as nativeMatchingInventory,
   nativeMatchingDetails,
@@ -23,24 +28,41 @@ import {
 } from "../../../src/domain/evidenceBundle.js";
 import { nativeFunctionMatchingSchema } from "../../../src/domain/native/functionMatching.js";
 
+const reference = (evidence_id: string) => ({
+  kind: "retained-evidence",
+  evidence_id,
+});
+
 const createMatchingFixture = async () => {
   const root = await createTestTempDirectory("rea-native-matching-");
-  const ancestor = createEvidence(undefined, nativeMatchingProvider, {
-    operation: "fixture_provenance",
-    parameters: {},
-    result: { source: "Synthetic ancestor" },
-  });
-  const unrelated = createEvidence(undefined, nativeMatchingProvider, {
-    operation: "fixture_unrelated",
-    parameters: {},
-    result: { source: "Unselected synthetic record" },
-  });
-  const dependency = createEvidence(undefined, nativeMatchingProvider, {
-    operation: "fixture_dependency",
-    parameters: {},
-    result: { source: "Synthetic dependency" },
-    evidenceLinks: [ancestor.evidence_id],
-  });
+  const ancestor = createEvidence(
+    unknownTarget("not-observed"),
+    nativeMatchingProvider,
+    {
+      operation: "fixture_provenance",
+      parameters: {},
+      result: { source: "Synthetic ancestor" },
+    },
+  );
+  const unrelated = createEvidence(
+    unknownTarget("not-observed"),
+    nativeMatchingProvider,
+    {
+      operation: "fixture_unrelated",
+      parameters: {},
+      result: { source: "Unselected synthetic record" },
+    },
+  );
+  const dependency = createEvidence(
+    unknownTarget("not-observed"),
+    nativeMatchingProvider,
+    {
+      operation: "fixture_dependency",
+      parameters: {},
+      result: { source: "Synthetic dependency" },
+      evidenceLinks: [ancestor.evidence_id],
+    },
+  );
   const left = nativeMatchingInventory(
     "1",
     [
@@ -234,13 +256,42 @@ const verifyPortableCli = async (
     ],
   });
   expect(incomplete.json).toMatchObject({
-    code: "evidence_integrity_mismatch",
+    code: "invalid_request",
+  });
+  const page = await cli.run({
+    arguments: inspectViewBundleArgs(
+      {
+        source: reference(evidenceId),
+        view: {
+          kind: "function-matches",
+          collection: "functions",
+          sides: ["left"],
+          fields: ["name"],
+          offset: 1,
+          limit: 1,
+        },
+      },
+      outputPath,
+    ),
+  });
+  expect(page.exitCode, page.stderr).toBe(0);
+  expect(parseEvidence(page.json).normalized_result).toMatchObject({
+    parent_evidence_id: evidenceId,
+    coverage: { total: 2, next_offset: null, exhausted: true },
+    items: [
+      {
+        function_id: `${left.evidence_id}/1`,
+        inventory_evidence_id: left.evidence_id,
+        source_index: 1,
+        address: "0x20",
+        name: "old_name",
+      },
+    ],
   });
 };
 
-cliTest.for([{ profile: "full" }, { profile: "compact" }] as const)(
+cliTest.for([{ profile: "compact" }] as const)(
   "shared public CLI/MCP matching retains sources, pages exact facts, and feeds selected dossier pairs directly to compare_functions ($profile)",
-  { timeout: 60000 },
   async ({ profile }, { cli }) => {
     const fixture = await createMatchingFixture();
     const { left, right, leftDetails, rightDetails, importedPath } = fixture;
@@ -266,10 +317,6 @@ cliTest.for([{ profile: "full" }, { profile: "compact" }] as const)(
       only_left: 0,
       only_right: 0,
       unresolved: 0,
-    });
-    const reference = (evidence_id: string) => ({
-      kind: "retained-evidence",
-      evidence_id,
     });
     const input = {
       left: reference(left.evidence_id),
@@ -484,7 +531,6 @@ cliTest(
       retainedBefore.structuredContent,
     );
   },
-  60000,
 );
 
 cliTest(
@@ -509,9 +555,8 @@ cliTest(
       "left_observations",
       "right_observations",
     ] as const) {
-      // Keep fresh-process coverage for both source-admission routes on left.
-      const run =
-        field === "left" ? cli.run.bind(cli) : runFileCli.bind(undefined, cli);
+      const run = (invocation: CliInvocation) =>
+        cli.run({ ...invocation, freshProcess: field === "left" });
       const observation = field.endsWith("observations");
       const request = {
         left,
@@ -557,6 +602,143 @@ cliTest(
     expect(
       parseEvidence(corrected.structuredContent).normalized_result,
     ).toMatchObject({ summary: { matched: 1 } });
+  },
+);
+
+cliTest(
+  "native matching identifies retained reads whose coordinates cannot be verified",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-matching-read-space-");
+    const requestPath = join(root, "match.json");
+    const bundlePath = join(root, "reads.json");
+    const left = nativeMatchingInventory("1", [
+      { address: "0x30", value: "main" },
+    ]);
+    const right = nativeMatchingInventory("2", [
+      { address: "0x30", value: "main" },
+    ]);
+    const cases = [
+      {
+        side: "left",
+        requested: "30",
+        reported: "0x30",
+        length: 1,
+        unverified: "requested_address_unverified",
+      },
+      {
+        side: "right",
+        requested: "30",
+        reported: "0x30",
+        length: 1,
+        unverified: "requested_address_unverified",
+      },
+      {
+        side: "left",
+        requested: "CODE:0X0030",
+        reported: "0x30",
+        length: 1,
+        unverified: "address_space_unverified",
+      },
+      {
+        side: "right",
+        requested: "0x30",
+        reported: "CODE:0x30",
+        length: 1,
+        unverified: "address_space_unverified",
+      },
+      {
+        side: "left",
+        requested: "CODE:0x30",
+        reported: "INTMEM:0x30",
+        length: 1,
+      },
+      { side: "left", requested: "CODE:0x30", reported: "0x31", length: 1 },
+      { side: "right", requested: "CODE:0x30", reported: "0x30", length: 2 },
+    ] as const;
+    const reads = cases.map(({ side, requested, reported, length }) =>
+      createEvidence(
+        nativeMatchingTarget(side === "left" ? "1" : "2"),
+        nativeMatchingProvider,
+        {
+          operation: "read_bytes",
+          parameters: { address: requested, length },
+          result: {
+            address: reported,
+            requested_bytes: 1,
+            returned_bytes: 1,
+            bytes_hex: "00",
+            complete: true,
+          },
+        },
+      ),
+    );
+    await writeFile(
+      bundlePath,
+      JSON.stringify(createEvidenceBundle([left, right, ...reads])),
+    );
+    const { call } = await connectLocalToolsMcp();
+    const imported = await call("import_evidence_bundle", { path: bundlePath });
+    expect(imported.isError, JSON.stringify(imported)).not.toBe(true);
+    const input = {
+      left: reference(left.evidence_id),
+      right: reference(right.evidence_id),
+      detail: "complete",
+    };
+
+    for (const [index, testCase] of cases.entries()) {
+      const { side, requested, reported } = testCase;
+      const evidenceId = reads[index]!.evidence_id;
+      const request = {
+        ...input,
+        [`${side}_observations`]: [reference(evidenceId)],
+      };
+      const { error } = parseMcpToolError(
+        await call("match_native_functions", request),
+      );
+      expect(error.code).toBe("evidence_integrity_mismatch");
+      if ("unverified" in testCase) {
+        expect(error).toMatchObject({
+          retry_class: "change_first",
+          details: {
+            reason: testCase.unverified,
+            side,
+            evidence_id: evidenceId,
+            requested_address: requested,
+            reported_address: reported,
+          },
+        });
+        expect(error.remediation.action).toContain(
+          "Verify the address-space mapping",
+        );
+      } else {
+        expect(error.retry_class).toBe("never");
+        expect(error.details?.reason).toBe(
+          "Read-byte coordinates contradict the selected request",
+        );
+      }
+
+      await writeFile(requestPath, JSON.stringify(request));
+      const result = await cli.run({
+        arguments: [
+          "match-native-functions",
+          requestPath,
+          "--source_bundle",
+          bundlePath,
+          "--json",
+        ],
+      });
+      expect(result.exitCode).toBe(1);
+      expectAdapterErrorParity(error, result.json, "match_native_functions");
+      expect(result.json).toMatchObject({ remediation: error.remediation });
+    }
+
+    const corrected = await call("match_native_functions", input);
+    expect(corrected.isError).not.toBe(true);
+    expect(
+      parseEvidence(corrected.structuredContent).normalized_result,
+    ).toMatchObject({
+      summary: { matched: 1 },
+    });
   },
 );
 
@@ -613,7 +795,7 @@ cliTest(
 
     const corruptRequest = { left: badCoordinate, right, detail: "complete" };
     await writeFile(requestPath, JSON.stringify(corruptRequest));
-    const corruptInline = await runFileCli(cli, {
+    const corruptInline = await cli.run({
       arguments: ["match-native-functions", requestPath, "--json"],
     });
     const corruptPortableRequest = {
@@ -625,7 +807,7 @@ cliTest(
       detail: "complete",
     };
     await writeFile(requestPath, JSON.stringify(corruptPortableRequest));
-    const corruptPortable = await runFileCli(cli, {
+    const corruptPortable = await cli.run({
       arguments: [
         "match-native-functions",
         requestPath,
@@ -643,7 +825,7 @@ cliTest(
 
     const malformedBundlePath = join(root, "malformed-outer-frame.json");
     await writeFile(malformedBundlePath, JSON.stringify({ records: [left] }));
-    const malformedBundle = await runFileCli(cli, {
+    const malformedBundle = await cli.run({
       arguments: [
         "match-native-functions",
         requestPath,
@@ -657,14 +839,11 @@ cliTest(
       code: "evidence_integrity_mismatch",
     });
   },
-  60000,
 );
 
 cliTest(
   "native matching admits the request representation before authenticating observation carriers",
   async () => {
-    // Reach the native matching representation boundary with this intentionally
-    // oversized carrier fixture, rather than stopping at MCP's lower default.
     const { call } = await connectLocalToolsMcp({
       REA_MCP_MAX_INPUT_ELEMENTS: "1048576",
     });
@@ -693,12 +872,10 @@ cliTest(
       before.structuredContent,
     );
   },
-  60000,
 );
 
-cliTest.for([{ profile: "full" }, { profile: "compact" }] as const)(
+cliTest.for([{ profile: "compact" }] as const)(
   "ties byte qualifications to selected observations through paged and offline MCP ($profile)",
-  { timeout: 60000 },
   async ({ profile }) => {
     const left = nativeMatchingInventory("1", [
       { address: "0x10", value: "left" },
@@ -725,10 +902,6 @@ cliTest.for([{ profile: "full" }, { profile: "compact" }] as const)(
     const duplicate = read("1", "0x10", "Alternative source limitation");
     const unused = read("1", "0x99", "Unused source limitation");
     const other = read("2", "0x20", "Right source limitation");
-    const reference = (evidence_id: string) => ({
-      kind: "retained-evidence",
-      evidence_id,
-    });
     const { call } = await connectLocalToolsMcp({
       REA_MCP_INPUT_SCHEMA_PROFILE: profile,
       REA_MCP_OUTPUT_SCHEMA_PROFILE: profile,
@@ -831,7 +1004,6 @@ cliTest.for([{ profile: "full" }, { profile: "compact" }] as const)(
 
 cliTest(
   "bounds byte-source pages and recovers an oversized source",
-  { timeout: 60000 },
   async () => {
     const left = nativeMatchingInventory("1", [
       { address: "0x10", value: "left" },
@@ -858,10 +1030,6 @@ cliTest(
             "x".repeat(index === 0 ? 1_100_000 : index === 1 ? 6000 : 4500),
         ],
       });
-    });
-    const reference = (evidence_id: string) => ({
-      kind: "retained-evidence",
-      evidence_id,
     });
     const root = await createTestTempDirectory("rea-match-large-source-");
     const path = join(root, "inputs.json");
@@ -940,7 +1108,6 @@ cliTest(
 
 cliTest(
   "oversized inline matching Evidence points back to the caller's original record",
-  { timeout: 60000 },
   async () => {
     const left = nativeMatchingInventory("1", [
       { address: "0x10", value: "left" },

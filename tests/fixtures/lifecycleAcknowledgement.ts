@@ -1,9 +1,10 @@
-/** Fail promptly if an operation never reaches its controlled lifecycle boundary. */
+import { testWaitDeadline } from "../support/testWait.js";
+
 export const awaitAcknowledgement = async (
-  acknowledgement: Promise<void>,
+  acknowledgement: Promise<unknown>,
   operation: Promise<unknown>,
   boundary: string,
-  timeoutMs = 2_000,
+  timeoutMs = testWaitDeadline(),
 ): Promise<void> => {
   let deadline: ReturnType<typeof setTimeout> | undefined;
   try {

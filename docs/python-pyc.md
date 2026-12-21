@@ -20,10 +20,45 @@ requires an absolute filesystem path and preserves that exact selection:
 }
 ```
 
+## Locate a renamed bytecode file
+
+If directory inspection suggests `inspect_python_pyc`, use the member's
+inventory path even if it lacks a `.pyc` suffix. For example, suppose a
+build recorded `build/old_name.py` in a module's code objects and the
+compiled file was later saved as `cache/renamed.data`.
+
+```sh
+rea inspect-artifact ./cache --detail complete --json |
+  jq -r '.normalized_result.substeps[] | select(.operation == "inventory_artifact")
+    | .evidence.normalized_result.occurrences[]
+    | select(.artifact_format == "python-pyc") | .logical_path'
+rea inspect-python-pyc ./cache/renamed.data --detail complete --json |
+  jq '.normalized_result | {path: .artifact.path, recorded: .code_objects[0].filename}'
+```
+
+The first command lists `renamed.data` relative to the inspected directory.
+The second shows the selected file's path alongside `build/old_name.py`.
+The recorded filename comes from the compiler and need not exist on the
+machine where you inspect the file.
+
 ## Selected code objects
 
-Complete output remains the default. To read selected code objects from a large
-report, request MCP `detail: "summary"`. The summary contains artifact/header
+With `detail` omitted, the CLI returns complete Evidence inline when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget).
+MCP uses the same budget when the session retains Evidence and offers
+`inspect_analysis_view` for paging. Other MCP sessions return complete Evidence
+subject to the transport limit.
+
+Above the budget, REA can return a summary with delivery facts. Follow
+`delivery.next` when present to page the complete report. If the summary is
+withheld, the CLI prints the delivery facts and MCP returns
+`resource_constraint` with its paging call at
+`details.reported_limits.agent_budget.next`. `detail: "complete"` requests the
+full Evidence inline even when it exceeds the agent result budget; the MCP
+transport limit still applies.
+
+To read selected code objects from a large report, request MCP
+`detail: "summary"`. The summary contains artifact/header
 identity, source coverage and a limitation count; its
 `normalized_result.parent_evidence_id` identifies the complete retained report.
 Use that parent ID with `inspect_analysis_view` and:
@@ -74,22 +109,37 @@ offline queries. MCP views read retained Evidence, and offline views read the
 bundle; neither requires the original pyc to remain present. Parse budgets and
 complete-source retention still apply to summary delivery.
 
+### Page through functions with the same name
+
+Use `next_offset` to continue a filtered view. A row's `source_index`
+points into the complete code object list and can skip over objects
+excluded by the filter.
+
+For example, compile a module in CPython 3.12 with two functions, `first`
+and `second`, each defining a nested function named `parse`. Select
+`names: ["parse"]`, `fields: ["qualname", "firstlineno"]` and `limit: 1`.
+In a module containing only those four functions, the first page can show
+`first.<locals>.parse` at `source_index: 2` with `next_offset: 1`. Request
+`offset: 1` with the same filter to see `second.<locals>.parse` at
+`source_index: 4`. Using offset 2 would skip both matches.
+
 ## Observations
 
 The inline Evidence result contains the artifact path, SHA-256, and byte length.
 `header` contains:
 
 - `magic`, the 16-bit little-endian field;
-- `python_version` and `code_layout`, mapped from the pinned CPython 3.7–3.13
-  marshal table (`py37`, `py38`, or `py311`); 3.11 alpha magics before 3494 used
-  other code layouts and are unsupported. The 3.7.0a1/a2 magics 3390/3391
-  used 12-byte headers and are outside this reader's supported format. The
-  identity table also recognizes 3.14 (3627) and 3.15 (3666): those magics
-  carry the same packed 16-byte header, so the typed refusal names the observed
-  version and flags, and says that no marshal code layout is pinned for it.
-  Without a pinned layout the code objects cannot be decoded, so a recognized
-  version is still not a successful decode;
-- `flags`, `hash_based`, and `check_source` from PEP 552;
+- `python_version` and `code_layout`, mapped from the pinned CPython marshal
+  table (`py37`, `py38`, or `py311`): 3.7–3.13, plus the 3.14 magic 3627 and
+  the 3.15 magic 3666, each checked against a real interpreter (CPython 3.14.6
+  and 3.15.0b3). Other 3.14 and 3.15 pre-release magics are not pinned and are
+  unsupported. 3.11 alpha
+  magics before 3494 used other code layouts and are unsupported. The
+  3.7.0a1/a2 magics 3390/3391 used 12-byte headers and are outside this
+  reader's supported format;
+- `flags`, `hash_based`, and the stored `check_source` bit from PEP 552.
+  `check_source` applies only to hash-based pycs. A timestamp-based header
+  with that bit set retains it and includes a limitation explaining its scope;
 - `source_hash_hex` for hash-based pycs, or `source_mtime` and `source_size`
   for timestamp pycs.
 
@@ -107,6 +157,29 @@ Each object reports name, optional qualname,
 filename, the signed 32-bit `co_firstlineno` value, argument counts, flags,
 names, locals (or `localsplusnames` on 3.11+), const
 summaries, and bytecode length plus SHA-256.
+
+A matching `bytecode.sha256` can hide a change in a function's return
+value. For example, compile two versions of `color.py` with CPython
+3.12.15. The only function, `color()`, returns `"red"` in the first
+version and `"blue"` in the second. Save the two compiled files under
+different names.
+
+```sh
+rea inspect-python-pyc red.pyc --detail complete --json
+rea inspect-python-pyc blue.pyc --detail complete --json
+```
+
+Find `color` in `normalized_result.code_objects`. Both rows have
+`bytecode.bytes: 4` and the same `bytecode.sha256`. The instructions
+reference the same constant slot, but `consts[1].value` changes from
+`"red"` to `"blue"`. Compare the constants alongside the bytecode
+before treating two implementations as equivalent.
+
+CPython 3.14 marshals folded slice subscripts such as `a[1:10:2]` as slice
+constants. They are summarized as `slice`, walked for nested code like other
+containers, and compare as CPython slices do: through their start, stop, and
+step, never equal to a tuple. A slice tag in a pyc older than magic 3608 is
+malformed, as it is for CPython.
 
 Code-object equality used by sets and dictionaries follows the selected CPython format:
 3.7–3.10 derive `CO_NOFREE` from the free/cell tables for equality, while
@@ -142,7 +215,24 @@ and a null dictionary value ends the dict without that entry.
 
 The selected file is limited to 16 MiB by default (64 MiB maximum). Marshal
 object count, nesting depth, and per-string size are bounded; exceeding a
-budget fails without partial success. Decode-limit failures are deterministic:
+budget fails without partial success. Parser refusals name the exhausted
+allowance and its effective bound in `details.reported_limits.boundary` and
+`details.reported_limits.maximum`. A derived budget reports its own name and
+maximum. For example, `nested_code_steps` reports the product of
+`max_objects` and `max_depth`, and recovery names both caller controls.
+
+For a `--max-objects` refusal, distinguish the two maxima. With
+`--max-objects 12`, `details.reported_limits.maximum` is 12, the bound
+used for that inspection. `details.limit.maximum` is 65536, the largest
+setting the command accepts. Neither tells you the total object count
+when `details.limit.required_value` is absent.
+
+The budget counts marshal objects, including those inside a single code
+object. For example, a CPython 3.9.6 cache compiled from `x=42` failed
+at 12 but succeeded at 13. Its `normalized_result.coverage` reported
+`objects: 13` and `code_objects: 1`.
+
+Decode-limit failures are deterministic:
 the recovery action names the selected field and CLI option, its effective
 value, and its accepted maximum. Raise that field on the next call when the
 maximum permits it; waiting for another analysis or increasing host memory does
@@ -185,11 +275,37 @@ name-table entry (`co_names`, varnames, freevars, cellvars, and
 Copied constant tables and each reported nested code relationship count
 against that same object budget. Integer digits and expanded
 set or dictionary keys, including a shared tuple repeated at each level, count
-against the string budget. Magics outside the pinned identity table, truncated
-headers, trailing marshal bytes, and a non-code top-level object are typed
-failures. A recognized 3.14/3.15 magic is a typed unsupported failure too: the
-header is qualified from its packed 16-byte fields, but no marshal code layout is
-pinned, so no code object is reported and the result is never partial success.
+against the string budget. Magics outside the pinned identity table and
+a non-code top-level object are typed failures.
+
+### Distinguish missing marshal bytes from extra bytes
+
+For a complete report, `coverage.marshal_bytes` excludes the 16-byte header.
+For example, a 122-byte CPython 3.12 file can report 106 marshal bytes.
+Appending even one zero byte makes inspection fail with
+`details.failure_kind: "malformed"` because bytes follow the top-level
+object. A second serialized object also counts as trailing data.
+
+A file ending inside a 32-bit marshal field can give the same failure
+kind. Check the error message to distinguish an incomplete field from
+trailing bytes. In either case, `details.partial_observation` identifies
+the selected file by size and SHA-256.
+
+For a short file, check `details.failure_kind`. An incorrect CR or LF byte
+in the magic yields `malformed` as soon as that byte is present. Otherwise:
+
+- Before the four-byte magic is complete, the result is `truncated` at
+  `details.field: "magic"`.
+- A complete magic identifying an unsupported header size yields
+  `unsupported` immediately. For example, CPython 3.7 alpha magics 3390 and
+  3391 identify 12-byte headers even when only four bytes are available.
+- For other magics, including unknown ones, a file shorter than 16 bytes
+  yields `truncated` at `details.field: "header"`. Check `details.offset`,
+  `details.available_bytes` and `details.required_bytes` for the extent.
+
+A complete 16-byte header can still identify a magic with no pinned marshal
+layout. REA then reports `unsupported` without returning a partial code
+object.
 
 A decoded header does not prove the matching `.py` is present. `python_version`
 is the magic table, not a running interpreter. This workflow does not recover

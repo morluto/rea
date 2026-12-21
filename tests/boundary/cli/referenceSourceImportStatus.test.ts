@@ -4,10 +4,8 @@ import { join } from "node:path";
 import { describe, expect } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import {
-  analysisCliErrorEnvelopeSchema,
-  analysisErrorProjectionSchema,
-} from "../../../src/contracts/errorSchemas.js";
+import { analysisCliErrorEnvelopeSchema } from "../../../src/contracts/errorSchemas.js";
+import { analysisErrorProjectionSchema } from "../../../src/domain/analysisErrorProjectionSchema.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
 const unsupportedHostOutput = expect.objectContaining({
@@ -73,7 +71,6 @@ describe("compiled Windows reference-source import", () => {
           });
         } else expect(result.stderr).toBe("");
       },
-      60_000,
     );
   }
 });
@@ -91,7 +88,6 @@ describe("compiled reference-source import preflight failures", () => {
         const directory = await createTestTempDirectory(
           "rea-reference-cli-status-",
         );
-        // Exercise JSON escaping on POSIX too; Windows paths already need it.
         const root = join(
           directory,
           process.platform === "win32" ? "input" : "input\\escaped",

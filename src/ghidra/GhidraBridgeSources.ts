@@ -1,4 +1,3 @@
-/** Required packaged sources, selected by their runtime role rather than order. */
 export const GHIDRA_BRIDGE_SOURCES = Object.freeze({
   bridge: "ReaGhidraBridge.java",
   bundleActivator: "ReaGhidraBundleActivator.java",
@@ -6,9 +5,12 @@ export const GHIDRA_BRIDGE_SOURCES = Object.freeze({
   prepareCom: "ReaGhidraPrepareCom.java",
   prepareRaw: "ReaGhidraPrepareRaw.java",
   prepareDol: "ReaGhidraPrepareDol.java",
+  prepareElfLoad: "ReaGhidraPrepareElfLoad.java",
   applySeeds: "ReaGhidraApplySeeds.java",
   analysisOptions: "ReaGhidraAnalysisOptions.java",
+  analyzerOptions: "ReaGhidraAnalyzerOptions.java",
   noReturnFix: "ReaGhidraNoReturnFix.java",
   mipsSoftFloat: "ReaGhidraMipsSoftFloat.java",
+  xtensaCall0: "ReaGhidraXtensaCall0.java",
   riscvCallingConvention: "ReaGhidraRiscvCallingConvention.java",
 } as const);

@@ -1,7 +1,8 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { expect } from "vitest";
+import { closeVerifierResources } from "../../../../scripts/lib/verifier-cleanup.mjs";
+import { expect, onTestFinished } from "vitest";
 
 import { AnalysisProviderRegistry } from "../../../../src/application/binary/AnalysisProviderRegistry.js";
 import { composeBinarySession } from "../../../../src/application/binary/BinarySessionComposition.js";
@@ -21,11 +22,6 @@ import {
 
 const test = mcpTest.skipIf(process.platform === "win32");
 
-/**
- * Kuna's inventory for the versioned ELF in #8330: two entries share the
- * source-export alias `audit_transform`, each has a generated `sub_` alias,
- * and one repeats its primary name among its aliases.
- */
 const VERSIONED = [
   { name: "main", addr: "0x1000" },
   {
@@ -61,6 +57,15 @@ const aliasSession = async (
       "kuna",
     ),
   );
+  onTestFinished(() =>
+    closeVerifierResources([
+      () => mcp.close(),
+      async () => {
+        const closed = await session.close();
+        if (!closed.ok) throw closed.error;
+      },
+    ]),
+  );
   const client = await mcp.connect(createServer({ kind: "session", session }));
   const call = async (name: string, arguments_: Record<string, unknown>) => {
     const response = await client.callTool({ name, arguments: arguments_ });
@@ -93,7 +98,6 @@ test("searches the aliases exact lookup accepts without listing them as procedur
     "rea-kuna-alias-search-",
     { functions: VERSIONED },
   );
-  // The listing keeps one row per entry under its primary name.
   expect((await observe("list_procedures", {})).normalized_result).toEqual([
     { address: "0x1000", value: "main" },
     audit(1),
@@ -116,8 +120,6 @@ test("searches the aliases exact lookup accepts without listing them as procedur
   expect(await search({ pattern: "SUB_1334", case_sensitive: true })).toEqual(
     [],
   );
-  // A primary-name match carries no alias; one also matching an alias keeps
-  // the primary value, and an alias repeating the primary name is not listed.
   expect(await search({ pattern: "audit_v1" })).toEqual([audit(1)]);
   expect(await search({ pattern: "audit" })).toEqual(shared);
   expect(await search({ pattern: "^sub_", mode: "regex" })).toEqual([
@@ -126,8 +128,6 @@ test("searches the aliases exact lookup accepts without listing them as procedur
   ]);
   expect(await search({ pattern: "absent_alias" })).toEqual([]);
 
-  // Exact lookup and search agree: a unique alias resolves, and a shared one
-  // stays ambiguous with both entries.
   expect(
     (await observe("procedure_address", { procedure: "sub_1334" }))
       .normalized_result,
@@ -140,7 +140,6 @@ test("searches the aliases exact lookup accepts without listing them as procedur
     "0x1334, 0x133a",
   );
 
-  // Retained summary pages carry which name matched.
   const summary = (await call("search_procedures", {
     pattern: "audit_transform",
     detail: "summary",
@@ -253,7 +252,7 @@ test("reports lookup failures with recovery for the selected target, not the inp
   for (const [procedure, guidance] of [
     ["0x1335", "list_procedures"],
     ["absent_name", "search_procedures"],
-    ["audit_transform", "exact address"],
+    ["audit_transform", "details.refusal.candidates"],
   ]) {
     const response = await client.callTool({
       name: "procedure_address",
@@ -282,4 +281,54 @@ test("reports lookup failures with recovery for the selected target, not the inp
   expect(missingAddress.recovery).toBeUndefined();
   expect(missingAddress.message).toContain("no inventory entry named");
   expect(missingAddress.remediation.action).toContain("address");
+});
+
+test("indexes and searches procedures with more than eight aliases and repeated spellings", async ({
+  mcp,
+}) => {
+  const { observe, search } = await aliasSession(
+    mcp,
+    "rea-kuna-many-aliases-",
+    {
+      functions: [
+        {
+          name: "many_primary",
+          addr: "0x1000",
+          aliases: [
+            "alias_0",
+            "alias_1",
+            "many_primary",
+            "alias_2",
+            "alias_3",
+            "alias_1",
+            "alias_4",
+            "alias_5",
+            "alias_6",
+            "alias_7",
+            "alias_hit",
+            "alias_hit",
+          ],
+        },
+        { name: "other_fn", addr: "0x1040", aliases: ["only_other"] },
+      ],
+    },
+  );
+  expect(
+    await search({
+      pattern: "^alias_hit$",
+      mode: "regex",
+      case_sensitive: true,
+    }),
+  ).toEqual([
+    {
+      address: "0x1000",
+      value: "many_primary",
+      matched_aliases: ["alias_hit"],
+    },
+  ]);
+  const lookup = await observe("procedure_address", { procedure: "alias_hit" });
+  expect(lookup.normalized_result).toBe("0x1000");
+  expect(await search({ pattern: "other_fn", mode: "regex" })).toEqual([
+    { address: "0x1040", value: "other_fn" },
+  ]);
 });

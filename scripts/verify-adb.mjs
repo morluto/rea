@@ -1,13 +1,16 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { stat } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { promisify } from "node:util";
 
+import { sha256File } from "./lib/verifier-file-sha256.mjs";
 import { AdbDeviceAnalysisService } from "../dist/application/adb/AdbDeviceAnalysisService.js";
 import { createAdbDeviceAnalysisProvider } from "../dist/composition/adb.js";
 import { closeVerifierResources } from "./lib/verifier-cleanup.mjs";
+import {
+  VerifierFixture,
+  withVerifierFixture,
+} from "./lib/verifier-fixture.mjs";
 
 const execFileAsync = promisify(execFile);
 const options = parseArguments(process.argv.slice(2));
@@ -45,8 +48,6 @@ const run = async (operation, input) => {
   return result.value.normalized_result;
 };
 
-// Remove the verifier's own transfer probe with the provider-reported adb
-// client, then confirm through the directory listing that it is gone.
 const removeDeviceProbe = async (binary, serial, devicePath) => {
   const name = "verifier transfer probe removed";
   if (typeof binary !== "string" || binary === "") {
@@ -94,8 +95,6 @@ const verifyTransferRoundtrip = async ({
     overwrite: false,
   });
   if (pushed === null) return;
-  // A successful no-overwrite push proves the verifier created this exact
-  // destination; pull_adb_file deliberately retains device originals.
   try {
     check(
       "push reports matching device-side digest",
@@ -176,7 +175,6 @@ try {
       );
     }
 
-    // Observation tools: processes, window, display, settings, logcat.
     const processes = await run("list_adb_processes", { serial });
     if (processes !== null) {
       check(
@@ -255,8 +253,6 @@ try {
     });
     let pullCandidate = options.pull ?? null;
     if (packages !== null) {
-      // A third-party scope may legitimately be empty (clean emulator images);
-      // completeness is about unparsed lines, not row count.
       check(
         "third-party package listing reports complete coverage",
         packages.coverage === "complete",
@@ -279,17 +275,18 @@ try {
     }
 
     if (pullCandidate !== null) {
-      const directory = await mkdtemp(join(tmpdir(), "rea-adb-verify-"));
-      try {
+      const directoryFixture = await VerifierFixture.open({
+        prefix: "rea-adb-verify-",
+        private: false,
+      });
+      const directory = directoryFixture.path;
+      await withVerifierFixture(directoryFixture, async () => {
         const pull = await run("pull_adb_package", {
           serial,
           package: pullCandidate,
           output_directory: directory,
         });
         if (pull !== null) {
-          // Installed /data/app packages name their APKs base.apk and
-          // split_*.apk; system packages keep arbitrary names, so the lane
-          // checks a non-empty artifact set and verifies each file on disk.
           check(
             "pull returned a non-empty artifact set",
             pull.artifacts.length > 0,
@@ -299,9 +296,7 @@ try {
             const bytes = await stat(artifact.local_path).then(
               (info) => info.size,
             );
-            const digest = createHash("sha256")
-              .update(await readFile(artifact.local_path))
-              .digest("hex");
+            const digest = await sha256File(artifact.local_path);
             check(
               `artifact digest matches on disk: ${artifact.file_name}`,
               bytes === artifact.bytes && digest === artifact.sha256,
@@ -309,15 +304,15 @@ try {
             );
           }
         }
-      } finally {
-        await rm(directory, { recursive: true, force: true });
-      }
+      });
     }
 
-    // File transfer: push one lane-owned file, verify both digests, pull it
-    // back, then clean up the device copy through the same fixed argv surface.
-    const transferRoot = await mkdtemp(join(tmpdir(), "rea-adb-transfer-"));
-    try {
+    const transferRootFixture = await VerifierFixture.open({
+      prefix: "rea-adb-transfer-",
+      private: false,
+    });
+    const transferRoot = transferRootFixture.path;
+    await withVerifierFixture(transferRootFixture, async () => {
       const payload = join(transferRoot, "rea-verify.txt");
       const payloadBytes = "rea adb transfer verification\n";
       await import("node:fs/promises").then((fs) =>
@@ -331,8 +326,12 @@ try {
         devicePath: deviceTarget,
         outputDirectory: transferRoot,
       });
-      const screenRoot = await mkdtemp(join(tmpdir(), "rea-adb-screen-"));
-      try {
+      const screenRootFixture = await VerifierFixture.open({
+        prefix: "rea-adb-screen-",
+        private: false,
+      });
+      const screenRoot = screenRootFixture.path;
+      await withVerifierFixture(screenRootFixture, async () => {
         const screen = await run("capture_adb_screen", {
           serial,
           output_directory: screenRoot,
@@ -343,9 +342,7 @@ try {
             screen.width !== null && screen.height !== null && screen.bytes > 0,
             `${screen.width}x${screen.height}, ${screen.bytes} bytes`,
           );
-      } finally {
-        await rm(screenRoot, { recursive: true, force: true });
-      }
+      });
       if (options.pull !== null) {
         const details = await run("inspect_adb_package", {
           serial,
@@ -358,9 +355,7 @@ try {
             `versionCode=${String(details.version_code)}`,
           );
       }
-    } finally {
-      await rm(transferRoot, { recursive: true, force: true });
-    }
+    });
   }
 } catch (cause) {
   verifierFailed = true;

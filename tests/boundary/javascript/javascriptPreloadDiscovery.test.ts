@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { ArtifactResourceScope } from "../../../src/artifacts/ArtifactResourceScope.js";
+import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import {
   AnalysisCancelledError,
   AnalysisResourceConstraintError,
@@ -8,17 +8,12 @@ import type {
   JavaScriptArtifactFile,
   JavaScriptArtifactFileSet,
 } from "../../../src/domain/javascript/javascriptArtifactFiles.js";
-import { analyzeParsedJavaScriptStaticSource } from "../../../src/domain/javascript/javascriptStaticAnalysis.js";
+import { analyzeParsedJavaScriptStaticSource } from "../../fixtures/javascriptStaticAnalysis.js";
 import { parseJavaScriptSource } from "../../../src/domain/javascript/javascriptSourceParser.js";
 import { ok, err } from "../../../src/domain/result.js";
 import { discoverJavaScriptPreloadPaths } from "../../../src/application/javascript/JavaScriptPreloadDiscovery.js";
-const acquire = vi.hoisted(() => vi.fn());
-vi.mock(
-  "../../../src/artifacts/javascript/JavaScriptSourceAnalysis.js",
-  () => ({
-    createJavaScriptSourceAnalysis: acquire,
-  }),
-);
+import { JavaScriptJsonDocuments } from "../../../src/application/javascript/JavaScriptJsonDocuments.js";
+const acquire = vi.fn();
 const file = (
   path: string,
   text: string,
@@ -82,6 +77,7 @@ it("resolves an exact preload before its declaring source regardless of inventor
     fixture(),
     limits,
     new ArtifactResourceScope(),
+    acquire,
   );
   expect(result).toEqual({
     paths: new Set(["a".repeat(64) + ":preload.js"]),
@@ -113,8 +109,8 @@ it("keeps discovering after one source exceeds its worker limit", async () => {
     { ...files, files: [file("big.js", ""), ...files.files] },
     limits,
     new ArtifactResourceScope(),
+    acquire,
   );
-  // The gap stays reported even if source analysis later reads big.js.
   expect(result).toEqual({
     paths: new Set(["a".repeat(64) + ":preload.js"]),
     limitations: [
@@ -141,6 +137,7 @@ it("does not turn an invalid ESM require declaration into a preload identity", a
         { ...files, files: [...files.files.slice(0, 2), source] },
         limits,
         new ArtifactResourceScope(),
+        acquire,
       )
     ).paths,
   ).toEqual(new Set());
@@ -160,6 +157,7 @@ it("does not transfer preload identity across containers", async () => {
         },
         limits,
         new ArtifactResourceScope(),
+        acquire,
       )
     ).paths,
   ).toEqual(new Set());
@@ -176,24 +174,63 @@ it("skips discovery when package scope cannot change a .js loader", async () => 
     },
     limits,
     new ArtifactResourceScope(),
+    acquire,
   );
   expect(acquire).not.toHaveBeenCalled();
 });
+it("checks queued cancellation on a matching package before acquiring the worker", async () => {
+  const controller = new AbortController();
+  const reason = new Error("cancel after the module package matches");
+  const read = JavaScriptJsonDocuments.prototype.read;
+  const observed = vi
+    .spyOn(JavaScriptJsonDocuments.prototype, "read")
+    .mockImplementationOnce(function (this: JavaScriptJsonDocuments, file) {
+      setImmediate(() => controller.abort(reason));
+      return read.call(this, file);
+    });
+  try {
+    await expect(
+      discoverJavaScriptPreloadPaths(
+        fixture(),
+        limits,
+        new ArtifactResourceScope(),
+        acquire,
+        controller.signal,
+      ),
+    ).rejects.toMatchObject({ cause: reason });
+    expect(observed).toHaveBeenCalledTimes(1);
+    expect(acquire).not.toHaveBeenCalled();
+  } finally {
+    observed.mockRestore();
+  }
+});
+
 it("retains a failed close and the original cancellation until scope cleanup retries", async () => {
   const controller = new AbortController();
   const reason = new Error("caller cancelled");
-  controller.abort(reason);
   const failure = new AnalysisCancelledError("analyze_javascript_application", {
     cause: reason,
   });
-  const failingAnalyze = vi.fn(async () =>
-    err({ error: failure, javascript: null, module: null, projection: null }),
-  );
+  const failingAnalyze = vi.fn(async () => {
+    controller.abort(reason);
+    return err({
+      error: failure,
+      javascript: null,
+      module: null,
+      projection: null,
+    });
+  });
   close.mockRejectedValueOnce(new Error("close denied"));
   acquire.mockResolvedValue({ analyze: failingAnalyze, close });
   const scope = new ArtifactResourceScope();
   await expect(
-    discoverJavaScriptPreloadPaths(fixture(), limits, scope, controller.signal),
+    discoverJavaScriptPreloadPaths(
+      fixture(),
+      limits,
+      scope,
+      acquire,
+      controller.signal,
+    ),
   ).rejects.toMatchObject({
     cleanupIncomplete: true,
     cause: expect.objectContaining({

@@ -7,7 +7,7 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { evidenceBundleSchema } from "../../../src/domain/evidenceBundle.js";
-import { artifactInventorySummaryViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { artifactInventorySummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/artifactInventorySummarySchema.js";
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import { artifactComparisonResultSchema } from "../../../src/domain/artifactComparison.js";
 import { parseArtifactInventoryEvidence } from "../../../src/domain/artifactInventoryEvidence.js";
@@ -15,7 +15,7 @@ import {
   fitFixture,
   type FitFixtureImage,
 } from "../../../src/artifacts/fit/FitImage.fixture.js";
-import { dtString } from "../../../src/firmware/devicetree/Devicetree.fixture.js";
+import { dtString } from "../../../src/domain/firmware/devicetree.fixture.js";
 
 type McpCall = Awaited<ReturnType<typeof connectLocalToolsMcp>>["call"];
 const image = (name: string, content: string): FitFixtureImage => ({
@@ -80,7 +80,6 @@ cliTest(
     await writeFile(rightPath, rightBytes);
     const { call } = await connectLocalToolsMcp({
       REA_MCP_TOOL_FAMILIES: "session,artifact,application",
-      REA_MCP_INPUT_SCHEMA_PROFILE: "full",
     });
     const left = await inspect(call, leftPath),
       right = await inspect(call, rightPath);
@@ -137,7 +136,7 @@ cliTest(
         },
       }),
     );
-    const run = cli.sharedCliRun?.bind(cli) ?? cli.run.bind(cli);
+    const run = cli.run.bind(cli);
     const result = await run({
       arguments: ["compare-artifacts", requestPath, "--json"],
     });

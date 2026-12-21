@@ -1,40 +1,48 @@
-import { createHash } from "node:crypto";
+import { cancelledBy } from "../../domain/analysisErrorCore.js";
+import {
+  DESKTOP_VIEW_DEFAULTS,
+  desktopViewFileLimitMessage,
+  type DesktopViewPolicy,
+} from "../../domain/desktop/desktopViewPolicy.js";
 import { Readable } from "node:stream";
 
-import type { SafeOutputTree } from "../../artifacts/SafeOutputTree.js";
+import type { SafeOutputTree } from "../../resources/index.js";
 import type {
   DesktopAppExportPlan,
   SeedScrubReport,
 } from "../../domain/desktop/appExport.js";
 import type { TaskFileView } from "../../domain/desktop/appTaskChecks.js";
 import {
+  compressionOf,
+  openStateDocument,
+} from "../../domain/desktop/gzipDocument.js";
+import {
   identityLeftIn,
   type HostIdentity,
 } from "../../domain/desktop/hostIdentity.js";
+import { withoutRecoveryList } from "../../domain/desktop/seedRecoveryList.js";
 import { scrubSeed } from "../../domain/desktop/seedScrub.js";
 import {
-  detectStateFormat,
   isTextualFormat,
   textualView,
 } from "../../domain/desktop/stateFormats.js";
+import { err } from "../../domain/result.js";
 import { refuse } from "./DesktopExportInstall.js";
 import type { RetainedContent } from "./DesktopRetainedContent.js";
+import { readZipView } from "./DesktopZipView.js";
+import { sha256Hex } from "../../kernel/sha256Hex.js";
 
-/** A file the export writes from bytes it made. */
 export interface GeneratedFile {
   readonly path: string;
   readonly bytes: Buffer;
-  /** Whether what it was made from holds the identity in a spelling its bytes do not show, such as a decoded escape. */
   readonly holdsIdentity?: boolean;
 }
 
-/** A seed file's retained digest and the format the state view read it as. */
 export interface SeedVersion {
   readonly sha256: string;
   readonly format: string | null;
 }
 
-/** A bundle file copied from retained content: a seed, with its home path and format, or an apt key. */
 export interface RetainedCopy {
   readonly path: string;
   readonly digest: string;
@@ -42,7 +50,6 @@ export interface RetainedCopy {
   readonly seed?: { readonly home: string; readonly format: string | null };
 }
 
-/** The files a bundle holds; the README is made last, from what the seeds' scrub found. */
 export interface ExportBundle {
   readonly generated: readonly GeneratedFile[];
   readonly copies: readonly RetainedCopy[];
@@ -50,7 +57,6 @@ export interface ExportBundle {
   readonly readme: (scrub: SeedScrubReport) => GeneratedFile;
 }
 
-/** Each seed by its home path, then each distinct apt key in the environment folder. */
 export const retainedCopies = (
   plan: DesktopAppExportPlan,
   seeds: ReadonlyMap<string, SeedVersion>,
@@ -72,13 +78,13 @@ export const retainedCopies = (
   })),
 ];
 
-/** A retained file's bytes, refused when they cannot be read. */
 const retainedBytes = async (
   content: RetainedContent,
   copy: RetainedCopy,
   signal: AbortSignal | undefined,
 ): Promise<Buffer> => {
-  signal?.throwIfAborted();
+  if (signal?.aborted === true)
+    throw cancelledBy("export_desktop_application", signal);
   const bytes = await content.read(copy.digest, signal);
   if (!bytes.ok)
     throw refuse(
@@ -89,43 +95,81 @@ const retainedBytes = async (
   return bytes.value;
 };
 
-/**
- * The view of each text seed the scrub rewrites, as the bundle ships it, for
- * a task's checks on the seed: the computer starts from these bytes.
- */
+const shippedSeed = (
+  bytes: Buffer,
+  seed: NonNullable<RetainedCopy["seed"]>,
+  identity: HostIdentity,
+) => {
+  const recovered = withoutRecoveryList(seed.home, bytes);
+  const scrub = scrubSeed(recovered ?? bytes, seed, identity);
+  return {
+    bytes: scrub.bytes ?? recovered,
+    holdsIdentity: scrub.holdsIdentity,
+    scrubbed: scrub.bytes !== undefined && scrub.recompressed !== true,
+    recompressed: scrub.recompressed === true,
+    recovered: recovered !== undefined,
+  };
+};
+
+export const shippedSeedBytes = async (
+  content: RetainedContent,
+  copy: RetainedCopy,
+  identity: HostIdentity,
+  signal: AbortSignal | undefined,
+): Promise<Buffer> => {
+  const bytes = await retainedBytes(content, copy, signal);
+  return copy.seed === undefined
+    ? bytes
+    : (shippedSeed(bytes, copy.seed, identity).bytes ?? bytes);
+};
+
 export const shippedSeedViews = async (
   content: RetainedContent,
   copies: readonly RetainedCopy[],
   identity: HostIdentity,
   signal: AbortSignal | undefined,
+  policy: DesktopViewPolicy = DESKTOP_VIEW_DEFAULTS,
 ): Promise<ReadonlyMap<string, TaskFileView>> => {
   const views = new Map<string, TaskFileView>();
   for (const copy of copies) {
     const seed = copy.seed;
-    if (seed === undefined || !isTextualFormat(seed.format)) continue;
+    if (
+      seed === undefined ||
+      (seed.format !== null && !isTextualFormat(seed.format))
+    )
+      continue;
     const bytes = await retainedBytes(content, copy, signal);
-    const shipped = scrubSeed(bytes, seed, identity).bytes;
+    const shipped = shippedSeed(bytes, seed, identity).bytes;
     if (shipped === undefined) continue;
-    const format = detectStateFormat(seed.home, shipped);
-    const view = isTextualFormat(format)
-      ? textualView(format, shipped)
-      : undefined;
-    views.set(
-      seed.home,
-      view === undefined || view.ok
-        ? { format, view: view?.value ?? null }
-        : { format, view: null, error: view.error },
-    );
+    if (shipped.length > policy.file_bytes) {
+      views.set(seed.home, {
+        format: null,
+        view: null,
+        error: desktopViewFileLimitMessage(policy),
+      });
+      continue;
+    }
+    const document = openStateDocument(seed.home, shipped, policy);
+    const { format } = document;
+    const view =
+      "error" in document
+        ? err(document.error)
+        : format === "zip"
+          ? await readZipView(document.bytes, signal, policy)
+          : isTextualFormat(format)
+            ? textualView(format, document.bytes, policy)
+            : undefined;
+    views.set(seed.home, {
+      format,
+      ...compressionOf(document),
+      ...(view === undefined || view.ok
+        ? { view: view?.value ?? null }
+        : { view: null, error: view.error }),
+    });
   }
   return views;
 };
 
-/**
- * Write the generated files, then each retained file as it is read, so one at
- * a time is in memory: a seed whose text names the capture host becomes a
- * generated file with its own digest. The README follows, listing them. Every
- * file is listed as unscrubbed whose path or content still holds the identity.
- */
 export const writeFiles = async (
   tree: SafeOutputTree,
   content: RetainedContent,
@@ -133,7 +177,9 @@ export const writeFiles = async (
   signal: AbortSignal | undefined,
 ): Promise<SeedScrubReport> => {
   const scrubbed: string[] = [];
+  const recompressed: string[] = [];
   const unscrubbed: string[] = [];
+  const recovered: string[] = [];
   const write = async (
     path: string,
     bytes: Buffer,
@@ -144,8 +190,7 @@ export const writeFiles = async (
       Readable.from([bytes]),
       {
         bytes: bytes.length,
-        sha256:
-          shipped.sha256 ?? createHash("sha256").update(bytes).digest("hex"),
+        sha256: shipped.sha256 ?? sha256Hex(bytes),
       },
       signal,
     );
@@ -165,18 +210,27 @@ export const writeFiles = async (
   for (const file of bundle.generated) await generated(file);
   for (const copy of bundle.copies) {
     const bytes = await retainedBytes(content, copy, signal);
-    const scrub =
+    const shipped =
       copy.seed === undefined
         ? undefined
-        : scrubSeed(bytes, copy.seed, bundle.identity);
-    const holdsIdentity = scrub?.holdsIdentity === true;
-    if (scrub?.bytes === undefined)
+        : shippedSeed(bytes, copy.seed, bundle.identity);
+    const holdsIdentity = shipped?.holdsIdentity === true;
+    if (shipped?.recovered === true) recovered.push(copy.name);
+    if (shipped?.bytes === undefined)
       await write(copy.path, bytes, { sha256: copy.digest, holdsIdentity });
     else {
-      scrubbed.push(copy.path);
-      await write(copy.path, scrub.bytes, { holdsIdentity });
+      if (shipped.scrubbed) scrubbed.push(copy.path);
+      else if (shipped.recompressed) recompressed.push(copy.path);
+      await write(copy.path, shipped.bytes, { holdsIdentity });
     }
   }
-  await generated(bundle.readme({ scrubbed, unscrubbed: [...unscrubbed] }));
-  return { scrubbed, unscrubbed };
+  await generated(
+    bundle.readme({
+      scrubbed,
+      recompressed,
+      unscrubbed: [...unscrubbed],
+      recovered,
+    }),
+  );
+  return { scrubbed, recompressed, unscrubbed, recovered };
 };

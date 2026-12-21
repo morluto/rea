@@ -8,18 +8,15 @@ import type { JsonValue } from "../jsonValue.js";
 
 const OPS = "0f8b2c1e-4d5a-4b6c-8d7e-9f0a1b2c3d4e";
 const AUDIT = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
-/** A distinct request id per response. */
 const rid = (n: number): string =>
   `9c0c1161-53cf-53e8-330a-${String(n).padStart(12, "0")}`;
 
-/** A reply in an envelope that mints a request id per response. */
 const reply = (n: number, data: JsonValue): JsonValue => ({
   request_id: rid(n),
   lease_id: "",
   data,
 });
 
-/** Repeated reads of `path` with nothing written between, each minting its request id. */
 const repeats = (path: string, from: number, count: number) =>
   Array.from({ length: count }, (_, index): TimedCaptureRow => [
     "GET",
@@ -76,18 +73,18 @@ it("masks an item envelope member proved minted on every item path, and serves t
   ).toMatchObject({ served: true, reason: null });
 });
 
-it("does not transfer a collection envelope's minted-member proof to its item paths", () => {
-  expect(
-    viewOf(entityRows("/v1/entities"), "get_entities_by_uuid"),
-  ).toMatchObject({
-    shape: "recorded",
-    reason: "envelope-varies",
+it.each([
+  ["/v1/entities", "get_entities"],
+  ["/v1/policies", "get_policies"],
+] as const)("keeps minted-member proof local to %s", (path, tool) => {
+  const { views } = environmentStateViewOf(
+    timedCaptureEvidence(entityRows(path)),
+  );
+  expect(views.find((view) => view.tool === tool)).toMatchObject({
+    shape: "document",
+    per_response_members: ["request_id"],
   });
-});
-
-it("masks a minted member only on the paths whose reads minted it", () => {
-  // The request id is minted on /v1/policies, not on the entities' own paths.
-  expect(viewOf(entityRows("/v1/policies"), "get_entities_by_uuid")).toEqual({
+  expect(views.find((view) => view.tool === "get_entities_by_uuid")).toEqual({
     tool: "get_entities_by_uuid",
     shape: "recorded",
     reason: "envelope-varies",
@@ -119,10 +116,11 @@ it("never takes a changing member for a minted one unless its value is a UUID or
     ["GET", "/api/notes/1", { status: "draft", note: { id: 1, text: "a" } }],
     ["GET", "/api/notes/2", { status: "kept", note: { id: 2, text: "b" } }],
   ];
-  expect(viewOf(rows, "get_jobs_current")).not.toHaveProperty(
-    "per_response_members",
-  );
-  expect(viewOf(rows, "get_notes_by_id")).toMatchObject({
+  const { views } = environmentStateViewOf(timedCaptureEvidence(rows));
+  const jobs = views.find((view) => view.tool === "get_jobs_current");
+  expect(jobs).toMatchObject({ shape: "document" });
+  expect(jobs).not.toHaveProperty("per_response_members");
+  expect(views.find((view) => view.tool === "get_notes_by_id")).toMatchObject({
     shape: "recorded",
     reason: "envelope-varies",
   });

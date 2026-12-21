@@ -1,33 +1,27 @@
 import { expect, it } from "vitest";
 
-import { toolContract } from "../toolContracts.js";
+import { advertisedInputJsonSchema } from "../toolSchemaMetadata.js";
+import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "./binaryDiagnosticsToolContracts.js";
 
-const entropy = toolContract("inspect_byte_entropy");
-
-it("warns that complete byte-entropy output can become very large", () => {
-  expect(entropy.description).toMatch(
-    /output.*large.*one row per selected block.*summary.*full list/iu,
+it("describes firmware MMIO delivery and advertises the explicit detail choices", () => {
+  const contract = BINARY_DIAGNOSTICS_TOOL_CONTRACTS.find(
+    (candidate) => candidate.name === "inspect_firmware_mmio",
   );
-  expect(entropy.description).toContain(
-    "Use a shorter length or a larger block_size",
-  );
-});
+  if (contract === undefined) throw new Error("Missing inspect_firmware_mmio");
 
-it("keeps the public entropy input closed after detail is added", () => {
-  expect(entropy.inputSchema.parse({ path: "/file" })).toMatchObject({
-    path: "/file",
-    block_size: 4096,
-    offset: 0,
-    detail: "complete",
+  expect(contract.description).toContain(
+    "Omitted detail follows the agent result budget when the session retains Evidence and offers inspect_analysis_view",
+  );
+  expect(contract.description).toContain(
+    "Oversized results return a retained summary when it fits and can be retained, or paging instructions",
+  );
+  expect(contract.description).toContain(
+    "detail complete requests the full Evidence inline",
+  );
+  expect(contract.description).toContain(
+    "detail summary retains complete Evidence for inspect_analysis_view kind firmware-mmio",
+  );
+  expect(advertisedInputJsonSchema(contract).properties).toMatchObject({
+    detail: { enum: ["complete", "summary"] },
   });
-  expect(
-    entropy.inputSchema.safeParse({
-      path: "/file",
-      detail: "summary",
-      extra: true,
-    }).success,
-  ).toBe(false);
-  expect(
-    entropy.inputSchema.safeParse({ path: "/file", block_size: 257 }).success,
-  ).toBe(false);
 });

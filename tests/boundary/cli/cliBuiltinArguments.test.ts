@@ -9,7 +9,12 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   classifyMcpAddDiscovery,
   isProjectScopedAmpRegistration,
+  parseCliGlobalArguments,
+  readMcpAddArguments,
 } from "../../../src/cliBuiltinArguments.js";
+
+const projectScoped = (arguments_: readonly string[]): boolean =>
+  isProjectScopedAmpRegistration(parseCliGlobalArguments(arguments_));
 
 describe("mcp add discovery classification", () => {
   it("bypasses help and listing flags", () => {
@@ -47,63 +52,20 @@ describe("mcp add discovery classification", () => {
 });
 
 describe("project-scoped Amp registration guard", () => {
-  it("flags explicit Amp targets under --no-global", () => {
+  it("only refuses valid project-scoped requests that include Amp", () => {
+    expect(projectScoped(["mcp", "add", "--agent", "amp"])).toBe(false);
+    const project = ["mcp", "add", "--no-global"];
+    expect(projectScoped(project)).toBe(true);
+    expect(projectScoped([...project, "--agent", "amp"])).toBe(true);
     expect(
-      isProjectScopedAmpRegistration([
-        "mcp",
-        "add",
-        "--no-global",
-        "--agent",
-        "amp",
-        "--command",
-        "node project-rea.mjs",
-      ]),
+      projectScoped([...project, "--agent", "cursor", "--agent=amp"]),
     ).toBe(true);
-  });
-
-  it("flags the default Amp registration when no agent is given", () => {
-    expect(isProjectScopedAmpRegistration(["mcp", "add", "--no-global"])).toBe(
-      true,
-    );
-  });
-
-  it("ignores output flags Incur strips before dispatch", () => {
-    expect(
-      isProjectScopedAmpRegistration([
-        "mcp",
-        "add",
-        "--no-global",
-        "--agent",
-        "amp",
-        "--command",
-        "node project-rea.mjs",
-        "--json",
-      ]),
-    ).toBe(true);
-  });
-
-  it("passes global Amp registration through", () => {
-    expect(
-      isProjectScopedAmpRegistration([
-        "mcp",
-        "add",
-        "--agent",
-        "amp",
-        "--command",
-        "node project-rea.mjs",
-      ]),
-    ).toBe(false);
+    expect(projectScoped([...project, "--agents", "cursor"])).toBe(false);
   });
 
   it("passes project-scoped non-Amp agents through", () => {
     expect(
-      isProjectScopedAmpRegistration([
-        "mcp",
-        "add",
-        "--no-global",
-        "--agent",
-        "claude-code",
-      ]),
+      projectScoped(["mcp", "add", "--no-global", "--agent", "claude-code"]),
     ).toBe(false);
   });
 
@@ -117,7 +79,7 @@ describe("project-scoped Amp registration guard", () => {
       "--schema",
     ]) {
       expect(
-        isProjectScopedAmpRegistration([
+        projectScoped([
           "mcp",
           "add",
           "--no-global",
@@ -127,64 +89,32 @@ describe("project-scoped Amp registration guard", () => {
         ]),
       ).toBe(false);
     }
-    expect(
-      isProjectScopedAmpRegistration(["mcp", "add", "--no-global", "--help"]),
-    ).toBe(false);
+    expect(projectScoped(["mcp", "add", "--no-global", "--help"])).toBe(false);
   });
 
   it("reads equals-form agents the same way dispatch does", () => {
-    // --agent=claude-code is a non-Amp registration, not the default Amp.
     expect(
-      isProjectScopedAmpRegistration([
-        "mcp",
-        "add",
-        "--no-global",
-        "--agent=claude-code",
-      ]),
+      projectScoped(["mcp", "add", "--no-global", "--agent=claude-code"]),
     ).toBe(false);
-    expect(
-      isProjectScopedAmpRegistration([
-        "mcp",
-        "add",
-        "--no-global",
-        "--agent=amp",
-      ]),
-    ).toBe(true);
-    // A later equals-form Amp must not slip past an earlier spaced agent.
-    expect(
-      isProjectScopedAmpRegistration([
-        "mcp",
-        "add",
-        "--no-global",
-        "--agent",
-        "claude-code",
-        "--agent=amp",
-      ]),
-    ).toBe(true);
-    // A --command value is never read as an agent, even in equals form.
-    expect(
-      isProjectScopedAmpRegistration([
-        "mcp",
-        "add",
-        "--no-global",
-        "--command=--agent",
-        "amp",
-      ]),
-    ).toBe(true);
+    const options = ["--no-global", "--command=--agent"];
+    expect(projectScoped(["mcp", "add", ...options])).toBe(true);
+    expect(projectScoped(["mcp", "add", ...options, "amp"])).toBe(false);
+    expect(readMcpAddArguments([...options, "amp"])).toMatchObject({
+      agents: [],
+      commandText: "--agent",
+      validation: {
+        ok: false,
+        error: { kind: "unexpected_argument", token: "amp" },
+      },
+    });
   });
 
   it("passes other commands through", () => {
-    expect(isProjectScopedAmpRegistration(["mcp", "doctor"])).toBe(false);
-    expect(isProjectScopedAmpRegistration(["doctor"])).toBe(false);
-    expect(
-      isProjectScopedAmpRegistration([
-        "mcp",
-        "add",
-        "--no-global",
-        "--agent",
-        "Amp",
-      ]),
-    ).toBe(false);
+    expect(projectScoped(["mcp", "doctor"])).toBe(false);
+    expect(projectScoped(["doctor"])).toBe(false);
+    expect(projectScoped(["mcp", "add", "--no-global", "--agent", "Amp"])).toBe(
+      false,
+    );
   });
 });
 
@@ -240,6 +170,123 @@ describe("project-scoped Amp registration launcher", () => {
       expect(result.stderr).toBe("");
       expect(await readFile(settingsPath, "utf8")).toBe(sentinel);
       expect(await readdir(workingDirectory)).toEqual([]);
+    }
+  });
+});
+
+describe("command option values spelled like REA's own flags", () => {
+  const valueFlags = (command: string) =>
+    command === "capture"
+      ? new Set(["--argument", "--output", "-a"])
+      : undefined;
+  const parse = (arguments_: readonly string[]) =>
+    parseCliGlobalArguments(arguments_, valueFlags);
+
+  it("keeps the token after a value-taking option as that option's value", () => {
+    for (const value of [
+      "--version",
+      "--help",
+      "-h",
+      "--schema",
+      "--llms",
+      "--mcp",
+      "--json",
+      "--full-output",
+      "--no-retain",
+      "--update",
+    ]) {
+      const global = parse(["capture", "--argument", value, "--json"]);
+      expect(global.command, value).toEqual(["capture", "--argument", value]);
+      expect([...global.flags], value).toEqual(["--json"]);
+      expect([...global.optionValueIndices], value).toEqual([2]);
+    }
+    expect(parse(["capture", "-a", "--help"])).toMatchObject({
+      command: ["capture", "-a", "--help"],
+      flags: new Set(),
+    });
+  });
+
+  it("keeps option values out of timings, output controls and the end of globals", () => {
+    expect(parse(["capture", "--argument", "--timings"])).toMatchObject({
+      command: ["capture", "--argument", "--timings"],
+      timings: false,
+      timingIndices: [],
+    });
+    expect(parse(["capture", "--argument", "--", "--timings"])).toMatchObject({
+      command: ["capture", "--argument", "--"],
+      timings: true,
+    });
+    expect(
+      parse(["capture", "--argument", "--format", "--format", "json"]),
+    ).toMatchObject({
+      command: ["capture", "--argument", "--format"],
+      outputValues: [{ flag: "--format", index: 4 }],
+    });
+  });
+
+  it("still reads REA's flags after boolean options, without a value flag table, and for other commands", () => {
+    expect(parse(["capture", "--verbose", "--help"]).flags).toEqual(
+      new Set(["--help"]),
+    );
+    expect(parse(["capture", "--argument=--x", "--help"]).flags).toEqual(
+      new Set(["--help"]),
+    );
+    expect(parse(["other", "--argument", "--help"]).flags).toEqual(
+      new Set(["--help"]),
+    );
+    expect(
+      parseCliGlobalArguments(["capture", "--argument", "--help"]).flags,
+    ).toEqual(new Set(["--help"]));
+    expect(
+      parse(["--json", "capture", "--argument", "--version"]),
+    ).toMatchObject({
+      command: ["capture", "--argument", "--version"],
+      flags: new Set(["--json"]),
+    });
+  });
+});
+
+describe("one-shot command option values spelled like REA's own flags", () => {
+  it("passes them to the command instead of answering with REA's version or help", async () => {
+    const home = await createTestTempDirectory("rea-option-value-home-");
+    for (const value of ["--version", "--help", "-h", "--schema", "--json"]) {
+      const result = spawnSync(
+        process.execPath,
+        [
+          resolve("scripts/rea.mjs"),
+          "instrument-with-frida",
+          "attach",
+          "71",
+          "--script",
+          "send(1)",
+          "--argument",
+          value,
+          "--json",
+        ],
+        {
+          env: {
+            PATH: process.env.PATH ?? "",
+            HOME: home,
+            REA_LOG_LEVEL: "silent",
+          },
+          encoding: "utf8",
+          timeout: 60_000,
+        },
+      );
+      expect(result.error, value).toBeUndefined();
+      expect(result.status, value).toBe(1);
+      expect(JSON.parse(result.stdout), value).toMatchObject({
+        code: "invalid_request",
+        details: {
+          issues: [
+            {
+              path: ["argument"],
+              message:
+                "--argument is only valid in spawn mode; remove it when attaching to a process.",
+            },
+          ],
+        },
+      });
     }
   });
 });

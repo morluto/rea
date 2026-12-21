@@ -1,6 +1,6 @@
 # Electron file-page observation
 
-REA can attach to an Electron/Chromium CDP endpoint and inspect existing `file://` renderer pages without evaluating JavaScript or invoking Electron APIs. The request supplies the endpoint directly; REA accepts only literal-port loopback HTTP endpoints. Selecting an endpoint exposes every Electron target it serves, including local file paths and page metadata.
+REA can attach to an Electron/Chromium CDP endpoint and inspect existing `file://` renderer pages without evaluating JavaScript or invoking Electron APIs. The request supplies the endpoint directly: a literal-port loopback HTTP endpoint such as `http://127.0.0.1:9223`, or a browser socket such as `ws://127.0.0.1:9223/devtools/browser/<id>`. Evidence records a browser socket with its `<id>` redacted. Selecting an endpoint exposes every Electron target it serves, including local file paths and page metadata.
 
 Disconnecting the inspection's page session can clear caller-owned
 `navigator.platform` emulation inside Chromium. REA cannot restore another
@@ -117,7 +117,9 @@ and reports counted `resource_budget_exhausted` script omissions; a later
 smaller record may still fit. This allowance adds no script-count cap and is
 separate from script-source bytes.
 Script-source collection retains at most 32 MiB of UTF-8 text across scripts
-and shares a 20-second collection deadline. Omitted sources retain their script
+and shares one collection deadline set by the request's `command_timeout_ms`
+(default 20000 ms). Raising it does not raise the 32 MiB source budget, which
+has no runtime override. Omitted sources retain their script
 metadata and an explicit reason; later smaller sources may still fit after an
 oversized source is omitted. The separate 64 MiB CDP response limit bounds one
 wire message before retention admission, rather than total transient memory.
@@ -157,6 +159,8 @@ REA does not guess an entry point or remove arguments by filename patterns.
 
 `window_index` selects from Playwright's current Page list at the start of each action. REA resolves that Page to its corresponding BrowserWindow once; the action's `target` uses the BrowserWindow's capture-scoped `window_id`, matching the window inventory. Reordering either enumeration after selection does not retarget the action. Handle cleanup failures retain the completed action records and remain owned for provider cleanup retry.
 
+Once REA resolves the required window, the host clock controls the full wait even during a renderer crash.
+
 Run the real fixture verifier with an operator-provided Electron runtime:
 
 ```bash
@@ -166,6 +170,16 @@ REA_ELECTRON_EXECUTABLE=/absolute/path/to/electron npm run verify:electron
 This operation actively launches and interacts with the selected target. It is
 not a passive CDP observation. The owned process keeps normal host filesystem
 and network privileges, so lifecycle ownership does not make it a sandbox.
+
+The app runs with the operator's real profile. If the app is already running,
+or another capture of the same app is in progress, the launched instance can
+fail to obtain the app's single-instance lock. Electron then hands the launch,
+including its arguments, to the running instance. The active hook stops the
+launched app at that call, and the capture fails with
+`application_already_running` without observing or driving the running
+instance. If the app requests the lock while actions run, the pending actions
+stop and the capture fails the same way, keeping its final snapshot. Close the
+running app, or wait for the other capture, and retry.
 
 The CLI and MCP surfaces accept the same schema. For a JSON request file:
 
@@ -192,7 +206,9 @@ never appears, or a `wait` without `window_index` in an app that opens no
 window, remains pending until cancelled. After cancellation, the final state
 read has 5 seconds before REA keeps the initial snapshot instead; the
 cancellation keeps the caller's reason and records that expiry in its
-diagnostics.
+diagnostics. When the caller interrupted an action and the final Inspector read
+fails, REA reports the cancellation with the initial snapshot, the action
+records, and the Inspector failure as a secondary diagnostic.
 The shell policy is owned by `blockedShellResults` in
 `scripts/electron-active-hook-boundaries.cjs`. Its synchronous blocks are:
 `showItemInFolder` returns `undefined` and `writeShortcutLink` returns `false`.
@@ -265,6 +281,9 @@ retained arrays and counters without invoking application iterators or Array
 species.
 
 Listener-chain recognition distinguishes owned, unowned and unknown metadata.
+Only a directly owned wrapper establishes hook dispatch. An application's data
+link to an owned wrapper remains unknown: `.listener` can name that wrapper
+without invoking it.
 Data links may be inherited; absence is established only after completing the
 bounded prototype lookup. Exhausting either walk, encountering a getter or seeing a Proxy leaves
 ownership unknown. The hook preserves native registration without adding another
@@ -306,7 +325,7 @@ and do not establish IPC delivery or successful removal.
 
 Active scenario capture requires that the target Electron executable honors Node CLI inspector flags (`--inspect` or `--remote-debugging-port`) so that Playwright can establish its DevTools protocol session.
 
-When an Electron executable explicitly disables the `EnableNodeCliInspectArguments` fuse (or removes the capability), `capture-electron-scenario` fails immediately before process launch with an `AnalysisUnsupportedTargetError` ("unsupported_target") rather than waiting for the startup deadline. For targets with disabled inspector fuses, use passive CDP inspection via `inspect_electron_page` or run against an unrestricted development binary with the extracted `app.asar`.
+When an Electron executable explicitly disables the `EnableNodeCliInspectArguments` fuse (or removes the capability), `capture-electron-scenario` fails immediately before process launch with an `unsupported_target` error whose `details.failure_kind` is `unsupported` and `details.format` is `electron` rather than waiting for the startup deadline. For targets with disabled inspector fuses, use passive CDP inspection via `inspect_electron_page` or run against an unrestricted development binary with the extracted `app.asar`.
 
 The real verifier exercises compiled CLI and stdio MCP discovery, page/script
 inspection, static/runtime reconciliation, active observation, and CLI SIGTERM
@@ -328,8 +347,31 @@ budget used by static ASAR reads: 16 MiB / 16777216 bytes by default, seeded by
 `update_analysis_settings` can override `asar.max_header_bytes` for new
 operations without restarting REA. Cached headers are checked against each
 operation's admission, including after a decrease. See the
-[settings design](../../design/limits-and-recovery.md#failure-and-retry).
+[analysis settings and recovery](../../reference/limits-and-recovery.md#failure-and-retry).
 An oversized header is
 not parsed; selecting a member path does not bypass admission, and the page
 stays unauthorized. The header cache separately retains at most that many bytes
 of already-admitted encoded headers across eight archives. Evicting that cache does not raise admission.
+
+ASAR inventory coverage is unknown when archive bytes are not explained. That
+includes header bytes after the JSON header and its padding to a 4-byte
+boundary, and data bytes outside every readable packed member. A limitation
+gives the byte count and first offset. The listed members are unchanged.
+
+In a complete `inspect-artifact` reply, look for this `unknown` status
+inside the `inventory_artifact` substep. For example, appending four bytes
+after the only packed file, `main.js`, leaves that file listed but makes
+the outer `normalized_result.coverage.status` report `partial`. To read
+the inventory coverage and locate the extra bytes, use this filter.
+
+```sh
+rea inspect-artifact app.asar --detail complete --json |
+  jq '.normalized_result.substeps[].evidence
+      | select(.operation == "inventory_artifact")
+      | .normalized_result | {coverage, limitations}'
+```
+
+For the same archive, `analyze-javascript-application` can report
+`normalized_result.graph.coverage.status: "partial"` with an empty
+`integrity_contradictions` list. Bytes outside the member can leave its
+declared digest intact.

@@ -1,31 +1,40 @@
-import type { AnalysisOperation } from "./AnalysisProvider.js";
+import type { AnalysisOperation } from "../ports/AnalysisProvider.js";
 import {
   createAnalysisProfile,
   type AnalysisProfileCommitment,
 } from "../domain/analysisProfile.js";
 import { REA_WORKFLOW_PROVIDER } from "../domain/investigationProviders.js";
 
-/** Commit a workflow result to its upstream profile and applicable semantic revision. */
+const workflowRevisions = new Map<AnalysisOperation | undefined, number>([
+  ["binary_overview", 5],
+  ["batch_decompile", 4],
+  ["trace_feature", 9],
+  ["get_call_graph", 3],
+  ["trace_native_values", 3],
+  ["trace_call_path", 2],
+  ["inspect_native_dispatch_metadata", 4],
+]);
+
 export const workflowAnalysisProfile = (
   upstream: AnalysisProfileCommitment,
   operation?: AnalysisOperation,
 ): AnalysisProfileCommitment =>
-  createAnalysisProfile(REA_WORKFLOW_PROVIDER, {
-    upstream_analysis_profile: upstream,
-    source_limitations: "provider-operation-caveats-v1",
-    ...(operation === "trace_native_values"
-      ? { value_flow_absence: "recorded-versus-unavailable-v1" }
-      : {}),
-    ...(operation === "binary_overview"
-      ? { workflow_revision: 5 }
-      : operation === "batch_decompile"
-        ? { workflow_revision: 4 }
-        : operation === "trace_feature"
-          ? { workflow_revision: 8 }
-          : operation === "get_call_graph"
-            ? { workflow_revision: 3 }
-            : operation === "trace_call_path" ||
-                operation === "trace_native_values"
-              ? { workflow_revision: 2 }
-              : { workflow_revision: 1 }),
-  });
+  createAnalysisProfile(
+    REA_WORKFLOW_PROVIDER,
+    workflowAnalysisProfileParameters(upstream, operation),
+  );
+
+export const workflowAnalysisProfileParameters = (
+  upstream: AnalysisProfileCommitment | null,
+  operation?: AnalysisOperation,
+) => ({
+  upstream_analysis_profile: upstream,
+  source_limitations: "provider-operation-caveats-v1",
+  ...(operation === "trace_native_values"
+    ? {
+        value_flow_limitations: "provider-attributed-v1",
+        value_flow_absence: "recorded-versus-unavailable-v1",
+      }
+    : {}),
+  workflow_revision: workflowRevisions.get(operation) ?? 1,
+});

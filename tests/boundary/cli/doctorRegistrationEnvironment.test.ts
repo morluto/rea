@@ -7,7 +7,6 @@ import { elf, thinMach } from "../../../src/domain/binaryTarget.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 
-/** An installation doctor admits; nothing here starts an analysis JVM. */
 const writeAdmittedGhidra = async (root: string) => {
   const jdk = join(root, "jdk");
   const install = join(root, "ghidra");
@@ -25,7 +24,7 @@ const writeAdmittedGhidra = async (root: string) => {
     await mkdir(path, { recursive: true });
   await writeFile(
     join(install, "Ghidra/application.properties"),
-    "application.version=12.1.4\napplication.java.min=21\n",
+    "application.version=12.2\napplication.java.min=25\n",
   );
   await writeFile(
     join(install, "support/analyzeHeadless"),
@@ -40,7 +39,7 @@ const writeAdmittedGhidra = async (root: string) => {
   );
   await chmod(native, 0o700);
   const properties = [
-    "java.version = 21.0.11",
+    "java.version = 25.0.1",
     `java.home = ${jdk}`,
     "sun.arch.data.model = 64",
     `os.arch = ${process.arch === "arm64" ? "aarch64" : "amd64"}`,
@@ -60,7 +59,7 @@ const writeAdmittedGhidra = async (root: string) => {
 
 const reportSchema = z.object({
   healthy: z.boolean(),
-  scope_checks: z.array(z.object({ name: z.string() }).loose()),
+  scope_checks: z.array(z.object({ name: z.string() }).loose()).optional(),
   informational_checks: z.array(z.object({ name: z.string() }).loose()),
   identity: z.object({
     registrations: z.array(z.object({ client: z.string() }).loose()),
@@ -75,7 +74,6 @@ const run = async (
   const result = await cli.run({
     arguments: [...arguments_, "--json"],
     environment,
-    timeoutMs: 30_000,
   });
   return { result, report: reportSchema.safeParse(result.json) };
 };
@@ -90,14 +88,15 @@ const doctor = async (
   return { exitCode: result.exitCode, report: report.data };
 };
 
-const names = (checks: readonly { readonly name: string }[]) =>
-  checks.map(({ name }) => name);
+const names = (checks: readonly { readonly name: string }[] | undefined) => {
+  if (checks === undefined) throw new Error("Expected scoped doctor checks");
+  return checks.map(({ name }) => name);
+};
 
 const CHECK = "registration_environment:claude_code";
 
 cliTest.skipIf(!["darwin", "linux"].includes(process.platform))(
   "doctor does not let a configured terminal stand in for an unconfigured registration",
-  { timeout: 120_000 },
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-doctor-registration-env-");
     const home = join(root, "home");
@@ -127,7 +126,6 @@ cliTest.skipIf(!["darwin", "linux"].includes(process.platform))(
         .parse(JSON.parse(await readFile(configPath, "utf8"))).mcpServers.rea
         .env;
 
-    // Setup ran where the provider settings were not visible.
     const unconfigured = await run(
       cli,
       ["setup", "--client", "claude_code", "--skill=false", "--yes"],
@@ -136,8 +134,6 @@ cliTest.skipIf(!["darwin", "linux"].includes(process.platform))(
     expect(unconfigured.result.exitCode, unconfigured.result.stdout).toBe(0);
     expect(await saved()).not.toHaveProperty("GHIDRA_INSTALL_DIR");
 
-    // The registration's own environment is what a client without these
-    // settings gives its server; it does not reach the terminal's result.
     const served = await doctor(cli, ["--provider", "ghidra"], {
       ...(await saved()),
       HOME: home,
@@ -177,7 +173,6 @@ cliTest.skipIf(!["darwin", "linux"].includes(process.platform))(
           ),
         }),
       );
-      // An unobserved environment is neither a failure nor a healthy match.
       expect(scoped.report.healthy, scope.join(" ")).toBe(true);
       expect(scoped.exitCode, scope.join(" ")).toBe(0);
       expect(scoped.report.identity.registrations).toEqual([
@@ -197,12 +192,10 @@ cliTest.skipIf(!["darwin", "linux"].includes(process.platform))(
     expect(names(unrelated.report.scope_checks)).not.toContain(CHECK);
     expect(names(unrelated.report.informational_checks)).toContain(CHECK);
 
-    // Doctor reads; the configuration is unchanged until setup is approved.
     const before = await readFile(configPath, "utf8");
     await doctor(cli, [], terminal);
     expect(await readFile(configPath, "utf8")).toBe(before);
 
-    // The named remediation records exactly these settings and then clears it.
     const planned = await run(
       cli,
       ["setup", "--client", "claude_code", "--skill=false", "--dry-run"],
@@ -230,7 +223,6 @@ cliTest.skipIf(!["darwin", "linux"].includes(process.platform))(
       "provider_settings",
     );
 
-    // Another terminal selecting a different JDK spelling is reported as that.
     const alias = join(root, "jdk-alias");
     await symlink(jdk, alias);
     const otherTerminal = { ...terminal, JAVA_HOME: alias };
@@ -243,7 +235,6 @@ cliTest.skipIf(!["darwin", "linux"].includes(process.platform))(
       },
     });
 
-    // Setup's own spelling of a caller selection compares as recorded.
     await run(
       cli,
       ["setup", "--client", "claude_code", "--skill=false", "--yes"],
@@ -273,8 +264,6 @@ cliTest.skipIf(!["darwin", "linux"].includes(process.platform))(
       ["setup", "--client", "claude_code", "--skill=false", "--yes"],
       environment,
     );
-    // A provider setting that fails its own check has no green result to
-    // misread; that failure is the report.
     const { report } = await doctor(cli, ["--provider", "ghidra"], {
       ...environment,
       GHIDRA_INSTALL_DIR: join(root, "missing-ghidra"),

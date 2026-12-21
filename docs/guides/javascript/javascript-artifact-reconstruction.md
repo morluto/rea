@@ -10,6 +10,16 @@ then [read the analysis](#read-the-analysis). Use [application workflows](javasc
 for tracing and comparisons, or [partial recovery](#recover-partial-analysis)
 when an operation is interrupted.
 
+If process-table inspection fails after analysis completes, the one-shot CLI returns
+`cleanup_incomplete` with completed Evidence in `details.partial_observation`.
+`details.diagnostics.inspection` identifies the inspector command, arguments,
+and observed system error (for example `EPERM`). REA selects `ps` from its fixed
+system locations, then the caller's PATH only when none is executable. Use a host
+context that permits the reported inspector to execute and read the process table,
+and review the reported retained resources. Analysis completion does not establish
+cleanup. REA keeps inspection mandatory and ownership unresolved until the owning
+runtime confirms resource release.
+
 ## Public workflow
 
 The tool reads the caller-selected local directory or ASAR path directly:
@@ -21,15 +31,28 @@ rea analyze-javascript-application /absolute/path/to/apps/app.asar \
 ```
 
 Generic `rea analyze` selects this static provider for directories and `.asar`
-paths when neither `--provider` nor `--snapshot` is supplied. The dedicated
-command and the generic route return their complete results inline. Native
-targets, single JavaScript files, `.app` bundles, and explicit deep-provider or
-snapshot requests retain the native deep-analysis route.
+paths when neither `--provider` nor `--snapshot` is supplied. With `--detail`
+omitted, both CLI routes use the agent result budget to choose whether to print
+complete Evidence or a summary. See [Read the analysis](#read-the-analysis).
+Native files, single JavaScript files, `.app` bundles, and explicit
+deep-provider or snapshot requests retain the native deep-analysis route.
+
+Selecting a native build directory differs from selecting its executable.
+If the complete directory inventory contains files but no recognized
+JavaScript application inputs, both commands return `unsupported_target`.
+Check `details.diagnostics.entries_by_format` for counts such as `pe` or
+`mach-o-universal`. To identify candidate executables, run
+[`rea inspect-desktop-application`](../../desktop-applications.md) on the
+directory. For a complete inventory with no files, analysis instead
+succeeds with a no-input warning in `normalized_result.limitations`.
 
 Both CLI routes emit `rea_progress` JSON lines on stderr as inventory, source
-parsing, graph construction, validation, and Evidence hashing begin. Stdout
-remains the selected result document. Completion is reported after Evidence
-creation; a failed analysis retains its typed diagnostic result.
+parsing, graph construction, validation, and Evidence hashing begin. Per-source
+updates, which name each file and its worker stage, carry
+`"stream": "javascript_sources"` and are coalesced to at most one line a second;
+the newest is printed within a second, so a stalled source is still named.
+Stdout remains the selected result document. Completion is reported after
+Evidence creation; a failed analysis retains its typed diagnostic result.
 
 Configure an MCP client with the ordinary REA setup command:
 
@@ -79,12 +102,36 @@ were present; `null` means package metadata was invalid or unavailable. Renderer
 role mechanisms and package load edges name the field that supplied the candidate,
 selected as the first nonempty string from `renderer`, `browser`, then `module`.
 The package load edge retains `declared_path`, `source_field`, and resolution
-facts for that selection. New analyses no longer emit the derived package
-`renderer` alias; consumers must read declarations for source metadata and load
-edges for the selected candidate. Previously retained Evidence keeps its original
-properties and remains readable without migration.
+facts for that selection. Read declarations for source metadata and load edges
+for the selected candidate; there is no derived package `renderer` alias.
+Previously retained Evidence keeps its original properties.
+
+### Diagnose a missing renderer entry
+
+When a package names a nonempty `renderer`, REA selects it before it resolves
+the path. A missing file leaves the edge unresolved. An empty `renderer` can
+let `browser` supply the candidate instead. Find the package entry in
+`normalized_result.graph.edges` and check the `loads` edge's
+`properties.source_field`, `declared_path`, `resolution_status` and
+`resolved_path`. A resolved `main` edge describes the main process.
 
 ## Select sources before analysis
+
+Explicit `source_paths` retain the acquisition owner's requested order, including
+selected dependency files. First-party priority applies only to unscoped analysis.
+Recovered syntax or incomplete semantic examination keeps Electron coverage
+partial even when useful windows or IPC facts were retained.
+
+When both `browser_windows` and `ipc.operations` are zero, check
+`normalized_result.summary.electron_semantics`. Three single-file examples
+give the same two counts:
+
+- With only `require("node:path")`, the field is absent.
+- With only `require("electron")`, it is `empty`. REA found an Electron
+  reference but recovered no boundary facts.
+- If that file also exposes a literal API through Electron's
+  `contextBridge.exposeInMainWorld`, it can report `recovered` with
+  `context_bridge_apis: 1`. The two zero counts alone would miss that API.
 
 For a question about known entry sources, supply exact artifact-relative file
 paths in `source_paths`, or repeat `--source-path` on either CLI route:
@@ -129,8 +176,27 @@ The result and summary retain `source_selection.requested_paths` and
 `source_selection.unselected_files`. Selecting every relevant file leaves this
 count at zero and adds no unselected-source caveat. Every relevant file keeps its
 original inventory identity; unselected files report `text_status:
-"outside-analysis-scope"`. Their relationships remain unknown, and application
-coverage is partial while any file remains outside scope. Selection does not
+"outside-analysis-scope"`. Application coverage is partial while any file
+remains outside scope.
+
+To inventory Electron bridge APIs across a large application, try
+`--semantic-analysis structure-only` without a path filter first. Suppose
+`preload.cjs` and `extra.cjs` each call `contextBridge.exposeInMainWorld`
+with a different literal key. Adding `--source-path preload.cjs` leaves
+only the first `context-bridge-api` node in `normalized_result.graph.nodes`.
+If `source_selection.unselected_files` is positive, widen the selection
+before treating the list as complete. Switching to full semantic analysis
+with the same path filter still skips the second file.
+
+An import from a selected source can still resolve to an unselected file.
+For example, suppose `main.js` imports `./dep.js` and `dep.js` imports
+`./leaf.js`. With only `--source-path main.js`, an `imports` edge can report
+`resolved_path: "dep.js"` and `resolution_status: "resolved"` from the
+inventory. The imports declared inside `dep.js` remain unknown. Add
+`--source-path dep.js` to the same command to follow the next link to
+`leaf.js`.
+
+Selection does not
 claim whole-application completeness or change integrity policy. Summary detail
 only reduces delivery; source selection reduces text acquisition and analysis.
 Explicit native provider or snapshot routing rejects `--source-path` and
@@ -160,7 +226,7 @@ must also satisfy the new admission. For CLI or future MCP processes, set
 `REA_ASAR_MAX_HEADER_BYTES` in the launch environment. Changing that environment
 requires a new REA process. Invalid launch values are configuration errors,
 never a silent fallback. See the
-[settings design](../../design/limits-and-recovery.md#failure-and-retry) for recovery
+[analysis settings and recovery](../../reference/limits-and-recovery.md#failure-and-retry) for recovery
 metadata, precedence, and reset behavior.
 
 The archive index is read before any member can be selected, so
@@ -173,15 +239,28 @@ request without changing admission fails the same way.
 
 ## Read the analysis
 
-`analyze_javascript_application` returns the complete analysis Evidence by
-default. Select `"detail": "summary"` to retain that complete Evidence in the
+In MCP, select `"detail": "summary"` to retain the complete Evidence in the
 current session and receive only its `inspect_analysis_view` summary: artifact
 identity, statistics, Electron surface counts, application and semantic
 coverage, limitations, and `normalized_result.parent_evidence_id`. Pass that ID
 to `inspect_analysis_view` for module pages or items, or to the application
 workflows as a retained reference. The summary does not repeat or truncate the
 analysis; a server without session retention refuses summary detail with
-`capability_unavailable`. CLI output is unchanged and always complete.
+`capability_unavailable`.
+
+On either CLI route, an over-budget result can return a summary with `delivery`
+metadata. Follow `delivery.next` to inspect the full Evidence when it was
+retained. Pass `--detail complete` when a downstream script expects
+`normalized_result.semantic_graph` in the inline Evidence. To print a summary
+and write the full Evidence to a bundle at a path you select, run:
+
+```bash
+rea analyze-javascript-application /absolute/path/to/app \
+  --detail summary --evidence_output analysis-evidence.json --json
+```
+
+See [route delivery](../../javascript-route-inventory.md) for selecting a view
+with `--view`.
 
 With a connected MCP `client` and the caller-selected absolute `inputPath`, this
 recipe analyzes once and pages module identities using the returned ID:
@@ -218,7 +297,14 @@ Each newly analyzed JavaScript file retains `analysis_coverage` in its graph
 observation. `syntax` distinguishes complete parsing, recovered syntax errors,
 failed parsing and unexamined source. `semantics` records the number of observed
 unknown findings and typed uncertainty, including returned-reference widening
-and unavailable type-only compiler options. `examination` reports static semantic
+and unavailable type-only compiler options. `conditional-loader` records a
+BOM/hashbang source recovered with an uncertain package mode or loader
+invocation. Its overall `parse_status` stays partial without inventing a syntax
+error. `commonjs-wrapper-redeclaration` records a top-level lexical declaration
+that redeclares a CommonJS wrapper parameter. Node cannot evaluate that module,
+and the recovered syntax stays complete because the diagnostic does not drop
+statements. Dependency and worker Evidence retains the loader limitation.
+`examination` reports static semantic
 resource limits and Electron wrapper expansion limits independently. A completed
 pass does not establish complete runtime semantics. Route examination and result
 capacity remain in the separate route inventory.
@@ -308,6 +394,9 @@ MCP returns a `partial_observation` retained reference after recording succeeds;
 open it with `inspect_analysis_view` on the same connection. If the SDK stopped
 waiting before receiving the reply, follow [MCP cancellation recovery](../../reference/mcp-contracts.md#progress-and-cancellation)
 to find the record. CLI failure output contains the complete partial Evidence.
+With `--evidence_output`, the CLI also publishes it to that file and, with
+`--detail summary`, prints only its summary view; see
+[evidence publication](../../getting-started/cli.md#output-and-exit-status).
 Owned analyzer cleanup is verified before private files are released; uncertain
 cleanup retains ownership for retry and is reported separately.
 Typed cancellation or another primary interruption remains attached while
@@ -323,21 +412,68 @@ failure does not authorize expanding relationships that parent admission decline
 
 ## What is reconstructed
 
+Electron `BrowserView` and `WebContentsView` expose `webContents` and accept
+`webPreferences`, including declared preloads. `BaseWindow` has neither surface
+of its own. Preload associations retain the parsed constructor's mechanism rather
+than labeling every view as a BrowserWindow. These are static associations, not
+proof that a renderer or preload executed.
+
+The `summary.preload_entrypoints` count includes declarations whose files
+are missing. Check the preload's `loads` edge for its declared path and
+resolution status.
+
+An Electron `handles` edge records a static protocol registration call.
+`protocol.handle` can produce an edge with an omitted or nullish handler.
+Legacy `registerStringProtocol` calls with those handlers are excluded.
+Read the URL scheme observation's limitations before assessing reachability.
+
 The projector reuses the content-addressed artifact inventory and safe artifact
 readers. It retains canonical artifact-relative paths, exact byte counts,
 SHA-256 digests, inventory IDs, ASAR container identity, and `.asar.unpacked`
 status. Direct ASAR inputs and filesystem-backed ASAR files nested beneath a
 directory are supported.
 
-JavaScript sources (`.js`, `.jsx`, `.mjs`, and `.cjs`) and TypeScript sources
-(`.ts`, `.tsx`, `.mts`, and `.cts`) are parsed as inert text; analysis does not
-execute them.
+JavaScript sources (`.js`, `.jsx`, `.mjs`, `.cjs`, and the React Native iOS
+`.jsbundle`) and TypeScript sources (`.ts`, `.tsx`, `.mts`, and `.cts`) are
+parsed as inert text; analysis does not execute them.
+
+JavaScript application analysis recognizes Hermes bytecode, the compiled
+bundle React Native ships, by its eight-byte magic under any file name,
+including `main.jsbundle` and `index.android.bundle`. It reports `file_kind`
+`hermes-bytecode` and a limitation that names it. REA does not decompile or
+disassemble Hermes bytecode, so application coverage stays partial and the
+logic the bundle holds remains unknown, not absent.
+
+When inspecting a standalone bundle with `inspect-artifact`, the Hermes
+reader also needs the four-byte version after the magic. A file ending
+inside the magic or immediately after it fails with a `truncated` header at
+offset 0, with the bytes it holds available and 12 required. Obtain the complete bundle before
+retrying. Passing this header check does not validate the bytecode body
+or recover JavaScript source.
 
 JavaScript and HTML source ranges retain an initial UTF-8 BOM as one UTF-16
 code unit, matching the original bytes identified by the artifact digest.
+A BOM before a hashbang is accepted for TypeScript and JSX compiler inputs,
+explicit ES modules, and JavaScript in an observed module package.
+For this prefix, suffix-only source names, including `.cjs` and case variants such as `.MJS`,
+retain a conditional interpretation: direct entrypoint and module import can
+select different loaders. A known CommonJS package can load these files
+through an ES module import using CommonJS grammar.
+An unknown package scope or a package without a `type` field retains a
+conditional interpretation for ordinary `.js` and suffix-only JavaScript files. Application analysis and
+reference import can recover either script or ES module syntax without
+establishing the runtime loader.
+Source indexes and later-line columns still refer to the original text.
+CommonJS sources with this prefix retain a conditional interpretation through
+ES module import. Direct execution and require can reject the same source.
+A plain hashbang stays valid.
 
 Plain `.ts` artifact sources use TypeScript syntax without JSX, including
-angle-bracket type assertions. `.tsx` and `.jsx` retain JSX parsing.
+angle-bracket type assertions. Application analysis and reference imports share
+the syntax rules for `.cts` and `.mts`. Ambiguous generic arrows such as
+`<T>(value: T) => value` produce a diagnostic while recovered declarations
+remain available. Angle-bracket assertions are accepted in both suffixes.
+`.tsx` and `.jsx` retain JSX parsing.
 JavaScript sources use JavaScript grammar with JSX, never TypeScript syntax,
 so valid JavaScript that TypeScript reads differently keeps its JavaScript
 meaning.
@@ -349,6 +485,30 @@ utility-process runtime paths retain the runtime filename selected by the caller
 
 Application `.js` and `.ts` sources use the nearest readable, same-container
 `package.json` type; explicit module/CommonJS suffixes keep their own meaning.
+The parser applies this context to grammar as well as dependency identity.
+
+Check the importing file's suffix when an inventoried dependency appears
+unresolved. In a package with `"type": "commonjs"`, a call to
+`require("./dep.cjs")` in `lower.js` can resolve to its sibling `dep.cjs`.
+REA also analyzes `entry.JS`, but the uppercase suffix leaves the loader
+uncertain. The same call there produces `imports` edges with
+`loader_authority: "candidate"` and `resolved_path: null` even when
+`dep.cjs` is present.
+
+CommonJS JavaScript retains wrapper-only `return` and `new.target` syntax and
+sloppy-mode diagnostics; a detected script in an untyped `.js` package follows
+the same rule. Module sources retain their module-only errors, including an
+illegal top-level `return`, through analysis and reference import. TypeScript's
+syntax phase does not inherit JavaScript wrapper-only permissions. Recovered
+imports remain available with partial parse status when syntax errors exist.
+For untyped `.js` packages, Node's syntax detection also includes top-level
+lexical declarations of its wrapper parameters (`require`, `module`, `exports`,
+`__filename`, `__dirname`). These select module context; `var`, function
+declarations and bindings confined to a block do not. In a proven CommonJS
+JavaScript script, conflicting lexical declarations retain a syntax diagnostic
+instead of establishing clean wrapper syntax.
+Reference import identifies these parser-owned wrapper diagnostics as
+`rea-node-loader`; Babel's syntax diagnostics retain their `babel` source.
 An unavailable nearer manifest leaves the package type unknown. When a module
 package contains `.js` sources, a preliminary pass through the bounded worker
 collects BrowserWindow preload declarations. Exact same-container `.js`
@@ -371,8 +531,19 @@ Selected bounded text is then parsed as inert data to recover:
   files loaded through proven BrowserWindow instances;
 - local HTML script entrypoints;
 - Webpack and Rspack chunk registrations and module factories represented as
-  AST literals, plus esbuild `__commonJS` module tables; recovered esbuild
-  CommonJS exports use its factory's `exports`-then-`module` parameter order.
+  AST literals, including webpack 4 `webpackJsonp` chunks and chunk module
+  tables written as sparse arrays (an element's index, plus any
+  `Array(n).concat` offset, is its module id), plus esbuild `__commonJS` module
+  tables; standalone bootstrap tables are recovered only in object form, and
+  only when a parameterless function called with no arguments declares the
+  table in its own body, as webpack 5 emits. A webpack 4 bootstrap receives its
+  table as the argument, `!function(modules){...}({...})`, so its table is not
+  recovered.
+  Array offsets require unchanged native `Array` intrinsics and prototype
+  chains; unknown bindings, visible hook changes and invalid array lengths
+  remain unresolved.
+  Recovered esbuild CommonJS exports use its factory's `exports`-then-`module`
+  parameter order.
   Export receivers and loader helpers retain those calling-convention roles only
   while the binding at the read still holds its original parameter value;
   replacing a parameter does not give the replacement object that role;
@@ -380,7 +551,26 @@ Selected bounded text is then parsed as inert data to recover:
   service workers (only `new Worker(new URL(path, import.meta.url))` resolves
   relative to the calling module; string worker and service-worker paths use
   the document base URL or Node's working directory, which static analysis
-  does not establish, so they keep their expression and stay unresolved);
+  does not establish, so they keep their expression and stay unresolved. A
+  proven Node `worker_threads` Worker filename built from the module's own
+  directory, such as `path.join(__dirname, "worker.js")` or
+  `fileURLToPath(new URL("./worker.js", import.meta.url))`, records
+  `path_base: "source-directory"` and resolves as a Node entrypoint with the
+  inferred-anchor limitation. When a Node Worker's options may set `eval` to
+  a truthy value, which runs a string as code and rejects a URL, both forms
+  keep their expression; omitted or provably falsy `eval` still resolves);
+- worklet modules loaded through `addModule` on `CSS.paintWorklet`,
+  `CSS.layoutWorklet`, `CSS.animationWorklet`, or the `audioWorklet` of a
+  context that an unmodified `AudioContext` or `OfflineAudioContext`
+  constructor created, directly or through stable bindings. As for service
+  workers, only a `new URL(path, import.meta.url)` argument resolves, and a
+  string keeps its expression. A context of unproven origin, such as a
+  parameter or a `this` property, records no reference. Neither does a load
+  after an earlier call that receives the bound context or its `audioWorklet`,
+  including a previous `addModule`, or after `eval` or `Function` code, because
+  that code may have replaced the method. A source that visibly writes to, or
+  passes on, the `Worklet` or `AudioWorklet` prototype or the global object
+  (as an argument or a method receiver) records none either;
 - Vite preload dependency tables (`__vite__mapDeps`): `./` entries resolve
   relative to the importing chunk; base-relative entries such as
   `assets/chunk.js` carry a `vite-output:` specifier and resolve under the one
@@ -402,11 +592,48 @@ Selected bounded text is then parsed as inert data to recover:
 - utility-process entrypoints and native `.node` binding requests without
   parsing or executing the add-on.
 
+Two `storage` nodes can name the same SQLite database. For example,
+`new Database("shared")` with `import Database from "better-sqlite3"` yields
+an `observed` constructor call with `exact` confidence. Inside a function
+whose parameter shadows `Database`, the same expression yields a separate
+`inferred` observation with `low` confidence and
+`properties.interpretation: "candidate"`. Check the binding and evidence
+before counting databases. Neither observation proves that a file was opened.
+
+A network endpoint can appear even when request construction would
+fail. For example, `fetch("https://example.test/a", { body: "x" })`
+uses the default GET method, which disallows a body. In the complete
+application result, `normalized_result.graph.nodes` retains an `endpoint`
+observation with `mechanism: "call:fetch"`. The corresponding
+`normalized_result.semantic_graph.nodes` include a `call-site` but no
+`request` for that call. Adding `method: "POST"` produces a `request`
+node for the same endpoint. Its `properties.method` is `"fetch"`, the
+API name. Check the call options for the HTTP method. Neither graph
+establishes that traffic was sent.
+
+Electron's `net.fetch` and `net.request` contribute network endpoint
+observations when Electron API identity proves the `net` export at the call
+site; the same method on another receiver remains a candidate. `net.fetch`
+resolves its target as the global `fetch` does, including `Request` objects.
+`net.request` treats only a string as its URL, so an options object or URL
+object keeps its expression as a partial endpoint.
+
 Overloaded `.open` calls use lexical receiver facts: ambient browser window and
 document receivers are treated as browsing-context or document operations,
 while locally shadowed receivers can still contribute network endpoint
 candidates. A template recovered with a parser error and no cooked value stays
 dynamic; its raw spelling is not treated as a valid JavaScript string.
+
+Bundled import calls such as `(0, module.fetch)("/api")` are named by their
+final callee when every discarded comma operand is a literal. The comma drops
+the receiver, so such a spelling never establishes a browser network API; it
+contributes at most an endpoint candidate.
+
+Method-first `request` calls, as in superagent, needle, and Angular
+`HttpClient`, pass a standard HTTP method, in any letter case, before the
+target. In both `analyze_javascript_application` and `analyze_web_bundle`,
+`request("get", "/api/users")` contributes `/api/users` as the network endpoint
+candidate. When the target is computed, the method token remains the candidate.
 
 RPC client syntax also contributes network endpoint candidates, in both
 `analyze_javascript_application` and `analyze_web_bundle`, distinguished by
@@ -438,9 +665,13 @@ RPC client syntax also contributes network endpoint candidates, in both
 - `graphql:query`, `graphql:mutation`, and `graphql:subscription` record a
   named operation found at the start of a string or cooked template literal —
   the name must be followed by variable definitions (`($`), a directive, or a
-  selection set starting with a field name — or in a precompiled
-  `OperationDefinition` document object. A standalone Source object's `body`
-  remains an operation candidate even when it has `locationOffset` metadata.
+  selection set starting with a field, named fragment spread, or inline fragment
+  — or in a precompiled `OperationDefinition` document object. A precompiled
+  operation name must be one complete GraphQL Name token (ASCII letters,
+  digits, and underscores, with no leading digit). Recognition is limited to
+  static operation headers; it does not validate a complete GraphQL document or
+  prove that the application sends the operation. A standalone Source object's
+  `body` remains an operation candidate even when it has `locationOffset` metadata.
   A graphql-tag `loc.source.body` copy is suppressed only when that source
   belongs to a recovered document with the same operation and its containing
   document, location and source have proven private metadata ownership. Writes,
@@ -515,23 +746,79 @@ If fingerprint construction reaches its structural
 bound, the fingerprint is unavailable and its status is `truncated`; a bounded
 prefix is never presented as a complete stable fingerprint.
 
+## Cached-data compilation boundaries
+
+A `node:vm` compilation reports whether `cachedData` is declared, absent or
+unknown. Explicitly supplied undefined bytes are treated as absent; shadowed
+identifiers remain declarations. Source syntax alone does not establish valid cache bytes, V8 acceptance
+or execution. The summary counts declared compilations, not executions.
+
+A proven synchronous filesystem read or awaited promise-based read supplies a
+cache path. The producer retains its path base: source-directory expressions
+can name inventoried artifacts, while relative literal paths depend on the
+target working directory and remain unresolved. Other supplied values retain
+their bounded source expression. Declared paths, exact-file lookup
+status, candidate paths and resolution limitations remain separate; an unresolved
+path never becomes a resolved file. Opaque inventoried cache bytes can remain
+unavailable to the JavaScript resolver even when their occurrence is known.
+
+A null `resolved_cache_path` alone cannot tell you whether a preload
+cache is missing. In `normalized_result.graph.nodes`, find the `unknown`
+node whose observation has `properties.compilation_boundary: "v8-cached-data"`.
+For example, a wrapper that supplies
+`fs.readFileSync(path.join(__dirname, "preload.bundle.cache"))` as
+`cachedData` to `new vm.Script` can produce either result:
+
+- `resolution_status: "not-found"` when the exact file is absent.
+- `resolution_status: "unavailable"` when `resolution_limitations` identifies
+  the inventoried file by digest but the JavaScript resolver cannot analyze
+  its bytes. Inspect the file separately with
+  [`inspect-v8-code-cache`](v8-code-cache.md).
+
+Both cases contribute one to `summary.v8_cached_data_compilations` and
+retain the same `candidate_cache_path`.
+
 ## Authority and unknowns
 
 API identity is a derivation: a familiar method or property name does not
 establish a browser or Electron API. The shared lexical, ambient-write, and
 member-mutation owners must establish the receiver before static API facts become
 roles or storage observations. Path `join`, `resolve`, and `fileURLToPath` use
-proven Node imports; source-relative URL conversion additionally requires an
-unmodified global or proven Node `url.URL` constructor and `import.meta.url`.
+proven Node imports, as does a `worker_threads` Worker reached through a
+CommonJS or default-import module object; source-relative URL conversion
+additionally requires an unmodified global or proven Node `url.URL` constructor
+and `import.meta.url`. The source directory is an unmodified `__dirname` or
+`import.meta.dirname`, or a proven `path.dirname` of `__filename`,
+`import.meta.filename` or `fileURLToPath(import.meta.url)`; a visible write to
+that global or `import.meta` property keeps the expression unknown.
 Native constructor aliases retain that identity; their local spelling does not
 determine URL semantics, and replaced exports or local constructors remain unknown.
 Relative results of native path operations retain filesystem-expression context;
-their spelling does not turn them into module specifiers. Other calls preserve
+their spelling does not turn them into module specifiers. A source-directory
+substitution also needs a proven base after composition. For example,
+`path.join("prefix", __dirname, "preload.cjs")` and repeated directory anchors
+retain their expressions as unknown instead of associating a preload or utility
+process with a file whose path dropped the directory text. Other calls preserve
 their expressions. A property named `preload` outside a proven BrowserWindow
 configuration does not establish a script entrypoint. Renderer recovery currently
 covers direct BrowserWindow instances, stable local aliases, and their
 `webContents`; other receiver-producing APIs remain unmodeled. Complete AST
 traversal does not imply complete API-model coverage.
+
+Path values and source-directory or source-file anchors held in a single
+`const`, such as `const preload = path.join(__dirname, "preload.js")` or
+`const __dirname = path.dirname(fileURLToPath(import.meta.url))`, stand for
+their initializers when the shared lexical index proves that the initializer
+runs before every evaluation of the read. The timing rules described below for
+constant options apply. Each constant is read at most once per path
+expression, so repeated reads such as `const twice = once + once` stay
+unknown, and so do repeated reads of a source-directory alias. One expression
+reads at most 256 constants, including aliases used to prove source-file and
+source-directory identity, under the semantic expression-depth bound. A longer
+chain of aliases stays unknown and the file's static coverage reports the
+`expression-depth` resource limit. `let` and `var` bindings, reassigned or
+destructured constants, reads that may run before initialization, and `URL`
+objects keep their expressions.
 
 Artifact bytes and AST syntax are observations. Entrypoint resolution, imports,
 loads, calls, and persistence relationships are static inferences and explicitly
@@ -542,10 +829,38 @@ are absent.
 
 Source-map contents are parsed as local input. The graph stores original source names and optional content digests, not raw `sourcesContent` text.
 
+A `source-module` node can survive a mapping error. For example, in a
+version 3 map with `sources: ["answer.ts"]`, replacing `mappings: "AAAA"`
+with `mappings: "!"` still leaves `answer.ts` in the graph. Check
+`normalized_result.graph.coverage.status` and the `unknown` node for
+`parse-local-source-map`. Coverage becomes `partial` and the limitation
+identifies `mappings`. The retained source name alone cannot establish
+an original position.
+
+When a local `.map` file starts with the anti-XSSI prefix `)]}'`, open the
+complete result with `--detail complete`. In
+`normalized_result.graph.nodes[].observations[]`, find the
+`parse-local-source-map` operation and read `properties.limitation`. If
+the file ends after those four bytes, REA reports that the framing prefix is
+truncated before its line terminator. If a newline follows the prefix
+and the remaining text is just `{`, REA reports invalid JSON instead.
+Retrieve the complete map before drawing conclusions about original
+sources. Both cases leave the map unavailable in the application graph.
+
 Only explicitly present BrowserWindow values are observations. REA does not
 substitute version-dependent Electron defaults for omitted `webPreferences`.
 Unresolved option objects, bridge keys, API objects, and IPC channel expressions
 remain unknown and make coverage partial.
+
+A later spread can replace earlier options. A conditional spread whose
+branches are object literals, such as
+`...(process.platform === "darwin" && { titleBarStyle: "hidden" })` or
+`...(isMac ? { frame: false } : {})`, leaves unknown only the keys a branch
+can copy, so an earlier `webPreferences` stays explicit unless a branch also
+sets it. `&&` copies a falsy left operand itself, so that operand must also be
+bounded, such as a comparison or a `!` negation. A spread of an unresolved
+value, such as an identifier, `isMac && {...}` with an unresolved `isMac`, or
+an `||` or `??` fallback, leaves every earlier option unknown.
 
 BrowserWindow options and `webPreferences` can follow local `const` aliases
 whose initialization precedes the use. The shared lexical and mutation index
@@ -568,13 +883,47 @@ bounded source-order check, not a proof that runtime activation succeeds.
 
 Recognized literal module-table bootstraps also support bounded lexical
 substitution through module exports, import helper bodies, local wrapper calls,
-returned closures, object spreads, and callback parameters. Recovered Electron
+returned closures, object spreads, and callback parameters. Module exports
+include Webpack export getters,
+`__webpack_require__.d(exports, { name: () => value })`, when top-level
+statements install the bootstrap's own `d` and `o` helpers before the entry
+call and nothing else writes them; a read evaluates the getter's returned
+expression in the completed module. A key also written another way, a replaced
+or reshaped helper, a write to an intrinsic they call by its global path
+(`Object.defineProperty`, `Object.prototype.hasOwnProperty` or its `call`, and
+`Function.prototype.call`), and helpers installed inside another function stay
+unresolved, as does a getter whose key a local alias of `exports`
+(`const out = exports`) also writes. When `module.exports` is replaced by an
+object literal, alias writes before that literal reached the earlier object;
+a reused object, such as one held in a `const`, keeps them. Other reads of an
+export written through such an alias do not see that write. Recovered Electron
 paths retain source ranges, module identities, literal channels and branch
 conditions as static candidates. A channel the IPC call site itself
 determines, such as a local constant, resolves that call's observation rather
-than adding a second one. A channel or registration handler supplied through
+than adding a second one. A member of a compiled TypeScript enum counts as such
+a constant when the binding's only definition is the enum initializer that tsc,
+Babel or esbuild emits: one function call that assigns string or number
+literals to fixed keys of a fresh object. Any other write to the enum or
+through an alias of it, a call that receives the enum before the read or at an
+unordered point such as a closure body, a computed key or value, or a read
+before that call keeps the member unknown. So does an `export enum` compiled
+to CommonJS: its initializer stores the object on an export receiver, where a
+setter could change the members.
+A channel or registration handler supplied through
 a wrapper argument is a candidate beside the call's own unresolved
 observation, because callers outside the traced paths may pass other values.
+A member that a function writes, deletes or redefines through a parameter
+stays unresolved in every value read through that parameter, including
+aliases, destructuring, spreads, returns and forwarded arguments, even when
+the read precedes the write. Enumerable membership is tracked separately at
+the read: definite additions remain visible, deleted or non-enumerable members
+are omitted, and conditional or unordered changes contribute unknown membership.
+The argument's other members keep their values. For a rest parameter, a written
+`length` leaves every element unresolved, and an index written past the end
+leaves the elements after the known ones unresolved. Arguments that follow a
+spread of unknown length stay unresolved, because their positions are unknown.
+One value read from such a list or from a rest array, such as `args[0]`, is
+still exactly one argument.
 A wrapper call that is both its own entry and reached through another entry
 is recorded once when both paths find the same facts; calls that supply
 different handlers or channels stay distinct.
@@ -622,8 +971,8 @@ seed such as `desktop.copy` can trace an exposed member through a unique IPC
 pairing to an external API call. `addListener` is normalized to `on`. Semantic
 projection retains these boundary paths before bulk function definitions, within
 the existing per-file node budget; omitted general semantics remain explicitly
-partial. Wrapper expansion is bounded by one million visits/substitutions and
-128 nested substitutions, with exhaustion reported as unknown coverage.
+partial. The [semantic precision settings](#bounds-and-coverage) set the
+wrapper visit and nesting budgets. Exhaustion leaves coverage unknown.
 
 Electron API identity follows proven lexical module aliases. Namespace interop
 also preserves identity when the complete Rolldown helper operations, lexical
@@ -682,6 +1031,22 @@ candidate. Dynamic channels are never paired, and multiple compatible handlers
 are reported as ambiguous without adding a caller-to-handler edge. A matching
 channel still does not prove registration order, reachability, or runtime use.
 
+In `normalized_result.summary.ipc`, the pairing counts can add up to
+less than `renderer_transmissions`. For example, consider these calls
+with only an `ipcMain.handle("save", handler)` registration:
+
+```js
+ipcRenderer.send("save");
+ipcRenderer.invoke("save");
+ipcRenderer.send(process.env.CHANNEL);
+```
+
+All three count as transmissions. The invocation pairs, the literal send
+is unpaired, and the dynamic send falls outside the literal pairing counts.
+Adding `ipcMain.on(process.env.CHANNEL, listener)` moves the literal send
+from `unpaired_literal_renderer_transmissions` to
+`ambiguous_renderer_transmissions`. The invocation stays paired.
+
 Native-addon call bindings consume the same loader identity and normalized
 arguments as dependency analysis, including optional calls. Local methods or
 parameters named `require` establish no native binding; `require.resolve` records
@@ -694,13 +1059,15 @@ For `.node` bindings, member names mean “requested by JavaScript syntax.” A
 resolved add-on path does not convert them into verified native exports. Native
 symbol verification remains a separate deep-analysis claim.
 
-Exact endpoint values preserve useful local diagnostics, including query values
-and fragments, while removing URL username/password credentials when the value
-parses as a URL. When a recognized request target cannot be resolved exactly,
-the endpoint's partial resolution retains the original source expression with
-its call-site provenance. This does not establish that the request executed.
-Artifact paths, digests, parse locations, and analysis metadata remain
-actionable because REA is local-only.
+Exact endpoint values, and the renderer path an Electron `loadURL` call
+reports, preserve useful local diagnostics, including query values and
+fragments, while removing URL username/password credentials when the value
+parses as a URL, including a scheme-relative `//user:password@host/path` that a
+page resolves against its own base URL. REA preserves the written authority and port. When it cannot remove userinfo without guessing the endpoint, it reports that reference as unresolved. When a recognized request target cannot
+be resolved exactly, the endpoint's partial resolution retains the original
+source expression with its call-site provenance. This does not establish that
+the request executed. Artifact paths, digests, parse locations, and analysis
+metadata remain actionable because REA is local-only.
 
 ## Safety boundary
 
@@ -729,7 +1096,7 @@ These safeguards are not caller-selectable output budgets. Source-map parsing
 reports truncation when its format or parser safety boundary is reached. The
 application graph has no aggregate node, edge, root, or observation prefix cap.
 
-Semantic evaluation retains at most 256 distinct primitive candidates per
+By default, semantic evaluation retains at most 256 distinct primitive candidates per
 expression and at most 1 MiB of worst-case JSON string bytes across a normalized
 primitive value's string candidates. The byte budget estimates six JSON bytes
 per UTF-16 code unit, the expansion bound for escaped strings, and bounds both
@@ -749,17 +1116,108 @@ available for endpoint queries, tracing and comparison. Each analysis records en
 later projections: a selected healthy sibling can remain exact while whole-file
 coverage reports the encountered bound. Projection preserves limiting values
 from the shared property-slot owner. Expression
-evaluation and provenance walks stop after 256 nested levels. Union products
+evaluation and provenance walks default to 256 nested levels. Union products
 and string lengths are checked before allocating combinations or concatenated
 strings. When a boundary is reached, the value stays unknown, semantic coverage
 becomes partial, and graph evidence retains the expression location and typed
 limiting reason. The number of unresolved alternatives is unknown; it is not
 reported as an exact omission count.
 
-Byte, entry, path, and graph-shape bounds are hard limits. The parse deadline is
-checked before and between bounded parsing and traversal phases; the synchronous
-Babel and JSON parser calls cannot be preempted mid-call, so their input byte
-bounds remain the hard protection for an individual call.
+`semantic_precision` selects per-source evaluator budgets independently of
+retained graph capacity, worker memory and deadlines. Both
+`analyze_javascript_application` and `analyze_web_bundle` accept a partial object:
+
+| Field                  | Default | Unit                                        |
+| ---------------------- | ------: | ------------------------------------------- |
+| `primitive_candidates` |     256 | alternatives per normalized primitive value |
+| `primitive_bytes`      | 1048576 | estimated JSON bytes per primitive value    |
+| `expression_depth`     |     256 | nested expression/provenance levels         |
+| `getter_expansions`    |     512 | scheduled states per precise getter query   |
+| `alias_selections`     |     512 | additional precise selector states          |
+| `wrapper_visits`       | 1000000 | wrapper visits/substitutions per source     |
+| `wrapper_depth`        |     128 | active symbolic wrapper levels              |
+
+`primitive_bytes` charges six estimated JSON bytes per UTF-16 code unit plus
+quotes before creating concatenated strings. Ordinary ASCII can exhaust that
+conservative estimate before its actual JSON encoding reaches the selected
+byte count. Candidate, getter and alias budgets can be adjusted for larger
+applications.
+
+All fields accept positive safe integers; worker memory, execution and JSON
+representation bounds remain independently enforced. Omission keeps the defaults;
+invalid values fail validation. For example, retry a finite candidate-limit
+observation with `semantic_precision: {"primitive_candidates": 512}`. The CLI
+accepts `--semantic-precision '{"primitive_candidates":512}'` or a JSON file.
+For `analyze_web_bundle`, evaluator budgets actually reached by a captured script
+are recorded in `unknowns[]` with that script's key, the effective parameter
+limit and next-call recovery guidance. These results are partial and retain
+the findings already established. With `--full-output`, the CLI also names
+`--semantic-precision` in `meta.cli_controls`; selecting a low budget that was
+not reached does not add a limitation.
+An override applies to that next analysis without restarting REA, remains in
+Evidence parameters and effective coverage, and cannot change already retained
+facts. Increasing these budgets does not raise graph retention, worker heap,
+transfer admission, or parent result memory. Cyclic or unsupported evaluations
+remain unknown. Wrapper limitations name visits and depth separately so a
+caller can change the resource actually exhausted. Finite inline literal object
+spreads use iterative syntax traversal.
+
+`semantic_analysis` selects how much of each source is examined. The default,
+`complete`, parses, static-analyzes and semantic-analyzes every selected
+source. `structure-only` returns the static and application-graph facts —
+package and Electron roles, preload and renderer structure, IPC and route
+structure — without extracting semantic relations or the application-graph
+source-module and export-binding nodes those facts feed. The result can still
+include a `semantic_graph` that records the coverage gap. Each file's semantic
+coverage is recorded as not examined for that reason.
+
+The application graph's `coverage` is `partial`, with
+`truncated: false`, `omitted_count: null` and no extra limits: the number of
+omitted module and export nodes is not known, so a comparison reports those
+nodes as unknown rather than removed or added. The result states the omission
+once in `limitations`.
+
+Use `--semantic-analysis structure-only` for a first pass over a large
+application. For example, even if a selected function calls `Number(raw)`,
+a `trace-javascript-semantics` query for the `Number` boundary can return
+`status: "partial"` and `seed_node_ids: []` on that first pass. Rerun
+`analyze-javascript-application` with `--semantic-analysis complete`, then
+trace the new Evidence. Use `--source-path` to narrow the analysis if needed.
+Changing only `--detail` changes delivery and cannot recover skipped analysis.
+
+Member-mutation analysis also has a work allowance of 524,288 alias states
+per source, selected by the `javascript.member_mutation_alias_states` setting
+(1 to 8,388,608). Change it with `update_analysis_settings` on MCP, or with
+`REA_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES` for CLI or future REA processes;
+it applies to the next `analyze_javascript_application`, `analyze_web_bundle`
+or `import-reference-source` operation. It is not a `semantic_precision` field.
+A source whose alias histories exceed it is refused with a
+`resource_constraint` that names the setting, its effective value and source,
+instead of exhausting the worker heap. Each scheduled state retains about
+1–2 KiB of worker heap until its query finishes, so a raised allowance usually
+needs a larger `max_heap_mb` too. In `analyze_javascript_application`, a
+source refused during the semantic phase keeps its completed static facts. One
+refused during the static phase still counts as parsed and keeps its
+syntax-level facts: parse status `partial`, syntax coverage,
+source map directives and vendor markers. Its `analysis_coverage.examination`
+is `not-examined` with `refused_phase: "member-mutations"` and an
+`unexamined_reason`, and findings that read mutation facts are not reported,
+because a partial mutation index would let later reads keep stale values; their
+absence is not evidence of absence. In `analyze_web_bundle`, a refused script
+still counts as parsed and keeps its parse status and text-level inferences
+such as vendor and bundle-runtime markers; its routes, endpoints and edges are
+not reported, and its `javascript_analysis` unknown carries the setting,
+remediation and `refused_phase: "member-mutations"`. `import-reference-source` keeps a refused
+file's declaration-level imports and records that its CommonJS require calls
+were not examined. Raising `max_heap_mb`, `analysis_timeout_ms` or
+`semantic_precision` alone does not admit the same source.
+
+Byte, entry, path, and graph-shape bounds are hard limits. JavaScript sources
+are parsed in the owned analysis process, so the per-source deadline and
+cancellation can stop a Babel call that is still running. `package.json`, JSON,
+HTML, and source-map files are parsed in the CLI/MCP process instead. Those
+calls are only checked before and after they run, so their input byte bounds
+remain the hard protection for an individual call.
 
 Byte-identical assets share a content-digest node. Every distinct observation
 and inventoried containment edge is retained. If parsing or artifact safety
@@ -810,7 +1268,7 @@ analyzer; the caller's `NODE_OPTIONS` still controls the CLI/MCP process heap.
 For defaults across new MCP operations, use `update_analysis_settings` with
 `javascript.max_heap_mb` or `javascript.analysis_timeout_ms`. Explicit per-call
 arguments take precedence, and accepted work keeps its original settings. See
-the [settings design](../../design/limits-and-recovery.md#precedence-and-lifetime).
+the [analysis settings and recovery](../../reference/limits-and-recovery.md#precedence-and-lifetime).
 V8 old-space limits do not impose a process RSS limit. When REA runs on Bun,
 the analyzer ignores the V8 heap flags; resource failures then report
 `worker_heap_limit_bytes` as null instead of a requested or V8-reported limit.
@@ -828,7 +1286,19 @@ also bounded by the remaining application capacity. Raising these controls does
 not bypass worker heap, execution deadline or parent result admission. Truncated
 coverage lists both effective ceilings, `max_semantic_nodes` and
 `max_semantic_nodes_per_file`. The limitation names only the ceiling that
-stopped retention. Omitted relationships remain unknown.
+stopped retention. A relation requires both endpoints to be retained. If the
+node ceiling omits endpoints, even an empty relation list leaves relationship
+coverage unknown. The graph reports `coverage.omitted_relations: null` when the
+node ceiling stops retention.
+
+When comparing partial graphs, keep the order of `--source-path` flags
+fixed. For example, let `a.mjs` and `b.mjs` each export one constant.
+With `--source-path a.mjs --source-path b.mjs --max-semantic-nodes 1`,
+the only node in `normalized_result.semantic_graph.nodes` is the module
+for `a.mjs`. Reversing the paths gives that slot to `b.mjs` even though
+both files are unchanged. Replacing the application limit with
+`--max-semantic-nodes-per-file 1` retains one module node per file in
+either order. Semantic coverage remains partial in all four runs.
 
 Unknown records have independent defaults of 100000 across the application and
 20000 per source. Select `max_semantic_unknowns` and
@@ -867,7 +1337,8 @@ parent's offered result budget. On Node, a larger CLI/MCP process heap
 process) can raise it up to 2 GiB. Selecting fewer `source_paths` can also
 raise that effective allowance, because the reserve for remaining sources and
 earlier retained results reduce the offered budget. Neither change raises the
-record ceiling or the 2 GiB maximum. The parent
+record ceiling or the 2 GiB maximum. A refusal at either fixed ceiling names it
+in `details.refusal`. The parent
 still independently checks actual bytes, record overhead, digests and source
 identities before adopting results.
 
@@ -967,6 +1438,21 @@ from unmatched nested targets rather than reporting array indices.
 For imports and requires, the active Node conditions include `module-sync`;
 earlier active conditions retain precedence over later ones.
 
+To check which target an array selected for `import "demo"`, find the
+`imports` edge with `properties.kind: "static-import"` and
+`properties.specifier: "demo"` in `normalized_result.graph.edges`.
+The same statement can also produce a module link with
+`properties.module_link_kind: "import"`. Counting both as separate
+attempts would overstate how many targets REA tried.
+
+For example, suppose the package contains only `package.json` and
+`ok.mjs`. With `"exports": ["../missing.mjs", "./ok.mjs"]`, the invalid
+first target is skipped and `properties.resolved_path` points to
+`node_modules/demo/ok.mjs`. Changing just the first entry to
+`"./missing.mjs"` selects a valid but absent file. The edge then reports
+`resolution_status: "not-found"` and `resolved_path: null`, even though
+`ok.mjs` is still present.
+
 Package self-references use the importer's enclosing package scope before
 installed dependencies. ESM requires the parsed package name to equal the
 metadata name; a scope-only name such as `@scope` cannot capture `@scope/pkg`.
@@ -979,14 +1465,27 @@ scope, stopping at a `node_modules` directory so a nested package cannot inherit
 an ancestor's aliases. Selected targets are package-local `./` files with no
 extension or index fallback, using the same condition, array, and null selection
 as exports subpaths. A missing key, explicit null, or out-of-scope alias keeps
-an unresolved edge with that reason. Wildcard keys (`#internal/*`), recursive
-`#` targets, and external-package import targets remain unresolved.
+an unresolved edge with that reason. Single-`*` pattern keys such as
+`#internal/*` resolve concrete specifiers the same way as exports pattern
+keys: exact keys win, the longest matching prefix orders pattern keys, and the
+declared target and capture are validated separately before substitution into the normalized target URL, with forbidden segments
+refused. Recursive `#` targets and external-package import targets remain
+unresolved.
 
 Exact keys such as `#/x` are literal lookup identities. `#` and names ending
 in `/` are invalid. Imports arrays skip invalid parent-relative, absolute, and
 URL targets before selecting a later package-local file; an unsupported bare
 package or recursive alias keeps its unresolved outcome rather than selecting
 a later fallback.
+
+Keep the original specifier when investigating a relative CommonJS
+`require()`. A trailing `/` or `/.` requests a directory. For example, if
+`dep.js` and `dep/index.js` are both present and `dep` has no package
+manifest, `require("./dep")` resolves to `dep.js`, while `require("./dep/")`
+and `require("./dep/.")` resolve to `dep/index.js`. With only `dep.js`
+present, the directory requests report `resolution_status: "not-found"`.
+Compare `properties.specifier` with `properties.resolved_path` on the
+`imports` edges before normalizing paths.
 
 For a proven `createRequire(new URL(relativeFile, import.meta.url))` call,
 relative `require()` edges use the selected filename's directory and retain the
@@ -1006,6 +1505,14 @@ create executable-import gaps when their targets are missing. A modified
 `.resolve` member remains an uncertain `load`, because its replacement may execute
 code. These static facts do not establish that a call runs at runtime.
 
+For `require("./package.json")`, the edge's `resolution_status: "resolved"`
+means the file was located. Compare its `properties.target_json_status` with
+`properties.parse_status` on the `package` observation for the same path.
+A file containing `[]` is valid JSON, so the edge reports `included`, but
+package metadata requires an object and the observation reports `invalid`.
+Malformed JSON such as a lone `{` yields `invalid` in both places even when
+the path resolves.
+
 ESM relative module paths, legacy package subpaths without exports, and selected
 package exports targets use URL suffix handling and one percent-decoding pass.
 Bare specifiers retain their complete query/fragment text for exports key matching.
@@ -1013,8 +1520,10 @@ For dependency lookup, ESM constructs a package metadata URL instead of treating
 the parsed package name as a literal directory. A root request such as `legacy?x`
 does not load either `node_modules/legacy?x` or `node_modules/legacy`; an exact
 self-reference with that metadata name can still select its exports first.
-Without an exports map, ESM subpaths select exact files; directory imports and
-extension fallback are refused. CommonJS relative paths and legacy package main
+Without an exports map, ESM subpaths normalize URL dot segments, including
+whole-segment encoded dots, before admitting the surviving pathname. Encoded
+separators that remain in that pathname are rejected. The result selects an
+exact file; directory imports and extension fallback are refused. CommonJS relative paths and legacy package main
 fields retain literal filename punctuation. Exports targets must start with
 `./` and exclude `.`, `..`, and `node_modules` path segments, including their
 encoded forms, before URL normalization. Arrays skip invalid exports targets
@@ -1022,12 +1531,30 @@ in declared order, including URLs that escape the package root after normalizati
 Selected package targets use the normalized URL path for lookup; tabs and
 newlines in the URL text are removed by the URL parser. CommonJS package targets
 reject encoded separators anywhere in the selected URL; ESM checks its pathname.
-URL decoding and file lookup failures for a selected target do not select a
-later entry. Rejected references retain the package metadata
+A selected URL that retains directory form after pattern expansion never enters
+file, extension, or index lookup. ESM reports a rejected directory import;
+CommonJS reports a missing exact target. URL decoding, directory-form, and file
+lookup failures for a selected target do not select a later array entry. Rejected references retain the package metadata
 path, original target, failed constraint, and importing source location.
 
+Package metadata paths containing unpaired UTF-16 surrogates retain opaque
+segment identities through URL normalization and pattern expansion. File lookup
+remains unavailable only while an opaque base segment survives in the final URL;
+normalization that removes all such segments can select a representable file.
+Opaque identities never stand in for inventory paths and cannot collide with
+literal base, target or capture text.
+
 HTML script references resolve to exact inventoried files after applying the
-document base and query/fragment rules. As in a browser, the script URL and base
+base in effect at each script and the query/fragment rules. A later
+`<base href>` does not change an earlier reference. For example, suppose
+`index.html` at the artifact root contains `<script src="app.js"></script>`
+both before and after `<base href="./assets/">`. If both files exist, the
+earlier script resolves to `app.js` and the later one to `assets/app.js`.
+Compare `properties.base_href` and `properties.resolved_path` on the
+`loads` edges in `normalized_result.graph.edges` to distinguish references
+with the same `script_path`.
+
+As in a browser, the script URL and base
 href are read without surrounding whitespace or embedded tabs and newlines, and
 their percent-encoded path bytes are decoded; encoded dot and separator bytes
 are still rejected. CommonJS module lookups retain extension and directory
@@ -1037,7 +1564,9 @@ ESM, HTML, and URL references apply URL dot segments to empty path segments:
 such as `./assets//app.js` stays unavailable. CommonJS keeps filesystem path
 semantics and selects `app.js` for the same text.
 Unresolved HTML references retain their declaration, source range, and resolution
-reason in the renderer observations.
+reason in the renderer observations. Reported script `src` and base `href`
+values keep their written authority, port, query, and fragment, with only URL
+username/password credentials removed.
 HTML script source ranges follow the HTML parser across LF, CRLF, and bare CR
 line endings, preserving UTF-16 columns.
 Inline JavaScript in local HTML, meaning classic or module `<script>` bodies

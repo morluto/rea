@@ -1,6 +1,6 @@
 import { access } from "node:fs/promises";
 
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { z } from "zod";
 
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
@@ -18,10 +18,8 @@ import { silentLogger } from "../../../src/logger.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { GhidraFixtureLauncher } from "../providers/ghidra/ghidraClient.fixture.js";
+import { waitFor } from "../../support/testWait.js";
 
-// Only installation discovery and the Java bridge are simulated. The bridge
-// fixture answers with the production address_to_file_offset codes; requests
-// cross the real client socket, provider projection and public adapters.
 const ghidraSession = (launcher: GhidraFixtureLauncher) => {
   const config = parseConfig({ GHIDRA_INSTALL_DIR: "/fixture/ghidra" });
   if (!config.ok) throw config.error;
@@ -66,7 +64,6 @@ const sessionStatus = z.object({
   }),
 });
 
-/** Open the process executable through the fixture bridge and public MCP. */
 const connectFileOffsetMcp = async () => {
   const launcher = new GhidraFixtureLauncher();
   const harness = await createApplicationMcpHarness({
@@ -84,7 +81,6 @@ const connectFileOffsetMcp = async () => {
   };
   const refused = async (address: string) =>
     parseMcpToolError(await call(address)).error;
-  // A per-address outcome must not mark the operation unavailable.
   const runId = async () => {
     const status = sessionStatus.parse(
       (await tool("binary_session")).structuredContent,
@@ -129,7 +125,6 @@ it("reports file-backed, uninitialized and unmapped addresses through MCP withou
     });
     const run = await mcp.runId();
 
-    // The caller's non-canonical spelling survives beside the canonical reason.
     const bss = await mcp.refused("0X2004");
     expect(bss).toMatchObject({
       code: "invalid_request",
@@ -172,7 +167,6 @@ it("reports file-backed, uninitialized and unmapped addresses through MCP withou
     });
     expect(unmapped).not.toHaveProperty("recovery");
 
-    // Malformed syntax is still an input-contract violation.
     expect(await mcp.refused("not-an-address")).toMatchObject({
       code: "invalid_request",
       message: expect.stringMatching(/input.*invalid/iu),
@@ -185,19 +179,17 @@ it("reports file-backed, uninitialized and unmapped addresses through MCP withou
       },
     });
 
-    // Refusals keep the same provider session and operation availability.
     expect(await mcp.runId()).toBe(run);
     expect(await mcp.mapped("0x1000")).toEqual({
       address: "0x1000",
       file_offset: 0,
     });
     expect(mcp.launcher.processes).toHaveLength(1);
-    // The malformed spelling never reached the bridge.
-    await vi.waitFor(() => expect(mcp.bridgeCalls()).toHaveLength(4));
+    await waitFor(() => expect(mcp.bridgeCalls()).toHaveLength(4));
   } finally {
     await mcp.close();
   }
-}, 30_000);
+});
 
 const segments = z.array(
   z.object({ name: z.string(), start: z.string(), end: z.string() }),
@@ -214,8 +206,6 @@ const hex = (value: bigint) => `0x${value.toString(16)}`;
 it("maps the last byte of a file-backed block and refuses the first address past each block", async () => {
   const mcp = await connectFileOffsetMcp();
   try {
-    // Take block edges from the bridge's own replies: list_segments ends are
-    // exclusive and byte-search coverage ends are inclusive.
     const text = segments
       .parse(
         parseEvidence((await mcp.tool("list_segments")).structuredContent)
@@ -255,11 +245,11 @@ it("maps the last byte of a file-backed block and refuses the first address past
           diagnostics: { remote_code: remoteCode },
         },
       });
-    await vi.waitFor(() => expect(mcp.bridgeCalls()).toHaveLength(5));
+    await waitFor(() => expect(mcp.bridgeCalls()).toHaveLength(5));
   } finally {
     await mcp.close();
   }
-}, 30_000);
+});
 
 it("gives the CLI analysis path the same unbacked-address outcome as MCP", async () => {
   const launcher = new GhidraFixtureLauncher();
@@ -308,4 +298,4 @@ it("gives the CLI analysis path the same unbacked-address outcome as MCP", async
   } finally {
     await expectReleased(launcher);
   }
-}, 30_000);
+});

@@ -3,7 +3,6 @@ import {
   expandProviderOutput,
 } from "./lib/mcp-verifier-results.mjs";
 
-/** Verify packaged capabilities, providers, and non-Linux search results. */
 export async function verifyPackageCapabilitiesAndSearch({
   commands,
   cli,

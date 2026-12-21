@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { AnalysisOperationPort } from "../../../src/application/AnalysisProvider.js";
-import { createAnalysisExecution } from "../../../src/application/AnalysisProvider.js";
+import type { AnalysisOperationPort } from "../../../src/ports/AnalysisProvider.js";
+import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import { EnhancedTools } from "../../../src/application/EnhancedTools.js";
 import {
   AnalysisCapabilityUnavailableError,
@@ -10,27 +10,20 @@ import {
 import { err, ok } from "../../../src/domain/result.js";
 
 import { closeEnhancedToolResources, connect } from "./enhancedToolsHarness.js";
+import { createFixtureProviderIdentity } from "../../fixtures/analysisExecution.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 
 afterEach(closeEnhancedToolResources);
 
-const PROVIDER = {
-  id: "fixture",
-  name: "Fixture analysis provider",
-  version: "1",
-} as const;
+const PROVIDER = createFixtureProviderIdentity();
 
 type Coverage = boolean | undefined;
 
 interface Behavior {
-  /** What the provider reports for the references of each match address. */
   readonly coverage?: Readonly<Record<string, Coverage>>;
   readonly limitations?: readonly string[];
-  /** Also report the first string match as a procedure match. */
   readonly duplicateProcedure?: boolean;
-  /** Return no reference rows for this address while preserving cap metadata. */
   readonly emptyXrefsOf?: string;
-  /** Fail the references read of this address. */
   readonly failXrefsOf?: string;
   readonly calls?: string[];
 }
@@ -42,10 +35,6 @@ const containing = (address: string) => ({
   reason: "not_in_procedure",
 });
 
-/**
- * A provider with two string matches (0x10 and 0x11), each referenced from
- * one address (0x20 and 0x21).
- */
 const provider = (behavior: Behavior = {}): AnalysisOperationPort => ({
   execute: async (name, arguments_) => {
     const address = String(arguments_.address);
@@ -137,7 +126,10 @@ const trace = async (analysis: AnalysisOperationPort) => {
     arguments: { query: "hello" },
   });
   expect(result.isError).not.toBe(true);
-  return result.structuredContent as { normalized_result: unknown };
+  return result.structuredContent as {
+    normalized_result: unknown;
+    limitations: string[];
+  };
 };
 
 it("reports known reference-discovery gaps without claiming truncation or a missing edge", async () => {
@@ -430,6 +422,17 @@ it("retains incomplete cleanup when cancellation arrives during owner lookup", a
 });
 
 describe("trace_feature reference coverage", () => {
+  it("reports the address-only scope when a match has no references", async () => {
+    const output = await trace(provider({ emptyXrefsOf: "0x10" }));
+
+    expect(output.normalized_result).toEqual(expectedTrace([], [], ["0x10"]));
+    expect(output.limitations).toContainEqual(
+      expect.stringMatching(
+        /start address.*interior bytes of strings and procedures.*truncated: false/u,
+      ),
+    );
+  });
+
   it("marks the trace truncated for the target whose references the provider capped", async () => {
     const output = await trace(
       provider({ coverage: { "0x10": true, "0x11": false } }),
@@ -590,7 +593,6 @@ it("preserves string search qualifications in trace matches without fabricating 
 it("retains each same-address string encoding and reuses the address reference observation", async () => {
   const calls: string[] = [];
   const baseline = provider({ calls });
-  // Kuna's canonical inventory identity includes the encoding at each address.
   const rows = ["ascii", "utf8", "utf16"].map((encoding) => ({
     address: "0x10",
     value: "hello",

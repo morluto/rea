@@ -1,10 +1,22 @@
-import { ANALYSIS_EVIDENCE_PREDICATE, type Evidence } from "./evidence.js";
+import {
+  ANALYSIS_EVIDENCE_PREDICATE,
+  evidenceFileTarget,
+  type Evidence,
+} from "./evidence.js";
+import {
+  sameTargetCoordinates,
+  type FileTargetIdentity,
+} from "./targetIdentity.js";
 import { AnalysisInputError } from "./analysisErrorCore.js";
 import type { EvidenceIntegrityError } from "./evidenceErrors.js";
-import { readEvidence, readEvidencePayload } from "./evidenceValidation.js";
+import {
+  readEvidence,
+  readEvidencePayload,
+  type EvidenceSourceLocation,
+} from "./evidenceValidation.js";
 import type { JsonValue } from "./jsonValue.js";
 import { err, ok, type Result } from "./result.js";
-import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
+import { uniqueSorted } from "./canonicalOrdering.js";
 import {
   functionDossierSchema,
   type FunctionDossier,
@@ -12,10 +24,9 @@ import {
 import { assessFunctionCallCoverage } from "./functionCallCoverage.js";
 import { functionCoordinateContextsEqual } from "./native/functionCoordinateContext.js";
 
-/** Complete function observation parsed from one analyze_function Evidence record. */
 export interface FunctionSnapshot {
   readonly evidence: Evidence;
-  readonly subject: NonNullable<Evidence["subject"]>;
+  readonly target: FileTargetIdentity;
   readonly dossier: FunctionDossier;
   readonly limitations: readonly string[];
   readonly callCoverageBlockers: readonly string[];
@@ -25,7 +36,6 @@ export interface FunctionSnapshot {
   readonly callDiscoveryStatus: "complete" | "partial" | "unknown";
 }
 
-/** Artifact identity and provider-owned mapping jointly establish coordinate applicability. */
 export type FunctionSnapshotCoordinateContext =
   | "common"
   | "cross-artifact"
@@ -35,11 +45,9 @@ export const functionSnapshotCoordinateContext = (
   left: FunctionSnapshot,
   right: FunctionSnapshot,
 ): FunctionSnapshotCoordinateContext => {
-  if (left.subject.digest.sha256 !== right.subject.digest.sha256)
-    return "cross-artifact";
-  return left.subject.format === right.subject.format &&
-    left.subject.architecture !== null &&
-    left.subject.architecture === right.subject.architecture &&
+  if (left.target.sha256 !== right.target.sha256) return "cross-artifact";
+  return left.target.architecture !== null &&
+    sameTargetCoordinates(left.target, right.target) &&
     functionCoordinateContextsEqual(
       left.evidence.analysis_profile,
       right.evidence.analysis_profile,
@@ -48,7 +56,6 @@ export const functionSnapshotCoordinateContext = (
     : "unknown";
 };
 
-/** Parse one complete analyze_function Evidence record for comparison workflows. */
 export const parseFunctionEvidence = (
   input: unknown,
   selection: {
@@ -56,17 +63,25 @@ export const parseFunctionEvidence = (
     readonly path: readonly (string | number)[];
   },
 ): Result<FunctionSnapshot, AnalysisInputError | EvidenceIntegrityError> => {
-  const parsed = readEvidence(input);
+  const [first] = selection.path;
+  const side: Pick<EvidenceSourceLocation, "side"> =
+    selection.path.length === 1 && (first === "left" || first === "right")
+      ? { side: first }
+      : {};
+  const parsed = readEvidence(input, side);
   if (!parsed.ok) return parsed;
   const evidence = parsed.value;
-  const invalidSelection = (message: string, expected?: JsonValue) =>
+  const invalidSelection = (
+    message: string,
+    facts?: { readonly expected: JsonValue; readonly observed: JsonValue },
+  ) =>
     err(
       new AnalysisInputError(selection.operation, { userMessage: message }, [
         {
           path: selection.path,
           reason: "invalid_value",
           message,
-          ...(expected === undefined ? {} : { expected }),
+          ...facts,
         },
       ]),
     );
@@ -84,31 +99,38 @@ export const parseFunctionEvidence = (
     return invalidSelection(
       `Function analysis requires analyze_function Evidence with the rea.analysis predicate; the ${subject} has operation ${evidence.operation} and predicate ${evidence.predicate_type}.`,
       {
-        operation: "analyze_function",
-        predicate_type: ANALYSIS_EVIDENCE_PREDICATE,
+        expected: {
+          operation: "analyze_function",
+          predicate_type: ANALYSIS_EVIDENCE_PREDICATE,
+        },
+        observed: {
+          operation: evidence.operation,
+          predicate_type: evidence.predicate_type,
+        },
       },
     );
   }
-  if (evidence.subject === null)
+  const target = evidenceFileTarget(evidence);
+  if (target === undefined)
     return invalidSelection(
       "Function analysis requires artifact-bound Evidence",
     );
   const dossier = readEvidencePayload(
     functionDossierSchema,
     evidence.normalized_result,
+    { ...side, within: ["normalized_result"] },
   );
   if (!dossier.ok) return dossier;
+  const { value } = dossier;
   const callCoverage = assessFunctionCallCoverage(
     evidence.relationship_coverage,
-    dossier.value,
+    value,
   );
   return ok({
     evidence,
-    subject: evidence.subject,
-    dossier: dossier.value,
-    limitations: [
-      ...new Set([...evidence.limitations, ...dossier.value.limitations]),
-    ].sort((left, right) => compareUnicodeCodePoints(left, right)),
+    target,
+    dossier: value,
+    limitations: uniqueSorted([...evidence.limitations, ...value.limitations]),
     callCoverageBlockers: callCoverage.blockers,
     unresolvedCallCaveats: callCoverage.unresolvedCallCaveats,
     callCoverageDiagnostics: callCoverage.diagnostics,

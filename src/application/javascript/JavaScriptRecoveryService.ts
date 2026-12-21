@@ -8,13 +8,12 @@ import {
   javascriptRecoveryResultSchema,
 } from "../../domain/javascript/javascriptRecovery.js";
 import { err, type Result } from "../../domain/result.js";
-import type { ExecutionOptions } from "../AnalysisProvider.js";
+import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import { completeProviderEvidence } from "../ProviderOperationExecution.js";
-import type { JavaScriptRecoveryPort } from "./JavaScriptRecoveryPort.js";
+import type { JavaScriptRecoveryPort } from "../../ports/javascript/JavaScriptRecoveryPort.js";
 
 const OPERATION = "recover_javascript_sources";
 
-/** Shared CLI/MCP parsing and Evidence for derived JavaScript artifacts. */
 export class JavaScriptRecoveryService {
   constructor(readonly provider: JavaScriptRecoveryPort) {}
 
@@ -22,7 +21,6 @@ export class JavaScriptRecoveryService {
     return this.provider.close?.() ?? Promise.resolve();
   }
 
-  /** Recover sources and bind the result to its original immutable input. */
   async recover(
     input: unknown,
     options?: ExecutionOptions,

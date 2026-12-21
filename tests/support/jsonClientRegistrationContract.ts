@@ -1,5 +1,5 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -10,25 +10,66 @@ import { supportedClients } from "../../src/application/SupportedClients.js";
 import { systemUninstallHost } from "../../src/application/Uninstall.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
-/** Run the JSON registration contract against each client's independently supplied location. */
-export const jsonClientRegistrationContract = ({
-  clientName,
-  displayName,
-  directory,
-  filename,
-  initialSettings,
-  settingsWithoutServers,
-}: {
-  clientName: "qoder" | "workbuddy";
-  displayName: string;
-  directory: string;
-  filename: string;
-  initialSettings: Record<string, unknown>;
-  settingsWithoutServers: Record<string, unknown>;
-}): void => {
+type JsonClientLocation = {
+  readonly markerPath: string;
+  readonly configPath: string;
+};
+
+const defaultUnrelatedServer = { command: "other-server" } as const;
+
+type JsonClientRegistrationContractInput = {
+  readonly clientName:
+    | "codebuddy"
+    | "droid"
+    | "freebuff"
+    | "qoder"
+    | "trae"
+    | "workbuddy";
+  readonly displayName: string;
+  readonly initialSettings: Record<string, unknown>;
+  readonly settingsWithoutServers: Record<string, unknown>;
+  readonly unrelatedServer?: Record<string, unknown>;
+} & (
+  | {
+      readonly directory: string;
+      readonly filename: string;
+      readonly resolveLocation?: undefined;
+    }
+  | {
+      readonly resolveLocation: (
+        home: string,
+        platform: NodeJS.Platform,
+      ) => JsonClientLocation;
+      readonly directory?: undefined;
+      readonly filename?: undefined;
+    }
+);
+
+export const jsonClientRegistrationContract = (
+  options: JsonClientRegistrationContractInput,
+): void => {
+  const {
+    clientName,
+    displayName,
+    initialSettings,
+    settingsWithoutServers,
+    unrelatedServer = defaultUnrelatedServer,
+  } = options;
   const command = currentClientRegistrationCommand({
     platform: process.platform,
   });
+  const expectedLocation = (home: string): JsonClientLocation => {
+    if (options.resolveLocation !== undefined)
+      return options.resolveLocation(home, process.platform);
+    if (options.directory === undefined || options.filename === undefined)
+      throw new Error(
+        `${displayName} JSON registration needs a directory and filename or a location resolver`,
+      );
+    return {
+      markerPath: join(home, options.directory),
+      configPath: join(home, options.directory, options.filename),
+    };
+  };
 
   describe(`${displayName} JSON registration`, () => {
     const createClient = async () => {
@@ -38,9 +79,11 @@ export const jsonClientRegistrationContract = ({
       );
       if (client?.markerPath === undefined)
         throw new Error(`missing ${displayName} client`);
-      expect(client.markerPath).toBe(join(home, directory));
-      expect(client.configPath).toBe(join(home, directory, filename));
-      await mkdir(client.markerPath, { recursive: true });
+      const location = expectedLocation(home);
+      expect(client.markerPath).toBe(location.markerPath);
+      expect(client.configPath).toBe(location.configPath);
+      await mkdir(location.markerPath, { recursive: true });
+      await mkdir(dirname(location.configPath), { recursive: true });
       return { home, client };
     };
 
@@ -50,7 +93,7 @@ export const jsonClientRegistrationContract = ({
         client.configPath,
         JSON.stringify({
           ...initialSettings,
-          mcpServers: { other: { command: "other-server" } },
+          mcpServers: { other: unrelatedServer },
         }),
       );
       expect(
@@ -59,7 +102,7 @@ export const jsonClientRegistrationContract = ({
       const parsed = JSON.parse(await readFile(client.configPath, "utf8"));
       for (const [key, value] of Object.entries(initialSettings))
         expect(parsed[key]).toEqual(value);
-      expect(parsed.mcpServers.other).toEqual({ command: "other-server" });
+      expect(parsed.mcpServers.other).toEqual(unrelatedServer);
       expect(parsed.mcpServers.rea).toEqual({
         command: command[0],
         args: command.slice(1),
@@ -112,7 +155,9 @@ export const jsonClientRegistrationContract = ({
       const { home, client } = await createClient();
       await writeFile(
         client.configPath,
-        JSON.stringify({ mcpServers: { other: { command: "other-server" } } }),
+        JSON.stringify({
+          mcpServers: { other: { command: "other-server" } },
+        }),
       );
       await configureClientConfiguration(client, {}, command);
       expect(

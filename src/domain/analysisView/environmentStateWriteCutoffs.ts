@@ -1,9 +1,6 @@
+import type { StateRecordFacts } from "../environment/StateRecordChronology.js";
 import { ENTRY_BYTES, textBytes } from "./webNetworkRouteTemplates.js";
-import {
-  isParam,
-  rootOf,
-  type StateRecordFacts,
-} from "./environmentStateRules.js";
+import { isParam, rootOf } from "./environmentStateRules.js";
 
 interface WriteRootNode {
   readonly children: Map<string, WriteRootNode>;
@@ -19,7 +16,6 @@ const node = (): WriteRootNode => ({
   first: undefined,
 });
 
-/** Parsed write roots with the earliest write at each prefix and subtree. */
 export class StateWriteCutoffs {
   readonly #root: WriteRootNode;
 
@@ -32,7 +28,6 @@ export class StateWriteCutoffs {
     ) => boolean,
     retain: (bytes: number) => void,
   ) {
-    // Admission covers node maps, references and the iterative lookup frontier.
     retain(ENTRY_BYTES * 4);
     this.#root = node();
     for (const write of writes) {
@@ -62,7 +57,6 @@ export class StateWriteCutoffs {
     return left === undefined || this.before(right, left) ? right : left;
   }
 
-  /** Earliest ancestor/descendant match; parameters on either side match any one segment. */
   first(root: readonly string[]): StateRecordFacts | undefined {
     const nodes = [this.#root];
     const depths = [0];

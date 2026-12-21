@@ -4,11 +4,12 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { chromium } from "playwright-core";
 
+import { newPlaywrightCdpSession } from "../../dist/browser/PlaywrightCdpSession.js";
 import { PlaywrightScenarioSession } from "../../dist/browser/PlaywrightScenarioSession.js";
 import { PlaywrightScenarioServiceWorkers } from "../../dist/browser/PlaywrightScenarioServiceWorkers.js";
 import { createBrowserScenarioProvider } from "../../dist/composition/browserScenario.js";
+import { browserObservationEndpointSchema } from "../../dist/domain/browserObservation.js";
 import { browserScenarioSchema } from "../../dist/domain/browserScenario.js";
-import { runScenarioCli } from "./browser-scenario-verifier.mjs";
 import { verifyScenarioPolicySetup } from "./browser-scenario-service-worker-setup-e2e.mjs";
 import { createBrowserFixtureHttpServer } from "./browser-fixture-http.mjs";
 
@@ -91,8 +92,12 @@ export const startSite = async () => {
   };
 };
 
-/** Real attached-page policy checks, with caller-owned workers on a second origin. */
-export async function verifyScenarioServiceWorkers(endpoint, targetId) {
+export async function verifyScenarioServiceWorkers(
+  endpoint,
+  targetId,
+  runScenarioCli,
+) {
+  const policyEndpoint = browserObservationEndpointSchema.parse(endpoint);
   const first = await startSite();
   const second = await startSite();
   first.setOtherOrigin(second.origin);
@@ -106,34 +111,39 @@ export async function verifyScenarioServiceWorkers(endpoint, targetId) {
     let page;
     for (const context of observer.contexts()) {
       for (const candidate of context.pages()) {
-        const cdp = await context.newCDPSession(candidate);
+        const cdp = await newPlaywrightCdpSession(
+          context,
+          candidate,
+          "capture_browser_scenario",
+        );
         const { targetInfo } = await cdp.send("Target.getTargetInfo");
         await cdp.detach();
         if (targetInfo.targetId === targetId) page = candidate;
       }
     }
     assert.ok(page, "External fixture page disappeared");
-    const scenarioFor = (url, actions = [], policy = "block") =>
-      browserScenarioSchema.parse({
-        browser: {
-          mode: "connect",
-          cdp_endpoint: endpoint,
-          target_id: targetId,
-        },
-        start_url: { url },
-        environment: { service_workers: policy },
-        actions:
-          actions.length === 0
-            ? [
-                {
-                  step_id: "settle",
-                  action: "wait_for_timeout",
-                  duration_ms: 1,
-                },
-              ]
-            : actions,
-        capture: { events: [], after_each_step: ["dom"], at_end: ["dom"] },
-      });
+    const scenarioInputFor = (url, actions = [], policy = "block") => ({
+      browser: {
+        mode: "connect",
+        cdp_endpoint: endpoint,
+        target_id: targetId,
+      },
+      start_url: { url },
+      environment: { service_workers: policy },
+      actions:
+        actions.length === 0
+          ? [
+              {
+                step_id: "settle",
+                action: "wait_for_timeout",
+                duration_ms: 1,
+              },
+            ]
+          : actions,
+      capture: { events: [], after_each_step: ["dom"], at_end: ["dom"] },
+    });
+    const scenarioFor = (...request) =>
+      browserScenarioSchema.parse(scenarioInputFor(...request));
     const assertRestored = async () => {
       assert.equal(page.isClosed(), false);
       assert.equal(
@@ -167,7 +177,7 @@ export async function verifyScenarioServiceWorkers(endpoint, targetId) {
 
     // A fresh attached origin blocks registration, then restores both the
     // current document and future documents when its transport disconnects.
-    const clean = scenarioFor(`${first.origin}/register`, [
+    const cleanInput = scenarioInputFor(`${first.origin}/register`, [
       {
         step_id: "registration-rejected",
         action: "wait_for",
@@ -175,9 +185,10 @@ export async function verifyScenarioServiceWorkers(endpoint, targetId) {
         state: "visible",
       },
     ]);
+    const clean = browserScenarioSchema.parse(cleanInput);
     let cleanCapture;
     try {
-      cleanCapture = (await runScenarioCli(clean)).normalized_result;
+      cleanCapture = (await runScenarioCli(cleanInput)).normalized_result;
     } catch (cause) {
       // Retain the original failure. One bounded replay navigates only this
       // verifier-owned target and exposes causes the CLI does not serialize.
@@ -222,8 +233,6 @@ export async function verifyScenarioServiceWorkers(endpoint, targetId) {
     });
     await page.goto("about:blank");
 
-    // The caller installs a real worker at a different origin, then moves the
-    // selected target away before REA attaches. Its registration must survive.
     await page.goto(second.origin);
     await page.evaluate(async () => {
       await navigator.serviceWorker.register("/sw.js");
@@ -284,16 +293,12 @@ export async function verifyScenarioServiceWorkers(endpoint, targetId) {
       1,
     );
 
-    // Restoration also runs after navigation failure and active cancellation.
     await page.goto("about:blank");
     const failed = await provider.captureScenario(
       scenarioFor(`${first.origin}/failed-navigation`),
     );
     assert.equal(failed.ok, false);
-    // Chromium completes its error-document transition after goto rejects.
     await page.waitForSelector("#main-frame-error", { state: "attached" });
-    // A context replacement can defer restoration. Retained cleanup must
-    // restore the replacement document before releasing the external page.
     await provider.close();
     provider = createBrowserScenarioProvider(process.env);
     await page.goto(first.origin);
@@ -330,7 +335,6 @@ export async function verifyScenarioServiceWorkers(endpoint, targetId) {
     );
     await assertRestored();
 
-    // Caller changes made after installation belong to the caller, too.
     session = await PlaywrightScenarioSession.open(
       scenarioFor(first.origin),
       process.env,
@@ -356,7 +360,11 @@ export async function verifyScenarioServiceWorkers(endpoint, targetId) {
       let policyPage;
       for (const context of policyBrowser.contexts()) {
         for (const candidate of context.pages()) {
-          const cdp = await context.newCDPSession(candidate);
+          const cdp = await newPlaywrightCdpSession(
+            context,
+            candidate,
+            "capture_browser_scenario",
+          );
           const { targetInfo } = await cdp.send("Target.getTargetInfo");
           await cdp.detach();
           if (targetInfo.targetId === targetId) policyPage = candidate;
@@ -365,7 +373,7 @@ export async function verifyScenarioServiceWorkers(endpoint, targetId) {
       assert.ok(policyPage);
       const policy = new PlaywrightScenarioServiceWorkers(
         policyPage,
-        endpoint,
+        policyEndpoint,
         targetId,
       );
       await policy.initialize();
@@ -384,6 +392,7 @@ export async function verifyScenarioServiceWorkers(endpoint, targetId) {
     const policyCleanup = await verifyPolicyCleanup({
       page,
       endpoint,
+      policyEndpoint,
       targetId,
       provider,
       scenarioFor,
@@ -427,6 +436,7 @@ export async function verifyScenarioServiceWorkers(endpoint, targetId) {
 const verifyPolicyCleanup = async ({
   page,
   endpoint,
+  policyEndpoint,
   targetId,
   provider,
   scenarioFor,
@@ -472,7 +482,11 @@ const verifyPolicyCleanup = async ({
   }
 
   await page.addInitScript("globalThis.reaCallerInitScript = 'preserved'");
-  const policy = new PlaywrightScenarioServiceWorkers(page, endpoint, targetId);
+  const policy = new PlaywrightScenarioServiceWorkers(
+    page,
+    policyEndpoint,
+    targetId,
+  );
   await policy.initialize();
   const exposure = await page.evaluate(async () => {
     const register = navigator.serviceWorker.register;
@@ -524,8 +538,6 @@ const verifyPolicyCleanup = async ({
   await child.waitForURL(`${origin}/register`, { waitUntil: "load" });
   assert.equal(await child.locator("#state").textContent(), "blocked");
 
-  // Gate one real frame evaluation to force a new main document between live
-  // frame restorations. Browser replies and navigation remain real.
   const originalEvaluate = child.evaluate.bind(child);
   let release;
   const gate = new Promise((resolve) => {
@@ -565,7 +577,11 @@ const verifyPolicyCleanup = async ({
     ),
     false,
   );
-  await verifyRejectedPolicyInstallation(page.context(), endpoint, origin);
+  await verifyRejectedPolicyInstallation(
+    page.context(),
+    policyEndpoint,
+    origin,
+  );
   const setup = await verifyScenarioPolicySetup(
     endpoint,
     targetId,
@@ -589,18 +605,26 @@ const verifyPolicyCleanup = async ({
   };
 };
 
-const verifyRejectedPolicyInstallation = async (context, endpoint, origin) => {
+const verifyRejectedPolicyInstallation = async (
+  context,
+  policyEndpoint,
+  origin,
+) => {
   for (const realm of ["main", "accessor", "existing-iframe", "new-iframe"]) {
     const page = await context.newPage();
     let policy;
     try {
       await page.goto(origin);
-      const cdp = await context.newCDPSession(page);
+      const cdp = await newPlaywrightCdpSession(
+        context,
+        page,
+        "capture_browser_scenario",
+      );
       const { targetInfo } = await cdp.send("Target.getTargetInfo");
       await cdp.detach();
       policy = new PlaywrightScenarioServiceWorkers(
         page,
-        endpoint,
+        policyEndpoint,
         targetInfo.targetId,
       );
       if (realm === "new-iframe") await policy.initialize();

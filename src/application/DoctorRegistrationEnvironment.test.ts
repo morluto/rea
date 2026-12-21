@@ -1,9 +1,12 @@
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import { createDoctorHostFixture as host } from "./Doctor.fixture.js";
+import {
+  createDoctorHostFixture as host,
+  scopeChecksOf,
+} from "./Doctor.fixture.js";
 import { runDoctor, systemDoctorHost, type DoctorHost } from "./Doctor.js";
 
 const inspection = (
@@ -29,6 +32,7 @@ const recordingHost = (overrides: Partial<DoctorHost>) => {
           {
             client: "cursor",
             config_path: "/home/user/.cursor/mcp.json",
+            command_identity: "owned",
             command: ["/current/rea", "mcp"],
             state: "aligned",
             remediation: null,
@@ -77,7 +81,7 @@ it.each([
     recordingHost(selectedProviders).host,
     scope,
   );
-  const inScope = report.scope_checks.some(({ name }) => name === CHECK);
+  const inScope = scopeChecksOf(report).some(({ name }) => name === CHECK);
   expect(inScope).toBe(selected);
   expect(report.informational_checks.some(({ name }) => name === CHECK)).toBe(
     !selected,
@@ -103,7 +107,6 @@ it("does not gate health or name unaffected providers", async () => {
 
 it.each([
   ["/custom/Hopper", { HOPPER_LAUNCHER_PATH: "/custom/Hopper" }],
-  // A default location is found again without this terminal's environment.
   [undefined, {}],
 ])(
   "includes Hopper only for an explicit available path (%s)",
@@ -147,7 +150,6 @@ it("compares a caller selection as setup spells it", async () => {
   });
   const statuses = await system.clientRegistrations?.(["claude_code"], {
     GHIDRA_INSTALL_DIR: "/opt/ghidra",
-    // The provider's observed home; setup records the caller's spelling.
     JAVA_HOME: "/observed/jdk",
   });
   await system.close?.();
@@ -164,6 +166,7 @@ it("states each comparison result without a claim it did not establish", async (
           {
             client: "cursor",
             config_path: "/cursor.json",
+            command_identity: "owned",
             command: ["/current/rea", "mcp"],
             state: "aligned",
             remediation: null,
@@ -176,9 +179,78 @@ it("states each comparison result without a claim it did not establish", async (
         ]),
     }),
   );
-  const detail = report.checks.find(({ name }) => name === CHECK)?.detail;
-  expect(detail).toContain("what the server cursor starts receives is unknown");
-  expect(detail).toContain("records other values for JAVA_HOME");
-  expect(detail).toContain("could not resolve its GHIDRA_INSTALL_DIR");
-  expect(detail).not.toContain("does not record");
+  const check = report.checks.find(({ name }) => name === CHECK);
+  expect(check).toMatchObject({
+    classification: "unknown",
+    details: { effective_environment: "unknown" },
+  });
+  expect(check?.detail).toContain(
+    "what the server cursor starts receives is unknown",
+  );
+  expect(check?.detail).toContain("It records other values for JAVA_HOME.");
+  expect(check?.detail).toContain(
+    "REA could not resolve its GHIDRA_INSTALL_DIR.",
+  );
+  expect(check?.detail).not.toContain("does not record");
+});
+
+it.each([
+  ["a launcher", { HOPPER_LAUNCHER_PATH: "/private/custom/hopper" }, true],
+  ["an unrelated setting", { JAVA_HOME: "/opt/jdk" }, undefined],
+  ["no environment", undefined, undefined],
+  ["a malformed environment", { HOPPER_LAUNCHER_PATH: 7 }, undefined],
+])(
+  "reports whether a Claude Desktop registration records %s without its value",
+  async (_case, env, recorded) => {
+    const home = await createTestTempDirectory("rea-doctor-hopper-record-");
+    const directory = join(home, "Library", "Application Support", "Claude");
+    await mkdir(directory, { recursive: true });
+    await writeFile(
+      join(directory, "claude_desktop_config.json"),
+      JSON.stringify({
+        mcpServers: {
+          rea: {
+            command: "/current/rea",
+            args: ["mcp"],
+            ...(env === undefined ? {} : { env }),
+          },
+        },
+      }),
+    );
+    const system = systemDoctorHost({
+      platform: "darwin",
+      environment: { HOME: home },
+    });
+    const statuses = await system.clientRegistrations?.(["claude_desktop"]);
+    await system.close?.();
+
+    expect(statuses?.[0]?.client).toBe("claude_desktop");
+    expect(statuses?.[0]?.records_hopper_launcher).toBe(recorded);
+    expect(JSON.stringify(statuses)).not.toContain("/private/custom/hopper");
+  },
+);
+
+it("does not read Hopper records for clients that keep TCC responsibility", async () => {
+  const home = await createTestTempDirectory("rea-doctor-hopper-record-");
+  await writeFile(
+    join(home, ".claude.json"),
+    JSON.stringify({
+      mcpServers: {
+        rea: {
+          command: "/current/rea",
+          args: ["mcp"],
+          env: { HOPPER_LAUNCHER_PATH: "/private/custom/hopper" },
+        },
+      },
+    }),
+  );
+  const system = systemDoctorHost({
+    platform: "darwin",
+    environment: { HOME: home },
+  });
+  const statuses = await system.clientRegistrations?.(["claude_code"]);
+  await system.close?.();
+
+  expect(statuses?.[0]?.client).toBe("claude_code");
+  expect(statuses?.[0]).not.toHaveProperty("records_hopper_launcher");
 });

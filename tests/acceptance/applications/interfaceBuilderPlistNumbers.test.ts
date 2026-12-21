@@ -1,19 +1,15 @@
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { build, buildBinary } from "plist";
 import { expect } from "vitest";
 
 import { interfaceBuilderAnalysisSchema } from "../../../src/domain/apple/interfaceBuilderGraph.js";
-import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
+import { writeInterfaceBuilderBundle } from "../../fixtures/interfaceBuilderBundle.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import {
-  cliTest,
-  runFileCli,
-  type TestCli,
-} from "../../support/cli/cliFixture.js";
+import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 
 const unknownMixedInteger = {
   $plist_type: "unknown",
@@ -34,12 +30,27 @@ const scenarios = [
   "segmented keys",
 ] as const;
 
+const writeBinaryInteger = (
+  bytes: Buffer,
+  placeholder: number,
+  value: bigint,
+) => {
+  const marker = Buffer.alloc(9);
+  marker[0] = 0x23;
+  marker.writeDoubleBE(placeholder, 1);
+  const offset = bytes.indexOf(marker);
+  expect(offset).toBeGreaterThan(0);
+  expect(bytes.indexOf(marker, offset + marker.length)).toBe(-1);
+  bytes[offset] = 0x13;
+  bytes.writeBigInt64BE(value, offset + 1);
+};
+
 const inspectArchive = (cli: TestCli, app: string, fresh: boolean) => {
   const invocation = {
     arguments: ["decode-interface-builder", app, "--json"],
     environment: { REA_LOG_LEVEL: "silent", REA_ANALYSIS_PROVIDER: "auto" },
   };
-  return fresh ? cli.run(invocation) : runFileCli(cli, invocation);
+  return cli.run({ ...invocation, freshProcess: fresh });
 };
 
 cliTest.for(scenarios)(
@@ -47,16 +58,9 @@ cliTest.for(scenarios)(
   async (scenario, { cli }) => {
     const root = await createTestTempDirectory("rea-ib-plist-numbers-");
     const app = join(root, "Numbers.app");
-    const contents = join(app, "Contents");
-    const resources = join(contents, "Resources");
-    await mkdir(resources, { recursive: true });
-    await mkdir(join(contents, "MacOS"));
-    await writeFile(
-      join(contents, "MacOS", "Fixture"),
-      thinMach(0xfeedfacf, 0x0100000c),
-    );
-    await writeFile(
-      join(contents, "Info.plist"),
+    const resources = await writeInterfaceBuilderBundle(
+      app,
+      "Fixture",
       scenario === "segmented keys"
         ? "<plist><dict><key>CFBundle<![CDATA[Executable]]></key><string>Fixture</string></dict></plist>"
         : build({ CFBundleExecutable: "Fixture" }),
@@ -104,18 +108,8 @@ cliTest.for(scenarios)(
                   : "<real>9007199254740992</real>",
               ),
           );
-    if (scenario === "binary") {
-      // The builder emits an unsafe JS number as a real. Replace that one
-      // 8-byte scalar with an exact signed integer of the same byte width.
-      const marker = Buffer.alloc(9);
-      marker[0] = 0x23;
-      marker.writeDoubleBE(9007199254740992, 1);
-      const offset = bytes.indexOf(marker);
-      expect(offset).toBeGreaterThan(0);
-      expect(bytes.indexOf(marker, offset + marker.length)).toBe(-1);
-      bytes[offset] = 0x13;
-      bytes.writeBigInt64BE(9007199254740993n, offset + 1);
-    }
+    if (scenario === "binary")
+      writeBinaryInteger(bytes, 9007199254740992, 9007199254740993n);
     if (scenario === "segmented keys")
       bytes = Buffer.from(
         bytes
@@ -192,5 +186,95 @@ cliTest.for(scenarios)(
         result.limitations.some((note) => note.includes("integer precision")),
       ).toBe(false);
     expect(result.graph.truncated).toBe(false);
+  },
+);
+
+cliTest(
+  "preserves distinct binary integers through Interface Builder references and limits",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-ib-binary-integers-");
+    const app = join(root, "Numbers.app");
+    const resources = await writeInterfaceBuilderBundle(
+      app,
+      "Fixture",
+      build({ CFBundleExecutable: "Fixture" }),
+    );
+    const first = 9007199254740992n;
+    const second = first + 1n;
+    const referenced = 1152921504606846979n;
+    const omitted = referenced + 1n;
+    const exact = (value: bigint) => ({
+      $plist_type: "integer",
+      decimal: value.toString(),
+    });
+    const [firstMarker, secondMarker, referencedMarker, omittedMarker] = [
+      2 ** 54,
+      2 ** 55,
+      2 ** 56,
+      2 ** 57,
+    ] as const;
+    const uid = (value: number) => ({ UID: value });
+    const bytes = Buffer.from(
+      buildBinary({
+        $archiver: "NSKeyedArchiver",
+        $top: { root: uid(1) },
+        $objects: [
+          "$null",
+          {
+            $class: uid(3),
+            inline: [firstMarker, secondMarker, Number(first)],
+            referenced: uid(4),
+            authored: uid(5),
+            children: [uid(2), uid(4)],
+          },
+          { $class: uid(3), omitted: omittedMarker },
+          { $classname: "UIView", $classes: ["UIView", "NSObject"] },
+          referencedMarker,
+          exact(referenced),
+        ],
+      }),
+    );
+    for (const [placeholder, integer] of [
+      [firstMarker, first],
+      [secondMarker, second],
+      [referencedMarker, referenced],
+      [omittedMarker, omitted],
+    ] as const)
+      writeBinaryInteger(bytes, placeholder, integer);
+    await writeFile(join(resources, "Main.nib"), bytes);
+
+    const output = await cli.run({
+      arguments: [
+        "decode-interface-builder",
+        app,
+        "--max-objects",
+        "2",
+        "--json",
+      ],
+      environment: { REA_LOG_LEVEL: "silent", REA_ANALYSIS_PROVIDER: "auto" },
+    });
+    expect(output.exitCode, output.stderr).toBe(0);
+    const result = interfaceBuilderAnalysisSchema.parse(
+      parseEvidence(output.json).normalized_result,
+    );
+
+    expect(result.graph.nodes).toHaveLength(2);
+    const object = result.graph.nodes.find(
+      ({ attributes }) => attributes.interface_builder_object_id === "1",
+    );
+    expect(object?.attributes).toMatchObject({
+      interface_builder_object_id: "1",
+      inline: [exact(first), exact(second), Number(first)],
+      referenced: exact(referenced),
+      authored: { archiveUID: 5, className: null },
+      children: [{ archiveUID: 2, className: "UIView" }, exact(referenced)],
+    });
+    expect(result.limitations).toContainEqual(
+      expect.stringContaining("4 unambiguous integer value"),
+    );
+    expect(result.limitations).not.toContainEqual(
+      expect.stringContaining("integer precision loss remains possible"),
+    );
+    expect(result.graph.truncated).toBe(true);
   },
 );

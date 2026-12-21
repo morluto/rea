@@ -5,13 +5,14 @@ import {
   nativeValueTraceSchema,
 } from "../../domain/native/nativeValueTrace.js";
 import { createAnalysisExecutionEvidence } from "../../domain/analysisObservation.js";
+import { jsonValueByteLength } from "../../domain/jsonValueByteLength.js";
 import {
-  AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
   AnalysisOutputError,
+  cancelledBy,
 } from "../../domain/analysisErrorCore.js";
 import { err, ok } from "../../domain/result.js";
-import type { AnalysisOperationPort } from "../AnalysisProvider.js";
+import type { AnalysisOperationPort } from "../../ports/AnalysisProvider.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { stopsTraversal } from "../CallRelationshipTraversal.js";
 import {
@@ -22,17 +23,40 @@ import {
   renderSourceLimitations,
   type SourceLimitation,
 } from "../SourceLimitations.js";
+import {
+  bindNativeValueTraceCalls,
+  type NativeValueTraceCall,
+} from "./NativeValueTraceBindings.js";
 import { createValueTraceBudget } from "./NativeValueTraceBudget.js";
 
-/** The located unknown where unconfirmed provider cleanup stopped a trace. */
-export const CLEANUP_STOPPED_VALUE_TRACE =
+const CLEANUP_STOPPED_VALUE_TRACE =
   "Trace stopped because the provider did not confirm cleanup of resources it owns";
 
-/** Fallback when a dossier has no native value-flow facet for this procedure. */
-export const UNRECORDED_NATIVE_VALUE_FLOW =
+const unexaminedThunkTarget = (
+  dossier: typeof functionDossierSchema._output,
+  represented: (target: string) => boolean,
+): string | null => {
+  const classification = dossier.procedure.classification;
+  if (
+    classification === null ||
+    !classification.thunk ||
+    classification.thunk_target === null ||
+    represented(classification.thunk_target)
+  )
+    return null;
+  return classification.thunk_target;
+};
+
+const thunkTargetUnknown = (procedure: string, target: string) => ({
+  procedure,
+  address: null,
+  related_procedure: target,
+  reason: `Thunk target ${target} is not represented in this thunk's value-flow model and was not traced`,
+});
+
+const UNRECORDED_NATIVE_VALUE_FLOW =
   "Native def-use was not recorded for this procedure.";
 
-/** Compose bounded high-p-code def-use graphs across exactly referenced call destinations. */
 export const traceNativeValues = async (
   analysis: AnalysisOperationPort,
   parameters: unknown,
@@ -42,19 +66,13 @@ export const traceNativeValues = async (
   const procedures: typeof nativeValueTraceSchema._output.procedures = [];
   const unknowns: typeof nativeValueTraceSchema._output.unknowns = [];
   const sourceLimitations: SourceLimitation[] = [];
-  const callBindings: {
-    caller: string;
-    callee: string;
-    call: string;
-    argument_count: number;
-    output: boolean;
-    evidence_id: string;
-  }[] = [];
+  const callBindings: NativeValueTraceCall[] = [];
+  const procedureAddresses = new Map<string, string>();
+  const completeParameterProcedures = new Set<string>();
   const pending = [{ procedure: input.procedure, depth: 0 }];
   const attempted = new Set<string>();
   const visited = new Set<string>();
-  // Calls not followed because of depth or candidate policy. They narrow the
-  // traversal only if no other path analyzes or queues the destination.
+  const thunkTargets: { procedure: string; target: string }[] = [];
   const unexpanded: {
     caller: string;
     address: string;
@@ -66,10 +84,7 @@ export const traceNativeValues = async (
   let targetSha256: string | undefined;
   let decompilations = 0;
   let callSites = 0;
-  // A provider that cannot confirm cleanup of resources it owns stops the
-  // trace; its own failure becomes the outcome, holding the admitted work.
   let stopped: AnalysisError | undefined;
-  /** Record a failed read after the validated seed; true when it ends the trace. */
   const endsTrace = (
     error: AnalysisError,
     procedure: string,
@@ -87,14 +102,10 @@ export const traceNativeValues = async (
       });
     return true;
   };
-  while (pending.length > 0) {
-    if (signal?.aborted)
-      return err(
-        new AnalysisCancelledError("trace_native_values", {
-          cause: signal.reason,
-        }),
-      );
-    const next = pending.shift();
+  let pendingIndex = 0;
+  while (pendingIndex < pending.length) {
+    if (signal?.aborted) return err(cancelledBy("trace_native_values", signal));
+    const next = pending[pendingIndex++];
     if (
       next === undefined ||
       attempted.has(next.procedure) ||
@@ -107,13 +118,9 @@ export const traceNativeValues = async (
         address: null,
         reason: "decompilation budget reached",
       });
-      // Keep the unanalyzed selector queued so later accounting attributes
-      // it to this budget rather than to a depth limit.
-      pending.unshift(next);
+      pendingIndex -= 1;
       break;
     }
-    // An exact selector is attempted once per trace, even on failure. Only
-    // successful dossiers establish canonical procedure identity in visited.
     attempted.add(next.procedure);
     const execution = await analysis.execute(
       "analyze_function",
@@ -126,8 +133,6 @@ export const traceNativeValues = async (
     );
     decompilations++;
     if (!execution.ok) {
-      // A seed failure has no trace to qualify. Preserve the provider's typed
-      // refusal; later failures are unknowns unless they end the trace.
       if (next.depth === 0) return err(execution.error);
       if (endsTrace(execution.error, next.procedure, null)) {
         stopped = execution.error;
@@ -153,9 +158,6 @@ export const traceNativeValues = async (
       );
     const dossier = parsed.data;
     const address = dossier.procedure.address;
-    if (visited.has(address)) continue;
-    visited.add(next.procedure);
-    visited.add(address);
     targetSha256 ??= execution.value.subject.sha256;
     if (execution.value.subject.sha256 !== targetSha256)
       return err(
@@ -173,6 +175,11 @@ export const traceNativeValues = async (
           "The function observation has no Evidence retention owner.",
         ).retainPartialObservation(partialEvidence()),
       );
+    procedureAddresses.set(next.procedure, address);
+    procedureAddresses.set(address, address);
+    if (visited.has(address)) continue;
+    visited.add(next.procedure);
+    visited.add(address);
     procedures.push({
       address,
       depth: next.depth,
@@ -181,12 +188,23 @@ export const traceNativeValues = async (
       analysis_profile_digest: execution.value.analysisProfile?.digest ?? null,
     });
     const flow = dossier.native_value_flow;
+    if (flow !== null)
+      sourceLimitations.push(
+        ...flow.limitations.map((limitation) => ({
+          provider: execution.value.provider,
+          operation: "analyze_function" as const,
+          limitation,
+        })),
+      );
     if (flow === null || !flow.available) {
       unknowns.push({
         procedure: address,
         address: null,
         reason: flow?.reason ?? UNRECORDED_NATIVE_VALUE_FLOW,
       });
+      const thunkTarget = unexaminedThunkTarget(dossier, () => false);
+      if (thunkTarget !== null)
+        thunkTargets.push({ procedure: address, target: thunkTarget });
       continue;
     }
     if (flow.truncated)
@@ -196,8 +214,7 @@ export const traceNativeValues = async (
         reason: "Provider p-code was truncated",
       });
     const ids = new Set<string>();
-    // Keep generated parameter identity independent of which operations fit
-    // the budget, while preserving every provider-supplied operation ID.
+    const retainedCalls = new Set<string>();
     const operationIds = new Set(flow.operations.map(({ id }) => id));
     const parameterIds = new Map<number, string>();
     const qualified = (id: string) => `${address}/${id}`;
@@ -237,6 +254,12 @@ export const traceNativeValues = async (
         break;
       parameterIds.set(parameter.ordinal, id);
     }
+    if (
+      !flow.truncated &&
+      parameterIds.size === flow.parameters.length &&
+      !budget.exhausted()
+    )
+      completeParameterProcedures.add(address);
     for (const use of flow.parameter_uses) {
       const source = parameterIds.get(use.ordinal);
       if (!ids.has(use.use) || source === undefined) continue;
@@ -278,7 +301,6 @@ export const traceNativeValues = async (
         !["CALL", "CALLIND"].includes(operation.opcode)
       )
         continue;
-      // A full edge budget cannot retain this call or expand its destination.
       if (budget.edgesExhausted()) break;
       if (callSites >= input.max_call_sites) {
         budget.narrow("max_call_sites", {
@@ -330,6 +352,7 @@ export const traceNativeValues = async (
           address: operation.address,
           reason: `Call target ${targets.data.status}`,
         });
+      const bindingDestinations = new Set<string>();
       for (const target of targets.data.targets) {
         const destination = target.procedure ?? target.address;
         if (
@@ -346,15 +369,22 @@ export const traceNativeValues = async (
           )
         )
           break;
-        if (target.status !== "candidate")
+        retainedCalls.add(destination);
+        if (
+          target.status !== "candidate" &&
+          !bindingDestinations.has(destination)
+        ) {
+          bindingDestinations.add(destination);
           callBindings.push({
             caller: address,
             callee: destination,
             call: qualified(operation.id),
+            address: operation.address,
             argument_count: Math.max(0, operation.inputs.length - 1),
             output: operation.output !== null,
             evidence_id: evidenceId,
           });
+        }
         if (next.depth < input.max_depth && target.status !== "candidate")
           pending.push({ procedure: destination, depth: next.depth + 1 });
         else
@@ -369,10 +399,18 @@ export const traceNativeValues = async (
           });
       }
     }
-    // Remaining work is attributed to the rejecting budget recorded above.
+    const thunkTarget = unexaminedThunkTarget(
+      dossier,
+      (target) =>
+        retainedCalls.has(target) ||
+        flow.operations.some(
+          (operation) => ids.has(operation.id) && operation.address === target,
+        ),
+    );
+    if (thunkTarget !== null)
+      thunkTargets.push({ procedure: address, target: thunkTarget });
     if (stopped !== undefined || budget.exhausted()) break;
   }
-  // Cancellation leaves no outcome to qualify; unconfirmed cleanup keeps one.
   if (stopped !== undefined && !stopped.cleanupIncomplete) return err(stopped);
   if (targetSha256 === undefined)
     return err(
@@ -381,9 +419,11 @@ export const traceNativeValues = async (
         "No seed function could be analyzed",
       ),
     );
-  // A destination queued at a lower depth is omitted by the budget that ended
-  // traversal, and one already attempted was not narrowed by this call.
-  const queued = new Set(pending.map(({ procedure }) => procedure));
+  const queued = new Set<string>();
+  for (let index = pendingIndex; index < pending.length; index += 1) {
+    const entry = pending[index];
+    if (entry !== undefined) queued.add(entry.procedure);
+  }
   for (const skipped of unexpanded) {
     const { destination } = skipped;
     if (
@@ -401,77 +441,20 @@ export const traceNativeValues = async (
           : "Call depth budget reached",
     });
   }
-  const parametersByProcedure = new Map<string, typeof nodes>();
-  const returnsByProcedure = new Map<string, typeof nodes>();
-  for (const node of nodes) {
-    if (node.kind === "parameter") {
-      const parameters = parametersByProcedure.get(node.procedure) ?? [];
-      parameters.push(node);
-      parametersByProcedure.set(node.procedure, parameters);
-    } else if (
-      node.operation?.opcode === "RETURN" &&
-      node.operation.inputs.length > 1
-    ) {
-      const returns = returnsByProcedure.get(node.procedure) ?? [];
-      returns.push(node);
-      returnsByProcedure.set(node.procedure, returns);
-    }
+  for (const { procedure, target } of thunkTargets) {
+    if (visited.has(target) || attempted.has(target) || queued.has(target))
+      continue;
+    unknowns.push(thunkTargetUnknown(procedure, target));
   }
-  for (const binding of callBindings) {
-    const parameters = parametersByProcedure.get(binding.callee) ?? [];
-    if (parameters.length === 0)
-      unknowns.push({
-        procedure: binding.caller,
-        address: null,
-        reason: `Parameter bindings for ${binding.callee} are unavailable or omitted`,
-      });
-    for (const node of parameters) {
-      const ordinal = node.parameter?.ordinal;
-      if (ordinal === undefined || ordinal >= binding.argument_count) {
-        unknowns.push({
-          procedure: binding.caller,
-          address: null,
-          reason: `Argument ${ordinal ?? "unknown"} for ${binding.callee} was not recovered`,
-        });
-        continue;
-      }
-      if (
-        !budget.retainEdge(
-          {
-            source: binding.call,
-            target: node.id,
-            input_index: ordinal + 1,
-            kind: "argument-binding",
-            status: "derived",
-            evidence_id: binding.evidence_id,
-          },
-          binding.caller,
-        )
-      )
-        break;
-    }
-    if (binding.output)
-      for (const node of returnsByProcedure.get(binding.callee) ?? []) {
-        if (
-          !budget.retainEdge(
-            {
-              source: node.id,
-              target: binding.call,
-              input_index: 1,
-              kind: "return-binding",
-              status: "derived",
-              evidence_id: node.evidence_id,
-            },
-            binding.caller,
-          )
-        )
-          break;
-      }
-  }
+  bindNativeValueTraceCalls({
+    budget,
+    calls: callBindings,
+    procedureAddresses,
+    completeParameterProcedures,
+    unknowns,
+  });
   const page = nodes.slice(input.offset, input.offset + input.limit);
   const pageIds = new Set(page.map(({ id }) => id));
-  // Every edge source is a retained node, so a page holding every node holds
-  // every edge; traversal truncation is independent of the requested page.
   const pageTruncated = page.length !== nodes.length;
   const traversal = budget.traversal();
   const result = nativeValueTraceSchema.parse({
@@ -494,13 +477,14 @@ export const traceNativeValues = async (
     limitations: [
       "Static decompiler def-use graphs cover recovered block members; when membership is unavailable they exclude operations marked dead. Logical CALL argument positions bind to recovered HighParam ordinals and RETURN values bind to recovered CALL outputs; these are decompiler-derived dependencies, not original source or runtime observations. Missing parameters, variadic arguments and alias dependencies remain unknown.",
       "LOAD and STORE are memory operations; object fields, persistent state and RNG semantics are not inferred from names or pseudocode.",
+      "A procedure the provider classifies as a thunk keeps the provider's model for that stub, and the classification alone does not traverse its target: a target reached through a retained call edge is traversed like any other destination, while a target the model neither contains nor calls, and no other path reaches, is reported in unknowns with its identity in related_procedure. Thunk targets are not loaded or executed by this trace.",
       "Traversal caps depth, decompilations, call-site resolutions, nodes, edges and node payloads (8388608 bytes, 8 MiB); traversal.reasons names each cap or policy this trace reached. This release has no runtime override for the 8388608-byte node-payload allowance. Complete serialized output is bounded to 33554432 bytes (32 MiB) and that output allowance has no runtime override. Pagination reruns analysis and returns edges whose source is on the node page; endpoints outside the page retain stable identities.",
       ...renderSourceLimitations(sourceLimitations),
     ],
   });
+  const maxResultBytes = 32 * 1024 * 1024;
   const oversized =
-    Buffer.byteLength(JSON.stringify(result)) > 32 * 1024 * 1024;
-  // The stopping failure stays primary over output size and a later abort.
+    jsonValueByteLength(result, maxResultBytes) > maxResultBytes;
   if (stopped !== undefined)
     return oversized ? err(stopped) : failedWithPartialResult(stopped, result);
   if (oversized)
@@ -510,11 +494,6 @@ export const traceNativeValues = async (
         "Graph output exceeds 33554432 bytes (32 MiB). This release has no runtime override. Lower max_nodes, max_edges, or the page limit.",
       ),
     );
-  if (signal?.aborted)
-    return err(
-      new AnalysisCancelledError("trace_native_values", {
-        cause: signal.reason,
-      }),
-    );
+  if (signal?.aborted) return err(cancelledBy("trace_native_values", signal));
   return ok(result);
 };

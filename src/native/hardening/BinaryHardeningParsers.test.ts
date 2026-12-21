@@ -1,22 +1,29 @@
 import { expect, it } from "vitest";
-import { ArtifactReaderFailure } from "../../artifacts/ArtifactReader.js";
+import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
 import {
   ELF_HARDENING_PROPERTIES,
   MACHO_HARDENING_PROPERTIES,
   PE_HARDENING_PROPERTIES,
   type BinaryHardeningRow,
 } from "../../domain/native/binaryHardening.js";
-import { BinaryFormatFailure } from "../metadata/BinaryContainer.js";
-import { readElfImage } from "../metadata/ElfImage.js";
-import { readMachoImage } from "../metadata/MachoImage.js";
+import { BinaryFormatFailure } from "../../domain/binaryContainer.js";
+import { readElfImage } from "../../domain/native/elfImage.js";
+import { readMachoImage } from "../../domain/apple/machoImage.js";
+import { elfNote, elfNoteFixture } from "../elf/ElfNotes.fixture.js";
 import {
   elfHardeningFixture,
   fatMachoHardeningFixture,
   machoHardeningFixture,
   peHardeningImage,
 } from "./BinaryHardening.fixture.js";
-import { readElfHardening } from "./ElfHardening.js";
-import { readMachoHardening } from "./MachoHardening.js";
+import {
+  readElfHardening,
+  readElfHardeningFromHandle,
+} from "./ElfHardening.js";
+import {
+  readMachoHardening,
+  readMachoHardeningFromHandle,
+} from "./MachoHardening.js";
 import { readPeHardening } from "./PeHardening.js";
 
 const states = (rows: readonly BinaryHardeningRow[]) =>
@@ -180,6 +187,28 @@ it("rejects truncated, duplicate and over-budget ELF tables", () => {
   expect(() =>
     readElfHardening(elfHardeningFixture({ duplicateStack: true })),
   ).toThrow(expect.objectContaining({ kind: "malformed" }));
+  const fixture = elfHardeningFixture();
+  const wide = Buffer.concat([fixture, Buffer.alloc(65_537 * 16)]);
+  const programs = Number(wide.readBigUInt64LE(32));
+  const dynamic = Array.from(
+    { length: wide.readUInt16LE(56) },
+    (_, index) => programs + index * wide.readUInt16LE(54),
+  ).find((at) => wide.readUInt32LE(at) === 2);
+  if (dynamic === undefined) throw new Error("Fixture has no PT_DYNAMIC");
+  wide.writeBigUInt64LE(BigInt(fixture.length), dynamic + 8);
+  wide.writeBigUInt64LE(65_537n * 16n, dynamic + 32);
+  expect(() => readElfHardening(wide.subarray(0, fixture.length))).toThrow(
+    expect.objectContaining({
+      kind: "malformed",
+      message: expect.stringContaining("truncated ELF program"),
+    }),
+  );
+  expect(() => readElfHardening(wide)).toThrow(
+    expect.objectContaining({ maximum_bytes: 65_536, unit: "entries" }),
+  );
+  const wideRaised = readElfHardening(wide, undefined, undefined, 65_537);
+  expect(wideRaised.status).toBe("parsed");
+  expect(findRow(wideRaised.rows, "nx").state).toBe("enabled");
   const overBudget = readElfHardening(
     elfHardeningFixture({ symbolBudget: true }),
   );
@@ -187,9 +216,19 @@ it("rejects truncated, duplicate and over-budget ELF tables", () => {
   expect(findRow(overBudget.rows, "nx").state).toBe("enabled");
   expect(findRow(overBudget.rows, "stack_protector")).toMatchObject({
     state: "unknown",
-    note: expect.stringContaining("structural budget"),
+    note: expect.stringContaining("table allowance"),
   });
   expect(findRow(overBudget.rows, "fortify").state).toBe("unknown");
+  const withStackChk = elfHardeningFixture({ stackChk: true });
+  expect(() => readElfHardening(withStackChk, undefined, undefined, 1)).toThrow(
+    expect.objectContaining({ maximum_bytes: 1, unit: "entries" }),
+  );
+  expect(
+    findRow(
+      readElfHardening(withStackChk, undefined, undefined, 16).rows,
+      "stack_protector",
+    ).state,
+  ).toBe("enabled");
   const longPath = "A".repeat(70000);
   const longRpath = readElfHardening(elfHardeningFixture({ rpath: longPath }));
   expect(findRow(longRpath.rows, "rpath")).toMatchObject({
@@ -280,7 +319,7 @@ it("reports PE DllCharacteristics, GuardFlags and directory presence", async () 
   expect(findRow(unmappedImage.rows, "guard_cf").state).toBe("enabled");
   const halfTls = peHardeningImage({ malformed: "tls-half" });
   const halfTlsImage = await readPeHardening(halfTls, peArtifact(halfTls));
-  expect(findRow(halfTlsImage.rows, "cfg_instrumented").state).toBe("unknown");
+  expect(findRow(halfTlsImage.rows, "cfg_instrumented").state).toBe("enabled");
   expect(findRow(halfTlsImage.rows, "nx_compat").state).toBe("enabled");
   const narrow = peHardeningImage({ bits: 32, characteristics: 0x4160 });
   const narrowImage = await readPeHardening(narrow, peArtifact(narrow));
@@ -433,30 +472,40 @@ it("keeps Mach-O siblings when one slice is big-endian, mismatched or malformed"
   );
   expect(oneSlice[0]?.slice?.architecture).toBe("arm64");
 
-  const hugeSymbols = (
-    await readMachoHardening(machoHardeningFixture({ nsyms: 65537 }))
-  )[0];
+  const hugeSlice = machoHardeningFixture({ nsyms: 65537 });
+  const hugeSymbols = (await readMachoHardening(hugeSlice))[0];
   expect(hugeSymbols?.status).toBe("parsed");
   expect(findRow(hugeSymbols?.rows ?? [], "pie").state).toBe("enabled");
   expect(findRow(hugeSymbols?.rows ?? [], "stack_protector")).toMatchObject({
     state: "unknown",
-    note: expect.stringContaining("structural budget"),
+    note: expect.stringContaining("max_table_entries"),
   });
-  const hugeSlice = machoHardeningFixture({ nsyms: 65537 });
+  const hugeRaised = (await readMachoHardening(hugeSlice, undefined, 65537))[0];
+  expect(findRow(hugeRaised?.rows ?? [], "stack_protector").note).not.toContain(
+    "max_table_entries",
+  );
+  const truncatedSymbols = hugeSlice.subarray(0, -2);
+  const truncatedStrings = hugeSlice.subarray(0, -1);
+  for (const truncated of [truncatedSymbols, truncatedStrings])
+    await expect(readMachoHardening(truncated)).rejects.toMatchObject({
+      kind: "malformed",
+      message: expect.stringContaining("table extends outside the slice"),
+    });
   const kept = await readMachoHardening(
     fatMachoHardeningFixture([
       { bytes: arm, cpuType: 0x0100000c, cpuSubtype: 0 },
       { bytes: hugeSlice, cpuType: 0x0100000c, cpuSubtype: 0 },
+      { bytes: truncatedSymbols, cpuType: 0x0100000c, cpuSubtype: 0 },
     ]),
   );
   expect(kept[0]?.status).toBe("parsed");
   expect(findRow(kept[0]?.rows ?? [], "pie").state).toBe("enabled");
   expect(kept[1]?.status).toBe("parsed");
   expect(findRow(kept[1]?.rows ?? [], "stack_protector").state).toBe("unknown");
+  expect(kept[2]).toMatchObject({ status: "malformed", rows: [] });
   await expect(
     readMachoHardening(machoHardeningFixture({ brokenStrx: true })),
   ).rejects.toMatchObject({ kind: "malformed" });
-  // Symbol order must not decide whether a damaged table is admitted.
   await expect(
     readMachoHardening(
       machoHardeningFixture({ stackChk: true, trailingBrokenStrx: true }),
@@ -491,6 +540,49 @@ it("keeps repeated DT_NEEDED and still rejects a duplicated singular tag", () =>
   expect(() =>
     readElfHardening(elfHardeningFixture({ duplicateFlags: true })),
   ).toThrow(expect.objectContaining({ kind: "malformed" }));
+});
+
+it("walks note framing without reading a whole opaque descriptor", async () => {
+  const bytes = elfNoteFixture({
+    ownership: "section",
+    notes: elfNote("GNU", 3, Buffer.alloc(96 * 1024)),
+  });
+  const report = await readElfHardeningFromHandle({
+    size: bytes.length,
+    readRange: async (offset, length) => {
+      expect(length).toBeLessThanOrEqual(65536);
+      return bytes.subarray(offset, offset + length);
+    },
+  });
+  expect(report).toEqual(readElfHardening(bytes));
+});
+
+it("reuses a Mach-O window for nearby short import names", async () => {
+  const names = "alpha\0beta\0__stack_chk_fail\0";
+  const bytes = machoHardeningFixture({
+    stackChk: true,
+    symbolName: names + "x".repeat(65536),
+    nsyms: 3,
+  });
+  const symtab = 32 + 72;
+  const symoff = bytes.readUInt32LE(symtab + 8);
+  const stroff = bytes.readUInt32LE(symtab + 16);
+  for (const [index, at] of [1, 7, 12].entries()) {
+    bytes.writeUInt32LE(at, symoff + 16 * index);
+    bytes[symoff + 16 * index + 4] = 1;
+  }
+  let stringReads = 0;
+  const report = await readMachoHardeningFromHandle({
+    size: bytes.length,
+    readRange: async (offset, length) => {
+      if (offset >= stroff) stringReads++;
+      return bytes.subarray(offset, offset + length);
+    },
+  });
+  expect(findRow(report[0]?.rows ?? [], "stack_protector").state).toBe(
+    "enabled",
+  );
+  expect(stringReads).toBe(1);
 });
 
 it("reads a 4-aligned build-id note and bounds aliased note walks", () => {
@@ -566,8 +658,6 @@ it.each([0, 1, 2])(
     const noteAt = Number(bytes.readBigUInt64LE(sectionAt + 24));
     const noteBytes = Number(bytes.readBigUInt64LE(sectionAt + 32)) / 3;
     const coveredAt = noteAt + sectionNote * noteBytes;
-    // The section aliases just a build-id; CET remains in the segment's
-    // uncovered prefix and/or suffix.
     bytes.writeUInt32LE(3, coveredAt + 8);
     bytes.writeBigUInt64LE(BigInt(coveredAt), sectionAt + 24);
     bytes.writeBigUInt64LE(BigInt(noteBytes), sectionAt + 32);
@@ -577,7 +667,6 @@ it.each([0, 1, 2])(
       note: expect.stringContaining("uncovered bytes"),
     });
     expect(findRow(image.rows, "nx").state).toBe("enabled");
-    // Without the alias, all segment notes are available to the walker.
     bytes.writeUInt32LE(1, sectionAt + 4);
     expect(findRow(readElfHardening(bytes).rows, "cet_ibt_shstk").state).toBe(
       "enabled",
@@ -613,8 +702,6 @@ it("keeps same-span note tables with different alignments unknown", () => {
   expect(findRow(readElfHardening(bytes).rows, "cet_ibt_shstk").state).toBe(
     "enabled",
   );
-  // Matching endpoints with a 4-aligned section and an 8-aligned segment do
-  // not show that both frame the same notes.
   bytes.writeBigUInt64LE(4n, sectionAt + 48);
   const image = readElfHardening(bytes);
   expect(findRow(image.rows, "cet_ibt_shstk")).toMatchObject({
@@ -646,8 +733,6 @@ it("keeps a PT_NOTE that frames a note inside a section descriptor unknown", () 
   const innerAt = Number(original.readBigUInt64LE(programAt + 8));
   const innerBytes = Number(original.readBigUInt64LE(programAt + 32));
   const inner = original.subarray(innerAt, innerAt + innerBytes);
-  // A non-GNU note whose descriptor is a complete GNU property note. The
-  // section walks only the outer note; the segment names the inner one.
   const outer = Buffer.alloc(16);
   outer.writeUInt32LE(4, 0);
   outer.writeUInt32LE(innerBytes, 4);
@@ -665,7 +750,6 @@ it("keeps a PT_NOTE that frames a note inside a section descriptor unknown", () 
     note: expect.stringContaining("inside another note table"),
   });
   expect(findRow(image.rows, "nx").state).toBe("enabled");
-  // A segment on the section's own boundaries walks the same notes once.
   bytes.writeBigUInt64LE(BigInt(outerAt), programAt + 8);
   bytes.writeBigUInt64LE(BigInt(16 + innerBytes), programAt + 32);
   expect(findRow(readElfHardening(bytes).rows, "cet_ibt_shstk").state).toBe(
@@ -686,7 +770,6 @@ it.each([true, false])(
     const phoff = Number(bytes.readBigUInt64LE(32));
     bytes.writeBigUInt64LE(BigInt(bytes.length), phoff + 32);
     bytes.writeBigUInt64LE(BigInt(bytes.length), phoff + 40);
-    // One bloom word and an empty bucket; symoffset is not a symbol count.
     bytes.writeUInt32LE(1, original.length);
     bytes.writeUInt32LE(1, original.length + 4);
     bytes.writeUInt32LE(1, original.length + 8);
@@ -704,7 +787,7 @@ it.each([true, false])(
           bytes.writeBigUInt64LE(0x6ffffef5n, entry);
           bytes.writeBigUInt64LE(BigInt(original.length), entry + 8);
         } else if (tag === 4n && !withSysv) {
-          bytes.writeBigUInt64LE(21n, entry); // DT_DEBUG, no count information.
+          bytes.writeBigUInt64LE(21n, entry);
           bytes.writeBigUInt64LE(0n, entry + 8);
         }
       }
@@ -719,13 +802,28 @@ it.each([true, false])(
       fortify: withSysv ? "enabled" : "unknown",
     });
     if (withSysv) {
-      // A nonempty GNU chain still supplies an exact count that must agree.
       bytes.writeUInt32LE(1, original.length + 24);
       bytes.writeUInt32LE(1, original.length + 28);
       expect(() => readElfHardening(bytes)).toThrow(/different symbol counts/u);
     }
   },
 );
+
+it("uses the ELF byte order when counting sectionless imports through DT_HASH", () => {
+  const image = readElfHardening(
+    elfHardeningFixture({
+      little: false,
+      sections: false,
+      stackChk: true,
+      fortify: true,
+    }),
+  );
+  expect(image.byte_order).toBe("big");
+  expect(states(image.rows)).toMatchObject({
+    stack_protector: "enabled",
+    fortify: "enabled",
+  });
+});
 
 it("reads sectionless GNU hash buckets with many non-owning load declarations", () => {
   const original = elfHardeningFixture({ sections: false, stackChk: true });
@@ -772,8 +870,6 @@ it("reads sectionless GNU hash buckets with many non-owning load declarations", 
   expect(findRow(readElfHardening(bytes).rows, "stack_protector").state).toBe(
     "enabled",
   );
-  // Retaining the mapping must still reject an ambiguous table owner: this
-  // load maps the table's addresses from other file bytes.
   const extraAt = phoff + oldPhnum * 56;
   bytes.writeBigUInt64LE(0n, extraAt + 8);
   bytes.writeBigUInt64LE(BigInt(hashAt), extraAt + 16);
@@ -813,7 +909,6 @@ it.each([
     expect(findRow(readElfHardening(bytes).rows, "stack_protector").state).toBe(
       "enabled",
     );
-    // The extra load starts inside the table and maps it from other bytes.
     const extraAt = phoff + phnum * 56;
     bytes.writeUInt32LE(1, extraAt);
     bytes.writeBigUInt64LE(0n, extraAt + 8);
@@ -821,8 +916,6 @@ it.each([
     bytes.writeBigUInt64LE(16n, extraAt + 32);
     bytes.writeBigUInt64LE(16n, extraAt + 40);
     expect(() => readElfHardening(bytes)).toThrow(message);
-    // The same load with the owner's translation names the same bytes, so the
-    // table keeps one interpretation.
     let translation: bigint | null = null;
     for (let index = 0; index < phnum; index += 1) {
       const at = phoff + index * 56;
@@ -839,7 +932,6 @@ it.each([
     expect(findRow(readElfHardening(bytes).rows, "stack_protector").state).toBe(
       "enabled",
     );
-    // A zero-filled tail of that equivalent load still remaps the table.
     bytes.writeBigUInt64LE(0n, extraAt + 32);
     expect(() => readElfHardening(bytes)).toThrow(message);
   },
@@ -874,7 +966,6 @@ it.each([
       if (bytes.readBigUInt64LE(at) !== BigInt(sourceTag)) continue;
       const source = Number(bytes.readBigUInt64LE(at + 8));
       if (tag === 0x6ffffef5) {
-        // One bloom word, one bucket and one terminated chain for symbol 1.
         [1, 1, 1, 0, 0, 0, 1, 1].forEach((word, index) =>
           bytes.writeUInt32LE(word, original.length + index * 4),
         );
@@ -1053,6 +1144,22 @@ it("reports the note budget it hit and keeps the header rows", () => {
   expect(findRow(text.rows, "aarch64_bti_pac").state).toBe("not_applicable");
 });
 
+it("rejects an incomplete note at the hardening entry limit", () => {
+  const note = elfNote("REA", 9, Buffer.from([1]));
+  const image = elfNoteFixture({
+    ownership: "program",
+    notes: Buffer.concat([
+      ...Array<Buffer>(256).fill(note),
+      note.subarray(0, note.length - 1),
+    ]),
+  });
+  expect(() => readElfHardening(image)).toThrow(
+    expect.objectContaining({
+      kind: "malformed",
+    }),
+  );
+});
+
 it("skips an empty SHT_NOTE section instead of rejecting the image", () => {
   const bytes = elfHardeningFixture({
     propertyCarrier: "pt-note",
@@ -1066,37 +1173,111 @@ it("skips an empty SHT_NOTE section instead of rejecting the image", () => {
   }
   expect(sectionAt).toBeGreaterThan(0);
   bytes.writeBigUInt64LE(0n, sectionAt + 32);
-  expect(() => readElfImage(bytes)).not.toThrow();
+  expect(() => readElfImage(bytes, "elf-directory")).not.toThrow();
   const image = readElfHardening(bytes);
   expect(image.status).toBe("parsed");
   expect(findRow(image.rows, "nx").state).toBe("enabled");
   expect(findRow(image.rows, "cet_ibt_shstk").state).toBe("enabled");
 });
 
-it("leaves GNU property rows unknown behind a compressed note section", () => {
-  const image = readElfHardening(
-    elfHardeningFixture({
+it.each(["pt-note", "pt-gnu-property", "section"] as const)(
+  "keeps GNU properties unknown when %s overlaps compressed note bytes",
+  (carrier) => {
+    const bytes = elfHardeningFixture({
       compressedPropertyNote: true,
       property: { arch: "x86", value: 0b11 },
-      propertyCarrier: "pt-note",
-    }),
-  );
-  expect(image.status).toBe("parsed");
-  expect(findRow(image.rows, "nx").state).toBe("enabled");
-  expect(findRow(image.rows, "cet_ibt_shstk")).toMatchObject({
-    state: "unknown",
-    note: expect.stringContaining("compressed SHT_NOTE"),
-  });
-});
+      propertyCarrier: carrier === "pt-gnu-property" ? carrier : "pt-note",
+      disjointNoteSections: carrier === "section" ? 1 : 0,
+    });
+    const section = elfSectionAt(bytes, 7);
+    const alias = bytes.readBigUInt64LE(section + 24) + 4n;
+    const program = elfProgramAt(
+      bytes,
+      carrier === "pt-gnu-property" ? 0x6474e553 : 4,
+    );
+    const offsetField = carrier === "section" ? section + 64 + 24 : program + 8;
+    bytes.writeBigUInt64LE(alias, offsetField);
+    if (carrier === "section") {
+      bytes.writeUInt32LE(0, program);
+    } else {
+      bytes.writeBigUInt64LE(12n, program + 32);
+      bytes.writeBigUInt64LE(12n, program + 40);
+    }
+    const image = readElfHardening(bytes);
+    expect(image.status).toBe("parsed");
+    expect(findRow(image.rows, "nx").state).toBe("enabled");
+    expect(findRow(image.rows, "cet_ibt_shstk")).toMatchObject({
+      state: "unknown",
+      note: expect.stringContaining("compressed SHT_NOTE"),
+    });
+    const header = bytes.subarray(Number(alias), Number(alias) + 12);
+    const disjoint = Buffer.concat([bytes, header]);
+    disjoint.writeBigUInt64LE(BigInt(bytes.length), offsetField);
+    expect(() => readElfHardening(disjoint)).toThrow(
+      /note entry exceeds its table/u,
+    );
+  },
+);
+
+const countArrayVisits = <T>(
+  allowed: number,
+  run: () => T,
+): { readonly result: T; readonly visited: number } => {
+  const keys: readonly (string | symbol)[] = [
+    "every",
+    "filter",
+    "find",
+    "findIndex",
+    "findLast",
+    "findLastIndex",
+    "flatMap",
+    "forEach",
+    "includes",
+    "indexOf",
+    "map",
+    "reduce",
+    "some",
+    "sort",
+    "toSorted",
+    Symbol.iterator,
+  ];
+  const prototype = Array.prototype as unknown as Record<
+    PropertyKey,
+    (this: readonly unknown[], ...args: unknown[]) => unknown
+  >;
+  const originals = keys.map((key) => [key, prototype[key]!] as const);
+  let visited = 0;
+  let counting = true;
+  for (const [key, original] of originals)
+    prototype[key] = function (...args) {
+      if (counting && (visited += this.length) > allowed) {
+        counting = false;
+        throw new Error("array elements walked past bound");
+      }
+      return original.apply(this, args);
+    };
+  let result: T;
+  let walked: number;
+  try {
+    result = run();
+  } finally {
+    counting = false;
+    walked = visited;
+    for (const [key, original] of originals) prototype[key] = original;
+  }
+  return { result, visited: walked };
+};
 
 it("admits a hostile section table without rescanning every span", () => {
-  const started = performance.now();
-  const image = readElfHardening(
-    elfHardeningFixture({ disjointNoteSections: 65000 }),
+  const sections = 65_000;
+  const bytes = elfHardeningFixture({ disjointNoteSections: sections });
+  const allowed = 64 * sections;
+  const { result: image, visited } = countArrayVisits(allowed, () =>
+    readElfHardening(bytes),
   );
-  expect(performance.now() - started).toBeLessThan(5000);
+  expect(visited).toBeLessThanOrEqual(allowed);
   expect(findRow(image.rows, "cet_ibt_shstk").state).toBe("unknown");
-}, 60000);
+});
 
 it("cites a non-ASCII import name by its source bytes", () => {
   const name = "__\u00ff_chk";
@@ -1107,6 +1288,21 @@ it("cites a non-ASCII import name by its source bytes", () => {
   const at = row.location?.offset ?? 0;
   expect(bytes.subarray(at, at + 7).toString("latin1")).toBe(name);
 });
+
+it.each(["__chk", "__chk_fail"])(
+  "recognizes the %s import as a FORTIFY sign",
+  (name) => {
+    const bytes = elfHardeningFixture({ fortify: true, fortifyName: name });
+    const row = findRow(readElfHardening(bytes).rows, "fortify");
+    expect(row).toMatchObject({
+      state: "enabled",
+      location: { bytes: name.length },
+    });
+    expect(row.basis).toContain(name);
+    const at = row.location?.offset ?? 0;
+    expect(bytes.subarray(at, at + name.length).toString("latin1")).toBe(name);
+  },
+);
 
 it("keeps malformed name offsets malformed in both formats", async () => {
   await expect(
@@ -1186,6 +1382,20 @@ it("keeps header rows when a slice has conflicting encryption commands", async (
   });
 });
 
+it("keeps a later malformed encryption command distinct from duplicate ambiguity", async () => {
+  const bytes = machoHardeningFixture({
+    extraCommands: [
+      machoCommand(LC_ENCRYPTION_INFO_64, 24),
+      machoCommand(LC_ENCRYPTION_INFO_64, 24),
+      machoCommand(LC_ENCRYPTION_INFO_64, 8),
+    ],
+  });
+  await expect(readMachoHardening(bytes)).rejects.toMatchObject({
+    kind: "malformed",
+    message: expect.stringContaining("cmdsize 8"),
+  });
+});
+
 it("keeps a parsed fat slice when another slice is empty or past EOF", async () => {
   const arm = machoHardeningFixture();
   const images = await readMachoHardening(
@@ -1221,7 +1431,6 @@ it("keeps a parsed fat slice when another slice is empty or past EOF", async () 
   );
 });
 
-/** Locate the 64-bit little-endian program header of a given type. */
 const elfProgramAt = (bytes: Buffer, type: number): number => {
   const phoff = Number(bytes.readBigUInt64LE(32));
   for (let index = 0; index < bytes.readUInt16LE(56); index += 1) {
@@ -1255,7 +1464,6 @@ const DT_HASH = 4n;
 const DT_GNU_HASH = 0x6ffffef5n;
 const DT_SYMTAB = 6n;
 
-/** Grow the image so its only PT_LOAD maps `extra`, returning where it landed. */
 const appendMapped = (
   image: Buffer,
   extra: Buffer,
@@ -1267,7 +1475,6 @@ const appendMapped = (
   return { bytes, at: image.length };
 };
 
-/** Replace DT_HASH with a DT_GNU_HASH whose only bucket is empty. */
 const withEmptyGnuHash = (image: Buffer): Buffer => {
   const words = Buffer.alloc(32);
   [1, 1, 1, 0, 0, 0, 0, 0].forEach((word, index) =>
@@ -1338,7 +1545,6 @@ it.each([
 });
 
 it("reads imports from DT_SYMTAB when section metadata names other symbols", () => {
-  // The section names a protector the dynamic table does not declare.
   const donor = elfHardeningFixture({ stackChk: true, fortify: true });
   const donorSymbols = elfSectionAt(donor, SHT_DYNSYM);
   const donorStrings = elfSectionAt(donor, SHT_STRTAB);
@@ -1365,7 +1571,6 @@ it("reads imports from DT_SYMTAB when section metadata names other symbols", () 
   const rows = readElfHardening(bytes).rows;
   expect(findRow(rows, "stack_protector").state).toBe("unknown");
   expect(findRow(rows, "fortify").state).toBe("unknown");
-  // The reverse lie cannot hide a declared import.
   const declared = elfHardeningFixture({ stackChk: true });
   declared.writeBigUInt64LE(0n, elfSectionAt(declared, SHT_DYNSYM) + 32);
   expect(
@@ -1405,14 +1610,64 @@ it("sizes an empty DT_GNU_HASH table only from an agreeing SHT_DYNSYM", () => {
     strings.readBigUInt64LE(elfSectionAt(strings, SHT_STRTAB) + 32) - 1n,
     elfSectionAt(strings, SHT_STRTAB) + 32,
   );
-  for (const bytes of [moved, offset, strings])
+  const compressedSymbols = Buffer.from(agreeing);
+  compressedSymbols.writeBigUInt64LE(0x800n, section + 8);
+  const compressedStrings = Buffer.from(agreeing);
+  compressedStrings.writeBigUInt64LE(
+    0x800n,
+    elfSectionAt(compressedStrings, SHT_STRTAB) + 8,
+  );
+  const wrongStringType = Buffer.from(agreeing);
+  wrongStringType.writeUInt32LE(
+    1,
+    elfSectionAt(wrongStringType, SHT_STRTAB) + 4,
+  );
+  for (const bytes of [
+    moved,
+    offset,
+    strings,
+    compressedSymbols,
+    compressedStrings,
+    wrongStringType,
+  ])
     expect(
       findRow(readElfHardening(bytes).rows, "stack_protector"),
     ).toMatchObject({
       state: "unknown",
       note: expect.stringContaining("DT_GNU_HASH"),
     });
+  const hashed = elfHardeningFixture({ stackChk: true });
+  for (const type of [SHT_DYNSYM, SHT_STRTAB])
+    hashed.writeBigUInt64LE(0x800n, elfSectionAt(hashed, type) + 8);
+  expect(findRow(readElfHardening(hashed).rows, "stack_protector").state).toBe(
+    "enabled",
+  );
 });
+
+it.each([32, 64] as const)(
+  "does not interpret %i-bit Mach-O debug symbol type bits as an import",
+  async (bits) => {
+    const bytes = machoHardeningFixture({ bits, stackChk: true });
+    let commandAt = bits === 64 ? 32 : 28;
+    let symbolAt: number | undefined;
+    for (let index = 0; index < bytes.readUInt32LE(16); index += 1) {
+      if (bytes.readUInt32LE(commandAt) === 2)
+        symbolAt = bytes.readUInt32LE(commandAt + 8);
+      commandAt += bytes.readUInt32LE(commandAt + 4);
+    }
+    if (symbolAt === undefined) throw new Error("Missing LC_SYMTAB");
+    expect(
+      findRow(
+        (await readMachoHardening(bytes))[0]?.rows ?? [],
+        "stack_protector",
+      ).state,
+    ).toBe("enabled");
+    bytes.writeUInt8(0x21, symbolAt + 4);
+    const image = (await readMachoHardening(bytes))[0];
+    expect(findRow(image?.rows ?? [], "stack_protector").state).toBe("unknown");
+    expect(findRow(image?.rows ?? [], "pie").state).toBe("enabled");
+  },
+);
 
 it("keeps an unresolved symbol count distinct from an absent table", () => {
   const image = readElfHardening(
@@ -1529,7 +1784,7 @@ it("rejects p_filesz one above p_memsz like the ELF image reader", () => {
   const load = elfProgramAt(bytes, PT_LOAD);
   bytes.writeBigUInt64LE(bytes.readBigUInt64LE(load + 32) - 1n, load + 40);
   const message = "ELF load segment sizes or addresses are invalid";
-  expect(() => readElfImage(bytes)).toThrow(message);
+  expect(() => readElfImage(bytes, "elf-directory")).toThrow(message);
   expect(() => readElfHardening(bytes)).toThrow(
     expect.objectContaining({ kind: "malformed", message }),
   );
@@ -1657,7 +1912,6 @@ it.each([
   );
   const message = "Mach-O section payload is outside the file";
   if (spec.flags === 1) {
-    // Zero-fill sections own no file bytes, so their offset is not a range.
     const image = (await readMachoHardening(bytes))[0];
     expect(image?.status, label).toBe("parsed");
     return;
@@ -1678,7 +1932,6 @@ it.each([
 });
 
 it("measures a segment file range against its slice, not the container", async () => {
-  // In a fat file this range lands inside the container but past its own slice.
   const slice = machoHardeningFixture();
   const bad = machoHardeningFixture({
     extraCommands: [
@@ -1703,19 +1956,130 @@ it("accepts well-formed segments with sections and file payloads", async () => {
   const probe = machoHardeningFixture({
     extraCommands: [machoSegment(64, { commandSize: size })],
   });
+  const segment = machoSegment(64, {
+    commandSize: size,
+    sections: 1,
+    vmSize: probe.length,
+    fileSize: probe.length,
+  });
+  segment.write("__restrict", 72, "latin1");
   const image = (
     await readMachoHardening(
-      machoHardeningFixture({
-        extraCommands: [
-          machoSegment(64, {
-            commandSize: size,
-            sections: 1,
-            vmSize: probe.length,
-            fileSize: probe.length,
-          }),
-        ],
-      }),
+      machoHardeningFixture({ extraCommands: [segment] }),
     )
   )[0];
   expect(findRow(image?.rows ?? [], "restrict_segment").state).toBe("enabled");
+});
+
+it.each([
+  ["another section", "__other"],
+  ["no section", null],
+] as const)(
+  "reports a __RESTRICT segment with %s as unrestricted, as dyld does",
+  async (_label, restrictSection) => {
+    for (const bits of [32, 64] as const) {
+      const bytes = machoHardeningFixture({
+        bits,
+        restrict: true,
+        restrictSection,
+      });
+      const restrict = findRow(
+        (await readMachoHardening(bytes))[0]?.rows ?? [],
+        "restrict_segment",
+      );
+      expect(restrict).toMatchObject({
+        state: "disabled",
+        basis: expect.stringContaining("no __restrict section"),
+      });
+      const named = restrict.location;
+      if (named === null) throw new Error("Missing segment name location");
+      expect(
+        bytes.subarray(named.offset, named.offset + named.bytes).toString(),
+      ).toBe("__RESTRICT\0\0\0\0\0\0");
+    }
+  },
+);
+
+it("locates the __restrict section that makes dyld restrict an image", async () => {
+  for (const bits of [32, 64] as const) {
+    const bytes = machoHardeningFixture({ bits, restrict: true });
+    const restrict = findRow(
+      (await readMachoHardening(bytes))[0]?.rows ?? [],
+      "restrict_segment",
+    );
+    expect(restrict.state).toBe("enabled");
+    const section = restrict.location;
+    if (section === null) throw new Error("Missing section name location");
+    expect(
+      bytes.subarray(section.offset, section.offset + section.bytes).toString(),
+    ).toBe("__restrict\0\0\0\0\0\0");
+  }
+});
+
+it("bounds the ELF dynamic table by max_structure_bytes", () => {
+  const fixture = elfHardeningFixture({ sections: false });
+  const bytes = Buffer.concat([fixture, Buffer.alloc(1024)]);
+  const phoff = Number(bytes.readBigUInt64LE(32));
+  const phnum = bytes.readUInt16LE(56);
+  let dynamicSize = 0;
+  for (let index = 0; index < phnum; index++) {
+    const at = phoff + index * 56;
+    if (bytes.readUInt32LE(at) !== 2) continue;
+    const offset = Number(bytes.readBigUInt64LE(at + 8));
+    dynamicSize = Math.floor((bytes.length - offset) / 16) * 16;
+    bytes.writeBigUInt64LE(BigInt(dynamicSize), at + 32);
+    bytes.writeBigUInt64LE(BigInt(dynamicSize), at + 40);
+  }
+  const tableBytes = Math.max(64, phnum * 56);
+  expect(dynamicSize).toBeGreaterThan(tableBytes);
+  expect(() => readElfHardening(bytes, undefined, tableBytes)).toThrow(
+    expect.objectContaining({
+      failure: expect.objectContaining({
+        limit: {
+          name: "max_structure_bytes",
+          maximum: tableBytes,
+          required: dynamicSize,
+        },
+      }),
+    }),
+  );
+  expect(readElfHardening(bytes, undefined, dynamicSize).format).toBe("elf");
+  const partial = Buffer.from(bytes);
+  for (let index = 0; index < phnum; index++) {
+    const at = phoff + index * 56;
+    if (partial.readUInt32LE(at) !== 2) continue;
+    partial.writeBigUInt64LE(BigInt(dynamicSize - 8), at + 32);
+    partial.writeBigUInt64LE(BigInt(dynamicSize - 8), at + 40);
+  }
+  expect(() => readElfHardening(partial, undefined, tableBytes)).toThrow(
+    "not a whole number of entries",
+  );
+});
+
+it("enforces maxTableEntries on ELF symbol tables and rejects non-finite budgets fail-closed", async () => {
+  const manySymbols = elfHardeningFixture({
+    stackChk: true,
+    extraSymbols: 20,
+  });
+  const degraded = readElfHardening(manySymbols, undefined, undefined, 16);
+  expect(degraded.status).toBe("parsed");
+  expect(findRow(degraded.rows, "stack_protector")).toMatchObject({
+    state: "unknown",
+    note: expect.stringContaining("max_table_entries"),
+  });
+  const raised = readElfHardening(manySymbols, undefined, undefined, 64);
+  expect(findRow(raised.rows, "stack_protector")).toMatchObject({
+    state: "enabled",
+    note: null,
+  });
+  expect(() =>
+    readElfHardening(manySymbols, undefined, undefined, Number.NaN),
+  ).toThrow(expect.objectContaining({ unit: "entries" }));
+
+  const macho = machoHardeningFixture({ stackChk: true });
+  const machoNan = (await readMachoHardening(macho, undefined, Number.NaN))[0];
+  expect(findRow(machoNan?.rows ?? [], "stack_protector")).toMatchObject({
+    state: "unknown",
+    note: expect.stringContaining("max_table_entries"),
+  });
 });

@@ -1,4 +1,9 @@
-import { elfNote, gnuBuildIdNote } from "../elf/ElfNotes.fixture.js";
+import { keyedBy, uniqueKeyed } from "../../domain/keyedCollection.js";
+import {
+  elfCompressedNoteStorage,
+  elfNote,
+  gnuBuildIdNote,
+} from "../elf/ElfNotes.fixture.js";
 import {
   peLoadConfigImage,
   type PeLoadConfigFixtureMalformed,
@@ -47,9 +52,7 @@ export interface ElfHardeningFixtureOptions {
   readonly runpath?: string | null;
   readonly stackChk?: boolean;
   readonly fortify?: boolean;
-  /** Set st_shndx so the protector names are defined exports, not imports. */
   readonly exportSymbols?: boolean;
-  /** Leave st_info zero so the protector names have STB_LOCAL binding. */
   readonly localSymbols?: boolean;
   readonly gnuStack?: { readonly flags: number } | null;
   readonly gnuRelro?: boolean;
@@ -60,36 +63,23 @@ export interface ElfHardeningFixtureOptions {
     readonly value: number;
     readonly also?: number;
   } | null;
-  /** Where a GNU property note is declared. Defaults to PT_GNU_PROPERTY. */
   readonly propertyCarrier?: "pt-gnu-property" | "pt-note";
-  /** Repeat one GNU property note so a section and program overlap past 256. */
   readonly propertyCopies?: number;
   readonly needed?: readonly string[];
-  /** DT_BIND_NOW tag without DF_BIND_NOW or DF_1_NOW. */
   readonly bindNowTag?: boolean;
-  /** Two DT_FLAGS entries. */
   readonly duplicateFlags?: boolean;
   readonly duplicateStack?: boolean;
   readonly truncateDynamic?: boolean;
-  /** DT_HASH nchain above the symbol budget, with no section symbol table. */
   readonly symbolBudget?: boolean;
-  /** One `.note.gnu.build-id` section, `sh_addralign` 4. */
   readonly buildId?: boolean;
-  /** Build-id notes concatenated in one section. */
   readonly buildIdCount?: number;
-  /** Repeated SHT_NOTE headers naming that same build-id range. */
   readonly buildIdSections?: number;
-  /** 300 symbols sharing one long terminated name. */
+  readonly extraSymbols?: number;
   readonly symbolScanBudget?: boolean;
-  /** One symbol whose name exceeds the per-name scan cap. */
   readonly longSymbolName?: boolean;
-  /** Replace `__memcpy_chk`; bytes are written as latin1. */
   readonly fortifyName?: string;
-  /** Mark `.note.gnu.property` as SHF_COMPRESSED. */
   readonly compressedPropertyNote?: boolean;
-  /** Disjoint `.note.gnu.property` sections holding one empty note each. */
   readonly disjointNoteSections?: number;
-  /** A property note whose name charges more text than the file holds. */
   readonly longNoteName?: boolean;
 }
 
@@ -156,7 +146,6 @@ const elfProgram = (
   align,
 });
 
-/** st_info for STB_GLOBAL, STT_FUNC. */
 const ELF_GLOBAL_FUNC = 0x12;
 const infoOffset = (symbolWidth: number): number =>
   symbolWidth === 24 ? 4 : 12;
@@ -221,6 +210,9 @@ const elfSymbolPayload = (
     };
   }
   const symbolNames: string[] = [];
+  if (options.extraSymbols !== undefined)
+    for (let i = 0; i < options.extraSymbols; i += 1)
+      symbolNames.push(`sym_${String(i)}`);
   if (options.stackChk === true) symbolNames.push("__stack_chk_fail");
   if (options.fortify === true)
     symbolNames.push(options.fortifyName ?? "__memcpy_chk");
@@ -705,12 +697,17 @@ const assignElfProgramSpans = (
   },
 ): void => {
   const programAt = (typeId: number, payload: number, size: number): void => {
-    const program = programs.find((candidate) => candidate.type === typeId);
-    if (program === undefined) return;
-    program.offset = payload;
-    program.address = payload;
-    program.filesz = size;
-    program.memsz = size;
+    const program = uniqueKeyed(
+      keyedBy(programs, ({ type }) => type),
+      typeId,
+    );
+    if (!program.ok) throw new Error("fixture repeats a program type");
+    if (program.value === undefined) return;
+    const header = program.value;
+    header.offset = payload;
+    header.address = payload;
+    header.filesz = size;
+    header.memsz = size;
   };
   if (facts.interp) programAt(PT_INTERP, facts.interpAt, facts.interpBytes);
   if (facts.dynamic)
@@ -864,7 +861,6 @@ const writeElfSections = (
   });
 };
 
-/** Synthetic little- or big-endian ELF image with only the requested hardening facts. */
 export const elfHardeningFixture = (
   options: ElfHardeningFixtureOptions = {},
 ): Buffer => {
@@ -881,7 +877,11 @@ export const elfHardeningFixture = (
   const shentsize = bits === 64 ? 64 : 40;
   const propertyAlign = bits === 64 ? 8 : 4;
   const symbols = elfSymbolPayload(options, bits, little);
-  const note = elfPropertyNote(options, bits, little);
+  const rawNote = elfPropertyNote(options, bits, little);
+  const note =
+    options.compressedPropertyNote === true && rawNote.length !== 0
+      ? elfCompressedNoteStorage(rawNote, bits, little, propertyAlign)
+      : rawNote;
   const buildIdCount =
     options.buildIdCount ??
     (options.buildId === true || (options.buildIdSections ?? 0) > 0 ? 1 : 0);
@@ -1004,32 +1004,22 @@ export interface MachoHardeningFixtureOptions {
   readonly cpuSubtype?: number;
   readonly flags?: number;
   readonly restrict?: boolean;
-  /** Segment name, including an embedded NUL, instead of plain __RESTRICT. */
   readonly restrictName?: string;
+  readonly restrictSection?: string | null;
   readonly codeSignature?: boolean;
-  /** `null` omits the encryption command. `false` keeps cryptid 0. */
   readonly encrypted?: boolean | null;
-  /** `null` omits LC_SYMTAB. `false` scans an empty symbol. */
   readonly stackChk?: boolean | null;
   readonly symbolName?: string;
   readonly nsyms?: number;
   readonly brokenStrx?: boolean;
-  /** An undefined symbol whose name offset is outside the string table, after the named symbol. */
   readonly trailingBrokenStrx?: boolean;
   readonly bigEndian?: boolean;
-  /** Mach-O filetype. Defaults to MH_EXECUTE. */
   readonly fileType?: number;
-  /** Two encryption commands, so the slice status is malformed. */
   readonly duplicateEncryption?: boolean;
-  /** 300 symbols sharing one long terminated name. */
   readonly symbolScanBudget?: boolean;
-  /** One symbol whose name exceeds the per-name scan cap. */
   readonly longSymbolName?: boolean;
-  /** N_SECT|N_EXT instead of an undefined external. */
   readonly definedSymbol?: boolean;
-  /** Nonzero n_value on the named symbol, as a common definition carries its size. */
   readonly commonSize?: number;
-  /** Raw load commands placed after the segments. */
   readonly extraCommands?: readonly Buffer[];
 }
 
@@ -1076,9 +1066,7 @@ const machoSymbolPayload = (
           : options.stackChk === false
             ? 1
             : 0)) + (options.trailingBrokenStrx === true ? 1 : 0);
-  const storedSymbols =
-    options.nsyms !== undefined && options.nsyms > 4096 ? 0 : declaredSymbols;
-  const symbolBytes = Buffer.alloc(Math.max(storedSymbols, 0) * nlistWidth);
+  const symbolBytes = Buffer.alloc(declaredSymbols * nlistWidth);
   const symbolType = options.definedSymbol === true ? 0x0f : 0x01;
   const writeSymbol = (index: number, nameOffset: number): void => {
     const at = index * nlistWidth;
@@ -1088,7 +1076,7 @@ const machoSymbolPayload = (
       symbolBytes.writeUInt32LE(options.commonSize, at + 8);
   };
   if (options.symbolScanBudget === true) {
-    for (let index = 0; index < storedSymbols; index += 1)
+    for (let index = 0; index < declaredSymbols; index += 1)
       writeSymbol(index, 1);
   } else if (options.brokenStrx === true && symbolBytes.length >= 4)
     writeSymbol(0, 50);
@@ -1098,11 +1086,10 @@ const machoSymbolPayload = (
   )
     writeSymbol(0, 1);
   if (options.trailingBrokenStrx === true)
-    writeSymbol(storedSymbols - 1, strings.length + 50);
+    writeSymbol(declaredSymbols - 1, strings.length + 50);
   return { wantSymtab, strings, declaredSymbols, symbolBytes };
 };
 
-/** One little-endian Mach-O slice, or a big-endian header when requested. */
 export const machoHardeningFixture = (
   options: MachoHardeningFixtureOptions = {},
 ): Buffer => {
@@ -1113,18 +1100,29 @@ export const machoHardeningFixture = (
   const cpuSubtype = options.cpuSubtype ?? 0;
   const flags = options.flags ?? 0x200000 | 0x1000000;
   const commands: Buffer[] = [];
-  const segment = (name: string): Buffer => {
-    const size = wide ? 72 : 56;
+  const segment = (name: string, sectionName: string | null = null): Buffer => {
+    const headerSize = wide ? 72 : 56;
+    const size = headerSize + (sectionName === null ? 0 : wide ? 80 : 68);
     const body = Buffer.alloc(size);
     body.writeUInt32LE(wide ? 0x19 : 0x1, 0);
     body.writeUInt32LE(size, 4);
     body.write(name, 8, "latin1");
+    if (sectionName !== null) {
+      body.writeUInt32LE(1, wide ? 64 : 48);
+      body.write(sectionName, headerSize, "latin1");
+      body.write(name, headerSize + 16, "latin1");
+    }
     return body;
   };
+  const restrictSection =
+    options.restrictSection === undefined
+      ? "__restrict"
+      : options.restrictSection;
   commands.push(segment("__TEXT"));
-  if (options.restrict === true) commands.push(segment("__RESTRICT"));
+  if (options.restrict === true)
+    commands.push(segment("__RESTRICT", restrictSection));
   if (options.restrictName !== undefined)
-    commands.push(segment(options.restrictName));
+    commands.push(segment(options.restrictName, restrictSection));
   for (const command of options.extraCommands ?? []) commands.push(command);
   const { wantSymtab, strings, declaredSymbols, symbolBytes } =
     machoSymbolPayload(options, wide);
@@ -1154,7 +1152,6 @@ export const machoHardeningFixture = (
   const strsize = options.brokenStrx === true ? 4 : strings.length;
   cursor += options.brokenStrx === true ? 4 : strings.length;
   const bytes = Buffer.alloc(cursor);
-  // Magic is identified by a big-endian read: little-endian images store CIGAM.
   bytes.writeUInt32BE(
     options.bigEndian === true
       ? wide
@@ -1218,13 +1215,10 @@ export interface FatSliceInput {
   readonly cpuSubtype: number;
   readonly fatCpuType?: number;
   readonly fatCpuSubtype?: number;
-  /** Declared slice size. Larger than the payload extends past EOF. */
   readonly declaredSize?: number;
-  /** When false, the payload is not copied and does not extend the file. */
   readonly includePayload?: boolean;
 }
 
-/** Universal Mach-O with alignment 2^0 so any slice offset after the table is valid. */
 export const fatMachoHardeningFixture = (
   slices: readonly FatSliceInput[],
 ): Buffer => {
@@ -1264,7 +1258,6 @@ export interface PeHardeningFixtureOptions {
   readonly debug?: { readonly address: number; readonly size: number } | null;
 }
 
-/** PE load-config fixture with DllCharacteristics and optional certificate or debug directories. */
 export const peHardeningImage = (
   options: PeHardeningFixtureOptions = {},
 ): Buffer => {

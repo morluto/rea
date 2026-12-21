@@ -1,15 +1,17 @@
+import {
+  CLAUDE_DESKTOP_PACKAGE_FAMILY,
+  CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY,
+} from "../../tests/fixtures/claudeDesktop.js";
 import { basename, dirname, join, sep } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
 import {
-  CLAUDE_DESKTOP_PACKAGE_FAMILY,
   resolveWindowsClaudeDesktopLocation,
   type ClaudeDesktopLocationFileSystem,
 } from "./ClaudeDesktopConfigLocation.js";
 import {
   packagePrivateLauncherBlocker,
-  packagePrivateStorageFamily,
   redirectedWriteBlocker,
   type MsixPackageView,
   windowsAppDataRoots,
@@ -63,7 +65,6 @@ it.each([" root with trailing space ", "   "])(
   },
 );
 
-/** Package storage holding `privateFiles`; realpath decides the process view. */
 const packagedFileSystem = (
   realpath: ClaudeDesktopLocationFileSystem["realpath"],
   privateFiles: readonly string[] = [privateConfig],
@@ -82,32 +83,127 @@ const packagedFileSystem = (
 });
 
 describe("Claude Desktop MSIX process view", () => {
-  it.each([true, false])(
-    "reports migrated storage as unresolved with legacy package storage %s",
-    (hasLegacyStorage) => {
-      const fs = packagedFileSystem((path) => path);
+  const dataConfig = join(migratedDirectory, "claude_desktop_config.json");
+  const thirdPartyConfig = join(
+    env.LOCALAPPDATA,
+    "Claude-3p",
+    "claude_desktop_config.json",
+  );
+  const movedFileSystem = (
+    privateFiles: readonly string[],
+    extra: readonly string[] = [],
+  ): ClaudeDesktopLocationFileSystem => {
+    const fs = packagedFileSystem((path) => path, privateFiles);
+    return {
+      ...fs,
+      lstat: (path) =>
+        path === migratedDirectory
+          ? folder
+          : extra.includes(path)
+            ? file
+            : fs.lstat(path),
+    };
+  };
+
+  it.each([
+    ["only a handoff marker", [join(privateDirectory, ".user-data-left")]],
+    ["a stale private copy", [privateConfig]],
+  ])(
+    "reads the Claude-Data configuration once the package moved its data, with %s",
+    (_label, privateFiles) => {
       expect(
-        resolveWindowsClaudeDesktopLocation(home, env, {
-          ...fs,
-          readdir: (path) =>
-            path === packages && !hasLegacyStorage ? [] : fs.readdir(path),
-          lstat: (path) =>
-            path === migratedDirectory ? folder : fs.lstat(path),
-        }),
+        resolveWindowsClaudeDesktopLocation(
+          home,
+          env,
+          movedFileSystem(privateFiles),
+        ),
       ).toEqual({
-        ok: false,
-        error: {
-          path: join(migratedDirectory, "claude_desktop_config.json"),
-          message: expect.stringContaining("migrated Claude Desktop storage"),
-          ...(hasLegacyStorage
-            ? {
-                msixPackage: expect.objectContaining({ processView: "direct" }),
-              }
-            : {}),
+        ok: true,
+        value: {
+          configPath: dataConfig,
+          markerPath: join(packages, CLAUDE_DESKTOP_PACKAGE_FAMILY),
+          msixPackage: expect.objectContaining({
+            dataConfigPath: dataConfig,
+            privateConfigPath: privateConfig,
+            appDataConfigPath: appDataConfig,
+            processView: "direct",
+          }),
         },
       });
     },
   );
+
+  it("keeps the redirected process view when the package moved its data", () => {
+    const fs = movedFileSystem([privateConfig]);
+    expect(
+      resolveWindowsClaudeDesktopLocation(home, env, {
+        ...fs,
+        realpath: (path) => (path === appDataConfig ? privateConfig : path),
+      }),
+    ).toEqual({
+      ok: true,
+      value: expect.objectContaining({
+        configPath: dataConfig,
+        msixPackage: expect.objectContaining({ processView: "redirected" }),
+      }),
+    });
+  });
+
+  it("leaves the location unresolved beside a third-party deployment configuration", () => {
+    expect(
+      resolveWindowsClaudeDesktopLocation(
+        home,
+        env,
+        movedFileSystem([privateConfig], [thirdPartyConfig]),
+      ),
+    ).toEqual({
+      ok: false,
+      error: {
+        path: thirdPartyConfig,
+        message: expect.stringContaining(
+          `does not choose between ${dataConfig} and ${thirdPartyConfig}`,
+        ),
+        msixPackage: expect.objectContaining({ processView: "direct" }),
+      },
+    });
+  });
+
+  it("leaves the location unresolved when Claude-Data remains without its package", () => {
+    const fs = movedFileSystem([]);
+    expect(
+      resolveWindowsClaudeDesktopLocation(home, env, {
+        ...fs,
+        readdir: (path) => (path === packages ? [] : fs.readdir(path)),
+      }),
+    ).toEqual({
+      ok: false,
+      error: {
+        path: dataConfig,
+        message: expect.stringContaining(
+          `MSIX package ${CLAUDE_DESKTOP_PACKAGE_FAMILY} is not installed for this Windows account`,
+        ),
+      },
+    });
+  });
+
+  it("reports a Claude-Data folder it cannot inspect instead of guessing", () => {
+    const fs = packagedFileSystem((path) => path);
+    expect(
+      resolveWindowsClaudeDesktopLocation(home, env, {
+        ...fs,
+        lstat: (path) => {
+          if (path === migratedDirectory) throw failure("EACCES");
+          return fs.lstat(path);
+        },
+      }),
+    ).toEqual({
+      ok: false,
+      error: expect.objectContaining({
+        path: migratedDirectory,
+        msixPackage: expect.objectContaining({ processView: "direct" }),
+      }),
+    });
+  });
 
   it("recognizes a process that sees the private copy at the AppData path", () => {
     const location = resolveWindowsClaudeDesktopLocation(
@@ -206,11 +302,6 @@ describe("Claude Desktop MSIX process view", () => {
 
 const privateRoaming = dirname(privateDirectory);
 
-/**
- * Package storage whose private roaming root holds `files` (paths under that
- * root) and no Claude folder; `realpath` decides the process view and
- * `unreadable` folders refuse to be listed.
- */
 const roamingFileSystem = (
   files: readonly string[],
   realpath: ClaudeDesktopLocationFileSystem["realpath"],
@@ -248,7 +339,6 @@ const roamingFileSystem = (
   };
 };
 
-/** The process view a resolver reports for `fileSystem`. */
 const viewOf = (fileSystem: ClaudeDesktopLocationFileSystem) => {
   const location = resolveWindowsClaudeDesktopLocation(home, env, fileSystem);
   return location.ok ? location.value.msixPackage?.processView : undefined;
@@ -334,6 +424,30 @@ describe("Claude Desktop MSIX process view from other roaming folders", () => {
 
 describe("Claude Desktop roaming enumeration budget", () => {
   const entryLimit = 1024;
+
+  const measurePreferredProbes = (
+    files: readonly string[],
+    onListing: (path: string, limit: number | undefined) => void,
+  ) => {
+    const base = roamingFileSystem(files, (path) => path);
+    let inspected = 0;
+    const view = viewOf({
+      ...base,
+      readdir: (path, limit) => {
+        onListing(path, limit);
+        return base.readdir(path, limit);
+      },
+      lstat: (path) => {
+        if (
+          path.startsWith(`${join(privateRoaming, "Claude")}${sep}`) &&
+          !path.endsWith(join("Claude", "claude_desktop_config.json"))
+        )
+          inspected += 1;
+        return base.lstat(path);
+      },
+    });
+    return { view, inspected };
+  };
   it("stops inspecting entries once its budget is spent", () => {
     const folders = Array.from({ length: 1500 }, (_, index) =>
       join(`folder-${String(index).padStart(4, "0")}`, "file"),
@@ -359,11 +473,9 @@ describe("Claude Desktop roaming enumeration budget", () => {
         return fileSystem.lstat(path);
       },
     });
-    // The root lists only folders, so the budget runs out before any file.
     expect(view).toBe("unknown");
     expect(enumerated).toBe(1024);
     expect(inspected).toBe(1024);
-    // The listing itself stops at the budget instead of reading all 1500 names.
     expect(requested).toEqual([1024]);
   });
 
@@ -407,30 +519,14 @@ describe("Claude Desktop roaming enumeration budget", () => {
     const files = Array.from({ length: 1500 }, (_, index) =>
       join("Claude", `file-${String(index).padStart(4, "0")}.log`),
     );
-    const base = roamingFileSystem(files, (path) => path);
     const listed: number[] = [];
-    let inspected = 0;
-    const view = viewOf({
-      ...base,
-      readdir: (path, limit) => {
-        if (path === join(privateRoaming, "Claude") && limit !== undefined)
-          listed.push(limit);
-        return base.readdir(path, limit);
-      },
-      lstat: (path) => {
-        if (
-          path.startsWith(`${join(privateRoaming, "Claude")}${sep}`) &&
-          !path.endsWith(join("Claude", "claude_desktop_config.json"))
-        )
-          inspected += 1;
-        return base.lstat(path);
-      },
+    const { view, inspected } = measurePreferredProbes(files, (path, limit) => {
+      if (path === join(privateRoaming, "Claude") && limit !== undefined)
+        listed.push(limit);
     });
 
     expect(view).toBe("direct");
     expect(listed).toEqual([1024]);
-    // Each selected candidate is inspected once while listing and again during
-    // the race-safe comparison; selection itself remains capped at eight.
     expect(inspected).toBe(16);
   });
 
@@ -439,23 +535,9 @@ describe("Claude Desktop roaming enumeration budget", () => {
       join("Claude", `folder-${String(index).padStart(4, "0")}`, "file"),
     );
     const files = [...folders, join("turborepo", "telemetry.json")];
-    const base = roamingFileSystem(files, (path) => path);
     const listed: Array<{ path: string; limit: number | undefined }> = [];
-    let inspected = 0;
-    const view = viewOf({
-      ...base,
-      readdir: (path, limit) => {
-        listed.push({ path, limit });
-        return base.readdir(path, limit);
-      },
-      lstat: (path) => {
-        if (
-          path.startsWith(`${join(privateRoaming, "Claude")}${sep}`) &&
-          !path.endsWith(join("Claude", "claude_desktop_config.json"))
-        )
-          inspected += 1;
-        return base.lstat(path);
-      },
+    const { view, inspected } = measurePreferredProbes(files, (path, limit) => {
+      listed.push({ path, limit });
     });
 
     expect(view).toBe("unknown");
@@ -477,7 +559,6 @@ describe("Claude Desktop MSIX process view when a probe changes during the compa
       ...fileSystem,
       realpath: (path) => {
         if (path !== join(env.APPDATA, telemetry)) return path;
-        // A redirected view loses the file between the two comparisons.
         deleted = true;
         throw failure("ENOENT");
       },
@@ -517,7 +598,6 @@ describe("Claude Desktop MSIX process view when a probe changes during the compa
       realpath: (path) => {
         if (path !== join(env.APPDATA, telemetry)) return path;
         lookups += 1;
-        // The first lookup lands while the file is being replaced.
         if (lookups === 1) throw failure("ENOENT");
         return join(privateRoaming, telemetry);
       },
@@ -541,8 +621,124 @@ describe("Claude Desktop MSIX process view when a probe changes during the compa
   });
 });
 
+describe("Microsoft Store Claude Desktop package", () => {
+  const store = join(packages, CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY);
+  const storeData = join(
+    env.LOCALAPPDATA,
+    "Claude-Data",
+    CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY.toLowerCase(),
+  );
+  const storeConfig = join(storeData, "claude_desktop_config.json");
+
+  const storeFileSystem = (
+    families: readonly string[],
+    folders: readonly string[],
+  ): ClaudeDesktopLocationFileSystem => ({
+    readdir: (path) => {
+      if (path === packages) return families;
+      throw failure("ENOENT");
+    },
+    lstat: (path) => {
+      if (!folders.includes(path)) throw failure("ENOENT");
+      return folder;
+    },
+    realpath: (path) => path,
+  });
+
+  it("reads the Claude-Data configuration once the package moved its data", () => {
+    expect(
+      resolveWindowsClaudeDesktopLocation(
+        home,
+        env,
+        storeFileSystem([CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY], [storeData]),
+      ),
+    ).toEqual({
+      ok: true,
+      value: {
+        configPath: storeConfig,
+        markerPath: store,
+        msixPackage: expect.objectContaining({
+          packageFamilyName: CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY,
+          dataConfigPath: storeConfig,
+        }),
+      },
+    });
+  });
+
+  it("reads its own data folder beside one the direct download left behind", () => {
+    expect(
+      resolveWindowsClaudeDesktopLocation(
+        home,
+        env,
+        storeFileSystem(
+          [CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY],
+          [storeData, migratedDirectory],
+        ),
+      ),
+    ).toMatchObject({ ok: true, value: { configPath: storeConfig } });
+  });
+
+  it("leaves the location unresolved before the package moves its data", () => {
+    expect(
+      resolveWindowsClaudeDesktopLocation(
+        home,
+        env,
+        storeFileSystem([CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY], []),
+      ),
+    ).toEqual({
+      ok: false,
+      error: {
+        path: store,
+        message: expect.stringContaining(
+          `does not fall back to ${appDataConfig}. If Claude Desktop has never been started, start it once`,
+        ),
+        msixPackage: expect.objectContaining({ processView: "unknown" }),
+      },
+    });
+  });
+
+  it("leaves the location unresolved while both packages are installed", () => {
+    expect(
+      resolveWindowsClaudeDesktopLocation(
+        home,
+        env,
+        storeFileSystem(
+          [CLAUDE_DESKTOP_PACKAGE_FAMILY, CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY],
+          [storeData, migratedDirectory],
+        ),
+      ),
+    ).toEqual({
+      ok: false,
+      error: {
+        path: join(packages, CLAUDE_DESKTOP_PACKAGE_FAMILY),
+        message: expect.stringContaining(
+          `${join(packages, CLAUDE_DESKTOP_PACKAGE_FAMILY)} and ${store} holds more than one Claude Desktop package`,
+        ),
+      },
+    });
+  });
+
+  it("leaves the location unresolved when its data remains without the package", () => {
+    expect(
+      resolveWindowsClaudeDesktopLocation(
+        home,
+        env,
+        storeFileSystem([], [storeData]),
+      ),
+    ).toEqual({
+      ok: false,
+      error: {
+        path: storeConfig,
+        message: expect.stringContaining(
+          `MSIX package ${CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY} is not installed for this Windows account`,
+        ),
+      },
+    });
+  });
+});
+
 describe("unresolved Claude Desktop package identity", () => {
-  it.each(["AnthropicPBC.Claude_fnn82j28hfe8t", "Claude_fnn82j28hfe8t"])(
+  it.each(["AnthropicPBC.Claude_abcdefghjkmnp", "Claude_fnn82j28hfe8t"])(
     "refuses an unrecognized package deployment %s instead of selecting AppData",
     (name) => {
       const location = resolveWindowsClaudeDesktopLocation(home, env, {
@@ -642,15 +838,19 @@ describe("package-private REA launchers", () => {
     "rea.mjs",
   );
 
-  it("names the package that privately stores a path", () => {
-    expect(packagePrivateStorageFamily(stored, packages)).toBe(
-      CLAUDE_DESKTOP_PACKAGE_FAMILY,
-    );
-    expect(packagePrivateStorageFamily(launcher, packages)).toBeUndefined();
+  it("blocks private cache paths without treating other package paths as private", () => {
+    const identity = (path: string) => path;
     expect(
-      packagePrivateStorageFamily(
-        join(packages, CLAUDE_DESKTOP_PACKAGE_FAMILY, "LocalState", "x"),
+      packagePrivateLauncherBlocker([stored], packages, identity),
+    ).toContain(CLAUDE_DESKTOP_PACKAGE_FAMILY);
+    expect(
+      packagePrivateLauncherBlocker([launcher], packages, identity),
+    ).toBeUndefined();
+    expect(
+      packagePrivateLauncherBlocker(
+        [join(packages, CLAUDE_DESKTOP_PACKAGE_FAMILY, "LocalState", "x")],
         packages,
+        identity,
       ),
     ).toBeUndefined();
   });

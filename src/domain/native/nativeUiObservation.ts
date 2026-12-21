@@ -1,5 +1,3 @@
-import { createHash } from "node:crypto";
-
 import { z } from "zod";
 
 import {
@@ -9,12 +7,23 @@ import {
 
 import { decodeCanonicalBase64 } from "../webScreenshot.js";
 import { readPngHeaderDimensions } from "../pngHeader.js";
+import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 const scope = {
   pid: z.int().positive(),
   window_id: z.int().positive(),
-  screenshot: z.boolean().default(true),
-  accessibility: z.boolean().default(true),
+  screenshot: z
+    .boolean()
+    .default(true)
+    .describe(
+      "Capture the selected window; screenshot or accessibility must be enabled.",
+    ),
+  accessibility: z
+    .boolean()
+    .default(true)
+    .describe(
+      "Read the selected window accessibility tree; screenshot or accessibility must be enabled.",
+    ),
   max_nodes: z
     .int()
     .positive()
@@ -25,9 +34,7 @@ const scope = {
     ),
   native_ui_deadline_ms: nativeUiDeadlineField,
 };
-/** Opt-in passive observation binds one already-running process and window. */
 export const nativeUiObservationInputSchema = z.strictObject(scope);
-/** Active scenarios use explicit actions and leave application state as-is. */
 export const nativeUiScenarioInputSchema = z.strictObject({
   ...scope,
   steps: z
@@ -61,7 +68,6 @@ export const nativeUiScenarioInputSchema = z.strictObject({
     )
     .min(1),
 });
-/** Ordered captures and failures distinguish missing observation from a failed action. */
 const nativeUiScreenshotSchema = z
   .strictObject({
     mime_type: z.literal("image/png"),
@@ -69,7 +75,7 @@ const nativeUiScreenshotSchema = z
       .string()
       .min(4)
       .describe(
-        "Canonical base64 encoding of PNG bytes; the decoded bytes must have a PNG signature and IHDR chunk.",
+        "Canonical base64 encoding of PNG bytes; the decoded bytes must have a PNG signature and a valid IHDR chunk.",
       ),
     sha256: z
       .string()
@@ -93,7 +99,7 @@ const nativeUiScreenshotSchema = z
       });
       return;
     }
-    if (createHash("sha256").update(bytes).digest("hex") !== screenshot.sha256)
+    if (sha256Hex(bytes) !== screenshot.sha256)
       context.addIssue({
         code: "custom",
         message: "PNG screenshot digest mismatch",
@@ -123,6 +129,7 @@ export const nativeUiSnapshotSchema = z.strictObject({
     executable: z.string(),
     launch_time: z.number(),
     title: z.string(),
+    class_name: z.string().optional(),
   }),
   nodes: z.array(
     z.strictObject({
@@ -132,6 +139,19 @@ export const nativeUiSnapshotSchema = z.strictObject({
       value: z.union([z.string(), z.number(), z.boolean()]).nullable(),
       actions: z.array(z.string()),
       children_count: z.int().nonnegative().nullable(),
+      automation_id: z.string().nullable().optional(),
+      class_name: z.string().nullable().optional(),
+      control_id: z.int().nonnegative().nullable().optional(),
+      is_enabled: z.boolean().nullable().optional(),
+      bounds: z
+        .strictObject({
+          x: z.number(),
+          y: z.number(),
+          width: z.number().nonnegative(),
+          height: z.number().nonnegative(),
+        })
+        .nullable()
+        .optional(),
     }),
   ),
   truncated: z.boolean(),

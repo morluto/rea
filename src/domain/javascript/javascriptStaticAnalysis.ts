@@ -1,4 +1,17 @@
+import { stringValue } from "./javascriptAstValues.js";
+import type { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
+import {
+  failedJavaScriptStaticAnalysis,
+  detectVendors,
+  registrationKey,
+} from "./javascriptStaticAnalysisHelpers.js";
+import type { JavaScriptMemberMutationAllowance } from "./javascriptSemanticWorkAllowance.js";
+import {
+  JAVASCRIPT_SEMANTIC_PRECISION_DEFAULTS,
+  type JavaScriptSemanticPrecisionInput,
+} from "./javascriptSemanticPrecision.js";
 import { createXhrOpenRequestQuery } from "./javascriptNetworkRequests.js";
+import { createWorkletModuleLoadQuery } from "./javascriptWorkletModuleLoads.js";
 import { uniqueSortedBy } from "../canonicalOrdering.js";
 import * as t from "@babel/types";
 import { JavaScriptRouteScan } from "./javascriptRouteScan.js";
@@ -7,35 +20,33 @@ import { RETURNED_REFERENCE_WIDENING_LIMITATION } from "./javascriptSemanticCove
 import { collectElectronWrappedCallPathsSteps } from "./electronWrappedCallPaths.js";
 import {
   ELECTRON_IDENTITY_LIMITATION,
-  ELECTRON_MODULE,
-  ELECTRON_REFERENCE_KINDS,
+  referencesElectronModule,
 } from "./javascriptElectronMemberWrites.js";
 
-import {
-  completeSemanticSteps,
-  traverseJavaScriptAstSteps,
-} from "./javascriptSemanticTraversal.js";
+import { traverseJavaScriptAstSteps } from "./javascriptSemanticTraversal.js";
 
 import {
-  isElectronRendererLoad,
+  electronRendererLoadAuthority,
   resolveElectronBrowserWindowReceiver,
 } from "./electronStaticRenderer.js";
 import { finishElectronNativeBindingsSteps } from "./electronStaticAnalysisNative.js";
+import { finishElectronDynamicCodeSteps } from "./electronStaticAnalysisDynamicCode.js";
+import { finishElectronIpcChannels } from "./electronStaticAnalysisIpc.js";
 import { inspectElectronStaticNode } from "./electronStaticAnalysis.js";
 import {
   hasPossibleCommonJsDelegateWrite,
   semanticFactoryLoaderMemberAt,
 } from "./javascriptSemanticRequireOrigin.js";
-import { semanticResourceLimitReason } from "./javascriptSemanticResourceLimits.js";
-import { createStaticPathIntrinsicQuery } from "./javascriptStaticPathIntrinsics.js";
+import {
+  semanticPrecisionControls,
+  semanticResourceLimitReason,
+} from "./javascriptSemanticResourceLimits.js";
+import {
+  createNodeBuiltinExportQuery,
+  createStaticPathIntrinsicQuery,
+} from "./javascriptStaticPathIntrinsics.js";
 import { createSemanticExpressionShapeResolver } from "./javascriptSemanticExpressionShapes.js";
 import { finishElectronBrowserWindowsSteps } from "./electronStaticAnalysisBrowser.js";
-import {
-  detectVendors,
-  failedJavaScriptStaticAnalysis,
-  registrationKey,
-  stringValue,
-} from "./javascriptStaticAnalysisHelpers.js";
 import {
   addReference,
   addEndpoint,
@@ -44,6 +55,8 @@ import {
   finishModuleRequireCalls,
   finishSqliteStorageCalls,
   inspectCall,
+  inspectClientSdkNode,
+  finishClientSdkScanSteps,
   inspectRpcNode,
   finishRpcScanSteps,
   indexVitePreloadDependencyTable,
@@ -65,15 +78,20 @@ import type { JavaScriptSemanticAnalysisState } from "./javascriptSemanticState.
 import {
   indexJavaScriptElectronIdentitySteps,
   indexJavaScriptBindingsWithReceiversSteps,
+  type JavaScriptReceiverIndex,
 } from "./javascriptSemanticAnalysis.js";
 import {
-  parseJavaScriptSource,
+  commonJsWrapperRedeclarationCount,
+  javaScriptSourceLoaderCondition,
+  recoveredJavaScriptSyntaxErrorCount,
   type ParsedJavaScriptSource,
 } from "./javascriptSourceParser.js";
 
+import { createJavaScriptClientSdkScan } from "./javascriptClientSdkScan.js";
 import { createJavaScriptRpcScan } from "./javascriptRpcEndpoints.js";
 import {
   hasUncertainTypeOnlyModuleSideEffect,
+  TYPE_ONLY_MODULE_SIDE_EFFECT_LIMITATION,
   semanticStaticModuleSource,
   semanticImportEqualsSpecifier,
 } from "./javascriptModuleDeclaration.js";
@@ -82,31 +100,79 @@ import {
   type JavaScriptStaticCoverage,
 } from "./javascriptStaticCoverage.js";
 
-/** Parse one JavaScript artifact and recover static structure only. */
-export const analyzeJavaScriptStaticSource = (
-  source: string,
-): JavaScriptStaticAnalysis => {
-  const file = parseJavaScriptSource(source);
-  return file === null
-    ? failedJavaScriptStaticAnalysis()
-    : analyzeParsedJavaScriptStaticSource(source, file);
-};
-
-/** Recover static structure from an already parsed JavaScript artifact. */
-export const analyzeParsedJavaScriptStaticSource = (
+export const memberMutationRefusedJavaScriptStaticAnalysis = (
   source: string,
   file: ParsedJavaScriptSource,
-): JavaScriptStaticAnalysis =>
-  completeSemanticSteps(analyzeParsedJavaScriptStaticSourceSteps(source, file));
+  refusal: AnalysisResourceConstraintError,
+): JavaScriptStaticAnalysis => {
+  const parserErrors = recoveredJavaScriptSyntaxErrorCount(file.errors);
+  const wrapperRedeclarations = commonJsWrapperRedeclarationCount(file.errors);
+  const loaderCondition = javaScriptSourceLoaderCondition(file.program);
+  const accumulator = createJavaScriptAnalysisAccumulator(source.length);
+  addSourceMapDirectives(source, file.comments ?? [], accumulator);
+  const reason = `The member-mutation phase was refused (${refusal.reason}); findings that depend on member-mutation facts were not examined.`;
+  const coverage: JavaScriptStaticCoverage = {
+    syntax:
+      parserErrors === 0
+        ? { status: "complete", error_count: 0 }
+        : { status: "recovered", error_count: parserErrors },
+    semantics: {
+      unknown_findings: null,
+      uncertainty: [
+        ...(loaderCondition === undefined
+          ? []
+          : ["conditional-loader" as const]),
+        ...(wrapperRedeclarations === 0
+          ? []
+          : ["commonjs-wrapper-redeclaration" as const]),
+      ],
+    },
+    examination: {
+      status: "not-examined",
+      semantic_resource_limits: [],
+      electron_call_paths_limited: false,
+      refused_phase: "member-mutations",
+    },
+    applicability: { electron: "unknown" },
+    unexamined_reason: reason,
+  };
+  return {
+    ...failedJavaScriptStaticAnalysis(),
+    parse_status: javaScriptStaticParseStatus(coverage),
+    analysis_coverage: coverage,
+    parse_error_count: parserErrors,
+    source_map_urls: accumulator.sourceMaps,
+    vendors: detectVendors(source),
+    ...(loaderCondition === undefined ? {} : { loaderCondition }),
+    limitations: [
+      ...(loaderCondition === undefined ? [] : [loaderCondition]),
+      `${reason} Absence of findings is not evidence of absence.`,
+      ...(parserErrors > 0
+        ? [
+            "The parser recovered from syntax errors; affected bindings are partial.",
+          ]
+        : []),
+      "JavaScript syntax was parsed as data and was never evaluated.",
+    ],
+  };
+};
 
-/** Static analysis that yields during its source traversal; results are unchanged. */
 export function* analyzeParsedJavaScriptStaticSourceSteps(
   source: string,
   file: ParsedJavaScriptSource,
+  precision?: JavaScriptSemanticPrecisionInput,
+  memberMutationAllowance?: JavaScriptMemberMutationAllowance,
+  lexicalIndex?: JavaScriptReceiverIndex,
 ): Generator<void, JavaScriptStaticAnalysis> {
   const accumulator = createJavaScriptAnalysisAccumulator(source.length);
-  // One definitions pass serves receiver classification and binding lookup.
-  const index = yield* indexJavaScriptBindingsWithReceiversSteps(file.program);
+  const index =
+    lexicalIndex ??
+    (yield* indexJavaScriptBindingsWithReceiversSteps(
+      file.program,
+      undefined,
+      precision,
+      memberMutationAllowance,
+    ));
   const { bindings, receivers } = index;
   yield* index.indexAmbientWritesSteps();
   if (hasPossibleCommonJsDelegateWrite(bindings))
@@ -115,25 +181,33 @@ export function* analyzeParsedJavaScriptStaticSourceSteps(
     file.program,
     bindings,
   );
+  const nodeBuiltinExport = createNodeBuiltinExportQuery(index);
   const findings: JavaScriptFindingContext = {
     xhrOpenRequest: createXhrOpenRequestQuery(index),
-    pathIntrinsics: createStaticPathIntrinsicQuery(index),
+    workletModuleLoad: createWorkletModuleLoadQuery(index),
+    pathIntrinsics: createStaticPathIntrinsicQuery(index, nodeBuiltinExport),
+    nodeBuiltinExport,
     browserWindowReceiver: (node, site, suffix) =>
       resolveElectronBrowserWindowReceiver(node, site, suffix, findings, index),
     rendererLoad: (callee, site) =>
-      isElectronRendererLoad(callee, site, findings, index),
+      electronRendererLoadAuthority(callee, site, findings, index),
     source,
     accumulator,
     vitePreloadDependencyTable: indexVitePreloadDependencyTable(
       file.program,
-      bindings.erasedSyntaxNodes,
+      bindings,
     ),
     openReceiverFacts: receivers.openReceivers,
     electronBindings: electronIdentity.bindings,
+    electronCandidateBindings: electronIdentity.candidateBindings,
     electronExportIntact: electronIdentity.intactExport,
     electronInvocationPath: electronIdentity.invocationPath,
+    electronBoundCallable: electronIdentity.boundCallable,
     electronAppPathChangePossible: electronIdentity.mayChangeAppPath,
+    electronCandidateAppPathChangePossible:
+      electronIdentity.candidateMayChangeAppPath,
     rpcScan: createJavaScriptRpcScan(source, receivers.rpcClientRoots, index),
+    clientSdkScan: createJavaScriptClientSdkScan(source, index),
     expressionShapes: createSemanticExpressionShapeResolver(bindings),
   };
   const routeScan = yield* JavaScriptRouteScan.createSteps(
@@ -148,6 +222,7 @@ export function* analyzeParsedJavaScriptStaticSourceSteps(
   finishBundlerExports(accumulator, index);
   yield* finishElectronNativeBindingsSteps(findings, index);
   yield* finishElectronBrowserWindowsSteps(findings, index);
+  yield* finishElectronDynamicCodeSteps(findings, index);
   if (accumulator.pendingModuleRequireCalls.length > 0) {
     yield* index.indexMemberMutationFactsSteps();
     finishModuleRequireCalls(findings, index);
@@ -166,7 +241,12 @@ export function* analyzeParsedJavaScriptStaticSourceSteps(
     source,
     accumulator,
     electronIdentity,
+    () => index.indexMemberMutationFactsSteps(),
   );
+  if (accumulator.pendingIpcChannels.size > 0) {
+    yield* index.indexMemberMutationFactsSteps();
+    finishElectronIpcChannels(accumulator, bindings);
+  }
   addSourceMapDirectives(source, file.comments ?? [], accumulator);
   return finalizeStaticAnalysis(source, file, accumulator, bindings, routes);
 }
@@ -178,7 +258,6 @@ function* traverseStaticSourceSteps(
   routeScan: JavaScriptRouteScan,
 ): Generator<void, void> {
   yield* traverseJavaScriptAstSteps(file, {
-    // Code that never runs under the bundler convention yields no findings.
     skip: (node) => findings.accumulator.unusedFactoryDefaults.has(node),
     enter: (node, parent) => {
       findings.accumulator.visitedNodes += 1;
@@ -189,6 +268,7 @@ function* traverseStaticSourceSteps(
     },
   });
   yield* finishRpcScanSteps(findings);
+  yield* finishClientSdkScanSteps(findings);
 }
 
 const finalizeStaticAnalysis = (
@@ -198,26 +278,25 @@ const finalizeStaticAnalysis = (
   bindings: JavaScriptSemanticAnalysisState,
   routes: JavaScriptRouteSourceFacts,
 ): JavaScriptStaticAnalysis => {
-  const parserErrors = file.errors.length;
+  const parserErrors = recoveredJavaScriptSyntaxErrorCount(file.errors);
+  const wrapperRedeclarations = commonJsWrapperRedeclarationCount(file.errors);
   const typeOnlySideEffect = hasUncertainTypeOnlyModuleSideEffect(file.program);
-  // A `worker` or `service-worker` reference records a URL relative to the
-  // importing source, so `new Worker(new URL("electron", import.meta.url))` is
-  // not an Electron module. Read the same kinds the Electron boundary owner uses.
-  // Only a loaded module establishes Electron applicability: `require.resolve`
-  // locates the module without loading it, so no boundary fact is expected.
-  const electronObserved = accumulator.references.some(
-    ({ value }) =>
-      value.specifier !== null &&
-      value.operation === "load" &&
-      ELECTRON_REFERENCE_KINDS.has(value.kind) &&
-      ELECTRON_MODULE.test(value.specifier) &&
-      // A `factory-loader` reference names a recovered bundle module, so its
-      // specifier is a module key inside the artifact rather than a package. A
-      // real external load in the same file keeps its `commonjs-loader`
-      // identity, so it is still counted.
-      value.loader !== "factory-loader",
+  const electronObserved = referencesElectronModule(accumulator.references);
+  const resourceLimits = [...bindings.observations.valueResourceLimits].sort();
+  const controls = semanticPrecisionControls(
+    resourceLimits,
+    accumulator.electronCallPathLimits ?? [],
+    bindings.precision,
   );
-  const resourceLimits = [...bindings.valueResourceLimits].sort();
+  const candidateElectron = [
+    ...accumulator.browserWindows,
+    ...accumulator.contextBridgeApis,
+    ...accumulator.ipc,
+    ...accumulator.utilityProcesses,
+    ...accumulator.protocols,
+    ...accumulator.appPathChanges,
+  ].some(({ value }) => value.loader_authority === "candidate");
+  const loaderCondition = javaScriptSourceLoaderCondition(file.program);
   const coverage: JavaScriptStaticCoverage = {
     syntax:
       parserErrors === 0
@@ -226,34 +305,45 @@ const finalizeStaticAnalysis = (
     semantics: {
       unknown_findings: accumulator.unknownFindings,
       uncertainty: [
+        ...(loaderCondition === undefined
+          ? []
+          : ["conditional-loader" as const]),
         ...(accumulator.unknownFindings > 0
           ? ["dynamic-findings" as const]
           : []),
-        ...(bindings.returnedReferenceWidenings.size > 0
+        ...(bindings.observations.returnedReferenceWidenings.size > 0
           ? ["returned-reference-widening" as const]
           : []),
         ...(typeOnlySideEffect
           ? ["type-only-module-side-effect" as const]
           : []),
+        ...(wrapperRedeclarations === 0
+          ? []
+          : ["commonjs-wrapper-redeclaration" as const]),
       ],
     },
     examination: {
       status:
         resourceLimits.length > 0 ||
-        accumulator.electronCallPathLimitReached === true
+        (accumulator.electronCallPathLimits?.size ?? 0) > 0
           ? "limited"
           : "complete",
       semantic_resource_limits: resourceLimits,
+      ...(bindings.precision === JAVASCRIPT_SEMANTIC_PRECISION_DEFAULTS
+        ? {}
+        : { semantic_precision: bindings.precision }),
       electron_call_paths_limited:
-        accumulator.electronCallPathLimitReached === true,
+        (accumulator.electronCallPathLimits?.size ?? 0) > 0,
+      ...(controls.length === 0 ? {} : { controls }),
     },
     applicability: { electron: electronObserved ? "observed" : "unknown" },
   };
   const limitations = [
-    ...(bindings.valueResourceLimits.has("alias-selections")
-      ? [semanticResourceLimitReason("alias-selections")]
+    ...(loaderCondition === undefined ? [] : [loaderCondition]),
+    ...(bindings.observations.valueResourceLimits.has("alias-selections")
+      ? [semanticResourceLimitReason("alias-selections", bindings.precision)]
       : []),
-    ...(bindings.returnedReferenceWidenings.size > 0
+    ...(bindings.observations.returnedReferenceWidenings.size > 0
       ? [RETURNED_REFERENCE_WIDENING_LIMITATION]
       : []),
     ...(accumulator.electronCallPaths?.length
@@ -261,27 +351,34 @@ const finalizeStaticAnalysis = (
           "Bundled Electron call paths use static argument and closure substitutions. Conditions, ambient helper overrides, runtime reachability and arbitrary side effects remain unproven.",
         ]
       : []),
-    ...(accumulator.electronCallPathLimitReached
-      ? [
-          "Electron wrapper expansion reached its resource budget (1000000 visits/substitutions or depth 128); additional paths remain unknown.",
-        ]
-      : []),
+    ...[...(accumulator.electronCallPathLimits ?? [])]
+      .sort()
+      .map(
+        (control) =>
+          `Electron wrapper expansion reached semantic_precision.${control}=${String(bindings.precision[control])}. Increase semantic_precision.${control} on the next analyze_javascript_application call; coverage records the control. No REA restart is required. Worker memory and transfer admission remain independent; cyclic or unsupported paths remain unknown.`,
+      ),
     ...(parserErrors === 0
       ? []
       : [
           "The parser recovered from syntax errors; affected facts are partial.",
+        ]),
+    ...(wrapperRedeclarations === 0
+      ? []
+      : [
+          "A top-level lexical declaration redeclares a CommonJS wrapper parameter, so this module cannot evaluate. Recovered syntax was examined completely.",
         ]),
     ...(accumulator.unknownFindings === 0
       ? []
       : [
           "One or more static keys, expressions, or Electron boundary values were dynamic and remain unknown.",
         ]),
-    ...(typeOnlySideEffect
+    ...(typeOnlySideEffect ? [TYPE_ONLY_MODULE_SIDE_EFFECT_LIMITATION] : []),
+    ...(electronObserved ? [ELECTRON_IDENTITY_LIMITATION] : []),
+    ...(candidateElectron
       ? [
-          "Compiler options are unavailable; inline type-only imports or re-exports may preserve a module side-effect dependency.",
+          "Some Electron syntax depends on an unproved CommonJS loader; its Electron identity remains conditional.",
         ]
       : []),
-    ...(electronObserved ? [ELECTRON_IDENTITY_LIMITATION] : []),
     "JavaScript syntax was parsed as data and was never evaluated.",
   ];
   return {
@@ -312,6 +409,17 @@ const finalizeStaticAnalysis = (
     ),
     source_map_urls: accumulator.sourceMaps,
     vendors: detectVendors(source),
+    ...(accumulator.sdkClients.length > 0
+      ? { sdk_clients: accumulator.sdkClients }
+      : {}),
+    ...(accumulator.deferredSdkCalls.length > 0
+      ? {
+          deferred_sdk_calls: finalizeLocatedFindings(
+            accumulator.deferredSdkCalls,
+            accumulator.moduleRangeIndex,
+          ),
+        }
+      : {}),
     electron: {
       ...(accumulator.appPathChanges.length > 0
         ? {
@@ -348,11 +456,20 @@ const finalizeStaticAnalysis = (
         accumulator.nativeAddonBindings,
         accumulator.moduleRangeIndex,
       ),
+      ...(accumulator.dynamicCode.length > 0
+        ? {
+            dynamic_code: finalizeLocatedFindings(
+              accumulator.dynamicCode,
+              accumulator.moduleRangeIndex,
+            ),
+          }
+        : {}),
       protocols: finalizeLocatedFindings(
         accumulator.protocols,
         accumulator.moduleRangeIndex,
       ),
     },
+    ...(loaderCondition === undefined ? {} : { loaderCondition }),
     limitations,
   };
 };
@@ -402,4 +519,5 @@ const inspectNode = (
       specifier: stringValue(node.source),
     });
   inspectRpcNode(node, findings);
+  inspectClientSdkNode(node, findings);
 };

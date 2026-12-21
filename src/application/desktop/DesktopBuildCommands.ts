@@ -6,21 +6,24 @@ import {
   SEED_CHECKPOINT,
 } from "../../domain/desktop/buildCapture.js";
 import { parseEvidence } from "../../domain/evidence.js";
-import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
-import { AGENTENV_PROVIDER } from "../../desktop/AgentEnvComputerHelper.js";
 import {
+  jsonValueSchema,
+  ownedJsonObjectSchema,
+  type JsonValue,
+} from "../../domain/jsonValue.js";
+import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
+import {
+  guestFileAnswerCeiling,
+  guestFileAnswerRefusal,
+} from "../../desktop/AgentEnvComputer.js";
+import { AGENTENV_PROVIDER } from "../../desktop/AgentEnvProviderIdentity.js";
+import {
+  parseBuildComputerJson,
   runRea as runControllerRea,
-  type ControlledComputer,
 } from "../../desktop/BuildComputerController.js";
+import type { ControlledComputer } from "../../ports/BuildComputerControl.js";
 
-export {
-  controller,
-  type Answer,
-} from "../../desktop/BuildComputerController.js";
-
-/** The work folder REA keeps under the computer user's home; every capture leaves it out. */
 export const WORK = ".rea-build";
-/** The checkpoint options the draft and the export read the seed and the end with. */
 export const ENDS = [
   "--seed-checkpoint",
   SEED_CHECKPOINT,
@@ -32,18 +35,17 @@ const cliFailureSchema = z.looseObject({
   code: z.string(),
   message: z.string(),
   remediation: z.looseObject({ action: z.string() }).optional(),
+  details: z.record(z.string(), jsonValueSchema).optional(),
 });
 
-/** What REA reads from a command it ran in the computer: its Evidence result, or the failure it reported. */
+export interface CommandFailure {
+  readonly failure: z.infer<typeof cliFailureSchema>;
+  readonly reported: Readonly<Record<string, JsonValue>>;
+}
+
 export type CommandOutput =
   | { readonly kind: "result"; readonly result: unknown }
-  | {
-      readonly kind: "failure";
-      readonly failure: z.infer<typeof cliFailureSchema>;
-    };
-
-export const errorText = (cause: unknown): string =>
-  cause instanceof Error ? cause.message : String(cause);
+  | ({ readonly kind: "failure" } & CommandFailure);
 
 export const adapterError = (
   operation: string,
@@ -55,7 +57,37 @@ export const adapterError = (
     ...(cause === undefined ? {} : { cause }),
   });
 
-/** A valid request the build's current state cannot take, with what to do instead. */
+const cleanupTargetsSchema = z.object({
+  cleanup: z.literal("incomplete"),
+  resources: z.array(z.string()),
+  cleanup_reason: z.string().optional(),
+});
+
+export const reportedFailure = (
+  operation: string,
+  { failure, reported }: CommandFailure,
+  lead = "",
+): ProviderAdapterError => {
+  const cleanup = cleanupTargetsSchema.safeParse(failure.details);
+  return new ProviderAdapterError(AGENTENV_PROVIDER, operation, {
+    userMessage: `${lead}${failure.message}`,
+    ...(failure.remediation === undefined
+      ? {}
+      : { remediationAction: failure.remediation.action }),
+    diagnostics: { command_failure: reported },
+    ...(cleanup.success
+      ? {
+          cleanup: {
+            reason:
+              cleanup.data.cleanup_reason ??
+              "the command's cleanup is incomplete",
+            resources: cleanup.data.resources,
+          },
+        }
+      : {}),
+  });
+};
+
 export const refused = (
   operation: string,
   userMessage: string,
@@ -67,30 +99,57 @@ export const refused = (
     conformsToInputContract: true,
   });
 
-/** Run one `rea` command in the computer; the controller owns the reply's fields. */
 export const runRea = (
   computer: ControlledComputer,
   argv: readonly string[],
   options: {
     readonly stdout: string;
     readonly files?: Readonly<Record<string, string>>;
+    readonly timeoutS?: number;
     readonly signal: AbortSignal;
   },
-): Promise<number> =>
+): ReturnType<typeof runControllerRea> =>
   runControllerRea(computer, argv, { ...options, work: WORK });
 
-/** The Evidence result, or the reported failure, a REA command wrote to a file of `bytes` in the computer. */
+const redactedJson = (
+  value: JsonValue,
+  redact: (text: string) => string,
+): JsonValue => {
+  if (typeof value === "string") return redact(value);
+  if (Array.isArray(value))
+    return value.map((item) => redactedJson(item, redact));
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [
+      redact(key),
+      redactedJson(item, redact),
+    ]),
+  );
+};
+
 export const readOutput = async (
   computer: ControlledComputer,
   path: string,
   bytes: number,
   signal: AbortSignal,
 ): Promise<CommandOutput> => {
+  const refusal = guestFileAnswerRefusal(bytes, 1, guestFileAnswerCeiling());
+  if (refusal !== undefined) throw refusal;
   const content = (await computer.homeFiles([path], bytes, signal)).get(path);
   if (content === undefined) throw new Error(`The computer has no ${path}.`);
-  const value: unknown = JSON.parse(content.toString("utf8"));
-  const failure = cliFailureSchema.safeParse(value);
-  return failure.success
-    ? { kind: "failure", failure: failure.data }
-    : { kind: "result", result: parseEvidence(value).normalized_result };
+  const value = parseBuildComputerJson(content, "REA output");
+  const redact = (text: string) => computer.redacted(text);
+  if (cliFailureSchema.safeParse(value).success) {
+    const parsed = ownedJsonObjectSchema.parse(value);
+    const reported = redactedJson(parsed, redact) as Record<string, JsonValue>;
+    return {
+      kind: "failure",
+      failure: cliFailureSchema.parse(reported),
+      reported,
+    };
+  }
+  return {
+    kind: "result",
+    result: redactedJson(parseEvidence(value).normalized_result, redact),
+  };
 };

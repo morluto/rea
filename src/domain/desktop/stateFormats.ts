@@ -1,95 +1,55 @@
 import type { Element, Node } from "@xmldom/xmldom";
 
+import { hasSqliteHeader } from "../sqliteFormat.js";
 import { isExactJsonNumber } from "../exactJsonNumber.js";
-import { MAX_JSON_DEPTH, type JsonValue } from "../jsonValue.js";
+import { jsonValueExceedsDepth, type JsonValue } from "../jsonValue.js";
+import { hostRangeErrorKind } from "../parseFailure.js";
+import {
+  DESKTOP_VIEW_DEFAULTS,
+  desktopViewByteDisplay,
+  type DesktopViewPolicy,
+} from "./desktopViewPolicy.js";
 import { err, ok, type Result } from "../result.js";
 import { safeParseJson } from "../safeJson.js";
+import { hasZipLocalHeader, hasZipSignature } from "../zipPackageFormat.js";
+import { ZIP_EOCD_BYTES } from "../zipEndOfCentralDirectory.js";
 import {
   declaredDocumentType,
   isWellFormedXml,
+  opensLikeXml,
   parseXmlDocument,
 } from "../xmlDocument.js";
+import { expatXmlName } from "./expatXmlNames.js";
+import {
+  desktopLineBreak,
+  isKeyfile,
+  keyfileLines,
+} from "./desktopTextSyntax.js";
+import type { DesktopStatePath } from "./desktopState.js";
+import { decodeStateUtf16 } from "./stateTextEncoding.js";
+import { decodeStrictUtf8 } from "../strictUtf8.js";
 
-/** Formats the state view reads into JSON. */
-export type DesktopStateFormat =
-  | "text"
-  | "json"
-  | "keyfile"
-  | "xml"
-  | "sqlite"
-  | "dconf"
-  | "zip"
-  | "binary";
+export type DesktopStateFormat = NonNullable<DesktopStatePath["format"]>;
 
-const SQLITE_HEADER = "SQLite format 3\0";
-/** Files beside a SQLite database that hold or undo its committed changes. */
 export const SQLITE_SIDECARS = [
   { suffix: "-wal", label: "write-ahead log" },
   { suffix: "-journal", label: "rollback journal" },
 ] as const;
 const GVDB_HEADER = "GVariant";
-/** A zip archive's local file header, which FreeCAD, ODF, OOXML, EPUB and JAR files begin with. */
-const ZIP_HEADER = "PK\u0003\u0004";
 const XML_EXTENSIONS = /\.(?:xml|xbel|plist|svg|ui)$/iu;
-/** A DOCTYPE that only names its DTD reads as XML; one with an internal subset, which can declare entities, does not. */
-const XML_POLICY = { doctype: "external", lineEndings: "normalize" } as const;
-const MAX_TEXT_LINES = 5000;
-const MAX_XML_NODES = 5000;
-const MAX_XML_DEPTH = 64;
-/** Half of Evidence's nesting limit, leaving room for the result around a view. */
-const MAX_JSON_VIEW_DEPTH = MAX_JSON_DEPTH / 2;
-const MIB = 1024 * 1024;
-/** Largest JSON or key file read into a view, whose whole value enters Evidence. */
-const MAX_PARSED_VIEW_BYTES = 4 * MIB;
+export const XML_POLICY = {
+  doctype: "external",
+  lineEndings: "normalize",
+  nameSupported: expatXmlName,
+} as const;
 
-type KeyfileLine =
-  | { readonly kind: "skip" }
-  | { readonly kind: "group"; readonly name: string }
-  | { readonly kind: "entry"; readonly key: string; readonly value: string }
-  | { readonly kind: "other" };
-
-/** One key file line: blank or comment, `[group]`, `key=value`, or anything else. */
-const keyfileLine = (raw: string): KeyfileLine => {
-  const line = raw.trim();
-  if (line.length === 0 || line.startsWith("#") || line.startsWith(";"))
-    return { kind: "skip" };
-  const name = /^\[(?<name>[^\]]+)\]$/u.exec(line)?.groups?.name;
-  if (name !== undefined) return { kind: "group", name };
-  const equals = raw.indexOf("=");
-  if (equals < 0) return { kind: "other" };
-  const key = raw.slice(0, equals).trim();
-  return key.length === 0
-    ? { kind: "other" }
-    : {
-        kind: "entry",
-        key,
-        // Only ASCII space and tab immediately after '=' are padding.
-        value: raw.slice(equals + 1).replace(/^[ \t]+/u, ""),
-      };
-};
-
-/**
- * A key file has at least one group and nothing a key file view would drop.
- * Lines are read one at a time, stopping at the first that is neither.
- */
-const isKeyfile = (text: string): boolean => {
-  let group = false;
-  for (let start = 0; start <= text.length;) {
-    const end = text.indexOf("\n", start);
-    const kind = keyfileLine(text.slice(start, end < 0 ? undefined : end)).kind;
-    if (kind === "other") return false;
-    if (kind === "group") group = true;
-    if (end < 0) break;
-    start = end + 1;
-  }
-  return group;
-};
-
-/** Decode bytes as UTF-8 text, or undefined for binary content. */
 export const decodeStateText = (bytes: Uint8Array): string | undefined => {
+  const utf16 = decodeStateUtf16(bytes);
+  if (utf16 !== undefined)
+    return utf16.text.includes("\0") ? undefined : utf16.text;
   if (bytes.subarray(0, 8192).includes(0)) return undefined;
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return decodeStrictUtf8(bytes, "strip-signature");
   } catch {
     return undefined;
   }
@@ -99,7 +59,6 @@ const JSON_NUMBER = /-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/uy;
 const JSON_HEX4 = /[0-9a-fA-F]{4}/uy;
 const JSON_ESCAPES = new Set(['"', "\\", "/", "b", "f", "n", "r", "t"]);
 
-/** Where the JSON string opening at `start` ends, past its closing quote, or -1 when it is malformed. */
 const jsonStringEnd = (text: string, start: number): number => {
   for (let at = start + 1; at < text.length; at += 1) {
     const code = text.charCodeAt(at);
@@ -116,7 +75,6 @@ const jsonStringEnd = (text: string, start: number): number => {
   return -1;
 };
 
-/** Where the JSON string, number or literal starting at `start` ends, or -1 when none does. */
 const jsonScalarEnd = (text: string, start: number): number => {
   if (text.charCodeAt(start) === 0x22) return jsonStringEnd(text, start);
   for (const literal of ["true", "false", "null"])
@@ -125,17 +83,13 @@ const jsonScalarEnd = (text: string, start: number): number => {
   return JSON_NUMBER.test(text) ? JSON_NUMBER.lastIndex : -1;
 };
 
-/** How far a JSON text has been read: what may come next, and the containers still open. */
 interface JsonScan {
   expect: "value" | "key" | "colon" | "after";
-  /** The innermost container was just opened, so it may close at once. */
   empty: boolean;
-  /** Each open container's opening bracket, innermost at `depth - 1`. */
   open: Uint8Array;
   depth: number;
 }
 
-/** Open a container, growing the brackets held as it nests deeper. */
 const openJson = (scan: JsonScan, bracket: number): void => {
   if (scan.depth === scan.open.length) {
     const grown = new Uint8Array(scan.open.length * 2);
@@ -148,7 +102,6 @@ const openJson = (scan: JsonScan, bracket: number): void => {
   scan.empty = true;
 };
 
-/** Read one bracket, comma or colon into the scan; false when the text cannot hold it there. */
 const jsonPunctuation = (scan: JsonScan, char: string): boolean => {
   const code = char.charCodeAt(0);
   const inner = scan.depth > 0 ? scan.open[scan.depth - 1] : undefined;
@@ -160,7 +113,6 @@ const jsonPunctuation = (scan: JsonScan, char: string): boolean => {
       return true;
     case "]":
     case "}":
-      // A closing bracket's code is its opening's plus two.
       if ((scan.expect !== "after" && !scan.empty) || inner !== code - 2)
         return false;
       scan.depth -= 1;
@@ -179,7 +131,6 @@ const jsonPunctuation = (scan: JsonScan, char: string): boolean => {
   return true;
 };
 
-/** Read a string, number or literal into the scan; false when the text cannot hold it there. */
 const jsonScalar = (scan: JsonScan, string: boolean): boolean => {
   if (scan.expect === "value") scan.expect = "after";
   else if (string && scan.expect === "key") scan.expect = "colon";
@@ -188,12 +139,7 @@ const jsonScalar = (scan: JsonScan, string: boolean): boolean => {
   return true;
 };
 
-/**
- * Whether text is one JSON value as `JSON.parse` reads it, checked a token at
- * a time without building the value: it holds a byte per open container, so
- * text too large to parse into a view is still told apart from other text.
- */
-export const isJsonText = (text: string): boolean => {
+const isJsonText = (text: string): boolean => {
   const scan: JsonScan = {
     expect: "value",
     empty: false,
@@ -214,126 +160,182 @@ export const isJsonText = (text: string): boolean => {
   return scan.expect === "after" && scan.depth === 0;
 };
 
-/** Whether a file's name or leading text marks it as JSON, which it is if it parses. */
+export function* jsonStringChunks(
+  text: string,
+  chunkSize = 8192,
+): Generator<{ readonly text: string; readonly first: boolean }> {
+  if (!isJsonText(text)) return;
+  for (let at = 0; at < text.length;) {
+    if (text.charAt(at) !== '"') {
+      at += 1;
+      continue;
+    }
+    const end = jsonStringEnd(text, at);
+    if (end < 0) return;
+    let start = at + 1;
+    let first = true;
+    while (start < end - 1) {
+      let next = start;
+      while (next < end - 1 && next - start < chunkSize) {
+        if (text.charAt(next) === "\\")
+          next += text.charAt(next + 1) === "u" ? 6 : 2;
+        else next += 1;
+      }
+      yield {
+        text: JSON.parse(`"${text.slice(start, next)}"`) as string,
+        first,
+      };
+      first = false;
+      start = next;
+    }
+    at = end;
+  }
+}
+
 const namedJson = (path: string, trimmed: string): boolean =>
   path.toLowerCase().endsWith(".json") || /^[[{]/u.test(trimmed);
 
-/** Whether a file's name or XML declaration marks it as XML, which it is if it parses. */
 const namedXml = (path: string, trimmed: string): boolean =>
   XML_EXTENSIONS.test(path) || trimmed.startsWith("<?xml");
 
-/**
- * Whether decoded text is JSON or XML as `detectStateFormat` reads it, told
- * by syntax alone so no value or document is built: JSON a token at a time
- * and XML by its well-formedness pass, each holding only what is open.
- */
+const doctypeBoundary = (text: string): number | "subset" | undefined => {
+  const declared = /^(?:<\?xml[^>]*>\s*)?<!DOCTYPE\b/u.exec(text);
+  if (declared === null) return undefined;
+  let quote = "";
+  for (let index = declared[0].length; index < text.length; index += 1) {
+    const character = text[index] ?? "";
+    if (quote !== "") {
+      if (character === quote) quote = "";
+      continue;
+    }
+    if (character === '"' || character === "'") quote = character;
+    else if (character === "[") return "subset";
+    else if (character === ">") return index;
+  }
+  return undefined;
+};
+
+const opensElement = (trimmed: string): boolean => {
+  if (!trimmed.startsWith("<!DOCTYPE") && opensLikeXml(trimmed)) return true;
+  const boundary = doctypeBoundary(trimmed);
+  return (
+    typeof boundary === "number" &&
+    opensLikeXml(trimmed.slice(boundary + 1).trimStart())
+  );
+};
+
+export const doctypeHasInternalSubset = (opening: string): boolean =>
+  doctypeBoundary(opening) === "subset";
+
 export const textSyntaxFormat = (
   path: string,
   text: string,
 ): "json" | "xml" | "text" => {
   const trimmed = text.trimStart();
   if (namedJson(path, trimmed) && isJsonText(text)) return "json";
-  if (namedXml(path, trimmed) && isWellFormedXml(text, XML_POLICY))
+  if (
+    (namedXml(path, trimmed) || opensElement(trimmed)) &&
+    isWellFormedXml(text, { doctype: "external" })
+  )
     return "xml";
   return "text";
 };
 
-/** Pick the reader for one retained file from its leading bytes and name. */
+const LATIN1_DECODER = new TextDecoder("latin1");
+
 export const detectStateFormat = (
   path: string,
   bytes: Uint8Array,
+  policy: DesktopViewPolicy = DESKTOP_VIEW_DEFAULTS,
 ): DesktopStateFormat => {
-  const header = new TextDecoder("latin1").decode(bytes.subarray(0, 16));
-  if (header === SQLITE_HEADER) return "sqlite";
+  if (hasSqliteHeader(bytes)) return "sqlite";
+  const header = LATIN1_DECODER.decode(bytes.subarray(0, 16));
   if (header.startsWith(GVDB_HEADER)) return "dconf";
-  if (header.startsWith(ZIP_HEADER)) return "zip";
+  if (
+    hasZipLocalHeader(bytes) ||
+    (bytes.length >= ZIP_EOCD_BYTES && hasZipSignature(bytes))
+  )
+    return "zip";
   const text = decodeStateText(bytes);
   if (text === undefined) return "binary";
   const trimmed = text.trimStart();
   if (
     namedJson(path, trimmed) &&
-    // JSON too large for a view is told apart without building its value.
-    (bytes.length > MAX_PARSED_VIEW_BYTES
+    (bytes.length > policy.parsed_bytes
       ? isJsonText(text)
       : safeParseJson(text).ok)
   )
     return "json";
-  if (namedXml(path, trimmed))
-    return parseXmlDocument(text, XML_POLICY).ok ? "xml" : "text";
+  if (namedXml(path, trimmed) || opensElement(trimmed))
+    return isWellFormedXml(text, XML_POLICY) ? "xml" : "text";
   return isKeyfile(text) ? "keyfile" : "text";
 };
 
-/** An object's own values one at a time, without copying them into an array. */
-function* ownValues(record: Record<string, JsonValue>): Generator<JsonValue> {
-  for (const key in record)
-    if (Object.hasOwn(record, key)) yield record[key] ?? null;
-}
-
-/**
- * Whether a parsed JSON value nests deeper than a limit, checked without
- * recursion: a value's depth is the number of levels open above it, each
- * walked by one iterator, so no container's members are copied or queued.
- */
-export const deeperThan = (root: JsonValue, limit: number): boolean => {
-  const levels: Iterator<JsonValue>[] = [[root].values()];
-  for (let level = levels.at(-1); level !== undefined; level = levels.at(-1)) {
-    const next = level.next();
-    if (next.done === true) levels.pop();
-    else if (levels.length - 1 > limit) return true;
-    else if (Array.isArray(next.value)) levels.push(next.value.values());
-    else if (typeof next.value === "object" && next.value !== null)
-      levels.push(ownValues(next.value));
-  }
-  return false;
-};
-
-/** A JSON file's value, refused when a number would be rounded or it nests too deeply. */
-export const jsonView = (text: string): Result<JsonValue, string> => {
+const jsonView = (
+  text: string,
+  policy: DesktopViewPolicy,
+): Result<JsonValue, string> => {
+  const tooDeep = `nested deeper than the ${String(policy.json_depth)} levels a JSON view keeps`;
   let rounded = false;
   const parsed = safeParseJson(text, (_key, value, context) => {
     if (typeof value === "number" && !isExactJsonNumber(value, context?.source))
       rounded = true;
     return value;
   });
-  if (!parsed.ok) return err(parsed.error);
+  if (!parsed.ok) {
+    if (hostRangeErrorKind(parsed.cause) === "stack-overflow") {
+      const structure = safeParseJson(text);
+      if (
+        structure.ok &&
+        jsonValueExceedsDepth(structure.value as JsonValue, policy.json_depth)
+      )
+        return err(tooDeep);
+    }
+    return parsed;
+  }
   if (rounded)
     return err(
       "a number in it cannot be read exactly, such as an integer above 2^53",
     );
   const value = parsed.value as JsonValue;
-  return deeperThan(value, MAX_JSON_VIEW_DEPTH)
-    ? err(
-        `nested deeper than the ${String(MAX_JSON_VIEW_DEPTH)} levels a JSON view keeps`,
-      )
+  return jsonValueExceedsDepth(value, policy.json_depth)
+    ? err(tooDeep)
     : ok(value);
 };
 
-/** A text file as lines, bounded. */
-export const textView = (text: string): JsonValue => {
-  const lines = text.split(/\r?\n/u);
-  if (lines.at(-1) === "") lines.pop();
+export const textView = (
+  text: string,
+  policy: DesktopViewPolicy = DESKTOP_VIEW_DEFAULTS,
+): JsonValue => {
+  const lines: string[] = [];
+  let lineCount = 0;
+  let start = 0;
+  for (const delimiter of text.matchAll(desktopLineBreak)) {
+    if (lines.length < policy.text_lines)
+      lines.push(text.slice(start, delimiter.index));
+    lineCount += 1;
+    start = delimiter.index + delimiter[0].length;
+  }
+  if (start < text.length) {
+    if (lines.length < policy.text_lines) lines.push(text.slice(start));
+    lineCount += 1;
+  }
   return {
-    lines: lines.slice(0, MAX_TEXT_LINES),
-    line_count: lines.length,
-    truncated: lines.length > MAX_TEXT_LINES,
+    lines,
+    line_count: lineCount,
+    truncated: lineCount > policy.text_lines,
   };
 };
 
-/** A dictionary without inherited properties, so captured keys such as `__proto__` stay plain data. */
 export const plainRecord = <Value>(): Record<string, Value> =>
   Object.create(null) as Record<string, Value>;
 
-/**
- * An INI-style key file (desktop entries, GLib key files, `dconf dump`) as
- * groups of string values. Keys before the first group sit in group "".
- */
 export const keyfileView = (
   text: string,
 ): Record<string, Record<string, string>> => {
   const groups = plainRecord<Record<string, string>>();
   let group = "";
-  for (const raw of text.split(/\r?\n/u)) {
-    const line = keyfileLine(raw);
+  for (const line of keyfileLines(text)) {
     if (line.kind === "group") {
       group = line.name;
       groups[group] ??= plainRecord();
@@ -348,24 +350,16 @@ interface XmlBudget {
   truncated: boolean;
 }
 
-/** What a node's parent establishes about whitespace, computed once per element. */
 interface XmlScope {
-  /** `xml:space="preserve"` applies. */
   readonly preserve: boolean;
-  /**
-   * The parent holds child elements and no text but whitespace, so whitespace-only
-   * text between them is formatting; in mixed content, text beside elements, it is text.
-   */
   readonly elementContent: boolean;
 }
 
-/** XML's whitespace: space, tab, carriage return and line feed, not Unicode's wider set. */
 const XML_WHITESPACE = /^[ \t\r\n]*$/u;
 
 const isTextNode = (node: Node): boolean =>
   node.nodeType === node.TEXT_NODE || node.nodeType === node.CDATA_SECTION_NODE;
 
-/** Whether an element holds child elements and no text but whitespace beside them. */
 const holdsElementContent = (element: Element): boolean => {
   let elements = false;
   for (
@@ -384,8 +378,9 @@ const xmlNode = (
   depth: number,
   budget: XmlBudget,
   scope: XmlScope,
+  policy: DesktopViewPolicy,
 ): JsonValue | undefined => {
-  if (budget.remaining <= 0 || depth > MAX_XML_DEPTH) {
+  if (budget.remaining <= 0 || depth > policy.xml_depth) {
     budget.truncated = true;
     return undefined;
   }
@@ -415,7 +410,7 @@ const xmlNode = (
     child !== null;
     child = child.nextSibling
   ) {
-    const value = xmlNode(child, depth + 1, budget, inner);
+    const value = xmlNode(child, depth + 1, budget, inner, policy);
     if (value !== undefined) children.push(value);
   }
   return { name: element.tagName, attributes, children };
@@ -426,15 +421,24 @@ const xmlNode = (
  * is recorded as `doctype`, its DTD never read; one with an internal subset is
  * refused, as is a reference to any entity but XML's five.
  */
-export const xmlView = (text: string): JsonValue | undefined => {
+export const xmlView = (
+  text: string,
+  policy: DesktopViewPolicy = DESKTOP_VIEW_DEFAULTS,
+): JsonValue | undefined => {
   const parsed = parseXmlDocument(text, XML_POLICY);
   const root = parsed.ok ? parsed.value.documentElement : null;
   if (!parsed.ok || root === null) return undefined;
-  const budget: XmlBudget = { remaining: MAX_XML_NODES, truncated: false };
-  const tree = xmlNode(root, 0, budget, {
-    preserve: false,
-    elementContent: false,
-  });
+  const budget: XmlBudget = { remaining: policy.xml_nodes, truncated: false };
+  const tree = xmlNode(
+    root,
+    0,
+    budget,
+    {
+      preserve: false,
+      elementContent: false,
+    },
+    policy,
+  );
   if (tree === undefined) return undefined;
   const doctype = declaredDocumentType(parsed.value);
   return {
@@ -452,10 +456,8 @@ export const xmlView = (text: string): JsonValue | undefined => {
   };
 };
 
-/** Formats read from a file's bytes alone, without a tool or worker. */
 export type TextualStateFormat = "text" | "json" | "keyfile" | "xml";
 
-/** Whether a format is one of the text formats, read as UTF-8. */
 export const isTextualFormat = (
   format: string | null,
 ): format is TextualStateFormat =>
@@ -464,28 +466,28 @@ export const isTextualFormat = (
   format === "keyfile" ||
   format === "xml";
 
-/** A text, JSON, key file or XML file's view, or why it has none. */
 export const textualView = (
   format: TextualStateFormat,
   bytes: Uint8Array,
+  policy: DesktopViewPolicy = DESKTOP_VIEW_DEFAULTS,
 ): Result<JsonValue, string> => {
   if (
     (format === "json" || format === "keyfile") &&
-    bytes.length > MAX_PARSED_VIEW_BYTES
+    bytes.length > policy.parsed_bytes
   )
     return err(
-      `larger than the ${String(MAX_PARSED_VIEW_BYTES / MIB)} MiB limit for JSON and key file views`,
+      `larger than the ${desktopViewByteDisplay(policy.parsed_bytes)} limit for JSON and key file views`,
     );
   const text = decodeStateText(bytes) ?? "";
   switch (format) {
     case "text":
-      return ok(textView(text));
+      return ok(textView(text, policy));
     case "json":
-      return jsonView(text);
+      return jsonView(text, policy);
     case "keyfile":
       return ok({ groups: keyfileView(text) });
     case "xml": {
-      const tree = xmlView(text);
+      const tree = xmlView(text, policy);
       return tree === undefined
         ? err("not well-formed XML, or its DOCTYPE has an internal subset")
         : ok(tree);

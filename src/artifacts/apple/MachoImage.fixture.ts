@@ -1,21 +1,6 @@
-/** Little-endian Mach-O images and FAT containers built field by field for tests. */
+import { LC } from "../../domain/apple/machoLoadCommandCodes.js";
 
-export const LC = {
-  LOAD_DYLIB: 0xc,
-  ID_DYLIB: 0xd,
-  LOAD_WEAK_DYLIB: 0x80000018,
-  REEXPORT_DYLIB: 0x8000001f,
-  LAZY_LOAD_DYLIB: 0x20,
-  LOAD_UPWARD_DYLIB: 0x80000023,
-  RPATH: 0x8000001c,
-  DYLD_ENVIRONMENT: 0x27,
-  CODE_SIGNATURE: 0x1d,
-  BUILD_VERSION: 0x32,
-  VERSION_MIN_MACOSX: 0x24,
-  VERSION_MIN_IPHONEOS: 0x25,
-  VERSION_MIN_TVOS: 0x2f,
-  VERSION_MIN_WATCHOS: 0x30,
-} as const;
+export { LC };
 
 export const CPU = {
   i386: { type: 7, subtype: 3 },
@@ -29,7 +14,6 @@ export const FILE_TYPE = { execute: 2, dylib: 6, bundle: 8 } as const;
 
 const encoder = new TextEncoder();
 
-/** One load command with a NUL-terminated string at `nameOffset`, padded to 8 bytes. */
 const commandWithString = (
   command: number,
   fields: readonly number[],
@@ -48,7 +32,6 @@ const commandWithString = (
   return bytes;
 };
 
-/** Classic `dylib_command`: timestamp, current and compatibility versions. */
 export const dylibCommand = (
   command: number,
   name: string,
@@ -60,7 +43,6 @@ export const dylibCommand = (
     name,
   );
 
-/** `dylib_use_command`: marker, versions and `DYLIB_USE_*` flags. */
 export const dylibUseCommand = (
   command: number,
   name: string,
@@ -82,7 +64,6 @@ export const codeSignatureCommand = (): Uint8Array => {
   return bytes;
 };
 
-/** `build_version_command` carrying the producer's raw platform number. */
 export const buildVersionCommand = (platform: number): Uint8Array => {
   const bytes = new Uint8Array(24);
   const view = new DataView(bytes.buffer);
@@ -92,7 +73,6 @@ export const buildVersionCommand = (platform: number): Uint8Array => {
   return bytes;
 };
 
-/** `version_min_command` carrying `LC_VERSION_MIN_*` semantics. */
 export const versionMinCommand = (command: number): Uint8Array => {
   const bytes = new Uint8Array(16);
   const view = new DataView(bytes.buffer);
@@ -102,7 +82,6 @@ export const versionMinCommand = (command: number): Uint8Array => {
   return bytes;
 };
 
-/** A 64-bit (or 32-bit) little-endian Mach-O image made of the given commands. */
 export const machoImage = (options: {
   readonly cpu?: { readonly type: number; readonly subtype: number };
   readonly fileType?: number;
@@ -130,14 +109,6 @@ export const machoImage = (options: {
   return bytes;
 };
 
-/**
- * Little-endian `LC_LAZY_LOAD_DYLIB_INFO` (0x3a) payload.
- * The 24-byte header is load-path offset, flag image offset, flags,
- * pointer format, chain-start image offset, symbol count, and the
- * symbol-offset array offset. Strings are NUL-terminated and the payload
- * is padded to 8 bytes, matching a one-symbol `@rpath/libl.dylib` payload
- * of 56 bytes.
- */
 export const lazyLoadDylibInfoPayload = (options: {
   readonly path: string;
   readonly symbols?: readonly string[];
@@ -176,11 +147,6 @@ export const lazyLoadDylibInfoPayload = (options: {
   return payload;
 };
 
-/**
- * Place one `LC_LAZY_LOAD_DYLIB_INFO` command among the other commands and
- * append its payload after the image. `dataoff` is relative to this slice.
- */
-/** `LC_SEGMENT` or `LC_SEGMENT_64` with a name and VM range, and no sections. */
 export const segmentCommand = (options: {
   readonly name: string;
   readonly vmaddr: bigint;
@@ -203,7 +169,6 @@ export const segmentCommand = (options: {
   return bytes;
 };
 
-/** 16-byte `LC_LAZY_LOAD_DYLIB_INFO` pointing at a slice-relative payload. */
 export const lazyLoadDylibInfoCommand = (
   dataOffset: number,
   dataSize: number,
@@ -254,7 +219,6 @@ export const machoImageWithLazyLoadDylibInfo = (options: {
   return out;
 };
 
-/** Thin Mach-O with one unknown command, for width and command-size regressions. */
 export const machoImageWithUnknownCommand = (
   wide: boolean,
   commandSize: number,
@@ -270,10 +234,6 @@ export const machoImageWithUnknownCommand = (
   });
 };
 
-/**
- * A FAT container whose slices start on 4 KiB boundaries. Headers are
- * big-endian unless `littleEndian` selects the swapped FAT_CIGAM magics.
- */
 export const fatImage = (
   slices: readonly {
     readonly cpu: { readonly type: number; readonly subtype: number };
@@ -284,10 +244,12 @@ export const fatImage = (
 ): Uint8Array => {
   const entrySize = wide ? 32 : 20;
   const offsets: number[] = [];
-  let end = 4096;
+  let next = 4096;
+  let end = next;
   for (const slice of slices) {
-    offsets.push(end);
-    end += Math.ceil(slice.bytes.length / 4096) * 4096;
+    offsets.push(next);
+    end = next + slice.bytes.length;
+    next += Math.ceil(slice.bytes.length / 4096) * 4096;
   }
   const bytes = new Uint8Array(end);
   const view = new DataView(bytes.buffer);
@@ -312,7 +274,26 @@ export const fatImage = (
   return bytes;
 };
 
-/** A minimal BSD ar archive containing one inert member for container tests. */
+export const fatSliceRange = (
+  fat: Uint8Array,
+  index: number,
+): { readonly offset: number; readonly size: number } => {
+  const view = new DataView(fat.buffer, fat.byteOffset, fat.byteLength);
+  const magic = view.getUint32(0, false);
+  const littleEndian = magic === 0xbebafeca || magic === 0xbfbafeca;
+  const wide = magic === 0xcafebabf || magic === 0xbfbafeca;
+  const base = 8 + index * (wide ? 32 : 20);
+  return wide
+    ? {
+        offset: Number(view.getBigUint64(base + 8, littleEndian)),
+        size: Number(view.getBigUint64(base + 16, littleEndian)),
+      }
+    : {
+        offset: view.getUint32(base + 8, littleEndian),
+        size: view.getUint32(base + 12, littleEndian),
+      };
+};
+
 export const arArchive = (memberName = "fixture.o"): Uint8Array => {
   const name = `${memberName}/`.slice(0, 16).padEnd(16, " ");
   const header = [
@@ -331,7 +312,6 @@ export const arArchive = (memberName = "fixture.o"): Uint8Array => {
   return bytes;
 };
 
-/** In-memory `ReadAt` over one buffer. */
 export const readerOf =
   (bytes: Uint8Array) =>
   (offset: number, length: number): Promise<Uint8Array> =>

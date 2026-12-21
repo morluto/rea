@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
+import { uniqueSortedBy } from "../canonicalOrdering.js";
 import { logicalPathEscapesRoot } from "../artifactIdentity.js";
 import { evidenceSchema } from "../evidence.js";
 import type { EvidenceRequestFrameInput } from "../evidenceInputContract.js";
@@ -8,10 +8,10 @@ import { javascriptRuntimeUnresolvedLocationSchema } from "./javascriptRuntimeOb
 import { javascriptApplicationGraphSchema } from "./javascriptApplicationGraph.js";
 import { digestSchema, prefixedDigestSchema } from "../digests.js";
 import { urlDeclaresQueryOrFragment } from "../urlComponents.js";
+import { nonEmptyTextSchema } from "../textSchemas.js";
 
 const evidenceIdSchema = prefixedDigestSchema("ev");
 const nodeIdSchema = prefixedDigestSchema("jag_node");
-const boundedTextSchema = z.string().min(1);
 const safePrefixSchema = z
   .string()
   .refine(
@@ -46,7 +46,6 @@ const normalizeRuntimeUrlPrefix = (value: string): string | null => {
   try {
     url = new URL(value);
   } catch (cause: unknown) {
-    // Invalid input is represented by the null return.
     void cause;
     return null;
   }
@@ -61,7 +60,6 @@ const normalizeRuntimeUrlPrefix = (value: string): string | null => {
   return url.href;
 };
 
-/** Caller-declared translation from an authorized runtime location to a layer. */
 const runtimeLocationMappingSchema = z.discriminatedUnion("kind", [
   runtimeFileMappingSchema,
   runtimeUrlMappingSchema,
@@ -73,21 +71,9 @@ const staticLayerSchema = z.strictObject({
   analysis: evidenceSchema,
   runtime_mappings: z
     .array(runtimeLocationMappingSchema)
-    .overwrite(normalizeRuntimeMappings)
+    .overwrite((mappings) => uniqueSortedBy(mappings, runtimeMappingKey))
     .default([]),
 });
-
-function normalizeRuntimeMappings(
-  mappings: RuntimeLocationMapping[],
-): RuntimeLocationMapping[] {
-  return [
-    ...new Map(
-      mappings.map((mapping) => [runtimeMappingKey(mapping), mapping]),
-    ).values(),
-  ].sort((left, right) =>
-    compareUnicodeCodePoints(runtimeMappingKey(left), runtimeMappingKey(right)),
-  );
-}
 
 function runtimeMappingKey(mapping: RuntimeLocationMapping): string {
   return mapping.kind === "file-root"
@@ -134,7 +120,6 @@ const validateReconciliationIdentities = (
     });
 };
 
-/** Verify layer roles and source uniqueness without copying retained payloads. */
 export const runtimeReconciliationIdentitiesSchema = z
   .object({
     static_layers: z.array(
@@ -147,7 +132,6 @@ export const runtimeReconciliationIdentitiesSchema = z
   })
   .superRefine(validateReconciliationIdentities);
 
-/** Evidence-backed static layers and passive captures to reconcile. */
 export const reconcileJavaScriptRuntimeInputSchema = z
   .strictObject({
     static_layers: z.array(staticLayerSchema).min(1),
@@ -171,7 +155,7 @@ const captureSummarySchema = z.strictObject({
   capture_sha256: digestSchema,
   kind: z.enum(["browser", "electron", "v8-inspector", "electron-active"]),
   target_node_id: nodeIdSchema,
-  target_key: boundedTextSchema,
+  target_key: nonEmptyTextSchema,
   target_location: z
     .string()
     .min(1)
@@ -220,7 +204,7 @@ const reconciliationItemShape = {
     }),
   ),
 };
-const reconciliationItemSchema = z.union([
+const reconciliationItemSchema = z.discriminatedUnion("status", [
   z.strictObject({
     ...reconciliationItemShape,
     static_layer_id: prefixedDigestSchema("jrl"),
@@ -256,7 +240,6 @@ const staticLoadStateSchema = z.strictObject({
   ]),
 });
 
-/** Deterministic static/passive-runtime reconciliation with a combined JAG. */
 export const javascriptRuntimeReconciliationResultSchema = z.strictObject({
   reconciliation_id: prefixedDigestSchema("jrr"),
   static_layers: z.array(layerSummarySchema).min(1),
@@ -282,10 +265,15 @@ export const javascriptRuntimeReconciliationResultSchema = z.strictObject({
     used_for_primary_matching: z.literal(false),
     static_layer_count: z.int().min(0),
     runtime_script_declarations: z.int().min(0),
-    limitation: boundedTextSchema,
+    limitation: nonEmptyTextSchema,
   }),
   coverage: z.strictObject({
-    status: z.enum(["complete-within-inputs", "partial", "truncated"]),
+    status: z.enum([
+      "complete-within-inputs",
+      "partial",
+      "truncated",
+      "unknown",
+    ]),
     truncated: z.boolean(),
     omitted_runtime_entities: z.int().min(0),
     omitted_reconciliation_items: z.int().min(0),
@@ -293,13 +281,12 @@ export const javascriptRuntimeReconciliationResultSchema = z.strictObject({
     omitted_graph_items: z.int().min(0),
   }),
   evidence_links: z.array(evidenceIdSchema).min(2),
-  limitations: z.array(boundedTextSchema),
+  limitations: z.array(nonEmptyTextSchema),
 });
 
 export type ReconcileJavaScriptRuntimeInput = z.infer<
   typeof reconcileJavaScriptRuntimeInputSchema
 >;
-/** Admitted ordinary request facts; each source still needs owner authentication. */
 export type ReconcileJavaScriptRuntimeFrame =
   EvidenceRequestFrameInput<ReconcileJavaScriptRuntimeInput>;
 export type JavaScriptRuntimeReconciliationResult = z.infer<

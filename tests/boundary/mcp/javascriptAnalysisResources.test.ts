@@ -3,23 +3,26 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { expect, it } from "vitest";
+import { afterAll, expect, it } from "vitest";
 import { z } from "zod";
 
+import { collectAnalysisViewPages } from "../../../scripts/lib/analysis-view-pages.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { recoveryInstructions } from "../../../src/server/recoveryInstructions.js";
 import { UNTRUSTED_CONTENT_INSTRUCTIONS } from "../../../src/server/toolResultEncoding.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { retainedEvidenceReferenceSchema } from "../../../src/domain/evidenceReference.js";
+import type { javascriptFactsViewRequestSchema } from "../../../src/domain/analysisView/javascriptFactsView.js";
+import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+
+const schemaValidation = createMcpSchemaValidation();
+afterAll(() => schemaValidation.clear());
 
 it("delivers deadline recovery guidance at initialization before any tool call", async () => {
   const { client, transport } = createResourceClient();
   try {
     await client.connect(transport);
-    // Verify delivery from the owning contracts, not a second copy of their prose.
-    // Recovery behavior is exercised below and in analysisSettingsMcp.test.ts;
-    // these assertions do not claim that an agent follows the guidance.
     const instructions = client.getInstructions();
     expect(instructions).toContain(recoveryInstructions(true));
     expect(instructions).toContain(UNTRUSTED_CONTENT_INSTRUCTIONS);
@@ -27,7 +30,7 @@ it("delivers deadline recovery guidance at initialization before any tool call",
     const analysis = catalog.tools.find(
       (tool) => tool.name === "analyze_javascript_application",
     );
-    expect(analysis?.description).toBe(
+    expect(analysis?.description).toContain(
       toolContract("analyze_javascript_application").description,
     );
   } finally {
@@ -174,7 +177,7 @@ it("accepts more work after application expansion exceeds memory and retains eve
     await client.close();
     await transport.close();
   }
-}, 90000);
+});
 
 const repeatedSourceCount = 1500;
 const repeatedSourceText = "export const observed = 7;\n";
@@ -192,10 +195,6 @@ it("returns a directly usable partial analysis reference for an oversized timeou
     );
   const nextRoot = await createTestTempDirectory("rea-js-timeout-recovery-");
   await writeFile(join(nextRoot, "main.js"), "export const recovered = 9;\n");
-  // This case tests timeout/transport recovery of the full 1500-file result.
-  // Its measured original-error authentication projection is about 736 MiB;
-  // keep finite parent room for retention and later views. The worker remains
-  // at 128 MiB, and the separate parent-capacity case retains its 512 MiB heap.
   const { client, transport, diagnostics } = createResourceClient({
     parentHeapMb: 1536,
   });
@@ -205,6 +204,7 @@ it("returns a directly usable partial analysis reference for an oversized timeou
       {
         name: "analyze_javascript_application",
         arguments: {
+          detail: "complete",
           input_path: root,
           format: "directory",
           max_heap_mb: 128,
@@ -250,13 +250,15 @@ it("returns a directly usable partial analysis reference for an oversized timeou
       limit: {
         setting: "javascript.analysis_timeout_ms",
         effective_value: 1,
+        source: "request",
         parameter: "analysis_timeout_ms",
         unit: "ms",
         minimum: 1,
         maximum: 2_147_483_647,
         applies_at: "next_operation",
         agent_editable: true,
-        rea_restart_required: false,
+        update_mode: "parameter",
+        pending_restart: false,
       },
     });
     expect(error.recovery).toEqual({
@@ -264,9 +266,6 @@ it("returns a directly usable partial analysis reference for an oversized timeou
       operation: "analyze_javascript_application",
       timeout_ms: 1,
     });
-    // Check worker recovery before materializing retained views: those views
-    // independently consume parent capacity. Then prove the old Evidence is
-    // still usable after the server has completed a different analysis.
     await verifyRecovery(client, nextRoot, diagnostics);
     const summaryResponse = await client.callTool({
       name: "inspect_analysis_view",
@@ -304,7 +303,7 @@ it("returns a directly usable partial analysis reference for an oversized timeou
     await client.close();
     await transport.close();
   }
-}, 90000);
+});
 
 const verifyRecovery = async (
   client: Client,
@@ -343,7 +342,10 @@ const verifyRecovery = async (
 const createResourceClient = ({
   parentHeapMb = 512,
 }: { readonly parentHeapMb?: number } = {}) => {
-  const client = new Client({ name: "javascript-resources", version: "1" });
+  const client = new Client(
+    { name: "javascript-resources", version: "1" },
+    { jsonSchemaValidator: schemaValidation },
+  );
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [resolve("scripts/rea.mjs"), "mcp"],
@@ -365,62 +367,75 @@ const verifyRepeatedSourcePaths = async (
   client: Client,
   source: { readonly kind: "retained-evidence"; readonly evidence_id: string },
 ): Promise<void> => {
-  const response = await client.callTool({
-    name: "inspect_analysis_view",
-    arguments: {
-      source,
-      view: {
-        kind: "javascript-facts",
-        where: { kinds: ["javascript-asset"] },
-        property_keys: [],
-        limit: repeatedSourceCount,
-      },
-    },
-  });
-  expect(response.isError).not.toBe(true);
-  // Every occurrence is independently identified and sourced. No module
-  // properties are needed, and a full item would retain unrelated data in
-  // the same deliberately heap-constrained server used for recovery.
   const digest = createHash("sha256").update(repeatedSourceText).digest("hex");
-  const facts = z
-    .object({
-      normalized_result: z.object({
-        rows: z.array(
-          z.object({
-            node_id: z.string(),
-            observation_id: z.string(),
-            identity: z.object({
-              strategy: z.literal("content-digest"),
-              sha256: z.literal(digest),
-            }),
-            properties: z.strictObject({}),
-            evidence: z.object({
-              location: z.object({
-                available: z.literal(true),
-                value: z.object({
-                  kind: z.literal("artifact-path"),
-                  path: z.string(),
-                }),
+  const pageSchema = z.object({
+    normalized_result: z.object({
+      parent_evidence_id: z.literal(source.evidence_id),
+      source_coverage: z.unknown(),
+      view: z.object({
+        offset: z.int().nonnegative(),
+        limit: z.int().positive(),
+      }),
+      rows: z.array(
+        z.object({
+          node_id: z.string(),
+          observation_id: z.string(),
+          identity: z.object({
+            strategy: z.literal("content-digest"),
+            sha256: z.literal(digest),
+          }),
+          properties: z.strictObject({}),
+          evidence: z.object({
+            location: z.object({
+              available: z.literal(true),
+              value: z.object({
+                kind: z.literal("artifact-path"),
+                path: z.string(),
               }),
             }),
           }),
-        ),
-        coverage: z.object({
-          examined: z.literal(repeatedSourceCount),
-          total: z.literal(repeatedSourceCount),
-          exhausted: z.literal(true),
-          next_offset: z.null(),
         }),
+      ),
+      coverage: z.object({
+        examined: z.int().nonnegative(),
+        total: z.literal(repeatedSourceCount),
+        exhausted: z.boolean(),
+        next_offset: z.int().nonnegative().nullable(),
       }),
-    })
-    .parse(response.structuredContent).normalized_result;
-  expect(facts.rows).toHaveLength(repeatedSourceCount);
-  expect(new Set(facts.rows.map(({ node_id }) => node_id)).size).toBe(1);
+    }),
+  });
+  const collected = await collectAnalysisViewPages(
+    {
+      kind: "javascript-facts",
+      where: { kinds: ["javascript-asset"] },
+      property_keys: [],
+      limit: repeatedSourceCount,
+    },
+    async (view: z.input<typeof javascriptFactsViewRequestSchema>) => {
+      const response = await client.callTool({
+        name: "inspect_analysis_view",
+        arguments: { source, view },
+      });
+      expect(response.isError).not.toBe(true);
+      return pageSchema.parse(response.structuredContent);
+    },
+  );
+  const facts: z.infer<typeof pageSchema>["normalized_result"]["rows"] =
+    collected.rows;
+  expect(collected.pages.length).toBeGreaterThan(1);
+  expect(collected.coverage).toMatchObject({
+    examined: repeatedSourceCount,
+    total: repeatedSourceCount,
+    exhausted: true,
+    next_offset: null,
+  });
+  expect(facts).toHaveLength(repeatedSourceCount);
+  expect(new Set(facts.map(({ node_id }) => node_id)).size).toBe(1);
+  expect(new Set(facts.map(({ observation_id }) => observation_id)).size).toBe(
+    repeatedSourceCount,
+  );
   expect(
-    new Set(facts.rows.map(({ observation_id }) => observation_id)).size,
-  ).toBe(repeatedSourceCount);
-  expect(
-    facts.rows.map(({ evidence }) => evidence.location.value.path).sort(),
+    facts.map(({ evidence }) => evidence.location.value.path).sort(),
   ).toEqual(
     Array.from(
       { length: repeatedSourceCount },

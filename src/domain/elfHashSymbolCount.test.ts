@@ -1,7 +1,9 @@
 import { expect, it } from "vitest";
 import {
   readElfGnuHashSymbolCount,
+  readElfGnuHashSymbolCountSteps,
   readElfHashSymbolCount,
+  readElfHashSymbolCountSteps,
   type ElfGnuHashCountWalk,
   type ElfHashWordReader,
 } from "./elfHashSymbolCount.js";
@@ -19,7 +21,6 @@ const finish = (walk: ElfGnuHashCountWalk) => {
     if (step.done === true) return step.value;
 };
 
-/** nbuckets, symoffset, bloom words, shift, one 8-byte bloom word, buckets, chain. */
 const gnuTable = (
   buckets: readonly number[],
   chain: readonly number[],
@@ -31,14 +32,44 @@ it("reads nchain from a complete DT_HASH table", () => {
   expect(readElfHashSymbolCount(words([1]))).toEqual(
     err({
       kind: "malformed",
-      message: "DT_HASH header is outside the image",
+      message: expect.stringMatching(/DT_HASH header.*outside/iu),
     }),
   );
   expect(readElfHashSymbolCount(words([1, 3, 0]))).toEqual(
-    err({ kind: "malformed", message: "DT_HASH table is outside the image" }),
+    err({
+      kind: "malformed",
+      message: expect.stringMatching(/DT_HASH table.*outside/iu),
+    }),
   );
   expect(readElfHashSymbolCount(words([1, 9]), 8)).toEqual(
     err({ kind: "budget", label: "DT_HASH symbol table", count: 9 }),
+  );
+});
+
+it("reads eight-byte DT_HASH entries in either byte order", () => {
+  const big = { bytes: 8, little: false } as const;
+  const little = { bytes: 8, little: true } as const;
+  expect(
+    readElfHashSymbolCount(words([0, 1, 0, 3, ...Array(8).fill(0)]), 8, big),
+  ).toEqual(ok(3));
+  expect(
+    readElfHashSymbolCount(words([1, 0, 3, 0, ...Array(8).fill(0)]), 8, little),
+  ).toEqual(ok(3));
+  expect(
+    readElfHashSymbolCount(words([0, 1, 0, 3, ...Array(7).fill(0)]), 8, big),
+  ).toEqual(
+    err({
+      kind: "malformed",
+      message: expect.stringMatching(/DT_HASH table.*outside/iu),
+    }),
+  );
+  expect(
+    readElfHashSymbolCount(words([0, 1, 1, 3, ...Array(8).fill(0)]), 8, big),
+  ).toEqual(
+    err({
+      kind: "malformed",
+      message: expect.stringMatching(/DT_HASH header.*32 bits/iu),
+    }),
   );
 });
 
@@ -54,16 +85,16 @@ it("follows the last DT_GNU_HASH chain to its end", () => {
 });
 
 it("rejects DT_GNU_HASH tables that do not describe a chain", () => {
-  const malformed = (values: readonly number[], message: string) =>
+  const malformed = (values: readonly number[], reason: RegExp) =>
     expect(finish(readElfGnuHashSymbolCount(words(values), 8))).toEqual(
-      err({ kind: "malformed", message }),
+      err({ kind: "malformed", message: expect.stringMatching(reason) }),
     );
-  malformed([1, 2, 1], "DT_GNU_HASH header is outside the image");
-  malformed([0, 2, 1, 0], "DT_GNU_HASH buckets are malformed");
-  malformed([1, 2, 0, 0], "DT_GNU_HASH buckets are malformed");
-  malformed([1, 2, 1, 0, 0, 0], "DT_GNU_HASH buckets is outside the image");
-  malformed(gnuTable([1], [1]), "DT_GNU_HASH bucket precedes its first symbol");
-  malformed(gnuTable([2], [0]), "DT_GNU_HASH chain is outside the image");
+  malformed([1, 2, 1], /header.*outside/iu);
+  malformed([0, 2, 1, 0], /buckets.*malformed/iu);
+  malformed([1, 2, 0, 0], /buckets.*malformed/iu);
+  malformed([1, 2, 1, 0, 0, 0], /buckets.*outside/iu);
+  malformed(gnuTable([1], [1]), /bucket.*precedes.*symbol/iu);
+  malformed(gnuTable([2], [0]), /chain.*outside/iu);
 });
 
 it("applies a caller budget before walking each table", () => {
@@ -79,11 +110,47 @@ it("applies a caller budget before walking each table", () => {
     err({ kind: "budget", label: "DT_GNU_HASH symbol index", count: 9 }),
   );
   expect(budget(gnuTable([2], [0, 0, 0, 1]), 3)).toEqual(
-    err({ kind: "budget", label: "DT_GNU_HASH symbol table", count: 4 }),
+    err({
+      kind: "budget",
+      label: "DT_GNU_HASH symbol table",
+      count: 4,
+      lowerBound: true,
+    }),
   );
 });
 
 it("yields between bounded steps so a driver can stop a long walk", () => {
   const walk = readElfGnuHashSymbolCount(words(gnuTable([2], [1])), 8);
   expect(walk.next().done).toBe(false);
+});
+
+it("labels end-of-table bounds probes explicitly for streaming drivers", () => {
+  const gnuSteps = readElfGnuHashSymbolCountSteps(8);
+  const gnuReader = words(gnuTable([2, 3], [0, 0, 1]));
+  const gnuProbes: unknown[] = [];
+  let gnuNext = gnuSteps.next();
+  while (!gnuNext.done) {
+    const step = gnuNext.value;
+    if (step === undefined) gnuNext = gnuSteps.next(ok(0));
+    else if (typeof step === "object") {
+      gnuProbes.push(step);
+      gnuNext = gnuSteps.next(ok(0));
+    } else gnuNext = gnuSteps.next(gnuReader(step));
+  }
+  expect(gnuProbes).toEqual([{ kind: "bounds", offset: 28 }]);
+  expect(gnuNext.value).toEqual(ok(5));
+
+  const hashSteps = readElfHashSymbolCountSteps();
+  const hashReader = words([1, 3, 0, 0, 0, 0]);
+  const hashProbes: unknown[] = [];
+  let hashNext = hashSteps.next();
+  while (!hashNext.done) {
+    const step = hashNext.value;
+    if (typeof step === "object") {
+      hashProbes.push(step);
+      hashNext = hashSteps.next(ok(0));
+    } else hashNext = hashSteps.next(hashReader(step));
+  }
+  expect(hashProbes).toEqual([{ kind: "bounds", offset: 20 }]);
+  expect(hashNext.value).toEqual(ok(3));
 });

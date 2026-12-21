@@ -1,5 +1,6 @@
 import * as t from "@babel/types";
 import {
+  javaScriptDefinitionExpression,
   unwrapJavaScriptExpression,
   semanticStaticPropertyKey,
 } from "./javascriptAstValues.js";
@@ -9,7 +10,6 @@ import { semanticReferenceSourcesInactive } from "./javascriptSemanticReferenceS
 import {
   resolveSemanticBindingState,
   type JavaScriptSemanticBindingState,
-  type JavaScriptSemanticAnalysisState,
 } from "./javascriptSemanticState.js";
 import type { JavaScriptSemanticObjectReference as Reference } from "./javascriptSemanticObjectReference.js";
 import type { JavaScriptSemanticPropertyPath as PropertyPath } from "./javascriptSemanticPropertyPaths.js";
@@ -62,7 +62,6 @@ export interface GetterResultResolvers {
   ) => readonly Reference[];
 }
 
-/** Branch syntax contributes alternatives without evaluating application code. */
 const resultBranches = (node: t.Node): readonly t.Node[] | undefined => {
   if (t.isConditionalExpression(node)) return [node.consequent, node.alternate];
   if (t.isLogicalExpression(node)) return [node.left, node.right];
@@ -78,7 +77,10 @@ const resultBranches = (node: t.Node): readonly t.Node[] | undefined => {
   return undefined;
 };
 
-/** Each walk owns local aliases; getter-to-getter traversal belongs to the query worklist. */
+const evaluatesInOuterThis = (owner: t.Node, child: t.Node): boolean =>
+  (t.isClass(owner) && child === owner.superClass) ||
+  javaScriptDefinitionExpression(owner, child);
+
 export class GetterResultWalker {
   readonly #pending: GetterWork[] = [];
   readonly #aliases = new Map<string, Set<string>>();
@@ -107,8 +109,6 @@ export class GetterResultWalker {
   #enqueue(create: () => GetterWork): void {
     if (!this.query.reserveResult()) return;
     const work = create();
-    // The fallback escapes receiver roots. Keeping local suffix permutations
-    // here would repeat the precise expansion inside a single getter.
     this.#pending.push(
       this.query.widening
         ? {
@@ -173,7 +173,6 @@ export class GetterResultWalker {
     ]);
     const previous = this.#cycle(current, identity);
     if (previous !== undefined) {
-      // Growing aliases can reach arbitrarily deep children of the same roots.
       if (current.path.length > previous.pathLength && !current.escapes)
         this.#enqueue(() => ({
           ...current,
@@ -230,13 +229,21 @@ export class GetterResultWalker {
   }
 
   #ownsThis(expression: t.ThisExpression | t.Super): boolean {
-    let owner = this.query.state.parentsByNode.get(expression);
-    while (
-      owner !== undefined &&
-      !t.isClass(owner) &&
-      !(t.isFunction(owner) && !t.isArrowFunctionExpression(owner))
-    )
-      owner = this.query.state.parentsByNode.get(owner);
+    const parents = this.query.state.parentsByNode;
+    let child: t.Node = expression;
+    let owner = parents.get(child);
+    while (owner !== undefined) {
+      if (evaluatesInOuterThis(owner, child)) {
+        const body = parents.get(owner);
+        child = t.isClassBody(body) ? parents.get(body)! : owner;
+      } else if (
+        t.isClass(owner) ||
+        (t.isFunction(owner) && !t.isArrowFunctionExpression(owner))
+      )
+        break;
+      else child = owner;
+      owner = parents.get(child);
+    }
     return owner === this.job.invocation.getter;
   }
 
