@@ -120,13 +120,14 @@ recognized JVM classes produces one `inspect_jvm_members` suggestion.
 rea inspect-artifact ./classes --detail complete --json |
   jq -r '.normalized_result.substeps[] | select(.operation == "inventory_artifact")
     | .evidence.normalized_result.occurrences[]
-    | select(.artifact_format == "jvm-class") | .logical_path'
+    | select(.artifact_format == "jvm-class") | .source_path // .logical_path'
 ```
 
-The printed `logical_path` values are relative to the inspected directory.
-Select each returned path with the dedicated reader. A path such as
-`app.jar/sample/Example.class` names a member inside an archive; extract
-that member to a local file before inspection. In MCP, open the selected
+Printed paths are on-disk paths relative to the inspected directory when
+`source_path` is available, falling back to the normalized `logical_path`
+otherwise. Select each returned on-disk path with the dedicated reader. A
+`logical_path` such as `app.jar/sample/Example.class` names a member inside an
+archive; extract that member to a local file before inspection. In MCP, open the selected
 file with `open_binary`, then call the reader. The
 [JVM class workflow](../guides/artifacts/jvm-selected-class.md#find-class-files-in-a-directory)
 shows the full step.

@@ -32,7 +32,7 @@ names the reader, not a file.
 rea inspect-artifact ./classes --detail complete --json |
   jq -r '.normalized_result.substeps[] | select(.operation == "inventory_artifact")
     | .evidence.normalized_result.occurrences[]
-    | select(.artifact_format == "jvm-class") | .logical_path'
+    | select(.artifact_format == "jvm-class") | .source_path // .logical_path'
 ```
 
 Suppose this prints `sample/Example.class`. Inspect that member with:
