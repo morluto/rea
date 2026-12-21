@@ -62,13 +62,13 @@ AgentEnv. Labels distinguish environment building from task grading and training
 The homepage links to the same guide and the announcement video. Source and
 verification scope are in [evidence/rl-environments.md](evidence/rl-environments.md).
 
-## README showcases
+## Showcase preview and README images
 
-`docs/assets/rea-showcases.svg` and `docs/assets/rea-showcases-dark.svg` redraw
-the three showcase illustrations as flat SVG, one file per colour scheme. Every
-README edition picks one with a `<picture>` element and a
-`prefers-color-scheme: dark` source, as the star-history chart does. Keep the
-two files the same shape when you change one.
+`docs/assets/rea-showcases.svg` is the source for the showcase index's sharing
+preview: `SOCIAL_FIGURES` in `scripts/website.py` maps `showcase/` to it, and
+site preparation publishes the derived `assets/share/rea-showcases.png`.
+`docs/assets/rea-showcases-dark.svg` has no current consumer. README editions
+use the separate showcase images under `docs/assets/readme/`.
 
 ## Beginner homepage and dinosaur reconstruction
 
