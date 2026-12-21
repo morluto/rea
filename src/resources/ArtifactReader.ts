@@ -239,6 +239,7 @@ export interface ArtifactReader {
     | "ar"
     | "cpio"
     | "dotnet-resources"
+    | "evtx"
     | "hermes-bytecode"
     | "windows-shortcut"
     | "plist"

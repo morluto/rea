@@ -159,6 +159,9 @@ REA mencakup biner native, aplikasi JavaScript dan Electron, situs web, assembly
 Lihat [target yang didukung dan persyaratannya](../reference/supported-targets.md)
 serta [panduan](https://rea.tools/id/guides/).
 
+Agen Anda juga dapat melihat isi program saat program itu berjalan, misalnya
+untuk membaca memorinya, dengan Frida, atau dengan GDB atau Rizin di Linux.
+
 <a id="choosing-a-deep-analysis-provider"></a>
 
 Untuk dekompilasi native, pilih penyedia yang mendukung format target dan sistem

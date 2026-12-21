@@ -950,30 +950,19 @@ after target content was read.
 
 ## Offline API contract declarations
 
-`inspect_api_contract` reads local OpenAPI 3.0/3.1/3.2 JSON (default,
-`format: "openapi-json"`), the same declarations from OpenAPI YAML
-(`format: "openapi-yaml"`), or GraphQL SDL (`format: "graphql-sdl"`) without
-an active target or network requests.
-OpenAPI inventories inline path operations and unresolved Path Items. GraphQL
-inventories type/field declarations; optional `operations_path` adds operation
-owners, aliases, SDL field bindings and explicit fragment-spread edges without
-expanding fragments. Unresolved bindings and unavailable models stay explicit.
-Default summaries retain complete Evidence; `api-contract` or `graphql-contract`
-views select facts immediately with exact filters, fields and paging. Retained
-`inspect_analysis_view` uses the same projector without reopening inputs.
-Coverage describes examined declarations and does not establish runtime behavior
-or full specification/operation validity. See [offline API contracts](../api-contracts.md)
-for source identities, parser allowances, supported scope and CLI publication.
+Call `inspect_api_contract` with a local OpenAPI JSON or YAML document or
+GraphQL SDL. Use `format: "openapi-yaml"` or `"graphql-sdl"` when applicable.
+See
+[offline API contracts](../api-contracts.md) for supported versions,
+operation documents, and the retained `api-contract` and `graphql-contract`
+views.
 
 ## Offline Cargo manifest declarations
 
-`inspect_cargo_manifest` reads one local `Cargo.toml` without an active target,
-a lockfile read, or any registry, network or build-script execution. Registry,
-Git, path and workspace-inherited declarations stay distinct, and a renamed
-dependency keeps its manifest key apart from its package name. Target-specific
-tables retain their declared condition unevaluated. See
-[offline Cargo manifests](../guides/data/cargo-manifests.md) for identities, source pointers
-and resource bounds.
+Call `inspect_cargo_manifest` with a local `Cargo.toml`. It reports declared
+dependencies and target conditions without running a build or fetching
+packages. See [offline Cargo manifests](../guides/data/cargo-manifests.md)
+for workspace inheritance, renamed dependencies, and coverage.
 
 ## Offline JVM field and method declarations
 
@@ -1051,25 +1040,11 @@ search supertypes, convert dotted names or load dependencies.
 
 ## Offline Windows event log records
 
-`inspect_evtx_archive` lists the records of one local Windows Event Log
-(`.evtx`) file without contacting a live Event Log service or executing
-event-provided content. File and chunk headers, chunk numbers, event record
-numbers, record-header timestamps and declared record sizes are reported in file
-order, and each chunk reports whether its header checksum matched. Each listed
-record's embedded event XML is read for channel, provider, event ID, level,
-`EventData` values and the other `System` fields; a record whose document is
-undecodable keeps its header facts and reports why in `xml_problem`. An
-ordinary Windows record's BinXML token stream reports `xml_problem:
-"binary-xml"` (unsupported, not a text-encoding fault), and a document past the
-8,192-node projection ceiling reports `xml_problem: "node-limit"` with the
-ceiling and measured count in `xml_node_limit`. Typed
-payload values, `UserData` contents and event templates are not resolved.
-Truncated records, undecodable chunks and disagreeing chunk numbers remain
-diagnostics instead of ending the inventory silently. Each call lists up to
-`max_records` records from the zero-based `offset`; `page` reports `total` and
-`next_offset`, and coverage describes parse loss rather than the selected page.
-See [offline Windows event logs](../guides/data/evtx-archives.md) for
-identities, paging and resource bounds.
+Call `inspect_evtx_archive` with a local `.evtx` file. The reader inventories
+headers and decodes serialized XML text. BinXML records retain header facts
+and report the unavailable XML. See
+[offline Windows event logs](../guides/data/evtx-archives.md) for coverage,
+record paging, and resource limits.
 
 ## Retained application Evidence inputs
 
@@ -1206,10 +1181,12 @@ reachability. The CLI keeps complete trace JSON; save it and use
 
 ### Selected batch decompile results
 
-`batch_decompile` returns every pseudocode body inline when the batch Evidence
-fits the agent result budget; an omitted `detail` summarizes a larger batch, and
-`detail: "complete"` always returns every body. `detail: "summary"`
-retains the complete batch in the session first and returns its producer counts,
+`batch_decompile` returns bodies inline when the batch Evidence fits the
+[delivery and transport budgets](limits-and-recovery.md#agent-result-budget).
+With `detail` omitted, a larger batch can return a summary. Use
+`detail: "complete"` to skip the agent result budget. If the complete reply
+exceeds the transport limit, follow the retained Evidence continuation when
+available. `detail: "summary"` retains the complete batch in the session first and returns its producer counts,
 `source_provider` (the composing workflow), `source_analysis_profile_digest`,
 `decompiling_provider`, procedure identity counts, total and largest
 `pseudocode` size, and `limitation_count`. A server that retains no Evidence
@@ -2160,8 +2137,9 @@ Evidence bundles, snapshots, and extraction use the paths and output behavior
 declared by their tools. Artifact extraction writes to a new directory and
 reports its path. Set `output_root` to choose the destination.
 
-`analyze_javascript_application` reads the supplied local directory or ASAR path
-and returns its result and Evidence inline. Its owned analysis worker and private
+`analyze_javascript_application` reads the supplied local directory or ASAR path.
+See [agent result delivery](limits-and-recovery.md#agent-result-budget) for
+inline, summary, and retained results. Its owned analysis worker and private
 temporary source files are declared as `launchesProcess` and `writesFilesystem`,
 including for a single JavaScript source. This internal analysis does not execute
 the supplied application code.
@@ -2592,9 +2570,10 @@ difference. A symlink's own permission bits never mark it `executable`,
 because running a symlink runs its target. When either side's content is
 unavailable, `compare_artifacts` lists the differences that it can still
 observe with `availability`, and the path compares `unknown` unless a
-declaration changed. REA does not read symlink targets or encrypted bytes,
-so a non-executable file that becomes a symlink compares `unknown` in
-`metadata` and `availability`, and so does a member that becomes encrypted.
+declaration changed. For directory symlinks, REA can compare the
+[recorded link text](directory-identity.md), including its
+exact bytes when available. Comparisons never follow the link to read the
+referent. Encrypted members can have declarations without readable content.
 Declared sizes do not count without content: REA compares observed sizes.
 For a node-less metadata record with a compared declaration, only that
 declaration, these fields and any recorded ASAR storage decide the

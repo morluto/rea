@@ -152,6 +152,9 @@ mạng đã được ghi lại. Xem
 [các đối tượng được hỗ trợ và yêu cầu](../reference/supported-targets.md) và
 các [hướng dẫn](https://rea.tools/vi/guides/).
 
+Tác nhân cũng có thể xem bên trong một chương trình khi nó đang chạy, chẳng hạn
+để đọc bộ nhớ của nó, bằng Frida hoặc, trên Linux, bằng GDB hay Rizin.
+
 <a id="choosing-a-deep-analysis-provider"></a>
 
 Để dịch ngược mã máy, hãy chọn một công cụ phân tích hỗ trợ định dạng đối tượng
