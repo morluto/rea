@@ -122,7 +122,7 @@ const emitCanonical = (
     if (Array.isArray(value)) {
       emit("[");
       const length = value.length;
-      let keys = rowKeys;
+      let keys = rowKeys === sharedKeyEncoder ? undefined : rowKeys;
       for (let index = 0; index < length; index += 1) {
         if (index > 0) emit(",");
         if (!(index in value)) continue;
