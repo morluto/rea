@@ -200,15 +200,19 @@ const linkedEvidenceClosure = (
   seedIds: Iterable<string>,
 ): Set<string> => {
   const selected = new Set<string>();
-  const pending = [...seedIds];
-  for (let index = 0; index < pending.length; index += 1) {
-    const id = pending[index];
-    if (id === undefined || selected.has(id)) continue;
+  const pending: Evidence[] = [];
+  const enqueue = (id: string) => {
+    if (selected.has(id)) return;
     const record = recordsById.get(id);
-    if (record === undefined) continue;
+    if (record === undefined) return;
     selected.add(id);
-    for (const linkedId of record.evidence_links)
-      if (!selected.has(linkedId)) pending.push(linkedId);
+    pending.push(record);
+  };
+  for (const id of seedIds) enqueue(id);
+  while (pending.length > 0) {
+    const record = pending.pop();
+    if (record === undefined) break;
+    for (const linkedId of record.evidence_links) enqueue(linkedId);
   }
   return selected;
 };

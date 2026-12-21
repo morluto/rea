@@ -167,6 +167,37 @@ it("exports selected retained records and their linked closure without referring
   }
 });
 
+it("includes a record shared by several selected records once", async () => {
+  const root = await createTestTempDirectory("rea-selected-evidence-shared-");
+  const shared = observation("shared");
+  const first = observation("first", [shared.evidence_id]);
+  const second = observation("second", [shared.evidence_id]);
+  const session = createRetainedSession([shared, first, second]);
+  const harness = await createApplicationMcpHarness({ session });
+  try {
+    const path = join(root, "shared.json");
+    const receipt = await exportBundle(harness.client, {
+      path,
+      evidence_ids: [first.evidence_id, second.evidence_id],
+    });
+    const bundle = parseEvidenceBundle(
+      JSON.parse(await readFile(path, "utf8")),
+    );
+    expect(bundle.records).toEqual(
+      [shared, first, second].sort((left, right) =>
+        left.evidence_id < right.evidence_id
+          ? -1
+          : left.evidence_id > right.evidence_id
+            ? 1
+            : 0,
+      ),
+    );
+    expect(receipt.result).toMatchObject({ path, records: 3, unknowns: 0 });
+  } finally {
+    await harness.close();
+  }
+});
+
 it("refuses an unretained evidence_ids entry as invalid_request without publishing", async () => {
   const root = await createTestTempDirectory("rea-selected-evidence-refusal-");
   const selected = observation("selected");
