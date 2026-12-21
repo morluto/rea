@@ -75,10 +75,8 @@ Non-empty components become children:
 | `signature`             | version 4 boot signature         |
 
 The header and the version 4 ramdisk table are read as metadata, not
-children. Every other declared range of the image layout must be a child for
-coverage to be `complete`. A vendor ramdisk section that the version 4 table
-entries do not cover, or bytes between the sequential layout and a version 1
-or 2 `recovery_dtbo`, leave coverage `unknown` with a limitation naming them.
+children. The [coverage rules](#coverage) decide whether the inventory is
+`complete` or `unknown`.
 
 A child whose first bytes match gzip (`1f 8b`), an lz4 frame (`04 22 4d 18`),
 legacy lz4 (`02 21 4c 18`), or zstd (`28 b5 2f fd`) records that compression.
@@ -113,9 +111,36 @@ false and the other footer facts stay null. The footer and the embedded
 vbmeta remain unverified metadata; this reader does not decode that vbmeta.
 A standalone `vbmeta.img` is a separate `AVB0` image. See
 [Android Verified Boot vbmeta images](guides/firmware/android-vbmeta.md).
-If no footer is recognized, the reader reports undecoded
-trailing bytes beyond the page-rounded image end. A vbmeta range that overlaps
-the header, a component, or the footer is malformed.
+A vbmeta range that overlaps the header, a component, or the footer is
+malformed.
+
+## Coverage
+
+Coverage is `complete` when REA reports no unaccounted layout bytes and
+neither the version 4 vendor ramdisk table nor the optional AVB footer
+inspection degraded. Other limitations, such as vendor header bytes beyond the
+decoded v4 structure, can still accompany `complete` coverage. A complete
+inventory still does not verify the header digest, AVB footer, embedded vbmeta
+or a payload's compression claim.
+
+Coverage is `unknown`, with a limitation naming the cause, when:
+
+- A version 4 vendor ramdisk section has bytes that its table entries do not
+  cover.
+- Bytes lie between the sequential layout and a version 1 or 2
+  `recovery_dtbo`.
+- A version 4 vendor ramdisk table cannot be parsed even though its declared
+  bytes fit in the image. For example, if the only entry declares 1 MiB in an
+  eight-byte section, REA retains the header, `dtb` and `bootconfig` when
+  present and omits the ramdisk. Two overlapping table entries refuse the
+  image even when one also exceeds the section.
+- Unrecognized bytes follow the page-rounded image end. This includes tails
+  shorter than a 64-byte `AVBf` footer and longer tails that are not decoded as
+  a footer; neither is exposed as a child, and the limitation reports the byte
+  count.
+- An optional `AVBf` footer cannot be parsed or uses an unsupported major
+  version. `avb_footer_present` stays false and the other footer facts stay
+  null.
 
 ## Bounded work
 
@@ -125,13 +150,6 @@ declared bytes fit in the image before applying those limits and reading the
 table. A vendor `header_size` above 1 MiB also exceeds a capacity limit. Unsupported
 header revisions, truncated declared components and overlapping ramdisk
 entries return `unsupported_target`.
-
-A version 4 vendor ramdisk table can fit in the image even when an entry
-extends beyond the ramdisk section. For example, if the only entry declares
-1 MiB in an eight-byte section, REA retains the header, `dtb` and `bootconfig`
-when present. Check the limitations for a table parsing failure. Coverage is
-`unknown` and the inventory omits the ramdisk. If two entries overlap, REA
-refuses the image even when one entry also exceeds the section.
 
 Truncated and malformed refusals carry
 `details.failure_kind` (`truncated` or `malformed`), `details.format`
@@ -151,9 +169,7 @@ Components ending past the file are reported at the first byte after the header 
 `field: "components"` and the bytes from there to the file end and to the last
 declared component. The page
 padding after the last component carries no data and may be absent. These refusals
-do not produce an empty successful inventory. Gaps inside a vendor ramdisk
-section, or bytes between the sequential layout and a recovery DTBO, are named
-in limitations instead of being invented as entries.
+do not produce an empty successful inventory.
 
 ```sh
 rea inspect-artifact boot.img --detail summary \
@@ -169,7 +185,8 @@ logical paths, batches of occurrence/content IDs, selected fields and pages.
 
 Source and compiled CLI/MCP tests cover stored component bytes, compression
 magics, unsupported revisions, truncation, overlapping ranges, capacity,
-cancellation, and cleanup. An independent offline check used AOSP
+cancellation, cleanup, and trailing bytes that do not form an AVB footer. An
+independent offline check used AOSP
 `mkbootimg.py` and `unpack_bootimg.py` at commit
 `d2bb0af5ba6d3198a3e99529c97eda1be0b5a093`: boot versions 0 through 4 and
 vendor_boot versions 3 and 4 had component ranges and digests matching their
