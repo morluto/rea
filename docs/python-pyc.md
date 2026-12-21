@@ -91,6 +91,9 @@ indexes; combining names and indices intersects those selectors. Omitted
 selectors include all rows, while `[]` selects none. Each row always includes
 `source_index`, scoped to its parent Evidence; `fields: []` returns only that
 index. Filtering preserves source order, and paging counts matching rows.
+Pages also fit the analysis-view page byte budget. A page may end before `limit`
+and continue via `coverage.next_offset`; a single row larger than the budget is
+returned on its own for transport delivery. Page offsets count matching rows.
 The view's `pyc.coverage` preserves source coverage independently of page
 coverage. Views preserve `nested_code` indexes and their code-constant semantics.
 
