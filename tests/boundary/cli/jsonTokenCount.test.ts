@@ -23,14 +23,23 @@ it.each(["json", "jsonl"] as const)(
   },
 );
 
-it("preserves every part when the buffered prefix is discarded", () => {
-  const chunk = "a".repeat(64 * 1024);
-  const parts = [...Array<string>(16).fill(chunk), "尾"];
-  expect(jsonTextForTokenCount(() => parts)).toEqual({
-    ok: true,
-    value: parts.join(""),
-  });
-});
+it.each([
+  { suffix: "", expectedCalls: 1 },
+  { suffix: "尾", expectedCalls: 2 },
+])(
+  "uses $expectedCalls pass(es) at the token count cache boundary",
+  ({ suffix, expectedCalls }) => {
+    const chunk = "a".repeat(64 * 1024);
+    const parts = [...Array<string>(16).fill(chunk), suffix];
+    let calls = 0;
+    const result = jsonTextForTokenCount(() => {
+      calls += 1;
+      return parts;
+    });
+    expect(result).toEqual({ ok: true, value: parts.join("") });
+    expect(calls).toBe(expectedCalls);
+  },
+);
 
 it("reports the exact oversized length without building a runtime-sized string", () => {
   const chunk = "x".repeat(1024 * 1024);
