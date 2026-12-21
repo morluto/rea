@@ -2006,6 +2006,7 @@
 * **ci:** retire the obsolete x64 deep static cache lookup ([#22100](https://github.com/morluto/rea/issues/22100)) ([401bee9](https://github.com/morluto/rea/commit/401bee9ff1c33f939eb7f059d4eda19b471d924f))
 * **ci:** reuse cache when verifying omitted npm dependencies ([#20149](https://github.com/morluto/rea/issues/20149)) ([4ef9423](https://github.com/morluto/rea/commit/4ef942335b823c46a448cbb5e0de2d892a1c7648))
 * **ci:** reuse commit and ancestry evidence across failure comparisons ([#20735](https://github.com/morluto/rea/issues/20735)) ([e02b7b9](https://github.com/morluto/rea/commit/e02b7b9903046525c149c2ad3825ca045c58b07c))
+* **ci:** reuse identical coverage locations across shard reports ([#23324](https://github.com/morluto/rea/issues/23324)) ([2ad07ab](https://github.com/morluto/rea/commit/2ad07abd280d2880dc59b8aaa005bfde2cbd101f))
 * **ci:** reuse immutable blob reads across failure comparisons ([#20618](https://github.com/morluto/rea/issues/20618)) ([6d63005](https://github.com/morluto/rea/commit/6d6300523bacf0a43b214b8181097d9e03aa16b5))
 * **ci:** reuse mergeability from verified PR head queries ([#20726](https://github.com/morluto/rea/issues/20726)) ([d93a9a4](https://github.com/morluto/rea/commit/d93a9a462b0c976f5762bda535d5fb7d2d5462dc))
 * **ci:** reuse the package build for Inspector verification ([#19351](https://github.com/morluto/rea/issues/19351)) ([22f3292](https://github.com/morluto/rea/commit/22f3292724fdc3f0011ceadfdda230f961cbdb59))
