@@ -1998,6 +1998,7 @@
 * **ci:** overlap independent Windows PowerShell probes ([#20907](https://github.com/morluto/rea/issues/20907)) ([0435e74](https://github.com/morluto/rea/commit/0435e7404d96df106806f3ca1279b27a03fdcf44))
 * **ci:** overlap Linux package install checks ([#21029](https://github.com/morluto/rea/issues/21029)) ([ed4d172](https://github.com/morluto/rea/commit/ed4d1728058b6921f386c2f88dd3413a5e284003))
 * **ci:** overlap portable Windows file verification ([#21096](https://github.com/morluto/rea/issues/21096)) ([8d667b6](https://github.com/morluto/rea/commit/8d667b6908b780c3bee9c5515367f26c346313f2))
+* **ci:** preload PowerShell Utility for portable pipeline checks ([#23333](https://github.com/morluto/rea/issues/23333)) ([0f3a1e3](https://github.com/morluto/rea/commit/0f3a1e3f36f74cfa2b499e4725b6d0b2b25ce554))
 * **ci:** read changed paths with pull request labels ([#20520](https://github.com/morluto/rea/issues/20520)) ([55d05be](https://github.com/morluto/rea/commit/55d05be462467c12826925623c4ebd322dafb2f9))
 * **ci:** read module sources synchronously in the sequential verifier ([#22590](https://github.com/morluto/rea/issues/22590)) ([f08af3a](https://github.com/morluto/rea/commit/f08af3a2fe5f0dd88d2f7d502be0d68cc56f64b5))
 * **ci:** read packed Python bridges in one archive pass ([#20800](https://github.com/morluto/rea/issues/20800)) ([d7d1811](https://github.com/morluto/rea/commit/d7d1811f0ddb6aebcc700dee5e56360ed59cf24c))
