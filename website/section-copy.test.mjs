@@ -302,6 +302,31 @@ await test("code and section copy work while translations are still loading", as
   assert.equal(await section.textContent(), "Abschnitt kopieren");
   assert.equal(await command.textContent(), "Befehl kopieren");
   assert.equal(await help.textContent(), "Hilfe kopieren");
+
+  await t.test("one unreadable heading leaves copy usable", async () => {
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.route(origin + "/heading-text.js", (route) =>
+      route.fulfill({
+        contentType: "text/javascript",
+        body: `export function headingText(heading) {
+          if (heading.parentElement.id === "start") throw new Error("Unreadable heading");
+          return heading.textContent;
+        }`,
+      }),
+    );
+    await page.reload();
+    await page
+      .getByRole("button", { name: "Abschnitt kopieren: Hilfe", exact: true })
+      .waitFor({ timeout: 3000 });
+    await section
+      .and(
+        page.getByRole("button", { name: "Abschnitt kopieren", exact: true }),
+      )
+      .press("Enter", { timeout: 3000 });
+    assert.deepEqual(await page.evaluate(() => window.copied), ["## Setup"]);
+    assert.deepEqual(errors, []);
+  });
 });
 
 await test("a stale code copy cannot replace another button's announcement or selection", async (t) => {

@@ -302,13 +302,17 @@ function initializeSectionCopy(t, beginCopy, setCopyLabel) {
     const updateName = (action) => {
       if (title) button.setAttribute("aria-label", `${action}: ${title}`);
     };
-    labels.then((module) => {
-      if (!module) return;
-      title = module.headingText(heading, (node) =>
-        node.matches("button, .anchor-btn"),
-      );
-      updateName(button.textContent);
-    });
+    labels
+      .then((module) => {
+        if (!module) return;
+        title = module.headingText(heading, (node) =>
+          node.matches("button, .anchor-btn"),
+        );
+        updateName(button.textContent);
+      })
+      .catch((cause) => {
+        console.error(`Section heading label unavailable for #${id}`, cause);
+      });
     const setLabel = (getText) => {
       setCopyLabel(button, () => {
         const action = getText();
