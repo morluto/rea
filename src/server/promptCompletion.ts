@@ -54,9 +54,11 @@ export const createPromptCompletionSource = (
       session,
       context,
     );
+    const prefixIsAscii = isAscii(prefix);
     const matches = candidates.filter(
       (candidate) =>
-        candidate.length > 0 && matchesCompletionPrefix(candidate, prefix),
+        candidate.length > 0 &&
+        matchesCompletionPrefix(candidate, prefix, prefixIsAscii),
     );
     return uniqueSorted(matches);
   },
@@ -255,9 +257,10 @@ const isAscii = (value: string): boolean => {
 const matchesCompletionPrefix = (
   candidate: string,
   prefix: string,
+  prefixIsAscii: boolean,
 ): boolean => {
   if (prefix === "") return true;
-  return isAscii(prefix) && isAscii(candidate)
+  return prefixIsAscii && isAscii(candidate)
     ? asciiPrefixMatches(candidate, prefix)
     : normalize(candidate).startsWith(prefix);
 };

@@ -10,7 +10,6 @@ import { createStubHopperProject } from "../../fixtures/hopperProjectFile.js";
 import {
   createAnalysisExecution,
   type AnalysisClient,
-  type AnalysisOperationPort,
 } from "../../../src/ports/AnalysisProvider.js";
 import type { AnalysisProfileCommitment } from "../../../src/domain/analysisProfile.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
@@ -93,7 +92,7 @@ it("matches an ASCII procedure prefix without normalizing every candidate", asyn
   const completion = createPromptCompletionSource({
     execute: async () =>
       resultOk(createAnalysisExecution(rows, fixtureProvider)),
-  } as unknown as AnalysisOperationPort);
+  });
   const normalize = vi.spyOn(String.prototype, "normalize");
   const lower = vi.spyOn(String.prototype, "toLowerCase");
   onTestFinished(() => {
@@ -122,7 +121,7 @@ it("keeps compatibility normalization for non-ASCII procedure names", async () =
           fixtureProvider,
         ),
       ),
-  } as unknown as AnalysisOperationPort);
+  });
   const normalize = vi.spyOn(String.prototype, "normalize");
   onTestFinished(() => normalize.mockRestore());
   expect(
