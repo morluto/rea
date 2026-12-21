@@ -51,3 +51,18 @@ it.each([
     ).rejects.toThrow(/disabled/u);
   },
 );
+
+it("keeps invalid-project recovery limited to pcap tools", async () => {
+  const { client, call } = await connectLocalToolsMcp({
+    REA_MCP_TOOL_FAMILIES: "pcap",
+    REA_GHIDRA_PROJECT_PATH: join(process.cwd(), "invalid.gzf"),
+  });
+  const { tools } = await client.listTools();
+  expect(tools.map(({ name }) => name).sort()).toEqual([
+    "inspect_pcap_capture",
+    "inspect_pcap_client",
+  ]);
+  await expect(
+    call("open_binary", { path: join(process.cwd(), "disabled.elf") }),
+  ).rejects.toThrow(/disabled/u);
+});

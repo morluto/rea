@@ -119,6 +119,39 @@ describe("MCP runtime errors", () => {
     expect(output.join("")).toContain("Starting only the pcap tools");
   });
 
+  it.each([
+    { transport: "http" as const, extra: {} },
+    { extra: { REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold" } },
+    { extra: { REA_MCP_TOOL_FAMILIES: "pcap,native" } },
+    { extra: { REA_ANALYSIS_PROVIDER: "ghidra" } },
+    { extra: { REA_GHIDRA_PROGRAM_NAME: "selected" } },
+    { extra: { HOPPER_TARGET_PATH: resolve("target") } },
+    { extra: { REA_LOG_LEVEL: "invalid" } },
+  ])("refuses invalid project recovery for %j", async (selection) => {
+    const output: string[] = [];
+    let served = false;
+    const status = await run({
+      ...dependencies({
+        output,
+        shutdown: [],
+        exitCodes: [],
+        serve: () => {
+          served = true;
+          return { close: () => Promise.resolve() };
+        },
+      }),
+      transport: "transport" in selection ? "http" : "stdio",
+      env: {
+        REA_MCP_TOOL_FAMILIES: "pcap",
+        REA_GHIDRA_PROJECT_PATH: resolve("invalid.gzf"),
+        ...selection.extra,
+      },
+    });
+    expect(status).toBe(1);
+    expect(served).toBe(false);
+    expect(output.join("")).not.toContain("Starting only the pcap tools");
+  });
+
   it("imports the compiled runtime when argv[1] is a missing synthetic path", () => {
     const runtimeUrl = pathToFileURL(resolve("dist/main.js")).href;
     const script = [
