@@ -676,6 +676,12 @@ describe("Unproven builtin module interop", () => {
       preloads(`${source} const saved = paths.default;
         paths.default.posix = { join: custom }; ${windowWithPreload("saved.posix")}`),
     ).toEqual([null]);
+    const capturedJoin = `const { BrowserWindow } = require("electron");
+      new BrowserWindow({ webPreferences: { preload: join(__dirname, "preload.js") } });`;
+    expect(
+      preloads(`${source} const saved = paths.default.posix;
+        paths.default.posix = { join: custom }; const join = saved.join; ${capturedJoin}`),
+    ).toEqual(["preload.js"]);
   });
 
   it("preserves the escape of a separate builtin passed as a receiver method argument", () => {

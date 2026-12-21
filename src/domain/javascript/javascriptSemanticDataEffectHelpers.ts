@@ -279,11 +279,11 @@ const builtinDataEffectCallablePathWithAuthority = (
       !requiredModuleChanged(
         required.specifier,
         required.importedPath,
-        converted?.receiverCapture === undefined
+        converted?.capturedSelections === undefined
           ? (converted?.capture ?? callee)
           : {
               at: converted.capture,
-              receiverCapture: converted.receiverCapture,
+              capturedSelections: converted.capturedSelections,
             },
         state,
         true,
@@ -947,7 +947,7 @@ export const requiredModuleChanged = (
     | t.Node
     | {
         readonly at: t.Node;
-        readonly receiverCapture: SemanticCapturedSelection;
+        readonly capturedSelections: readonly SemanticCapturedSelection[];
       },
   state: JavaScriptSemanticAnalysisState,
   callableValue = false,
@@ -958,9 +958,9 @@ export const requiredModuleChanged = (
   descendantsMatter = false,
   ignoreRootSlotWrite = false,
 ): boolean => {
-  const receiverCapture =
-    "receiverCapture" in capture ? capture.receiverCapture : undefined;
-  const at = "receiverCapture" in capture ? capture.at : capture;
+  const capturedSelections =
+    "capturedSelections" in capture ? capture.capturedSelections : undefined;
+  const at = "capturedSelections" in capture ? capture.at : capture;
   let aliasSlotChanged = false;
   let depth = 0;
   const identity = semanticRequireExportsIdentity(
@@ -970,9 +970,7 @@ export const requiredModuleChanged = (
       if (aliasSlotChanged) return;
       depth += 1;
       const slotRead =
-        receiverCapture !== undefined && receiverCapture.depth >= depth
-          ? receiverCapture.at
-          : at;
+        capturedSelections?.find((entry) => entry.depth >= depth)?.at ?? at;
       aliasSlotChanged = (
         builtinEffectIndex(state).writesByModule.get(owner) ?? []
       ).some(

@@ -3,7 +3,10 @@ import { isBuiltin } from "node:module";
 import * as t from "@babel/types";
 
 import type { JavaScriptModuleOrigin } from "./javascriptSemanticIr.js";
-import type { SemanticCapturedSelection } from "./javascriptSemanticProjectedSources.js";
+import {
+  semanticShiftCapturedSelections,
+  type SemanticCapturedSelection,
+} from "./javascriptSemanticProjectedSources.js";
 import {
   resolveSemanticBindingState,
   semanticScopeId,
@@ -86,19 +89,36 @@ interface IntrinsicDependency {
 interface ConvertedBuiltinExport {
   readonly origin: JavaScriptModuleOrigin;
   readonly capture: t.Node;
-  readonly receiverCapture?: SemanticCapturedSelection;
+  readonly capturedSelections?: readonly SemanticCapturedSelection[];
   readonly conversionCall: t.CallExpression;
 }
 
 interface InteropOrigin {
   readonly conversionCall: t.CallExpression;
-  readonly lastMemberCapture?: t.Node;
+  readonly capturedSelections?: readonly SemanticCapturedSelection[];
   readonly origin: JavaScriptModuleOrigin;
   readonly dependencies: readonly IntrinsicDependency[];
   readonly helperBodies: ReadonlySet<t.Node>;
   readonly defaultIsModule: boolean;
   readonly defaultOnly: boolean;
 }
+
+const captureInteropMembers = (
+  record: InteropOrigin,
+  members: readonly string[],
+  at: t.Node,
+): InteropOrigin => {
+  if (members.length === 0) return record;
+  const importedPath = [...record.origin.importedPath, ...members];
+  return {
+    ...record,
+    origin: { ...record.origin, importedPath },
+    capturedSelections: [
+      ...(record.capturedSelections ?? []),
+      { at, depth: importedPath.length },
+    ],
+  };
+};
 
 interface InteropHelper {
   readonly dependencies: readonly IntrinsicDependency[];
@@ -635,7 +655,12 @@ export const createSemanticModuleInterop = (
         : convertedOrigin(converted, converted.input, members);
     if (result === undefined) return undefined;
     const captured =
-      members.length > 0 ? { ...result, lastMemberCapture: node } : result;
+      members.length > 0
+        ? {
+            ...result,
+            capturedSelections: [{ at: node, depth: members.length }],
+          }
+        : result;
     calls.set(node, captured);
     return captured;
   };
@@ -747,19 +772,11 @@ export const createSemanticModuleInterop = (
             !converted.defaultIsModule
           )
             return unresolved(currentBinding);
-          baseOrigin = {
-            ...converted,
-            ...(single.projection.length > 0
-              ? { lastMemberCapture: single.node }
-              : {}),
-            origin: {
-              ...converted.origin,
-              importedPath: [
-                ...converted.origin.importedPath,
-                ...(single.projection as readonly string[]),
-              ],
-            },
-          };
+          baseOrigin = captureInteropMembers(
+            converted,
+            single.projection as readonly string[],
+            single.node,
+          );
           break;
         }
         const { root, members } = electronMemberPath(single.node);
@@ -812,19 +829,11 @@ export const createSemanticModuleInterop = (
         !currentOrigin.defaultIsModule
       )
         return unresolved(step.binding);
-      currentOrigin = {
-        ...currentOrigin,
-        ...(step.segments.length > 0
-          ? { lastMemberCapture: step.initializer }
-          : {}),
-        origin: {
-          ...currentOrigin.origin,
-          importedPath: [
-            ...currentOrigin.origin.importedPath,
-            ...step.segments,
-          ],
-        },
-      };
+      currentOrigin = captureInteropMembers(
+        currentOrigin,
+        step.segments,
+        step.initializer,
+      );
       origins.set(step.binding.bindingId, currentOrigin);
     }
     return currentOrigin;
@@ -942,23 +951,17 @@ export const createSemanticModuleInterop = (
       return undefined;
     const [selected, ...rest] = [...record.origin.importedPath, ...members];
     const capture =
-      members.length === 0 ? (record.lastMemberCapture ?? node) : node;
-    const receiverDepth =
-      record.origin.importedPath.length -
-      (record.origin.importedPath[0] === "default" ? 1 : 0);
+      members.length === 0
+        ? (record.capturedSelections?.at(-1)?.at ?? node)
+        : node;
+    const capturedSelections =
+      selected === "default"
+        ? semanticShiftCapturedSelections(record.capturedSelections, -1)
+        : record.capturedSelections;
     const lookup = {
       capture,
       conversionCall: record.conversionCall,
-      ...(members.length > 0 &&
-      receiverDepth > 0 &&
-      record.lastMemberCapture !== undefined
-        ? {
-            receiverCapture: {
-              at: record.lastMemberCapture,
-              depth: receiverDepth,
-            },
-          }
-        : {}),
+      ...(capturedSelections === undefined ? {} : { capturedSelections }),
     };
     if (selected === "default")
       return record.defaultIsModule &&
