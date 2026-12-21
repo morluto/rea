@@ -1468,6 +1468,9 @@ it("merges coverage from complementary CI shards and enforces global thresholds"
   const provider = fileURLToPath(
     new URL("../../../scripts/ci/coverage-merge-provider.mjs", import.meta.url),
   );
+  const lcov = fileURLToPath(
+    new URL("../../../scripts/ci/lcov-reporter.mjs", import.meta.url),
+  );
   await writeFile(
     join(root, "vitest.config.mjs"),
     'export default { test: { globals: true, fsModuleCache: false, coverage: { include: ["logic.js", "unused.js"] } } };',
@@ -1505,7 +1508,14 @@ it("merges coverage from complementary CI shards and enforces global thresholds"
     `--reporter=${junitReporter}`,
     "--outputFile.junit=test-results.xml",
   ];
-  await run([...merge, "--coverage.thresholds.branches=100"]);
+  await run([
+    ...merge,
+    "--coverage.reporter=lcov",
+    "--coverage.thresholds.branches=100",
+  ]);
+  const info = await readFile(join(root, "coverage/lcov.info"), "utf8");
+  expect(info).toContain("SF:logic.js");
+  expect(info).toContain("SF:unused.js");
   const xml = await readFile(join(root, "test-results.xml"), "utf8");
   expect(xml).toContain('name="checks 1"');
   expect(xml).toContain('name="checks -1"');
@@ -1519,12 +1529,21 @@ it("merges coverage from complementary CI shards and enforces global thresholds"
     },
     [join(root, "unused.js")]: { functions: { covered: 0, total: 1 } },
   });
+  await rm(join(root, "coverage"), { recursive: true });
   await expect(
-    run([...merge, "--coverage.thresholds.functions=100"]),
+    run([
+      ...merge,
+      `--coverage.reporter=${lcov}`,
+      "--coverage.thresholds.functions=100",
+    ]),
   ).rejects.toMatchObject({
     code: 1,
     stderr: expect.stringContaining("threshold"),
   });
+  expect(await readFile(join(root, "coverage/lcov.info"), "utf8")).toBe(info);
+  expect(
+    await readFile(join(root, "coverage/lcov-report/index.html"), "utf8"),
+  ).toContain("logic.js");
 });
 
 it("recovers complete module costs from real blob reports without executing tests again", async () => {
