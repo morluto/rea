@@ -3,7 +3,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { zstdCompressSync } from "node:zlib";
+import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 
 import { expect, it } from "vitest";
 import { parse } from "yaml";
@@ -1440,44 +1440,68 @@ it("preserves Vitest JUnit diagnostics across buffered writes", async () => {
   expect(await xml("merged.xml")).toBe(reference);
 });
 
-it("keeps shard counters independent and refreshes changed coverage locations", async () => {
+it("shares coverage locations across file orders and refreshes changed locations", async () => {
   const { default: coverage } =
     await import("../../../scripts/ci/coverage-merge-provider.mjs");
   const { default: Reporter } =
     await import("../../../scripts/ci/coverage-blob-reporter.mjs");
   const provider = await coverage.getProvider();
-  const file = (line: number, hits: number) => {
+  const files = (line: number, hits: number, reverse = false) => {
     const map = provider.createCoverageMap();
-    map.addFileCoverage({
-      path: "file.ts",
-      statementMap: {
-        0: { start: { line, column: 0 }, end: { line, column: 1 } },
-      },
-      s: { 0: hits },
-      fnMap: {},
-      branchMap: {},
-      f: {},
-      b: {},
-    });
+    const entries = [
+      { path: "first.ts", line, hits },
+      { path: "second.ts", line: 9, hits: 11 },
+    ];
+    for (const entry of reverse ? entries.reverse() : entries) {
+      map.addFileCoverage({
+        path: entry.path,
+        statementMap: {
+          0: {
+            start: { line: entry.line, column: 0 },
+            end: { line: entry.line, column: 1 },
+          },
+        },
+        s: { 0: entry.hits },
+        fnMap: {},
+        branchMap: {},
+        f: {},
+        b: {},
+      });
+    }
     return map;
   };
-  const shard = (line: number, hits: number) => {
+  const shard = (map: ReturnType<typeof files>) => {
     const reporter = new Reporter({});
-    reporter.onCoverage(file(line, hits));
-    return reporter.coverage;
+    reporter.onCoverage(map);
+    const report = z.string().startsWith("v2:").parse(reporter.coverage);
+    const records = zstdDecompressSync(Buffer.from(report.slice(3), "base64"));
+    const end = records.indexOf("\n");
+    expect(end).toBeGreaterThan(0);
+    const counters = z
+      .record(z.string(), z.unknown())
+      .parse(JSON.parse(records.toString("utf8", end + 1)));
+    expect(Object.keys(counters)).toEqual(map.files());
+    return { report, locations: records.subarray(0, end) };
   };
-  const results: Record<string, number>[] = [];
+  const first = files(1, 2);
+  const second = files(1, 3, true);
+  const forward = shard(first);
+  const backward = shard(second);
+  const moved = shard(files(2, 7));
+  expect(forward.locations.equals(backward.locations)).toBe(true);
+  expect(forward.locations.equals(moved.locations)).toBe(false);
+  const results: Record<string, number>[][] = [];
   provider.generateReports = async (map) => {
-    results.push(map.fileCoverageFor("file.ts").getLineCoverage());
+    results.push(
+      map.files().map((name) => map.fileCoverageFor(name).getLineCoverage()),
+    );
   };
-  await provider.mergeReports([shard(1, 2), shard(1, 3), shard(2, 7)]);
-  const legacy = zstdCompressSync(JSON.stringify(file(1, 3))).toString(
-    "base64",
-  );
-  await provider.mergeReports([file(1, 2), legacy, shard(2, 7)]);
+  await provider.mergeReports([backward.report, forward.report, moved.report]);
+  const legacy = zstdCompressSync(JSON.stringify(second)).toString("base64");
+  await provider.mergeReports([first, legacy, moved.report]);
   expect(results).toEqual([
-    { 1: 5, 2: 7 },
-    { 1: 5, 2: 7 },
+    [{ 9: 33 }, { 1: 5, 2: 7 }],
+    [{ 1: 5, 2: 7 }, { 9: 33 }],
   ]);
 });
 
