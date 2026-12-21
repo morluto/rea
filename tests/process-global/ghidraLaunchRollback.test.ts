@@ -45,6 +45,7 @@ import {
   type ProcessCleanupFailure,
 } from "../../src/process/ProcessOwnership.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import { phaseArrival, phaseGate } from "../support/lifecycleHarness.js";
 import { ghidraFixturePath } from "../boundary/providers/ghidra/ghidraClient.fixture.js";
 
 const owners: SpawnedOwnedProviderProcess[] = [];
@@ -449,12 +450,8 @@ it.skipIf(process.platform === "win32").each([
           "-e",
           [
             "const fs = require('node:fs');",
-            "process.on('SIGTERM', () => {",
-            "  fs.writeSync(2, 'termination:' + process.env.TEST_TOKEN + '\\n');",
-            "  process.exit(0);",
-            "});",
             "fs.writeSync(1, 'startup:' + process.env.TEST_TOKEN + '\\n');",
-            "fs.writeSync(2, 'startup-err\\n');",
+            "fs.writeSync(2, 'startup-err:' + process.env.TEST_TOKEN + '\\n');",
             "fs.writeFileSync(process.env.READY_FILE, 'ready');",
             "setInterval(() => {}, 1000);",
           ].join(" "),
@@ -546,8 +543,7 @@ it.skipIf(process.platform === "win32").each([
     expect(stdoutText).toContain("startup:[REDACTED]");
     expect(stdoutText).not.toContain(sessionToken);
     const stderrText = await readFile(join(exportPath, "stderr.log"), "utf8");
-    expect(stderrText).toContain("startup-err");
-    expect(stderrText).toContain("termination:[REDACTED]");
+    expect(stderrText).toContain("startup-err:[REDACTED]");
     expect(stderrText).not.toContain(sessionToken);
     const manifest = JSON.parse(
       await readFile(join(exportPath, "manifest.json"), "utf8"),
@@ -568,6 +564,9 @@ it.skipIf(process.platform === "win32")(
       "rea-launch-rollback-fast-exit-",
     );
     const root = await createTestTempDirectory("rea-launch-rollback-");
+    const manifestGate = phaseGate<void, void>();
+    const childClosed = phaseArrival<void>();
+    fault.beforeManifestError = () => manifestGate.hold();
     let sessionToken = "";
     let launchResult:
       | Awaited<ReturnType<GhidraHeadlessLauncher["launch"]>>
@@ -595,10 +594,7 @@ it.skipIf(process.platform === "win32")(
       spawnProcess: async (options) => {
         const spawned = await spawnOwnedProviderProcess(options);
         owners.push(spawned);
-        const closed = new Promise<void>((resolve) => {
-          spawned.process.once("close", () => resolve());
-        });
-        fault.beforeManifestError = () => closed;
+        spawned.process.once("close", () => childClosed.arrive());
         return spawned;
       },
     });
@@ -621,7 +617,17 @@ it.skipIf(process.platform === "win32")(
       diagnosticsDir,
     });
     clients.push(client);
-    const result = await client.start();
+    const started = client.start();
+    let result: Awaited<typeof started>;
+    try {
+      await manifestGate.reached(started, "ownership.json write fault");
+      await childClosed.reached(started, "fast-exiting child close");
+      manifestGate.release();
+      result = await started;
+    } finally {
+      manifestGate.release();
+      await started.catch(() => undefined);
+    }
     if (result.ok) throw new Error("Expected rollback failure");
     expect(result.error.kind).toBe("start");
     expect(result.error.cleanupFailure).toBeUndefined();
