@@ -1069,6 +1069,7 @@ jobs:
         with:
           name: verified-release-package
           path: .cache/verified-package/
+          compression-level: 0
           include-hidden-files: true
           if-no-files-found: error
           overwrite: true
