@@ -818,8 +818,7 @@ jobs:
           npm run test:ci:merge --
           --coverage.reportsDirectory=coverage
           --coverage.reporter=text
-          --coverage.reporter=json-summary
-          --coverage.reporter="$PWD/scripts/ci/lcov-reporter.mjs"
+          --coverage.reporter="$PWD/scripts/ci/coverage-files-reporter.mjs"
           --reporter=dot
           --reporter=./scripts/ci/junit-reporter.mjs
           --reporter=json

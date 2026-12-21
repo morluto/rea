@@ -1610,8 +1610,8 @@ it("merges coverage from complementary CI shards and enforces global thresholds"
   const provider = fileURLToPath(
     new URL("../../../scripts/ci/coverage-merge-provider.mjs", import.meta.url),
   );
-  const lcov = fileURLToPath(
-    new URL("../../../scripts/ci/lcov-reporter.mjs", import.meta.url),
+  const coverageFiles = fileURLToPath(
+    new URL("../../../scripts/ci/coverage-files-reporter.mjs", import.meta.url),
   );
   await writeFile(
     join(root, "vitest.config.mjs"),
@@ -1650,12 +1650,12 @@ it("merges coverage from complementary CI shards and enforces global thresholds"
     "--merge-reports",
     "--coverage.provider=custom",
     `--coverage.customProviderModule=${provider}`,
-    "--coverage.reporter=json-summary",
     `--reporter=${junitReporter}`,
     "--outputFile.junit=test-results.xml",
   ];
   await run([
     ...merge,
+    "--coverage.reporter=json-summary",
     "--coverage.reporter=lcov",
     "--coverage.thresholds.branches=100",
   ]);
@@ -1667,9 +1667,9 @@ it("merges coverage from complementary CI shards and enforces global thresholds"
   const xml = await readFile(join(root, "test-results.xml"), "utf8");
   expect(xml).toContain('name="checks 1"');
   expect(xml).toContain('name="checks -1"');
-  const summary = JSON.parse(
-    await readFile(join(root, "coverage/coverage-summary.json"), "utf8"),
-  ) as unknown;
+  const summaryPath = join(root, "coverage/coverage-summary.json");
+  const summaryText = await readFile(summaryPath, "utf8");
+  const summary = JSON.parse(summaryText) as unknown;
   expect(summary).toMatchObject({
     [join(root, "logic.js")]: {
       branches: { pct: 100 },
@@ -1681,13 +1681,14 @@ it("merges coverage from complementary CI shards and enforces global thresholds"
   await expect(
     run([
       ...merge,
-      `--coverage.reporter=${lcov}`,
+      `--coverage.reporter=${coverageFiles}`,
       "--coverage.thresholds.functions=100",
     ]),
   ).rejects.toMatchObject({
     code: 1,
     stderr: expect.stringContaining("threshold"),
   });
+  expect(await readFile(summaryPath, "utf8")).toBe(summaryText);
   expect(await readFile(join(root, "coverage/lcov.info"), "utf8")).toBe(info);
   expect(
     await readFile(join(root, "coverage/lcov-report/index.html"), "utf8"),
