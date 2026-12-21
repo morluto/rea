@@ -268,6 +268,14 @@ array as `regions`.
   is no implicit clipping or resizing. Dimension mismatch returns null bounds
   and, when regions were requested, null `region_diffs`: comparison is unknown.
 
+Region validation runs before the dimension mismatch check. For a
+200 × 160 before image and a 300 × 160 after image, a 20 × 20 region at
+`(200, 0)` fits only the after image. The CLI returns `invalid_request`
+with `out_of_range` at `regions[0]`. Moving the region to `(180, 0)`
+makes the request valid, but the result is still `dimension_mismatch`
+with `region_diffs: null`. Capture both images at matching dimensions
+to compare that region.
+
 Bounds may enclose unchanged pixels between separate changes. They locate pixel
 changes, not DOM elements or CSS causes. Use matching viewport, device scale,
 fonts and page state; verify interactions separately from screenshot equality.
