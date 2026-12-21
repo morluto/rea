@@ -2400,6 +2400,19 @@ and `rows[]` selects every row. `[index]` requires a finite integer. A doubled
 opening bracket in a single index, such as `rows[[0]`, fails before the command
 runs. An index outside the array selects no rows.
 
+Check the selected fields as well as the array length. For example, with
+at least one provider, these commands both succeed:
+
+```sh
+rea providers --json --filter-output 'capabilities[0].missing'
+rea providers --json --filter-output 'capabilities[0,0].provider.id'
+```
+
+The first returns `{"capabilities":[{}]}` because the selected row lacks
+the requested field. The second returns `{"capabilities":[]}` because
+the slice selects no rows. To read the first provider ID, use
+`capabilities[0].provider.id`.
+
 Sibling array slices that select different fields are combined by original row
 index and emitted in source order, regardless of selector order. Selecting a
 whole parent row keeps that row intact and takes precedence over narrower fields
