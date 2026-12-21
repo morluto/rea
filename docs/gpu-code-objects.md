@@ -87,8 +87,8 @@ decoded bytes.
   codec with its encoded and decoded extents; compressed bytes are not treated as
   PTX text. A declared decoded length beyond the exact integer range of
   `decoded_size` keeps the encoded range and reports the exact length in a
-  limitation. Kernel decoding reports `capacity` for a selected entry with a
-  supported codec.
+  limitation. Kernel decoding reports `capacity` when a selected entry with
+  a supported codec exceeds the effective decode budget.
 - **CCOB signature.** Only the exact four bytes `CCOB` are accepted;
   high-bit-corrupted bytes are not decoded as ASCII.
 - **CCOB v1** stores no total size, so the completed zlib or Zstd stream

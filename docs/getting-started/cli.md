@@ -260,102 +260,37 @@ available options and subcommands.
 
 ## Managed assemblies (.NET)
 
-For a .NET PE/CLI assembly, inspect its identity and deployment form before
-inspecting members. These commands read metadata and Common Intermediate
-Language (CIL) without loading or executing the assembly and require no native
-analysis engine:
+For a PE/CLI assembly, inspect its identity and supported deployment form.
+Member inspection reads metadata and CIL without executing the assembly.
 
 ```bash
 rea inspect-managed-artifact /absolute/path/Assembly.dll --json
-rea inspect-managed-members /absolute/path/Assembly.dll --json
 rea inspect-managed-members /absolute/path/Assembly.dll --type Example.Parser --json
 ```
 
-Replace `Example.Parser` with an exact `full_name` from the member inspection,
-or a declaring type name you already know. Omit `--type` to inspect all members,
-or repeat it to select several types.
-Selection limits decoding to the selected types; member references remain an
-assembly-wide inventory, so the output can still be large.
+Use exact declaring type names. Repeat `--type` to select several types or
+omit it for the whole assembly. See [selected member inspection](../guides/managed/managed-code-analysis.md#selected-member-inspection)
+and [saved summary pages](../guides/managed/managed-code-analysis.md#cli-summary-and-saved-member-rows).
 
-Select `--detail summary --evidence_output /absolute/path/members.json` to
-receive identity, selection, coverage, limitations and collection counts while
-saving the complete original Evidence in a new bundle. Summary requires that
-explicit destination; existing files are preserved. Later
-`inspect-analysis-view` calls can page the exact parent from the saved bundle
-without reopening the assembly. See
-[CLI summary and saved member rows](../guides/managed/managed-code-analysis.md#cli-summary-and-saved-member-rows)
-for the complete command sequence. With `detail` omitted, the CLI and MCP
-return complete Evidence inline when it fits the
-[agent result budget](../reference/limits-and-recovery.md#agent-result-budget),
-and the retained summary otherwise; `--detail complete` always returns the
-full inline response.
-
-`compare-managed-members` is a composite command. It runs
-`inspect-managed-members` on its baseline path and then on its candidate path,
-with the same `--type`, `--max-snapshot-bytes` and
-`--max-metadata-representation-bytes` options, and compares the two records as
-MCP `compare_managed_members` does:
+Compare distinct assemblies:
 
 ```bash
 rea compare-managed-members /absolute/path/v1/Assembly.dll /absolute/path/v2/Assembly.dll --type Example.Parser --json
 ```
 
-The comparison Evidence records both selected paths and those options. Two
-identical spellings of one path select the same Evidence and are refused. When
-the candidate fails, the error names its argument. Every failure keeps each
-completed side's member Evidence in `details.argument_observations` as
-`{argument: "left" | "right", observation}`, beside any
-`details.partial_observation` the failing step retained itself, such as the
-completed comparison when cancellation arrives as it settles.
+`--type`, `--max-snapshot-bytes` and `--max-metadata-representation-bytes`
+apply to both operands. Repeating the same path selects the same Evidence
+and is refused. A failure keeps completed operands in
+`details.argument_observations` and any partial observation from the failing
+stage in `details.partial_observation`.
 
-Choose the workflow from the artifact's contents rather than its `.exe` or
-`.dll` extension. The managed parser requires PE/CLI metadata; it does not
-unpack .NET single-file hosts or decode IL2CPP. For the image, type and method
-names in a Unity `global-metadata.dat`, use
-[IL2CPP metadata](../il2cpp-metadata.md). NativeAOT method bodies require native
-analysis. See the [managed-code guide](../guides/managed/managed-code-analysis.md)
-for supported deployment forms, selection semantics, and coverage limits.
-
-A managed assembly that embeds resources inventories them as
-`dotnet-assembly` members. A `.resources` file extracted from it, such as a
-WPF assembly's `.g.resources` with its BAML documents, is an artifact too:
-inventory its named resources and extract them.
-
-```bash
-rea extract-artifact /absolute/path/App.exe --output-root /absolute/path/assembly --json
-rea inspect-artifact /absolute/path/App.g.resources --json
-rea extract-artifact /absolute/path/App.g.resources --output-root /absolute/path/resources --json
-```
-
-Serialized objects are listed by type and never deserialized. See
-[.NET resource sets](../guides/managed/dotnet-resources.md).
-
-Decode an extracted `.baml` view's element tree, names, bindings and resource
-references without loading WPF:
-
-```bash
-rea inspect-baml /absolute/path/resources/views/mainwindow.baml --json
-```
-
-See [WPF BAML documents](../guides/managed/baml.md).
-
-Recover the protobuf descriptors a managed assembly embeds, and a
-FileDescriptorSet for decoding captured payloads:
-
-```bash
-rea recover-protobuf-descriptors /absolute/path/App.Client.dll --json
-```
-
-See [protobuf descriptors](../guides/managed/protobuf-descriptors.md).
-
-List a managed assembly's enums, the enum constants its calls pass, and its
-GUID literals:
-
-```bash
-rea inventory-managed-features /absolute/path/App.exe --json
-```
-
-See [feature inventory](../guides/managed/feature-inventory.md).
+Choose the [managed workflow](../guides/managed/managed-code-analysis.md#shipped-scope)
+by the artifact's contents. For other tasks, see
+[.NET resource sets](../guides/managed/dotnet-resources.md),
+[WPF BAML](../guides/managed/baml.md),
+[protobuf descriptors](../guides/managed/protobuf-descriptors.md),
+[feature inventory](../guides/managed/feature-inventory.md) or
+[IL2CPP metadata](../il2cpp-metadata.md).
 
 ## SQLite snapshots
 
@@ -1622,7 +1557,11 @@ The first line is a REA metadata record,
 `# rea-delimited-v1 <JSON>`. It carries the selected path, view request, limitations and unknowns,
 coverage, source coverage and completeness, command, and duration. A metadata
 value of `null` means that the selected row collection did not provide that
-fact; it does not mean complete coverage. The following line is the header.
+fact; it does not mean complete coverage. For example, when exporting
+`guidance` matches, check `pagination.has_more` and pass
+`pagination.next_cursor` to `--cursor` with the same query to continue.
+`pagination.total_matches` counts matches across all pages.
+The following line is the header.
 CSV records use CRLF line endings; TSV records use LF. Cells containing the
 delimiter, quotes, or line breaks are quoted and embedded quotes are doubled.
 Values are emitted as UTF-8 without Unicode normalization. Missing and `null`
