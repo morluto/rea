@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Check service-worker registrations through an eligible parent frame when an attached frame has no container. Explain how to recover when the check remains unavailable. [#5933](https://github.com/morluto/rea/pull/5933). Thanks @omalleyandy.
+- Check service-worker registrations through a browser-confirmed ancestor in the same storage partition when an attached frame has no container. Explain how to recover when the check remains unavailable. [#5933](https://github.com/morluto/rea/pull/5933). Thanks @omalleyandy.
 
 - Avoid reusing a recorded editor name when the request supplies the editor ID and only one field starts with `last`. [#23128](https://github.com/morluto/rea/pull/23128). Thanks @Plastic-time.
 
