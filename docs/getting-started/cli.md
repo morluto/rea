@@ -2243,31 +2243,8 @@ YAML also preserves spaces in fields made up entirely of blank lines.
 Double-quoted YAML strings use JSON escapes without line wrapping to preserve
 single-space lines and characters that span multiple UTF-16 code units.
 
-Parse YAML before comparing filtered values. Selecting only `value` can
-produce a double-quoted string with `\n` escapes where selecting
-`setting,value` shows the same text as an indented block. Both preserve
-the leading spaces on the first line.
-
-If a configured path looks right but fails an exact comparison, check
-for an invisible leading U+FEFF. REA preserves it as part of the selected
-string. To check the first character of the effective path, run this
-command with `jq` in the same shell where the comparison failed.
-
-```sh
-rea config --get GHIDRA_INSTALL_DIR --json --filter-output value | jq 'explode[0]'
-```
-
-A leading U+FEFF prints `65279`. A path starting with `/` prints `47`.
-Correct the setting at its source if the prefix was unintended.
-
-To reproduce the `65279` result in a POSIX shell, the following example
-supplies a sample path with U+FEFF. It overrides the saved setting for
-this command only.
-
-```sh
-GHIDRA_INSTALL_DIR="$(printf '\357\273\277/opt/ghidra')" \
-  rea config --get GHIDRA_INSTALL_DIR --json --filter-output value | jq 'explode[0]'
-```
+Parse YAML before comparing filtered values. The same string can use quoted
+escapes or an indented block depending on the selected fields.
 
 Use `--json` to stream the result without TOON staging or to save it for a
 JSON consumer. Valued output flags (`--format`, `--filter-output`,
@@ -2290,18 +2267,9 @@ still prints a truncation marker for a nonempty document. JSON, JSONL, YAML,
 CSV and TSV reject token windows with `UNSUPPORTED_OUTPUT_COMBINATION`, even
 for a zero offset. Use `--filter-output` or command pagination instead.
 
-When a successful TOON command selects a single string, requesting a
-token window can change how that string is quoted even if all the text
-fits. Compare these two commands in a POSIX shell.
-
-```sh
-GHIDRA_INSTALL_DIR=42 rea config --get GHIDRA_INSTALL_DIR --format toon --filter-output value
-GHIDRA_INSTALL_DIR=42 rea config --get GHIDRA_INSTALL_DIR --format toon --filter-output value --token-offset 0
-```
-
-The first prints `"42"`, a TOON string. The second prints the raw text
-`42`, which a TOON decoder reads as a number. Omit both token window
-flags when passing the selected string to a TOON decoder.
+A TOON token window can remove quotes from a selected string even when the
+whole value fits. For example, a decoder reads bare `42` as a number.
+Omit token-window flags when feeding the selected value to a TOON decoder.
 
 `--json` is indented on a terminal and compact when piped or
 redirected, which keeps large results smaller for agents and scripts; pipe
@@ -2376,22 +2344,16 @@ takes precedence. For array results, an exact key in any record takes
 precedence for the entire selection. To request a literal leading space or
 tab explicitly, put the path first or begin it with a dot, as in `setting,. source`.
 
-When scripting a successful JSON object result, check that each requested
-key exists. A missing key can still give exit status `0`. For example, run
-these commands with `GHIDRA_INSTALL_DIR` unset in both the environment and
-the user configuration.
+Check key presence separately from the command's exit status. For example:
 
 ```sh
-rea config --get GHIDRA_INSTALL_DIR --json --filter-output value
-rea config --get GHIDRA_INSTALL_DIR --json --filter-output values
 rea config --get GHIDRA_INSTALL_DIR --json --filter-output setting,value
 ```
 
-The first command prints `null` because the single selected field exists
-and has no configured value. The extra `s` in the second selector names
-a missing field, so the result is `{}`. The third command retains the
-keys in `{"setting":"GHIDRA_INSTALL_DIR","value":null}`. Selecting
-`setting,values` would leave only `setting` in that object.
+When the setting has no value, the object contains `"value": null`. A typo
+such as `values` omits that key while the command can still exit successfully.
+Selecting only an existing null field prints `null`. Selecting only a missing
+field prints `{}`.
 
 Array selectors retain an array result: `rows[0].name` selects the first row,
 and `rows[-1].name` selects the last. A slice excludes its end index;
