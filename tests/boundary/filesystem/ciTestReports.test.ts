@@ -1505,6 +1505,61 @@ it("shares coverage locations across file orders and refreshes changed locations
   ]);
 });
 
+it("matches Istanbul for repeated hits and files that need location merging", async () => {
+  const { default: coverage } =
+    await import("../../../scripts/ci/coverage-merge-provider.mjs");
+  const { default: Reporter } =
+    await import("../../../scripts/ci/coverage-blob-reporter.mjs");
+  const provider = await coverage.getProvider();
+  const loc = { start: { line: 1, column: 0 }, end: { line: 1, column: 4 } };
+  const other = { start: { line: 2, column: 0 }, end: { line: 2, column: 4 } };
+  const shards = [1, 2, 4, 8].map((hits) => {
+    const map = provider.createCoverageMap();
+    const file = {
+      path: "aligned.ts",
+      statementMap: { 0: loc },
+      s: { 0: hits },
+      fnMap: { 0: { name: "test", decl: loc, loc, line: 1 } },
+      f: { 0: hits + 1 },
+      branchMap: { 0: { type: "if", line: 1, loc, locations: [loc, other] } },
+      b: { 0: [hits, 1] },
+    };
+    map.addFileCoverage(file);
+    map.addFileCoverage({
+      ...file,
+      path: "duplicate.ts",
+      statementMap: { 0: loc, 1: loc },
+      s: { 0: 100, 1: hits },
+    });
+    map.addFileCoverage({
+      ...file,
+      path: "partial.ts",
+      s: hits === 4 ? {} : file.s,
+    });
+    map.addFileCoverage({ ...file, path: "logical.ts", bT: { 0: [1, 0] } });
+    map.addFileCoverage({ ...file, path: "placeholder.ts", all: true });
+    return map;
+  });
+  const reports = shards.map((map) => {
+    const reporter = new Reporter({});
+    reporter.onCoverage(map);
+    return reporter.coverage;
+  });
+  const results: unknown[] = [];
+  provider.generateReports = async (map) => {
+    expect(map.fileCoverageFor("aligned.ts").toJSON()).toMatchObject({
+      s: { 0: 15 },
+      f: { 0: 19 },
+      b: { 0: [15, 4] },
+    });
+    results.push(map.toJSON());
+  };
+  await provider.mergeReports(shards);
+  await provider.mergeReports(reports);
+  expect(results).toHaveLength(2);
+  expect(results[1]).toEqual(results[0]);
+});
+
 it("stops at invalid coverage before loading another shard", async () => {
   const { default: coverage } =
     await import("../../../scripts/ci/coverage-merge-provider.mjs");
