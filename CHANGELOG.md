@@ -824,6 +824,8 @@
 
 - Hash the release archive once per package update check and reuse its digest for repeated npm metadata requests.
 
+- Reuse the verified package name so npm can skip unpacking the archive to discover it during CI install checks.
+
 - Speed up architecture checks by skipping comment parsing in files with no comment openers.
 
 - Speed up affected-test selection by recognizing single-character punctuation directly in the source scanner.
