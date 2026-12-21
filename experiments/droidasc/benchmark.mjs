@@ -174,10 +174,15 @@ function checkedResult(observation, query, expected, independent) {
   );
   assert.equal(observation.result.failure, null, "Worker workflow");
   assert.equal(observation.result.close_error, null, "Provider cleanup");
+  assert.equal(
+    observation.cleanup_failure ?? null,
+    null,
+    "Owned benchmark worker cleanup",
+  );
   const checked = observation.result.results.map((value) => {
     assert(value.ok, `Provider error: ${JSON.stringify(value.error)}`);
     assert.equal(
-      value.value.subject.digest.sha256,
+      value.value.subject.identity.sha256,
       observation.sha256,
       "Evidence APK SHA-256",
     );
@@ -485,9 +490,9 @@ async function main(selected) {
   if (!summary.complete) process.exitCode = 1;
 }
 
-function selfTest() {
+async function selfTest() {
   oracleSelfTest();
-  profileSelfTest();
+  await profileSelfTest();
   assert.deepEqual(
     exactClassHits(["demo.A", "demo.A$Inner", "demo.AA"], "demo.A"),
     ["demo.A"],
@@ -568,11 +573,71 @@ function selfTest() {
       ),
     /producer-failure/,
   );
+
+  const currentSchema = (evidence) => ({
+    guard: null,
+    completion: { code: 0, signal: null },
+    parse_error: null,
+    profile: { remaining_observed_processes: [] },
+    result: {
+      failure: null,
+      close_error: null,
+      results: [{ ok: true, value: evidence }],
+    },
+    warm_runs: 0,
+    backend: "jadx",
+    sha256: "b".repeat(64),
+  });
+  const evidence = {
+    subject: {
+      identity: { kind: "file", sha256: "b".repeat(64), selection: null },
+      name: "sample.apk",
+      local_path: "/fixture/sample.apk",
+    },
+    provider: { id: "jadx" },
+    normalized_result: {
+      coverage: "complete",
+      matches: ["fixture.Target", "fixture.Target$Inner"],
+      total_classes: 2,
+    },
+  };
+  assert.deepEqual(
+    checkedResult(currentSchema(evidence), "fixture.Target", [
+      "fixture.Target",
+    ]).map((round) => round.exact_hits),
+    [["fixture.Target"]],
+    "A current-schema successful round passes the correctness comparison",
+  );
+  assert.throws(
+    () =>
+      checkedResult(
+        currentSchema({
+          ...evidence,
+          subject: {
+            digest: { sha256: "b".repeat(64) },
+            name: "sample.apk",
+            local_path: "/fixture/sample.apk",
+          },
+        }),
+        "fixture.Target",
+        ["fixture.Target"],
+      ),
+    /sha256|identity/u,
+    "Evidence without the current APK identity is still rejected",
+  );
+  assert.throws(
+    () =>
+      checkedResult(currentSchema(evidence), "fixture.Target", [
+        "fixture.Target$Inner",
+      ]),
+    /independent DEX class_def oracle/u,
+    "An unexpected exact hit is still detected",
+  );
   process.stdout.write("benchmark self-test passed\n");
 }
 
 if (process.argv[1] === SELF) {
-  if (process.argv.includes("--self-test")) selfTest();
+  if (process.argv.includes("--self-test")) await selfTest();
   else if (process.argv[2] === "--worker")
     await worker(JSON.parse(process.argv[3]));
   else await main(options(process.argv.slice(2)));

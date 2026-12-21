@@ -1,42 +1,11 @@
 import assert from "node:assert/strict";
-import { spawn, execFileSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { performance } from "node:perf_hooks";
-import { PassThrough } from "node:stream";
 const now = () => performance.now();
-
-function collectText(stream, budget, overflow) {
-  let output = "",
-    bytes = 0;
-  stream.setEncoding("utf8");
-  stream.on("data", (chunk) => {
-    bytes += Buffer.byteLength(chunk, "utf8");
-    if (bytes > budget) {
-      overflow();
-      return;
-    }
-    output += chunk;
-  });
-  return () => output;
-}
-
-export function profileSelfTest() {
-  const stream = new PassThrough();
-  const text = collectText(stream, 3, () =>
-    assert.fail("Unexpected byte overflow"),
-  );
-  const bytes = Buffer.from("类");
-  stream.write(bytes.subarray(0, 1));
-  stream.end(bytes.subarray(1));
-  assert.equal(text(), "类", "Decode split UTF-8 without replacement");
-  const bounded = new PassThrough();
-  let overflow = false;
-  const partial = collectText(bounded, 2, () => {
-    overflow = true;
-  });
-  bounded.end(bytes);
-  assert(overflow, "Bound decoded UTF-8 by bytes, not JS characters");
-  assert.equal(partial(), "", "Do not retain over-budget chunks");
-}
 
 export function processCpuSeconds(value) {
   const [days, clock] = value.includes("-") ? value.split("-") : ["0", value];
@@ -98,36 +67,31 @@ function profileSnapshot(config, samples, cpu, known) {
 }
 
 export async function measuredWorker(config, entrypoint, root) {
+  const { prepareOwnedCommand, runOwnedCommand } =
+    await import("../../dist/process/OwnedCommand.js");
+  const { spawnOwnedProviderProcess } =
+    await import("../../dist/process/ProviderProcess.js");
   const started = now();
-  const child = spawn(
-    process.execPath,
-    [entrypoint, "--worker", JSON.stringify(config)],
-    { cwd: root, stdio: ["ignore", "pipe", "pipe"] },
-  );
   const known = new Set(),
     cpu = new Map(),
     samples = [];
   let samplingError = null,
     guard = null,
     busy = false,
-    stderrTruncated = false;
-  const stdout = collectText(child.stdout, config.max_output_bytes, () =>
-    stop("worker-output-budget"),
-  );
-  const stderr = collectText(child.stderr, 1024 * 1024, () => {
-    stderrTruncated = true;
-  });
+    leader = null,
+    failure = null;
+  const controller = new AbortController();
   function stop(reason) {
     if (guard !== null) return;
     guard = reason;
-    child.kill("SIGTERM");
+    controller.abort(new Error(`benchmark guard: ${reason}`));
   }
   function sample() {
     if (busy) return;
     busy = true;
     try {
       const rows = processes(),
-        family = new Set([child.pid]);
+        family = new Set(leader === null ? [] : [leader]);
       let changed = true;
       while (changed) {
         changed = false;
@@ -162,37 +126,154 @@ export async function measuredWorker(config, entrypoint, root) {
       busy = false;
     }
   }
-  sample();
   const interval = setInterval(sample, config.sample_interval_ms);
-  const deadline = setTimeout(
-    () => stop("worker-wall-time-budget"),
-    config.timeout_ms,
-  );
-  const completed = await new Promise((resolveCompletion, reject) => {
-    child.once("error", reject);
-    child.once("close", (code, signal) => resolveCompletion({ code, signal }));
-  }).finally(() => {
+  let snapshot = null;
+  try {
+    await prepareOwnedCommand(controller.signal);
+    snapshot = await runOwnedCommand(
+      {
+        command: process.execPath,
+        arguments: [entrypoint, "--worker", JSON.stringify(config)],
+        cwd: root,
+        hostEnvironment: process.env,
+        expectedCommand: null,
+        runId: `rea-droidasc-benchmark-${randomUUID()}`,
+        sweepTokenOwnedProcesses: true,
+      },
+      {
+        timeoutMs: config.timeout_ms,
+        diagnosticBytes: {
+          stdout: config.max_output_bytes,
+          stderr: 1024 * 1024,
+        },
+        acceptNonZeroExit: true,
+      },
+      {
+        signal: controller.signal,
+        launcher: async (input) => {
+          const spawned = await spawnOwnedProviderProcess(input);
+          leader = spawned.ownership.leaderPid;
+          return spawned;
+        },
+      },
+    );
+  } catch (cause) {
+    failure = cause;
+  } finally {
     clearInterval(interval);
-    clearTimeout(deadline);
-  });
+  }
+  let cleanupFailure = null;
+  if (failure?.cleanupOwner !== undefined) {
+    try {
+      const result = await failure.cleanupOwner.stop();
+      cleanupFailure = result.status === "incomplete" ? result.status : null;
+    } catch (cause) {
+      cleanupFailure = String(cause);
+    }
+  }
+  if (failure !== null && guard === null)
+    guard =
+      failure.reason === "timeout"
+        ? "worker-wall-time-budget"
+        : failure.reason === "output-limit"
+          ? "worker-output-budget"
+          : "worker-launch-failure";
+  sample();
   const elapsed = now() - started;
   let result = null,
     parseError = null;
+  const text = snapshot?.stdout.text ?? "";
   try {
-    result = JSON.parse(stdout());
+    result = JSON.parse(text);
   } catch (error) {
     parseError = String(error);
   }
   return {
     ...config,
-    completion: completed,
+    completion: {
+      code: snapshot?.exitCode ?? null,
+      signal: snapshot?.signal ?? null,
+    },
     wall_ms: elapsed,
     guard,
+    worker_failure: failure === null ? null : String(failure),
+    cleanup_failure: cleanupFailure,
     sampling_error: samplingError,
     parse_error: parseError,
     result,
-    stderr: stderr(),
-    stderr_truncated: stderrTruncated,
+    stderr: snapshot?.stderr.text ?? "",
+    stderr_truncated: snapshot?.diagnosticTruncated === true,
     profile: profileSnapshot(config, samples, cpu, known),
   };
+}
+
+export async function profileSelfTest() {
+  const directory = await mkdtemp(join(tmpdir(), "rea-droidasc-profile-"));
+  try {
+    const completing = join(directory, "completing.mjs"),
+      stalling = join(directory, "stalling.mjs");
+    await writeFile(
+      completing,
+      "process.stdout.write(JSON.stringify({ ok: true }), () => process.exit(0));\n",
+    );
+    await writeFile(
+      stalling,
+      'process.on("SIGTERM", () => {});\nsetTimeout(() => process.exit(0), 8000);\nsetInterval(() => {}, 1000);\n',
+    );
+    const config = {
+      max_output_bytes: 1024 * 1024,
+      max_rss_mib: 4096,
+      sample_interval_ms: 25,
+      timeout_ms: 60000,
+    };
+    const complete = await measuredWorker(config, completing, directory);
+    assert.equal(
+      complete.guard,
+      null,
+      "A completing worker runs without a guard",
+    );
+    assert.equal(
+      complete.completion.code,
+      0,
+      "A completing worker exits cleanly",
+    );
+    assert.deepEqual(
+      complete.result,
+      { ok: true },
+      "Owned worker stdout is captured",
+    );
+    assert.equal(
+      complete.profile.remaining_observed_processes.length,
+      0,
+      "No owned process remains after completion",
+    );
+    const started = now();
+    const stalled = await measuredWorker(
+      { ...config, timeout_ms: 500 },
+      stalling,
+      directory,
+    );
+    const elapsed = now() - started;
+    assert.equal(
+      stalled.guard,
+      "worker-wall-time-budget",
+      "The wall-time guard is recorded",
+    );
+    assert.notEqual(
+      stalled.completion.code,
+      0,
+      "A guarded worker does not report success",
+    );
+    assert.equal(
+      stalled.profile.remaining_observed_processes.length,
+      0,
+      "A worker that absorbs SIGTERM is still cleaned up",
+    );
+    assert(
+      elapsed < 8000,
+      `The guarded stop must not wait for the worker's own exit (${String(elapsed)} ms)`,
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 }
