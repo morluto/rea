@@ -79,6 +79,12 @@ describe("inline data URLs", () => {
       kind: "decoded",
       bytes: Buffer.from("Hello"),
     });
+    expect(
+      decodeInlineDataUrl("data:application/json; base64,SGVsbG8=", 100),
+    ).toEqual({ kind: "decoded", bytes: Buffer.from("Hello") });
+    expect(
+      decodeInlineDataUrl("data:application/json;base64 ,SGVsbG8=", 100),
+    ).toEqual({ kind: "decoded", bytes: Buffer.from("Hello") });
   });
 
   it("refuses oversized bodies and reports malformed ones", () => {

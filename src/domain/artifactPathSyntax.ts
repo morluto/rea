@@ -126,9 +126,11 @@ export const decodeInlineDataUrl = (
   }
   const comma = serialized.indexOf(",");
   if (comma < 0) return { kind: "no_data" };
-  const base64 = /;base64$/iu.test(
-    serialized.slice(Math.max(0, comma - 7), comma),
-  );
+  const base64 =
+    serialized
+      .slice(serialized.lastIndexOf(";", comma) + 1, comma)
+      .replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/gu, "")
+      .toLowerCase() === "base64";
   let decodedLength = 0;
   if (base64) {
     let significant = 0;
