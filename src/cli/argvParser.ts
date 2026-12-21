@@ -105,7 +105,11 @@ const rejectedScalarLiteral = (
   const field = fieldOf(schema, name);
   if (field === undefined) return false;
   const type = declaredOptionType(field);
-  if (!(type instanceof z.ZodBoolean) && !isNumericOptionType(type))
+  if (
+    !(type instanceof z.ZodBoolean) &&
+    !(type instanceof z.ZodEnum) &&
+    !isNumericOptionType(type)
+  )
     return false;
   return !field.safeParse(coerce(value, schema, name)).success;
 };

@@ -12,6 +12,7 @@ import type {
   AndroidJniLibraryCheckpoint,
 } from "../domain/android/androidJniBindings.js";
 import { compileAndroidJniLibrarySelection } from "../domain/android/androidJniBindings.js";
+import { apkNativeLibraryAbiDirectory } from "../domain/android/apkNativeLibraryPath.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -123,9 +124,8 @@ export const readAndroidJniLibraries = async (input: {
             );
             break;
           }
-          const match = /^lib\/([^/]+)\/([^/]+\.so)$/u.exec(entry.path);
-          if (match === null || entry.kind === "directory") continue;
-          const abi = match[1]!;
+          const abi = apkNativeLibraryAbiDirectory(entry.path);
+          if (abi === null || entry.kind === "directory") continue;
           if (!selectLibrary({ abi, path: entry.path })) continue;
           if (libraries.length >= ANDROID_JNI_LIBRARY_LIMITS.libraries) {
             inventory.status = "partial";

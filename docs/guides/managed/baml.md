@@ -83,9 +83,11 @@ binary-serialized are decoded when the serializer is known:
 - enum values, as their number;
 - solid colours, as `#AARRGGBB`.
 
-Path geometry and point collections are named by serializer only; they add a
-limitation and mark coverage `partial`. WPF system resource keys
-(`SystemColors`, `SystemFonts`, `SystemParameters`) are shown by BAML ID with a
+Path geometry and point collections, along with other binary-serialized values
+whose serializer is unknown or whose payload shape is not accepted, are named by
+serializer only. The property reports `value: null` and the serializer in
+`converter`, adds a limitation and marks coverage `partial`. WPF system
+resource keys (`SystemColors`, `SystemFonts`, `SystemParameters`) are shown by BAML ID with a
 limitation. An ID used before its
 declaration stays visible as `#type7` or similar, and coverage is then
 `partial`. Unbalanced scopes also make coverage `partial`.

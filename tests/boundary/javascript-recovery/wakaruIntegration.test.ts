@@ -18,6 +18,7 @@ import { parseEvidence } from "../../../src/domain/evidence.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { RECOVERY_LIMITS } from "../../../src/javascript/recovery/WakaruRelease.js";
 import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { recoveryFixture } from "../../fixtures/javascript-recovery/provider.js";
 import { readWithoutFifoWriter } from "../../fixtures/fifoInput.js";
 import { injectPublishedDirectoryCloseFailure } from "../../support/publishedDirectoryCloseFailure.js";
@@ -220,7 +221,7 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
       );
       const deadline = Date.now() + 10000;
       while (true) {
-        const run = fixture.launches[1];
+        const run = fixture.launches[3];
         if (
           run?.cwd !== undefined &&
           (await access(join(run.cwd, "recovery-started")).then(
@@ -649,6 +650,38 @@ describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
       await expect(access(fixture.output)).rejects.toMatchObject({
         code: "ENOENT",
       });
+    });
+  },
+);
+
+describe.skipIf(process.platform !== "linux" || process.arch !== "x64")(
+  "Wakaru limiter admission",
+  () => {
+    it("refuses a limiter that is not util-linux prlimit before running Wakaru", async () => {
+      const directory = await createTestTempDirectory("rea-wakaru-limiter-");
+      const limiter = join(directory, "prlimit");
+      await writeFile(limiter, '#!/bin/sh\necho "prlimit 1.0"\n', {
+        mode: 0o700,
+      });
+      const fixture = await recoveryFixture("normal", undefined, {
+        REA_JAVASCRIPT_PRLIMIT_COMMAND: limiter,
+      });
+      const result = await fixture.service.recover({
+        path: fixture.path,
+        output_directory: fixture.output,
+      });
+      if (result.ok) throw new Error("expected limiter refusal");
+      expect(result.error).toMatchObject({
+        _tag: "AnalysisCapabilityUnavailableError",
+        diagnostics: {
+          configuration_key: "REA_JAVASCRIPT_PRLIMIT_COMMAND",
+          configured: limiter,
+        },
+      });
+      expect(fixture.launches.map((launch) => launch.args)).toEqual([
+        ["--version"],
+      ]);
+      await expectProviderLaunchCleanup(fixture.launches);
     });
   },
 );

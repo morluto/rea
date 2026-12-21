@@ -1,6 +1,8 @@
 # Target failures
 
-When REA cannot read a target, `details.failure_kind` identifies why. It is the primary machine identifier, in the sense of an RFC 9457 problem type. `code` is a coarse class derived from it, and `retry_class` says whether repeating the request can help. Clients should branch on `failure_kind` and must not parse `message`, `remediation.action` or `details.reason`.
+When REA cannot read a target, the target-failure model carries `details.failure_kind` to identify why. It is the primary machine identifier, in the sense of an RFC 9457 problem type. `code` is a coarse class derived from it, and `retry_class` says whether repeating the request can help. Clients should branch on `failure_kind` where present and must not parse `message`, `remediation.action` or `details.reason`.
+
+Not every refusal with the codes below uses that model. A read that changed carries `code: "artifact_changed"` and can carry `details.integrity_check`, but the `AnalysisArtifactChangedError` projection has no `details.failure_kind`; a host permission denial carries `code: "access_denied"` and `details.system_code`, but the `AnalysisAccessDeniedError` projection has no `details.failure_kind`. Both keep the `retry_class` and `retryable` values shown below.
 
 ## Kinds
 
@@ -39,7 +41,7 @@ Earlier releases also reported a separate `retry` field on target failures. It i
 
 ## Details
 
-Every target failure reports:
+Every `AnalysisTargetFailureError` reports:
 
 - `operation`: the operation that refused the target.
 - `path`: the exact file at fault. For a composite request, this is the input whose bytes failed. For a conflict, it is the primary input, and `inputs` lists all of them.

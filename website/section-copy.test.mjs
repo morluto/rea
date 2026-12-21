@@ -14,6 +14,7 @@ await test("copy one guide section and recover from a denied clipboard write", a
   const files = new Map([
     ["/get-started/", "get-started/index.html"],
     ["/assets/main.js", "assets/main.js"],
+    ["/assets/heading-text.js", "assets/heading-text.js"],
     ["/assets/i18n.js", "assets/i18n.js"],
     ["/assets/styles.css", "assets/styles.css"],
   ]);
@@ -31,8 +32,39 @@ await test("copy one guide section and recover from a denied clipboard write", a
     .grantPermissions(["clipboard-read", "clipboard-write"], { origin });
   await page.goto(`${origin}/get-started/?preview=1#choose-agent`);
   const button = page.locator("#choose-agent .section-copy");
+  await page
+    .locator("#choose-agent .section-copy[aria-label]")
+    .waitFor({ timeout: 3000 });
+  const namedAction = (name) => page.getByRole("button", { name, exact: true });
+  assert.equal(
+    await namedAction(
+      "Copy section as Markdown: 2. Choose a coding agent",
+    ).count(),
+    1,
+  );
+  assert.equal(
+    await namedAction(
+      "Copy section as Markdown: 1. Prepare your computer",
+    ).count(),
+    1,
+  );
+  const codex = page.locator("#client-codex");
+  await codex.locator("summary").first().click();
+  for (const platform of ["Windows PowerShell", "macOS / Linux", "Terminal"]) {
+    assert.equal(
+      await codex
+        .getByRole("button", { name: `Copy command: ${platform}`, exact: true })
+        .count(),
+      1,
+    );
+  }
+  await codex.locator("summary").first().click();
   await button.press("Enter");
   await page.locator("#choose-agent .section-copy:text-is('Copied')").waitFor();
+  assert.equal(
+    await namedAction("Copied: 2. Choose a coding agent").count(),
+    1,
+  );
   const text = await page.evaluate(() => navigator.clipboard.readText());
   assert.match(text, /^## 2\. Choose a coding agent/);
   assert.doesNotMatch(text, /## 3\. Connect REA/);
@@ -80,6 +112,15 @@ await test("copy one guide section and recover from a denied clipboard write", a
   await button.press("Enter");
   const field = page.getByRole("textbox", { name: "Copy manually" });
   await field.waitFor({ timeout: 5000 });
+  await field.evaluate((el) => {
+    el.addEventListener("keydown", (event) => event.preventDefault(), {
+      capture: true,
+      once: true,
+    });
+  });
+  await field.press("Escape");
+  assert.equal(await field.count(), 1);
+  assert.ok(await field.evaluate((el) => document.activeElement === el));
   assert.equal(await field.inputValue(), text);
   assert.ok(
     await field.evaluate(
@@ -173,18 +214,19 @@ await test("code and section copy work while translations are still loading", as
         <button data-copy="help">Hilfe kopieren</button>
         <code id="help">rea --help</code>
         <p id="copy-status" role="status"></p>
-        <section id="start"><h2>Setup</h2></section>
+        <section id="start"><h2>Set<span hidden>Draft</span><span aria-hidden="TRUE">★</span>up<br><img alt="Guide"><button class="anchor-btn">#</button></h2></section>
         <section id="more"><h2>Hilfe</h2></section>
         <script type="application/json" id="section-markdown">{"start":"## Setup","more":"## Hilfe"}</script>
         <script type="application/json" id="website-messages">{"Copy section as Markdown":"Abschnitt kopieren","Copied":"Kopiert","Selected":"Ausgewählt","Copy manually":"Manuell kopieren","Code selected. Use your keyboard to copy it.":"Code ausgewählt."}</script>
         <script src="/main.js" defer></script>`,
     }),
   );
-  await page.route(origin + "/main.js", (route) =>
-    route.fulfill({
-      path: fileURLToPath(new URL("public/assets/main.js", import.meta.url)),
-    }),
-  );
+  for (const file of ["main.js", "heading-text.js"])
+    await page.route(origin + "/" + file, (route) =>
+      route.fulfill({
+        path: fileURLToPath(new URL("public/assets/" + file, import.meta.url)),
+      }),
+    );
   await page.route(origin + "/i18n.js", async (route) => {
     translationRequested.resolve();
     await releaseTranslation.promise;
@@ -215,6 +257,12 @@ await test("code and section copy work while translations are still loading", as
     { copied: ["rea doctor"], sectionButton: 1 },
   );
 
+  await page
+    .getByRole("button", {
+      name: "Copy section as Markdown: Setup Guide",
+      exact: true,
+    })
+    .waitFor({ timeout: 3000 });
   await section.press("Enter", { timeout: 3000 });
   assert.deepEqual(await page.evaluate(() => window.copied), [
     "rea doctor",
@@ -247,6 +295,10 @@ await test("code and section copy work while translations are still loading", as
     [true, "## Hilfe", 0, "## Hilfe".length],
   );
   await page.clock.runFor(500);
+  assert.equal(
+    await section.getAttribute("aria-label"),
+    "Abschnitt kopieren: Setup Guide",
+  );
   assert.equal(await section.textContent(), "Abschnitt kopieren");
   assert.equal(await command.textContent(), "Befehl kopieren");
   assert.equal(await help.textContent(), "Hilfe kopieren");
@@ -271,7 +323,7 @@ await test("a stale code copy cannot replace another button's announcement or se
         <script src="main.js"></script>`,
     }),
   );
-  for (const file of ["main.js", "i18n.js"]) {
+  for (const file of ["main.js", "heading-text.js", "i18n.js"]) {
     await page.route(new URL(file, origin).href, (route) =>
       route.fulfill({
         path: fileURLToPath(new URL("public/assets/" + file, import.meta.url)),
@@ -366,6 +418,52 @@ await test("a stale code copy cannot replace another button's announcement or se
     assert.equal(await page.locator(".section-selection").count(), 0);
     assert.equal(await page.evaluate(() => getSelection().toString()), "");
   }
+});
+
+await test("GitHub stars appear while translations are pending and the label updates afterward", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const origin = "https://rea.tools";
+  const ready = Promise.withResolvers();
+  t.after(ready.resolve);
+  await page.route(origin + "/", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><html lang="de"><a class="nav-github" href="/">
+        <span class="nav-github-count" hidden></span></a>
+        <script type="application/json" id="website-messages">{"REA on GitHub ({count})":"REA auf GitHub ({count})"}</script>
+        <script src="/main.js"></script>`,
+    }),
+  );
+  for (const file of ["main.js", "i18n.js"]) {
+    await page.route(origin + "/" + file, async (route) => {
+      if (file === "i18n.js") await ready.promise;
+      await route.fulfill({
+        path: fileURLToPath(new URL("public/assets/" + file, import.meta.url)),
+      });
+    });
+  }
+  await page.route("https://api.github.com/repos/morluto/rea", (route) =>
+    route.fulfill({
+      headers: { "Access-Control-Allow-Origin": origin },
+      json: { stargazers_count: 42 },
+    }),
+  );
+  await page.goto(origin, { waitUntil: "domcontentloaded" });
+  const count = page.locator(".nav-github-count");
+  await count.waitFor({ timeout: 3000 });
+  assert.equal(await count.textContent(), "42");
+  assert.equal(
+    await page.getByRole("link").getAttribute("aria-label"),
+    "REA on GitHub (42)",
+  );
+  ready.resolve();
+  const link = page.getByRole("link", { name: "REA auf GitHub (42)" });
+  await link.waitFor({ timeout: 3000 });
+  assert.equal(await link.getAttribute("title"), "REA auf GitHub (42)");
 });
 
 await test("a future GitHub star timestamp cannot suppress cache refresh", async (t) => {
@@ -586,10 +684,10 @@ await test("canceled copy actions preserve the clipboard and the page address", 
         <section class="article-section" id="guide"><h2>Guide</h2></section>
         <script type="application/json" id="section-markdown">{"guide":"# Guide"}</script>
         <button data-copy="code">Copy</button><code id="code">example</code>
-        <script src="main.js"></script><script src="page.js"></script>`,
+        <script src="main.js"></script><script type="module" src="page.js"></script>`,
     }),
   );
-  for (const file of ["main.js", "page.js", "i18n.js"]) {
+  for (const file of ["main.js", "page.js", "heading-text.js", "i18n.js"]) {
     await page.route("https://rea.tools/" + file, (route) =>
       route.fulfill({
         path: fileURLToPath(new URL("public/assets/" + file, import.meta.url)),
@@ -614,4 +712,34 @@ await test("canceled copy actions preserve the clipboard and the page address", 
   });
   assert.deepEqual(writes, []);
   assert.equal(page.url(), "https://rea.tools/");
+});
+
+await test("printed setup commands wrap instead of clipping the download URL", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 720, height: 960 } });
+  await page.route("**/*", (route) => route.abort());
+  await page.setContent(
+    await readFile(
+      new URL("public/get-started/index.html", import.meta.url),
+      "utf8",
+    ),
+  );
+  await page.addStyleTag({
+    path: fileURLToPath(new URL("public/assets/styles.css", import.meta.url)),
+  });
+  await page.locator("#install-curl").evaluate((code) => {
+    for (let node = code.parentElement; node; node = node.parentElement) {
+      if (node instanceof HTMLDetailsElement) node.open = true;
+    }
+  });
+  const command = page.locator("pre:has(#install-curl)");
+  const overflows = () =>
+    command.evaluate((node) => node.scrollWidth > node.clientWidth);
+  assert.ok(await overflows());
+  await page.emulateMedia({ media: "print" });
+  assert.ok(await command.isVisible());
+  assert.equal(await overflows(), false);
 });

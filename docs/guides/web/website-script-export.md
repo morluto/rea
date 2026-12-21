@@ -66,6 +66,18 @@ non-null `analysis_input` directly to `analyze_javascript_application`.
 
 The parent directory must exist. Use a new directory for each capture; an
 existing directory or symlink is rejected without overwriting its contents.
+Even an empty directory created by `mktemp -d` already exists. Passing
+it as the destination returns `invalid_request` with an issue on
+`outputDirectory`. Use it as the parent and let REA create the child:
+
+```sh
+parent=$(mktemp -d) &&
+  rea export-web-scripts capture.json "$parent/scripts" --json
+```
+
+After a successful export, reusing `"$parent/scripts"` also fails. Choose
+a fresh child if you need another export.
+
 REA creates private output, verifies every written file by digest and durable
 readback, and removes its own partial output on failure or cancellation.
 A failed rollback reports residual paths.
@@ -111,6 +123,13 @@ its own descriptor. It does not duplicate script bytes.
   both `main.js` and `main.js?` at the same origin and path, both get
   distinct isolated files even when their SHA-256 digests match. Use each
   manifest entry's `content.relative_path` to find its bytes.
+- Keep percent escapes when matching imports to exported files. For example,
+  `chunk+one.js` can keep its `url-path` layout, while `chunk%2Bone.js` at
+  the same origin gets an `isolated` path. Decoding the second URL before
+  looking up the file can select the wrong script. To follow an import
+  of `"./chunk%2Bone.js"`, [trace the importing script](website-module-trace.md)
+  and use the `script_index` in its `captured_candidates` entry with
+  `match: "exact-reported-url"`.
 - Case-distinct URL spellings keep their relative paths when the destination
   filesystem can store both. If a later spelling collides at publication, that
   record is isolated while an earlier canonical spelling can remain. Read each

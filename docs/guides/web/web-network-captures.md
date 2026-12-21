@@ -496,6 +496,16 @@ them by record and side. Names do not establish sensitivity, so nothing is exclu
 them; declare the values as sensitive to exclude them. Other capture formats
 are not scanned.
 
+When a HAR request records both `postData.text` and `postData.params`,
+the name scan uses one representation. For example, suppose the first
+request has `mimeType: "application/json"` and a parameter named
+`api_key` with a nonempty value. With `text: ""`, the scan falls back
+to the parameter list and reports `record 0 request /api_key`. With
+`text: "{}"`, it scans the JSON object instead. The parameter remains
+in `normalized_result.records[0].reported.request.postData.params`
+even though it no longer triggers a warning. Review both representations
+before sharing a capture.
+
 Historical evidence does not prove runtime attribution, execution or deployment
 authenticity. Mitmproxy messages are upstream-assembled messages, not recovered
 wire fragments. Native dictionary duplicate keys have the unchanged upstream
@@ -1217,7 +1227,13 @@ the writes that changed its entity or collection since it was last read, less
 those whose entity a read since showed absent, which no longer count for the
 collection; a mismatch contradicts them, or, when an unmodelled write came after them, is
 checked only on the members they sent; a mismatch no write explains marks the related writes since as
-`side-effect`. A plan is `served` when a read confirmed it and none
+`side-effect`. A numeric response member that happens to equal the target ID
+of a single-item update or delete could also be a count. To use it as an
+ID, the simulator needs matching values for at least two distinct targets
+and no conflicting reply among the single-item writes it applied.
+Without that evidence, an otherwise eligible plan stays `unconfirmed`.
+
+A plan is `served` when a read confirmed it and none
 contradicted it; otherwise its `reason` is the first of its build reason
 (`no-call`, `body-unusable`, `no-observation`, `unexplained-change`),
 `contradicted` (with `contradicted_by`), `side-effect`, `unconfirmed` and `incomplete-entities` (an update or delete that answers with the entity, when no initial entity holds every field its recorded answer shows but those only later reads showed, counting for an update the fields its rules write, so it could answer only for entities the environment created). An otherwise served plan whose learned rules generate clock values is withheld with `unknown-clock` when no global clock start is established; its learned rules and confirming reads remain retained.
@@ -1391,6 +1407,15 @@ by null; there is no single events pointer shared by all traces.
 | FIN final sizes                     | Reported offset plus length where FIN is true; multiple conflicting sizes remain visible. A final size does not establish complete coverage or a received body.                                                                                                               |
 | Incomplete fact records             | Ordinals with omitted/redacted interpretable frame metadata, including an unknown STREAM FIN; usable fields such as known ranges in that record survive. An empty list does not establish complete logging or capture.                                                        |
 | HTTP bodies and causality           | `body_bytes: "not-reported"`; lengths and headers are metadata, with no reconstructed body, hash, timing causality or live process attribution.                                                                                                                               |
+
+When comparing `qlog.traces[].loss_declarations` within one trace,
+check `packet_number_space` alongside `packet_number.value`. For example,
+the same number `"7"` can occur in an Initial, a Handshake and a 0-RTT
+loss declaration. Their spaces are `initial`, `handshake` and
+`application`, respectively. Grouping by number alone would collapse
+three distinct packets. Grouping by `packet_type` would split the
+`application` space because both `0RTT` and `1RTT` use it. Keep
+`record_ordinal` to locate each original declaration.
 
 If a STREAM frame appears in an event but its stream is missing from
 `qlog.traces[].streams`, check the event ordinal in `incomplete_fact_records`.

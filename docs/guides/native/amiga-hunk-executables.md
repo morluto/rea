@@ -156,8 +156,12 @@ images only for `6502`.
 
 Amiga Hunk inventory stops at fixed allowances: 64 MiB for the file, 1024
 hunks (and 1024 object units), 65536 relocations in one hunk, 65536 relocation records (distinct kind and target pairs) across the file (a separate relocation-record allowance), and 65536 bytes of resident-library,
-hunk, symbol and object-file unit names. A larger table is a fixed ceiling, not a partial
-inventory. This release has no runtime override. `artifact_limits.expanded_bytes`
+hunk, symbol and object-file unit names. A hunk range above the allowance
+fails as a fixed ceiling when at least four bytes per declared hunk remain
+after the header. The reader checks this minimum before decoding size words
+and their optional extended memory flags. With fewer bytes, the inventory
+reports `truncated` with unknown coverage and retains the rows it decoded up
+to the hunk allowance. This release has no runtime override. `artifact_limits.expanded_bytes`
 does not apply: each entry is a stored range of the file.
 
 ## Limitations

@@ -1,6 +1,12 @@
 import type { Element, Node } from "@xmldom/xmldom";
 import { parseDecodedAndroidManifest } from "../domain/android/decodedAndroidManifest.js";
 import {
+  APKTOOL_PUBLIC_RESOURCES_PATH,
+  apktoolResourceIdSchema,
+  type ApktoolResourceId,
+  type ApktoolResourceIdTable,
+} from "../domain/apktool/apktoolResourceAnalysis.js";
+import {
   isUnqualifiedXmlElement,
   iterateXmlChildElements,
   parseXmlDocument,
@@ -236,6 +242,58 @@ export const parseDecodedStrings = (
     }
     return { name, value: parts.join("") };
   }
+};
+
+export const decodeApktoolResourceIds = ({
+  text,
+  truncated,
+}: {
+  readonly text: string | null;
+  readonly truncated: boolean;
+}): ApktoolResourceIdTable => {
+  const absent = (
+    status: Exclude<ApktoolResourceIdTable["status"], "present">,
+  ): ApktoolResourceIdTable => ({
+    source_path: APKTOOL_PUBLIC_RESOURCES_PATH,
+    status,
+    coverage: "unknown",
+    unparsed_count: null,
+    entries: [],
+  });
+  if (truncated) return absent("truncated");
+  if (text === null) return absent("missing");
+
+  const decoded = parseXmlDocument(text, {
+    doctype: "reject",
+    lineEndings: "normalize",
+  });
+  if (!decoded.ok) return absent("malformed");
+  const root = decoded.value.documentElement;
+  if (!isUnqualifiedXmlElement(root) || root.localName !== "resources")
+    return absent("malformed");
+
+  const entries: ApktoolResourceId[] = [];
+  let unparsedCount = 0;
+  for (const child of iterateXmlChildElements(root)) {
+    if (!isUnqualifiedXmlElement(child) || child.localName !== "public") {
+      unparsedCount += 1;
+      continue;
+    }
+    const entry = apktoolResourceIdSchema.safeParse({
+      type: child.getAttributeNS(null, "type"),
+      name: child.getAttributeNS(null, "name"),
+      id: child.getAttributeNS(null, "id"),
+    });
+    if (entry.success) entries.push(entry.data);
+    else unparsedCount += 1;
+  }
+  return {
+    source_path: APKTOOL_PUBLIC_RESOURCES_PATH,
+    status: "present",
+    coverage: unparsedCount === 0 ? "complete" : "partial",
+    unparsed_count: unparsedCount,
+    entries,
+  };
 };
 
 const yamlPackageName = (

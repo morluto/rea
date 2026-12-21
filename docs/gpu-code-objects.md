@@ -246,8 +246,10 @@ byte length and source coordinates. Compact replies omit it. Read it with
 ```
 
 Text offsets use UTF-16 code units and must fall on Unicode scalar boundaries.
-Complete Evidence retains the selected text; `export_evidence_bundle` provides
-its portable source record. Historical pages never reopen the input file.
+A page can return fewer units than `limit` to keep the text, metadata and
+view digest within 1 MiB. Continue at `coverage.next_offset` until it is null.
+Complete Evidence retains the selected text. Use `export_evidence_bundle`
+for its portable source record. Historical pages never reopen the input file.
 
 ## Locations
 

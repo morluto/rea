@@ -1,6 +1,6 @@
 import { completeSummaryView } from "./analysisViewBase.js";
 import { incrementCount } from "../valueCounts.js";
-import { analysisTextPage } from "./analysisViewText.js";
+import { byteBoundedAnalysisTextPage } from "./analysisViewText.js";
 import { cachedImmutableJsonIndex } from "../immutableJson.js";
 import { digestSchema } from "../digests.js";
 import { z } from "zod";
@@ -29,6 +29,7 @@ import {
 } from "./analysisViewShape.js";
 import {
   ANALYSIS_VIEW_PAGE_BUDGET_RECOVERY,
+  ANALYSIS_VIEW_PAGE_BYTES,
   invalidAnalysisViewSubject,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
@@ -38,7 +39,10 @@ import {
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import { err, ok, type Result } from "../result.js";
-import { jsonValueByteLength } from "../jsonValueByteLength.js";
+import {
+  viewPageBytesWithDigest,
+  WIDEST_VIEW_PAGE_COVERAGE,
+} from "./analysisViewPageBudget.js";
 import { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
 import { evidenceFileTarget } from "../evidence.js";
 import {
@@ -248,41 +252,52 @@ export const projectGpuCodeObjectsView = (
         "No retained PTX artifact exists for this object; inspect a selected PTX payload with analysis kernels",
         "object_id",
       );
-    const page = analysisTextPage(
-      artifact.text,
-      view.offset,
-      view.limit,
-      "PTX",
-    );
-    if (!page.ok) return page;
-    const { text } = page.value.item;
-    if (jsonValueByteLength(text, 1024 * 1024) > 1024 * 1024)
-      return err(
-        new AnalysisResourceConstraintError(
-          "inspect_analysis_view",
-          "memory",
-          "PTX page exceeds the 1 MiB response budget; lower limit",
-          { maximum_page_bytes: 1024 * 1024 },
-          ANALYSIS_VIEW_PAGE_BUDGET_RECOVERY,
-        ),
-      );
-    return ok({
+    const base = {
       kind: "gpu-code-objects" as const,
       view,
       ...shared,
       source_coverage: report.coverage,
       items: [],
-      ptx: {
-        artifact_id: artifact.id,
-        object_id: artifact.object_id,
-        sha256: artifact.sha256,
-        byte_length: artifact.byte_length,
-        text,
-        offset: view.offset,
-        offset_unit: "utf16-code-unit" as const,
+    };
+    const ptx = {
+      artifact_id: artifact.id,
+      object_id: artifact.object_id,
+      sha256: artifact.sha256,
+      byte_length: artifact.byte_length,
+      offset: view.offset,
+      offset_unit: "utf16-code-unit" as const,
+    };
+    const page = byteBoundedAnalysisTextPage(
+      artifact.text,
+      view,
+      {
+        ...base,
+        ptx: { ...ptx, text: "" },
+        coverage: WIDEST_VIEW_PAGE_COVERAGE,
       },
+      "PTX",
+    );
+    if (!page.ok) return page;
+    const { text } = page.value.item;
+    const result = {
+      ...base,
+      ptx: { ...ptx, text },
       coverage: page.value.coverage,
-    });
+    };
+    if (
+      text.length <= 2 &&
+      viewPageBytesWithDigest(result) > ANALYSIS_VIEW_PAGE_BYTES
+    )
+      return err(
+        new AnalysisResourceConstraintError(
+          "inspect_analysis_view",
+          "memory",
+          "PTX page metadata and the minimum text page exceed the 1 MiB response budget.",
+          { maximum_page_bytes: ANALYSIS_VIEW_PAGE_BYTES },
+          ANALYSIS_VIEW_PAGE_BUDGET_RECOVERY,
+        ),
+      );
+    return ok(result);
   }
   const targets = filterSet(view.targets);
   const kernels = view.collection === "kernels" ? view : undefined;
