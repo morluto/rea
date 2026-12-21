@@ -573,6 +573,51 @@ cliTest(
   },
 );
 
+cliTest.for([
+  { tail: "no bytes", bytes: Buffer.alloc(0), status: "complete" },
+  { tail: "one zero byte", bytes: Buffer.from([0]), status: "partial" },
+  {
+    tail: "a second marshal object",
+    bytes: marshalInt32(7),
+    status: "partial",
+  },
+] as const)(
+  "keeps pyc code objects followed by $tail",
+  async ({ bytes, status }, { cli }) => {
+    const root = await createTestTempDirectory("rea-python-pyc-cli-tail-");
+    const path = join(root, "module.pyc");
+    const pyc = pythonPycWithCode(3531, "py311");
+    await writeFile(path, Buffer.concat([pyc, bytes]));
+    const result = await cli.run({
+      arguments: ["inspect-python-pyc", path, "--json"],
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    const report = completePycEvidenceSchema.parse(
+      result.json,
+    ).normalized_result;
+    expect(report.code_objects.map((code) => code.name)).toEqual(["<module>"]);
+    expect(report.coverage).toMatchObject({
+      status,
+      marshal_bytes: pyc.length - 16 + bytes.length,
+      trailing_bytes: bytes.length,
+    });
+    const tail = `${String(bytes.length)} bytes from file offset ${String(pyc.length)} follow the top-level code object and were not decoded. CPython's import loader ignores them.`;
+    if (status === "partial") expect(report.limitations).toContain(tail);
+    else
+      expect(report.limitations.join("\n")).not.toContain(
+        "follow the top-level code object",
+      );
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined)
+      throw new Error("Expected shared stdio MCP session");
+    const mcp = await call("inspect_python_pyc", { path });
+    expect(mcp.isError).not.toBe(true);
+    expect(
+      completePycEvidenceSchema.parse(mcp.structuredContent).normalized_result,
+    ).toEqual(report);
+  },
+);
+
 cliTest(
   "preserves whole Unicode scalars in bounded pyc previews through CLI and MCP",
   async ({ cli }) => {

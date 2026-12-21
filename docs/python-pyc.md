@@ -280,16 +280,17 @@ a non-code top-level object are typed failures.
 
 ### Distinguish missing marshal bytes from extra bytes
 
-For a complete report, `coverage.marshal_bytes` excludes the 16-byte header.
-For example, a 122-byte CPython 3.12 file can report 106 marshal bytes.
-Appending even one zero byte makes inspection fail with
-`details.failure_kind: "malformed"` because bytes follow the top-level
-object. A second serialized object also counts as trailing data.
+`coverage.marshal_bytes` excludes the 16-byte header. For example, a
+122-byte CPython 3.12 file can report 106 marshal bytes. Bytes after the
+top-level code object, including a second serialized object, are reported in
+`coverage.trailing_bytes` with `coverage.status: "partial"` and a limitation
+naming their file offset. The code objects are still listed because CPython's
+import loader ignores those bytes. A complete report has
+`coverage.trailing_bytes: 0`.
 
-A file ending inside a 32-bit marshal field can give the same failure
-kind. Check the error message to distinguish an incomplete field from
-trailing bytes. In either case, `details.partial_observation` identifies
-the selected file by size and SHA-256.
+A file ending inside a 32-bit marshal field fails with
+`details.failure_kind: "malformed"`, and `details.partial_observation`
+identifies the selected file by size and SHA-256.
 
 For a short file, check `details.failure_kind`. An incorrect CR or LF byte
 in the magic yields `malformed` as soon as that byte is present. Otherwise:
