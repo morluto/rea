@@ -2919,9 +2919,22 @@ Recovery instructions recommend runtime settings tools only when `application`
 is advertised; otherwise they explain launch settings and how to widen the scope.
 The server identity digest and
 `rea mcp doctor` tool and prompt inventory derive from the
-same selected scope, so a scoped server reports itself healthy; a scope
-without the `session` family cannot serve `binary_session`, and doctor says
-so explicitly instead of reporting a mismatch. Canonical server-side
+same selected scope. Matching inventory counts alone do not establish
+health. Doctor calls `binary_session` to check request flow and server
+identity. Compare these two checks in a POSIX shell.
+
+```sh
+REA_MCP_TOOL_FAMILIES=javascript-runtime rea mcp doctor --json
+REA_MCP_TOOL_FAMILIES=session,javascript-runtime rea mcp doctor --json
+```
+
+The first exits with status 1 and `healthy: false` even when
+`inventory.tools.expected` equals `inventory.tools.observed`. Look for
+`request-flow` and `server-identity` in `checks`. The second includes
+`session` so both checks can run. These commands test the current runtime
+without changing a client's saved registration.
+
+Canonical server-side
 validation and Evidence semantics are unchanged for
 the tools that remain advertised. The default (unset) advertises the complete
 catalog exactly as before. Saved registrations with an invalid selection
