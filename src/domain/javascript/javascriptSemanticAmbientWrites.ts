@@ -65,6 +65,7 @@ import { isIntrinsicTypedArrayConstruction } from "./javascriptSemanticTypedArra
 
 const NATIVE_STATIC_METHODS: ReadonlyMap<string, ReadonlySet<string>> = new Map(
   [
+    ["Array", new Set(["from", "isArray", "of"])],
     [
       "Object",
       new Set([

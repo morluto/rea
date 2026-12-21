@@ -360,6 +360,38 @@ describe("Unproven builtin module interop", () => {
     ).toBe(0);
   });
 
+  it.each([
+    'Object.prototype.hasOwnProperty.call(value, "key");',
+    'const has = Object.prototype.hasOwnProperty; has.call(value, "key");',
+    'function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); } has(value, "key");',
+    "Array.isArray(value);",
+    "Array.from(value);",
+  ])("resolves a conversion after %s", (before) => {
+    const star = 'const ns = __importStar(require("child_process"));';
+    const esm = 'const ns = __toESM(require("child_process"));';
+    const run = 'ns.spawn("tool");';
+    expect(
+      spawns(`${TYPESCRIPT_5_9_IMPORT_STAR} ${before} ${star} ${run}`),
+    ).toBe(1);
+    expect(spawns(`${ESBUILD_MODULE_INTEROP} ${before} ${esm} ${run}`)).toBe(1);
+  });
+
+  it.each([
+    "Object.prototype.hasOwnProperty.call = other;",
+    "other(Object.prototype);",
+    "other(Object);",
+    "other(Array);",
+    "Array.isArray = other; Array.isArray(value);",
+  ])("leaves a conversion unresolved after %s", (change) => {
+    const star = 'const ns = __importStar(require("child_process"));';
+    const esm = 'const ns = __toESM(require("child_process"));';
+    const run = 'ns.spawn("tool");';
+    const [helper, convert] = change.includes("Array")
+      ? [ESBUILD_MODULE_INTEROP, esm]
+      : [TYPESCRIPT_5_9_IMPORT_STAR, star];
+    expect(spawns(`${helper} ${change} ${convert} ${run}`)).toBe(0);
+  });
+
   it("carries writes through a wrapper to the original module", () => {
     const direct = 'require("child_process").spawn("tool");';
     expect(spawns(`${DEFAULT} ${direct}`)).toBe(1);

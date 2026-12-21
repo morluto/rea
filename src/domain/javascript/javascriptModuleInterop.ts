@@ -173,7 +173,7 @@ export const createSemanticModuleInterop = (
         const { root, members } = electronMemberPath(current);
         if (members.some((member) => member === null)) return finish(undefined);
         suffix = [...(members as readonly string[]), ...suffix];
-        for (const global of ["Object", "Function", "Reflect"])
+        for (const global of ["Array", "Object", "Function", "Reflect"])
           if (isUnshadowedGlobal(root, state, global))
             return finish(["intrinsic", global, ...suffix]);
         for (const global of ["globalThis", "global", "window", "self"])
@@ -859,14 +859,26 @@ export const createSemanticModuleInterop = (
       !semanticDirectEvalRecorded(state) &&
       dependencies.every(({ path, capturedAt = call }) => {
         const [, root = "", ...members] = path;
-        return (
+        const unchanged = (
+          selected: readonly string[],
+          observes: "value" | "contents",
+        ): boolean =>
           !ambientPathMayObserveAt(
             state,
             capturedAt,
-            ["global", root, ...members],
-            members.length === 0 ? "value" : "contents",
+            ["global", root, ...selected],
+            observes,
             insideProvenHelper,
-          ) && !opaqueCodeMayChangeGlobalRead(capturedAt, state, root)
+          );
+        const readsOwnCall =
+          members.at(-1) === "call" && members.at(-2) === "hasOwnProperty";
+        return (
+          unchanged(
+            members,
+            members.length === 0 || readsOwnCall ? "value" : "contents",
+          ) &&
+          (!readsOwnCall || unchanged(members.slice(0, -1), "contents")) &&
+          !opaqueCodeMayChangeGlobalRead(capturedAt, state, root)
         );
       })
     );
