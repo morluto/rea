@@ -128,7 +128,12 @@ phases = {
 }
 args = sys.argv[1:]
 if len(args) == 1 and args[0] in phases:
-    phases[args[0]]()
+    try:
+        phases[args[0]]()
+    except SystemExit as exit_request:
+        if exit_request.code not in (None, 0):
+            raise
+        fail("premature_python_test_exit", phase=args[0])
     raise SystemExit(0)
 if args:
     fail("invalid_python_test_arguments")

@@ -1729,6 +1729,17 @@ it("requires executed Python analysis-efficiency cases while allowing optional s
     stderr: expect.stringContaining("subtest failed"),
   });
 
+  await writeFile(
+    testFile,
+    "def setUpModule(): raise SystemExit(0)\n" + passing,
+  );
+  await expect(run()).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining(
+      '"code": "premature_python_test_exit", "phase": "--analysis-efficiency"',
+    ),
+  });
+
   await writeFile(testFile, passing);
   await writeFile(
     join(directory, "test_example-case.py"),
@@ -1811,6 +1822,15 @@ it("requires executed Python cases in every bridge family", async () => {
   ).rejects.toMatchObject({
     code: 1,
     stderr: expect.stringContaining("subtest failed"),
+  });
+  await writeFile(native, "raise SystemExit\n");
+  await expect(
+    execute("python3", command, { cwd: root }),
+  ).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining(
+      '"code": "premature_python_test_exit", "phase": "--bridge"',
+    ),
   });
   await writeFile(native, passing);
   await writeFile(
