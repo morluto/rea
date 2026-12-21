@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
+import { createVerifierCommands } from "../../scripts/lib/verify-commands.mjs";
 const now = () => performance.now();
+const SAMPLE_COMMAND_TIMEOUT_MS = 5000;
 
 export function processCpuSeconds(value) {
   const [days, clock] = value.includes("-") ? value.split("-") : ["0", value];
@@ -15,10 +16,7 @@ export function processCpuSeconds(value) {
   );
 }
 
-function processes() {
-  const output = execFileSync("ps", ["-axo", "pid=,ppid=,rss=,time=,lstart="], {
-    encoding: "utf8",
-  });
+function parseProcesses(output) {
   return output
     .trim()
     .split("\n")
@@ -35,8 +33,27 @@ function processes() {
     });
 }
 
-function profileSnapshot(config, samples, cpu, known) {
-  const remaining = processes().filter((row) => known.has(row.identity));
+const pause = (ms, signal) =>
+  new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", done, { once: true });
+    if (signal.aborted) done();
+  });
+
+async function processes(commands, signal) {
+  const { stdout } = await commands.exec(
+    "ps",
+    ["-axo", "pid=,ppid=,rss=,time=,lstart="],
+    { signal, timeout: SAMPLE_COMMAND_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 },
+  );
+  return parseProcesses(stdout);
+}
+
+function profileSnapshot(config, samples, cpu, remaining) {
   return {
     method: "ps PID/PPID ancestry with retained pid+lstart identities",
     requested_interval_ms: config.sample_interval_ms,
@@ -74,7 +91,12 @@ export function nextRoundAllowed(observation) {
   return observation.cleanup_owner === undefined;
 }
 
-export async function measuredWorker(config, entrypoint, root) {
+export async function measuredWorker(
+  config,
+  entrypoint,
+  root,
+  dependencies = {},
+) {
   const { prepareOwnedCommand, runOwnedCommand } =
     await import("../../dist/process/OwnedCommand.js");
   const { spawnOwnedProviderProcess } =
@@ -87,18 +109,20 @@ export async function measuredWorker(config, entrypoint, root) {
     guard = null,
     busy = false,
     leader = null,
-    failure = null;
+    failure = null,
+    commands = null;
   const controller = new AbortController();
+  const sampler = new AbortController();
   function stop(reason) {
     if (guard !== null) return;
     guard = reason;
     controller.abort(new Error(`benchmark guard: ${reason}`));
   }
-  function sample() {
+  async function sample(signal) {
     if (busy) return;
     busy = true;
     try {
-      const rows = processes(),
+      const rows = await processes(commands, signal),
         family = new Set(leader === null ? [] : [leader]);
       let changed = true;
       while (changed) {
@@ -128,13 +152,21 @@ export async function measuredWorker(config, entrypoint, root) {
       });
       if (rss > config.max_rss_mib * 1024) stop("sampled-family-rss-budget");
     } catch (error) {
-      samplingError = String(error);
-      stop("sampler-failure");
+      if (!signal.aborted) {
+        samplingError = String(error);
+        stop("sampler-failure");
+      }
     } finally {
       busy = false;
     }
   }
-  const interval = setInterval(sample, config.sample_interval_ms);
+  commands = await (dependencies.createCommands ?? createVerifierCommands)();
+  const sampling = (async () => {
+    while (!sampler.signal.aborted) {
+      await sample(sampler.signal);
+      await pause(config.sample_interval_ms, sampler.signal);
+    }
+  })();
   let snapshot = null;
   try {
     await prepareOwnedCommand(controller.signal);
@@ -169,7 +201,8 @@ export async function measuredWorker(config, entrypoint, root) {
     failure = cause;
     snapshot ??= cause?.snapshot ?? null;
   } finally {
-    clearInterval(interval);
+    sampler.abort();
+    await sampling;
   }
   let cleanupFailure = null;
   if (failure?.cleanupOwner !== undefined) {
@@ -193,7 +226,19 @@ export async function measuredWorker(config, entrypoint, root) {
         : failure.reason === "output-limit"
           ? "worker-output-budget"
           : "worker-launch-failure";
-  sample();
+  let remaining = [];
+  try {
+    remaining = (
+      await processes(commands, new AbortController().signal)
+    ).filter((row) => known.has(row.identity));
+  } catch (error) {
+    samplingError ??= String(error);
+  }
+  try {
+    await commands.close();
+  } catch (error) {
+    cleanupFailure ??= `sampler: ${String(error)}`;
+  }
   const elapsed = now() - started;
   let result = null,
     parseError = null;
@@ -218,7 +263,7 @@ export async function measuredWorker(config, entrypoint, root) {
     result,
     stderr: snapshot?.stderr.text ?? "",
     stderr_truncated: snapshot?.diagnosticTruncated === true,
-    profile: profileSnapshot(config, samples, cpu, known),
+    profile: profileSnapshot(config, samples, cpu, remaining),
   };
   if (retainedOwner !== null)
     Object.defineProperty(observation, "cleanup_owner", {
@@ -293,6 +338,56 @@ export async function profileSelfTest() {
       stalled.completion.code,
       0,
       "A guarded worker does not report success",
+    );
+    let active = 0,
+      peak = 0,
+      calls = 0,
+      closed = 0;
+    const table = "  1     0  100 0:00.01 Mon Dec 21 10:00:00 2026\n";
+    const slowSampler = {
+      exec: async (_command, _arguments_, options) => {
+        calls += 1;
+        active += 1;
+        peak = Math.max(peak, active);
+        await new Promise((resolve) => {
+          const done = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+          const timer = setTimeout(done, 300);
+          options.signal.addEventListener("abort", done, { once: true });
+          if (options.signal.aborted) done();
+        });
+        active -= 1;
+        return { stdout: table, stderr: "" };
+      },
+      close: async () => {
+        closed += 1;
+      },
+    };
+    const slowStarted = now();
+    const slow = await measuredWorker(
+      { ...config, timeout_ms: 150, sample_interval_ms: 5 },
+      stalling,
+      directory,
+      { createCommands: async () => slowSampler },
+    );
+    const slowElapsed = now() - slowStarted;
+    assert.equal(
+      slow.guard,
+      "worker-wall-time-budget",
+      "A slow sampler does not hold back the wall-time guard",
+    );
+    assert(
+      slowElapsed < 4000,
+      `A slow sampler must not delay the guarded stop (${String(slowElapsed)} ms)`,
+    );
+    assert.equal(peak, 1, "Samples never overlap");
+    assert.equal(closed, 1, "The sampler command owner is closed once");
+    assert.equal(
+      slow.sampling_error,
+      null,
+      "An aborted slow sample is not a sampler failure",
     );
     assert.equal(
       stalled.profile.remaining_observed_processes.length,
