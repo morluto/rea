@@ -660,6 +660,11 @@ export function traceAffectedTests({ files, snapshot }) {
   const reachedPaths = named(affected);
   for (const test of tests)
     if (names(test, reachedPaths)) select(test, "names");
+  if (
+    selected.size > 0 &&
+    files.some((path) => /^scripts\/.+\.(?:m?js|ts)$/u.test(path))
+  )
+    select("tests/evaluation/verifierCdpCommands.test.ts", "owner");
   return { selected, untraced };
 }
 

@@ -642,6 +642,45 @@ it("includes the declared integration test for managed pointer row changes", () 
   );
 });
 
+it.each([
+  "scripts/verify-example.mjs",
+  "scripts/lib/example.mjs",
+  "scripts/lib/example.js",
+  "scripts/lib/example.ts",
+])(
+  "includes the verifier CDP inventory when selecting tests for %s",
+  (path) => {
+    const inventory = "tests/evaluation/verifierCdpCommands.test.ts";
+    const consumer = "tests/boundary/filesystem/verifier.test.ts";
+    const sources = {
+      [inventory]: "",
+      [consumer]: `import "../../../${path}";`,
+      [path]: "",
+    };
+
+    expect(selectedFiles(plan([path], sources))).toEqual([consumer, inventory]);
+  },
+);
+
+it("preserves full selection and skips scripts outside the CDP inventory", () => {
+  const consumer = "tests/boundary/filesystem/verifier.test.ts";
+  const sources = {
+    "tests/evaluation/verifierCdpCommands.test.ts": "",
+    [consumer]: 'import "../../../scripts/lib/example.mts";',
+    "scripts/lib/example.mts": "",
+    "scripts/verify-unused.mjs": "",
+  };
+
+  expect(selectedFiles(plan(["scripts/lib/example.mts"], sources))).toEqual([
+    consumer,
+  ]);
+  expect(selectedFiles(plan([consumer], sources))).toEqual([consumer]);
+  expectFullPlan(
+    plan(["scripts/verify-unused.mjs"], sources),
+    "No test imports, names or sits beside a changed path",
+  );
+});
+
 it("traces shared script modules to their tests and falls back for other consumers", () => {
   const sources = {
     "scripts/lib/shared.mjs": "",
