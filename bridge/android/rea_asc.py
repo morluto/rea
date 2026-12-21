@@ -168,14 +168,9 @@ def directory_record(source, file_size):
     source.seek(file_size - tail)
     data = source.read(tail)
     start = data.rfind(b'PK\x05\x06')
-    while start >= 0:
-        if start + 22 <= len(data):
-            fields = struct.unpack_from('<HHHHIIH', data, start + 4)
-            if start + 22 + fields[6] == len(data):
-                break
-        start = data.rfind(b'PK\x05\x06', 0, start)
     if start < 0 or start + 22 > len(data):
-        raise ProbeError('input', 'ZIP end-of-central-directory record is missing or not last.')
+        raise ProbeError('input', 'ZIP end-of-central-directory record is missing or incomplete.')
+    fields = struct.unpack_from('<HHHHIIH', data, start + 4)
     entries, size, offset = fields[3], fields[4], fields[5]
     end_position = file_size - (len(data) - start)
     record_start = end_position

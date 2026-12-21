@@ -434,6 +434,31 @@ class DirectoryBudgetTests(unittest.TestCase):
         self.assertEqual(result['error']['kind'], 'input')
         self.assertEqual(result['dexes'], [])
 
+    def test_the_last_end_record_is_the_one_the_standard_library_selects(self):
+        def agrees(data):
+            entries, size, offset = probe.directory_record(io.BytesIO(data), len(data))
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                self.assertEqual(offset, archive.start_dir)
+                self.assertEqual(len(archive.infolist()), entries)
+            return entries, size, offset
+
+        agrees(self.data)
+        embedded = b'PK\x05\x06' + struct.pack('<HHHHIIH', 0, 0, 0, 0, 0, 0, 0) + b'trailing'
+        with zipfile.ZipFile(self.apk, 'a') as archive:
+            archive.comment = archive.comment + embedded
+        commented = self.apk.read_bytes()
+        self.assertEqual(agrees(commented), (0, 0, len(commented) - len(embedded)))
+        result = probe.run(self.apk, 'classes', 'Alpha',
+                           expected_sha256=hashlib.sha256(commented).hexdigest(),
+                           max_apk_bytes=100000, max_dex_bytes=1000, max_output_bytes=100000)
+        self.assertEqual(result['error']['kind'], 'input')
+        conflicting = b'PK\x05\x06' + struct.pack('<HHHHIIH', 0, 0, 1, 1, 10 ** 6, 0, 0)
+        data = self.data + conflicting
+        with patch.object(zipfile.ZipFile, '__init__', lambda archive, *a, **k: self.fail('entry objects constructed')):
+            with self.assertRaises(probe.ProbeError) as rejected:
+                probe.admit_directory(io.BytesIO(data), len(data), 0)
+        self.assertEqual(rejected.exception.kind, 'input')
+
     def test_signature_in_the_last_bytes_without_a_full_record_is_an_input_error(self):
         end_at = self.data.rfind(b'PK\x05\x06')
         for cut in (10, 21):
