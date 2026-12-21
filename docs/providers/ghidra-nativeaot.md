@@ -29,13 +29,14 @@ assembly should use `inspect_managed_artifact`; it is not NativeAOT.
 
 ## Build and configure
 
-Bring your own supported Ghidra/JDK installation. This developer build needs
-existing `git`, `javac` and `jar`; it does not invoke Gradle, download toolchains,
-or change host configuration:
+Bring your own supported Ghidra/JDK installation. The build reads
+`GHIDRA_INSTALL_DIR` and accepts Ghidra 12.x (>=12.2). It needs existing `git`,
+`javac` 25 or newer and `jar`; `javac` compiles with `--release 25`. It does not
+invoke Gradle, download toolchains, or change host configuration:
 
 ```sh
 git submodule update --init third_party/ghidra-nativeaot
-npm run build:ghidra:nativeaot
+GHIDRA_INSTALL_DIR=/absolute/path/to/ghidra npm run build:ghidra:nativeaot
 export REA_GHIDRA_NATIVEAOT_JAR="$PWD/_reference/nativeaot-integration/extension/rea-ghidra-nativeaot.jar"
 ```
 

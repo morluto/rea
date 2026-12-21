@@ -8,7 +8,7 @@ let t = (message, values = {}) =>
 function initializeDinoDemo(demo) {
   const canvas = demo.querySelector("canvas");
   const context = canvas.getContext("2d");
-  if (context === null) return;
+  if (context === null || typeof Path2D !== "function") return;
   const start = demo.querySelector("[data-dino-start]");
   const slider = demo.querySelector("[data-dino-slider]");
   const auto = demo.querySelector("[data-dino-auto]");
@@ -194,23 +194,39 @@ function initializeDinoDemo(demo) {
     if (height === 0) velocity = 10.5;
   };
 
-  start.addEventListener("click", () => {
+  start.addEventListener("click", (event) => {
+    if (event.defaultPrevented) return;
     if (running) stop(() => t("Paused. Press Play to continue."));
     else play();
   });
-  demo.querySelector("[data-dino-jump]").addEventListener("click", jump);
-  demo.querySelector("[data-dino-reset]").addEventListener("click", reset);
+  demo.querySelector("[data-dino-jump]").addEventListener("click", (event) => {
+    if (event.defaultPrevented) return;
+    jump();
+  });
+  demo.querySelector("[data-dino-reset]").addEventListener("click", (event) => {
+    if (event.defaultPrevented) return;
+    reset();
+  });
+  const hasModifier = (event) =>
+    event.altKey || event.ctrlKey || event.metaKey || event.shiftKey;
   canvas.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented || hasModifier(event)) return;
     if (event.code === "Space" || event.code === "ArrowUp") {
       event.preventDefault();
       if (!event.repeat) jump();
     }
   });
-  canvas.addEventListener("pointerdown", () => {
+  canvas.addEventListener("pointerdown", (event) => {
+    if (event.defaultPrevented || event.button !== 0 || hasModifier(event))
+      return;
+    if (event.pointerType === "touch" && !event.isPrimary) return;
     canvas.focus();
     jump();
   });
-  slider.addEventListener("input", () => {
+  canvas.addEventListener("mousedown", (event) => {
+    if (event.button === 0 && hasModifier(event)) event.preventDefault();
+  });
+  const selectFixedSpeed = () => {
     auto.checked = false;
     speed = Number(slider.value);
     updateSpeedDisplay();
@@ -224,6 +240,12 @@ function initializeDinoDemo(demo) {
           }),
     );
     draw();
+  };
+  slider.addEventListener("input", selectFixedSpeed);
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) return;
+    if (auto.checked) updateSpeedDisplay();
+    else selectFixedSpeed();
   });
   auto.addEventListener("change", () => {
     if (auto.checked) speed = SPEED_RULE.start;
@@ -260,11 +282,11 @@ const updateDemoLabels = Array.from(
   document.querySelectorAll("[data-dino-demo]"),
   initializeDinoDemo,
 );
-
 let updateSpeedCheckStatus = () => {};
 const speedCheck = document.querySelector("[data-speed-check]");
 if (speedCheck !== null) speedCheck.hidden = false;
-speedCheck?.addEventListener("click", () => {
+speedCheck?.addEventListener("click", (event) => {
+  if (event.defaultPrevented) return;
   let matches = true;
   document.querySelectorAll("[data-speed-updates]").forEach((cell) => {
     const speed = simulateSpeed(

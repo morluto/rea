@@ -11,6 +11,24 @@ async function initializeAegisDemo() {
   let displayedTime;
   let calculationUnavailable = false;
   let checkLabel;
+  const example = {
+    seconds: demo.querySelector("[data-aegis-seconds]").textContent.trim(),
+    block: demo.querySelector("[data-aegis-block]").textContent.trim(),
+    division: demo.querySelector("[data-aegis-division]").textContent.trim(),
+    code: demo.querySelector("[data-aegis-code]").textContent.trim(),
+  };
+
+  const showExample = () => {
+    clock.value = example.seconds;
+    demo.querySelector("[data-aegis-seconds]").textContent = example.seconds;
+    demo.querySelector("[data-aegis-block]").textContent = example.block;
+    demo.querySelector("[data-aegis-division]").textContent = example.division;
+    demo.querySelector("[data-aegis-code]").textContent = example.code;
+    displayedTime = {
+      seconds: Number(example.seconds),
+      block: Number(example.block),
+    };
+  };
 
   const renderTimeLabels = () => {
     if (displayedTime) {
@@ -56,6 +74,7 @@ async function initializeAegisDemo() {
     } catch {
       if (currentRevision === revision) {
         calculationUnavailable = true;
+        showExample();
         renderTimeLabels();
       }
       return false;
@@ -63,6 +82,13 @@ async function initializeAegisDemo() {
   };
 
   if (!(await updateTime(Number(clock.value)))) return refreshLabels;
+  const syncRestoredClock = () => {
+    const seconds = Number(clock.value);
+    if (displayedTime.seconds !== seconds) void updateTime(seconds);
+    else revision++;
+  };
+  window.addEventListener("pageshow", syncRestoredClock);
+  syncRestoredClock();
   controls.forEach((control) => {
     control.disabled = false;
   });
@@ -70,7 +96,8 @@ async function initializeAegisDemo() {
     await updateTime(Number(clock.value));
   });
   demo.querySelectorAll("[data-aegis-time]").forEach((button) => {
-    button.addEventListener("click", async () => {
+    button.addEventListener("click", async (event) => {
+      if (event.defaultPrevented) return;
       clock.value = button.getAttribute("data-aegis-time");
       await updateTime(Number(clock.value));
     });
@@ -78,8 +105,10 @@ async function initializeAegisDemo() {
 
   const checkButton = document.querySelector("[data-aegis-check]");
   checkButton.disabled = false;
-  checkButton.addEventListener("click", async () => {
-    checkButton.disabled = true;
+  checkButton.addEventListener("click", async (event) => {
+    if (event.defaultPrevented) return;
+    if (checkButton.getAttribute("aria-disabled") === "true") return;
+    checkButton.setAttribute("aria-disabled", "true");
     checkLabel = () => t("Checking…");
     renderCheckLabel();
     try {
@@ -107,7 +136,7 @@ async function initializeAegisDemo() {
       checkLabel = () => t("Could not run the reference checks. Try again.");
     } finally {
       renderCheckLabel();
-      checkButton.disabled = false;
+      checkButton.removeAttribute("aria-disabled");
     }
   });
   return refreshLabels;

@@ -39,12 +39,27 @@ with `inspect_analysis_view`, reuse the `view` object and replace the trace
 `path` with a `source` of kind `retained-evidence` and the returned
 `normalized_result.parent_evidence_id` as its `evidence_id`.
 
+On the CLI, combining `--view` with `--detail complete` returns
+`invalid_request` even with a fresh output path. To get a page and save
+the complete supported Evidence in one pass, supply the inner view
+object with summary delivery.
+
+```sh
+rea inspect-playwright-trace trace.zip --detail summary \
+  --evidence_output /absolute/network.bundle.json \
+  --view '{"kind":"playwright-trace","collection":"events","kinds":["network"],"fields":["method","url","status"],"limit":10}' --json
+```
+
+Read the selected rows at `summary.normalized_result.items`. When querying
+the saved bundle with `inspect-analysis-view`, the same rows appear at
+`normalized_result.items` without the outer `summary` key.
+
 On the CLI, use an `evidence-file` source pointing to the bundle saved above.
 This reads the network events even if the original ZIP has moved:
 
 ```sh
 rea inspect-analysis-view '{
-  "source": {"kind": "evidence-file", "path": "/absolute/new-evidence.bundle.json"},
+  "source": {"kind": "evidence-file", "path": "/absolute/network.bundle.json"},
   "view": {"kind": "playwright-trace", "collection": "events", "kinds": ["network"],
            "fields": ["method", "url", "status"], "limit": 10}
 }' --json
@@ -71,9 +86,10 @@ text through `event-text`. Page exhaustion describes only
 the selected facts and never establishes complete recording coverage.
 
 Default event pages return at most 256 UTF-16 code units in `text_preview`,
-with explicit text coverage. Continue from that preview's `next_offset` using
-`collection: "event-text"`, its `event_id`, `offset`, and a character `limit`
-(default 2,048). Character offsets do not split surrogate pairs. Explicit
+with explicit text coverage. Continue from the row's
+`text_preview.coverage.next_offset` using `collection: "event-text"`, its
+`event_id`, `offset`, and a character `limit` (default 2,048). Character
+offsets do not split surrogate pairs. Explicit
 `fields: ["text"]` returns the complete interpreted text value; `reported`
 returns the retained supported payload and sidecars remain selectable.
 Complete Evidence remains accessible through ordinary bundle operations.

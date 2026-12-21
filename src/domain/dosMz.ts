@@ -1,8 +1,26 @@
 import { BinaryReader } from "./binaryContainer.js";
 import { err, ok, type Result } from "./result.js";
 
+export const DOS_MZ_FIXED_HEADER_BYTES = 28;
+
 export const hasDosMzMagic = (bytes: Uint8Array): boolean =>
   bytes[0] === 0x4d && bytes[1] === 0x5a;
+
+export const dosMzFixedHeaderTruncation = (
+  bytes: Uint8Array,
+  fileSize: number,
+) =>
+  Number.isSafeInteger(fileSize) &&
+  fileSize >= bytes.length &&
+  fileSize < DOS_MZ_FIXED_HEADER_BYTES &&
+  hasDosMzMagic(bytes)
+    ? {
+        offset: 0,
+        field: "header",
+        availableBytes: fileSize,
+        requiredBytes: DOS_MZ_FIXED_HEADER_BYTES,
+      }
+    : undefined;
 
 const dosMzMagic = (bytes: Buffer): MzHeaderEvidence["magic"] =>
   bytes.length < 2 ? "incomplete" : hasDosMzMagic(bytes) ? "mz" : "other";
@@ -35,10 +53,20 @@ const fixedDosMzDeclarations = (reader: BinaryReader): DosMzDeclarations => {
 
 export const readDosMzDeclarations = (
   bytes: Buffer,
-): Result<DosMzDeclarations, string> =>
-  bytes.length < 28 || !hasDosMzMagic(bytes)
+  fileSize?: number,
+): Result<DosMzDeclarations, string> => {
+  const extent =
+    fileSize === undefined
+      ? undefined
+      : dosMzFixedHeaderTruncation(bytes, fileSize);
+  if (extent !== undefined)
+    return err(
+      `truncated DOS MZ header: ${String(extent.availableBytes)} bytes available, at least ${String(extent.requiredBytes)} required`,
+    );
+  return bytes.length < DOS_MZ_FIXED_HEADER_BYTES || !hasDosMzMagic(bytes)
     ? err("invalid or truncated DOS MZ header")
     : ok(fixedDosMzDeclarations(new BinaryReader(bytes, true, "dos-mz")));
+};
 
 export const dosMzDeclaredImageByteLength = ({
   pages,
@@ -145,7 +173,8 @@ const observeWindowsHeader = (
     tableEnd > 60
   ) {
     const dosOwnsPointer =
-      tableStart >= 28 && dosMzDeclaredImageByteLength(fields).ok;
+      tableStart >= DOS_MZ_FIXED_HEADER_BYTES &&
+      dosMzDeclaredImageByteLength(fields).ok;
     if (dosOwnsPointer || offset === 0) return { state: "absent" };
     if (signature === "PE") return { state: "declared", offset, signature };
     return signature === "unobserved" &&
@@ -221,12 +250,13 @@ const parseDeclaredDosMzHeader = (
     entryOffset,
     entrySegment,
   } = declarations.value;
-  if (headerBytes < 28 || headerBytes >= imageBytes)
+  if (headerBytes < DOS_MZ_FIXED_HEADER_BYTES || headerBytes >= imageBytes)
     return err("invalid DOS MZ header size or empty load module");
   if (imageBytes > fileSize) return err("truncated DOS MZ load module");
   if (
     relocationCount > 0 &&
-    (relocationTableOffset < 28 || tableEnd > headerBytes)
+    (relocationTableOffset < DOS_MZ_FIXED_HEADER_BYTES ||
+      tableEnd > headerBytes)
   )
     return err("DOS MZ relocation table lies outside its header");
   if (relocationCount > 0 && tableEnd > bytes.length)
@@ -274,7 +304,7 @@ export const parseMzHeaderEvidence = (
   parseDeclaredMzHeaderEvidence(
     bytes,
     fileSize,
-    readDosMzDeclarations(bytes),
+    readDosMzDeclarations(bytes, fileSize),
     signatureEvidence,
   );
 

@@ -206,6 +206,18 @@ it("describes procedure_references's budgeted delivery and withheld-summary reco
   );
 });
 
+it("names trace_feature's paging recovery and retained view", () => {
+  const description = toolContract("trace_feature").description;
+  expect(description).toContain("details.reported_limits.agent_budget.next");
+  expect(description).toContain("inspect_analysis_view");
+  expect(description).toContain("native-feature-trace");
+});
+
+it("names batch_decompile's agent-budget continuation field", () => {
+  const description = toolContract("batch_decompile").description;
+  expect(description).toContain("details.reported_limits.agent_budget.next");
+});
+
 it("describes inspect_erlang_beam's omitted-detail delivery and withheld-summary recovery", () => {
   const description = toolContract("inspect_erlang_beam").description;
   expect(description).toContain(

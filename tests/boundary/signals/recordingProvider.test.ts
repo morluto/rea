@@ -47,6 +47,11 @@ else if (${JSON.stringify(mode)} === 'embedded-input-option-warning') { process.
 else if (${JSON.stringify(mode)} === 'unknown-decoder') { console.error("srd: ModuleNotFoundError: Failed to load decoder nosuchdecoder: import by name failed: No module named 'nosuchdecoder'\\nFailed to load protocol decoder nosuchdecoder."); process.exitCode = 1; }
 else if (${JSON.stringify(mode)} === 'broken-decoder') { console.error("srd: ModuleNotFoundError: Failed to load decoder uart: import by name failed: No module named 'serial'\\nFailed to load protocol decoder uart."); process.exitCode = 1; }
 else if (${JSON.stringify(mode)} === 'unknown-annotation') { console.error("Annotation 'nosuchclass' not found for protocol decoder 'uart'."); process.exitCode = 1; }
+else if (${JSON.stringify(mode)} === 'unknown-decoder-option') { console.error("Unknown option or channel 'baud'"); process.exitCode = 1; }
+else if (${JSON.stringify(mode)} === 'non-numeric-decoder-option') { console.error("Protocol decoder 'UART' option 'baudrate' requires a number."); process.exitCode = 1; }
+else if (${JSON.stringify(mode)} === 'non-float-decoder-option') { console.error("Protocol decoder 'UART' option 'sample_point' requires a float number."); process.exitCode = 1; }
+else if (${JSON.stringify(mode)} === 'unstacked-annotation-decoder') { console.error("Protocol decoder 'i2c' not found."); process.exitCode = 1; }
+else if (${JSON.stringify(mode)} === 'annotation-decoder-without-classes') { console.error("Protocol decoder 'uart' has no annotations."); process.exitCode = 1; }
 else if (${JSON.stringify(mode)} === 'unknown-channel') { process.stdout.write('1000-1105 uart-1: Start bit\\n'); console.error('cli: No channel with name "NONEXISTENT" found.'); }
 else if (${JSON.stringify(mode)} === 'other-channel-warning') { process.stdout.write('1000-1105 uart-1: Start bit\\n'); console.error('cli: No channel with name "OTHER" found.'); }
 else if (${JSON.stringify(mode)} === 'missing-channel-target') { process.stdout.write('1000-1105 uart-1: Start bit\\n'); console.error('cli: Channel name for "rx" missing.'); }
@@ -387,6 +392,41 @@ it.each([
     "inspect_signal_decoders",
   ],
   [
+    "unknown-decoder-option",
+    { decoders: "uart:rx=RX:baud=9600" },
+    "decoders",
+    "Unknown option or channel 'baud'",
+    "inspect_signal_decoders",
+  ],
+  [
+    "non-numeric-decoder-option",
+    { decoders: "uart:rx=RX:baudrate=fast" },
+    "decoders",
+    "Protocol decoder 'UART' option 'baudrate' requires a number.",
+    "inspect_signal_decoders",
+  ],
+  [
+    "non-float-decoder-option",
+    { decoders: "uart:rx=RX:sample_point=middle" },
+    "decoders",
+    "Protocol decoder 'UART' option 'sample_point' requires a float number.",
+    "inspect_signal_decoders",
+  ],
+  [
+    "unstacked-annotation-decoder",
+    { decoders: "uart:rx=RX", annotations: "i2c=start" },
+    "annotations",
+    "Protocol decoder 'i2c' not found.",
+    "inspect_signal_decoders",
+  ],
+  [
+    "annotation-decoder-without-classes",
+    { decoders: "uart:rx=RX", annotations: "uart" },
+    "annotations",
+    "Protocol decoder 'uart' has no annotations.",
+    "inspect_signal_decoders",
+  ],
+  [
     "unknown-input-format",
     { decoders: "uart", input_format: "missingformat" },
     "input_format",
@@ -712,6 +752,23 @@ it("does not match channel refusals by substring", async () => {
   });
   expect(result.ok).toBe(true);
 });
+
+it.each([
+  ["unknown-decoder-option", { decoders: "uart:rx=RX:baudrate=9600" }],
+  ["non-numeric-decoder-option", { decoders: "uart:rx=RX:parity=odd" }],
+  [
+    "unstacked-annotation-decoder",
+    { decoders: "uart:rx=RX", annotations: "uart=rx-data" },
+  ],
+] as const)(
+  "leaves sigrok's %s refusal unclassified when it names a selector the caller did not choose",
+  async (mode, selection) => {
+    const f = await fixture(mode);
+    const result = await f.service.decode({ path: f.path, ...selection });
+    if (result.ok) throw new Error("Expected sigrok-cli failure");
+    expect(result.error._tag).toBe("ProviderAdapterError");
+  },
+);
 
 it("projects a missing bare channel target as invalid decoder input through the CLI", async () => {
   const f = await fixture("missing-channel-target");

@@ -239,6 +239,8 @@ export interface ArtifactReader {
     | "ar"
     | "dotnet-resources"
     | "hermes-bytecode"
+    | "windows-shortcut"
+    | "plist"
     | "dds"
     | "glb"
     | "ktx"

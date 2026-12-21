@@ -17,6 +17,14 @@ export function quotedSourceText(
   token: SourceToken,
 ): string | undefined;
 export function isMemberAccess(token: SourceToken | undefined): boolean;
+export function callReceiverEnd(
+  tokens: readonly SourceToken[],
+  open: number,
+): number | undefined;
+export function opensCallArguments(
+  tokens: readonly SourceToken[],
+  open: number,
+): boolean;
 export function afterTypeArguments(
   tokens: readonly SourceToken[],
   start: number,

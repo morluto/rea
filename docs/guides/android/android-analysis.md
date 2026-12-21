@@ -334,6 +334,8 @@ displayed signatures. It reuses one bounded prototype inventory for the exact
 class/method selection in the current APK session; replacing the session or
 selection invalidates that retained result.
 
+Each method in `inspect_android_class` and `inspect_android_method` reports `access_flags`: the subset of `abstract`, `bridge`, `native`, `static` and `synthetic` declared for that method, so native JNI entry points and compiler-generated methods are identifiable without decompiling each one. An empty list means none of those five flags is declared; visibility and other modifiers are not reported. Retained Evidence from before this field existed omits `access_flags`, which means the flags are unknown rather than empty.
+
 `inspect_android_class` also reports `dex_static_value` for each `static final`
 field whose class definition encodes a value in its DEX static values, so
 compile-time constants are readable even when the class has no `<clinit>`.
@@ -394,10 +396,31 @@ member inventory, was 70,266 bytes. Page members with
 `view: {kind: "android-class", facet: ...}`, in the call with `detail: "summary"`
 or later through `inspect_analysis_view`:
 
-- `methods`: one row per overload with its `index`; filter by exact `names`,
-  `name_prefixes` or `constructors`.
+- `methods`: one row per overload. The row's `index` is its position in the
+  full methods array. Filter by exact `names`, `name_prefixes` or `constructors`.
 - `fields`: filter by `names`, `name_prefixes` or `static_values`.
 - `inner-classes`, and `mapping-symbols` for the selected mapping.
+
+To inspect an overload, use the row's `name` and `overload_index` together.
+For example, suppose a class lists `<init>`, `setup()`, `seek(int)` and
+`seek(long)` in that order. This view skips the constructor and starts at
+the second matching method.
+
+```json
+{
+  "kind": "android-class",
+  "facet": "methods",
+  "name_prefixes": ["se"],
+  "offset": 1,
+  "limit": 1
+}
+```
+
+The result is `seek(int)` with `index: 2` and `overload_index: 0`. Pass
+`seek --overload-index 0` to `inspect-android-method` for that APK and
+class. Using the view offset of 1 as the overload index would select
+`seek(long)`. To page to that row, keep the filter and use
+`coverage.next_offset`, which is 2 here.
 
 The reply links the complete parent's identity and digest; export it with
 `export_evidence_bundle`. CLI summaries require `--evidence_output` and return
@@ -647,6 +670,27 @@ only when it is independently known to be a standalone Android package.
 The caller's path is kept when content classification succeeds; renaming the
 file to `.apk` is not required. A selected `.aab` path stays a ZIP even when
 it is an alias to an extensionless file.
+An [Android library](https://developer.android.com/studio/projects/android-library#aar-contents)
+uses an `.aar` archive. Its required manifest alone keeps it in ZIP inventory.
+If `classes.jar` is present, extract that occurrence and inspect the JAR
+separately. Those class files are JVM bytecode.
+
+A root `classes.dex` or numbered DEX entry in an AAR selects the JADX
+workflow for package, class, method and reference requests. It does not
+change the archive inventory used by `project-android-application-graph`.
+For example, inspect an AAR containing `AndroidManifest.xml` and
+`classes2.dex`.
+
+```sh
+rea inspect-artifact library.aar --detail complete --json |
+  jq -r '.normalized_result.substeps[] | select(.operation == "inventory_artifact")
+    | .evidence.normalized_result.manifest.root_format'
+```
+
+The result is `zip`. Passing that inspection to the Android graph command
+returns `invalid_request` at `root_format`. For the application graph,
+inspect the standalone APK built with the library.
+
 Existing artifact inventory/extraction tools can supply archive evidence.
 Inventory records an APK root only for ZIP bytes whose name ends in `.apk`.
 The projection adds a limitation when no root `AndroidManifest.xml` was
@@ -680,11 +724,37 @@ summary's `normalized_result.parent_evidence_id`:
 ```
 
 The projection reports exact component paths and hashes, runtime-family hints,
-and path-based bridge hypotheses. File and slice occurrences supply component
-endpoints; directory trees and symlinks retain their identities in the source
-inventory without being classified as code files. It does not decode DEX or
-claim observed runtime calls. DEX/JVM runtime hints summarize the classified
-bytecode component lists. Framework hints match complete native library names,
+and path-based bridge hypotheses. Each native library includes its
+`abi_directory` from the stored path of a direct APK member named
+`lib/<abi>/<name>.so`. A null value means the member does not establish that
+directory. The field preserves the stored spelling. Inspect the binary to
+establish its machine architecture.
+
+When a projected `path` looks like a direct library but `abi_directory`
+is null, check the occurrence's `source_path` in the complete inventory.
+For example, two APKs can both show `lib/arm64-v8a/libsample.so` in the
+graph. A ZIP entry stored under that exact name reports `arm64-v8a`.
+An entry stored as `./lib/arm64-v8a/libsample.so` retains the leading
+`./` in `source_path` and reports null. The logical path drops the prefix,
+so splitting the graph path would assign the same ABI directory to both.
+
+File and slice occurrences supply component endpoints. Directory trees and
+symlinks retain their identities in
+the source inventory without being classified as code files.
+
+Check each component's `format` before interpreting `runtime_families`.
+For example, package the same Java class as `assets/misnamed.dex` and
+`assets/extra.bin`. Both paths appear in `components.jvm_classes` with
+`format: "jvm-class"` and the same SHA-256. Neither appears in
+`components.dex`. The observed class format takes precedence over the
+`.dex` suffix.
+
+If both entries contain ordinary text instead, the `.dex` path alone can
+put a row with `format: "file"` in `components.dex` and add the
+`dalvik-art` runtime hint. The projection does not decode DEX or establish
+which code ran.
+
+Framework hints match complete native library names,
 such as
 `libreactnativejni.so`, `libreactnative.so`, `libhermes.so`,
 `libhermes_executor.so`, `libflutter.so`, and `libunity.so`; unrelated names
