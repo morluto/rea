@@ -304,7 +304,6 @@ const snapshotKeys = (item: object): string[] => {
   )
     throw new TypeError("Immutable JSON snapshots require ordinary objects");
   const keys = Object.getOwnPropertyNames(item);
-  // Array indices precede length, the first non-index own property.
   if (Array.isArray(item) && keys[item.length] !== "length")
     throw new TypeError(
       "Immutable JSON snapshots cannot contain sparse arrays",
