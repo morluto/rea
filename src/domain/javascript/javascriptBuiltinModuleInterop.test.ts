@@ -338,6 +338,28 @@ describe("Unproven builtin module interop", () => {
     expect(spawns(`${DEFAULT} ${change} ${read}`)).toBe(0);
   });
 
+  it("preserves callable aliases captured before the original slot changes", () => {
+    const capture = "const run = cp.default.spawn;";
+    const replace = "cp.default.spawn = other;";
+    expect(spawns(`${DEFAULT} ${capture} ${replace} run("tool");`)).toBe(1);
+    expect(spawns(`${DEFAULT} ${replace} ${capture} run("tool");`)).toBe(0);
+    expect(
+      spawns(
+        `${DEFAULT} const {default: {spawn}} = cp; ${replace} spawn("tool");`,
+      ),
+    ).toBe(1);
+    expect(
+      spawns(
+        `${DEFAULT} ${capture} const copy = run; ${replace} copy("tool");`,
+      ),
+    ).toBe(1);
+    expect(
+      spawns(
+        `${DEFAULT} const saved = cp.default; ${replace} saved.spawn("tool");`,
+      ),
+    ).toBe(0);
+  });
+
   it("carries writes through a wrapper to the original module", () => {
     const direct = 'require("child_process").spawn("tool");';
     expect(spawns(`${DEFAULT} ${direct}`)).toBe(1);
@@ -501,6 +523,20 @@ describe("Unproven builtin module interop", () => {
     const [, helper, conversion, change] = row;
     expect(spawns(`${helper} ${conversion} ${starRead}`)).toBe(1);
     expect(spawns(`${helper} ${change} ${conversion} ${starRead}`)).toBe(0);
+  });
+
+  it("checks escaped intrinsic owners at the helper dependency read", () => {
+    const source = TYPESCRIPT_5_9_IMPORT_STAR;
+    const escape = "patch(Object);";
+    expect(spawns(`${source} ${escape} ${convertStar} ${starRead}`)).toBe(0);
+    expect(
+      spawns(`${source} function expose() { patch(Object); } expose();
+      ${convertStar} ${starRead}`),
+    ).toBe(0);
+    expect(spawns(`${source} ${convertStar} ${escape} ${starRead}`)).toBe(1);
+    expect(spawns(`${source} patch(Number); ${convertStar} ${starRead}`)).toBe(
+      1,
+    );
   });
 
   it("leaves captured and deferred intrinsic replacements unresolved", () => {

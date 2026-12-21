@@ -2128,5 +2128,6 @@ export const semanticMutableBuiltinOrigin = <Key = never>(
 };
 
 semanticRequireOriginReaders.candidate = semanticRequireOriginCandidate;
-semanticRequireOriginReaders.converted = semanticConvertedBuiltinExport;
+semanticRequireOriginReaders.converted = (node, state) =>
+  semanticConvertedBuiltinExport(node, state)?.origin;
 semanticRequireOriginReaders.loader = semanticRequireLoaderAt;

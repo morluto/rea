@@ -262,11 +262,11 @@ const builtinDataEffectCallablePathWithAuthority = (
   const converted = convertedBuiltinOrigin(callee, state, allowCandidate);
   if (
     converted !== undefined &&
-    convertedModuleMayBeMarked(converted, callee, state)
+    convertedModuleMayBeMarked(converted.origin, converted.capture, state)
   )
     return null;
   const required =
-    converted ??
+    converted?.origin ??
     (allowCandidate ? semanticRequireOriginCandidate : semanticRequireOrigin)(
       callee,
       state,
@@ -279,7 +279,7 @@ const builtinDataEffectCallablePathWithAuthority = (
       !requiredModuleChanged(
         required.specifier,
         required.importedPath,
-        callee,
+        converted?.capture ?? callee,
         state,
         true,
         undefined,
@@ -424,10 +424,10 @@ const convertedBuiltinOrigin = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
   allowCandidate: boolean,
-): JavaScriptModuleOrigin | undefined => {
-  const origin = semanticConvertedBuiltinExport(node, state);
-  return allowCandidate || origin?.loaderAuthority !== "candidate"
-    ? origin
+) => {
+  const converted = semanticConvertedBuiltinExport(node, state);
+  return allowCandidate || converted?.origin.loaderAuthority !== "candidate"
+    ? converted
     : undefined;
 };
 
@@ -1065,7 +1065,11 @@ const computeOriginalBuiltinReceiver = (
           ...receiverPath,
           receiverMethod,
         ]);
-  const converted = convertedBuiltinOrigin(callee, state, allowCandidate);
+  const converted = convertedBuiltinOrigin(
+    callee,
+    state,
+    allowCandidate,
+  )?.origin;
   const sourceOrigin =
     (converted === undefined
       ? undefined
@@ -1182,7 +1186,7 @@ const semanticExpressionModuleOrigin = (
   )(node, state);
   if (required !== undefined) return required.origin;
   const converted = convertedBuiltinOrigin(node, state, allowCandidate);
-  if (converted !== undefined) return converted;
+  if (converted !== undefined) return converted.origin;
   if (t.isIdentifier(node)) {
     const binding = resolveSemanticBindingState(state, node, node.name);
     if (binding === undefined || visited.has(binding.bindingId))
@@ -1249,7 +1253,7 @@ export const semanticProcessObjectIdentity = (
   const converted =
     member === undefined
       ? undefined
-      : convertedBuiltinOrigin(member, state, true);
+      : convertedBuiltinOrigin(member, state, true)?.origin;
   if (converted !== undefined) {
     const candidate = converted.loaderAuthority === "candidate";
     return builtinNamespaceOrigin(converted).specifier !== "process" ||

@@ -81,15 +81,23 @@ interface IntrinsicDependency {
   readonly capturedAt?: t.Node;
 }
 
+interface ConvertedBuiltinExport {
+  readonly origin: JavaScriptModuleOrigin;
+  readonly capture: t.Node;
+}
+
 interface InteropOrigin {
+  readonly lastMemberCapture?: t.Node;
   readonly origin: JavaScriptModuleOrigin;
   readonly dependencies: readonly IntrinsicDependency[];
+  readonly helperBodies: ReadonlySet<t.Node>;
   readonly defaultIsModule: boolean;
   readonly defaultOnly: boolean;
 }
 
 interface InteropHelper {
   readonly dependencies: readonly IntrinsicDependency[];
+  readonly helperBodies: ReadonlySet<t.Node>;
   readonly readyAfter: number;
   readonly identity: boolean;
   readonly defaultOnly: boolean;
@@ -473,6 +481,7 @@ export const createSemanticModuleInterop = (
     if (identityFunction(wrapper, state)) {
       const proof = {
         dependencies: [],
+        helperBodies: new Set<t.Node>(),
         readyAfter: t.isFunctionDeclaration(wrapper)
           ? -1
           : (wrapper.end ?? Infinity),
@@ -528,6 +537,9 @@ export const createSemanticModuleInterop = (
     );
     const proof = {
       dependencies,
+      helperBodies: new Set(
+        matches.map(({ implementation }) => implementation),
+      ),
       identity: false,
       defaultOnly: match.pattern.defaultOnly === true,
       builtinOnly: matches.some(({ pattern }) => pattern.builtinOnly),
@@ -568,6 +580,7 @@ export const createSemanticModuleInterop = (
       defaultOnly: proof.defaultOnly,
       builtinOnly: proof.builtinOnly,
       nodeMode: Boolean(literalMode.value),
+      helperBodies: proof.helperBodies,
       dependencies: proof.dependencies.map((dependency) => ({
         ...dependency,
         capturedAt: dependency.capturedAt ?? node,
@@ -596,6 +609,7 @@ export const createSemanticModuleInterop = (
       : {
           origin: { ...origin, importedPath: members },
           dependencies: converted.dependencies,
+          helperBodies: converted.helperBodies,
           defaultIsModule,
           defaultOnly: converted.defaultOnly,
         };
@@ -612,8 +626,11 @@ export const createSemanticModuleInterop = (
       converted === undefined
         ? undefined
         : convertedOrigin(converted, converted.input, members);
-    if (result !== undefined) calls.set(node, result);
-    return result;
+    if (result === undefined) return undefined;
+    const captured =
+      members.length > 0 ? { ...result, lastMemberCapture: node } : result;
+    calls.set(node, captured);
+    return captured;
   };
 
   const twoInitializerOrigin = (
@@ -680,6 +697,7 @@ export const createSemanticModuleInterop = (
     const steps: {
       binding: JavaScriptSemanticBindingState;
       segments: readonly string[];
+      initializer: t.Node;
     }[] = [];
     let baseOrigin: InteropOrigin | undefined;
     const unresolved = (
@@ -724,6 +742,9 @@ export const createSemanticModuleInterop = (
             return unresolved(currentBinding);
           baseOrigin = {
             ...converted,
+            ...(single.projection.length > 0
+              ? { lastMemberCapture: single.node }
+              : {}),
             origin: {
               ...converted.origin,
               importedPath: [
@@ -753,6 +774,7 @@ export const createSemanticModuleInterop = (
         });
         steps.push({
           binding: currentBinding,
+          initializer: single.node,
           segments: [
             ...(members as readonly string[]),
             ...(single.projection as readonly string[]),
@@ -785,6 +807,9 @@ export const createSemanticModuleInterop = (
         return unresolved(step.binding);
       currentOrigin = {
         ...currentOrigin,
+        ...(step.segments.length > 0
+          ? { lastMemberCapture: step.initializer }
+          : {}),
         origin: {
           ...currentOrigin.origin,
           importedPath: [
@@ -809,20 +834,40 @@ export const createSemanticModuleInterop = (
       );
     }) ?? false;
   const readsNativeIntrinsics = (
-    dependencies: readonly IntrinsicDependency[],
+    {
+      dependencies,
+      helperBodies,
+    }: Pick<InteropHelper, "dependencies" | "helperBodies">,
     call: t.Node,
-  ): boolean =>
-    !semanticDirectEvalRecorded(state) &&
-    dependencies.every(({ path, capturedAt = call }) => {
-      const [, root = "", ...members] = path;
-      return (
-        !ambientPathMayObserveAt(state, capturedAt, [
-          "global",
-          root,
-          ...members,
-        ]) && !opaqueCodeMayChangeGlobalRead(capturedAt, state, root)
-      );
-    });
+  ): boolean => {
+    // The collector can treat a matched helper's own intrinsic receiver as
+    // escaped. Every intrinsic call in these bodies participates in this proof.
+    const insideProvenHelper = (site: t.Node | undefined): boolean => {
+      for (
+        let node = site;
+        node !== undefined;
+        node = state.parentsByNode.get(node)
+      ) {
+        if (helperBodies.has(node)) return true;
+      }
+      return false;
+    };
+    return (
+      !semanticDirectEvalRecorded(state) &&
+      dependencies.every(({ path, capturedAt = call }) => {
+        const [, root = "", ...members] = path;
+        return (
+          !ambientPathMayObserveAt(
+            state,
+            capturedAt,
+            ["global", root, ...members],
+            members.length === 0 ? "value" : "contents",
+            insideProvenHelper,
+          ) && !opaqueCodeMayChangeGlobalRead(capturedAt, state, root)
+        );
+      })
+    );
+  };
 
   const convertedBeforeRead = (read: t.Identifier): boolean => {
     const reads: t.Node[] = [];
@@ -863,7 +908,7 @@ export const createSemanticModuleInterop = (
     return ready;
   };
 
-  const builtinExport = (node: t.Node): JavaScriptModuleOrigin | undefined => {
+  const builtinExport = (node: t.Node): ConvertedBuiltinExport | undefined => {
     const { root, members } = electronMemberPath(node);
     if (!members.every((member): member is string => member !== null))
       return undefined;
@@ -875,31 +920,35 @@ export const createSemanticModuleInterop = (
       record === undefined ||
       !isBuiltin(record.origin.specifier) ||
       (t.isIdentifier(root) && !convertedBeforeRead(root)) ||
-      !readsNativeIntrinsics(record.dependencies, node)
+      !readsNativeIntrinsics(record, node)
     )
       return undefined;
     const [selected, ...rest] = [...record.origin.importedPath, ...members];
+    const capture =
+      members.length === 0 ? (record.lastMemberCapture ?? node) : node;
     if (selected === "default")
       return record.defaultIsModule &&
         !["Object", "Function"].some((owner) =>
-          ambientPathMayObserveAt(state, node, [
+          ambientPathMayObserveAt(state, capture, [
             "global",
             owner,
             "prototype",
             "__esModule",
           ]),
         )
-        ? { ...record.origin, importedPath: rest }
+        ? { origin: { ...record.origin, importedPath: rest }, capture }
         : undefined;
     return selected === undefined || record.defaultOnly
       ? undefined
-      : { ...record.origin, importedPath: [selected, ...rest] };
+      : {
+          origin: { ...record.origin, importedPath: [selected, ...rest] },
+          capture,
+        };
   };
 
   const conversion = (node: t.Node) => {
     const converted = provenCall(node);
-    return converted !== undefined &&
-      readsNativeIntrinsics(converted.dependencies, node)
+    return converted !== undefined && readsNativeIntrinsics(converted, node)
       ? converted
       : undefined;
   };
@@ -1043,7 +1092,7 @@ const matchHelper = (
   if (implementation === undefined) return undefined;
   for (const pattern of patterns) {
     const roles = canonicalRoles(implementation, pattern.body, state);
-    if (roles !== undefined) return { pattern, roles };
+    if (roles !== undefined) return { pattern, roles, implementation };
   }
   return undefined;
 };
@@ -1265,7 +1314,7 @@ export const clearSemanticModuleConversions = (
 export const semanticConvertedBuiltinExport = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
-): JavaScriptModuleOrigin | undefined =>
+): ConvertedBuiltinExport | undefined =>
   moduleConversionsFor(state).builtinExport(node);
 
 export const isSemanticModuleConversion = (
