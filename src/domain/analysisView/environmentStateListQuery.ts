@@ -3,6 +3,7 @@ import { uniqueSorted } from "../canonicalOrdering.js";
 import type { JsonValue } from "../jsonValue.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
 import { literalSubstringPredicate } from "../analysisSearch.js";
+import { normalizedFieldName } from "./environmentStateWords.js";
 import { directionOf, orderRole } from "./environmentStateOrderParameters.js";
 import {
   evaluatePostgrestFilter,
@@ -113,9 +114,6 @@ const contains = (
     });
 };
 
-const normalized = (name: string): string =>
-  name.toLowerCase().replace(/[^a-z0-9]/gu, "");
-
 const sortKey = (
   value: string,
   names: readonly string[],
@@ -129,7 +127,7 @@ const sortKey = (
   const field = (spelled: string) => {
     if (names.includes(spelled)) return spelled;
     const found = names.filter(
-      (name) => normalized(name) === normalized(spelled),
+      (name) => normalizedFieldName(name) === normalizedFieldName(spelled),
     );
     return found.length === 1 ? found[0] : undefined;
   };
@@ -422,8 +420,8 @@ const filterFields = (
 ): { readonly field: string; readonly syntax?: "postgrest" }[] => {
   if (items.length === 0) return [];
   const byNameSimilarity = (left: string, right: string) =>
-    Number(normalized(right) === normalized(name)) -
-    Number(normalized(left) === normalized(name));
+    Number(normalizedFieldName(right) === normalizedFieldName(name)) -
+    Number(normalizedFieldName(left) === normalizedFieldName(name));
   const literal = Object.keys(items[0]!)
     .filter((field) =>
       items.every((item) => holds(ownMember(item, field), value)),
@@ -652,7 +650,7 @@ const mergeRoles = (
 };
 
 const namedLike = (field: string, name: string): boolean => {
-  const [left, right] = [normalized(field), normalized(name)];
+  const [left, right] = [normalizedFieldName(field), normalizedFieldName(name)];
   return left === right || right === `${left}id` || left === `${right}id`;
 };
 

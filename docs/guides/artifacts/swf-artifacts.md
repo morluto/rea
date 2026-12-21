@@ -3,8 +3,18 @@
 Use `inspect-artifact` or `inspect_artifact` to read a local SWF container and
 list its top-level binary-data payloads. The reader recognizes FWS (stored),
 CWS (zlib), and ZWS (LZMA) by their signatures. It inventories FWS and CWS.
-If inspection fails, check `details.failure_kind` in the
-`inspect-artifact --json` error before choosing a replacement.
+If inspection fails, check `details.format` before interpreting
+`details.failure_kind` in the `inspect-artifact --json` error. A
+`.swf` extension cannot identify a movie from a single byte.
+
+For example, if the entire file is the ASCII letter `F`, the truncated
+header diagnostic names `ntfs-mft`. A lone `C` selects
+`android-ota-payload`, and a lone `Z` returns
+`details.constraint: "file_format_rejected"`. None of these results
+establishes what the original file contained. Recover more bytes from
+the source before choosing a reader.
+
+For `details.format: "swf"`, use the failure kind to decide what to retrieve.
 
 - `truncated` means the reader ran out of bytes. REA checks the eight-byte
   file header before refusing LZMA compression. Even a file containing only
@@ -52,11 +62,22 @@ script tags, without decoding bytecode or nested sprite timelines.
 
 Each top-level `DefineBinaryData` payload has its own occurrence, with its
 character ID, matching `SymbolClass` names and normalized offsets. Logical
-paths use the character ID. A payload starting with a SWF signature gets a
-`.swf` suffix and reports the observed signature. Other payloads get `.bin`.
-Extract a selected candidate and inspect it separately to validate its
-structure. Artifact comparison compares SymbolClass names at matching
-logical paths.
+paths use the character ID. Artifact comparison compares SymbolClass names
+at matching logical paths.
+
+The `.swf` suffix requires all three signature bytes. A two-byte prefix
+can still identify a truncated SWF when inspected separately. For example,
+a movie containing these two payloads can have complete inventory coverage.
+
+| Payload bytes | Logical path        | `format_metadata.nested_swf_signature` |
+| ------------- | ------------------- | -------------------------------------- |
+| `FW`          | `binary-data/1.bin` | `null`                                 |
+| `FWS`         | `binary-data/2.swf` | `"FWS"`                                |
+
+After extraction, `inspect-artifact` reports both files as truncated SWF
+headers with eight bytes required. The same distinction applies to
+`CW` and `CWS`, and to `ZW` and `ZWS`. If you are looking for incomplete
+movies, include short `.bin` members in your search.
 
 Equal payloads with different character IDs can share a digest and still
 have distinct paths such as `binary-data/7.bin` and `binary-data/8.bin`.

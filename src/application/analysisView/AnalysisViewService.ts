@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import type { z } from "zod";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import { projectAnalysisErrorWithoutCapturedOutput } from "../../domain/analysisErrorProjection.js";
@@ -24,6 +25,8 @@ import {
   type InspectAnalysisViewInput,
 } from "../../domain/analysisView/analysisViewRequest.js";
 import { prepareAnalysisViewProjection } from "../../domain/analysisView/analysisView.js";
+import { admitAnalysisViewParent } from "../../domain/analysisView/analysisViewProjection.js";
+import { prepareEvidenceJsonProjector } from "../../domain/analysisView/evidenceJsonView.js";
 import { formatRecordPageSource } from "../../domain/analysisView/artifactInventoryView.js";
 import { readFormatRecordHeaderPage } from "../../artifacts/formatRecordHeaderPage.js";
 import { translateArtifactFailure } from "../../resources/index.js";
@@ -86,10 +89,11 @@ export const inspectAnalysisView = async (
       budgetBytes,
       options,
     );
-  return projectReadyAnalysisView(
+  return projectInterruptibleAnalysisView(
     { ...parsed.value, source },
     lookup,
     budgetBytes,
+    { signal: options.signal },
   );
 };
 
@@ -202,7 +206,12 @@ const inspectFileView = async (
     evidenceId === id ? admitted.value : lookup?.(evidenceId);
   const projected = pagesFormatRecords(input.view)
     ? await inspectFormatRecordPage(retained, fileLookup, budgetBytes, options)
-    : projectReadyAnalysisView(retained, fileLookup, budgetBytes);
+    : await projectInterruptibleAnalysisView(
+        retained,
+        fileLookup,
+        budgetBytes,
+        { signal: options.signal, preserveParent: true },
+      );
   await dispatchQueuedInterrupts();
   if (!projected.ok) return projected;
   return cancelledFileViewResult(projected, options.signal, projected.value);
@@ -242,10 +251,11 @@ const inspectBundleView = async (
       : undefined,
   );
   if (!admitted.ok) return admitted;
-  const projected = projectReadyAnalysisView(
+  const projected = await projectInterruptibleAnalysisView(
     { source: input.source, view: input.view },
     (id) => admitted.value.records.find((record) => record.evidence_id === id),
     budgetBytes,
+    { signal, preserveParent: true },
   );
   await dispatchQueuedInterrupts();
   if (!projected.ok) return projected;
@@ -298,6 +308,52 @@ const projectReadyAnalysisView = (
     budgetBytes,
     prepareAnalysisViewProjection(input.view),
   );
+
+const projectInterruptibleAnalysisView = async (
+  input: ReadyAnalysisViewInput,
+  lookup: EvidenceLookup | undefined,
+  budgetBytes: number,
+  {
+    signal,
+    preserveParent = false,
+  }: {
+    readonly signal: AbortSignal | undefined;
+    readonly preserveParent?: boolean;
+  },
+): Promise<Result<Evidence, AnalysisError>> => {
+  if (input.view.kind !== "evidence-json" || signal === undefined)
+    return projectReadyAnalysisView(input, lookup, budgetBytes);
+  const projection = prepareAnalysisViewProjection(input.view);
+  const resolved = resolveAnalysisViewSource(input, lookup, projection);
+  if (!resolved.ok) return resolved;
+  const parent = resolved.value;
+  const admitted = admitAnalysisViewParent(analysisViewParentOf(parent));
+  if (!admitted.ok) return admitted;
+  const cancelled = () =>
+    err(
+      cancelledBy(INSPECT_ANALYSIS_VIEW_OPERATION, signal, {
+        partialObservation: preserveParent ? parent : undefined,
+      }),
+    );
+  if (signal.aborted) return cancelled();
+  const steps = prepareEvidenceJsonProjector(parent, input.view, budgetBytes);
+  try {
+    let step = steps.next();
+    while (!step.done) {
+      await setImmediate();
+      if (signal.aborted) return cancelled();
+      step = steps.next();
+    }
+    return projectResolvedAnalysisView(
+      input,
+      { ...projection, project: step.value },
+      parent,
+      { budgetBytes },
+    );
+  } finally {
+    steps.return(undefined as never);
+  }
+};
 
 export const summarizeOverBudgetEvidence = (
   evidence: Evidence,

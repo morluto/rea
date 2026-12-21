@@ -415,6 +415,31 @@ class TranslatedStyleReferenceChecks(unittest.TestCase):
             )
 
 
+    def test_localized_svg_presentation_attributes_rebase_local_urls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            page = site / "guide/index.html"
+            (site / "assets").mkdir(parents=True)
+            (site / "assets/paint.svg").touch()
+            source = (
+                '<svg xmlns="http://www.w3.org/2000/svg">'
+                '<rect fill="url(../assets/paint.svg#tile)" marker-end="url(../assets/paint.svg#arrow)"/>'
+                '<rect fill="url(https://example.com/paint.svg#remote)"/>'
+                '<rect style="fill: url(../assets/paint.svg#tile)"/>'
+                '<svg fill="url(../assets/paint.svg#nested)"/></svg>'
+            )
+            output = I18N.rewrite_edition_tags(root, page, source, {"code": "fr"})
+        self.assertEqual(
+            output,
+            '<svg xmlns="http://www.w3.org/2000/svg">'
+            '<rect fill="url(&quot;../../assets/paint.svg#tile&quot;)" marker-end="url(&quot;../../assets/paint.svg#arrow&quot;)"/>'
+            '<rect fill="url(https://example.com/paint.svg#remote)"/>'
+            '<rect style="fill: url(&quot;../../assets/paint.svg#tile&quot;)"/>'
+            '<svg fill="url(&quot;../../assets/paint.svg#nested&quot;)"/></svg>',
+        )
+
+
 class OmittedTableGroupChecks(unittest.TestCase):
     def test_omitted_colgroup_end_tags_keep_following_cells_translatable(self):
         source = (

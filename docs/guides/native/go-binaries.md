@@ -71,6 +71,21 @@ retained rows does not establish complete runtime dependencies or string
 coverage. Original bytes, unknown lines and all complete metadata remain in the
 parent and can be exported as an Evidence bundle.
 
+The dependency `paths` filter matches the original module path. For
+example, suppose the only dependency is `example.com/dependency` at
+`v1.2.3` and the build replaces it with `../dependency`. Compare these
+filters in the view above.
+
+| `paths`                      | `coverage.status` | `page.rows`                                              |
+| ---------------------------- | ----------------- | -------------------------------------------------------- |
+| `["../dependency"]`          | `empty`           | No matches                                               |
+| `["example.com/dependency"]` | `page`            | One row with `replacement.path` equal to `../dependency` |
+
+If you know only the replacement path, omit `paths`, request
+`fields: ["path", "version", "replacement"]` and check `replacement.path`
+on each returned page. The original version describes the dependency
+declaration and does not identify the contents of the local directory.
+
 The same parent projects a CycloneDX 1.6 document with
 `view: { "kind": "cyclonedx" }`. It reads no target bytes. See
 [CycloneDX dependencies](cyclonedx-view.md).
@@ -113,8 +128,8 @@ container format, architecture, word size and byte order. A recognized
 - `go_version`, preserved as embedded UTF-8 text rather than forced into a
   semantic version, or `null` when the embedded bytes are not UTF-8;
 - `go_version_bytes_base64`, preserving the exact compiler-string bytes;
-- exact file offsets and byte lengths for the header, compiler string and module
-  string;
+- the header's exact file offset, and exact file offsets and byte lengths for the
+  compiler string and module string;
 - `module_text`, the decoded module-information body, or `null` when the complete
   body cannot be represented as UTF-8;
 - `module_bytes_base64`, the original module-string bytes including Go framing;

@@ -70,8 +70,8 @@ and diagnostic lengths without large lists. Use the explicit summary's
 Other row facets are `protocols`, `http-uris` and `unattributed-addresses`.
 Defaults are offset 0 and limit 64. A row page can return fewer rows than
 `limit` to fit the 1 MiB analysis-view page budget; continue from
-`coverage.next_offset`. If one row cannot fit, that page is refused and the
-complete parent Evidence remains available. DNS question pages give address counts;
+`coverage.next_offset`. A single row larger than that budget is returned alone,
+with `coverage.next_offset` naming the row that follows. DNS question pages give address counts;
 select one exact retained question to page its addresses. Diagnostic windows
 count UTF-16 code units; other windows count rows. Missing/ambiguous selectors
 fail. Unknown legacy diagnostics remain unknown, not an observed empty stream.
@@ -157,10 +157,11 @@ Each TShark JSON pass is bounded by `producer_limits.output_bytes`, which counts
 8 MiB, at most 128 MiB). Its known five-level selected-field shape and the fixed
 128 MiB graph-expansion estimate across both passes are checked before
 allocation, so raising the output budget does not raise that estimate. Retained
-facts have a separate fixed 16 MiB estimate. A refusal at either producer limit
-reports `details.limit` with `parameter: "producer_limits.<field>"`, the
-effective value, default and range; raise it on the next call. Capinfos output
-and version probes are limited to 64 KiB. Command
+facts have a separate fixed 16 MiB estimate. A refusal at the configurable
+input or output limit reports `details.limit` with the `producer_limits` field,
+effective value, default, and range. Raise that field on the next call if
+needed. For a fixed graph or retained-facts limit, select a smaller capture.
+Capinfos output and version probes are limited to 64 KiB. Command
 wall deadlines are 300 s for dissection, 60 s for metadata and 20 s for probes.
 Native ownership preparation has its own bounded lifecycle.
 

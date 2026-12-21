@@ -65,6 +65,7 @@ const orderName = (name: string) => {
         words.slice(1).every((word) => ORDER_WORDS.has(word))),
     directionOnly:
       name === "_order" ||
+      /^(?:sort|sorters)\[\d+\]\[(?:dir|direction)\]$/iu.test(name) ||
       DIRECTION_ONLY.has(joined) ||
       last === "dir" ||
       last === "direction" ||

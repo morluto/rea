@@ -79,9 +79,25 @@ type `1`) notes, `android.android_api` is decoded from both legacy 4-byte
 descriptors (where `ndk_version` and `ndk_build_number` remain null) and modern
 132-byte or extended NDK descriptors, which also populate `android.ndk_version`
 and `ndk_build_number` when their 64-byte slots hold NUL-padded
-printable ASCII. Truncated or non-ASCII Android descriptors degrade `android`
-to null while preserving the raw descriptor digest and preview, and other
-owners keep `android` null.
+printable ASCII. An incomplete Android layout or invalid slot text leaves
+`android` null. The raw descriptor still has a range and digest. The
+64-byte preview limit applies even when the decoder cannot read the
+Android fields. Other owners keep `android` null.
+
+For example, run `rea inspect-elf-notes libtarget.so --json` on a
+little-endian image with one Android identification note. Compare an
+API 24 legacy descriptor with a modern descriptor for the same API and
+a copy missing its final padding byte inside the second NDK slot.
+
+| `descsz` | `descriptor.hex` | `android`                            |
+| -------- | ---------------- | ------------------------------------ |
+| 4        | `"18000000"`     | API 24 with both NDK fields null     |
+| 131      | `null`           | `null`                               |
+| 132      | `null`           | API 24 with both NDK strings decoded |
+
+All three notes can have complete table coverage. The 131-byte case
+has a complete ELF note with a short Android descriptor. Check
+`descriptor.location` to inspect the original bytes.
 
 Freedesktop `FDO` notes can declare
 [package metadata](https://uapi-group.org/specifications/specs/package_metadata_for_executable_files/)

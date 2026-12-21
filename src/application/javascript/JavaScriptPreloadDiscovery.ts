@@ -11,6 +11,11 @@ import type { JavaScriptArtifactFileSet } from "../../domain/javascript/javascri
 import type { JavaScriptSourceAnalysisLimits } from "../../domain/javascript/javascriptSourceAnalysis.js";
 import type { ArtifactResourceScope } from "../../resources/index.js";
 import type { JavaScriptSourceAnalysisFactory } from "../../ports/javascript/JavaScriptSourceAnalysisFactory.js";
+import {
+  assertJavaScriptAnalysisActive,
+  checkpointJavaScriptAnalysis,
+  completeJavaScriptAnalysisSteps,
+} from "./JavaScriptAnalysisControl.js";
 import { createJavaScriptPackageTypeLookup } from "./JavaScriptArtifactAnalysis.js";
 import { JavaScriptJsonDocuments } from "./JavaScriptJsonDocuments.js";
 import { resolveArtifactPathByContext } from "./JavaScriptArtifactPathResolution.js";
@@ -18,6 +23,45 @@ import { resolveArtifactPathByContext } from "./JavaScriptArtifactPathResolution
 export interface JavaScriptPreloadDiscovery {
   readonly paths: ReadonlySet<string>;
   readonly limitations: readonly string[];
+}
+
+function* requiresPreloadDiscovery(
+  fileSet: JavaScriptArtifactFileSet,
+  packageTypeFor: ReturnType<typeof createJavaScriptPackageTypeLookup>,
+): Generator<void, boolean, void> {
+  for (const file of fileSet.files) {
+    if (
+      file.kind === "javascript" &&
+      file.text.included &&
+      posix.extname(file.path) === ".js" &&
+      packageTypeFor(file) === "module"
+    )
+      return true;
+    yield;
+  }
+  return false;
+}
+
+async function preparePreloadDiscovery(
+  fileSet: JavaScriptArtifactFileSet,
+  jsonDocuments: JavaScriptJsonDocuments,
+  signal?: AbortSignal,
+) {
+  assertJavaScriptAnalysisActive(signal);
+  const packageTypeFor = createJavaScriptPackageTypeLookup(
+    fileSet,
+    jsonDocuments,
+  );
+  const required = await completeJavaScriptAnalysisSteps(
+    requiresPreloadDiscovery(fileSet, packageTypeFor),
+    signal,
+  );
+  if (!required) return null;
+  const sources = fileSet.files.filter(
+    (file) => file.kind === "javascript" && file.text.included,
+  );
+  const files = new Map(fileSet.files.map((file) => [file.path, file]));
+  return { packageTypeFor, sources, files };
 }
 
 export const discoverJavaScriptPreloadPaths = async (
@@ -30,24 +74,14 @@ export const discoverJavaScriptPreloadPaths = async (
   const paths = new Set<string>();
   const limitations: string[] = [];
   const jsonDocuments = new JavaScriptJsonDocuments();
-  const packageTypeFor = createJavaScriptPackageTypeLookup(
+  const prepared = await preparePreloadDiscovery(
     fileSet,
     jsonDocuments,
+    signal,
   );
-  if (
-    !fileSet.files.some(
-      (file) =>
-        file.kind === "javascript" &&
-        file.text.included &&
-        posix.extname(file.path) === ".js" &&
-        packageTypeFor(file) === "module",
-    )
-  )
-    return { paths, limitations };
-  const sources = fileSet.files.filter(
-    (file) => file.kind === "javascript" && file.text.included,
-  );
-  const files = new Map(fileSet.files.map((file) => [file.path, file]));
+  await checkpointJavaScriptAnalysis(signal);
+  if (prepared === null) return { paths, limitations };
+  const { packageTypeFor, sources, files } = prepared;
   const worker = await sourceAnalysis(limits, sources.length, {
     scope,
   });
@@ -127,5 +161,6 @@ export const discoverJavaScriptPreloadPaths = async (
       throw scope.cleanupFailure(outcome, [cleanup]);
     }
   }
+  assertJavaScriptAnalysisActive(signal);
   return { paths, limitations };
 };

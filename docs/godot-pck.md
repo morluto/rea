@@ -55,6 +55,14 @@ is the only difference, `compare-artifacts` reports a content change
 on the root and counts `main.txt` as unchanged. Consult the member's
 limitations to see which pack supplied no integrity claim.
 
+When a pack reports unaccounted bytes, check the entire alignment gap.
+For example, suppose a format 2 directory ends just before offset 149
+and the only member starts at 160. If all 11 intervening bytes are zero,
+REA accepts the gap as padding. Set only byte 159 to a nonzero value
+and `rea inspect-artifact game.pck --detail complete --json` reports
+11 unaccounted bytes starting at 149. The limitation gives the size
+and start of the gap, even when its first ten bytes are zero.
+
 Artifact comparison pairs members by `logical_path`, the stored path without
 `res://` and any redundant leading `/` or `./` segments after it, and compares
 their bytes and occurrence facts. It does not compare
@@ -227,6 +235,25 @@ members available. Extraction refuses an
 unreadable directory or encrypted member. This capability does not recover
 keys, decode Godot resources, decompile GDScript bytecode, analyze signals,
 apply patch/removal entries or execute targets.
+
+### Distinguish an empty file from a patch removal
+
+Suppose a format 3 pack declares two entries, `ok.txt` and a zero-length
+`other.txt`. Both cases below report `directory_status: "available"` and
+`declared_file_count: 2` on the root. Check the child paths and coverage
+before interpreting the extracted tree.
+
+| Flags on `other.txt` | Container coverage | Files written by `extract-artifact` |
+| -------------------- | ------------------ | ----------------------------------- |
+| `0`                  | `complete`         | `ok.txt` and an empty `other.txt`   |
+| `2` (removal)        | `unknown`          | Only `ok.txt`                       |
+
+In the second case, extraction succeeds even though the inventory omits
+the removal record. Check `limitations` for the removal count. To determine
+which files remain after applying the patch, consult the base pack and
+patch directory together.
+
+### Resource limits
 
 Readable logical member bytes, including repeated physical ranges, share the ZIP
 archive expansion policy by default: at most the larger of 256 MiB or 500 times the PCK's

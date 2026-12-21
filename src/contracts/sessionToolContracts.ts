@@ -183,7 +183,7 @@ export const SESSION_TOOL_CONTRACTS = [
   session(
     "compare_functions",
     evidenceEffects,
-    "Compare two analyze_function records or exact retained references. Across files, calls and references can match by procedure name even when addresses differ. Check the linked records for addresses and compare bytes separately. Dimensions include identity, exact provider text, calls, references, strings and address-normalized CFG topology. The same authenticated Evidence record or compatible same-artifact entry coordinates establish correspondence independently of symbol origin. Metadata and text changes remain separate. Missing or provider-incompatible facets remain truncated or unknown. Every conclusion cites both Evidence sets.",
+    "Compare two analyze_function records or exact retained references. Across files, calls and references can match by procedure name even when addresses differ. Check the linked records for addresses and compare bytes separately. Dimensions include identity, exact provider text, calls, references, strings and address-normalized CFG topology. The same authenticated Evidence record or compatible same-artifact entry coordinates establish correspondence independently of symbol origin. Metadata and text changes remain separate. Missing or provider-incompatible facets remain truncated or unknown. Set include_normalized_views for separate address-normalized pseudocode and assembly with explicit masking rules. Every conclusion cites both Evidence sets.",
     functionComparisonInputSchema,
   ),
   session(

@@ -42,8 +42,16 @@ describe("client deadline planning", () => {
     });
     expect(capped).not.toHaveProperty("write");
     expect(clientDeadlineAdvisories("Zed", [capped!], long)).toEqual([
-      "The configured timeout (600 seconds) is shorter than the 2820 seconds REA recommends: its known provider allowance (2700000 ms) plus 120 seconds of operation headroom. Zed caps timeout at 600 seconds, so lower ghidra.startup_timeout_ms or split long work into smaller calls.",
+      "The effective timeout (600 seconds, configured as 900 seconds) is shorter than the 2820 seconds REA recommends: its known provider allowance (2700000 ms) plus 120 seconds of operation headroom. Zed caps timeout at 600 seconds, so lower ghidra.startup_timeout_ms or split long work into smaller calls.",
     ]);
+  });
+
+  it("distinguishes a fractional timeout from the whole seconds setup writes", () => {
+    const plans = planClientDeadlines(zed, { timeout: 449.5 }, inputs);
+    expect(plans[0]?.write?.value).toBe(450);
+    expect(clientDeadlineAdvisories("Zed", plans, inputs)[0]).toContain(
+      "The configured timeout (449.5 seconds) is shorter than the 450 seconds",
+    );
   });
 
   it("reads the client's first present key and keeps a longer value", () => {

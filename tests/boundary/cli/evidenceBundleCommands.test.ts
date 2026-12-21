@@ -68,6 +68,33 @@ const revisionBundle = () => {
 };
 
 cliTest(
+  "rejects JSON Lines before overwriting an Evidence export",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-export-report-");
+    const source = join(root, "bundle.json");
+    const output = join(root, "export.json");
+    await writeFile(source, JSON.stringify(revisionBundle()));
+    await writeFile(output, "previous export");
+    const result = await cli.run({
+      arguments: [
+        "evidence-export",
+        source,
+        output,
+        "--overwrite",
+        "--format=jsonl",
+      ],
+      cwd: root,
+    });
+    expect(result.exitCode).toBe(1);
+    expect(await readFile(output, "utf8")).toBe("previous export");
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      type: "error",
+      result: { error: { code: "UNSUPPORTED_OUTPUT_COMBINATION" } },
+    });
+  },
+);
+
+cliTest(
   "rejects empty Evidence path arguments before filesystem selection",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-empty-evidence-path-");

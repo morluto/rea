@@ -95,6 +95,23 @@ directory, it is the directory end; no tensor payload is implied. A partial
 alignment gap is rejected as `truncated`. `header_length` still ends at the
 directory, before any padding.
 
+For example, compare three GGUF v3 files with zero metadata rows,
+zero tensors and the default 32-byte alignment. Each directory ends
+at byte 24. Running `rea inspect-model-artifact sample.gguf --json`
+on each file distinguishes an absent padding region from a short one.
+
+| File size | Result                             | `tensor_data_offset` |
+| --------- | ---------------------------------- | -------------------- |
+| 24 bytes  | Accepted at the directory end      | 24                   |
+| 28 bytes  | Truncated inside the alignment gap | No completed result  |
+| 32 bytes  | Accepted at the aligned boundary   | 32                   |
+
+For the 28-byte file, the message compares whole-file sizes (28 of 32).
+The structured error counts bytes from `details.offset: 24`, so
+`details.available_bytes` is 4 and `details.required_bytes` is 8.
+Both describe the same four-byte shortfall. Recover the original file
+before retrying. Adding or removing padding would change the evidence.
+
 `hash: "full"` additionally streams the remaining file bytes through SHA-256.
 It returns a full-file digest and Evidence subject, while retaining the same
 header digest. It uses bounded buffers and does not interpret tensor data, but
@@ -466,10 +483,16 @@ dtype `torch.save` serializes, and the other arguments those functions take:
 quantization schemes. For every other name, a limitation states
 that loading the file with an unrestricted unpickler would import or call it.
 A separate limitation lists the extension codes the stream uses. An unpickler
-looks each code up in its own process's copyreg extension registry and imports
-and calls the callable registered there, or refuses the file when the code is
-unregistered, so the file does not say which callable it is. Unpicklers refuse
-an extension code of 0, and read an `EXT4` code of 2^31 or more as negative and
+resolves each code through its process's copyreg registry or cache and refuses
+an unknown code. The stream alone cannot identify the registered object.
+
+In `pickle.references`, an `EXT1`, `EXT2` or `EXT4` row records a lookup
+of the registered object. A `REDUCE` row with the same `extension_code`
+records a separate request to call it. The reference count in
+`pickle.callables` includes both kinds of observations, so it cannot
+serve as a call count.
+
+Unpicklers refuse an extension code of 0, and read an `EXT4` code of 2^31 or more as negative and
 refuse it too; REA reports both as malformed.
 This is an observation of what the stream states, not a malware verdict: an
 allow-listed name is not proof of safety, and a foreign name is not proof of

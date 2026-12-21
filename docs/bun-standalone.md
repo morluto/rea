@@ -58,6 +58,21 @@ unknown coverage and a limitation naming their count and first offset, while the
 referenced modules remain available. This includes zero-filled alignment padding
 written before bytecode, which no pointer references.
 
+When two modules have the same `artifact_id`, compare their
+`source_location` ranges before counting the bytes they occupy. For
+example, two modules named `a.js` and `b.js` can each contain the four
+bytes `body` and have the same content identity in both layouts below.
+
+| Contents offsets in the executable | Stored bytes referenced by the two contents entries |
+| ---------------------------------- | --------------------------------------------------- |
+| 69 and 79                          | Eight bytes in two separate ranges                  |
+| 79 and 79                          | Four bytes in a shared range                        |
+
+If the first module now points to offset 79 but its original bytes remain
+at 69, both names still appear. Check the inventory limitations for an
+unreferenced range starting at 69. Inventory coverage becomes `unknown`
+even though both modules are readable.
+
 Bun 1.4.3 and later can write one linked bytecode payload for all modules
 (`flags` bit 13, `HAS_LINKED_BYTECODE_PAYLOAD`). Each module's bytecode pointer
 then runs from its cache entry to the end of that payload, so the pointers nest.

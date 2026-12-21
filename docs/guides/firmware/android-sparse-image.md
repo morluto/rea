@@ -115,13 +115,26 @@ sample from a longer file is insufficient. For the short file,
 `sparse_header`. The 28 bytes in `details.required_bytes` cover the fixed
 header. Retrieve the complete image before attempting expansion.
 
-A chunk with an unknown type, a `total_sz` that disagrees with its type and
-block count, a zero block size, or a block size that is not a multiple of 4 is
-malformed. A chunk table whose output blocks do not equal `total_blks` is
-malformed. A chunk header or RAW chunk that ends past the file is truncated,
-and so is a `total_chunks` whose chunk headers cannot fit in the file;
-truncated header and chunk failures report `details.offset`, `details.field`,
-`details.available_bytes` and `details.required_bytes`.
+For a `total_sz` error, check `details.failure_kind` before interpreting
+`details.offset`. REA checks whether the declared chunk fits in the file
+before comparing its size with the size required by the chunk type.
+
+For example, take a 28-byte sparse header followed by one RAW chunk with
+a 12-byte header and one 8-byte block. The chunk needs 20 bytes but its
+`total_sz` field declares 21.
+
+- With 20 bytes after the sparse header, `inspect-artifact --json` reports
+  `truncated` at offset 28, the start of the chunk. The 20 available and
+  21 required bytes include the chunk header.
+- With 21 bytes after the sparse header, REA reports `malformed` at
+  offset 36, the location of the inconsistent `total_sz` field.
+
+An unknown chunk type, a zero block size, a block size that is not a
+multiple of 4, or an output block count that disagrees with `total_blks`
+is malformed. A chunk header cut short or a `total_chunks` whose headers
+cannot fit in the file is truncated. Truncated header and chunk failures
+report `details.offset`, `details.field`, `details.available_bytes` and
+`details.required_bytes`.
 
 The reader reads the 28-byte header, then only the extension `file_hdr_sz`
 declares, and admits two per-call limits before any chunk is read:

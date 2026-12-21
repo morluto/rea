@@ -46,10 +46,29 @@ const hasGeometryHeaderAt = (bytes: Buffer, offset: number): boolean =>
   geometryMagicAt(bytes, offset) &&
   readUint32At(bytes, offset + 4, true) === GEOMETRY_SIZE;
 
-export const hasAndroidSuperGeometry = (prefix: Buffer): boolean =>
+const GEOMETRY_MAGIC_BYTES = Buffer.from([0x67, 0x44, 0x6c, 0x61]);
+
+const endsInsideGeometryMagic = (
+  bytes: Buffer,
+  fileSize: number,
+  offset: number,
+): boolean =>
+  bytes.length === fileSize &&
+  bytes.length > offset &&
+  bytes.length < offset + GEOMETRY_MAGIC_BYTES.length &&
+  bytes
+    .subarray(offset, bytes.length)
+    .equals(GEOMETRY_MAGIC_BYTES.subarray(0, bytes.length - offset));
+
+export const hasAndroidSuperGeometry = (
+  prefix: Buffer,
+  fileSize: number = prefix.length,
+): boolean =>
   geometryMagicAt(prefix, 0) ||
+  endsInsideGeometryMagic(prefix, fileSize, 0) ||
   (geometryMagicAt(prefix, PRIMARY_GEOMETRY) &&
     prefix.length < PRIMARY_GEOMETRY + GEOMETRY_SIZE) ||
+  endsInsideGeometryMagic(prefix, fileSize, PRIMARY_GEOMETRY) ||
   hasGeometryHeaderAt(prefix, PRIMARY_GEOMETRY) ||
   hasGeometryHeaderAt(prefix, BACKUP_GEOMETRY);
 

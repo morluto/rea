@@ -132,8 +132,9 @@ there is no row at index 42. Check `coverage.type_mismatches` for
 
 ## Joining frames to the crashed Mach-O or dSYM
 
-Pass `join_path` (`--join-path` in the CLI) to select one local Mach-O
-executable or dSYM. UUID bytes in the report and the artifact's `LC_UUID` load
+Pass `join_path` (`--join-path` in the CLI) to select a local Mach-O file.
+For a dSYM bundle, select the file under `Contents/Resources/DWARF/`.
+UUID bytes in the report and the artifact's `LC_UUID` load
 commands are compared in hexadecimal, so an uppercase `dwarfdump --uuid` value
 and a lowercase report `uuid` match.
 
@@ -164,14 +165,28 @@ recorded `imageOffset`, in decimal and hexadecimal. An unjoined frame reports
 a reason instead; an unknown image UUID, an absent `imageIndex` row, and a
 frame without `imageOffset` all stay unjoined rather than treated as aligned.
 
+Check `join.frames[].status` before using a static address.
+For example, run `rea inspect-apple-ips report.ips --join-path App --json`
+with a matching armv7 UUID, an image base of `0x8000`, a Mach-O
+`__TEXT` vmaddr of `0x1000` and a frame at `imageOffset: 96`.
+Changing only the image source gives these results.
+
+| Image source | `join.status` | Frame `runtime_address.hex` | Join frame status | Static address |
+| ------------ | ------------- | --------------------------- | ----------------- | -------------- |
+| `P`          | `selected`    | `0x8060`                    | `joined`          | `0x1060`       |
+| `S`          | `selected`    | `0x8060`                    | `unjoined`        | `null`         |
+
+The second report keeps the runtime address. Check `join.limitations`
+for the shared-cache explanation before using a standalone image to
+interpret the frame.
+
 An artifact that is not a Mach-O image or FAT container reports
 `join.status: "unreadable"` with a typed reason and leaves every report fact
 intact. Symbol names printed inside the report stay recorded claims. Function
 or symbol lookup at a joined static address, and matching dSYM symbol tables,
 are not performed by this step.
 
-Symbol names printed inside the report are recorded claims and are not
-verified. Linux ELF cores use the separate
+Linux ELF cores use the
 [recorded crash](guides/native/recorded-crashes.md) workflow.
 
 ## Limits and failures
