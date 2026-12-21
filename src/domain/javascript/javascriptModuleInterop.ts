@@ -19,7 +19,6 @@ import {
 import {
   isUnshadowedGlobal,
   semanticBindingAtRead,
-  semanticReadPrecedesEffectWithinActivation,
 } from "./javascriptSemanticMutationInitializers.js";
 import { readSemanticRequireOriginCandidate } from "./javascriptSemanticRequireOriginSlot.js";
 import {
@@ -1014,8 +1013,8 @@ export const createSemanticModuleInterop = (
   const memberSlotEffects = (
     binding: JavaScriptSemanticBindingState,
     reference: t.Identifier,
-    node: t.Node,
     path: JavaScriptSemanticPropertyPath,
+    observation: { readonly at: t.Node; readonly freshWithinActivation?: true },
   ) => {
     const { binding: observed } = semanticBindingAtRead(
       binding,
@@ -1027,7 +1026,8 @@ export const createSemanticModuleInterop = (
       binding,
       path,
       {
-        at: () => node,
+        ...observation,
+        at: () => observation.at,
         capturedAt: undefined,
         captured: [...observed.initializers, ...observed.referenceInitializers],
       },
@@ -1045,7 +1045,10 @@ export const createSemanticModuleInterop = (
     let reference = root;
     let binding = resolveSemanticBindingState(state, root, root.name);
     while (binding !== undefined) {
-      if (memberSlotEffects(binding, reference, node, path).writes.length > 0)
+      if (
+        memberSlotEffects(binding, reference, path, { at: node }).writes
+          .length > 0
+      )
         return false;
       const alias = aliasTargets.get(binding.bindingId);
       if (alias === undefined || alias.selectsMember) return true;
@@ -1069,6 +1072,47 @@ export const createSemanticModuleInterop = (
     return memberSlotsUnchanged(node, members);
   };
 
+  const importedPromiseInputs = (root: t.Identifier) => {
+    const inputs = new Map<
+      string,
+      {
+        readonly binding: JavaScriptSemanticBindingState;
+        readonly reference: t.Identifier;
+      }
+    >();
+    let reference = root;
+    for (;;) {
+      const binding = resolveSemanticBindingState(
+        state,
+        reference,
+        reference.name,
+      );
+      if (binding === undefined || inputs.has(binding.bindingId))
+        return undefined;
+      const source = semanticStableInitializer(binding, state);
+      if (source === undefined || source.projection.length > 0)
+        return undefined;
+      const read = semanticBindingAtRead(binding, reference, state);
+      if (
+        read.status !== "ordered" ||
+        !read.hasDefiniteInitializer ||
+        read.binding.initializers[0] !== source ||
+        read.binding.referenceInitializers.length > 0
+      )
+        return undefined;
+      inputs.set(binding.bindingId, { binding, reference });
+      const initializer = unwrapJavaScriptExpression(source.node).node;
+      if (t.isImportExpression(initializer))
+        return {
+          inputs,
+          freshInScope:
+            binding.scopeId === state.scopeByNode.get(root)?.scopeId,
+        };
+      if (!t.isIdentifier(initializer)) return undefined;
+      reference = initializer;
+    }
+  };
+
   const inputMayBeMarked = (input: t.Node, call: t.Node): boolean => {
     if (
       intrinsicPrototypeMemberMayHaveChanged(
@@ -1089,26 +1133,10 @@ export const createSemanticModuleInterop = (
     }
     if (!t.isIdentifier(root))
       return members.length > 0 || !t.isImportExpression(root);
-    const binding = resolveSemanticBindingState(state, root, root.name);
-    if (binding === undefined) return true;
-    const source = semanticStableInitializer(binding, state);
-    const freshInScope =
-      members.length === 0 &&
-      source?.projection.length === 0 &&
-      t.isImportExpression(unwrapJavaScriptExpression(source.node).node) &&
-      binding.scopeId === state.scopeByNode.get(root)?.scopeId;
-    const effects = memberSlotEffects(binding, root, call, [
-      ...members,
-      "__esModule",
-    ]);
-    const followsFreshRead = ({ node }: JavaScriptSemanticMemberEffect) =>
-      freshInScope &&
-      node !== undefined &&
-      semanticReadPrecedesEffectWithinActivation(
-        root,
-        node,
-        state.parentsByNode,
-      );
+    if (members.length > 0) return true;
+    const source = importedPromiseInputs(root);
+    if (source === undefined) return true;
+    const { inputs, freshInScope } = source;
     const settlesConversion = (node: t.Node | undefined): boolean => {
       if (!t.isAwaitExpression(node)) return false;
       for (
@@ -1120,28 +1148,36 @@ export const createSemanticModuleInterop = (
       }
       return false;
     };
-    if (
-      effects.escapeMayPrecede(
-        (effect) =>
-          effect.node !== call &&
-          !settlesConversion(effect.node) &&
-          !followsFreshRead(effect),
-      )
-    )
-      return true;
-    return effects.writes.some((effect) => {
-      if (
-        effects.superseded(effect) ||
-        followsFreshRead(effect) ||
-        t.isUnaryExpression(effect.node, { operator: "delete" })
-      )
-        return false;
-      if (effect.assignedSources === undefined) return true;
-      return effect.assignedSources.some(({ node, projection }) => {
-        const value = readExactJavaScriptLiteral(node);
-        return projection.length > 0 || !value.found || Boolean(value.value);
+    for (const { binding, reference } of inputs.values()) {
+      const effects = memberSlotEffects(binding, reference, ["__esModule"], {
+        at: root,
+        ...(freshInScope ? { freshWithinActivation: true } : {}),
       });
-    });
+      if (
+        effects.escapeMayPrecede(
+          (effect) => effect.node !== call && !settlesConversion(effect.node),
+        )
+      )
+        return true;
+      if (
+        effects.writes.some((effect) => {
+          if (
+            effects.superseded(effect) ||
+            t.isUnaryExpression(effect.node, { operator: "delete" })
+          )
+            return false;
+          if (effect.assignedSources === undefined) return true;
+          return effect.assignedSources.some(({ node, projection }) => {
+            const value = readExactJavaScriptLiteral(node);
+            return (
+              projection.length > 0 || !value.found || Boolean(value.value)
+            );
+          });
+        })
+      )
+        return true;
+    }
+    return false;
   };
 
   const conversion = (node: t.Node) => {

@@ -824,6 +824,7 @@ export const semanticBindingMemberWritesObservedAt = (
   path: SemanticAliasSelectionPath,
   read: {
     readonly at: (depth: number) => t.Node;
+    readonly freshWithinActivation?: true;
     readonly capturedAt: ((depth: number) => t.Node | undefined) | undefined;
     readonly captured: readonly {
       readonly node: t.Node;
@@ -883,6 +884,14 @@ export const semanticBindingMemberWritesObservedAt = (
         )
       );
     });
+  const followsFreshRead = (effect: MemberWrite) =>
+    read.freshWithinActivation === true &&
+    effect.node !== undefined &&
+    semanticReadPrecedesEffectWithinActivation(
+      at(effect.path.length),
+      effect.node,
+      state.parentsByNode,
+    );
   const matches = (effect: MemberWrite) =>
     semanticEffectPathMatches(effect.path, path) &&
     (effect.receiverInitializers === undefined ||
@@ -898,6 +907,7 @@ export const semanticBindingMemberWritesObservedAt = (
       )) &&
     semanticEffectTiming(at(effect.path.length), effect.node, state) !==
       "after" &&
+    !followsFreshRead(effect) &&
     !targetsReplacedPrefix(effect);
   const writes = semanticEffectPathCandidates(
     binding.memberWrites,
@@ -930,7 +940,14 @@ export const semanticBindingMemberWritesObservedAt = (
     replacement !== undefined &&
     effect.node !== undefined &&
     effect !== replacement &&
-    (semanticEffectTiming(replacement.node!, effect.node, state) === "before" ||
+    ((read.freshWithinActivation &&
+      semanticReadPrecedesEffectWithinActivation(
+        effect.node,
+        replacement.node!,
+        state.parentsByNode,
+      )) ||
+      semanticEffectTiming(replacement.node!, effect.node, state) ===
+        "before" ||
       (effect.node === replacement.node &&
         (effect.assignedSources?.[0]?.target?.start ?? -1) <
           (replacement.assignedSources?.[0]?.target?.start ?? -1)));

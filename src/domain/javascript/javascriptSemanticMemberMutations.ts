@@ -21,9 +21,8 @@ import {
 } from "./javascriptSemanticTypedArrays.js";
 
 import {
-  semanticGlobalProcessOrigin,
-  semanticGlobalProcessPathOrigin,
-  semanticEffectMayReachOriginalGlobalProcess,
+  semanticGlobalBuiltinEffectOrigin,
+  semanticEffectMayReachOriginalGlobalBuiltin,
   semanticMutableBuiltinOrigin,
   semanticRequireExportsIdentity,
   semanticRequireOrigin,
@@ -877,12 +876,12 @@ export function* collectSemanticMemberMutationsSteps(
   for (const { path, node } of state.ambientWriteEffects)
     if (
       path[0] === "global" &&
-      path[1] === "process" &&
+      (path[1] === "process" || path[1] === "console") &&
       path.length > 2 &&
       node !== undefined &&
-      semanticEffectMayReachOriginalGlobalProcess(node, state)
+      semanticEffectMayReachOriginalGlobalBuiltin(node, state, path[1])
     )
-      recordRequiredEffect("node:process", path.slice(2), "write", node);
+      recordRequiredEffect("node:" + path[1], path.slice(2), "write", node);
   const selections = new Map<string, readonly string[]>();
   const coveringPaths = new Map<string, SemanticPropertyPathCoverage>();
   state.arrayIterationUnknown = semanticAmbientArrayIterationUnknown(state);
@@ -1327,17 +1326,16 @@ export function* collectSemanticMemberMutationsSteps(
           });
         continue;
       }
-      const globalProcess = semanticGlobalProcessPathOrigin(
+      const globalBuiltin = semanticGlobalBuiltinEffectOrigin(
         expression,
         state,
-        "effect",
       );
-      if (globalProcess !== undefined) {
-        recordModuleEffect(globalProcess.specifier, [
-          ...globalProcess.importedPath,
+      if (globalBuiltin !== undefined) {
+        recordModuleEffect(globalBuiltin.specifier, [
+          ...globalBuiltin.importedPath,
           ...current.path,
         ]);
-        continue;
+        if (!t.isIdentifier(expression)) continue;
       }
       if (t.isIdentifier(expression)) {
         let binding = resolveBinding(expression, expression.name);
@@ -1366,13 +1364,6 @@ export function* collectSemanticMemberMutationsSteps(
               recordedEffectCount += 1;
               clearSemanticValueCaches(state);
             }
-          const processOrigin = semanticGlobalProcessOrigin(
-            expression,
-            state,
-            "effect",
-          );
-          if (processOrigin !== undefined)
-            recordModuleEffect(processOrigin.specifier, current.path);
           if (
             (["Array", "Object"].includes(expression.name) &&
               (current.path[0] === "prototype" || current.path[0] === null) &&

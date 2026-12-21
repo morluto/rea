@@ -498,6 +498,22 @@ describe("Unproven builtin module interop", () => {
       expect(spawns(source("", "promise.__esModule = true;"))).toBe(1);
       expect(spawns(source("patch(promise);"))).toBe(0);
       expect(spawns(source("const alias = promise; patch(alias);"))).toBe(0);
+      const alias = "const alias = promise;";
+      const marked = "promise.__esModule = true;";
+      const aliasInput = `${convert}(alias)`;
+      expect(spawns(source(alias, "", aliasInput))).toBe(1);
+      expect(spawns(source(marked + alias, "", aliasInput))).toBe(0);
+      expect(spawns(source(alias + marked, "", aliasInput))).toBe(0);
+      expect(spawns(source(alias, marked, aliasInput))).toBe(1);
+      expect(
+        spawns(
+          source(
+            alias + marked + "promise.__esModule = false;",
+            "",
+            aliasInput,
+          ),
+        ),
+      ).toBe(1);
       expect(spawns(source("", "patch(promise);"))).toBe(1);
       expect(spawns(source("", "", `(0, ${conversion})`))).toBe(1);
       expect(spawns(source("patch(promise);", "", `(0, ${conversion})`))).toBe(
@@ -589,6 +605,52 @@ describe("Unproven builtin module interop", () => {
         stream,
       );
       expect(origins('require("events").__esModule = true;')).toEqual([]);
+    },
+  );
+
+  it.each(["__importDefault", "__importStar"])(
+    "observes the shared global console marker for %s",
+    (convert) => {
+      const origins = (before: string, after = "") =>
+        analyzeCommonJsSemanticFixture(
+          `${TYPESCRIPT_IMPORT_DEFAULT} ${TYPESCRIPT_5_9_IMPORT_STAR}
+           ${before}
+           const ns = ${convert}(require("node:console"));
+           ${after}
+           const saved = ns.default;
+           module.exports = saved;`,
+        ).bindings.find(({ name }) => name === "saved")?.provenance.origins;
+      const consoleOrigin = [
+        {
+          specifier: "node:console",
+          importedPath: [],
+          resolutionMode: "require",
+        },
+      ];
+      const marked = "console.__esModule = true;";
+      expect(origins("")).toEqual(consoleOrigin);
+      expect(origins(marked)).toEqual([]);
+      expect(origins("globalThis.console.__esModule = true;")).toEqual([]);
+      expect(
+        origins(
+          "const savedConsole = console; savedConsole.__esModule = true;",
+        ),
+      ).toEqual([]);
+      expect(
+        origins('Object.defineProperty(console, "__esModule", {value: true});'),
+      ).toEqual([]);
+      expect(origins("patch(console);")).toEqual([]);
+      expect(
+        origins(
+          "const savedConsole = console; globalThis.console = {}; savedConsole.__esModule = true;",
+        ),
+      ).toEqual([]);
+      expect(origins("console.unrelated = true;")).toEqual(consoleOrigin);
+      expect(origins("", marked)).toEqual(consoleOrigin);
+      expect(origins("const console = {}; " + marked)).toEqual(consoleOrigin);
+      expect(origins("globalThis.console = {}; " + marked)).toEqual(
+        consoleOrigin,
+      );
     },
   );
 

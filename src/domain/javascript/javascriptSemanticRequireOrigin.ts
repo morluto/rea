@@ -1878,17 +1878,31 @@ export const semanticOriginalGlobalProcessAt = (
   !ambientPathMayObserveAt(state, node, ["global", "process"]) &&
   !ambientBindingMayObserveWriteAt(state, node, "process");
 
-const globalProcessReaders =
-  semanticConsumerMemo<(site: t.Node) => GlobalReferenceRead>();
+type SharedGlobalBuiltin = "process" | "console";
 
-export const semanticEffectMayReachOriginalGlobalProcess = (
+const sharedGlobalBuiltin = (
+  name: string | undefined,
+): name is SharedGlobalBuiltin => name === "process" || name === "console";
+
+const globalBuiltinReaders =
+  semanticConsumerMemo<
+    Map<SharedGlobalBuiltin, (site: t.Node) => GlobalReferenceRead>
+  >();
+
+export const semanticEffectMayReachOriginalGlobalBuiltin = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
+  name: SharedGlobalBuiltin,
 ): boolean => {
-  let read = globalProcessReaders.get(state);
+  let readers = globalBuiltinReaders.get(state);
+  if (readers === undefined) {
+    readers = new Map();
+    globalBuiltinReaders.set(state, readers);
+  }
+  let read = readers.get(name);
   if (read === undefined) {
-    read = createGlobalPathReader(state, ["process"]);
-    globalProcessReaders.set(state, read);
+    read = createGlobalPathReader(state, [name]);
+    readers.set(name, read);
   }
   const fact = read(node);
   return (
@@ -1897,47 +1911,37 @@ export const semanticEffectMayReachOriginalGlobalProcess = (
   );
 };
 
-export type SemanticGlobalProcessUse = "read" | "effect";
-
-const globalProcessAt = (
-  node: t.Node,
-  state: JavaScriptSemanticAnalysisState,
-  use: SemanticGlobalProcessUse,
-): boolean =>
-  use === "read"
-    ? semanticOriginalGlobalProcessAt(node, state)
-    : semanticEffectMayReachOriginalGlobalProcess(node, state);
-
 export const semanticGlobalProcessOrigin = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
-  use: SemanticGlobalProcessUse = "read",
 ): JavaScriptModuleOrigin | undefined =>
   t.isIdentifier(node, { name: "process" }) &&
   semanticBindingLookupAt(state, node, "process").kind === "ambient" &&
-  globalProcessAt(node, state, use)
+  semanticOriginalGlobalProcessAt(node, state)
     ? { specifier: "node:process", importedPath: [], resolutionMode: "require" }
     : undefined;
 
-export const semanticGlobalProcessPathOrigin = (
+export const semanticGlobalBuiltinEffectOrigin = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
-  use: SemanticGlobalProcessUse = "read",
 ): JavaScriptModuleOrigin | undefined => {
   const chain = semanticMemberChain(node);
-  if (chain === undefined) return undefined;
-  const { root: current, members } = chain;
+  if (chain === undefined || !t.isIdentifier(chain.root)) return undefined;
+  const { root, members } = chain;
+  const ambientNamespace = ["globalThis", "global", "window", "self"].includes(
+    root.name,
+  );
+  if (!ambientNamespace && members.length > 0) return undefined;
+  const name = ambientNamespace ? members[0] : root.name;
   if (
-    !t.isIdentifier(current) ||
-    !["globalThis", "global", "window", "self"].includes(current.name) ||
-    semanticBindingLookupAt(state, current, current.name).kind !== "ambient" ||
-    members[0] !== "process" ||
-    !globalProcessAt(node, state, use)
+    !sharedGlobalBuiltin(name) ||
+    semanticBindingLookupAt(state, root, root.name).kind !== "ambient" ||
+    !semanticEffectMayReachOriginalGlobalBuiltin(node, state, name)
   )
     return undefined;
   return {
-    specifier: "node:process",
-    importedPath: members.slice(1),
+    specifier: "node:" + name,
+    importedPath: ambientNamespace ? members.slice(1) : [],
     resolutionMode: "require",
   };
 };
