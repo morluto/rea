@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { jadxBridgeIdentity } from "../../../dist/android/JadxRelease.js";
 import { completeEvidenceClient } from "../../lib/complete-evidence.mjs";
+import { createOwnedMcpStdioTransport } from "../../lib/owned-mcp-stdio.mjs";
 
 const STDERR_TAIL_BYTES = 64 * 1024;
 
@@ -59,15 +59,12 @@ export const verifyAndroidBridgeCatalog = async ({
 }) => {
   const bridgeIdentity = jadxBridgeIdentity();
   if (!bridgeIdentity.ok) throw new Error(bridgeIdentity.error);
-  const transport = new StdioClientTransport({
+  const transport = await createOwnedMcpStdioTransport({
     command: java,
-    args: [...jvmArguments, "-classpath", jar, bridge],
+    arguments: [...jvmArguments, "-classpath", jar, bridge],
     cwd: repository,
-    stderr: "pipe",
-  });
-  let diagnostics = "";
-  transport.stderr?.on("data", (chunk) => {
-    diagnostics = `${diagnostics}${chunk}`.slice(-STDERR_TAIL_BYTES);
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
   });
   const client = completeEvidenceClient(
     new Client({ name: "rea-bridge-catalog", version: "1" }),
@@ -116,7 +113,9 @@ export const verifyAndroidBridgeCatalog = async ({
     }
     console.log("PASS real bridge tool catalog and input schemas");
   } catch (cause) {
-    const tail = diagnostics.trim();
+    const tail = (transport.diagnostics()?.stderr ?? "")
+      .slice(-STDERR_TAIL_BYTES)
+      .trim();
     if (tail === "") throw cause;
     throw new Error(
       `${cause instanceof Error ? cause.message : String(cause)}\n--- bridge stderr (last ${STDERR_TAIL_BYTES} bytes) ---\n${tail}`,

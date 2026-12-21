@@ -7,7 +7,6 @@ import assert from "node:assert/strict";
 import { access, mkdir, symlink, writeFile } from "node:fs/promises";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { TOOL_CONTRACTS } from "../../../dist/contracts/toolContracts.js";
 import { analysisErrorProjectionSchema } from "../../../dist/domain/analysisErrorProjectionSchema.js";
 import {
@@ -15,6 +14,7 @@ import {
   withVerifierFixture,
 } from "../../lib/verifier-fixture.mjs";
 import { completeEvidenceClient } from "../../lib/complete-evidence.mjs";
+import { createOwnedMcpStdioTransport } from "../../lib/owned-mcp-stdio.mjs";
 
 export async function verifyAndroidFailureRecovery({
   java,
@@ -209,12 +209,13 @@ export async function verifyAndroidFailureRecovery({
       repository,
       available: true,
     });
-    const transport = new StdioClientTransport({
+    const transport = await createOwnedMcpStdioTransport({
       command: process.execPath,
-      args: [entrypoint, "mcp"],
+      arguments: [entrypoint, "mcp"],
       cwd: repository,
-      env: environment,
-      stderr: "pipe",
+      hostEnvironment: environment,
+      expectedCommand: null,
+      sweepTokenOwnedProcesses: true,
     });
     const client = completeEvidenceClient(
       new Client({
@@ -299,12 +300,13 @@ const verifyAndroidReadiness = async ({
   remediation,
   unavailableReason = "provider_missing",
 }) => {
-  const transport = new StdioClientTransport({
+  const transport = await createOwnedMcpStdioTransport({
     command: process.execPath,
-    args: [entrypoint, "mcp"],
+    arguments: [entrypoint, "mcp"],
     cwd: repository,
-    env: environment,
-    stderr: "pipe",
+    hostEnvironment: environment,
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
   });
   const client = completeEvidenceClient(
     new Client({ name: "rea-android-readiness", version: "1" }),
