@@ -14,6 +14,7 @@ import {
 } from "./benchmark-oracle.mjs";
 import {
   measuredWorker,
+  nextRoundAllowed,
   processCpuSeconds,
   profileSelfTest,
 } from "./benchmark-profile.mjs";
@@ -410,6 +411,7 @@ async function recordRun(config, summary, output, independent) {
     "APK unchanged after each run",
   );
   await writeFile(join(output, "summary.json"), json(summary));
+  return observation;
 }
 
 async function main(selected) {
@@ -460,16 +462,41 @@ async function main(selected) {
     expected,
   });
   await writeFile(join(output, "summary.json"), json(summary));
-  for (let round = 0; round < rounds; round++) {
+  let retained = null;
+  for (let round = 0; round < rounds && retained === null; round++) {
     const order = round % 2 === 0 ? backends : [...backends].reverse();
     for (const backend of order) {
-      await recordRun(
+      const observation = await recordRun(
         { ...config, backend, round: round + 1 },
         summary,
         output,
         independent,
       );
+      if (!nextRoundAllowed(observation)) {
+        retained = {
+          round: round + 1,
+          backend,
+          owner: observation.cleanup_owner,
+        };
+        break;
+      }
     }
+  }
+  if (retained !== null) {
+    const stopped = await retained.owner.stop();
+    summary.retained_cleanup = {
+      round: retained.round,
+      backend: retained.backend,
+      status: stopped.status,
+      reason: stopped.reason ?? null,
+    };
+    if (stopped.status === "incomplete")
+      summary.failures.push({
+        round: retained.round,
+        backend: retained.backend,
+        failure: "Owned benchmark worker cleanup remains incomplete.",
+      });
+    await writeFile(join(output, "summary.json"), json(summary));
   }
   assert.equal(
     await hashFile(config.jadx_jar),

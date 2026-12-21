@@ -66,6 +66,14 @@ function profileSnapshot(config, samples, cpu, known) {
   };
 }
 
+export function keepsCleanupOwner(failure, cleanupFailure) {
+  return failure?.cleanupOwner !== undefined && cleanupFailure !== null;
+}
+
+export function nextRoundAllowed(observation) {
+  return observation.cleanup_owner === undefined;
+}
+
 export async function measuredWorker(config, entrypoint, root) {
   const { prepareOwnedCommand, runOwnedCommand } =
     await import("../../dist/process/OwnedCommand.js");
@@ -167,11 +175,17 @@ export async function measuredWorker(config, entrypoint, root) {
   if (failure?.cleanupOwner !== undefined) {
     try {
       const result = await failure.cleanupOwner.stop();
-      cleanupFailure = result.status === "incomplete" ? result.status : null;
+      cleanupFailure =
+        result.status === "incomplete"
+          ? (result.reason ?? result.status)
+          : null;
     } catch (cause) {
       cleanupFailure = String(cause);
     }
   }
+  const retainedOwner = keepsCleanupOwner(failure, cleanupFailure)
+    ? failure.cleanupOwner
+    : null;
   if (failure !== null && guard === null)
     guard =
       failure.reason === "timeout"
@@ -189,7 +203,7 @@ export async function measuredWorker(config, entrypoint, root) {
   } catch (error) {
     parseError = String(error);
   }
-  return {
+  const observation = {
     ...config,
     completion: {
       code: snapshot?.exitCode ?? null,
@@ -206,6 +220,12 @@ export async function measuredWorker(config, entrypoint, root) {
     stderr_truncated: snapshot?.diagnosticTruncated === true,
     profile: profileSnapshot(config, samples, cpu, known),
   };
+  if (retainedOwner !== null)
+    Object.defineProperty(observation, "cleanup_owner", {
+      value: retainedOwner,
+      enumerable: false,
+    });
+  return observation;
 }
 
 export async function profileSelfTest() {
@@ -278,6 +298,57 @@ export async function profileSelfTest() {
       stalled.profile.remaining_observed_processes.length,
       0,
       "A worker that absorbs SIGTERM is still cleaned up",
+    );
+    assert.equal(
+      complete.cleanup_owner,
+      undefined,
+      "A cleaned successful round retains no cleanup owner",
+    );
+    assert.equal(
+      stalled.cleanup_owner,
+      undefined,
+      "A cleaned guarded round retains no cleanup owner",
+    );
+    assert.equal(
+      nextRoundAllowed(complete),
+      true,
+      "A normal round allows the next round",
+    );
+    assert.equal(
+      nextRoundAllowed(stalled),
+      true,
+      "A cleaned guarded round still allows the next round",
+    );
+    const owner = { stop: async () => ({ status: "incomplete" }) };
+    const incomplete = { guard: "worker-wall-time-budget" };
+    Object.defineProperty(incomplete, "cleanup_owner", {
+      value: owner,
+      enumerable: false,
+    });
+    assert.equal(
+      nextRoundAllowed(incomplete),
+      false,
+      "An outstanding cleanup owner stops further rounds",
+    );
+    assert.equal(
+      keepsCleanupOwner({ cleanupOwner: owner }, "still-owned"),
+      true,
+      "An incomplete stop keeps its owner",
+    );
+    assert.equal(
+      keepsCleanupOwner({ cleanupOwner: owner }, null),
+      false,
+      "A completed stop keeps no owner",
+    );
+    assert.equal(
+      keepsCleanupOwner(new Error("launch"), "failed"),
+      false,
+      "A failure without an owner keeps no owner",
+    );
+    assert.equal(
+      JSON.parse(JSON.stringify(incomplete)).cleanup_owner,
+      undefined,
+      "A retained owner is not serialized into recorded observations",
     );
     assert(
       elapsed < 8000,
