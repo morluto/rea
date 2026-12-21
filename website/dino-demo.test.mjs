@@ -132,6 +132,22 @@ await test("the dinosaur demo plays while labels are loading", async (t) => {
   }
 });
 
+await test("Space jumps after Play and Tab still reaches Pause", async (t) => {
+  const page = await dinoPage(t, (route) => route.abort());
+  await page.addInitScript(() => {
+    window.requestAnimationFrame = () => 0;
+  });
+  await page.goto(origin + "/");
+  const start = page.locator("[data-dino-start]");
+  await start.click();
+  await page.keyboard.press("Space");
+  assert.equal(await start.textContent(), "Pause");
+  assert.equal(await page.locator("canvas:focus").count(), 1);
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Space");
+  assert.equal(await start.textContent(), "Play");
+});
+
 await test("modified keys stay available while the dinosaur canvas has focus", async (t) => {
   const page = await dinoPage(t, (route) =>
     route.fulfill({
