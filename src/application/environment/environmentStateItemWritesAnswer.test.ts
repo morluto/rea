@@ -108,6 +108,34 @@ describe("served item writes", () => {
     ).toMatchObject({ message: expect.stringContaining("tagIds") });
   });
 
+  it("does not assign the recorded editor's name to a different editor", () => {
+    const before = {
+      id: 1,
+      title: "Sun",
+      createdByName: "Ada",
+      lastModifiedByName: null,
+      modifiedById: "2",
+    };
+    const body = { title: "Moon", modifiedById: "7" };
+    const after = { ...before, ...body, lastModifiedByName: "Ada" };
+    const books = servedFrom([
+      ["GET", "/api/books", [before]],
+      ["GET", "/api/books/1", before],
+      ["PATCH", "/api/books/1", after, 200, body],
+      ["GET", "/api/books/1", after],
+      ["GET", "/api/books", [after]],
+    ]);
+    expect(books.state.writes.get("patch_books_by_id")).toMatchObject({
+      served: false,
+      reason: "unexplained-change",
+    });
+    books.answer("patch_books_by_id", {
+      id: "1",
+      body: { title: "Star", modifiedById: "8" },
+    });
+    expect(books.answer("get_books_by_id", { id: "1" }).body).toEqual(before);
+  });
+
   it("flips an entry's flag on each body-less call", () => {
     const entries = servedFrom(BOOKMARK_TOGGLE_ROWS);
     expect(

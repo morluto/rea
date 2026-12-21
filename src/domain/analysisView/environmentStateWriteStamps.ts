@@ -479,6 +479,9 @@ const creatorOf = (field: string): string | undefined => {
     : undefined;
 };
 
+const stampReferent = (name: string): string =>
+  referentOf(name).replace(/^last /u, "");
+
 export const stampRule = (
   evidence: ChangeEvidence,
   field: string,
@@ -487,9 +490,10 @@ export const stampRule = (
   const creator = creatorOf(field);
   if (typeof after !== "string" || after.length === 0 || creator === undefined)
     return undefined;
+  const editor = stampReferent(field);
   if (
     Object.keys(evidence.call.body).some(
-      (member) => referentOf(member) === referentOf(field),
+      (member) => stampReferent(member) === editor,
     )
   )
     return undefined;

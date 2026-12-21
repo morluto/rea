@@ -214,6 +214,32 @@ describe("values an update stamps without being sent them", () => {
 });
 
 describe("the acting user's paired fields and same-second clocks", () => {
+  it.each([
+    ["modifiedById", "lastModifiedByName"],
+    ["lastModifiedById", "modifiedByName"],
+    ["last_updated_by_id", "updated_by_name"],
+    ["editedByID", "lastEditedByName"],
+    ["changedByIds", "lastChangedByName"],
+  ])("does not stamp %s's companion %s", (member, field) => {
+    const before = { id: "42", createdByName: "Ada", [field]: null };
+    const body = { [member]: member.endsWith("Ids") ? ["7"] : "7" };
+    const after = { ...before, ...body, [field]: "Ada" };
+    const result = explainUpdate(updated(before, after, body));
+    expect(result.unexplained).toContain(field);
+    expect(ruleFor(result.rules, field)).toBeUndefined();
+  });
+
+  it("still stamps the last editor when the request names a shelf", () => {
+    const before = { id: "42", createdByName: "Ada", lastModifiedByName: null };
+    const body = { shelfId: "7" };
+    const after = { ...before, ...body, lastModifiedByName: "Ada" };
+    expect(explainUpdate(updated(before, after, body)).rules).toContainEqual({
+      field: "lastModifiedByName",
+      rule: "stamp",
+      value: "Ada",
+    });
+  });
+
   it("stamps the acting name and a matching ID when the recording shows both", () => {
     const actor = "Rea Admin";
     const before = {
