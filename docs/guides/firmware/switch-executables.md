@@ -16,9 +16,10 @@ The root occurrence's `format_metadata` (`kind: "switch-executable"`)
 records:
 
 - `format`: `nso` or `nro`.
-- `version`, `flags` and, for NSO, `unknown_flags`: flag bits outside the six
-  that mark per-segment LZ4 compression and hash checks. Unknown bits are
-  reported and add a limitation; they are not interpreted.
+- `version`, `flags` and, for NSO, `unknown_flags`: flag bits outside the
+  seven that mark per-segment compression, hash checks and ZBIC compression
+  (bit 7, `0x80`). Unknown bits are reported and add a limitation; they are
+  not interpreted.
 - `module_id`: the 32-byte build id, as lowercase hex.
 - `bss_size`, and the `embedded`, `dynstr` and `dynsym` offset and size pairs
   as the header declares them.
@@ -59,8 +60,9 @@ coverage leaves the validity of the NACP contents unconfirmed.
 
 ## Compressed segments and hashes
 
-NSO segments flagged as compressed are raw LZ4 blocks. The reader decodes
-them in memory so it can hash and extract the loaded bytes. The stored
+NSO segments flagged as compressed are raw LZ4 blocks when flag bit 7 (`0x80`)
+is clear. The reader decodes them in memory so it can hash and extract the
+loaded bytes. The stored
 compressed bytes and the decompressed bytes are both charged to
 `artifact_limits.expanded_bytes` before those buffers are allocated. A
 segment that would exceed the remaining allowance is still listed with its
@@ -72,12 +74,22 @@ is a per-call parameter (`update_analysis_settings` does not accept it): pass a
 larger value on the next `inspect_artifact` or `extract_artifact` call, for
 example `rea inspect-artifact main.nso --artifact-limits '{"expanded_bytes":1073741824}' --json`.
 
+When NSO flag bit 7 (`0x80`, `Flag_UseZbicCompression`) is set, compressed
+segments use ZBIC compression rather than raw LZ4. The reader does not
+decompress ZBIC segments and does not charge `artifact_limits.expanded_bytes`
+for them. Each compressed segment stays in the inventory with its declared
+offsets and sizes, `hash_status: "unavailable"`, `observed_sha256: null` and
+a limitation; opening it is refused as unsupported. If `text` is
+ZBIC-compressed, `mod0_offset` is `null`. Uncompressed segments in the same
+NSO are still read, hashed and extracted normally.
+
 For NSO, `declared_sha256` is the header's SHA-256 of the loaded segment and
 `observed_sha256` is the digest REA computed. `format_metadata.hash_status` is:
 
 - `match` or `mismatch` when the header's flag asks for a check;
 - `not-checked` when it does not (both digests are still reported);
-- `unavailable` when the segment was truncated, over budget or not valid LZ4.
+- `unavailable` when the segment was truncated, uses unsupported ZBIC
+  compression, is over budget or is not valid LZ4.
 
 A mismatch is a limitation on that entry and on the inventory. It does not
 drop the segment.
@@ -153,7 +165,7 @@ load at the reported memory offset.
 ## Verification scope
 
 Synthetic fixtures built in the tests cover NSO files with compressed and
-stored segments, a hash mismatch, unchecked hashes, unknown flag bits, a
-truncated segment, invalid LZ4 data and the expansion allowance, and NRO
-files with and without an `ASET` trailer, a truncated asset and trailing
-bytes. No retail or homebrew files were checked.
+stored segments, a hash mismatch, unchecked hashes, unknown flag bits, ZBIC
+compression flags, a truncated segment, invalid LZ4 data and the expansion
+allowance, and NRO files with and without an `ASET` trailer, a truncated
+asset and trailing bytes. No retail or homebrew files were checked.
