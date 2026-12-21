@@ -25,7 +25,7 @@ const headers = {
     bytes: 12,
     matches: hasHermesBytecodeHeader,
     malformed: "Hermes bytecode magic does not match",
-    required: () =>
+    required:
       "Hermes bytecode header needs its 8-byte magic and 4-byte version",
   },
   plist: {
@@ -34,20 +34,18 @@ const headers = {
     matches: (prefix: Uint8Array, fileSize: number) =>
       hasBinaryPlistHeaderPrefix(prefix) ||
       endsInsideBinaryPlistMagic(prefix, fileSize),
-    required: () =>
-      `Binary plist header needs ${String(BINARY_PLIST_HEADER_BYTES)} bytes`,
+    required: `Binary plist header needs ${String(BINARY_PLIST_HEADER_BYTES)} bytes`,
     admitsOtherEncodings: true,
   },
   "python-pyc": {
     label: "python-pyc",
     bytes: PYTHON_PYC_HEADER_BYTES,
-    matches: (prefix: Uint8Array) => {
+    headerBytes: (prefix: Uint8Array) => {
       const observed = observePythonBytecodePrefix(prefix);
-      return observed.state === "framed" && observed.identity !== null;
+      return observed.state === "framed"
+        ? observed.identity?.headerBytes
+        : undefined;
     },
-    headerBytes: (prefix: Uint8Array) =>
-      observePythonBytecodePrefix(prefix).identity?.headerBytes ??
-      PYTHON_PYC_HEADER_BYTES,
     malformed: "python-pyc magic does not match",
     required: (bytes: number) =>
       `CPython pyc header needs ${String(bytes)} bytes`,
@@ -57,8 +55,7 @@ const headers = {
     bytes: SHELL_LINK_HEADER_BYTES,
     matches: hasWindowsShortcutHeader,
     malformed: "Windows shortcut header magic does not match",
-    required: () =>
-      `ShellLinkHeader needs ${String(SHELL_LINK_HEADER_BYTES)} bytes`,
+    required: `ShellLinkHeader needs ${String(SHELL_LINK_HEADER_BYTES)} bytes`,
   },
 } as const;
 
@@ -85,7 +82,13 @@ export class HeaderOnlyArtifactReader extends PositionalArtifactReader<never> {
       initial.size,
       signal,
     );
-    if (!header.matches(prefix, initial.size)) {
+    const requiredBytes =
+      "headerBytes" in header
+        ? header.headerBytes(prefix)
+        : header.matches(prefix, initial.size)
+          ? header.bytes
+          : undefined;
+    if (requiredBytes === undefined) {
       if ("admitsOtherEncodings" in header)
         return {
           entries: [],
@@ -93,13 +96,15 @@ export class HeaderOnlyArtifactReader extends PositionalArtifactReader<never> {
         };
       throw malformedArtifact(this.format, header.malformed);
     }
-    const requiredBytes =
-      "headerBytes" in header ? header.headerBytes(prefix) : header.bytes;
-    if (available < requiredBytes)
+    if (available < requiredBytes) {
+      const required =
+        typeof header.required === "function"
+          ? header.required(requiredBytes)
+          : header.required;
       throw artifactParseFailure(
         truncatedInput(
           this.format,
-          `${header.required(requiredBytes)}; the file holds ${String(initial.size)}`,
+          `${required}; the file holds ${String(initial.size)}`,
           {
             offset: 0,
             field: "header",
@@ -108,6 +113,7 @@ export class HeaderOnlyArtifactReader extends PositionalArtifactReader<never> {
         ),
         signal,
       );
+    }
     return { entries: [], coverage: { status: "complete", limitations: [] } };
   }
 }
