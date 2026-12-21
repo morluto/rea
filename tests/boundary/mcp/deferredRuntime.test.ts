@@ -344,6 +344,15 @@ it.each([
       environment,
       nodeArguments,
     );
+    const instructions = client.getInstructions();
+    if (environment.REA_MCP_TOOL_FAMILIES !== undefined) {
+      expect(instructions).toContain(
+        `REA_MCP_TOOL_FAMILIES=${environment.REA_MCP_TOOL_FAMILIES} `,
+      );
+      expect(instructions).toContain("#choosing-families-for-common-workflows");
+    } else {
+      expect(instructions).not.toContain("REA_MCP_TOOL_FAMILIES=");
+    }
     let discovery = await client.listTools();
     await client.listPrompts();
     if (environment.REA_MCP_TOOL_CATALOG_PROFILE === "hot-cold") {

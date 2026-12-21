@@ -88,7 +88,7 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
         instructions:
           families === undefined
             ? catalog.instructions
-            : serverInstructions(true, advertisesTool),
+            : serverInstructions(true, families, advertisesTool),
         ...(options.maximumInputElements === undefined
           ? {}
           : { maxToolInputElements: options.maximumInputElements }),
