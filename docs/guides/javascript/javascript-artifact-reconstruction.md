@@ -422,10 +422,10 @@ The `summary.preload_entrypoints` count includes declarations whose files
 are missing. Check the preload's `loads` edge for its declared path and
 resolution status.
 
-An Electron `handles` edge records a static call to `protocol.handle`. It
-can appear with a missing or non-callable handler. Legacy
-`registerStringProtocol` calls produce no such edge. Read the URL scheme
-observation's limitations before assessing whether it can be reached.
+An Electron `handles` edge records a static protocol registration call.
+`protocol.handle` can produce an edge with an omitted or nullish handler.
+Legacy `registerStringProtocol` calls with those handlers are excluded.
+Read the URL scheme observation's limitations before assessing reachability.
 
 The projector reuses the content-addressed artifact inventory and safe artifact
 readers. It retains canonical artifact-relative paths, exact byte counts,
