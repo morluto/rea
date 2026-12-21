@@ -11800,16 +11800,6 @@ msgctxt "page:get-started/index.html"
 msgid "All supported clients and setup IDs"
 msgstr "全部支援的用戶端與 setup ID"
 
-#: website/public/get-started/index.html:686
-msgctxt "page:get-started/index.html"
-msgid "Client"
-msgstr "用戶端"
-
-#: website/public/get-started/index.html:687
-msgctxt "page:get-started/index.html"
-msgid "Setup ID"
-msgstr "Setup ID"
-
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/client-configuration.md" >
 #. {ph1}: </a >
@@ -12147,16 +12137,6 @@ msgid ""
 " opens a private database."
 msgstr ""
 "按照 IDA 分析工具指南準備上游 MCP 註冊設定。可以連線已開啟原始程式的 IDA 圖形介面，或使用會開啟獨立資料庫的無介面 supervisor。"
-
-#: website/public/get-started/index.html:1348
-msgctxt "page:get-started/index.html"
-msgid ""
-"Verified profiles include the Windows legacy GUI and headless supervisor, "
-"plus a macOS arm64 headless supervisor with IDA Professional 9.1. The "
-"optional native GUI bridge has its own version and platform requirements."
-msgstr ""
-"已驗證的設定包括 Windows 舊版 GUI 與無介面 supervisor，以及 macOS arm64 上的 IDA Professional "
-"9.1 無介面 supervisor。可選的原生 GUI 橋接另有版本和平台要求。"
 
 #: website/public/get-started/index.html:1443
 msgctxt "page:get-started/index.html"
@@ -12514,20 +12494,6 @@ msgid ""
 "For a headless supervisor providing {ph0}, {ph1} and {ph2}, the file can "
 "look like this:"
 msgstr "如果使用提供 {ph0}、{ph1} 和 {ph2} 的無介面 supervisor，檔案可以這樣寫："
-
-#. {ph0}: <code>command</code>
-#. {ph1}: <code>args</code>
-#. {ph2}: <code>env</code>
-#: website/public/get-started/index.html:1401
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"For an attached legacy 1.4.0 GUI server, copy its working {ph0}, {ph1} and "
-"optional {ph2} into the file. Open the original binary in IDA and start its "
-"upstream plugin before asking REA to inspect it."
-msgstr ""
-"如果連接舊版 1.4.0 GUI 服務，把可用的 {ph0}、{ph1} 和可選的 {ph2} 複製到檔案中。先在 IDA "
-"中打開原始程式並啟動上游外掛，再讓 REA 分析。"
 
 #: website/public/get-started/index.html:1576
 msgctxt "page:get-started/index.html"
@@ -12982,32 +12948,6 @@ msgid ""
 "{ph0}."
 msgstr "按照 setup 的提示連線程式設計助手。如果沒有出現提示，執行 {ph0}。"
 
-#. {ph0}: <a
-#. href="https://github.com/morluto/rea/blob/main/CONTRIBUTING.md#development-
-#. setup" >
-#. {ph1}: </a >
-#. {ph2}: <code>6.4.0</code>
-#: website/public/get-started/index.html:1354
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"The macOS headless profile and native GUI bridge require a {ph0}REA source "
-"build{ph1} or a release containing those changes. npm {ph2} does not include"
-" them."
-msgstr ""
-"macOS 無介面模式和原生 GUI 橋接需要 {ph0}REA 原始碼建置{ph1}，或包含這些改動的發行版。npm {ph2} 尚未包含這些改動。"
-
-#. {ph0}: <code>node scripts/rea.mjs doctor --provider ida --json</code>
-#. {ph1}: <code>node scripts/rea.mjs setup</code>
-#. {ph2}: <code>npx</code>
-#: website/public/get-started/index.html:1363
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"From the built checkout, run {ph0} and {ph1} instead of the {ph2} commands "
-"below."
-msgstr "在已建置的原始碼目錄中，執行 {ph0} 和 {ph1}，不要使用下方的 {ph2} 命令。"
-
 #. {ph0}: <code>rea</code>
 #. {ph1}: <code>"$HOME/.local/bin/rea" setup</code>
 #: website/public/get-started/index.html:1798
@@ -13335,7 +13275,7 @@ msgstr ""
 
 #. {ph0}: <a href="https://github.com/scaleapi/agentenv-framework#install" >
 #. {ph1}: </a >
-#. {ph2}: <code>0.9.1334</code>
+#. {ph2}: <code>0.9.1431</code>
 #: website/public/guides/rl-environments/index.html:315
 #, python-brace-format
 msgctxt "page:guides/rl-environments/index.html"
@@ -13891,33 +13831,6 @@ msgid ""
 "renderer has since changed; the recorded source locations accompany the API,"
 " channel and handler findings."
 msgstr "由 REA 4.1.0 在下方範例的較早版本上記錄。渲染器之後已有變更；API、通道與處理常式的發現都附有當時記錄的原始碼位置。"
-
-#. {ph0}: <code>--client</code>
-#: website/public/get-started/index.html:678
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"Use the ID with {ph0} when choosing a client explicitly. These clients are "
-"supported in npm 6.8.0 and later."
-msgstr "明確指定用戶端時，請將 ID 傳給 {ph0}。npm 6.8.0 及更新版本支援這些用戶端。"
-
-#. {ph0}: <code>droid</code>
-#. {ph1}: <code>dsh</code>
-#. {ph2}: <code>kimi</code>
-#. {ph3}: <code>qoder</code>
-#. {ph4}: <code>trae</code>
-#. {ph5}: <code>workbuddy</code>
-#. {ph6}: <code>zcode</code>
-#. {ph7}: <code>freebuff</code>
-#: website/public/get-started/index.html:794
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or "
-"later. {ph7} requires npm 6.8.0 or later."
-msgstr ""
-"{ph0}、{ph1}、{ph2}、{ph3}、{ph4}、{ph5} 和 {ph6} 需要 npm 6.5.0 或更新版本。{ph7} 需要 npm "
-"6.8.0 或更新版本。"
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
@@ -16898,6 +16811,65 @@ msgstr ""
 msgctxt "page:guides/javascript/index.html"
 msgid "Trace the export channel"
 msgstr "追蹤匯出通道"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid "Client"
+#~ msgstr "用戶端"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid "Setup ID"
+#~ msgstr "Setup ID"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "Verified profiles include the Windows legacy GUI and headless supervisor, "
+#~ "plus a macOS arm64 headless supervisor with IDA Professional 9.1. The "
+#~ "optional native GUI bridge has its own version and platform requirements."
+#~ msgstr ""
+#~ "已驗證的設定包括 Windows 舊版 GUI 與無介面 supervisor，以及 macOS arm64 上的 IDA Professional "
+#~ "9.1 無介面 supervisor。可選的原生 GUI 橋接另有版本和平台要求。"
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "For an attached legacy 1.4.0 GUI server, copy its working {ph0}, {ph1} and "
+#~ "optional {ph2} into the file. Open the original binary in IDA and start its "
+#~ "upstream plugin before asking REA to inspect it."
+#~ msgstr ""
+#~ "如果連接舊版 1.4.0 GUI 服務，把可用的 {ph0}、{ph1} 和可選的 {ph2} 複製到檔案中。先在 IDA "
+#~ "中打開原始程式並啟動上游外掛，再讓 REA 分析。"
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "The macOS headless profile and native GUI bridge require a {ph0}REA source "
+#~ "build{ph1} or a release containing those changes. npm {ph2} does not include"
+#~ " them."
+#~ msgstr ""
+#~ "macOS 無介面模式和原生 GUI 橋接需要 {ph0}REA 原始碼建置{ph1}，或包含這些改動的發行版。npm {ph2} 尚未包含這些改動。"
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "From the built checkout, run {ph0} and {ph1} instead of the {ph2} commands "
+#~ "below."
+#~ msgstr "在已建置的原始碼目錄中，執行 {ph0} 和 {ph1}，不要使用下方的 {ph2} 命令。"
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "Use the ID with {ph0} when choosing a client explicitly. These clients are "
+#~ "supported in npm 6.8.0 and later."
+#~ msgstr "明確指定用戶端時，請將 ID 傳給 {ph0}。npm 6.8.0 及更新版本支援這些用戶端。"
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or "
+#~ "later. {ph7} requires npm 6.8.0 or later."
+#~ msgstr ""
+#~ "{ph0}、{ph1}、{ph2}、{ph3}、{ph4}、{ph5} 和 {ph6} 需要 npm 6.5.0 或更新版本。{ph7} 需要 npm "
+#~ "6.8.0 或更新版本。"
 
 #, python-brace-format
 #~ msgctxt "page:guides/javascript/index.html"

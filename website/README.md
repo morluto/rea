@@ -690,11 +690,10 @@ match that commit. A failed publication remains failed; fix its cause and rerun 
 workflow to complete both deployments. The two hosts can update at different
 times while a run is in progress.
 
-Website checks run only for pull requests that change `website/`, the website
-scripts or workflow definitions. They check local links, HTML fragments, SVG XML,
-search/sharing metadata and the single Pages publisher without installing npm
-dependencies. The same asset preparation and verification run before each manual
-deployment. With the preview environment active, run them locally:
+The [website check workflow](../.github/workflows/website-check.yml) verifies
+links, HTML fragments, SVG, and sharing metadata. It installs production npm
+dependencies and checks browser behavior in Chromium. With the preview
+environment active, run the site checks locally:
 
 ```sh
 python3 scripts/website.py check
