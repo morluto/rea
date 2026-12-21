@@ -62,7 +62,13 @@ export const MODULE_WRAPPERS: readonly ModuleHelperPattern[] = [
     importStar("Object.prototype.hasOwnProperty"),
     TYPESCRIPT_READS,
   ),
-  builtinHelper(importStar("Object.hasOwnProperty"), TYPESCRIPT_READS),
+  builtinHelper(importStar("Object.hasOwnProperty"), [
+    ...TYPESCRIPT_READS,
+    ["Object", "hasOwnProperty", "call"],
+    ["Object", "__proto__", "hasOwnProperty", "call"],
+    ["Function", "prototype", "hasOwnProperty", "call"],
+    ["Function", "prototype", "__proto__", "hasOwnProperty", "call"],
+  ]),
   builtinHelper(
     `(function () {
       var ownKeys = function (o) {

@@ -161,6 +161,10 @@ describe("Node builtins behind compiler module interop", () => {
       "deferred read",
       `${DEFAULT} function run() { cp.default.spawn("tool"); }`,
     ],
+    [
+      "captured default in a deferred read",
+      `${DEFAULT} const saved = cp.default; function run() { saved.spawn("tool"); } run();`,
+    ],
     ["unwrapped sibling", `${STAR} require("child_process").spawn("tool");`],
   ])("records one spawn for a %s", (_name, source) => {
     expect(spawns(source)).toBe(1);
@@ -328,10 +332,6 @@ describe("Unproven builtin module interop", () => {
     [
       "conversion escaped in an array",
       'other([__importDefault(require("child_process"))]);',
-    ],
-    [
-      "module marked as converted",
-      'require("child_process").__esModule = true;',
     ],
   ])("leaves a changed default unresolved: %s", (_name, change) => {
     expect(spawns(`${DEFAULT} ${read}`)).toBe(1);
@@ -557,6 +557,61 @@ describe("Unproven builtin module interop", () => {
     expect(spawns(`${source} patch(Number); ${convertStar} ${starRead}`)).toBe(
       1,
     );
+  });
+
+  it.each([
+    "Object.__proto__ = {hasOwnProperty: {call() { return false; }}};",
+    "Function.prototype.__proto__ = {hasOwnProperty: {call() { return false; }}};",
+    "Function.prototype.hasOwnProperty = {call() { return false; }};",
+  ])("checks inherited TypeScript helper reads after %s", (change) => {
+    expect(
+      spawns(`${TYPESCRIPT_3_9_IMPORT_STAR} ${convertStar} ${starRead}`),
+    ).toBe(1);
+    expect(
+      spawns(
+        `${TYPESCRIPT_3_9_IMPORT_STAR} ${change} ${convertStar} ${starRead}`,
+      ),
+    ).toBe(0);
+    expect(
+      spawns(
+        `${TYPESCRIPT_3_9_IMPORT_STAR} ${convertStar} ${change} ${starRead}`,
+      ),
+    ).toBe(1);
+    expect(
+      spawns(
+        `${TYPESCRIPT_4_9_IMPORT_STAR} ${change} ${convertStar} ${starRead}`,
+      ),
+    ).toBe(1);
+  });
+
+  it("uses the marker at conversion for binding and export provenance", () => {
+    const marked = 'require("child_process").__esModule = true;';
+    const provenance = (before: string, after: string) => {
+      const ir = analyzeCommonJsSemanticFixture(
+        `${TYPESCRIPT_IMPORT_DEFAULT} ${before}
+         const cp = __importDefault(require("child_process"));
+         ${after} const saved = cp.default; module.exports = saved;`,
+      );
+      return ir.bindings.find(({ name }) => name === "saved")?.provenance;
+    };
+    const known = {
+      status: "module",
+      origins: [{ specifier: "child_process", importedPath: [] }],
+    };
+    expect(provenance("", "")).toMatchObject(known);
+    expect(provenance(marked, "")?.origins).toEqual([]);
+    expect(provenance("", marked)).toMatchObject(known);
+    expect(
+      spawns(`${TYPESCRIPT_IMPORT_DEFAULT} ${marked} ${convert} ${read}`),
+    ).toBe(0);
+    expect(spawns(`${DEFAULT} ${marked} ${read}`)).toBe(1);
+  });
+
+  it("keeps a deferred receiver captured through a sequence unresolved", () => {
+    expect(
+      spawns(`${DEFAULT} const saved = (0, cp.default);
+        function run() { saved.spawn("tool"); } run();`),
+    ).toBe(0);
   });
 
   it("leaves captured and deferred intrinsic replacements unresolved", () => {

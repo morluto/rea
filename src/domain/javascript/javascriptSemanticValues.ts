@@ -138,6 +138,7 @@ type CapturedBindingValues = WeakMap<
 >;
 
 interface EvaluationMemo {
+  readonly readConvertedBuiltin: typeof readSemanticConvertedBuiltinExport;
   readonly capturedBindings?: CapturedBindingValues;
   snapshotValues?: ReadSnapshotValues;
   capturedSnapshotValues?: WeakMap<t.Node, ReadSnapshotValues>;
@@ -155,6 +156,7 @@ const dependencyProofsByState =
 const createEvaluationMemo = (
   state: JavaScriptSemanticAnalysisState,
   capturedBindings?: CapturedBindingValues,
+  readConvertedBuiltin = readSemanticConvertedBuiltinExport,
 ): EvaluationMemo => {
   let dependencies = dependencyProofsByState.get(state);
   if (dependencies === undefined) {
@@ -165,6 +167,7 @@ const createEvaluationMemo = (
   }
   return {
     ...(capturedBindings === undefined ? {} : { capturedBindings }),
+    readConvertedBuiltin,
     provenance: new Map(),
     dependencyFrames: [],
     dependencies: dependencies.forQuery(),
@@ -258,6 +261,7 @@ export const evaluateSemanticBinding = (
 const expressionEvaluationContext = (
   state: JavaScriptSemanticAnalysisState,
   captureScope: "state" | "query" = "state",
+  readConvertedBuiltin?: typeof readSemanticConvertedBuiltinExport,
 ): EvaluationContext => ({
   state,
   bindings: new Map(),
@@ -267,6 +271,7 @@ const expressionEvaluationContext = (
   memo: createEvaluationMemo(
     state,
     captureScope === "query" ? new WeakMap() : undefined,
+    readConvertedBuiltin,
   ),
 });
 
@@ -318,10 +323,11 @@ export const evaluateSemanticExpressionProvenance = (
 export const evaluateSemanticProvenance = (
   binding: JavaScriptSemanticBindingState,
   state: JavaScriptSemanticAnalysisState,
+  readConvertedBuiltin?: typeof readSemanticConvertedBuiltinExport,
 ): JavaScriptBindingProvenance => {
   const provenance = provenanceForBinding(
     binding,
-    expressionEvaluationContext(state),
+    expressionEvaluationContext(state, "state", readConvertedBuiltin),
   );
   return opaqueCodeMayRebindBinding(binding, state)
     ? semanticAmbiguousProvenance(
@@ -1292,7 +1298,7 @@ const provenanceForExpression = (
   }
   const origin =
     readSemanticRequireOriginCandidate(node, context.state)?.origin ??
-    readSemanticConvertedBuiltinExport(node, context.state);
+    context.memo.readConvertedBuiltin(node, context.state);
   if (origin !== undefined) return semanticOriginsProvenance([origin]);
   if (t.isSequenceExpression(node)) {
     const finalExpression = node.expressions.at(-1);

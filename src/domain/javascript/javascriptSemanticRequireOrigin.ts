@@ -55,7 +55,6 @@ import { staticSourceRelativeUrlPath } from "./javascriptStaticAnalysisHelpers.j
 import {
   clearSemanticModuleConversions,
   createSemanticModuleInterop,
-  semanticConvertedBuiltinExport,
   semanticModuleInteropWithAmbientWrites,
 } from "./javascriptModuleInterop.js";
 import {
@@ -2128,6 +2127,4 @@ export const semanticMutableBuiltinOrigin = <Key = never>(
 };
 
 semanticRequireOriginReaders.candidate = semanticRequireOriginCandidate;
-semanticRequireOriginReaders.converted = (node, state) =>
-  semanticConvertedBuiltinExport(node, state)?.origin;
 semanticRequireOriginReaders.loader = semanticRequireLoaderAt;

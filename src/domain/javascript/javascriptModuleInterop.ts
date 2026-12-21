@@ -85,6 +85,7 @@ interface IntrinsicDependency {
 interface ConvertedBuiltinExport {
   readonly origin: JavaScriptModuleOrigin;
   readonly capture: t.Node;
+  readonly conversionCall: t.CallExpression;
 }
 
 interface InteropOrigin {
@@ -936,13 +937,18 @@ export const createSemanticModuleInterop = (
           "__esModule",
           record.conversionCall,
         )
-        ? { origin: { ...record.origin, importedPath: rest }, capture }
+        ? {
+            origin: { ...record.origin, importedPath: rest },
+            capture,
+            conversionCall: record.conversionCall,
+          }
         : undefined;
     return selected === undefined || record.defaultOnly
       ? undefined
       : {
           origin: { ...record.origin, importedPath: [selected, ...rest] },
           capture,
+          conversionCall: record.conversionCall,
         };
   };
 
