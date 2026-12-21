@@ -1498,3 +1498,63 @@ it("decodes inline data: source maps locally without fetching", async () => {
     effective_url: null,
   });
 });
+
+it("keeps inline deadline and byte-limit failures local to their maps", async () => {
+  const mapText = JSON.stringify({
+    version: 3,
+    sources: ["src/c.ts"],
+    names: [],
+    mappings: "AAAA",
+  });
+  const inline = `data:application/json;base64,${Buffer.from(mapText).toString("base64")}`;
+  const inlineRequest = {
+    ...request,
+    declaredUrl: inline,
+    fetchUrl: inline,
+    scriptUrl: "https://app.example.test/js/c.js",
+  };
+  const limited = await fetchWebSourceMaps(
+    [inlineRequest],
+    { ...approvedInput, source_map_limits: { fetch_bytes: 1 } },
+    undefined,
+    {
+      fetch: async () => {
+        throw new Error("inline maps must not be fetched");
+      },
+    },
+  );
+  if (!limited.ok) throw limited.error;
+  expect(limited.value.items[0]).toMatchObject({
+    status: "fetch_failed",
+    effective_url: null,
+    limitation: expect.stringContaining("exceeded its retained budget"),
+  });
+
+  const startedAt = performance.now();
+  let calls = 0;
+  const now = vi
+    .spyOn(performance, "now")
+    .mockImplementation(() => (++calls > 4 ? startedAt + 10_000 : startedAt));
+  try {
+    const expired = await fetchWebSourceMaps(
+      [inlineRequest],
+      { ...approvedInput, source_map_fetch_timeout_ms: 100 },
+      undefined,
+      {
+        fetch: async () => {
+          throw new Error("inline maps must not be fetched");
+        },
+      },
+    );
+    if (!expired.ok) throw expired.error;
+    expect(expired.value.items[0]).toMatchObject({
+      status: "fetch_failed",
+      effective_url: null,
+      limitation: expect.stringContaining(
+        "100 ms source_map_fetch_timeout_ms deadline",
+      ),
+    });
+  } finally {
+    now.mockRestore();
+  }
+});

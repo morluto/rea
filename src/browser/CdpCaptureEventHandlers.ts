@@ -193,8 +193,6 @@ const sourceMapForScript = (
       budgetExhausted: false,
     };
   }
-  // An inline map needs no fetch: retain the declaration so bundle
-  // analysis can decode it locally under the source-map limits.
   if (/^data:/iu.test(rawUrl)) {
     if (stringByteLength(rawUrl) * 2 > remainingBytes)
       return {

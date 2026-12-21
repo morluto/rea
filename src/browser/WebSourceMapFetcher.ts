@@ -74,14 +74,12 @@ import {
 } from "../domain/sourceMapLimits.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
-import { percentDecodeBytes } from "../domain/artifactPathSyntax.js";
+import { decodeInlineDataUrl } from "../domain/artifactPathSyntax.js";
 
 export interface WebSourceMapRequest {
   readonly scriptKey: string;
   readonly declaredUrl: string;
   readonly fetchUrl: string;
-  // Original sources in an inline map resolve against the script URL,
-  // since the data: declaration itself has no path to resolve against.
   readonly scriptUrl?: string;
 }
 
@@ -784,9 +782,6 @@ const prefetchSourceMap = async (
   }
 };
 
-// Inline maps are decoded locally: no request leaves the collector, and
-// the decoded bytes count against the same fetch_bytes admission as a
-// fetched response body.
 const inlineSourceMap = (
   request: WebSourceMapRequest,
   signal: AbortSignal | undefined,
@@ -798,37 +793,26 @@ const inlineSourceMap = (
   },
 ): WebSourceMapItem => {
   checkOperation(signal, budget.deadlineAt, budget.deadlineLimitation);
-  let decoded: Buffer;
-  try {
-    const url = new URL(request.fetchUrl);
-    url.hash = "";
-    const serialized = url.href;
-    const comma = serialized.indexOf(",");
-    if (comma < 0) throw new Error("inline source map has no data");
-    const metadata = serialized.slice(0, comma);
-    const body = percentDecodeBytes(serialized.slice(comma + 1));
-    // Data URLs use forgiving base64: ASCII whitespace and omitted padding
-    // are valid, but other characters must not be silently dropped.
-    decoded = /;base64$/iu.test(metadata)
-      ? Buffer.from(atob(body.toString("latin1")), "latin1")
-      : body;
-  } catch (cause: unknown) {
-    void cause;
-    return emptySourceMapItem(
-      request,
-      "fetch_failed",
-      "Inline source-map data URL could not be decoded.",
-      null,
-    );
-  }
   const maxBytes = budget.decodedRecords.limits.fetchBytes;
-  if (budget.retainedBytes + decoded.length > maxBytes)
+  const inline = decodeInlineDataUrl(
+    request.fetchUrl,
+    maxBytes - budget.retainedBytes,
+  );
+  if (inline.kind === "too_large")
     return emptySourceMapItem(
       request,
       "fetch_failed",
       sourceMapSizeLimitError(maxBytes).message,
       null,
     );
+  if (inline.kind !== "decoded")
+    return emptySourceMapItem(
+      request,
+      "fetch_failed",
+      "Inline source-map data URL could not be decoded.",
+      null,
+    );
+  const decoded = inline.bytes;
   budget.retainedBytes += decoded.length;
   const identity: ResponseIdentity = {
     sha256: sha256Hex(decoded),
@@ -876,17 +860,17 @@ const fetchOne = async (
   prefetched?: PrefetchedSourceMap,
   onBodyReady?: () => void,
 ): Promise<WebSourceMapItem> => {
-  if (/^data:/iu.test(request.fetchUrl))
-    return inlineSourceMap(request, signal, budget);
-  if (!approvedUrl(request.fetchUrl, input.allowed_origins))
-    return emptySourceMapItem(
-      request,
-      "policy_filtered",
-      "Declared source-map URL must be a credential-free HTTP(S) URL on an approved exact origin.",
-    );
   let effectiveUrl: string | null = null;
   let completedResponseIdentity: ResponseIdentity | undefined;
   try {
+    if (/^data:/iu.test(request.fetchUrl))
+      return inlineSourceMap(request, signal, budget);
+    if (!approvedUrl(request.fetchUrl, input.allowed_origins))
+      return emptySourceMapItem(
+        request,
+        "policy_filtered",
+        "Declared source-map URL must be a credential-free HTTP(S) URL on an approved exact origin.",
+      );
     let fetched: { response: Response; fetchedUrl: string } | undefined;
     if (prefetched === undefined) {
       fetched = await fetchFollowingApprovedRedirects(
