@@ -429,6 +429,21 @@ export const ambientBindingMayObserveWriteAt = (
     semanticEffectMayPrecede(state, read, write),
   );
 
+export const opaqueCodeMayWriteAmbientNameAt = (
+  state: JavaScriptSemanticAnalysisState,
+  read: t.Node,
+  name: string,
+): boolean => {
+  for (const sites of state.opaqueEffects.byScope.values())
+    for (const site of sites)
+      if (
+        semanticBindingLookupAt(state, site, name).kind !== "binding" &&
+        semanticEffectMayPrecede(state, read, site)
+      )
+        return true;
+  return false;
+};
+
 export const semanticAmbientEffectGeneration = (
   state: JavaScriptSemanticAnalysisState,
   observes: "value" | "contents" = "value",

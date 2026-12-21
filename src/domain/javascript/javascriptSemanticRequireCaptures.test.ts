@@ -126,6 +126,37 @@ it.each([
   },
 );
 
+const filenameEval = `eval("__filename='/elsewhere/main.cjs'");`;
+
+it.each([
+  ["before capture", "", filenameEval, "", false],
+  [
+    "before capture in a strict wrapper",
+    "'use strict';",
+    filenameEval,
+    "",
+    false,
+  ],
+  ["after capture", "", "", filenameEval, true],
+  [
+    "on a local filename",
+    "",
+    `(function(__filename){${filenameEval}})();`,
+    "",
+    true,
+  ],
+])(
+  "anchors createRequire(__filename) with a direct eval write %s",
+  (_label, directive, before, after, anchored) => {
+    const { references } = analyzeCommonJsStaticFixture(
+      `${directive}const{createRequire}=require('node:module');${before}const load=createRequire(__filename);${after}load('./dep.cjs');`,
+    );
+    expect(references.some(({ specifier }) => specifier === "./dep.cjs")).toBe(
+      anchored,
+    );
+  },
+);
+
 it.each([
   ['const h={require:module.require};h.require("./shared.cjs");', true],
   [

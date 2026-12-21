@@ -63,6 +63,7 @@ import {
   ambientPathOrMemberMayHaveChanged,
   bindingHasUnmodeledMemberValues,
   opaqueCodeMayRebindBinding,
+  opaqueCodeMayWriteAmbientNameAt,
   semanticEffectMayPrecede,
   semanticMemberWriteSources,
 } from "./javascriptSemanticEffectLog.js";
@@ -345,7 +346,8 @@ const sourceRelativeCreateRequireBaseAt = (
     (t.isIdentifier(base, { name: "__filename" }) &&
       javaScriptRuntimeContext(state.program) === "commonjs" &&
       isUnmodifiedGlobalReference(base, state, "__filename") &&
-      !ambientBindingMayObserveWriteAt(state, base, "__filename"))
+      !ambientBindingMayObserveWriteAt(state, base, "__filename") &&
+      !opaqueCodeMayWriteAmbientNameAt(state, base, "__filename"))
   )
     return { kind: "source-file" };
   if (!t.isNewExpression(value) || value.arguments.length !== 2)
