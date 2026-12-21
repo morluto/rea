@@ -111,6 +111,71 @@ describe("UefiArtifactReader", () => {
     );
   });
 
+  it("reports unknown coverage for non-erased bytes outside every firmware volume", async () => {
+    const file = buildFfsFile({
+      guid: DRIVER_GUID,
+      typeCode: 0x07,
+      payload: Buffer.from("driver bytes", "ascii"),
+    });
+    const volume = buildFv({ files: [file] }).buffer;
+    const leadIn = Buffer.alloc(0x1000, 0xff);
+    Buffer.from("SECRET-LEADIN-REGION", "ascii").copy(leadIn, 0x100);
+    const between = Buffer.alloc(0x1000, 0xff);
+    Buffer.from("SECRET-BETWEEN-REGION", "ascii").copy(between, 0x80);
+    const image = Buffer.concat([
+      leadIn,
+      volume,
+      between,
+      volume,
+      Buffer.from("SECRET-TRAILING-REGION", "ascii"),
+    ]);
+    const { entries, omissions, coverage } = await inventory(image);
+    expect(entries.map((entry) => entry.path)).toEqual([
+      "firmware-volume-0x1000",
+      `firmware-volume-0x1000/ffs-file-${DRIVER_GUID}.bin`,
+      "firmware-volume-0x3000",
+      `firmware-volume-0x3000/ffs-file-${DRIVER_GUID}.bin`,
+    ]);
+    expect(omissions).toEqual([
+      "unknown-region-0x0",
+      "unknown-region-0x2000",
+      "unknown-region-0x4000",
+    ]);
+    expect(coverage).toEqual({
+      status: "unknown",
+      limitations: [
+        expect.stringMatching(
+          /outside every located firmware volume at 0x0: 4096 bytes/u,
+        ),
+        expect.stringMatching(
+          /outside every located firmware volume at 0x2000: 4096 bytes/u,
+        ),
+        expect.stringMatching(
+          /outside every located firmware volume at 0x4000: 22 bytes/u,
+        ),
+      ],
+    });
+  });
+
+  it("keeps complete coverage for erased bytes between and after volumes", async () => {
+    const file = buildFfsFile({
+      guid: DRIVER_GUID,
+      typeCode: 0x07,
+      payload: Buffer.from("driver bytes", "ascii"),
+    });
+    const volume = buildFv({ files: [file] }).buffer;
+    const image = Buffer.concat([
+      volume,
+      Buffer.alloc(0x1000, 0x00),
+      volume,
+      Buffer.alloc(0x800, 0xff),
+    ]);
+    const { entries, omissions, coverage } = await inventory(image);
+    expect(entries).toHaveLength(4);
+    expect(omissions).toEqual([]);
+    expect(coverage).toEqual({ status: "complete", limitations: [] });
+  });
+
   it("retries an unconfirmed descriptor close while keeping reader admission closed", async () => {
     const reader = await openReader(buildReaderImage());
     await collectEntries(reader);
@@ -210,10 +275,15 @@ it("bounds aggregate block-map retention and reports the unvisited volume", asyn
     Buffer.concat(Array.from({ length: 13 }, () => volume)),
   );
   expect(entries).toHaveLength(12);
-  expect(omissions).toEqual(["volume-scan-limit"]);
+  expect(omissions).toEqual(["volume-scan-limit", "unknown-region-0xc0000"]);
   expect(coverage).toEqual({
     status: "unknown",
-    limitations: [expect.stringMatching(/structural record limit/i)],
+    limitations: [
+      expect.stringMatching(/structural record limit/i),
+      expect.stringMatching(
+        /outside every located firmware volume at 0xc0000: 65536 bytes/u,
+      ),
+    ],
   });
 });
 

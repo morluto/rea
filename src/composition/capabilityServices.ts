@@ -1,5 +1,6 @@
 import type { RequestAnalysisPort } from "../ports/AnalysisProvider.js";
 import type { HostPlatform } from "../platform/HostPlatform.js";
+import type { JvmRequest } from "../domain/jvm/jvmAnalysis.js";
 import type { ApktoolRequest } from "../domain/apktool/apktoolResourceAnalysis.js";
 import type { FlutterRequest } from "../domain/flutter/flutterBuildAnalysis.js";
 import type { PcapRequest } from "../domain/pcap/pcapAnalysis.js";
@@ -31,6 +32,7 @@ import { sigrokHostSupported } from "../signals/SigrokRecordingProvider.js";
 import { wasmArtifactModule } from "./wasm.js";
 import { apkSignatureModule } from "./apkSignature.js";
 import { evmInterfaceModule } from "./evm.js";
+import { createSolidityMetadataBindingService } from "./solidityMetadata.js";
 import {
   evmHostSupported,
   evmLimiterAvailability,
@@ -67,7 +69,10 @@ import { createJavaScriptRecoveryProvider } from "./javascriptRecovery.js";
 import { wakaruHostSupported } from "../javascript/recovery/WakaruCommand.js";
 import { ArtifactResourceScope } from "../resources/index.js";
 import { inspectOwnedProcessPrerequisites } from "../providers/ownedProcessAvailability.js";
-import { processCaptureHostRefusal } from "../process/capture/ProcessCaptureCapability.js";
+import {
+  loadProcessCapturePty,
+  processCaptureHostRefusal,
+} from "../process/capture/ProcessCaptureCapability.js";
 import { createReverseEngineeringService } from "./reverseEngineering.js";
 import type {
   ReverseEngineeringService,
@@ -80,6 +85,7 @@ import { createAndroidAnalysisProvider } from "./android.js";
 import { createPcapAnalysisProvider } from "./pcap.js";
 import { createFlutterBuildAnalysisProvider } from "./flutter.js";
 import { createApktoolResourceAnalysisProvider } from "./apktool.js";
+import { createJvmAnalysisProvider } from "./jvm.js";
 import { createJebAnalysisProvider } from "./jeb.js";
 import { createAdbDeviceAnalysisProvider } from "./adb.js";
 import { createFridaInstrumentationProvider } from "./frida.js";
@@ -200,6 +206,7 @@ export interface CapabilityServiceOptions {
   readonly apktoolAnalysis?: RequestAnalysisPort<ApktoolRequest>;
   readonly pcapAnalysis?: RequestAnalysisPort<PcapRequest>;
   readonly flutterAnalysis?: RequestAnalysisPort<FlutterRequest>;
+  readonly jvmAnalysis?: RequestAnalysisPort<JvmRequest>;
   readonly jebAnalysis?: JebAnalysisPort;
   readonly adbDeviceAnalysis?: RequestAnalysisPort<AdbRequest>;
   readonly browserObservation?: BrowserObservationPort;
@@ -306,6 +313,7 @@ const modules = {
   apkSignature: service(({ environment, options }) =>
     apkSignatureModule.create(environment, options.apkSignature),
   ),
+  solidityMetadata: service(() => createSolidityMetadataBindingService()),
   evmInterface: service(
     ({ environment, options, platform, arch }) =>
       options.evmInterface ??
@@ -536,9 +544,16 @@ const modules = {
               signal,
               "binary_session",
             );
-          return ownedProcessAvailability === undefined
+          if (ownedProcessAvailability !== undefined)
+            return { ownedProcessAvailability };
+          if (!capture) return {};
+          const pty = await loadProcessCapturePty();
+          return pty.ok
             ? {}
-            : { ownedProcessAvailability };
+            : {
+                processCapturePtyFailure:
+                  pty.error.remediationAction ?? pty.error.reason,
+              };
         },
       },
     }),
@@ -725,6 +740,16 @@ const modules = {
     (_context, value) => ({
       probes: {
         apktoolAnalysisAvailability: (signal: AbortSignal) =>
+          value.inspectAvailability(signal),
+      },
+    }),
+  ),
+  jvm: service(
+    ({ environment, options }) =>
+      options.jvmAnalysis ?? createJvmAnalysisProvider(environment),
+    (_context, value) => ({
+      probes: {
+        jvmAnalysisAvailability: (signal: AbortSignal) =>
           value.inspectAvailability(signal),
       },
     }),

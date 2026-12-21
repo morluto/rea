@@ -32,9 +32,15 @@ paths must be absolute.
 - On 32-bit ARM, ld64 sets bit 0 of a Thumb start and takes the next delta
   from that tagged value. `vmaddr` clears that bit, as LLDB does, and `thumb`
   records whether it was set. Other architectures omit `thumb`.
-- Each start names the section that contains it, such as `__text`.
-- Each data-in-code entry has its `data_in_code_entry` `offset`, its VM
-  address, `length`, and `kind`. ld64 writes the offset as the entry's address
+- A start names its containing section, such as `__text`, when one is
+  available. Check `issues` when `section` is null. For example, an armv7
+  image can report a start at `0x2000` with `thumb: true`, no section,
+  an empty `issues` array and complete coverage. A start outside every
+  executable segment carries `out_of_text` in `issues` and leaves coverage
+  partial. Its section may also be null.
+- `data_in_code_entries` lists each decoded entry with `index`, `offset`, its
+  VM address (`vmaddr`), `length`, `kind`, `section`, `owner`, and `issues`.
+  ld64 writes the offset as the entry's address
   minus the `mach_header` address, and dyld documents it as a delta from the
   `mach_header`, so the VM address is that header address plus the offset. A
   relocatable object (`MH_OBJECT`) does not map its header, so its offset is
@@ -47,8 +53,8 @@ paths must be absolute.
   - `JUMP_TABLE32`
   - `ABS_JUMP_TABLE32`
   - Any other kind stays the numeric `uint16`.
-- `owner` is the greatest decoded start at or before that VM address, with
-  that start's index.
+- `owner` gives the greatest decoded start at or before that VM address
+  and its index, or `null` when no such start is available.
 - `coverage` counts every start and every complete 8-byte data entry. It also
   counts duplicate commands, commands whose `cmdsize` is not 16, tables outside
   `__LINKEDIT`, commands that extend past the file, truncated or overflowing
@@ -73,9 +79,19 @@ paths must be absolute.
 The starts are the addresses the linker recorded. A stripped image can still
 carry the list. A missing command is `absent`, and the standing limitations
 say what that absence leaves unknown. Compare a provider procedure address
-with `starts[].vmaddr`. A data-in-code entry names the start that owns its
-address, so a jump table or literal pool inside a function stays attached to
-that start.
+with `starts[].vmaddr`.
+
+A mapped data-in-code entry before the first function start has
+`owner: null` even with complete coverage. Check `vmaddr` and `issues`
+before treating that entry as unmapped.
+
+With `--kind data`, the `starts` array is empty but REA still resolves owners
+against the full list. Use `owner.index` to retrieve a start by its position
+in that list. For example, for `owner.index: 2` on a thin image, run:
+
+```sh
+rea inspect-macho-function-starts ./program --kind starts --offset 2 --limit 1 --json
+```
 
 When a command is declared more than once, the first one is decoded. Decoding
 stops at the first wrapped or out-of-text start, and that address stays in
@@ -93,10 +109,27 @@ without `architecture` is refused.
 bounds decoded starts plus complete data-in-code entries, and bounds the
 decoding work as well as the result. A data table larger than the allowance
 is refused from its byte count before any entry is examined, and the start
-walk stops once the combined count would pass it. When the image has no
-function starts to decode, the data count is the whole total and the refusal
-reports it as `required_value`. Otherwise decoding stopped before the total
-was measured, so `details.limit` omits `required_value`. The call returns no partial report.
+walk stops once the combined count would pass it. When the function-start
+command is absent or has no bytes, or its `__TEXT` anchor is missing, the
+data count is the whole total and the refusal reports it as `required_value`.
+Otherwise `details.limit` omits `required_value`, including when a present
+table holds only its zero terminator and decodes no starts. The call returns
+no partial report.
+
+For example, a thin image with three starts and three data-in-code
+entries needs a budget of six even when you request a single start.
+
+```sh
+rea inspect-macho-function-starts app --kind starts --limit 1 --max-entries 5 --json
+rea inspect-macho-function-starts app --kind starts --limit 1 --max-entries 6 --json
+```
+
+The first call returns `resource_constraint` with
+`details.limit.parameter: "max_entries"`. The second returns one start
+and an empty `data_in_code_entries` array. Check `page.total_data` (3)
+alongside `page.returned_data` (0). Here `page.next_data_offset` is null
+because the request selected only starts. Use `--kind data` to read
+the other table with the same combined allowance.
 
 The default [read allowance](../../reference/limits-and-recovery.md#static-reader-read-allowance)
 is 64 MiB (`max_file_bytes`, floor 64 bytes, ceiling 512 MiB). The identity

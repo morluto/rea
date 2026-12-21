@@ -14,10 +14,11 @@ import {
   type StandardToolRegistration,
 } from "./EvidenceMcpServerCore.js";
 import { currentMcpRequestSignal } from "./ErrorEvidenceTransport.js";
+import { currentMcpToolRequest } from "./McpToolRequest.js";
 import type { McpToolsListPageBudget } from "../config/mcpToolsListPageBudget.js";
 import { promptArgumentsSchema } from "./promptArguments.js";
 import { SERVER_START_FAILED } from "./serverStartFailure.js";
-import { OwnerCancellation } from "../domain/analysisErrorCore.js";
+import { isAborted, OwnerCancellation } from "../domain/analysisErrorCore.js";
 import { isToolFamilyAdvertised } from "../contracts/toolFamilyIds.js";
 import { serverInstructions } from "./serverInstructions.js";
 
@@ -116,7 +117,10 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
           vendor: "rea",
           jsonSchema: { input: () => inputSchema, output: () => inputSchema },
           validate: async (value) => {
+            const signal = currentMcpToolRequest()?.cancellation.signal;
+            signal?.throwIfAborted();
             await this.ensureRuntime();
+            signal?.throwIfAborted();
             const canonical = binding.registered.inputSchema;
             if (canonical === undefined || canonical === input)
               throw new Error(SERVER_START_FAILED);
@@ -345,7 +349,7 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
 
   override close(): Promise<void> {
     this.closing = true;
-    if (!this.startup.signal.aborted)
+    if (!isAborted(this.startup.signal))
       this.startup.abort(OwnerCancellation.ownerClosed);
     this.closeAttempt ??= Promise.resolve()
       .then(() => this.finishClose())

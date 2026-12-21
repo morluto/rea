@@ -13,6 +13,10 @@ import {
   type ArtifactResourceScope,
 } from "../resources/index.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
+import {
+  endsInsideBinaryPlistMagic,
+  hasBinaryPlistHeaderPrefix,
+} from "../domain/apple/appleArchiveFormat.js";
 import { realpath, stat, type FileHandle } from "node:fs/promises";
 import type { BigIntStats } from "node:fs";
 import { isPathWithinRoot } from "../domain/localPath.js";
@@ -482,7 +486,12 @@ export const plistSourceFormat = (
   description: string,
   source: Uint8Array,
 ): z.infer<typeof inspectPlistSchema>["format"] => {
-  if (/binary property list/iu.test(description)) return "binary";
+  if (
+    hasBinaryPlistHeaderPrefix(source) ||
+    endsInsideBinaryPlistMagic(source, source.length) ||
+    /binary property list/iu.test(description)
+  )
+    return "binary";
   if (/\bXML\b/iu.test(description)) return "xml";
   if (/\bJSON\b/iu.test(description)) return "json";
   const head = source.subarray(0, PLIST_MARKUP_PROBE_BYTES);

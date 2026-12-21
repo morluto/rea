@@ -27,7 +27,7 @@ import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import { z } from "zod";
 import { artifactReaderLimitsSchema } from "../artifactReaderLimits.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
-import { uniqueSorted } from "../canonicalOrdering.js";
+import { sortedPrefix, uniqueSorted } from "../canonicalOrdering.js";
 import { err, ok, type Result } from "../result.js";
 import {
   validateArtifactInventorySubject,
@@ -486,11 +486,10 @@ export const projectArtifactInventoryView = (
     ...pageDetails,
     ...shared,
   };
-  const inventoryPage = <Items extends readonly unknown[]>(page: {
-    rows: Items;
-    total: number;
-    byte_limited?: boolean;
-  }) =>
+  const inventoryPage = <Items extends readonly unknown[]>(
+    page: { rows: Items; total: number; byte_limited?: boolean },
+    matchingTotal = page.total,
+  ) =>
     selectedReportView(
       shared,
       view,
@@ -498,7 +497,7 @@ export const projectArtifactInventoryView = (
         ...pageDetails,
         ...(page.byte_limited ? { byte_limited: true as const } : {}),
       },
-      page,
+      { rows: page.rows, total: matchingTotal },
     );
   if (view.collection === "format_record_headers") {
     const page = parent.formatRecordPage;
@@ -518,28 +517,32 @@ export const projectArtifactInventoryView = (
     project: (row: Source) => Row,
     candidateIndices?: readonly number[],
     matches?: (row: Source) => boolean,
+    matchingTotal?: number,
   ) => {
     const selection = { matches, project, candidateIndices };
     const page = selectByteBoundedViewRows(rows, view, selection, owner);
-    if (page.ok) return inventoryPage(page.value);
+    if (page.ok) return inventoryPage(page.value, matchingTotal);
     const single = { ...view, limit: 1 };
     return inventoryPage(
       selectViewRows(rows, single, matches, project, candidateIndices),
+      matchingTotal,
     );
   };
   if (view.collection === "occurrences") {
     const rows = inventory.occurrences;
     const { candidateIndices, matches } = occurrenceSelection(source, view);
+    const total = candidateIndices?.length ?? rows.length;
     const indices =
       view.order_by === undefined
         ? candidateIndices
-        : sizeOrder(rows, candidateIndices, view.order_by);
+        : sizeOrder(rows, candidateIndices, view.order_by, total, view);
     const { fields } = view;
     return deliverRows(
       rows,
       (row) => selectOccurrenceFields(row, fields),
       indices,
       matches,
+      view.order_by === undefined ? undefined : total,
     );
   }
   if (view.collection === "nodes") {
@@ -561,17 +564,24 @@ export const projectArtifactInventoryView = (
 const sizeOrder = (
   rows: readonly ArtifactOccurrence[],
   selected: number[] | undefined,
-  order: NonNullable<OccurrenceView["order_by"]>,
+  { field, direction }: NonNullable<OccurrenceView["order_by"]>,
+  total: number,
+  { offset, limit }: OccurrenceView,
 ): number[] => {
-  const sign = order.direction === "ascending" ? 1 : -1;
-  return (selected ?? rows.map((_, index) => index)).sort((left, right) => {
-    const a = rows[left]![order.field];
-    const b = rows[right]![order.field];
+  if (offset >= total) return [];
+  const end = Math.min(total, offset + limit);
+  const sign = direction === "ascending" ? 1 : -1;
+  const compare = (left: number, right: number) => {
+    const a = rows[left]![field];
+    const b = rows[right]![field];
     if (a === b) return left - right;
     if (a === null) return 1;
     if (b === null) return -1;
     return (a - b) * sign;
-  });
+  };
+  return end === 1 || end <= total / 4
+    ? sortedPrefix(selected ?? rows.keys(), end, compare)
+    : (selected ?? rows.map((_, index) => index)).sort(compare);
 };
 
 const inventoryCounts = (source: InventorySource): InventoryCounts => {

@@ -2,10 +2,13 @@ import { createHash } from "node:crypto";
 
 import { expect, it } from "vitest";
 
+import { recognizeBoundedArtifactFormat } from "../artifactFormatRecognition.js";
+
 import {
   DFUSE_MAX_FILE_BYTES,
   createDfuSeDecoder,
   isDfuSeFile,
+  isTruncatedDfuSe,
   type DfuSeImage,
 } from "./dfuse.js";
 import { dfuseFile, type DfuSeFixture } from "./dfuse.fixture.js";
@@ -270,6 +273,11 @@ it.each([
     "byte offset 6: DFUImageSize declares 12 bytes, but the DFU suffix begins at byte 11 and the file holds 27 bytes; the suffix CRC matches the file",
   ],
   [
+    "a larger image size contradicted by a complete suffix",
+    { targets: [], imageSize: 64 },
+    "byte offset 6: DFUImageSize declares 64 bytes, but the DFU suffix begins at byte 11 and the file holds 27 bytes; the suffix CRC matches the file",
+  ],
+  [
     "bytes between the last target and the suffix",
     { targets: [], gap: Uint8Array.from([0]) },
     "byte offset 11: 0 target(s) end at byte 11, but the DFU suffix begins at byte 12",
@@ -300,6 +308,66 @@ it.each([
   expect(decode(dfuseFile(fixture))).toEqual({
     ok: false,
     error: { kind: "malformed", message },
+  });
+});
+
+it("recognizes a file cut inside the DfuSe prefix as truncated", () => {
+  for (const text of ["D", "Df", "Dfu", "DfuS"]) {
+    const bytes = Buffer.from(text, "latin1");
+    expect(isTruncatedDfuSe(bytes, bytes.length)).toBe(true);
+    expect(decode(bytes)).toMatchObject({
+      ok: false,
+      error: { kind: "truncated" },
+    });
+  }
+  for (const text of ["Df", "Dfu", "DfuS"]) {
+    const bytes = Buffer.from(text, "latin1");
+    expect(
+      recognizeBoundedArtifactFormat({
+        prefix: bytes,
+        fileSize: bytes.length,
+        xmlPlistSignature: false,
+      }),
+    ).toBe("dfuse");
+  }
+  const wrong = Buffer.from("Dfx", "latin1");
+  expect(isTruncatedDfuSe(wrong, wrong.length)).toBe(false);
+  expect(
+    recognizeBoundedArtifactFormat({
+      prefix: wrong,
+      fileSize: wrong.length,
+      xmlPlistSignature: false,
+    }),
+  ).toBeUndefined();
+  expect(decode(wrong)).toMatchObject({
+    ok: false,
+    error: { kind: "malformed" },
+  });
+});
+
+it("reports a cut after the prefix whose declared extent exceeds the file as truncated", () => {
+  const full = dfuseFile(
+    singleTarget({
+      alternateSetting: 0,
+      elements: [{ address: 0x0800_0000, data: [1, 2, 3, 4] }],
+    }),
+  );
+  for (const availableBytes of [27, 30, full.length - 17]) {
+    expect(decode(full.subarray(0, availableBytes))).toMatchObject({
+      ok: false,
+      error: {
+        kind: "truncated",
+        extent: {
+          availableBytes,
+          requiredBytes: full.readUInt32LE(6),
+        },
+      },
+    });
+  }
+  const withoutSuffix = full.subarray(0, full.readUInt32LE(6));
+  expect(decode(withoutSuffix)).toMatchObject({
+    ok: false,
+    error: { kind: "malformed" },
   });
 });
 

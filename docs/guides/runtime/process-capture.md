@@ -35,7 +35,10 @@ and does not launch a PTY or the captured target.
 On supported capture hosts, a missing or incompatible native PTY binary has a
 different recovery: reinstall REA for the active platform, architecture, and
 Node.js version with optional dependencies enabled. Capability diagnostics
-distinguish this from the Windows capture-adapter limitation.
+distinguish this from the Windows capture-adapter limitation. MCP
+`binary_session` checks that the native module loads without opening a
+terminal. A dry run validates a plan and can succeed even if the module
+is missing. Linux also needs a procps-compatible `ps` for child supervision.
 
 macOS also requires REA's process-inspection helper for ownership inspection.
 REA uses a helper shipped by the package when available. Otherwise, it reuses
@@ -467,7 +470,8 @@ run the same owned-process cleanup path. Settlement reports whether the
 sampled process group quiesced or whether cleanup was needed or unverifiable;
 sampling cannot prove that every short-lived or detached descendant was seen.
 
-The target is the session leader of the capture PTY. When that leader exits, the terminal delivers SIGHUP to processes that are still in its foreground process group, as `script -c` and `ssh -t` do. A child that should outlive the target has to leave the group, for example with `setsid`, or ignore SIGHUP. This hangup comes from the terminal, not from REA's owned-process cleanup, and the capture result does not record it.
+The target is the session leader of the capture PTY. When that leader exits, the terminal delivers SIGHUP to processes that are still in its foreground process group, as `script -c` and `ssh -t` do. A child that should outlive the target has to leave the group, for example with `setsid`, or ignore SIGHUP. This hangup comes from the terminal, not from REA's owned-process cleanup. POSIX
+captures record it as a limitation; native Windows capture is unavailable.
 
 ### Finalization interval
 

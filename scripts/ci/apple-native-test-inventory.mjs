@@ -1,0 +1,59 @@
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { darwinGatedTests } from "./darwin-gated-tests.mjs";
+
+export const requiredAppleTests = [
+  "tests/acceptance/inesContainer.test.ts",
+  "tests/boundary/filesystem/inesArtifact.test.ts",
+  "tests/boundary/filesystem/inesCancellation.test.ts",
+  "tests/boundary/providers/hopper/bridgeBootstrapCleanup.test.ts",
+  "tests/boundary/providers/hopper/bridgeTargetLease.integration.test.ts",
+  "tests/boundary/filesystem/installScript.test.ts",
+  "tests/boundary/mcp/nativeSignatureTargetBindingMcp.test.ts",
+  "src/process/capture/FilesystemSnapshot.test.ts",
+  "tests/process-global/filesystemSnapshotFallbackCancellation.test.ts",
+  "tests/boundary/process/directAnalysisSignals.test.ts",
+  "tests/boundary/process/processCaptureLifecycle.test.ts",
+  "tests/boundary/mcp/sessionMcp.test.ts",
+];
+const compilerPaths = [
+  "src/process/",
+  "tests/boundary/process/",
+  "tests/process-global/",
+  "tests/acceptance/setup/",
+];
+const compilerAvailabilityTests = new Set([
+  "tests/acceptance/darwinAvailabilityMcp.test.ts",
+  "tests/boundary/mcp/hostRestrictedAvailabilityMcp.test.ts",
+]);
+
+/** @param {readonly string[]} gatedTests */
+function appleNativeTestInventory(gatedTests) {
+  const compiler = new Set(requiredAppleTests);
+  for (const path of gatedTests) {
+    if (
+      compilerAvailabilityTests.has(path) ||
+      compilerPaths.some((prefix) => path.startsWith(prefix))
+    )
+      compiler.add(path);
+  }
+  return {
+    compiler: [...compiler],
+    packaged: gatedTests.filter((path) => !compiler.has(path)),
+  };
+}
+
+if (
+  process.argv[1] &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  const phase = process.argv[2];
+  if (phase !== "compiler" && phase !== "packaged")
+    throw new Error("Expected the compiler or packaged Apple test phase");
+  const inventory = appleNativeTestInventory(darwinGatedTests(process.cwd()));
+  const tests = inventory[phase];
+  if (tests.length === 0)
+    throw new Error(`No tests were selected for the ${phase} Apple phase`);
+  console.log(tests.join(" "));
+}

@@ -16,15 +16,24 @@ import type { ntfsMftMetadataSchema } from "../formatMetadata/androidAndSystemMe
 import type { ReadonlySchemaOutput } from "../formatMetadata/primitives.js";
 import { partitionPoint } from "../../kernel/partitionPoint.js";
 
-const MFT_FILE_RECORD_MAGIC_BYTES = 4;
+const MFT_FILE_RECORD_MAGIC = [0x46, 0x49, 0x4c, 0x45];
+const MFT_FILE_RECORD_MAGIC_BYTES = MFT_FILE_RECORD_MAGIC.length;
 const NTFS_MFT_MIN_RECORD_BYTES = 42;
 
 const hasMftFileRecordSignature = (prefix: Uint8Array): boolean =>
   prefix.length >= MFT_FILE_RECORD_MAGIC_BYTES &&
-  prefix[0] === 0x46 &&
-  prefix[1] === 0x49 &&
-  prefix[2] === 0x4c &&
-  prefix[3] === 0x45;
+  MFT_FILE_RECORD_MAGIC.every((byte, index) => prefix[index] === byte);
+
+export const endsInsideMftFileRecordMagic = (
+  bytes: Uint8Array,
+  fileSize: number,
+): boolean =>
+  bytes.length > 0 &&
+  bytes.length === fileSize &&
+  bytes.length < MFT_FILE_RECORD_MAGIC_BYTES &&
+  MFT_FILE_RECORD_MAGIC.every(
+    (byte, index) => index >= bytes.length || bytes[index] === byte,
+  );
 
 const MFT_DEFAULT_RECORD_BYTES = 1024;
 const MFT_MIN_RECORD_BYTES = 512;
@@ -140,10 +149,14 @@ const limit = (message: string): RegionDecodeFailure => ({
   boundary: "file-size",
 });
 
-const shortHeader = (fileBytes: number) =>
-  failure(
-    `file is ${String(fileBytes)} bytes, shorter than one ${String(NTFS_MFT_MIN_RECORD_BYTES)}-byte record header`,
-  );
+const shortHeader = (fileBytes: number): RegionDecodeFailure => ({
+  kind: "truncated",
+  message: `file is ${String(fileBytes)} bytes, shorter than one ${String(NTFS_MFT_MIN_RECORD_BYTES)}-byte record header`,
+  extent: {
+    availableBytes: fileBytes,
+    requiredBytes: NTFS_MFT_MIN_RECORD_BYTES,
+  },
+});
 const missingRecordSignature = () =>
   failure("record 0 does not begin with the FILE signature");
 
@@ -181,30 +194,39 @@ type UpdateSequenceDeclaration = {
 const mftReader = (bytes: Uint8Array): BinaryReader =>
   BinaryReader.fromView(bytes, true, "ntfs-mft");
 
-const readRecordDeclarations = (reader: BinaryReader) => ({
-  totalBytes: reader.u32(RECORD_HEADER.totalBytes),
-  updateSequence: {
-    offset: reader.u16(RECORD_HEADER.updateSequenceOffset),
-    entries: reader.u16(RECORD_HEADER.updateSequenceCount),
-  } satisfies UpdateSequenceDeclaration,
+const readUpdateSequenceDeclaration = (
+  reader: BinaryReader,
+): UpdateSequenceDeclaration => ({
+  offset: reader.u16(RECORD_HEADER.updateSequenceOffset),
+  entries: reader.u16(RECORD_HEADER.updateSequenceCount),
 });
 
-export const hasMftFileRecordHeader = (prefix: Uint8Array): boolean => {
+const readRecordDeclarations = (reader: BinaryReader) => ({
+  totalBytes: reader.u32(RECORD_HEADER.totalBytes),
+  updateSequence: readUpdateSequenceDeclaration(reader),
+});
+
+export const hasMftFileRecordHeader = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean => {
+  if (endsInsideMftFileRecordMagic(prefix, fileSize)) return true;
   if (
-    prefix.length < NTFS_MFT_MIN_RECORD_BYTES ||
+    prefix.length < RECORD_HEADER.updateSequenceCount + 2 ||
     !hasMftFileRecordSignature(prefix)
   )
     return false;
-  const { totalBytes, updateSequence } = readRecordDeclarations(
-    mftReader(prefix),
-  );
-  return (
-    isRecordSize(totalBytes) ||
-    updateSequenceArrayFits(
-      updateSequence.offset,
-      updateSequence.entries,
-      MFT_DEFAULT_RECORD_BYTES / FIXUP_SECTOR_BYTES,
-    )
+  const reader = mftReader(prefix);
+  if (
+    prefix.length >= RECORD_HEADER.totalBytes + 4 &&
+    isRecordSize(reader.u32(RECORD_HEADER.totalBytes))
+  )
+    return true;
+  const { offset, entries } = readUpdateSequenceDeclaration(reader);
+  return updateSequenceArrayFits(
+    offset,
+    entries,
+    MFT_DEFAULT_RECORD_BYTES / FIXUP_SECTOR_BYTES,
   );
 };
 
@@ -395,9 +417,13 @@ export const parseMftIndex = (
   startRecord = 0,
   recordLimit = MFT_INLINE_HEADER_LIMIT,
 ): Result<MftIndex, RegionDecodeFailure> => {
+  if (!hasMftFileRecordSignature(bytes)) {
+    if (endsInsideMftFileRecordMagic(bytes, bytes.length))
+      return err(shortHeader(bytes.length));
+    return err(missingRecordSignature());
+  }
   if (bytes.length < NTFS_MFT_MIN_RECORD_BYTES)
     return err(shortHeader(bytes.length));
-  if (!hasMftFileRecordSignature(bytes)) return err(missingRecordSignature());
 
   const inventory = new MftInventoryAccumulator(bytes.length, bytes);
   const { recordBytes } = inventory;
@@ -932,8 +958,15 @@ class StreamingMftDecoder implements MftDecoder {
   ): Promise<Result<MftInventory, RegionDecodeFailure>> {
     if (this.#written !== this.#fileBytes)
       return err(failure("stream ended before the admitted file length"));
-    if (this.#fileBytes < NTFS_MFT_MIN_RECORD_BYTES)
-      return err(shortHeader(this.#fileBytes));
+    if (this.#fileBytes < NTFS_MFT_MIN_RECORD_BYTES) {
+      const header = this.#headerPrefix.subarray(0, this.#headerFill);
+      return err(
+        hasMftFileRecordSignature(header) ||
+          endsInsideMftFileRecordMagic(header, this.#fileBytes)
+          ? shortHeader(this.#fileBytes)
+          : missingRecordSignature(),
+      );
+    }
     if (this.#earlyFailure !== undefined) return err(this.#earlyFailure);
 
     const inventory = this.#inventory!;

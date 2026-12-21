@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { recognizeFullBuffer as recognize } from "../../tests/fixtures/artifactFormatRecognition.js";
 import { psxExeMetadataSchema } from "./formatMetadata/psxExeMetadata.js";
-import { parsePsxExe } from "./psxExe.js";
+import { parsePsxExe, PSX_EXE_MAGIC } from "./psxExe.js";
 import { psxExe } from "./psxExe.fixture.js";
 
 const parse = (exe: Buffer) => parsePsxExe(exe, exe.length);
@@ -113,10 +113,30 @@ describe("PS-X EXE header", () => {
       }),
     );
     expect(recognize(exe)).toMatchObject({
-      state: "refused",
+      state: "recognized",
       format: "psx-exe",
-      reason: expect.stringContaining("file ends at offset 0x100"),
     });
+  });
+
+  it("recognizes a magic-only header so the reader reports the missing bytes", () => {
+    const exe = psxExe().subarray(0, PSX_EXE_MAGIC.length);
+    expect(recognize(exe)).toMatchObject({
+      state: "recognized",
+      format: "psx-exe",
+    });
+    expect(() => parse(exe)).toThrow(
+      expect.objectContaining({
+        failure: expect.objectContaining({
+          kind: "truncated",
+          format: "psx-exe",
+          offset: PSX_EXE_MAGIC.length,
+          extent: {
+            availableBytes: PSX_EXE_MAGIC.length,
+            requiredBytes: 0x800,
+          },
+        }),
+      }),
+    );
   });
 
   it("recognizes the magic and nothing without it", () => {
