@@ -779,12 +779,15 @@ describe("root union default presentation", () => {
 
   it.each(
     drafts.flatMap((target) =>
-      [false, true].map((shared) => ({ target, shared })),
+      [false, true].flatMap((shared) =>
+        [false, true].map((relative) => ({ target, shared, relative })),
+      ),
     ),
   )(
-    "keeps a referenced default in $target with shared property $shared",
-    ({ target, shared }) => {
+    "keeps a referenced default in $target with shared $shared and relative $relative",
+    ({ target, shared, relative }) => {
       const canonical = {
+        $id: "https://example.test/root.json",
         $schema:
           target === "draft-07"
             ? "http://json-schema.org/draft-07/schema#"
@@ -807,11 +810,17 @@ describe("root union default presentation", () => {
           closedObjectSchema(
             {
               normalization: {
-                $id: "https://example.test/normalization",
+                $id: relative
+                  ? "normalization.json"
+                  : "https://example.test/normalization.json",
                 type: "object",
                 properties: {
                   rules: { type: "object" },
-                  alias: { $ref: "#/default/rules" },
+                  alias: {
+                    $ref: relative
+                      ? "normalization.json#/default/rules"
+                      : "#/default/rules",
+                  },
                 },
                 default: { rules: { type: "string" } },
               },
