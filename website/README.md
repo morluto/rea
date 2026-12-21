@@ -19,13 +19,6 @@ Each catalog's `View this page in English` and `Dismiss` messages supply the off
 in its own language; without them the offer shows the language name, and the
 page's translation status is unaffected.
 
-Korean editions load the variable Noto Sans KR webfont through Google Fonts
-(`fonts.googleapis.com` and `fonts.gstatic.com`) so the preferred Korean font
-does not depend on fonts installed on the reader's PC. Other editions keep
-system fonts. The Korean font stylesheet loads at low priority. Text remains visible while the font loads (`display=swap`), and
-local Korean fonts are used if Google Fonts is unavailable. The stylesheet is
-added during translation rendering; generated `_site/` pages are not authored.
-
 [style-guide.md](style-guide.md) explains the writing, page structure, figures,
 visual system and review process. Read it before adding or revising a page.
 
@@ -158,8 +151,8 @@ all language editions and generated assets, and
 checks page links, copied-text targets, repository documentation links, SEO
 metadata and the publishing configuration. It also runs the maintenance
 regressions. A stale shared region fails with the command needed to fix it.
-PR checks and the manual publisher run this same command. The checks work
-offline after the Python dependencies are installed.
+PR checks and the manual publisher run this same command. The checks can run
+offline after you install the [local preview prerequisites](#local-preview).
 
 For an optional external-link audit, with GitHub CLI available:
 
