@@ -41,6 +41,7 @@ const bundleChangeSchema = z.object({
   entity: z.enum(["evidence", "residual_unknown"]),
   key: z.string().min(1),
   classification: classificationSchema,
+  extended_side: z.enum(["left", "right"]).exactOptional(),
   conclusion_kind: z.enum([
     "observed_change",
     "contradiction",
@@ -246,14 +247,16 @@ const compareUnknowns = (left: EvidenceBundle, right: EvidenceBundle) => {
       continue;
     }
     summary[advanced ? "unknowns_advanced" : "unknowns_diverged"] += 1;
-    changes.push(
-      unknownChange(
-        id,
-        advanced ? "history_advanced" : "history_diverged",
-        leftHistory,
-        rightHistory,
-      ),
+    const change = unknownChange(
+      id,
+      advanced ? "history_advanced" : "history_diverged",
+      leftHistory,
+      rightHistory,
     );
+    if (advanced)
+      change.extended_side =
+        leftHistory.length > rightHistory.length ? "left" : "right";
+    changes.push(change);
   }
   return { changes, summary };
 };

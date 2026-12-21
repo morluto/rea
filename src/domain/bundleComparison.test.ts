@@ -228,14 +228,18 @@ describe("bundle comparison history", () => {
       status: "unknown",
       summary: { unknowns_advanced: 1, unresolved: 1 },
       changes: [
-        expect.objectContaining({
+        {
           entity: "evidence",
           classification: "unknown",
-        }),
-        expect.objectContaining({
+        },
+        {
           entity: "residual_unknown",
           classification: "history_advanced",
-        }),
+          extended_side: "right",
+          conclusion_kind: "observed_change",
+          left_digest: initial.revision_digest,
+          right_digest: advanced.revision_digest,
+        },
       ],
     });
     expect(
@@ -246,6 +250,7 @@ describe("bundle comparison history", () => {
     ).toContainEqual(
       expect.objectContaining({
         classification: "history_advanced",
+        extended_side: "left",
         left_digest: advanced.revision_digest,
         right_digest: initial.revision_digest,
       }),
@@ -260,7 +265,8 @@ describe("bundle comparison history", () => {
       [mutationOne, mutationThree],
       [initial, fork],
     );
-    expect(compareBundles(advancedBundle, forkBundle)).toMatchObject({
+    const diverged = compareBundles(advancedBundle, forkBundle);
+    expect(diverged).toMatchObject({
       summary: { unknowns_diverged: 1, unknowns_advanced: 0 },
       changes: expect.arrayContaining([
         expect.objectContaining({
@@ -281,6 +287,8 @@ describe("bundle comparison history", () => {
         unresolved: 2,
       },
     });
+    for (const change of [...diverged.changes, ...missing.changes])
+      expect(change).not.toHaveProperty("extended_side");
     expect(missing.changes).toContainEqual(
       expect.objectContaining({
         classification: "unknown",
