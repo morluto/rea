@@ -505,6 +505,7 @@ it("downloads trusted reports into distinct paths and carries them to test shard
     CI_REPOSITORY_ID: "${{ github.repository_id }}",
     CI_DEFAULT_BRANCH: "${{ github.event.repository.default_branch }}",
     CI_TIMING_TIER: "${{ needs.changes.outputs.tier }}",
+    CI_TEST_MODE: "${{ needs.changes.outputs.test_mode }}",
   });
   const downloads = buildSteps.filter(
     (step) => step.with?.name === "${{ steps.history.outputs.artifact-name }}",
