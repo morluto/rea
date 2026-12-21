@@ -1,4 +1,5 @@
-import { parseExpression } from "@babel/parser";
+import { isBuiltin } from "node:module";
+
 import * as t from "@babel/types";
 
 import type { JavaScriptModuleOrigin } from "./javascriptSemanticIr.js";
@@ -9,8 +10,11 @@ import {
   type JavaScriptSemanticAnalysisState,
   type JavaScriptSemanticBindingState,
 } from "./javascriptSemanticState.js";
-import { isUnshadowedGlobal } from "./javascriptSemanticMutationInitializers.js";
-import { readSemanticRequireOrigin } from "./javascriptSemanticRequireOriginSlot.js";
+import {
+  isUnshadowedGlobal,
+  semanticBindingAtRead,
+} from "./javascriptSemanticMutationInitializers.js";
+import { readSemanticRequireOriginCandidate } from "./javascriptSemanticRequireOriginSlot.js";
 import {
   childNodes,
   javaScriptAstChildKeys,
@@ -23,7 +27,10 @@ import {
   expandJavaScriptInvocationArguments,
   resolveJavaScriptIntrinsicInvocation,
 } from "./javascriptIntrinsicInvocation.js";
-import { SemanticPropertyPathCoverage } from "./javascriptSemanticPropertyPaths.js";
+import {
+  SemanticPropertyPathCoverage,
+  type JavaScriptSemanticPropertyPath,
+} from "./javascriptSemanticPropertyPaths.js";
 import {
   readExactJavaScriptLiteral,
   runtimeFunctionParameters,
@@ -31,6 +38,8 @@ import {
 } from "./javascriptAstValues.js";
 import { semanticKnownArrayIterationAt } from "./javascriptSemanticReferenceSources.js";
 import {
+  ambientPathMayObserveAt,
+  opaqueCodeMayChangeGlobalRead,
   opaqueCodeMayRebindBinding,
   semanticAmbientIntrinsicWrites,
   semanticAmbientEffectGeneration,
@@ -40,24 +49,12 @@ import {
   semanticGlobalCodeSites,
 } from "./javascriptSemanticEffectRecord.js";
 import { semanticConsumerMemo } from "./javascriptSemanticConsumer.js";
+import {
+  MODULE_HELPER_PARTS,
+  MODULE_WRAPPERS,
+  type ModuleHelperPattern,
+} from "./javascriptModuleInteropPatterns.js";
 
-const TO_ESM = parseExpression(`(mod, isNodeMode, target) => (
-  target = mod != null ? __create(__getProtoOf(mod)) : {},
-  __copyProps(isNodeMode || !mod || !mod.__esModule || !__hasOwnProp.call(mod, "default")
-    ? __defProp(target, "default", {value: mod, enumerable: true}) : target, mod)
-)`);
-const COPY_PROPS = parseExpression(`(to, from, except, desc) => {
-  if (from && typeof from === "object" || typeof from === "function")
-    for (var keys = __getOwnPropNames(from), i = 0, n = keys.length, key; i < n; i++) {
-      key = keys[i];
-      if (!__hasOwnProp.call(to, key) && key !== except)
-        __defProp(to, key, {
-          get: ((k) => from[k]).bind(null, key),
-          enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable
-        });
-    }
-  return to;
-}`);
 const INTRINSICS: Readonly<Record<string, readonly string[]>> = {
   __create: ["Object", "create"],
   __getProtoOf: ["Object", "getPrototypeOf"],
@@ -87,12 +84,15 @@ interface InteropOrigin {
   readonly origin: JavaScriptModuleOrigin;
   readonly dependencies: readonly IntrinsicDependency[];
   readonly defaultIsModule: boolean;
+  readonly defaultOnly: boolean;
 }
 
 interface InteropHelper {
   readonly dependencies: readonly IntrinsicDependency[];
   readonly readyAfter: number;
   readonly identity: boolean;
+  readonly defaultOnly: boolean;
+  readonly builtinOnly: boolean;
 }
 
 export const createSemanticModuleInterop = (
@@ -109,6 +109,11 @@ export const createSemanticModuleInterop = (
   };
   const helpers = new Map<string, InteropHelper | null>();
   const origins = new Map<string, InteropOrigin>();
+  const unresolvedAt = new Map<
+    string,
+    JavaScriptSemanticBindingState | "cycle"
+  >();
+  const readyReads = new WeakMap<t.Node, boolean>();
   const aliasTargets = new Map<
     string,
     { targetBinding: JavaScriptSemanticBindingState; node: t.Node }
@@ -471,24 +476,30 @@ export const createSemanticModuleInterop = (
           ? -1
           : (wrapper.end ?? Infinity),
         identity: true,
+        defaultOnly: false,
+        builtinOnly: false,
       };
       helpers.set(binding.bindingId, proof);
       return proof;
     }
-    const wrapperRoles = canonicalRoles(wrapper, TO_ESM, state);
-    const copyBinding = wrapperRoles?.get("__copyProps");
-    const copy = unprojectedInitializer(copyBinding, state);
-    const copyRoles =
-      copy === undefined ? undefined : canonicalRoles(copy, COPY_PROPS, state);
-    if (
-      wrapperRoles === undefined ||
-      copyRoles === undefined ||
-      copy === undefined
-    )
-      return undefined;
+    const match = matchHelper(wrapper, MODULE_WRAPPERS, state);
+    if (match === undefined) return undefined;
+    const matches = [match];
+    let readyAfter = wrapper.end ?? Infinity;
+    for (const [role, patterns] of Object.entries(MODULE_HELPER_PARTS)) {
+      const partBinding = match.roles.get(role);
+      if (partBinding === undefined) continue;
+      const part = unprojectedInitializer(partBinding, state);
+      const matched =
+        part === undefined ? undefined : matchHelper(part, patterns, state);
+      if (part === undefined || matched === undefined) return undefined;
+      matches.push(matched);
+      readyAfter = Math.max(readyAfter, part.end ?? Infinity);
+    }
     const dependencies: IntrinsicDependency[] = [];
-    let readyAfter = Math.max(wrapper.end ?? Infinity, copy.end ?? Infinity);
-    for (const roles of [wrapperRoles, copyRoles])
+    for (const { roles, pattern } of matches) {
+      for (const path of pattern.reads)
+        dependencies.push({ path: ["intrinsic", ...path] });
       for (const [role, dependency] of roles) {
         const expected = INTRINSICS[role];
         if (expected === undefined) continue;
@@ -509,6 +520,7 @@ export const createSemanticModuleInterop = (
         if (role === "__hasOwnProp")
           dependencies.push({ path: [...captured.path, "call"] });
       }
+    }
     dependencies.push(
       { path: ["intrinsic", "Function", "prototype", "bind"] },
       { path: ["intrinsic", "Function", "prototype", "call"] },
@@ -516,6 +528,8 @@ export const createSemanticModuleInterop = (
     const proof = {
       dependencies,
       identity: false,
+      defaultOnly: match.pattern.defaultOnly === true,
+      builtinOnly: matches.some(({ pattern }) => pattern.builtinOnly),
       readyAfter,
     };
     helpers.set(binding.bindingId, proof);
@@ -549,12 +563,41 @@ export const createSemanticModuleInterop = (
       return undefined;
     return {
       input,
-      defaultIsModule: !proof.identity && Boolean(literalMode.value),
+      identity: proof.identity,
+      defaultOnly: proof.defaultOnly,
+      builtinOnly: proof.builtinOnly,
+      nodeMode: Boolean(literalMode.value),
       dependencies: proof.dependencies.map((dependency) => ({
         ...dependency,
         capturedAt: dependency.capturedAt ?? node,
       })),
     };
+  };
+
+  const convertedOrigin = (
+    converted: NonNullable<ReturnType<typeof provenCall>>,
+    required: t.Node,
+    members: readonly string[],
+  ): InteropOrigin | undefined => {
+    const origin = readSemanticRequireOriginCandidate(required, state)?.origin;
+    if (origin === undefined || origin.importedPath.length !== 0)
+      return undefined;
+    const builtin = isBuiltin(origin.specifier);
+    if (
+      !builtin &&
+      (converted.builtinOnly || origin.loaderAuthority === "candidate")
+    )
+      return undefined;
+    const defaultIsModule =
+      !converted.identity && (builtin || converted.nodeMode);
+    return members[0] === "default" && !defaultIsModule
+      ? undefined
+      : {
+          origin: { ...origin, importedPath: members },
+          dependencies: converted.dependencies,
+          defaultIsModule,
+          defaultOnly: converted.defaultOnly,
+        };
   };
 
   const callOrigin = (node: t.Node): InteropOrigin | undefined => {
@@ -564,23 +607,11 @@ export const createSemanticModuleInterop = (
     if (!members.every((member): member is string => member !== null))
       return undefined;
     const converted = provenCall(root);
-    const required =
+    const result =
       converted === undefined
         ? undefined
-        : readSemanticRequireOrigin(converted.input, state)?.origin;
-    if (
-      converted === undefined ||
-      required === undefined ||
-      required.importedPath.length !== 0 ||
-      (members[0] === "default" && !converted.defaultIsModule)
-    )
-      return undefined;
-    const result = {
-      origin: { ...required, importedPath: members },
-      dependencies: converted.dependencies,
-      defaultIsModule: converted.defaultIsModule,
-    };
-    calls.set(node, result);
+        : convertedOrigin(converted, converted.input, members);
+    if (result !== undefined) calls.set(node, result);
     return result;
   };
 
@@ -632,15 +663,9 @@ export const createSemanticModuleInterop = (
       resolveSemanticBindingState(state, input, input.name) !== binding
     )
       return undefined;
-    const required = readSemanticRequireOrigin(initial.node, state)?.origin;
-    if (required === undefined || required.importedPath.length !== 0)
-      return undefined;
-    if (convertedCall === undefined) return undefined;
-    return {
-      origin: required,
-      dependencies: convertedCall.dependencies,
-      defaultIsModule: convertedCall.defaultIsModule,
-    };
+    return convertedCall === undefined
+      ? undefined
+      : convertedOrigin(convertedCall, initial.node, []);
   };
 
   const origin = (
@@ -656,6 +681,12 @@ export const createSemanticModuleInterop = (
       segments: readonly string[];
     }[] = [];
     let baseOrigin: InteropOrigin | undefined;
+    const unresolved = (
+      at: JavaScriptSemanticBindingState | "cycle",
+    ): undefined => {
+      for (const id of visited) unresolvedAt.set(id, at);
+      return undefined;
+    };
 
     while (currentBinding !== undefined) {
       const alreadyCached = origins.get(currentBinding.bindingId);
@@ -663,7 +694,15 @@ export const createSemanticModuleInterop = (
         baseOrigin = alreadyCached;
         break;
       }
-      if (visited.has(currentBinding.bindingId)) return undefined;
+      if (visited.has(currentBinding.bindingId)) return unresolved("cycle");
+      const known = unresolvedAt.get(currentBinding.bindingId);
+      if (
+        known === "cycle" ||
+        (known !== undefined &&
+          known !== currentBinding &&
+          origin(known) === undefined)
+      )
+        return unresolved(known);
       visited.add(currentBinding.bindingId);
 
       const single = semanticStableInitializer(currentBinding, state);
@@ -673,7 +712,7 @@ export const createSemanticModuleInterop = (
             (key): key is string => typeof key === "string",
           )
         )
-          return undefined;
+          return unresolved(currentBinding);
         const converted = callOrigin(single.node);
         if (converted !== undefined) {
           if (
@@ -681,7 +720,7 @@ export const createSemanticModuleInterop = (
             single.projection[0] === "default" &&
             !converted.defaultIsModule
           )
-            return undefined;
+            return unresolved(currentBinding);
           baseOrigin = {
             ...converted,
             origin: {
@@ -699,14 +738,14 @@ export const createSemanticModuleInterop = (
           !t.isIdentifier(root) ||
           !members.every((member): member is string => member !== null)
         )
-          return undefined;
+          return unresolved(currentBinding);
         const targetBinding = resolveSemanticBindingState(
           state,
           root,
           root.name,
         );
         if (targetBinding === undefined || targetBinding === currentBinding)
-          return undefined;
+          return unresolved(currentBinding);
         aliasTargets.set(currentBinding.bindingId, {
           targetBinding,
           node: root,
@@ -727,7 +766,7 @@ export const createSemanticModuleInterop = (
         baseOrigin = twoInit;
         break;
       }
-      return undefined;
+      return unresolved(currentBinding);
     }
 
     if (baseOrigin === undefined) return undefined;
@@ -742,7 +781,7 @@ export const createSemanticModuleInterop = (
         firstSegment === "default" &&
         !currentOrigin.defaultIsModule
       )
-        return undefined;
+        return unresolved(step.binding);
       currentOrigin = {
         ...currentOrigin,
         origin: {
@@ -768,6 +807,100 @@ export const createSemanticModuleInterop = (
           write.coverage.covers(path),
       );
     }) ?? false;
+  const readsNativeIntrinsics = (
+    dependencies: readonly IntrinsicDependency[],
+    call: t.Node,
+  ): boolean =>
+    !semanticDirectEvalRecorded(state) &&
+    dependencies.every(({ path, capturedAt = call }) => {
+      const [, root = "", ...members] = path;
+      return (
+        !ambientPathMayObserveAt(state, capturedAt, [
+          "global",
+          root,
+          ...members,
+        ]) && !opaqueCodeMayChangeGlobalRead(capturedAt, state, root)
+      );
+    });
+
+  const convertedBeforeRead = (read: t.Identifier): boolean => {
+    const reads: t.Node[] = [];
+    let current: t.Node = read;
+    let ready = readyReads.get(current);
+    while (ready === undefined) {
+      reads.push(current);
+      if (!t.isIdentifier(current)) {
+        ready = true;
+        break;
+      }
+      const binding = resolveSemanticBindingState(state, current, current.name);
+      const converted = binding?.initializers.at(-1);
+      const observed =
+        binding === undefined
+          ? undefined
+          : semanticBindingAtRead(binding, current, state);
+      if (
+        binding === undefined ||
+        converted === undefined ||
+        observed === undefined ||
+        (observed.status === "ordered" && !observed.hasDefiniteInitializer) ||
+        !observed.binding.initializers.some(
+          ({ node }) => node === converted.node,
+        )
+      ) {
+        ready = false;
+        break;
+      }
+      const alias = aliasTargets.get(binding.bindingId);
+      if (alias === undefined) ready = true;
+      else {
+        current = alias.node;
+        ready = readyReads.get(current);
+      }
+    }
+    for (const node of reads) readyReads.set(node, ready);
+    return ready;
+  };
+
+  const builtinExport = (node: t.Node): JavaScriptModuleOrigin | undefined => {
+    const { root, members } = electronMemberPath(node);
+    if (!members.every((member): member is string => member !== null))
+      return undefined;
+    const binding = t.isIdentifier(root)
+      ? resolveSemanticBindingState(state, root, root.name)
+      : undefined;
+    const record = binding === undefined ? callOrigin(root) : origin(binding);
+    if (
+      record === undefined ||
+      !isBuiltin(record.origin.specifier) ||
+      (t.isIdentifier(root) && !convertedBeforeRead(root)) ||
+      !readsNativeIntrinsics(record.dependencies, node)
+    )
+      return undefined;
+    const [selected, ...rest] = [...record.origin.importedPath, ...members];
+    if (selected === "default")
+      return record.defaultIsModule &&
+        !ambientPathMayObserveAt(state, node, [
+          "global",
+          "Object",
+          "prototype",
+          "__esModule",
+        ])
+        ? { ...record.origin, importedPath: rest }
+        : undefined;
+    return selected === undefined || record.defaultOnly
+      ? undefined
+      : { ...record.origin, importedPath: [selected, ...rest] };
+  };
+
+  const conversion = (node: t.Node) => {
+    const converted = provenCall(node);
+    return converted !== undefined &&
+      readsNativeIntrinsics(converted.dependencies, node)
+      ? converted
+      : undefined;
+  };
+
   const dispatches =
     options?.fixedIntrinsicPaths === true
       ? new WeakMap<
@@ -823,6 +956,8 @@ export const createSemanticModuleInterop = (
   return {
     origin,
     callOrigin,
+    builtinExport,
+    conversion,
     intrinsicPath,
     intrinsicInvocationFacts,
     intrinsicInvocation: (
@@ -896,6 +1031,60 @@ export const createSemanticModuleInterop = (
   };
 };
 
+const matchHelper = (
+  node: t.Node,
+  patterns: readonly ModuleHelperPattern[],
+  state: JavaScriptSemanticAnalysisState,
+) => {
+  const implementation = helperImplementation(node, state);
+  if (implementation === undefined) return undefined;
+  for (const pattern of patterns) {
+    const roles = canonicalRoles(implementation, pattern.body, state);
+    if (roles !== undefined) return { pattern, roles };
+  }
+  return undefined;
+};
+
+const helperImplementation = (
+  node: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+): t.Node | undefined => {
+  if (!t.isLogicalExpression(node, { operator: "||" })) return node;
+  const { left, right } = node;
+  if (
+    !t.isLogicalExpression(left, { operator: "&&" }) ||
+    !t.isThisExpression(left.left) ||
+    !t.isMemberExpression(left.right, { computed: false }) ||
+    !t.isThisExpression(left.right.object)
+  )
+    return undefined;
+  for (const statement of state.program.body) {
+    if (!onlyDefinesFunctions(statement)) return undefined;
+    if ((statement.end ?? Infinity) > (node.start ?? -1)) return right;
+  }
+  return undefined;
+};
+
+const onlyDefinesFunctions = (node: t.Node): boolean =>
+  t.isFunction(node) ||
+  ((t.isVariableDeclaration(node) ||
+    t.isVariableDeclarator(node) ||
+    t.isIdentifier(node) ||
+    t.isThisExpression(node) ||
+    t.isMemberExpression(node, { computed: false }) ||
+    t.isLogicalExpression(node) ||
+    t.isConditionalExpression(node)) &&
+    childNodes(node).every(onlyDefinesFunctions)) ||
+  (t.isCallExpression(node) &&
+    t.isFunctionExpression(node.callee) &&
+    t.isBlockStatement(node.callee.body) &&
+    node.callee.body.body.every(
+      (statement) =>
+        onlyDefinesFunctions(statement) ||
+        (t.isReturnStatement(statement) && t.isFunction(statement.argument)),
+    ) &&
+    node.arguments.every(onlyDefinesFunctions));
+
 const identityFunction = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
@@ -962,7 +1151,18 @@ const canonicalRoles = (
         (t.isObjectProperty(parent) &&
           !parent.computed &&
           parent.key === expected));
-    if (t.isIdentifier(expected) && t.isIdentifier(node) && !literalKey) {
+    const global =
+      t.isIdentifier(expected) &&
+      !literalKey &&
+      (expected.name === "Object" || expected.name === "undefined");
+    if (global && !isUnshadowedGlobal(node, state, expected.name))
+      return undefined;
+    if (
+      t.isIdentifier(expected) &&
+      t.isIdentifier(node) &&
+      !literalKey &&
+      !global
+    ) {
       const binding = resolveSemanticBindingState(state, node, node.name);
       if (
         binding === undefined ||
@@ -1035,4 +1235,62 @@ export const semanticModuleInteropWithAmbientWrites = (
     interop.retainWrite(site, path);
   ambientWriteInterops.set(state, { generation, interop });
   return interop;
+};
+
+const moduleConversions =
+  semanticConsumerMemo<ReturnType<typeof createSemanticModuleInterop>>();
+
+const moduleConversionsFor = (
+  state: JavaScriptSemanticAnalysisState,
+): ReturnType<typeof createSemanticModuleInterop> => {
+  let interop = moduleConversions.get(state);
+  if (interop === undefined) {
+    interop = createSemanticModuleInterop(state);
+    moduleConversions.set(state, interop);
+  }
+  return interop;
+};
+
+export const clearSemanticModuleConversions = (
+  state: JavaScriptSemanticAnalysisState,
+): void => {
+  moduleConversions.delete(state);
+};
+
+export const semanticConvertedBuiltinExport = (
+  node: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+): JavaScriptModuleOrigin | undefined =>
+  moduleConversionsFor(state).builtinExport(node);
+
+export const isSemanticModuleConversion = (
+  node: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+): boolean => moduleConversionsFor(state).conversion(node) !== undefined;
+
+export const semanticConvertedModuleReferences = (
+  node: t.Node,
+  path: JavaScriptSemanticPropertyPath,
+  state: JavaScriptSemanticAnalysisState,
+):
+  | readonly {
+      readonly node: t.Node;
+      readonly path: JavaScriptSemanticPropertyPath;
+    }[]
+  | undefined => {
+  const converted = moduleConversionsFor(state).conversion(node);
+  if (converted === undefined) return undefined;
+  const { input, identity, defaultOnly } = converted;
+  const [selected] = path;
+  const dynamic = selected === null || typeof selected === "object";
+  return [
+    ...(!identity && (selected === "default" || dynamic)
+      ? [{ node: input, path: path.slice(1) }]
+      : []),
+    ...(selected === undefined ||
+    identity ||
+    (selected !== "default" && !defaultOnly)
+      ? [{ node: input, path }]
+      : []),
+  ];
 };

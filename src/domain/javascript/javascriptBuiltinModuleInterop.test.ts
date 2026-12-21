@@ -1,0 +1,400 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  analyzeCommonJsSemanticFixture,
+  analyzeCommonJsStaticFixture,
+} from "../../../tests/fixtures/javascriptCommonJsAnalysis.js";
+import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
+import {
+  ESBUILD_MINIFIED_MODULE_INTEROP,
+  ESBUILD_MODULE_INTEROP,
+  ROLLDOWN_1_4_MODULE_INTEROP,
+  ROLLDOWN_MODULE_INTEROP,
+  TYPESCRIPT_3_9_IMPORT_STAR,
+  TYPESCRIPT_4_9_IMPORT_STAR,
+  TYPESCRIPT_5_9_IMPORT_STAR,
+  TYPESCRIPT_IMPORT_DEFAULT,
+} from "./javascriptModuleInterop.fixture.js";
+
+const NAMESPACE_HELPERS = [
+  ["TypeScript 3.9 __importStar", TYPESCRIPT_3_9_IMPORT_STAR, "__importStar"],
+  ["TypeScript 4.9 __importStar", TYPESCRIPT_4_9_IMPORT_STAR, "__importStar"],
+  ["TypeScript 5.9 __importStar", TYPESCRIPT_5_9_IMPORT_STAR, "__importStar"],
+  ["esbuild __toESM", ESBUILD_MODULE_INTEROP, "__toESM"],
+  ["minified esbuild __toESM", ESBUILD_MINIFIED_MODULE_INTEROP, "f"],
+  ["Rolldown __toESM", ROLLDOWN_MODULE_INTEROP, "__toESM"],
+  ["Rolldown 1.4 __toESM", ROLLDOWN_1_4_MODULE_INTEROP, "__toESM"],
+] as const;
+
+const STAR = `${TYPESCRIPT_5_9_IMPORT_STAR}
+  const ns = __importStar(require("child_process"));`;
+const DEFAULT = `${TYPESCRIPT_IMPORT_DEFAULT}
+  const cp = __importDefault(require("child_process"));`;
+
+const spawns = (source: string): number =>
+  analyzeCommonJsSemanticFixture(source).childProcessSpawns.length;
+
+const preloads = (source: string): readonly (string | null)[] =>
+  analyzeCommonJsStaticFixture(source).electron.browser_windows.map(
+    ({ preload_path }) => preload_path,
+  );
+
+const windowWithPreload = (path: string): string =>
+  `const {BrowserWindow} = require("electron");
+   new BrowserWindow({webPreferences:{preload:${path}.join(__dirname,"preload.js")}});`;
+
+const BUILTIN_OPERATIONS = (
+  read: (specifier: string) => string,
+): string => `async function load() {
+    await ${read("fs")}.promises.readFile("a");
+    await ${read("fs/promises")}.readFile("b");
+  }
+  ${read("fs")}.writeFileSync("c", "d");
+  const stream = ${read("fs")}.createReadStream("e");
+  stream.close();
+  ${read("http")}.request("http://host.example/a").end();
+  ${read("https")}.get("https://host.example/b");
+  const socket = ${read("net")}.connect(80, "host.example");
+  socket.end();
+  const timer = ${read("timers")}.setTimeout(() => {}, 1);
+  ${read("timers")}.clearTimeout(timer);
+  new ${read("vm")}.Script("1");
+  new ${read("worker_threads")}.Worker(${read("path")}.join(__dirname, "worker.js"));
+  const emitter = new ${read("events")}.EventEmitter();
+  emitter.on("ready", () => {});
+  const token = ${read("process")}.env.TOKEN;
+  const child = ${read("child_process")}.fork("./child.js");
+  child.on("exit", () => {});`;
+
+const BUILTINS = [
+  "fs",
+  "fs/promises",
+  "http",
+  "https",
+  "net",
+  "timers",
+  "vm",
+  "worker_threads",
+  "events",
+  "process",
+  "child_process",
+  "path",
+] as const;
+
+const operationCounts = (
+  helper: string,
+  load: (specifier: string) => string,
+  suffix = "",
+) => {
+  const name = (specifier: string) => `${specifier.replace("/", "_")}_1`;
+  const source = `${helper}
+    ${BUILTINS.map((builtin) => `const ${name(builtin)} = ${load(builtin)};`).join("\n")}
+    ${BUILTIN_OPERATIONS((specifier) => `${name(specifier)}${suffix}`)}`;
+  const ir = analyzeCommonJsSemanticFixture(source);
+  const analysis = analyzeCommonJsStaticFixture(source);
+  return {
+    configuration: ir.configurationOperations.length,
+    resources: ir.resourceOperations.length,
+    requests: ir.requestOperations.length,
+    timers: ir.timerOperations.length,
+    events: ir.eventOperations.length,
+    spawns: ir.childProcessSpawns.length,
+    interactions: ir.childProcessInteractions.length,
+    dynamicCode: analysis.electron.dynamic_code?.length,
+    workers: analysis.references.flatMap(({ kind, specifier }) =>
+      kind === "worker" ? [specifier] : [],
+    ),
+  };
+};
+
+describe("Node builtins behind compiler module interop", () => {
+  it.each(NAMESPACE_HELPERS)(
+    "resolves namespace and default reads through %s",
+    (_name, helper, wrap) => {
+      const source = `${helper}
+        const paths = ${wrap}(require("node:path"));
+        const processes = ${wrap}(require("child_process"));`;
+      for (const member of ["", ".default"]) {
+        expect(
+          preloads(`${source}${windowWithPreload(`paths${member}`)}`),
+        ).toEqual(["preload.js"]);
+        expect(spawns(`${source} processes${member}.spawn("tool");`)).toBe(1);
+      }
+    },
+  );
+
+  it("resolves only the default export of __importDefault", () => {
+    const source = `${TYPESCRIPT_IMPORT_DEFAULT}
+      const paths = __importDefault(require("path"));`;
+    expect(preloads(`${source}${windowWithPreload("paths.default")}`)).toEqual([
+      "preload.js",
+    ]);
+    expect(preloads(`${source}${windowWithPreload("paths")}`)).toEqual([null]);
+    expect(spawns(`${DEFAULT} cp.spawn("tool");`)).toBe(0);
+  });
+
+  it("follows a binding that is converted in place", () => {
+    const source = `${ROLLDOWN_1_4_MODULE_INTEROP}
+      let cp = require("child_process");`;
+    expect(spawns(`${source} cp = __toESM(cp); cp.default.fork("a");`)).toBe(1);
+    expect(spawns(`${source} cp.default.fork("a"); cp = __toESM(cp);`)).toBe(0);
+  });
+
+  it.each([
+    ["sequence callee", `${STAR} (0, ns.spawn)("tool");`],
+    ["namespace alias", `${STAR} const copy = ns; copy.spawn("tool");`],
+    ["member alias", `${DEFAULT} const run = cp.default.spawn; run("tool");`],
+    ["destructured member", `${STAR} const {spawn} = ns; spawn("tool");`],
+    [
+      "destructured default",
+      `${DEFAULT} const {default: {spawn}} = cp; spawn("tool");`,
+    ],
+    [
+      "direct namespace call",
+      `${TYPESCRIPT_5_9_IMPORT_STAR} __importStar(require("child_process")).spawn("tool");`,
+    ],
+    [
+      "direct default call",
+      `${TYPESCRIPT_IMPORT_DEFAULT} __importDefault(require("child_process")).default.spawn("tool");`,
+    ],
+    [
+      "deferred read",
+      `${DEFAULT} function run() { cp.default.spawn("tool"); }`,
+    ],
+    ["unwrapped sibling", `${STAR} require("child_process").spawn("tool");`],
+  ])("records one spawn for a %s", (_name, source) => {
+    expect(spawns(source)).toBe(1);
+  });
+
+  it("recognizes the same operations as unwrapped modules", () => {
+    const direct = operationCounts("", (name) => `require("${name}")`);
+    expect(direct).toEqual({
+      configuration: 3,
+      resources: 4,
+      requests: 2,
+      timers: 2,
+      events: 2,
+      spawns: 1,
+      interactions: 1,
+      dynamicCode: 1,
+      workers: ["worker.js"],
+    });
+    const star = (name: string) => `__importStar(require("${name}"))`;
+    const esm = (name: string) => `__toESM(require("${name}"))`;
+    expect([
+      operationCounts(TYPESCRIPT_5_9_IMPORT_STAR, star),
+      operationCounts(TYPESCRIPT_5_9_IMPORT_STAR, star, ".default"),
+      operationCounts(
+        TYPESCRIPT_IMPORT_DEFAULT,
+        (name) => `__importDefault(require("${name}"))`,
+        ".default",
+      ),
+      operationCounts(ESBUILD_MODULE_INTEROP, esm),
+      operationCounts(ESBUILD_MODULE_INTEROP, esm, ".default"),
+    ]).toEqual([direct, direct, direct, direct, direct]);
+  });
+
+  it("follows long alias chains of builtin and local modules", () => {
+    const chain = (specifier: string): string => {
+      const aliases = [`const m0 = __importStar(require("${specifier}"));`];
+      for (let index = 1; index <= 1000; index++)
+        aliases.push(`const m${index} = m${index - 1};`);
+      return `${TYPESCRIPT_5_9_IMPORT_STAR}
+        ${aliases.join("\n")} m1000.spawn("tool");`;
+    };
+    expect(spawns(chain("child_process"))).toBe(1);
+    expect(spawns(chain("./local.js"))).toBe(0);
+  });
+
+  it("keeps unknown loader authority on wrapped modules", () => {
+    expect(
+      analyzeJavaScriptSemantics(`${STAR} ns.spawn("tool");`)
+        .childProcessSpawns,
+    ).toMatchObject([{ builtinAuthority: "candidate" }]);
+  });
+});
+
+describe("Unproven builtin module interop", () => {
+  const read = 'cp.default.spawn("tool");';
+  const starRead = 'ns.spawn("tool");';
+  const convert = 'const cp = __importDefault(require("child_process"));';
+  const convertStar = 'const ns = __importStar(require("child_process"));';
+  const convertEsm = 'const ns = __toESM(require("child_process"));';
+
+  it.each([
+    [
+      "a lookalike default helper",
+      `${TYPESCRIPT_IMPORT_DEFAULT.replace('"default": mod', '"default": other')} ${convert} ${read}`,
+    ],
+    [
+      "a lookalike binding helper",
+      `${TYPESCRIPT_5_9_IMPORT_STAR.replace("return m[k]", "return m[k2]")} ${convertStar} ${starRead}`,
+    ],
+    [
+      "a lookalike copy helper",
+      `${ESBUILD_MODULE_INTEROP.replace("get: () => from[key]", "get: () => to[key]")} ${convertEsm} ${starRead}`,
+    ],
+    [
+      "a fake helper",
+      `var __importStar = () => ({spawn: other}); ${convertStar} ${starRead}`,
+    ],
+    [
+      "a reassigned helper",
+      `${TYPESCRIPT_IMPORT_DEFAULT} __importDefault = other; ${convert} ${read}`,
+    ],
+    [
+      "a reassigned helper part",
+      `${TYPESCRIPT_5_9_IMPORT_STAR} __createBinding = other; ${convertStar} ${starRead}`,
+    ],
+    [
+      "a helper supplied through this",
+      `exports.__importDefault = other; ${TYPESCRIPT_IMPORT_DEFAULT} ${convert} ${read}`,
+    ],
+    [
+      "a helper defined after unknown code",
+      `other(module.exports); ${TYPESCRIPT_IMPORT_DEFAULT} ${convert} ${read}`,
+    ],
+    [
+      "a helper that is not ready",
+      `${convert.replace("const", "var")} ${read} ${TYPESCRIPT_IMPORT_DEFAULT}`,
+    ],
+    [
+      "a namespace read before conversion",
+      `${TYPESCRIPT_IMPORT_DEFAULT} ${read} ${convert.replace("const", "var")}`,
+    ],
+    [
+      "an alias read before conversion",
+      `${TYPESCRIPT_IMPORT_DEFAULT} var run = cp.default; ${convert.replace("const", "var")} run.spawn("tool");`,
+    ],
+    [
+      "a helper changed by direct eval",
+      `${TYPESCRIPT_IMPORT_DEFAULT} eval(text); ${convert} ${read}`,
+    ],
+    [
+      "an external helper package",
+      `const tslib_1 = require("tslib"); const ns = tslib_1.__importStar(require("child_process")); ${starRead}`,
+    ],
+    ["a nested default", `${STAR} ns.default.default.spawn("tool");`],
+    [
+      "a default from an identity function",
+      `function id(mod) { return mod; } const cp = id(require("child_process")); ${read}`,
+    ],
+    [
+      "a local module",
+      `${TYPESCRIPT_5_9_IMPORT_STAR} const ns = __importStar(require("./child_process")); ${starRead}`,
+    ],
+  ])("leaves %s unresolved", (_name, source) => {
+    expect(spawns(source)).toBe(0);
+  });
+
+  it.each([
+    ["namespace replaced", STAR.replace("const ns", "let ns"), "ns = other;"],
+    ["namespace member replaced", STAR, "ns.spawn = other;"],
+    ["namespace default member replaced", STAR, "ns.default.spawn = other;"],
+    ["dynamic member replaced", STAR, "ns[key].spawn = other;"],
+    ["namespace alias replaced", STAR, "const copy = ns; copy.spawn = other;"],
+    ["namespace escaped", STAR, "other(ns);"],
+    [
+      "original module replaced",
+      STAR,
+      'require("node:child_process").spawn = other;',
+    ],
+  ])("leaves a changed namespace unresolved: %s", (_name, source, change) => {
+    expect(spawns(`${source} ${starRead}`)).toBe(1);
+    expect(spawns(`${source} ${change} ${starRead}`)).toBe(0);
+  });
+
+  it.each([
+    ["default replaced", "cp.default = other;"],
+    ["member replaced", "cp.default.spawn = other;"],
+    [
+      "member replaced in a call",
+      "function change() { cp.default.spawn = other; } change();",
+    ],
+    [
+      "member replaced through destructuring",
+      "const {default: copy} = cp; copy.spawn = other;",
+    ],
+    [
+      "member replaced through another conversion",
+      '__importDefault(require("child_process")).default.spawn = other;',
+    ],
+    ["wrapper escaped", "other(cp);"],
+    ["wrapper escaped in an object", "other({cp});"],
+    [
+      "conversion escaped in an array",
+      'other([__importDefault(require("child_process"))]);',
+    ],
+    [
+      "module marked as converted",
+      'require("child_process").__esModule = true;',
+    ],
+  ])("leaves a changed default unresolved: %s", (_name, change) => {
+    expect(spawns(`${DEFAULT} ${read}`)).toBe(1);
+    expect(spawns(`${DEFAULT} ${change} ${read}`)).toBe(0);
+  });
+
+  it("carries writes through a wrapper to the original module", () => {
+    const direct = 'require("child_process").spawn("tool");';
+    expect(spawns(`${DEFAULT} ${direct}`)).toBe(1);
+    expect(spawns(`${DEFAULT} cp.default.spawn = other; ${direct}`)).toBe(0);
+    expect(spawns(`${DEFAULT} other(cp); ${direct}`)).toBe(0);
+  });
+
+  it.each([
+    [
+      "Object.defineProperty",
+      TYPESCRIPT_5_9_IMPORT_STAR,
+      convertStar,
+      "Object.defineProperty = other;",
+    ],
+    [
+      "Object.getOwnPropertyNames",
+      TYPESCRIPT_5_9_IMPORT_STAR,
+      convertStar,
+      "Object.getOwnPropertyNames = other;",
+    ],
+    [
+      "Object",
+      TYPESCRIPT_4_9_IMPORT_STAR,
+      convertStar,
+      "globalThis.Object = other;",
+    ],
+    [
+      "an intrinsic inside a called function",
+      TYPESCRIPT_5_9_IMPORT_STAR,
+      convertStar,
+      "function change() { Object.defineProperty = other; } change();",
+    ],
+    [
+      "Function.prototype.call",
+      ESBUILD_MODULE_INTEROP,
+      convertEsm,
+      "Function.prototype.call = other;",
+    ],
+    [
+      "array iteration",
+      ESBUILD_MODULE_INTEROP,
+      convertEsm,
+      "Array.prototype[Symbol.iterator] = other;",
+    ],
+  ])("leaves conversion after replacing %s unresolved", (...row) => {
+    const [, helper, conversion, change] = row;
+    expect(spawns(`${helper} ${conversion} ${starRead}`)).toBe(1);
+    expect(spawns(`${helper} ${change} ${conversion} ${starRead}`)).toBe(0);
+  });
+
+  it("leaves captured and deferred intrinsic replacements unresolved", () => {
+    expect(
+      spawns(
+        `Object.create = other; ${ESBUILD_MODULE_INTEROP} ${convertEsm} ${starRead}`,
+      ),
+    ).toBe(0);
+    expect(
+      spawns(
+        `${TYPESCRIPT_5_9_IMPORT_STAR} function run() { ${convertStar} ${starRead} }
+         Object.defineProperty = other; run();`,
+      ),
+    ).toBe(0);
+  });
+});

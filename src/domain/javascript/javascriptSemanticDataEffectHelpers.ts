@@ -2,6 +2,10 @@ import * as t from "@babel/types";
 import { knownCoverage } from "../coverageAccumulator.js";
 
 import { BUILTIN_RESOURCE_METHODS } from "./javascriptBuiltinResourceMethods.js";
+import {
+  isSemanticModuleConversion,
+  semanticConvertedBuiltinExport,
+} from "./javascriptModuleInterop.js";
 import { semanticBuiltinNamespacePath } from "./javascriptSemanticProvenance.js";
 import {
   semanticRequireOrigin,
@@ -255,23 +259,32 @@ const builtinDataEffectCallablePathWithAuthority = (
           allowCandidate,
         );
   }
-  const required = (
-    allowCandidate ? semanticRequireOriginCandidate : semanticRequireOrigin
-  )(callee, state);
+  const converted = convertedBuiltinOrigin(callee, state, allowCandidate);
+  const required =
+    converted ??
+    (allowCandidate ? semanticRequireOriginCandidate : semanticRequireOrigin)(
+      callee,
+      state,
+    )?.origin;
   if (required !== undefined) {
-    const origin = builtinNamespaceOrigin(required.origin);
+    const origin = builtinNamespaceOrigin(required);
     return specifiers.some(
       (specifier) => specifier.replace(/^node:/u, "") === origin.specifier,
     ) &&
-      !requiredModuleChanged(
-        required.origin.specifier,
-        required.origin.importedPath,
-        callee,
-        state,
-        true,
-        undefined,
-        allowCandidate,
-        allowCandidate && required.origin.loaderAuthority !== "candidate",
+      ![
+        required.importedPath,
+        ...(converted === undefined ? [] : [["__esModule"]]),
+      ].some((path) =>
+        requiredModuleChanged(
+          required.specifier,
+          path,
+          callee,
+          state,
+          true,
+          undefined,
+          allowCandidate,
+          allowCandidate && required.loaderAuthority !== "candidate",
+        ),
       )
       ? origin.importedPath
       : null;
@@ -405,6 +418,17 @@ const builtinDataEffectCallablePathWithAuthority = (
     )
     ? [method]
     : null;
+};
+
+const convertedBuiltinOrigin = (
+  node: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+  allowCandidate: boolean,
+): JavaScriptModuleOrigin | undefined => {
+  const origin = semanticConvertedBuiltinExport(node, state);
+  return allowCandidate || origin?.loaderAuthority !== "candidate"
+    ? origin
+    : undefined;
 };
 
 const semanticBoundMemberPath = (
@@ -649,6 +673,7 @@ const computeBuiltinBindingPath = (
           { ...current, node: node.right },
         );
       } else {
+        if (isSemanticModuleConversion(node, state)) return null;
         const required = (
           allowCandidate
             ? semanticRequireOriginCandidate
@@ -1009,7 +1034,14 @@ const computeOriginalBuiltinReceiver = (
           ...receiverPath,
           receiverMethod,
         ]);
+  const converted = convertedBuiltinOrigin(callee, state, allowCandidate);
   const sourceOrigin =
+    (converted === undefined
+      ? undefined
+      : {
+          ...converted,
+          importedPath: converted.importedPath.slice(0, -1),
+        }) ??
     (boundOrigin === undefined
       ? undefined
       : {
@@ -1118,6 +1150,8 @@ const semanticExpressionModuleOrigin = (
     allowCandidate ? semanticRequireOriginCandidate : semanticRequireOrigin
   )(node, state);
   if (required !== undefined) return required.origin;
+  const converted = convertedBuiltinOrigin(node, state, allowCandidate);
+  if (converted !== undefined) return converted;
   if (t.isIdentifier(node)) {
     const binding = resolveSemanticBindingState(state, node, node.name);
     if (binding === undefined || visited.has(binding.bindingId))
@@ -1179,9 +1213,33 @@ export const semanticProcessObjectIdentity = (
   key?: string | null,
 ): { readonly builtinAuthority?: "candidate" } | null => {
   if (isSemanticProcessObject(node, state, family, key)) return {};
+  const selected = key === undefined || key === null ? [family] : [family, key];
+  const member = state.parentsByNode.get(node);
+  const converted =
+    member === undefined
+      ? undefined
+      : convertedBuiltinOrigin(member, state, true);
+  if (converted !== undefined) {
+    const candidate = converted.loaderAuthority === "candidate";
+    return builtinNamespaceOrigin(converted).specifier !== "process" ||
+      converted.importedPath.length !== 1 ||
+      converted.importedPath[0] !== family ||
+      requiredModuleChanged(
+        "process",
+        selected,
+        node,
+        state,
+        false,
+        undefined,
+        candidate,
+      )
+      ? null
+      : candidate
+        ? { builtinAuthority: "candidate" }
+        : {};
+  }
   if (!t.isIdentifier(node)) return null;
   const binding = resolveSemanticBindingState(state, node, node.name);
-  const selected = key === undefined || key === null ? [family] : [family, key];
   if (binding === undefined)
     return semanticGlobalProcessOrigin(node, state) !== undefined &&
       !requiredModuleChanged(

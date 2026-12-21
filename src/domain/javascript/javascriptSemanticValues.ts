@@ -37,7 +37,10 @@ import {
   type JavaScriptSemanticAnalysisState,
   type JavaScriptSemanticBindingState,
 } from "./javascriptSemanticState.js";
-import { readSemanticRequireOriginCandidate } from "./javascriptSemanticRequireOriginSlot.js";
+import {
+  readSemanticConvertedBuiltinExport,
+  readSemanticRequireOriginCandidate,
+} from "./javascriptSemanticRequireOriginSlot.js";
 import { sortByStringKey } from "../canonicalOrdering.js";
 import { semanticArrayLiteralLayout } from "./javascriptSemanticArrayLayout.js";
 import {
@@ -1287,9 +1290,10 @@ const provenanceForExpression = (
       expressionDepth: context.expressionDepth + unwrapped.depth,
     });
   }
-  const required = readSemanticRequireOriginCandidate(node, context.state);
-  if (required !== undefined)
-    return semanticOriginsProvenance([required.origin]);
+  const origin =
+    readSemanticRequireOriginCandidate(node, context.state)?.origin ??
+    readSemanticConvertedBuiltinExport(node, context.state);
+  if (origin !== undefined) return semanticOriginsProvenance([origin]);
   if (t.isSequenceExpression(node)) {
     const finalExpression = node.expressions.at(-1);
     return finalExpression === undefined

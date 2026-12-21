@@ -357,7 +357,10 @@ const workerConstructorKind = (
     t.isMemberExpression(node) &&
     semanticStaticPropertyName(node.property, node.computed) === "Worker";
   const root = unwrapJavaScriptExpression(member ? node.object : node).node;
-  if (!t.isIdentifier(root)) return undefined;
+  const provenNodeWorker = (): boolean =>
+    context.nodeBuiltinExport?.(node, "Worker", ["worker_threads"]) === true;
+  if (!t.isIdentifier(root))
+    return member && provenNodeWorker() ? "node" : undefined;
   const browserGlobal = member
     ? ["globalThis", "window", "self"].includes(root.name)
     : root.name === "Worker";
@@ -375,8 +378,7 @@ const workerConstructorKind = (
       ? origin.importedPath.length === 0
       : origin.importedPath.length === 1 &&
         origin.importedPath[0] === "Worker")) ||
-    (binding !== undefined &&
-      context.nodeBuiltinExport?.(node, "Worker", ["worker_threads"]) === true)
+    (binding !== undefined && provenNodeWorker())
     ? "node"
     : undefined;
 };

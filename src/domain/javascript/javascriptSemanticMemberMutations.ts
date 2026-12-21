@@ -9,6 +9,10 @@ import {
   retainSemanticAmbientEffect,
 } from "./javascriptSemanticAmbientWrites.js";
 import { isUnmodifiedGlobalReference } from "./javascriptSemanticGlobalReference.js";
+import {
+  isSemanticModuleConversion,
+  semanticConvertedModuleReferences,
+} from "./javascriptModuleInterop.js";
 import { isIntrinsicKeyedCollectionEntryCall } from "./javascriptSemanticIntrinsicInstances.js";
 import { JavaScriptSemanticWorkMeter } from "./javascriptSemanticWorkAllowance.js";
 import {
@@ -1276,6 +1280,23 @@ export function* collectSemanticMemberMutationsSteps(
         );
         continue;
       }
+      const converted = semanticConvertedModuleReferences(
+        expression,
+        current.path,
+        state,
+      );
+      if (converted !== undefined) {
+        for (const { node, path } of converted)
+          enqueue({
+            node,
+            path,
+            bindings: current.bindings,
+            definiteReceiver: false,
+            originAt: node,
+            memberReadAt: current.memberReadAt,
+          });
+        continue;
+      }
       const globalProcess = semanticGlobalProcessPathOrigin(
         expression,
         state,
@@ -2055,7 +2076,8 @@ export function* collectSemanticMemberMutationsSteps(
     if (
       value.iterableFallbackPath !== undefined ||
       t.isMemberExpression(node) ||
-      t.isOptionalMemberExpression(node)
+      t.isOptionalMemberExpression(node) ||
+      isSemanticModuleConversion(node, state)
     ) {
       leaves.push(value);
       return true;
@@ -2256,7 +2278,11 @@ export function* collectSemanticMemberMutationsSteps(
     for (const source of returnedReferences(node.callee).references)
       markEscaped(source.node, node, source.projection);
     for (const [index, argument] of node.arguments.entries())
-      if (semanticArgumentStaysInSource(node, index, state)) continue;
+      if (
+        semanticArgumentStaysInSource(node, index, state) ||
+        (index === 0 && isSemanticModuleConversion(node, state))
+      )
+        continue;
       else if (t.isSpreadElement(argument))
         deferIterable({
           node: argument.argument,
@@ -2979,6 +3005,7 @@ const observableMutationPaths = (
           t.isOptionalCallExpression(expression)
         ) {
           if (
+            isSemanticModuleConversion(expression, state) ||
             evaluateSemanticExpressionProvenance(
               expression.callee,
               state,

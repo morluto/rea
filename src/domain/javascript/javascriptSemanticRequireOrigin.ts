@@ -53,7 +53,9 @@ import {
 import { semanticPropertyPathKeyMatches } from "./javascriptSemanticPropertyPaths.js";
 import { staticSourceRelativeUrlPath } from "./javascriptStaticAnalysisHelpers.js";
 import {
+  clearSemanticModuleConversions,
   createSemanticModuleInterop,
+  semanticConvertedBuiltinExport,
   semanticModuleInteropWithAmbientWrites,
 } from "./javascriptModuleInterop.js";
 import {
@@ -137,6 +139,7 @@ export const invalidateSemanticRequireDelegateWrites = (
 ): void => {
   moduleRequireWrites.delete(state);
   moduleReturnedReferences.delete(state);
+  clearSemanticModuleConversions(state);
   clearSemanticModuleSourceQueries(state);
 };
 
@@ -2124,6 +2127,6 @@ export const semanticMutableBuiltinOrigin = <Key = never>(
     : undefined;
 };
 
-semanticRequireOriginReaders.origin = semanticRequireOrigin;
 semanticRequireOriginReaders.candidate = semanticRequireOriginCandidate;
+semanticRequireOriginReaders.converted = semanticConvertedBuiltinExport;
 semanticRequireOriginReaders.loader = semanticRequireLoaderAt;
