@@ -288,12 +288,14 @@ class ReadDexTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.apk = Path(self.tmp.name) / 'members.apk'
         self.payloads = [('classes.dex', bytes(range(256)) * 300),
+                         ('large.dex', bytes(range(256)) * 800),
                          ('classes2.dex', b'dex\n035\0' + bytes(700)),
                          ('classes3.dex', b'stored' * 40)]
         with zipfile.ZipFile(self.apk, 'w') as archive:
             archive.writestr(self.payloads[0][0], self.payloads[0][1], zipfile.ZIP_DEFLATED)
             archive.writestr(self.payloads[1][0], self.payloads[1][1], zipfile.ZIP_DEFLATED)
-            archive.writestr(self.payloads[2][0], self.payloads[2][1], zipfile.ZIP_STORED)
+            archive.writestr(self.payloads[2][0], self.payloads[2][1], zipfile.ZIP_DEFLATED)
+            archive.writestr(self.payloads[3][0], self.payloads[3][1], zipfile.ZIP_STORED)
         self.archive = zipfile.ZipFile(self.apk)
         self.addCleanup(self.archive.close)
 
@@ -331,10 +333,44 @@ class ReadDexTests(unittest.TestCase):
         for index, changes in [(0, dict(file_size=len(self.payloads[0][1]) + 1)),
                               (0, dict(compress_size=self.archive.getinfo('classes.dex').compress_size - 1)),
                               (0, dict(compress_size=self.archive.getinfo('classes.dex').compress_size + 1)),
-                              (2, dict(compress_size=len(self.payloads[2][1]) + 1))]:
+                              (3, dict(compress_size=len(self.payloads[3][1]) + 1))]:
             with self.subTest(index=index, changes=changes), self.assertRaises(probe.ProbeError) as rejected:
                 self.read(index, 10 ** 6, **changes)
             self.assertEqual(rejected.exception.kind, 'input')
+
+    def test_output_limited_reads_cross_the_block_boundary_and_end_cleanly(self):
+        payload = self.payloads[1][1]
+        self.assertGreater(len(payload), 65536)
+        self.assertEqual(self.read(1, len(payload)), payload)
+        self.assertEqual(len(self.read(1, len(payload) + 1)), len(payload))
+
+    def test_a_stream_that_ends_with_unconsumed_input_is_rejected(self):
+        real = probe.zlib.decompressobj
+        state = {}
+
+        class EndedWithTail:
+            def __init__(self, inner):
+                self.inner = inner
+                self.eof = False
+                self.unconsumed_tail = b''
+                self.unused_data = b''
+
+            def decompress(self, data, limit):
+                out = self.inner.decompress(data, limit)
+                self.eof = self.inner.eof
+                self.unused_data = self.inner.unused_data
+                self.unconsumed_tail = b'tail' if self.eof else self.inner.unconsumed_tail
+                state['calls'] = state.get('calls', 0) + 1
+                return out
+
+        def ended(wbits):
+            return EndedWithTail(real(wbits))
+
+        with patch.object(probe.zlib, 'decompressobj', ended):
+            with self.assertRaises(probe.ProbeError) as rejected:
+                self.read(0, 10 ** 6)
+        self.assertEqual(rejected.exception.kind, 'input')
+        self.assertLess(state['calls'], 10, 'The reader must stop instead of refeeding the tail')
 
     def test_digest_mismatch_is_an_input_error(self):
         with self.assertRaises(probe.ProbeError) as rejected:

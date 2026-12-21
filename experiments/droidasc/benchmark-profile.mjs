@@ -159,6 +159,7 @@ export async function measuredWorker(config, entrypoint, root) {
     );
   } catch (cause) {
     failure = cause;
+    snapshot ??= cause?.snapshot ?? null;
   } finally {
     clearInterval(interval);
   }
@@ -218,7 +219,7 @@ export async function profileSelfTest() {
     );
     await writeFile(
       stalling,
-      'process.on("SIGTERM", () => {});\nsetTimeout(() => process.exit(0), 8000);\nsetInterval(() => {}, 1000);\n',
+      'process.on("SIGTERM", () => {});\nsetTimeout(() => process.exit(0), 8000);\nsetInterval(() => {}, 1000);\nprocess.stderr.write("stalled-worker-marker\\n");\n',
     );
     const config = {
       max_output_bytes: 1024 * 1024,
@@ -258,6 +259,15 @@ export async function profileSelfTest() {
       stalled.guard,
       "worker-wall-time-budget",
       "The wall-time guard is recorded",
+    );
+    assert.match(
+      stalled.stderr,
+      /stalled-worker-marker/u,
+      "A guarded round keeps the worker's captured diagnostics",
+    );
+    assert(
+      stalled.completion.code !== null || stalled.completion.signal !== null,
+      "A guarded round keeps the worker's exit outcome",
     );
     assert.notEqual(
       stalled.completion.code,
