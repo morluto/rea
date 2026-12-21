@@ -4,10 +4,7 @@ import { jadxBridgeIdentity } from "../../../dist/android/JadxRelease.js";
 import { completeEvidenceClient } from "../../lib/complete-evidence.mjs";
 import { createOwnedMcpStdioTransport } from "../../lib/owned-mcp-stdio.mjs";
 import { withVerifierCleanup } from "../../lib/verifier-cleanup.mjs";
-import {
-  onceConfirmed,
-  VerifierFixture,
-} from "../../lib/verifier-fixture.mjs";
+import { onceConfirmed, VerifierFixture } from "../../lib/verifier-fixture.mjs";
 
 const STDERR_TAIL_BYTES = 64 * 1024;
 
@@ -78,9 +75,7 @@ export const verifyAndroidBridgeCatalog = async ({
   const client = completeEvidenceClient(
     new Client({ name: "rea-bridge-catalog", version: "1" }),
   );
-  const closeClient = fixture.releaseAfter(
-    onceConfirmed(() => client.close()),
-  );
+  const closeClient = fixture.releaseAfter(onceConfirmed(() => client.close()));
   const closeTransport = fixture.releaseAfter(
     onceConfirmed(() => transport.close()),
   );

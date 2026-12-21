@@ -320,9 +320,7 @@ const verifyAndroidReadiness = async ({
   const client = completeEvidenceClient(
     new Client({ name: "rea-android-readiness", version: "1" }),
   );
-  const closeClient = fixture.releaseAfter(
-    onceConfirmed(() => client.close()),
-  );
+  const closeClient = fixture.releaseAfter(onceConfirmed(() => client.close()));
   const closeTransport = fixture.releaseAfter(
     onceConfirmed(() => transport.close()),
   );
