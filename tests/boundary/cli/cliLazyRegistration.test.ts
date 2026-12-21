@@ -444,23 +444,20 @@ describe("lazy CLI discovery", () => {
       words: ["cutter-command", "--json-"],
       index: 2,
       expected: "--json-output",
-      complete: false,
     },
     {
       words: ["mcp", "d"],
       index: 2,
       expected: "doctor",
-      complete: false,
     },
     {
       words: ["cutter-command", "--json-"],
       index: 1,
       expected: "cutter-command",
-      complete: true,
     },
   ])(
     "completes $expected using the command before the cursor",
-    async ({ words, index, expected, complete }, { processes }) => {
+    async ({ words, index, expected }, { processes }) => {
       const home = await createTestTempDirectory("rea-cli-completion-");
       const result = await runMonitoredDiscoveryCli(
         processes,
@@ -469,7 +466,7 @@ describe("lazy CLI discovery", () => {
       );
       expect(result.exitCode, result.stderr).toBe(0);
       expect(result.stdout).toBe(expected);
-      expect(result.stderr.includes(COMPLETE_CLI_IMPORT)).toBe(complete);
+      expect(result.stderr).not.toContain(COMPLETE_CLI_IMPORT);
     },
   );
 

@@ -108,14 +108,15 @@ const completionCommands = (
   cli: CliInstance,
 ): ReadonlyMap<string, CompletionCommand> => {
   const commands = new Map<string, CompletionCommand>(
-    cliCommands(cli).map(({ name, definition }) => [
-      name,
-      {
-        description: definition.description,
-        options: definition.options,
-        alias: definition.alias,
-      },
-    ]),
+    cli.rootHelp?.map((row): [string, CompletionCommand] => [row.name, row]) ??
+      cliCommands(cli).map(({ name, definition }) => [
+        name,
+        {
+          description: definition.description,
+          options: definition.options,
+          alias: definition.alias,
+        },
+      ]),
   );
   commands.set("mcp", {
     _group: true,

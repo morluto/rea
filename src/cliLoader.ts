@@ -81,10 +81,11 @@ export const loadCliRuntime = async (
 ): Promise<CliRuntime> => {
   const rootHelp =
     request !== undefined &&
-    !("kind" in request) &&
-    request.command.length === 0 &&
-    request.flags.size === 1 &&
-    (request.flags.has("--help") || request.flags.has("-h"))
+    ("kind" in request
+      ? request.kind === "words" && request.before.length === 0
+      : request.command.length === 0 &&
+        request.flags.size === 1 &&
+        (request.flags.has("--help") || request.flags.has("-h")))
       ? recordedRootHelp?.()
       : undefined;
   const ids =
