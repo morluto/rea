@@ -544,6 +544,25 @@ it.each([
   },
 );
 
+it.each([".", "etc"])(
+  "reports unread bytes declared by directory %s and leaves coverage unknown",
+  async (name) => {
+    const result = await inspect(
+      cpioArchive([
+        { name, mode: CPIO_MODES.directory, data: "hidden" },
+        { name: "kept", mode: CPIO_MODES.file, data: "x" },
+      ]),
+    );
+    expect(result.failure).toBeUndefined();
+    expect(result.contents.get("kept")).toBe("x");
+    expect(result.metadata).toMatchObject({ end_state: "trailer" });
+    expect(result.coverage[0]?.status).toBe("unknown");
+    expect(result.coverage[0]?.limitations).toContain(
+      "1 cpio directory record(s) declare file bytes; those bytes were not read.",
+    );
+  },
+);
+
 it("reads a trailer alone as a complete, empty archive", async () => {
   const result = await inspect(cpioTrailer());
   expect(result.entries).toEqual([]);
@@ -589,6 +608,32 @@ it("charges every name of a hard link against the expansion allowance", async ()
   ]);
   expect(refused.metadata).toMatchObject({ end_state: "limit" });
   expect(refused.coverage[0]?.status).toBe("unknown");
+});
+
+it("reports the full hard-link expansion need when the first alias is refused", async () => {
+  const body = "x".repeat(100);
+  const bytes = cpioArchive([
+    ...Array.from({ length: 10 }, (_, index) => ({
+      name: `alias-${String(index)}`,
+      mode: CPIO_MODES.file,
+      ino: 7,
+      nlink: 11,
+    })),
+    { name: "stored", mode: CPIO_MODES.file, ino: 7, nlink: 11, data: body },
+  ]);
+
+  const refused = await inspect(bytes, undefined, 100);
+  expect(refused.failure).toMatchObject({
+    readerLimit: {
+      parameter: "artifact_limits.expanded_bytes",
+      effective_value: 100,
+      required_value: 1100,
+    },
+  });
+
+  const admitted = await inspect(bytes, undefined, 1100);
+  expect(admitted.failure).toBeUndefined();
+  expect(admitted.contents.get("alias-9")).toBe(body);
 });
 
 it("stops at the expansion allowance on stored member bytes", async () => {

@@ -163,6 +163,7 @@ export class CpioArtifactReader extends PositionalArtifactReader<
     let archiveIndex = 0;
     let records = 0;
     let unsafeNames = 0;
+    let directoryBodies = 0;
     let absoluteNames = 0;
     let prefixedNames = 0;
     let ambiguousLinkGroups = 0;
@@ -244,6 +245,9 @@ export class CpioArtifactReader extends PositionalArtifactReader<
 
     const resolveHardLinks = (complete: boolean, at: number): boolean => {
       let admitted = true;
+      let pending = 0;
+      for (const { aliases, bodies } of hardLinks.values())
+        if (bodies.length === 1) pending += aliases.length * bodies[0]!.size;
       for (const { aliases, bodies } of hardLinks.values()) {
         if (bodies.length > 1) ambiguousLinkGroups += 1;
         if (aliases.length === 0) continue;
@@ -254,6 +258,7 @@ export class CpioArtifactReader extends PositionalArtifactReader<
           const entry = entries[index]!;
           if (body !== undefined && admitted) {
             if (expanded.tryCharge(body.size)) {
+              pending -= body.size;
               const metadata = entry.formatMetadata as CpioEntryMetadata;
               entries[index] = {
                 ...entry,
@@ -265,7 +270,7 @@ export class CpioArtifactReader extends PositionalArtifactReader<
             }
             admitted = false;
             if (terminalFailure === undefined)
-              expansionLimit(expanded.used + body.size, at);
+              expansionLimit(expanded.used + pending, at);
           }
           entries[index] = withoutContents(entry);
         }
@@ -383,6 +388,7 @@ export class CpioArtifactReader extends PositionalArtifactReader<
         break;
       }
       const fileType = cpioFileType(header.mode);
+      if (fileType === "directory" && header.filesize > 0) directoryBodies += 1;
       const linkKey =
         fileType === "file" && header.nlink > 1
           ? `${String(header.devmajor)}:${String(header.devminor)}:${String(header.ino)}`
@@ -519,6 +525,10 @@ export class CpioArtifactReader extends PositionalArtifactReader<
       );
     if (prefixedNames > 0)
       limitations.push(currentDirectoryPrefixLimitation("cpio", prefixedNames));
+    if (directoryBodies > 0)
+      limitations.push(
+        `${String(directoryBodies)} cpio directory record(s) declare file bytes; those bytes were not read.`,
+      );
     if (unsafeNames > 0)
       limitations.push(
         `${String(unsafeNames)} cpio member name(s) could not be decoded or represented as safe paths.`,
@@ -532,6 +542,7 @@ export class CpioArtifactReader extends PositionalArtifactReader<
         status:
           endState === "trailer" &&
           unsafeNames === 0 &&
+          directoryBodies === 0 &&
           ambiguousLinkGroups === 0
             ? "complete"
             : "unknown",

@@ -26,7 +26,9 @@ and `cpio -i` place `/init` and `init` at the same location. Each occurrence's
 renamed members. The archive root (`.`) directory is not listed. A name that
 is not strict UTF-8 or that is not a safe relative path, such as
 `../etc/passwd`, is counted and left out, and coverage is `unknown`. A
-non-directory record named as the root (`.` or `/`) is counted the same way.
+non-directory record named as the root (`.` or `/`) is counted the same way. A
+directory record that declares file bytes keeps coverage `unknown`, and a
+limitation counts those records because their bytes are not read.
 
 A name is the bytes before the first NUL in its name field, as the kernel reads
 it. Writers can pad the field with extra NUL bytes so that file data is
