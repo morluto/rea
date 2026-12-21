@@ -216,7 +216,7 @@ root and a GitHub Pages project path such as `/rea/`.
 
 Add `?contributor=USERNAME` to a Contributors page URL to open the directory
 with that search applied. For example, use
-<https://rea.tools/contributors/?contributor=vincentkoc>.
+<https://rea.tools/contributors/?contributor=vincentkoc>. The shared filter is kept when switching the page language.
 Visitors can edit or clear the filter without changing the link. The query
 works on localized editions and when previewing under `/rea/`.
 
