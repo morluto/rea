@@ -39,6 +39,7 @@ import {
   artifactReaderLimitFailure,
   malformedArtifactFor,
   truncatedArtifactFor,
+  unsupportedArtifact,
 } from "../resources/index.js";
 import {
   createExactArtifactRead,
@@ -257,10 +258,8 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
           if (segment.name === "text") textPrefix = loaded.prefix;
         } else {
           entryLimitations.push(loaded.detail);
-          const cause =
-            loaded.limit ?? malformedArtifactFor("nso", "NSO")(loaded.detail);
           this.#refusals.set(adapterKey, () =>
-            unavailable(loaded.detail, cause),
+            unavailable(loaded.detail, loaded.failure),
           );
         }
       }
@@ -337,10 +336,22 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
     | {
         readonly ok: false;
         readonly detail: string;
-        readonly limit: ArtifactReaderFailure | undefined;
+        readonly failure: ArtifactReaderFailure;
       }
   > {
-    if (segment.compressed) {
+    if (segment.compression === "zbic") {
+      const detail = `${segment.name} segment uses ZBIC compression (NSO flag bit 7, 0x80), which is not supported`;
+      return {
+        ok: false,
+        detail,
+        failure: unsupportedArtifact("nso", `NSO ${detail}`, {
+          offset: segment.fileOffset,
+          field: segment.name,
+          undecodedContent: true,
+        }),
+      };
+    }
+    if (segment.compression === "lz4") {
       const refused = this.#admitStoredInput(
         `nso:${segment.name}`,
         segment.name,
@@ -348,7 +359,7 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
         segment.size,
       );
       if (refused !== undefined)
-        return { ok: false, detail: refused.detail, limit: refused.failure };
+        return { ok: false, detail: refused.detail, failure: refused.failure };
       const input = await read(segment.fileOffset, segment.fileSize);
       let decoded: Buffer;
       try {
@@ -362,12 +373,14 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
         if (
           cause instanceof BinaryFormatFailure ||
           cause instanceof BinaryResourceFailure
-        )
+        ) {
+          const detail = `${segment.name} segment LZ4 data is invalid: ${cause.message}`;
           return {
             ok: false,
-            detail: `${segment.name} segment LZ4 data is invalid: ${cause.message}`,
-            limit: undefined,
+            detail,
+            failure: malformedArtifactFor("nso", "NSO")(detail),
           };
+        }
         throw cause;
       }
       return {
