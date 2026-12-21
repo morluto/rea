@@ -72,6 +72,16 @@ to `null`. Check the row's `redactions` for `/request/url` and
 `/request/queryString/0/value` to distinguish these exclusions from
 missing data.
 
+Check how each field spells the value. If the query array stores
+`sample phrase` and the URL contains `?q=sample%20phrase`, passing only
+`--sensitive-value 'sample phrase'` clears the array value and leaves
+the encoded URL visible. Supply both spellings and verify both pointers
+before sharing the result.
+
+```sh
+rea inspect-web-network-capture session.har har --sensitive-value 'sample phrase' --sensitive-value 'sample%20phrase' --detail complete --json
+```
+
 Views do not reopen the file or rerun its decoder. They remain historical
 Evidence if the source changes or disappears; inspect the capture again to
 observe new bytes.
