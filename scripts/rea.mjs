@@ -59,10 +59,15 @@ if (!(await compiledRuntimeExists(packageRoot, runtimeFiles))) {
   args.length === 1 &&
   args[0] === "--version" &&
   process.env.COMPLETE === undefined &&
-  process.env.REA_LOG_LEVEL === undefined
+  process.env.REA_LOG_LEVEL === undefined &&
+  (await compiledRuntimeExists(packageRoot, [
+    "dist/generatedPackageMetadata.js",
+  ]))
 ) {
+  const { PACKAGE_METADATA } =
+    await import("../dist/generatedPackageMetadata.js");
   guardClosedStdout();
-  writeStdout(`${packageJson.version}\n`);
+  writeStdout(`${PACKAGE_METADATA.version}\n`);
   await pendingStdoutWrite;
 } else if (entry?.kind === "mcp-stdio") {
   const { runEntrypoint } = await import("../dist/mcp/main.js");

@@ -51,7 +51,7 @@ it("rejects incomplete artifacts when repacking without source", async () => {
   expect(missingLauncher.stderr).toContain("rea.mjs");
 });
 
-it("prints the bare version without importing the one-shot CLI", async () => {
+it("prints the compiled version without importing the one-shot CLI", async () => {
   const root = await createTestTempDirectory("rea-bare-version-");
   await mkdir(join(root, "scripts/lib"), { recursive: true });
   const runtime = join(root, "dist/cli-runtime");
@@ -65,7 +65,11 @@ it("prints the bare version without importing the one-shot CLI", async () => {
     await copyFile(file, join(root, file));
   await writeFile(
     join(root, "package.json"),
-    JSON.stringify({ type: "module", version: "1.2.3" }),
+    JSON.stringify({ type: "module", version: "9.8.7" }),
+  );
+  await writeFile(
+    join(root, "dist/generatedPackageMetadata.js"),
+    'export const PACKAGE_METADATA = { version: "1.2.3" };',
   );
   await writeFile(
     join(runtime, "cliBuiltinArguments.js"),
