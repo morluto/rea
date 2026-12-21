@@ -27,8 +27,14 @@ set to `ines`, `failure_kind` set to `truncated` and `field` set to `header`.
 The reported offset of 0 marks the start of the header. Obtain a complete
 dump before interpreting mapper flags or extracting PRG and CHR regions.
 
-Selecting a `.nes` path reports a truncated header if the file ends after
-`N`, `NE`, or `NES`. The selected name can come from a symlink.
+If the file ends inside the signature, recognition also depends on the
+selected name, which can come from a symlink. For example, compare
+`rea inspect-artifact cut.nes --json` and `rea inspect-artifact cut.data --json`
+on copies containing only `N`, `NE` or `NES`. The `.nes` path reports a
+truncated iNES header. The `.data` path returns `target_unavailable`
+with `details.constraint: "file_format_rejected"`. Once all four
+signature bytes are present, both names give the same header diagnostic
+for a file that ends there.
 
 With `detail` omitted, a successful CLI inspection can return a summary
 when the complete Evidence exceeds the
