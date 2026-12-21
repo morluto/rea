@@ -12973,16 +12973,6 @@ msgctxt "page:get-started/index.html"
 msgid "All supported clients and setup IDs"
 msgstr "Semua aplikasi yang didukung dan ID penyiapannya"
 
-#: website/public/get-started/index.html:686
-msgctxt "page:get-started/index.html"
-msgid "Client"
-msgstr "Aplikasi"
-
-#: website/public/get-started/index.html:687
-msgctxt "page:get-started/index.html"
-msgid "Setup ID"
-msgstr "ID penyiapan"
-
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/client-configuration.md" >
 #. {ph1}: </a >
@@ -13358,18 +13348,6 @@ msgstr ""
 "Gunakan panduan penyedia IDA untuk menyiapkan registrasi MCP server "
 "upstream. Pilih GUI terhubung dengan file biner asli terbuka, atau "
 "supervisor tanpa antarmuka grafis yang membuka basis data privat."
-
-#: website/public/get-started/index.html:1348
-msgctxt "page:get-started/index.html"
-msgid ""
-"Verified profiles include the Windows legacy GUI and headless supervisor, "
-"plus a macOS arm64 headless supervisor with IDA Professional 9.1. The "
-"optional native GUI bridge has its own version and platform requirements."
-msgstr ""
-"Profil yang sudah diverifikasi mencakup GUI legacy dan supervisor tanpa "
-"antarmuka grafis di Windows, serta supervisor tanpa antarmuka grafis di "
-"macOS arm64 dengan IDA Professional 9.1. Bridge GUI native yang opsional "
-"memiliki kebutuhan versi dan platform sendiri."
 
 #: website/public/get-started/index.html:1443
 msgctxt "page:get-started/index.html"
@@ -13750,22 +13728,6 @@ msgid ""
 msgstr ""
 "Untuk supervisor tanpa antarmuka grafis yang menyediakan {ph0}, {ph1}, dan "
 "{ph2}, file-nya bisa seperti ini:"
-
-#. {ph0}: <code>command</code>
-#. {ph1}: <code>args</code>
-#. {ph2}: <code>env</code>
-#: website/public/get-started/index.html:1401
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"For an attached legacy 1.4.0 GUI server, copy its working {ph0}, {ph1} and "
-"optional {ph2} into the file. Open the original binary in IDA and start its "
-"upstream plugin before asking REA to inspect it."
-msgstr ""
-"Untuk server GUI legacy 1.4.0 yang terhubung, salin {ph0}, {ph1}, dan {ph2} "
-"opsional dari registrasinya yang sudah berfungsi ke file tersebut. Buka file"
-" biner asli di IDA dan mulai plugin upstream-nya sebelum meminta REA "
-"memeriksanya."
 
 #: website/public/get-started/index.html:1576
 msgctxt "page:get-started/index.html"
@@ -14275,36 +14237,6 @@ msgstr ""
 "Ikuti petunjuk penyiapan untuk menghubungkan agen Anda. Jika petunjuknya "
 "tidak muncul, jalankan {ph0}."
 
-#. {ph0}: <a
-#. href="https://github.com/morluto/rea/blob/main/CONTRIBUTING.md#development-
-#. setup" >
-#. {ph1}: </a >
-#. {ph2}: <code>6.4.0</code>
-#: website/public/get-started/index.html:1354
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"The macOS headless profile and native GUI bridge require a {ph0}REA source "
-"build{ph1} or a release containing those changes. npm {ph2} does not include"
-" them."
-msgstr ""
-"Profil tanpa antarmuka grafis di macOS dan bridge GUI native memerlukan "
-"{ph0}REA yang di-build dari kode sumber{ph1} atau rilis yang memuat "
-"perubahan ini. npm {ph2} belum memuatnya."
-
-#. {ph0}: <code>node scripts/rea.mjs doctor --provider ida --json</code>
-#. {ph1}: <code>node scripts/rea.mjs setup</code>
-#. {ph2}: <code>npx</code>
-#: website/public/get-started/index.html:1363
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"From the built checkout, run {ph0} and {ph1} instead of the {ph2} commands "
-"below."
-msgstr ""
-"Dari direktori kode sumber yang sudah dibangun, jalankan {ph0} dan {ph1} "
-"alih-alih perintah {ph2} di bawah."
-
 #. {ph0}: <code>rea</code>
 #. {ph1}: <code>"$HOME/.local/bin/rea" setup</code>
 #: website/public/get-started/index.html:1798
@@ -14661,7 +14593,7 @@ msgstr ""
 
 #. {ph0}: <a href="https://github.com/scaleapi/agentenv-framework#install" >
 #. {ph1}: </a >
-#. {ph2}: <code>0.9.1334</code>
+#. {ph2}: <code>0.9.1431</code>
 #: website/public/guides/rl-environments/index.html:315
 #, python-brace-format
 msgctxt "page:guides/rl-environments/index.html"
@@ -15287,35 +15219,6 @@ msgstr ""
 "Direkam oleh REA 4.1.0 pada versi lebih awal dari contoh di bawah. Renderer-"
 "nya sudah berubah sejak itu; lokasi sumber yang direkam menyertai temuan "
 "API, channel, dan handler."
-
-#. {ph0}: <code>--client</code>
-#: website/public/get-started/index.html:678
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"Use the ID with {ph0} when choosing a client explicitly. These clients are "
-"supported in npm 6.8.0 and later."
-msgstr ""
-"Gunakan ID bersama {ph0} saat memilih aplikasi secara eksplisit. Aplikasi "
-"ini didukung mulai npm 6.8.0."
-
-#. {ph0}: <code>droid</code>
-#. {ph1}: <code>dsh</code>
-#. {ph2}: <code>kimi</code>
-#. {ph3}: <code>qoder</code>
-#. {ph4}: <code>trae</code>
-#. {ph5}: <code>workbuddy</code>
-#. {ph6}: <code>zcode</code>
-#. {ph7}: <code>freebuff</code>
-#: website/public/get-started/index.html:794
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or "
-"later. {ph7} requires npm 6.8.0 or later."
-msgstr ""
-"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5}, dan {ph6} memerlukan npm 6.5.0 "
-"atau lebih baru. {ph7} memerlukan npm 6.8.0 atau lebih baru."
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
@@ -18640,6 +18543,75 @@ msgstr ""
 msgctxt "page:guides/javascript/index.html"
 msgid "Trace the export channel"
 msgstr "Lacak channel ekspor"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid "Client"
+#~ msgstr "Aplikasi"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid "Setup ID"
+#~ msgstr "ID penyiapan"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "Verified profiles include the Windows legacy GUI and headless supervisor, "
+#~ "plus a macOS arm64 headless supervisor with IDA Professional 9.1. The "
+#~ "optional native GUI bridge has its own version and platform requirements."
+#~ msgstr ""
+#~ "Profil yang sudah diverifikasi mencakup GUI legacy dan supervisor tanpa "
+#~ "antarmuka grafis di Windows, serta supervisor tanpa antarmuka grafis di "
+#~ "macOS arm64 dengan IDA Professional 9.1. Bridge GUI native yang opsional "
+#~ "memiliki kebutuhan versi dan platform sendiri."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "For an attached legacy 1.4.0 GUI server, copy its working {ph0}, {ph1} and "
+#~ "optional {ph2} into the file. Open the original binary in IDA and start its "
+#~ "upstream plugin before asking REA to inspect it."
+#~ msgstr ""
+#~ "Untuk server GUI legacy 1.4.0 yang terhubung, salin {ph0}, {ph1}, dan {ph2} "
+#~ "opsional dari registrasinya yang sudah berfungsi ke file tersebut. Buka file"
+#~ " biner asli di IDA dan mulai plugin upstream-nya sebelum meminta REA "
+#~ "memeriksanya."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "The macOS headless profile and native GUI bridge require a {ph0}REA source "
+#~ "build{ph1} or a release containing those changes. npm {ph2} does not include"
+#~ " them."
+#~ msgstr ""
+#~ "Profil tanpa antarmuka grafis di macOS dan bridge GUI native memerlukan "
+#~ "{ph0}REA yang di-build dari kode sumber{ph1} atau rilis yang memuat "
+#~ "perubahan ini. npm {ph2} belum memuatnya."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "From the built checkout, run {ph0} and {ph1} instead of the {ph2} commands "
+#~ "below."
+#~ msgstr ""
+#~ "Dari direktori kode sumber yang sudah dibangun, jalankan {ph0} dan {ph1} "
+#~ "alih-alih perintah {ph2} di bawah."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "Use the ID with {ph0} when choosing a client explicitly. These clients are "
+#~ "supported in npm 6.8.0 and later."
+#~ msgstr ""
+#~ "Gunakan ID bersama {ph0} saat memilih aplikasi secara eksplisit. Aplikasi "
+#~ "ini didukung mulai npm 6.8.0."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or "
+#~ "later. {ph7} requires npm 6.8.0 or later."
+#~ msgstr ""
+#~ "{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5}, dan {ph6} memerlukan npm 6.5.0 "
+#~ "atau lebih baru. {ph7} memerlukan npm 6.8.0 atau lebih baru."
 
 #, python-brace-format
 #~ msgctxt "page:guides/javascript/index.html"
