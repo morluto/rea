@@ -16,7 +16,7 @@ import {
 } from "./environmentStateWriteObserve.js";
 import { singleQueryValues } from "../recordedTransportUrl.js";
 import { queryKey } from "./environmentStateCheckedLines.js";
-import type { FieldRule } from "./environmentStateWriteRules.js";
+import type { FieldRule, WriteBody } from "./environmentStateWriteRules.js";
 import {
   containsDelimited,
   someJsonScalar,
@@ -495,6 +495,21 @@ export const staleActorFields = (
   return actors.size === 0
     ? []
     : fields.filter((field) => actors.has(stampReferent(field)));
+};
+
+export const requireStampMembers = (
+  body: WriteBody,
+  rules: readonly FieldRule[],
+): void => {
+  if (body.fixed.length === 0) return;
+  const actors = new Set<string>();
+  for (const rule of rules)
+    if (rule.rule === "stamp") actors.add(stampReferent(rule.field));
+  if (actors.size === 0) return;
+  const required = new Set(body.required);
+  for (const { member } of body.fixed)
+    if (!required.has(member) && actors.has(stampReferent(member)))
+      body.required.push(member);
 };
 
 export const stampRule = (
