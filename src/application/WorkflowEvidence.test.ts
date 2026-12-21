@@ -71,6 +71,39 @@ it("preserves cleanup and reports an omitted partial when authentication headroo
   });
 });
 
+it("stamps the remainder on retained partial batch Evidence", () => {
+  const evidence = (total: number, remaining: number) =>
+    createWorkflowEvidence({
+      target: undefined,
+      operation: "batch_decompile",
+      parameters: { addresses: ["0x1000", "0x2000", "0x3000"] },
+      result: {
+        items: [
+          {
+            address: "0x1000",
+            procedure: { status: "resolved", address: "0x1000", name: null },
+            status: "ok",
+            pseudocode: "code",
+          },
+        ],
+        total,
+        succeeded: 1,
+        failed: 0,
+        remaining,
+      },
+      upstreamProfile: undefined,
+      upstreamLimitations: [],
+    });
+  expect(evidence(3, 2).limitations).toContain(
+    "The batch stopped with no retained item result for 2 of 3 requested addresses; this Evidence covers only the retained items.",
+  );
+  expect(
+    evidence(1, 0).limitations.some((limitation) =>
+      limitation.includes("no retained item result"),
+    ),
+  ).toBe(false);
+});
+
 it.each([0, 1, 100])(
   "admits enough recovery representation for %i completed batch items",
   (count) => {
@@ -92,7 +125,13 @@ it.each([0, 1, 100])(
     }));
     const completed = {
       ...ok({
-        result: { items, total: count, succeeded: count, failed: 0 },
+        result: {
+          items,
+          total: count,
+          succeeded: count,
+          failed: 0,
+          remaining: 0,
+        },
         limitations: [],
         evidenceLinks: [source.evidence_id],
       }),

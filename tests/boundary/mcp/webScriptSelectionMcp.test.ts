@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { access, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { access, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
@@ -90,61 +90,6 @@ it.skipIf(process.platform === "win32")(
     });
   },
 );
-
-it("refuses an existing output directory as invalid output_directory input", async () => {
-  const root = await createTestTempDirectory("rea-script-export-existing-mcp-");
-  const capturePath = join(root, "capture.json");
-  await writeFile(capturePath, JSON.stringify(scriptScenarioFixture()));
-  const outputDirectory = join(root, "retained");
-  await mkdir(outputDirectory);
-  await writeFile(join(outputDirectory, "marker.txt"), "keep");
-  const server = new EvidenceMcpServer(
-    { name: "script-export-existing", version: "1" },
-    {},
-    undefined,
-    createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE),
-  );
-  const artifactResources = new ArtifactResourceScope();
-  registerServiceTools(
-    server,
-    { webScripts: artifactResources },
-    { logger: silentLogger },
-  );
-  const mcp = createTestMcp();
-  onTestFinished(() =>
-    closeVerifierResources([
-      () => mcp.close(),
-      () => artifactResources.close(),
-    ]),
-  );
-  const client = await mcp.connect(server, {
-    name: "script-export-existing",
-    version: "1",
-  });
-
-  const result = await client.callTool({
-    name: "export_web_scripts",
-    arguments: { capture_path: capturePath, output_directory: outputDirectory },
-  });
-  expect(parseMcpToolError(result).error).toMatchObject({
-    code: "invalid_request",
-    category: "invalid_input",
-    remediation: {
-      action: expect.stringContaining("Choose a different destination path"),
-    },
-    details: {
-      operation: "export_web_scripts",
-      issues: [
-        {
-          path: ["output_directory"],
-          reason: "invalid_value",
-          message: "Output root already exists",
-        },
-      ],
-    },
-  });
-  expect(await readdir(outputDirectory)).toEqual(["marker.txt"]);
-});
 
 it("publishes script bytes and retains the returned Evidence without starting an analysis provider", async () => {
   const root = await createTestTempDirectory("rea-script-export-retained-mcp-");

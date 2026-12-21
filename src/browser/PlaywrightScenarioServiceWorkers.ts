@@ -11,7 +11,7 @@ import {
   AnalysisTimeoutError,
   OwnerCancellation,
 } from "../domain/analysisErrorCore.js";
-import { browserObservationEndpointSchema } from "../domain/browserObservation.js";
+import type { BrowserObservationEndpoint } from "../domain/browserObservation.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
 import { isCdpSessionGoneRejection } from "./CdpCommandRejection.js";
 import { CdpTargetSessionOwner } from "./CdpTargetSessionOwner.js";
@@ -79,7 +79,7 @@ export class PlaywrightScenarioServiceWorkers {
 
   constructor(
     private readonly page: Pick<Page, "frames" | "isClosed" | "mainFrame">,
-    private readonly endpoint: string,
+    private readonly endpoint: BrowserObservationEndpoint,
     private readonly targetId: string,
     private readonly commandTimeoutMs: number = selectedCdpCommandTimeoutMs(
       undefined,
@@ -101,15 +101,11 @@ export class PlaywrightScenarioServiceWorkers {
       OPERATION,
       this.#setup.signal,
       (signal) =>
-        openCdpEndpoint(
-          browserObservationEndpointSchema.parse(this.endpoint),
-          OPERATION,
-          {
-            signal,
-            owner: this.#transportOwner,
-            commandTimeoutMs: this.commandTimeoutMs,
-          },
-        ),
+        openCdpEndpoint(this.endpoint, OPERATION, {
+          signal,
+          owner: this.#transportOwner,
+          commandTimeoutMs: this.commandTimeoutMs,
+        }),
     );
     let target: CdpEndpointTarget;
     try {

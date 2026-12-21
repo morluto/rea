@@ -342,10 +342,6 @@ inline std::optional<BoundaryFailure> queryLaunchTime(HANDLE process,
   return std::nullopt;
 }
 
-// Verify that `process` is alive, matches optional `expectedLaunchTime`, and
-// its live MEM_IMAGE backing section matches the pinned `executable` + `sha256`
-// (or matches a previously verified `expectedMappedNtPath` when `expectedLaunchTime`
-// and `expectedMappedNtPath` are both already established for subsequent samples).
 inline std::optional<BoundaryFailure> verifyTargetExecutableIdentity(
     HANDLE process, const std::wstring& executable, const std::string& sha256,
     const std::optional<double>& expectedLaunchTime,
@@ -398,9 +394,6 @@ inline std::optional<BoundaryFailure> verifyTargetExecutableIdentity(
         "Cannot query live mapped backing file of the selected process image"};
   }
 
-  // Fast re-verification path for subsequent intervals of an already pinned process:
-  // launch_time proves no PID reuse and mapped NT path proves the live MEM_IMAGE
-  // backing file was not renamed or relocated.
   if (expectedLaunchTime.has_value() && expectedMappedNtPath.has_value() &&
       !expectedMappedNtPath->empty()) {
     if (!sameNtPath(*mappedNtPathBefore.value, *expectedMappedNtPath)) {
@@ -413,9 +406,6 @@ inline std::optional<BoundaryFailure> verifyTargetExecutableIdentity(
     return std::nullopt;
   }
 
-  // Full backing-file verification: pin the active target file with FILE_SHARE_READ
-  // only, verify canonical NT path + volume/file ID + PE header + SHA-256, and
-  // re-confirm the live mapped path after hashing.
   const std::wstring normalizedTarget = ordinaryDriveSeparators(executable);
   Handle targetFile(CreateFileW(
       normalizedTarget.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
@@ -503,6 +493,6 @@ inline std::optional<BoundaryFailure> verifyTargetExecutableIdentity(
   return std::nullopt;
 }
 
-}  // namespace process_identity
+}
 
-}  // namespace rea
+}

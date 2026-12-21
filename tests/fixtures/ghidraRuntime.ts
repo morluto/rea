@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { ok } from "../../src/domain/result.js";
+import type { GhidraLaunchSession } from "../../src/ghidra/GhidraLauncher.js";
 
 import { PrivateRuntimeRoot } from "../../src/process/PrivateRuntimeRoot.js";
 import type { ProcessCleanupResult } from "../../src/process/ProcessOwnership.js";
@@ -45,4 +49,32 @@ export const publishGhidraTestEndpoint = async (
   if (cleanup?.cleaned !== true)
     throw new Error("Endpoint fixture process cleanup was not verified");
   return path;
+};
+
+export const launchOwnedGhidraFixture = async (launch: GhidraLaunchSession) => {
+  const projectRoot = join(launch.runtimeRoot, "project");
+  await mkdir(projectRoot);
+  const child = await spawnOwnedProviderProcess({
+    command: process.execPath,
+    arguments: [fileURLToPath(new URL("./fakeGhidra.mjs", import.meta.url))],
+    runId: launch.runId,
+    env: {
+      REA_GHIDRA_FIXTURE_CONFIG: JSON.stringify({
+        endpointPath: launch.endpointPath,
+        token: launch.token,
+        runId: launch.runId,
+        providerVersion: launch.providerVersion,
+        profileDigest: launch.profileDigest,
+        targetSha256: launch.targetSha256,
+        transport: launch.transport,
+      }),
+    },
+  });
+  return ok({
+    ...child,
+    ownsProcessLifetime: true as const,
+    projectRoot,
+    ghidraLogPath: join(launch.runtimeRoot, "ghidra.log"),
+    scriptLogPath: join(launch.runtimeRoot, "script.log"),
+  });
 };

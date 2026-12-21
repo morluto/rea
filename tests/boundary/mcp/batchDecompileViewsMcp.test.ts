@@ -68,7 +68,7 @@ const provider = (calls: { count: number }, bodies: typeof BODIES) =>
       return Promise.resolve(
         entry === undefined
           ? err(
-              new GhidraSessionError(
+              GhidraSessionError.create(
                 "remote",
                 `no function: ${selector}`,
                 {},
@@ -81,7 +81,7 @@ const provider = (calls: { count: number }, bodies: typeof BODIES) =>
     if (operation === "address_name")
       return Promise.resolve(
         input.address === "0x405000"
-          ? err(new GhidraSessionError("remote", "label lookup failed"))
+          ? err(GhidraSessionError.create("remote", "label lookup failed"))
           : ok(LABELS[String(input.address)] ?? null),
       );
     if (operation === "procedure_pseudo_code") {
@@ -252,7 +252,7 @@ it.each(["compact"] as const)(
       kind: "summary",
       parent_operation: "batch_decompile",
       summary: {
-        batch: { total: 6, succeeded: 4, failed: 2 },
+        batch: { total: 6, succeeded: 4, failed: 2, remaining: 0 },
         source_provider: parent.provider,
         source_analysis_profile_digest: parent.analysis_profile?.digest,
         decompiling_provider: {
@@ -291,7 +291,7 @@ it.each(["compact"] as const)(
     expect(JSON.stringify(index.items)).not.toContain("int main");
     expect(index).toMatchObject({
       unknowns: summary.unknowns,
-      batch: { total: 6, succeeded: 4, failed: 2 },
+      batch: { total: 6, succeeded: 4, failed: 2, remaining: 0 },
       coverage: { total: 6, exhausted: true },
     });
     expect(index.items).toMatchObject([
@@ -710,7 +710,47 @@ it("keeps the caller's own source when a page cannot fit, without retaining its 
   const inline = { kind: "inline", evidence: parent };
   const overflowed = await inspect(inline, withBodies);
   expect(parseMcpToolError(overflowed).error.code).toBe("resource_constraint");
-  expect(continuationOf(overflowed)).toBeUndefined();
+  const paging = z
+    .object({
+      name: z.literal("inspect_analysis_view"),
+      arguments: z.object({
+        source: z.object({
+          kind: z.literal("retained-evidence"),
+          evidence_id: z.string(),
+        }),
+        view: z.object({
+          kind: z.literal("evidence-json"),
+          offset: z.literal(0),
+        }),
+        retain_page: z.literal(false),
+      }),
+    })
+    .parse(continuationOf(overflowed));
+  const viewId = paging.arguments.source.evidence_id;
+  const recorded = parseEvidence(session.evidenceById(viewId));
+  expect(viewOf(recorded)).toMatchObject({
+    kind: "batch-decompile",
+    parent_evidence_id: parent.evidence_id,
+  });
+  const first = await client.callTool({
+    ...paging,
+    arguments: {
+      ...paging.arguments,
+      view: { ...paging.arguments.view, limit: 4096 },
+    },
+  });
+  expect(first.isError, JSON.stringify(first.content).slice(0, 1000)).not.toBe(
+    true,
+  );
+  const page = parseEvidence(first.structuredContent);
+  const json = analysisViewResultSchema.parse(page.normalized_result);
+  if (json.kind !== "evidence-json") throw new Error("Expected a JSON page");
+  expect(json.parent_evidence_id).toBe(viewId);
+  expect(json.text.length).toBeGreaterThan(0);
+  expect(json.text).toBe(JSON.stringify(recorded).slice(0, json.text.length));
+  expect(session.hasEvidence(page.evidence_id)).toBe(false);
+
+  expect(session.hasEvidence(parent.evidence_id)).toBe(false);
 
   const unretained = createServer(
     {
@@ -738,6 +778,18 @@ it("keeps the caller's own source when a page cannot fit, without retaining its 
   });
   await unretained.connect(serverTransport);
   await fixedClient.connect(clientTransport);
+  const inlineWithoutRetention = await fixedClient.callTool({
+    name: "inspect_analysis_view",
+    arguments: {
+      source: inline,
+      view: { kind: "batch-decompile", ...withBodies },
+    },
+  });
+  expect(parseMcpToolError(inlineWithoutRetention).error.code).toBe(
+    "resource_constraint",
+  );
+  expect(continuationOf(inlineWithoutRetention)).toBeUndefined();
+
   const noRecorder = continuationOf(
     await fixedClient.callTool({
       name: "inspect_analysis_view",
@@ -802,7 +854,7 @@ it("delivers no summary without retention, on a ledger failure or after cancella
     execute: (operation, input) =>
       Promise.resolve(
         operation === "procedure_pseudo_code"
-          ? err(new GhidraSessionError("cancelled", "Decompile cancelled"))
+          ? err(GhidraSessionError.create("cancelled", "Decompile cancelled"))
           : ok(ghidraFixtureResult(operation, input)),
       ),
   });
@@ -829,7 +881,7 @@ it("binds views to their parent and each page to its own collection", async () =
     ).evidence,
   );
   expect(summary.summary).toMatchObject({
-    batch: { total: 1, succeeded: 1, failed: 0 },
+    batch: { total: 1, succeeded: 1, failed: 0, remaining: 0 },
     procedures: { distinct_resolved: 1, unknown_identity: 0 },
   });
   expect(
@@ -918,6 +970,10 @@ it("binds views to their parent and each page to its own collection", async () =
     artifact: null,
     decompiling_provider: null,
     source_analysis_profile_digest: null,
+    batch: { total: 1, succeeded: 1, failed: 0, remaining: null },
+    unknowns: expect.arrayContaining([
+      "Older batch Evidence does not record how many requested addresses remained; total is the stored count.",
+    ]),
   });
   const historicalEmpty = createEvidence(
     unknownTarget("not-observed"),
@@ -925,7 +981,7 @@ it("binds views to their parent and each page to its own collection", async () =
     {
       operation: "batch_decompile",
       parameters: {},
-      result: { items: [], total: 0, succeeded: 0, failed: 0 },
+      result: { items: [], total: 0, succeeded: 0, failed: 0, remaining: 0 },
       predicateType: "rea.analysis",
       confidence: "derived",
       authority: "shipped-artifact",
@@ -937,10 +993,21 @@ it("binds views to their parent and each page to its own collection", async () =
   );
   expect(viewOf(parseEvidence(emptySummary.structuredContent))).toMatchObject({
     summary: {
-      batch: { total: 0, succeeded: 0, failed: 0 },
+      batch: { total: 0, succeeded: 0, failed: 0, remaining: 0 },
       procedures: { distinct_resolved: 0, unknown_identity: 0 },
       pseudocode: { code_units: 0, largest: null },
     },
+  });
+  const partialItems = await inline("rea.analysis", {
+    ...valid,
+    total: 3,
+    remaining: 2,
+  });
+  expect(viewOf(parseEvidence(partialItems.structuredContent))).toMatchObject({
+    batch: { total: 3, succeeded: 1, failed: 0, remaining: 2 },
+    unknowns: expect.arrayContaining([
+      "2 of 3 requested addresses have no retained item result because the batch stopped; this Evidence covers only the 1 retained items.",
+    ]),
   });
   const emptyItems = await inline("rea.analysis", {
     items: [],
@@ -984,7 +1051,7 @@ it.each([
       {
         operation: "batch_decompile",
         parameters: {},
-        result: { items, total: 3, succeeded: 3, failed: 0 },
+        result: { items, total: 3, succeeded: 3, failed: 0, remaining: 0 },
         predicateType: "rea.analysis",
         confidence: "derived",
         authority: "shipped-artifact",
@@ -1077,7 +1144,7 @@ it("visits only selected indices while continuing byte-limited batch pages", asy
     {
       operation: "batch_decompile",
       parameters: {},
-      result: { items, total: 100, succeeded: 100, failed: 0 },
+      result: { items, total: 100, succeeded: 100, failed: 0, remaining: 0 },
       predicateType: "rea.analysis",
       confidence: "derived",
       authority: "shipped-artifact",

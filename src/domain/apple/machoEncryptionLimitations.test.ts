@@ -5,7 +5,11 @@ import {
   encryptedUniversalMacho,
   plaintextBesideEncryptedSlice,
 } from "./machoEncryption.fixture.js";
-import { machoTargetEncryptionLimitations } from "./machoEncryptionLimitations.js";
+import {
+  machoProgramKeepsDeclaredAddresses,
+  machoTargetEncryptionLimitations,
+} from "./machoEncryptionLimitations.js";
+import type { BinaryTarget } from "../binaryTargetTypes.js";
 
 const limitations = (
   image: Buffer,
@@ -67,6 +71,56 @@ describe("encryption limitations of a selected universal slice", () => {
   });
 });
 
+describe("programs that keep a Mach-O slice's declared addresses", () => {
+  const thin: BinaryTarget = {
+    path: "/tmp/App",
+    sha256: "a".repeat(64),
+    kind: "executable",
+    format: "mach-o",
+    architecture: "arm64",
+    availableArchitectures: ["arm64"],
+  };
+
+  it("holds only for REA's thin image of a Mach-O slice", () => {
+    expect(
+      machoProgramKeepsDeclaredAddresses(thin, { kind: "rea-thin-image" }),
+    ).toBe(true);
+    expect(
+      machoProgramKeepsDeclaredAddresses(thin, {
+        kind: "rea-thin-image-unverified-base",
+        engine: "Engine",
+      }),
+    ).toBe(false);
+    expect(
+      machoProgramKeepsDeclaredAddresses(thin, {
+        kind: "rea-universal-container",
+        engine: "Engine",
+      }),
+    ).toBe(false);
+    expect(
+      machoProgramKeepsDeclaredAddresses(thin, {
+        kind: "other-program",
+        reason: "caller project",
+      }),
+    ).toBe(false);
+  });
+
+  it("makes no claim for a target that has no Mach-O slice", () => {
+    expect(
+      machoProgramKeepsDeclaredAddresses(
+        {
+          path: "/tmp/app",
+          sha256: "a".repeat(64),
+          kind: "executable",
+          format: "elf",
+          architecture: "x86_64",
+          availableArchitectures: ["x86_64"],
+        },
+        { kind: "rea-thin-image" },
+      ),
+    ).toBe(false);
+  });
+});
 const manySectionMacho = (sections: number): Buffer => {
   const image = Buffer.alloc(0x80000);
   const segmentSize = 72 + 80 * sections;

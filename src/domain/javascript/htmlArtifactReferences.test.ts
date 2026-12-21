@@ -129,6 +129,42 @@ it.each([
   ).toBe(expected);
 });
 
+it.each([
+  [
+    "https://fixture:placeholder@cdn.example.test:443/app.js?v=1#main",
+    "https://cdn.example.test:443/app.js?v=1#main",
+  ],
+  [
+    "http://fixture@cdn.example.test:80/app.js",
+    "http://cdn.example.test:80/app.js",
+  ],
+  [
+    " //fixture:placeholder@cdn.example.test/app.js",
+    " //cdn.example.test/app.js",
+  ],
+  [
+    "//fixture:placeholder@cdn.&#9;example.test/app.js",
+    "//cdn.example.test/app.js",
+  ],
+  [
+    "https://fixture:placeholder@cdn.&#9;example.test:443/a/../app.js?v=1#main",
+    "https://cdn.example.test:443/a/../app.js?v=1#main",
+  ],
+  ["assets/app@2x.js", "assets/app@2x.js"],
+  ["assets/app&#9;@2x.js", "assets/app\t@2x.js"],
+])("removes only URL userinfo from script and base URL %s", (url, expected) => {
+  const [script] = htmlArtifactReferences(
+    `<base href="${url.replace("app.js", "")}"><script src="${url}"></script>`,
+  ).scripts;
+  expect(script?.scriptPath).toBe(expected);
+  expect(script?.baseHref).toBe(expected.replace("app.js", ""));
+  const page = "https://page.example.test/index.html";
+  const declared = new URL(url.replaceAll("&#9;", "\t"), page);
+  declared.username = "";
+  declared.password = "";
+  expect(new URL(expected, page).href).toBe(declared.href);
+});
+
 it("ignores a base href that follows every script", () => {
   const text =
     '<script src="one.js"></script><script src="two.js"></script><base href="assets/">';

@@ -149,6 +149,24 @@ export const measuredHeapConstraint = (
     },
   );
 
+export const UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION = {
+  code: "unreadable_output",
+  category: "execution_failure",
+  retry: "never",
+} as const;
+
+export const REVIEW_UNREADABLE_ANALYSIS_OUTPUT =
+  "Review the reported details and any captured provider output. Correct the cause before retrying.";
+
+export const ANALYSIS_CANCELLED_CLASSIFICATION = {
+  code: "cancelled",
+  category: "cancelled",
+  retry: "same_call",
+} as const;
+
+export const RESTART_CANCELLED_ANALYSIS =
+  "Start the analysis again when ready.";
+
 const resourceConstraintRecoveryFrom = (
   options: ResourceConstraintRecovery | undefined,
 ): ResourceConstraintRecovery => {
@@ -376,6 +394,13 @@ export type ResourceConstraintRecovery =
 
 export class AnalysisProtocolError extends AnalysisError {
   readonly _tag = "AnalysisProtocolError";
+
+  override ownPresentation() {
+    return {
+      ...UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION,
+      remediation: REVIEW_UNREADABLE_ANALYSIS_OUTPUT,
+    };
+  }
 }
 
 export type AnalysisInputErrorOptions = AnalysisErrorOptions &
@@ -467,6 +492,16 @@ export class AnalysisOutputError extends AnalysisError {
     this.remediationAction = options?.remediationAction;
     this.cleanupOnly = options?.cleanupOnly ?? false;
   }
+
+  override ownPresentation() {
+    return {
+      ...UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION,
+      remediation:
+        this.remediationAction ??
+        this.userMessage ??
+        REVIEW_UNREADABLE_ANALYSIS_OUTPUT,
+    };
+  }
 }
 
 export class AnalysisCapabilityUnavailableError extends AnalysisError {
@@ -522,6 +557,13 @@ export class AnalysisCancelledError extends AnalysisError {
   ) {
     super(`Analysis operation was cancelled: ${operation}`, options);
     this.userMessage = options?.userMessage;
+  }
+
+  override ownPresentation() {
+    return {
+      ...ANALYSIS_CANCELLED_CLASSIFICATION,
+      remediation: this.userMessage ?? RESTART_CANCELLED_ANALYSIS,
+    };
   }
 }
 

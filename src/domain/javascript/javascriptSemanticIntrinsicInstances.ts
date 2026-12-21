@@ -106,31 +106,58 @@ export const isIntrinsicInstanceMethodCall = (
   return index === undefined && seen.size > 0 ? undefined : true;
 };
 
-const KEYED_COLLECTION_LOOKUPS: readonly JavaScriptIntrinsicInstanceMethods[] =
+const KEYED_COLLECTION_ENTRY_CALLS: readonly JavaScriptIntrinsicInstanceMethods[] =
   [
     {
       constructor: "Map",
-      methods: ["get", "delete"],
+      methods: ["get", "has", "delete"],
       constructionHooks: ["set"],
     },
     {
       constructor: "WeakMap",
-      methods: ["get", "delete"],
+      methods: ["get", "has", "delete"],
       constructionHooks: ["set"],
     },
-    { constructor: "Set", methods: ["delete"], constructionHooks: ["add"] },
-    { constructor: "WeakSet", methods: ["delete"], constructionHooks: ["add"] },
-    { constructor: "Headers", methods: ["get", "delete"] },
-    { constructor: "URLSearchParams", methods: ["get", "delete"] },
-    { constructor: "FormData", methods: ["get", "delete"] },
+    {
+      constructor: "Set",
+      methods: ["has", "delete"],
+      constructionHooks: ["add"],
+    },
+    {
+      constructor: "WeakSet",
+      methods: ["has", "delete"],
+      constructionHooks: ["add"],
+    },
+    {
+      constructor: "Headers",
+      methods: ["append", "delete", "get", "has", "set"],
+    },
+    {
+      constructor: "URLSearchParams",
+      methods: ["append", "delete", "get", "getAll", "has", "set"],
+    },
+    {
+      constructor: "FormData",
+      methods: ["append", "delete", "get", "getAll", "has", "set"],
+    },
   ];
 
-export const isIntrinsicKeyedCollectionLookup = (
+const KEYED_COLLECTION_LOOKUPS = KEYED_COLLECTION_ENTRY_CALLS.map(
+  (intrinsic) => ({
+    ...intrinsic,
+    methods: intrinsic.methods.filter(
+      (method) => method === "get" || method === "delete",
+    ),
+  }),
+);
+
+const intrinsicKeyedCollectionCall = (
+  intrinsics: readonly JavaScriptIntrinsicInstanceMethods[],
   node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
   bindings: JavaScriptSemanticAnalysisState,
   index?: Pick<JavaScriptBindingIndex, "mayObserve">,
 ): boolean | undefined => {
-  for (const intrinsic of KEYED_COLLECTION_LOOKUPS) {
+  for (const intrinsic of intrinsics) {
     const proof = isIntrinsicInstanceMethodCall(
       node,
       bindings,
@@ -141,3 +168,22 @@ export const isIntrinsicKeyedCollectionLookup = (
   }
   return false;
 };
+
+export const isIntrinsicKeyedCollectionLookup = (
+  node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
+  bindings: JavaScriptSemanticAnalysisState,
+  index?: Pick<JavaScriptBindingIndex, "mayObserve">,
+): boolean | undefined =>
+  intrinsicKeyedCollectionCall(KEYED_COLLECTION_LOOKUPS, node, bindings, index);
+
+export const isIntrinsicKeyedCollectionEntryCall = (
+  node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
+  bindings: JavaScriptSemanticAnalysisState,
+  index?: Pick<JavaScriptBindingIndex, "mayObserve">,
+): boolean | undefined =>
+  intrinsicKeyedCollectionCall(
+    KEYED_COLLECTION_ENTRY_CALLS,
+    node,
+    bindings,
+    index,
+  );

@@ -12,7 +12,7 @@ const workflowRevisions = new Map<AnalysisOperation | undefined, number>([
   ["get_call_graph", 3],
   ["trace_native_values", 3],
   ["trace_call_path", 2],
-  ["inspect_native_dispatch_metadata", 3],
+  ["inspect_native_dispatch_metadata", 4],
 ]);
 
 export const workflowAnalysisProfile = (

@@ -43,7 +43,6 @@ const fixture = await VerifierFixture.open({
 const workspace = fixture.path;
 const evidenceRoot = join(workspace, "evidence");
 const referenceRoot = join(workspace, "reference-source");
-let tarball;
 let mcpStartup;
 let mcpModuleLoading;
 let update;
@@ -95,9 +94,9 @@ await withVerifierCleanup(async () => {
   repositorySkill = await runStage("repository skill", () =>
     verifyRepositorySkill({ commands, root, workspace }),
   );
-  ({ tarball } = await runStage("package archive", () =>
+  const { tarball, installSpec } = await runStage("package archive", () =>
     verifyPackagePack({ commands, root, workspace }),
-  ));
+  );
   const environmentData = await runStage("package environment", () =>
     verifyPackageEnvironment({
       root,
@@ -109,7 +108,7 @@ await withVerifierCleanup(async () => {
   const { cli, packageRunnerCli } = await runStage("package install", () =>
     verifyPackageInstall({
       commands,
-      tarball,
+      installSpec,
       prefix: environmentData.prefix,
       workspace,
       environment: environmentData.environment,

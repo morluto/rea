@@ -1559,7 +1559,7 @@ describe("Ghidra startup configuration", () => {
             start: () =>
               Promise.resolve(
                 err(
-                  new GhidraSessionError(
+                  GhidraSessionError.create(
                     "timeout",
                     "Startup deadline elapsed",
                     {},
@@ -1975,7 +1975,7 @@ describe("Ghidra result projection", () => {
         callTool: () =>
           Promise.resolve(
             err(
-              new GhidraSessionError(
+              GhidraSessionError.create(
                 "remote",
                 "Fixture remote failure",
                 { remote_code: code },
@@ -2003,7 +2003,7 @@ describe("Ghidra result projection", () => {
       callTool: () =>
         Promise.resolve(
           err(
-            new GhidraSessionError(
+            GhidraSessionError.create(
               "remote",
               message,
               {},
@@ -2036,7 +2036,7 @@ describe("Ghidra result projection", () => {
       callTool: () =>
         Promise.resolve(
           err(
-            new GhidraSessionError(
+            GhidraSessionError.create(
               "remote",
               "Fixture decompiler interruption",
               { remote_code: code },
@@ -2081,7 +2081,7 @@ const remoteFailure = (remoteCode: string, message: string, cause?: unknown) =>
     callTool: () =>
       Promise.resolve(
         err(
-          new GhidraSessionError(
+          GhidraSessionError.create(
             "remote",
             message,
             { remote_code: remoteCode },
@@ -2194,7 +2194,7 @@ describe("Ghidra procedure lookup projection", () => {
           }),
         callTool: async () =>
           err(
-            new GhidraSessionError(
+            GhidraSessionError.create(
               "remote",
               message,
               {},
@@ -2271,7 +2271,7 @@ const missingMachoMain = async (options: {
             return ok(options.observedEntry ?? "0x100000460");
         }
         return err(
-          new GhidraSessionError(
+          GhidraSessionError.create(
             "remote",
             message,
             { remote_code: remoteCode },
@@ -2325,7 +2325,7 @@ const missingMachoMain = async (options: {
   }
 };
 
-const machoAddressLimitations = async (
+const machoAddressExecution = async (
   image: Buffer,
   project?: {
     readonly session: GhidraSessionInfo;
@@ -2368,10 +2368,45 @@ const machoAddressLimitations = async (
       procedure: "0x100000460",
     });
     if (!result.ok) throw result.error;
-    return result.value.limitations;
+    return result.value;
   } finally {
     await client.close();
   }
+};
+
+const machoAddressLimitations = async (
+  ...args: Parameters<typeof machoAddressExecution>
+) => (await machoAddressExecution(...args)).limitations;
+
+const selectedProject = async () => {
+  const root = await createTestTempDirectory("rea-encrypted-project-");
+  await mkdir(join(root, "selected.rep"));
+  await writeFile(join(root, "selected.gpr"), "marker");
+  return {
+    session: {
+      ...sessionInfo(),
+      read_only: true,
+      existing_project: true as const,
+      analysis_complete: null,
+      capabilities: GHIDRA_SESSION_CAPABILITIES.filter(
+        (name) => !GHIDRA_MUTATING_OPERATIONS.has(name),
+      ),
+    },
+    environment: { REA_GHIDRA_PROJECT_PATH: join(root, "selected.gpr") },
+  };
+};
+
+const encryptedUniversalTarget: BinaryTarget = {
+  path: "/tmp/fixture",
+  sha256: "a".repeat(64),
+  kind: "executable",
+  format: "mach-o-universal",
+  architecture: "arm64",
+  availableArchitectures: ["arm64"],
+  universalSlice: {
+    offset: ENCRYPTED_UNIVERSAL_SLICE_OFFSET,
+    size: 0x8000,
+  },
 };
 
 describe("Ghidra results on an encrypted Mach-O slice", () => {
@@ -2387,21 +2422,10 @@ describe("Ghidra results on an encrypted Mach-O slice", () => {
   });
 
   it("leaves a selected project's ciphertext addresses unknown", async () => {
-    const root = await createTestTempDirectory("rea-encrypted-project-");
-    await mkdir(join(root, "selected.rep"));
-    await writeFile(join(root, "selected.gpr"), "marker");
-    const limitations = await machoAddressLimitations(encryptedMacho(1), {
-      session: {
-        ...sessionInfo(),
-        read_only: true,
-        existing_project: true as const,
-        analysis_complete: null,
-        capabilities: GHIDRA_SESSION_CAPABILITIES.filter(
-          (name) => !GHIDRA_MUTATING_OPERATIONS.has(name),
-        ),
-      },
-      environment: { REA_GHIDRA_PROJECT_PATH: join(root, "selected.gpr") },
-    });
+    const limitations = await machoAddressLimitations(
+      encryptedMacho(1),
+      await selectedProject(),
+    );
     const notes = limitations.join("\n");
     expect(notes).toContain("are ciphertext (cryptid 1);");
     expect(notes).not.toContain("0x100004000");
@@ -2414,18 +2438,7 @@ describe("Ghidra results on an encrypted Mach-O slice", () => {
     const limitations = await machoAddressLimitations(
       encryptedUniversalMacho(1),
       undefined,
-      {
-        path: "/tmp/fixture",
-        sha256: "a".repeat(64),
-        kind: "executable",
-        format: "mach-o-universal",
-        architecture: "arm64",
-        availableArchitectures: ["arm64"],
-        universalSlice: {
-          offset: ENCRYPTED_UNIVERSAL_SLICE_OFFSET,
-          size: 0x8000,
-        },
-      },
+      encryptedUniversalTarget,
     );
     const notes = limitations.join("\n");
     expect(notes).toContain(
@@ -2443,6 +2456,29 @@ describe("Ghidra results on an encrypted Mach-O slice", () => {
   });
 });
 
+describe("Ghidra program addresses on a thin Mach-O", () => {
+  it("states that a fresh import keeps the image's declared addresses", async () => {
+    const execution = await machoAddressExecution(encryptedMacho(0));
+    expect(execution.imageDeclaredAddresses).toBe(true);
+  });
+
+  it("does not claim declared addresses for a selected project, which may be rebased", async () => {
+    const execution = await machoAddressExecution(
+      encryptedMacho(0),
+      await selectedProject(),
+    );
+    expect(execution.imageDeclaredAddresses).toBeUndefined();
+  });
+
+  it("does not claim declared addresses when Ghidra selects the slice from a universal file", async () => {
+    const execution = await machoAddressExecution(
+      encryptedUniversalMacho(0),
+      undefined,
+      encryptedUniversalTarget,
+    );
+    expect(execution.imageDeclaredAddresses).toBeUndefined();
+  });
+});
 /** A Mach-O session whose encryption reads follow `reads` in order, then succeed. */
 const encryptionReadSession = async (
   reads: (() => Promise<GhidraSessionError | undefined>)[],
@@ -2497,7 +2533,7 @@ describe("Ghidra encryption reads that do not complete", () => {
     const reason = new Error("controlled caller cancellation");
     const { client, counts } = await encryptionReadSession([
       async () =>
-        new GhidraSessionError(
+        GhidraSessionError.create(
           "cancelled",
           "Ghidra target snapshot read or finalization did not complete",
           {},
@@ -2530,7 +2566,7 @@ describe("Ghidra encryption reads that do not complete", () => {
     onTestFinished(() => lease.release());
     const { client, counts } = await encryptionReadSession([
       async () =>
-        new GhidraSessionError(
+        GhidraSessionError.create(
           "cancelled",
           "Ghidra target snapshot read or finalization did not complete",
           {},
@@ -2555,7 +2591,7 @@ describe("Ghidra encryption reads that do not complete", () => {
   it("keeps an unreadable slice's unknown status without reading it again", async () => {
     const { client, counts } = await encryptionReadSession([
       async () =>
-        new GhidraSessionError(
+        GhidraSessionError.create(
           "protocol",
           "Ghidra target snapshot read or finalization did not complete",
         ),
@@ -2724,7 +2760,7 @@ describe("Ghidra advisory entry observation failures", () => {
     const { projected, snapshot } = await missingMachoMain({
       target: executableTarget("mach-o", "arm64"),
       selector: "main",
-      snapshotFailure: new GhidraSessionError(
+      snapshotFailure: GhidraSessionError.create(
         "protocol",
         "Ghidra target snapshot read or finalization did not complete",
       ),
@@ -2751,10 +2787,17 @@ describe("Ghidra advisory entry observation failures", () => {
       ]);
       lease.bindCleanupError(cleanup);
       onTestFinished(() => lease.release());
-      const failure = new GhidraSessionError(
+      const retained = new ProviderCleanupError(
+        "ghidra",
+        ["controlled advisory cleanup"],
+        { reason: "controlled advisory close failure" },
+      );
+      const failure = GhidraSessionError.create(
         "protocol",
         "Ghidra entry observation finalization did not complete",
-      ).withCleanupFailure(cleanup);
+      )
+        .withCleanupFailure(cleanup)
+        .bindCleanupDependencies([retained]);
       const { error, snapshot } = await missingMachoMain({
         target: executableTarget("mach-o", "arm64"),
         selector: "main",
@@ -2766,6 +2809,7 @@ describe("Ghidra advisory entry observation failures", () => {
       expect(error.cleanupIncomplete).toBe(true);
       expect(error.cleanupResources).toEqual([
         "controlled snapshot descriptor",
+        "controlled advisory cleanup",
       ]);
       const primary = error.cleanupPrimary;
       if (primary === undefined) throw new Error("Expected a cleanup primary");
@@ -2777,6 +2821,9 @@ describe("Ghidra advisory entry observation failures", () => {
       expect(projected.remediation.action).toContain("search_procedures");
       expect(projected.remediation.action).not.toContain("LC_MAIN");
       await lease.release();
+      expect(error.cleanupIncomplete).toBe(true);
+      expect(error.cleanupResources).toEqual(["controlled advisory cleanup"]);
+      releaseOwnedCleanup(retained);
       expect(error.cleanupIncomplete).toBe(false);
     },
   );
@@ -3260,7 +3307,7 @@ it("preserves a bridge request limit when reattributing a Ghidra session failure
     callTool: () =>
       Promise.resolve(
         err(
-          new GhidraSessionError(
+          GhidraSessionError.create(
             "protocol",
             "Bridge request refused",
             {},
@@ -3298,7 +3345,7 @@ const decompileDeadline = async (
   }
   const code = "decompile_timed_out";
   const message = `Ghidra decompilation of 0x401000 exceeded the ${String(seconds)}-second configured decompilation limit`;
-  const observed = new GhidraSessionError(
+  const observed = GhidraSessionError.create(
     "remote",
     message,
     { remote_code: code },
@@ -3478,7 +3525,7 @@ describe("Ghidra failures during cancellation cleanup", () => {
       const cleanup = new ProviderCleanupError("ghidra", ["owned session"], {
         reason: "Fixture cleanup still needs retry",
       });
-      const observed = new GhidraSessionError(
+      const observed = GhidraSessionError.create(
         "remote",
         message,
         { remote_code: remoteCode },
@@ -3705,7 +3752,7 @@ describe("Ghidra measured raw load-image projection", () => {
             controller.abort();
             return Promise.resolve(
               err(
-                new GhidraSessionError(
+                GhidraSessionError.create(
                   "cancelled",
                   "Snapshot hashing cancelled",
                 ),
@@ -4261,7 +4308,7 @@ it("retries a failed NativeAOT snapshot read without retaining a failed derivati
       return Promise.resolve(
         snapshotReads === 1
           ? err(
-              new GhidraSessionError(
+              GhidraSessionError.create(
                 "process",
                 "temporary snapshot read failure",
               ),
@@ -4351,7 +4398,7 @@ it.each(["captured", "cancelled-with-facts"] as const)(
       outcome === "captured"
         ? ok({ kind: "captured", bytes })
         : err(
-            new GhidraSessionError(
+            GhidraSessionError.create(
               "cancelled",
               "Controlled identity stop",
               {},
@@ -4448,7 +4495,7 @@ it("preserves NativeAOT source facts and cleanup when a later caller contradicts
     targetPath: partial.path,
     readSnapshot: async () =>
       err(
-        new GhidraSessionError(
+        GhidraSessionError.create(
           "protocol",
           "Controlled snapshot failure",
           {},
@@ -4571,7 +4618,7 @@ it("joins final NativeAOT waiter cancellation and retains exact producer cleanup
   expect(settled).toBe(false);
   fixture.snapshot.resolve(
     err(
-      new GhidraSessionError(
+      GhidraSessionError.create(
         "cancelled",
         "Controlled snapshot cancelled",
         {},
@@ -4655,7 +4702,7 @@ it.each(["caller", "owner"] as const)(
     await new Promise<void>((resolve) => setImmediate(resolve));
     fixture.snapshot.resolve(
       err(
-        new GhidraSessionError(
+        GhidraSessionError.create(
           "protocol",
           "Controlled independent physical failure",
           { physical_failure: "read rejected" },
@@ -4749,7 +4796,7 @@ it("preserves a draining NativeAOT physical failure before later caller cancella
   );
   fixture.snapshot.resolve(
     err(
-      new GhidraSessionError(
+      GhidraSessionError.create(
         "protocol",
         "Controlled draining physical failure",
       ).withCleanupFailure(cleanup),
@@ -4810,7 +4857,7 @@ it("attributes shared NativeAOT producer failure to each requesting operation", 
   });
   await new Promise<void>((resolve) => setImmediate(resolve));
   fixture.snapshot.resolve(
-    err(new GhidraSessionError("protocol", "Controlled shared failure")),
+    err(GhidraSessionError.create("protocol", "Controlled shared failure")),
   );
   await expect(image).resolves.toMatchObject({
     ok: false,
@@ -5665,7 +5712,7 @@ it("projects Ghidra startup failure and its incomplete cleanup together", async 
   const ghidra = provider(installationHost(), () => ({
     start: async () =>
       err(
-        new GhidraSessionError(
+        GhidraSessionError.create(
           "timeout",
           "Ghidra startup deadline elapsed",
           { failure_kind: "timeout" },
@@ -5714,7 +5761,7 @@ const ghidraTimedOut = async (
     readonly diagnostics?: Readonly<Record<string, JsonValue>>;
   } = {},
 ) => {
-  const failure = new GhidraSessionError(
+  const failure = GhidraSessionError.create(
     "timeout",
     message,
     { failure_kind: "timeout", ...diagnostics },
@@ -5868,7 +5915,7 @@ it.each([
 ] as const)(
   "reports fresh-import %s without blaming project configuration",
   async (code, message) => {
-    const failure = new GhidraSessionError(
+    const failure = GhidraSessionError.create(
       "admission",
       "Identity admission failed",
       {},
@@ -5911,7 +5958,7 @@ it("keeps a refused setting's configuration error through the provider boundary"
       },
     ],
   });
-  const failure = new GhidraSessionError(
+  const failure = GhidraSessionError.create(
     "admission",
     refusal.message,
     {},
@@ -6023,7 +6070,7 @@ describe("Ghidra startup deadline for a finished invocation", () => {
     const ghidra = provider(installationHost(), () => ({
       start: async () =>
         err(
-          new GhidraSessionError(
+          GhidraSessionError.create(
             "timeout",
             "Ghidra startup deadline elapsed",
             { failure_kind: "timeout" },
@@ -6235,7 +6282,7 @@ const startFailure = async (
   const root = await createTestTempDirectory("rea-missing-program-");
   await mkdir(join(root, "selected.rep"));
   await writeFile(join(root, "selected.gpr"), "marker");
-  const failure = new GhidraSessionError(
+  const failure = GhidraSessionError.create(
     "start",
     "Ghidra exited before the bridge was ready",
     {
@@ -6521,7 +6568,7 @@ describe("Ghidra changed project", () => {
     const root = await createTestTempDirectory("rea-changed-project-");
     await mkdir(join(root, "selected.rep"));
     await writeFile(join(root, "selected.gpr"), "marker");
-    const failure = new GhidraSessionError(
+    const failure = GhidraSessionError.create(
       "start",
       "Ghidra headless launch failed",
       { failure_kind: "start" },
@@ -7599,7 +7646,7 @@ describe("Ghidra handshake checks across restart and cleanup", () => {
           controller.abort(reason);
           return signal?.aborted === true
             ? err(
-                new GhidraSessionError(
+                GhidraSessionError.create(
                   "cancelled",
                   "startup cancelled",
                   {},
@@ -7643,7 +7690,7 @@ describe("Ghidra queries after the owned provider is lost", () => {
         calls += 1;
         if (answeredBeforeLoss && calls === 1) return ok(null);
         return err(
-          new GhidraSessionError(
+          GhidraSessionError.create(
             failureKind,
             "Ghidra bridge socket closed",
             { failure_kind: failureKind },
@@ -7734,9 +7781,13 @@ describe("Ghidra queries after the owned provider is lost", () => {
           }),
         callTool: async () =>
           err(
-            new GhidraSessionError("process", "Ghidra bridge socket closed", {
-              failure_kind: "process",
-            }),
+            GhidraSessionError.create(
+              "process",
+              "Ghidra bridge socket closed",
+              {
+                failure_kind: "process",
+              },
+            ),
           ),
         close: async () => ok(null),
         operationHealthSnapshot: () => ({
@@ -7821,7 +7872,7 @@ const projectFailure = async (
     start: async () => ok(sessionInfo()),
     callTool: async () =>
       err(
-        new GhidraSessionError(
+        GhidraSessionError.create(
           kind,
           "Ghidra request failed",
           { failure_kind: kind, ...diagnostics },
@@ -7981,7 +8032,7 @@ describe("Ghidra OOME error projection", () => {
         calls += 1;
         if (calls === 1) return ok(["fixture"]);
         return err(
-          new GhidraSessionError(
+          GhidraSessionError.create(
             "protocol",
             "Ghidra returned an invalid later response",
             {
@@ -9128,7 +9179,7 @@ it.each([
             called.push(operation);
             return operation === "address_name"
               ? ok("fixture")
-              : err(new GhidraSessionError("protocol", "fixture reached"));
+              : err(GhidraSessionError.create("protocol", "fixture reached"));
           },
           close: async () => ok(null),
         };

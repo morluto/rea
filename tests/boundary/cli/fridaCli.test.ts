@@ -10,6 +10,7 @@ import type { FridaInstrumentationPort } from "../../../src/ports/frida/FridaIns
 import { AnalysisCapabilityUnavailableError } from "../../../src/domain/analysisErrorCore.js";
 import { FridaInstrumentationManager } from "../../../src/frida/FridaInstrumentationManager.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+// distinct-adapter: CLI checks one-shot Frida target/script/duration/remote option mapping, selected capture limits, spawn argument forwarding and invalid UTF-8 script-file identity. MCP boundary checks discovery failure remote-address retention without authentication, status summaries with complete retained Evidence and paged process discovery under changing enumeration order.
 
 it.each([
   {
@@ -647,6 +648,54 @@ it("preserves observed devices when CLI provider cleanup fails", async () => {
       },
     },
   });
+});
+
+it("forwards spawn arguments spelled like REA's own flags", async () => {
+  const { calls, provider } = createFridaRecorder();
+  const values = [
+    "--version",
+    "--help",
+    "-h",
+    "--schema",
+    "--json",
+    "--timings",
+    "--update",
+  ];
+  let stdout = "";
+  let exitCode = 0;
+  await createCli({}, undefined, provider).serve(
+    [
+      "instrument-with-frida",
+      "spawn",
+      "fixture-program",
+      "--script",
+      "send(1)",
+      ...values.flatMap((value) => ["--argument", value]),
+      "--duration-ms",
+      "0",
+      "--json",
+    ],
+    {
+      env: {},
+      exit: (code) => {
+        exitCode = code;
+      },
+      stdout: (text) => {
+        stdout += text;
+      },
+    },
+  );
+  expect(exitCode, stdout).toBe(0);
+  expect(JSON.parse(stdout)).toMatchObject({
+    operation: "instrument_with_frida",
+    parameters: { mode: "spawn", argv: values },
+  });
+  expect(calls).toContainEqual(
+    expect.objectContaining({
+      operation: "start",
+      input: expect.objectContaining({ argv: values }),
+    }),
+  );
 });
 
 it.each([

@@ -191,6 +191,29 @@ it("refuses a UBI# file too short to hold the erase-counter header", () => {
   });
 });
 
+it("reports a UBI# file too short for the erase-counter header as truncated", async () => {
+  const header = twoVolumeUbiImage().subarray(0, 64);
+  for (const size of [4, 32, 63]) {
+    const truncated = Buffer.from(header.subarray(0, size));
+    expect(await parse(truncated)).toMatchObject({
+      ok: false,
+      error: {
+        kind: "truncated",
+        failure: {
+          format: "ubi-image",
+          offset: 0,
+          field: "erase-counter",
+          extent: { availableBytes: size, requiredBytes: 64 },
+        },
+      },
+    });
+  }
+  expect(await parse(Buffer.from("NOPE"))).toMatchObject({
+    ok: false,
+    error: { kind: "malformed" },
+  });
+});
+
 it("skips PEBs with a bad EC or VID header CRC and names the limitation", async () => {
   const records = RECORDS;
   const bytes = ubiImage([
@@ -474,6 +497,65 @@ it("normalizes unsafe and duplicate volume names into distinct paths", async () 
     "volumes/a_b",
     "volumes/a_b-1",
   ]);
+});
+
+describe("a volume table copy whose names Linux UBI attach rejects", () => {
+  const slots = ubiVolumeTableSlots();
+  const named = (...names: readonly (string | Buffer)[]) =>
+    ubiVolumeTable(
+      names.map((name, id) => ({
+        id,
+        name: "",
+        nameBytes: Buffer.from(name),
+        type: "dynamic",
+        reservedPebs: 1,
+      })),
+      slots,
+    );
+  const unterminated = () => {
+    const table = named("rootfs");
+    table.writeUInt16BE(5, 14);
+    table.writeUInt32BE(~crc32(table.subarray(0, 168)) >>> 0, 168);
+    return table;
+  };
+
+  it.each([
+    ["an embedded NUL", () => named("a\0b"), "outside the UBI layout"],
+    ["a leading NUL", () => named("\0ab"), "outside the UBI layout"],
+    ["no NUL after name_len", unterminated, "outside the UBI layout"],
+    [
+      "a repeated name",
+      () => named("rootfs", "rootfs"),
+      "records 0 and 1 have the same name",
+    ],
+  ])("refuses a name with %s", async (_case, table, reason) => {
+    const fallback = await image(
+      ubiImage([
+        ...ubiLayoutPebs(RECORDS, {}, [
+          table(),
+          ubiVolumeTable(RECORDS, slots),
+        ]),
+        { kind: "free" },
+      ]),
+    );
+    expect(fallback.volumeTable).toMatchObject({
+      copiesFound: 2,
+      copiesValid: 1,
+      sourceLnum: 1,
+    });
+    expect(fallback.volumes.map((volume) => volume.name)).toEqual(["rootfs"]);
+
+    const none = await parse(
+      ubiImage([
+        ...ubiLayoutPebs(RECORDS, {}, [table(), table()]),
+        { kind: "free" },
+      ]),
+    );
+    expect(none).toMatchObject(
+      malformedResultContaining("no valid volume table"),
+    );
+    expect(none).toMatchObject(malformedResultContaining(reason));
+  });
 });
 
 it("counts missing LEBs from mapped entries when a volume declares billions", async () => {

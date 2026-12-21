@@ -1,8 +1,7 @@
 import { addAbortListener } from "node:events";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { constants } from "node:fs";
-import { access, open, realpath } from "node:fs/promises";
+import { open, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -23,6 +22,7 @@ import {
   withArtifactFileHandle,
   type ArtifactResourceScope,
 } from "../resources/index.js";
+import { isExecutableFileSync } from "../filesystem/regularFileProbe.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import type { ComputerRelease } from "../domain/desktop/computerRelease.js";
 import { AGENTENV_PROVIDER } from "./AgentEnvProviderIdentity.js";
@@ -54,12 +54,6 @@ const unavailable = (operation: string, reason: string, cause?: unknown) =>
     remediationAction: RUNNER_REMEDIATION,
     ...(cause === undefined ? {} : { cause }),
   });
-
-const executable = async (path: string): Promise<boolean> =>
-  access(path, constants.X_OK).then(
-    () => true,
-    () => false,
-  );
 
 const readHead = async (
   path: string,
@@ -112,7 +106,7 @@ export const agentEnvInterpreter = async (
       : []),
     join(dirname(program), "python3"),
   ])
-    if (await executable(candidate)) return candidate;
+    if (isExecutableFileSync(candidate)) return candidate;
   throw unavailable(
     operation,
     `REA_AGENT_ENV_COMMAND ${command} names no Python: its first line names no python interpreter and no python3 sits beside it.`,
