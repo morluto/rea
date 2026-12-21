@@ -424,10 +424,22 @@ prove encryption, and this measure cannot distinguish encrypted from compressed
 data. Small blocks can underestimate entropy; the result is a triage clue.
 
 With `detail` omitted, complete Evidence is returned when it fits the
-[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget);
-a larger result returns the summary instead. `detail: "summary"` always
-returns the summary (the CLI also needs `--evidence_output PATH` to keep the
-complete record), and `detail: "complete"` always returns every block inline.
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+A larger CLI result can omit even the summary. For example, alternate
+256-byte blocks of zeros with blocks containing each byte value once.
+With 128 such pairs, `--block-size 256` and a 4096-byte delivery budget,
+the CLI can save the Evidence but omit the run preview. If the reply
+contains `delivery.next`, save it as `reply.json` and use its source to
+read the first run.
+
+```sh
+rea inspect-analysis-view "$(jq -c '.delivery.next.arguments |
+  .view = {kind:"byte-entropy", collection:"runs", limit:1}' reply.json)" --json
+```
+
+The first run starts at byte 0 and `coverage.total` is 256.
+For an explicit CLI summary, use `--detail summary --evidence_output PATH`.
+Use `--detail complete` to return every block inline.
 The summary reports file entropy, thresholds, the selected window, block and run counts,
 the first 64 runs in offset order with exact file offsets, and the ten longest
 runs (ties ordered by file offset).
