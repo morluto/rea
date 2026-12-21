@@ -136,6 +136,21 @@ describe("createJournalDecoder", () => {
     ).not.toBeNull();
   });
 
+  it("names the boottime compatible flag on a current journal header", () => {
+    const header = Buffer.alloc(280);
+    makeJournalHeader({
+      compatibleFlags: 1 << 3,
+      headerSize: 280n,
+    }).copy(header);
+    header.writeBigUInt64LE(42n, 272);
+    const result = decodeAll(header);
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.metadata.header.compatible_flags).toBe(1 << 3);
+    expect(result.value.metadata.header.compatible_flag_names).toEqual([
+      "boottime",
+    ]);
+  });
+
   it("inventories valid and unknown-type objects streamed across small chunks", () => {
     const dataObj = makeObject(1, 8); // DATA
     const unknownObj = makeObject(99, 4);

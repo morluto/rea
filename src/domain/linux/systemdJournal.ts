@@ -33,6 +33,7 @@ const COMPATIBLE_FLAGS = new Map<number, string>([
   [1 << 0, "sealed"],
   [COMPATIBLE_TAIL_ENTRY_BOOT_ID, "tail-entry-boot-id"],
   [1 << 2, "sealed-continuous"],
+  [1 << 3, "boottime"],
 ]);
 const OBJECT_FLAG_NAMES = new Map<number, string>([
   [1 << 0, "compressed-xz"],
