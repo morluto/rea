@@ -2,8 +2,6 @@ import { expect, it } from "vitest";
 import { historicalHar } from "../../../tests/fixtures/historicalHar.js";
 import { decodeHarCapture } from "./HarCapture.js";
 
-// Playwright 1.64.1/1.65.1, Chromium: a local server closed the socket before sending
-// headers. The HAR exporter retained these response and timing sentinels.
 const capture = (version = "1.64.1") => {
   const fixture = historicalHar();
   const entry = fixture.log.entries[0]!;

@@ -25,7 +25,6 @@ interface CompletionFlags {
   readonly inputCoverage: ReconciledApplicationGraphProjection["inputCoverage"];
 }
 
-/** Build and verify the deterministic caller-visible reconciliation result. */
 export const createJavaScriptRuntimeReconciliationResult = (
   input: ReconciliationProjection,
 ): JavaScriptRuntimeReconciliationResult => {
@@ -152,7 +151,6 @@ const reconciliationCoverage = (
         : completion.inputCoverage.status === "partial"
           ? "partial"
           : "complete-within-inputs",
-  // A known input truncation stays visible even when the status is unknown.
   truncated: completion.outputTruncated || completion.inputCoverage.truncated,
   omitted_runtime_entities: input.runtime.omittedEntities,
   omitted_reconciliation_items: input.matching.omittedItems,

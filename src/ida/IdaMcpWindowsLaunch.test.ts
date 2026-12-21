@@ -5,11 +5,9 @@ import { AnalysisTimeoutError } from "../domain/analysisErrorCore.js";
 import type { OwnedMcpLauncher } from "../process/OwnedMcpStdioTransport.js";
 import { phaseGate } from "../../tests/support/lifecycleHarness.js";
 
-// The real PATH/PATHEXT lookup runs; only the Windows file system is simulated.
 const files = vi.hoisted(() => ({
   present: new Set<string>(),
   heldStats: new Map<string, () => Promise<{ isFile(): boolean }>>(),
-  /** Paths the caller may not inspect. */
   denied: new Set<string>(),
 }));
 vi.mock("node:fs/promises", async (original) => ({
@@ -122,8 +120,6 @@ it("snapshots the child's environment with the injected platform's name semantic
     Path: "C:\\Tools",
     PathExt: ".EXE",
   });
-  // Windows names are case-insensitive: the snapshot folds them to one
-  // spelling on whatever host runs the connection.
   expect(launches).toEqual([
     expect.objectContaining({
       command: "C:\\Tools\\ida-mcp.EXE",
@@ -140,7 +136,6 @@ it.each(["close", "registration timeout"] as const)(
   "settles a stalled Windows command lookup on %s before the filesystem returns",
   async (trigger) => {
     const lookup = phaseGate<void, { isFile(): boolean }>();
-    // A drive path would be launchable once stat returns.
     files.heldStats.set("C:\\offline\\tools\\ida-mcp.EXE", lookup.hold);
     const launcher = vi
       .fn<OwnedMcpLauncher>()
@@ -166,7 +161,6 @@ it.each(["close", "registration timeout"] as const)(
       await lookup.reached(connecting, "Windows command lookup");
       if (trigger === "close") {
         closing = connection.close().then(closed);
-        // Observe any rejection here while preserving it for the awaited cleanup.
         void closing.catch(() => undefined);
         await vi.advanceTimersByTimeAsync(0);
         expect(closed).toHaveBeenCalledOnce();

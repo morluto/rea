@@ -16,12 +16,9 @@ import {
 } from "../../../src/native/elf/ElfNotes.fixture.js";
 import { createTestTempFile } from "../../fixtures/temporaryDirectory.js";
 
-// elfNoteFixture's ELF32 section-only layout: null, note and name-table headers
-// follow the 52-byte header.
 const NOTE_SECTION = 52 + 40;
 const NAMES_SECTION = 52 + 2 * 40;
 
-/** The descriptor GNU as and ld write, padded with NULs to a 4-byte word. */
 const descriptor = (abi: string, literals: string): Buffer => {
   const text = Buffer.from(
     `USE_ABSOLUTE_LITERALS=${literals}\nABI=${abi}\n\0`,
@@ -58,7 +55,6 @@ const xtensaElf = (
         little,
       ),
   });
-  // EF_XTENSA_XT_INSN | EF_XTENSA_XT_LIT, as ESP-IDF links declare.
   if (little) bytes.writeUInt32LE(0x300, 36);
   else bytes.writeUInt32BE(0x300, 36);
   return bytes;
@@ -82,7 +78,6 @@ const resolveFixture = async (bytes: Buffer) => {
 
 type XtensaTarget = Awaited<ReturnType<typeof resolveFixture>>;
 
-/** Serve a declaration reader from `bytes`, recording its largest request. */
 const drive = <T>(
   steps: Generator<ElfDeclarationRead, T, Buffer>,
   bytes: Buffer,
@@ -97,11 +92,6 @@ const drive = <T>(
   return { value: next.value, largest };
 };
 
-/**
- * Move the three section headers behind 60,000 null sections (a 2.4 MB
- * table), then the name table, padded past one 64 KiB request, and the note
- * payload, so each lies outside the resolver's header prefix.
- */
 const movedTables = (base: Buffer): Buffer => {
   const count = 60_000;
   const table = Buffer.alloc(count * 40);
@@ -129,10 +119,6 @@ const movedTables = (base: Buffer): Buffer => {
   return bytes;
 };
 
-/**
- * The lane refuses an unreadable declaration with the reader's own diagnostic;
- * the lane's surrounding wording is not part of the contract.
- */
 const expectRefusalWithReaderReason = (target: XtensaTarget): void => {
   const { abi } = target.xtensa;
   if (abi?.status !== "unavailable")
@@ -178,7 +164,6 @@ describe("Xtensa ELF target resolution", () => {
   it("records call0 and admits the Ghidra call0 prototype lane", async () => {
     const target = await resolveFixture(xtensaElf({ abi: "1" }));
     expect(target.xtensa.abi).toEqual({ status: "declared", abi: "call0" });
-    // The fixture differs from the admitted windowed one only in its ABI.
     expect(ghidraXtensaUnsupportedReason(target)).toBeNull();
     expect(isGhidraXtensaCall0Target(target)).toBe(true);
     expect(ghidraXtensaProfileParameters(target)).toEqual({
@@ -254,8 +239,6 @@ describe("Xtensa .xtensa.info inspection without a declaration", () => {
     [
       "a compressed .xtensa.info",
       (() => {
-        // SHF_COMPRESSED in sh_flags: these bytes would be a compression
-        // header and payload, although they still read as a windowed note.
         const bytes = xtensaElf();
         bytes.writeUInt32LE(0x800, NOTE_SECTION + 8);
         return bytes;
@@ -277,8 +260,6 @@ describe("Xtensa .xtensa.info inspection without a declaration", () => {
     [
       "a visible .xtensa.info beside another unreadable section name",
       (() => {
-        // The name table's own name is unreadable; it could be a second
-        // .xtensa.info, so the visible one is not known to be unique.
         const bytes = xtensaElf();
         bytes.writeUInt32LE(
           bytes.readUInt32LE(NAMES_SECTION + 20),
@@ -306,15 +287,12 @@ describe("Xtensa .xtensa.info inspection without a declaration", () => {
         reason: expect.stringContaining(reason),
       });
       expect(target.xtensa.literals).toEqual(target.xtensa.abi);
-      // Only REA's own fixed bound attaches limit facts.
       expect(target.xtensa.abi).not.toHaveProperty("limit");
       expectRefusalWithReaderReason(target);
     },
   );
 
   it("names the fixed section-name budget when names cannot be scanned within it", async () => {
-    // A 64 KiB name table without a NUL, and 300 sections whose names start at
-    // its first byte: each scan reads the whole table, past the 16 MiB budget.
     const base = xtensaElf();
     const names = Buffer.alloc(65536, 0x41);
     const count = 300;
@@ -339,7 +317,6 @@ describe("Xtensa .xtensa.info inspection without a declaration", () => {
   });
 
   it("reports the fixed .xtensa.info bound as structured limit facts", async () => {
-    // A 12-byte note header, the 12-byte owner and a 5000-byte descriptor.
     const target = await resolveFixture(
       xtensaElf({ notes: elfNote("Xtensa_Info", 1, Buffer.alloc(5000)) }),
     );
@@ -363,12 +340,9 @@ describe("Xtensa .xtensa.info inspection without a declaration", () => {
     const prototype = Object.getPrototypeOf(sample) as Pick<FileHandle, "read">;
     await sample.close();
     const original = prototype.read;
-    // The note header's sh_offset, in the moved section table.
     const note = bytes.readUInt32LE(bytes.readUInt32LE(32) + 40 + 16);
     const controller = new AbortController();
     let reachedNote = false;
-    // Range validation reads only headers, so the note payload read belongs
-    // to the .xtensa.info reader, after its section walk.
     const read = vi.spyOn(prototype, "read").mockImplementation(function (
       this: FileHandle,
       ...args: unknown[]

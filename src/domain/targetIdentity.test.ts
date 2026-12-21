@@ -79,7 +79,6 @@ describe("target identity key", () => {
         }),
       ),
     ).toBe(false);
-    // The path is display, not identity.
     expect(
       sameTargetIdentity(
         flashIdentity,
@@ -116,8 +115,6 @@ describe("target identity key", () => {
       universalSlice: { offset: 0x4000, size: 0x2000 },
     });
     expect(sameTargetIdentity(arm64, x86)).toBe(false);
-    // Without the admitted FAT table the slice range still selects, and the
-    // CPU declaration stays explicitly unknown.
     const { universalSlices: _slices, ...unadmitted } = universal;
     expect(binaryTargetIdentity(unadmitted).selection).toEqual({
       kind: "universal-slice",

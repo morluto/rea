@@ -1,23 +1,9 @@
-/**
- * Numeric `REA_` limits that are not runtime analysis settings.
- *
- * The static check in `scripts/verify/rea-numeric-limits.mjs` checks recognized
- * TypeScript reads against this list and `ANALYSIS_SETTINGS`. External readers
- * and generated controls declare separate behavioral witnesses, which the
- * Node-only check cannot verify. Every remaining entry is restart-only; limits
- * checked on each call belong in `ANALYSIS_SETTINGS` instead of this list.
- *
- * Narrative bounds, owners, and the non-numeric settings live in
- * `docs/reference/rea-limit-inventory.md`. That same script compares each
- * documented default, floor, and maximum with the exported value.
- */
 export interface NumericLimitRegistryEntry {
   readonly name: string;
   readonly update_mode: "restart";
   readonly policy: "restart-only";
   readonly read: "startup" | "construction";
   readonly reason: string;
-  /** Read outside the TypeScript scan or generated into a bridge; execution needs its behavioral witness. */
   readonly provenance?: {
     readonly kind: "external-reader" | "generated-control";
     readonly source: string;

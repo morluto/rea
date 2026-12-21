@@ -43,7 +43,6 @@ it("lets errors read a group's release instead of having it pushed to them", asy
   expect(group.cleanupReleased).toBe(false);
   await lease.release();
   expect(group.cleanupReleased).toBe(true);
-  // A dependency bound after the release, before any read, cannot reopen it.
   error.bindCleanupDependencies([
     new ProviderCleanupError("fixture", ["later"], {}),
   ]);

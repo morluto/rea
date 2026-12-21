@@ -29,7 +29,6 @@ OUTPUT_DRAIN_BYTES_PER_PASS = 1024 * 1024
 OUTPUT_EOF_WAIT_SECONDS = 1.0
 OUTPUT_READER_JOIN_SECONDS = 0.5
 LISTENER_NAME = "rea-native-call-observation"
-# Mach exception type; LLDB reports it with its code and the trap address as stop data.
 MACH_EXC_BREAKPOINT = 6
 
 
@@ -44,8 +43,6 @@ def _can_retain_trace(current_bytes, current_frames, event_bytes, event_frames, 
 def _estimated_json_size(value):
     """Estimate JSON size without encoding potentially oversized values."""
     if isinstance(value, str):
-        # json.dumps defaults to ensure_ascii=True; supplementary characters
-        # can become two six-byte Unicode escapes.
         return len(value) * 12 + 2
     if value is None or isinstance(value, (bool, int, float)):
         return 32
@@ -173,7 +170,6 @@ class _OutputPipe:
                 if not readable:
                     continue
                 if self.drain(OUTPUT_DRAIN_BYTES_PER_PASS) == 0:
-                    # A FIFO read end is readable at EOF before the target opens it.
                     time.sleep(0.01)
         except Exception as error:
             self.reader_error = error
@@ -222,8 +218,6 @@ class _OutputPipe:
                     os.close(self.fd)
                     self.closed = True
         else:
-            # A daemon reader may still be unwinding a blocked filesystem write.
-            # Leave its handles alone rather than racing that thread at shutdown.
             self.closed = True
         self.complete = bool(
             stopped
@@ -394,8 +388,6 @@ def _record(context, thread, frame, index, sequence, location, remaining_bytes):
     return record
 
 
-# One trace runs in each owned LLDB subprocess. Its callbacks execute at the
-# breakpoint before LLDB resumes, unlike snapshots of later public stop events.
 _TRACE_CONTEXT = None
 
 
@@ -621,8 +613,6 @@ def _retire_failed_launch(process, config, listener, stdout, stderr):
 
     pid = process.GetProcessID()
     if pid > 0:
-        # Even an already-exited process needs its PID published so the host
-        # can distinguish a completed launch failure from an unknown target.
         with open(config["pid_path"], "w") as handle:
             handle.write(str(pid))
 
@@ -630,9 +620,6 @@ def _retire_failed_launch(process, config, listener, stdout, stderr):
         stdout.mark_launched()
         stderr.mark_launched()
         if pid > 0:
-            # Hold a surviving target until the host has captured its start
-            # identity. If that proof is unavailable, Kill still addresses
-            # this exact SBProcess created by the current launch request.
             _wait_for_identity_ack(config)
         process.Kill()
         _wait_for_exit(listener, process, 5)
@@ -647,8 +634,6 @@ def _retire_failed_launch(process, config, listener, stdout, stderr):
 def trace(debugger, config):
     global _TRACE_CONTEXT
     debugger.SetAsync(True)
-    # Stop at the symbol itself, where argument registers still hold the ABI
-    # arguments, even when line tables would let LLDB skip the prologue.
     lldb.SBDebugger.SetInternalVariable(
         "target.skip-prologue", "false", debugger.GetInstanceName()
     )
@@ -751,8 +736,6 @@ def trace(debugger, config):
             }
         stdout.mark_launched()
         stderr.mark_launched()
-        # Publish the PID before any post-launch file or module inspection. The
-        # process is stopped at entry and remains there until identity_ack.
         with open(config["pid_path"], "w") as handle:
             handle.write(str(process.GetProcessID()))
         identity_ack = _wait_for_identity_ack(config)
@@ -874,9 +857,6 @@ def trace(debugger, config):
         process_exited = process.GetState() == lldb.eStateExited
         stdout.close(expected_exit=process_exited)
         stderr.close(expected_exit=process_exited)
-        # SBTarget.Launch may succeed before debugserver reports an asynchronous
-        # attach failure as an exited SBProcess. Its -1 status is not a target
-        # exit code; preserve the debugger's concrete launch denial.
         launch_failure = _failed_launch_description(process)
         if launch_failure is not None:
             return {
@@ -925,8 +905,6 @@ def trace(debugger, config):
                 "file_inode": after_identity[1],
                 "module_path": module_path_after,
                 "module_uuid": module_uuid_after,
-                # This records matching path/module identity observations. LLDB
-                # does not expose the exact mapped bytes, so it never proves a digest.
                 "stable": launch_identity_stable,
             },
             "other_stops": other_stops,
@@ -966,7 +944,7 @@ def run(debugger, command, result, internal_dict):
         config = json.load(handle)
     try:
         output = trace(debugger, config)
-    except Exception as error:  # Reported as a tracer failure, never re-raised into LLDB.
+    except Exception as error:
         output = {"status": "tracer-error", "error": "%s: %s" % (type(error).__name__, error)}
     with open(config["result_path"], "w") as handle:
         json.dump(output, handle)

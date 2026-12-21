@@ -60,7 +60,6 @@ const parseUtf8Xml = (
     );
   }
   const nodeLimit = Math.max(0, Math.floor(maxXmlNodes));
-  // Count nodes while streaming so dense documents cannot build an unbounded DOM.
   const document = parseXmlDocumentWithinNodeLimit(text, {
     maximumNodes: nodeLimit,
     lineEndings: "preserve",
@@ -110,7 +109,6 @@ const parseUtf8Xml = (
 
 const UINT32_MAX = 0xffff_ffff;
 
-/** Unsigned decimal attribute that fits the report's uint32 field, else unknown. */
 const uint32Attribute = (element: Element, name: string): number | null => {
   const text = attributeOf(element, name);
   if (text === null || !/^[0-9]+$/u.test(text)) return null;
@@ -159,7 +157,6 @@ const scriptLength = (parent: Element | undefined): number | null => {
   return Buffer.byteLength(text, "utf8");
 };
 
-/** Parse a product-archive `Distribution` document. JavaScript is length-only. */
 export const parseDistributionXml = (
   bytes: Buffer,
   limits?: Partial<InstallerXmlLimits>,
@@ -194,10 +191,20 @@ export const parseDistributionXml = (
       retained + choices.length + 1,
     );
   retained += choices.length;
-  const osVersionElements = childElements(
-    childElement(installer, "allowed-os-versions") ?? installer,
-    "os-version",
-  );
+  const volumeCheck = childElement(installer, "volume-check");
+  const volumeCheckOsVersions =
+    volumeCheck === undefined
+      ? undefined
+      : childElement(volumeCheck, "allowed-os-versions");
+  const osVersionElements = [
+    ...childElements(
+      childElement(installer, "allowed-os-versions") ?? installer,
+      "os-version",
+    ),
+    ...(volumeCheckOsVersions === undefined
+      ? []
+      : childElements(volumeCheckOsVersions, "os-version")),
+  ];
   if (retained + osVersionElements.length > remainingRecords)
     return metadataRecordLimit(
       "Distribution",
@@ -221,13 +228,10 @@ export const parseDistributionXml = (
     installation_check_script_bytes: scriptLength(
       childElement(installer, "installation-check"),
     ),
-    volume_check_script_bytes: scriptLength(
-      childElement(installer, "volume-check"),
-    ),
+    volume_check_script_bytes: scriptLength(volumeCheck),
   });
 };
 
-/** Parse a component `PackageInfo` / `pkg-info` document. */
 export const parsePackageInfoXml = (
   bytes: Buffer,
   limits?: Partial<InstallerXmlLimits>,

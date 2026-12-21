@@ -23,7 +23,6 @@ import {
   type McpToolsListPageBudget,
 } from "../config/mcpToolsListPageBudget.js";
 
-/** Canonical composition retains the constructor's existing identity defaults. */
 export class EvidenceMcpServer extends EvidenceMcpServerCore {
   constructor(
     info: Implementation,
@@ -57,11 +56,6 @@ export class EvidenceMcpServer extends EvidenceMcpServerCore {
     );
   }
 
-  /**
-   * Out-of-scope tools stay registered but disabled: `tools/list` omits them
-   * and calls fail with the SDK's disabled-tool error, so status reports
-   * cannot direct agents to calls that always fail.
-   */
   override advertisesTool(name: string): boolean {
     return isToolFamilyAdvertised(
       this.advertisedToolFamilies,

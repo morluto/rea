@@ -46,7 +46,6 @@ const inferredParameterTypeSchema = z.strictObject({
   ordinal: z.int().min(0),
 });
 
-/** Provider basis of a reported parameter list, and whether it admits variable arguments. */
 export const nativeParameterListSchema = z.strictObject({
   basis: z
     .enum(["signature", "recovered"])
@@ -123,7 +122,6 @@ const prototypeConflictSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-/** One instruction-level disagreement between an inferred prototype and observed code. */
 export type NativePrototypeConflict = z.infer<typeof prototypeConflictSchema>;
 
 export const availableNativeApiBoundarySchema = z
@@ -139,7 +137,6 @@ export const availableNativeApiBoundarySchema = z
       .describe(
         "Absent when the provider did not report it, as in older Evidence; parameter completeness and variable arguments then remain unknown.",
       ),
-    /** Omitted on older dossiers or providers without an instruction consistency check. */
     prototype_conflicts: z.array(prototypeConflictSchema).exactOptional(),
     jump_tables: z.array(inferredJumpTableSchema),
     pseudocode: z
@@ -169,13 +166,11 @@ export const unavailableNativeApiBoundarySchema = z
   })
   .strict();
 
-/** Provider-neutral native API boundary observations attached to a function dossier. */
 export const nativeApiBoundarySchema = z.discriminatedUnion("available", [
   unavailableNativeApiBoundarySchema,
   availableNativeApiBoundarySchema,
 ]);
 
-/** One validated provider-neutral native API boundary observation. */
 export type NativeApiBoundary = z.infer<typeof nativeApiBoundarySchema>;
 
 const nativeApiInspectionSubstepSchema = z
@@ -190,7 +185,6 @@ const nativeApiInspectionSubstepSchema = z
   })
   .strict();
 
-/** Agent-facing projection of structured native API reconstruction substeps. */
 export const nativeApiInspectionResultSchema = z
   .object({
     procedure: z
@@ -206,7 +200,6 @@ export const nativeApiInspectionResultSchema = z
   })
   .strict();
 
-/** One validated agent-facing native API inspection result. */
 export type NativeApiInspectionResult = z.infer<
   typeof nativeApiInspectionResultSchema
 >;

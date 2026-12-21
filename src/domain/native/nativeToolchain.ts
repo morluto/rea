@@ -20,10 +20,8 @@ import {
 } from "../localPath.js";
 import { maxStructureBytesSchema } from "./nativeStructureBudget.js";
 
-/** Hard ceiling on the caller-selected input read budget. */
 export const MAX_IDENTIFY_NATIVE_TOOLCHAIN_FILE_BYTES = 536_870_912;
 
-/** `max_file_bytes`: the largest stable artifact this call admits. */
 export const NATIVE_TOOLCHAIN_FILE_BYTES = {
   minimum: 64,
   maximum: MAX_IDENTIFY_NATIVE_TOOLCHAIN_FILE_BYTES,
@@ -31,11 +29,6 @@ export const NATIVE_TOOLCHAIN_FILE_BYTES = {
   unit: "bytes",
 } as const satisfies ParameterBudget;
 
-/**
- * `max_scan_bytes`: total image bytes searched for markers, counted in scan
- * order (sections without instructions, bytes outside sections, then
- * instruction sections). Unscanned bytes make coverage partial.
- */
 export const NATIVE_TOOLCHAIN_SCAN_BYTES = {
   minimum: 4096,
   maximum: MAX_IDENTIFY_NATIVE_TOOLCHAIN_FILE_BYTES,
@@ -43,11 +36,6 @@ export const NATIVE_TOOLCHAIN_SCAN_BYTES = {
   unit: "bytes",
 } as const satisfies ParameterBudget;
 
-/**
- * JSON bytes of distinct stated versions one scan may keep, across all markers.
- * A compiler states one version; the scan stops before a string that would pass
- * the effective value, so every version it reports is kept.
- */
 export const NATIVE_TOOLCHAIN_VERSION_BYTES = {
   minimum: 1024,
   maximum: 16 * 1024 * 1024,
@@ -55,13 +43,11 @@ export const NATIVE_TOOLCHAIN_VERSION_BYTES = {
   unit: "bytes",
 } as const satisfies ParameterBudget;
 
-/** The control that stopped a partial search. */
 export const TOOLCHAIN_SCAN_STOPS = [
   "max_scan_bytes",
   "max_version_bytes",
 ] as const;
 
-/** The `max_file_bytes` control that refused an image. */
 export const nativeToolchainFileLimit = (effectiveValue: number) =>
   parameterBudgetLimit(
     "max_file_bytes",
@@ -69,17 +55,12 @@ export const nativeToolchainFileLimit = (effectiveValue: number) =>
     effectiveValue,
   );
 
-/** Shortest printable run treated as a string. */
 export const MIN_TOOLCHAIN_STRING_BYTES = 4;
-/** Bytes of one printable run that are matched; a longer run is matched on this prefix only. */
 export const MAX_TOOLCHAIN_STRING_BYTES = 4096;
-/** Locations retained per marker; `occurrences` still counts every match. */
 export const MAX_TOOLCHAIN_MARKER_LOCATIONS = 4;
-/** JSON bytes one stated version adds to a version list, comma included. */
 export const toolchainVersionBytes = (version: string): number =>
   JSON.stringify(version).length + 1;
 
-/** JSON bytes of every distinct version a report's markers state. */
 export const reportedToolchainVersionBytes = (
   markers: readonly Pick<NativeToolchainMarker, "versions">[],
 ): number =>
@@ -91,7 +72,6 @@ export const reportedToolchainVersionBytes = (
       ),
     0,
   );
-/** Characters of matched text retained per location. */
 export const MAX_TOOLCHAIN_MARKER_TEXT = 160;
 
 export const NATIVE_TOOLCHAIN_LANGUAGES = [
@@ -105,7 +85,6 @@ export const NATIVE_TOOLCHAIN_LANGUAGES = [
 export type NativeToolchainLanguage =
   (typeof NATIVE_TOOLCHAIN_LANGUAGES)[number];
 
-/** What a matched marker is, independent of where it was found. */
 export const TOOLCHAIN_MARKER_KINDS = [
   "runtime_symbol",
   "mangled_symbol",
@@ -115,11 +94,6 @@ export const TOOLCHAIN_MARKER_KINDS = [
 ] as const;
 export type ToolchainMarkerKind = (typeof TOOLCHAIN_MARKER_KINDS)[number];
 
-/**
- * `strong`: a name or text the listed runtime defines and that other
- * toolchains are not known to emit. `weak`: consistent with the runtime but
- * plausible elsewhere, so it only supports a strong marker.
- */
 export const TOOLCHAIN_MARKER_STRENGTHS = ["strong", "weak"] as const;
 export type ToolchainMarkerStrength =
   (typeof TOOLCHAIN_MARKER_STRENGTHS)[number];
@@ -136,7 +110,6 @@ export interface ToolchainMarkerDefinition {
   readonly kind: ToolchainMarkerKind;
   readonly strength: ToolchainMarkerStrength;
   readonly match: MarkerMatch;
-  /** A version-bearing pattern's first capture group is the stated version. */
   readonly description: string;
 }
 
@@ -165,19 +138,11 @@ const contains = (value: string): MarkerMatch => ({
   kind: "contains",
   text: value,
 });
-/**
- * A pattern that must match the whole stored string ends its source in `$`;
- * matchToolchainMarkers skips it for a run the scan cut short.
- */
 const pattern = (value: RegExp): MarkerMatch => ({
   kind: "pattern",
   pattern: value,
 });
 
-/**
- * The single owner of toolchain markers. Symbol markers match a whole string
- * with or without one leading underscore (Mach-O and 32-bit Windows C names).
- */
 export const TOOLCHAIN_MARKERS: readonly ToolchainMarkerDefinition[] = [
   toolchainMarker(
     "nim.NimMain",
@@ -474,9 +439,6 @@ export const TOOLCHAIN_MARKERS: readonly ToolchainMarkerDefinition[] = [
     "LDC, DMD or GDC producer string stating its version",
     "version_string",
   ),
-  // Fortran markers name the compiler in their id: gfortran (GCC), Intel
-  // (ifort and ifx share one runtime) and LLVM Flang. A program that links a
-  // Fortran library, such as an OpenBLAS LAPACK build, carries its markers.
   toolchainMarker(
     "fortran.gfortran_runtime",
     "fortran",
@@ -522,9 +484,6 @@ export const TOOLCHAIN_MARKERS: readonly ToolchainMarkerDefinition[] = [
     "fortran.gfortran_check_message",
     "fortran",
     "strong",
-    // Every alternative is a prefix, so a run the scan cut short matches as
-    // the whole stored string does. A path may contain an apostrophe; the
-    // anchored .+ backtracks once across the string, so it stays linear.
     pattern(
       /^(?:At line (?:\d+|%d) of file |In file '.+', around line \d|Index '%ld' of dimension \d+ of array ')/,
     ),
@@ -562,10 +521,6 @@ export const TOOLCHAIN_MARKERS: readonly ToolchainMarkerDefinition[] = [
     "fortran.intel_module",
     "fortran",
     "weak",
-    // The lowercase form checks the character set and the trailing underscore
-    // in one anchored pass, then takes the first _mp_: trying every _mp_ as the
-    // module end backtracks quadratically on a long near miss. The source still
-    // ends in $, which marks the pattern as needing the whole string.
     pattern(
       /^(?:(?=[a-z][a-z0-9_$]*_$)[a-z][a-z0-9_$]*?_mp_[a-z][a-z0-9_$]*|[A-Z][A-Z0-9_$]*_mp_[A-Z][A-Z0-9_$]*)$/,
     ),
@@ -609,7 +564,6 @@ export const TOOLCHAIN_MARKERS: readonly ToolchainMarkerDefinition[] = [
     pattern(
       /(?:[\\/][A-Za-z_][\w.+-]*\.(?:f|for|ftn|fpp|F|FOR|FTN|FPP)|(?:^|[\\/])[A-Za-z_][\w.+-]*\.(?:f77|f90|f95|f03|f08|F77|F90|F95|F03|F08))$/,
     ),
-    // A bare short-extension name such as Ra.f is common in random bytes.
     "Fortran source path (.f90-style name, or a .f/.for path with a directory)",
     "source_path",
   ),
@@ -625,16 +579,10 @@ export const TOOLCHAIN_MARKERS: readonly ToolchainMarkerDefinition[] = [
   ),
 ];
 
-/**
- * A character no stated version continues with: digits, letters, `.`, `-`,
- * `+` and `_` may all extend one (`15.2.0`, `2.106.0-beta`, `19.1.7+rc`).
- */
 const VERSION_END = /[^\w.+-]/;
 
-/** One retained match of a marker inside a candidate string. */
 export interface ToolchainMarkerHit {
   readonly marker: ToolchainMarkerDefinition;
-  /** Version stated by a version-bearing marker, else null. */
   readonly version: string | null;
 }
 
@@ -665,11 +613,6 @@ const matchOne = (
   }
 };
 
-/**
- * The markers one string satisfies, at most one per language. A symbol marker
- * also matches the string without one leading underscore; text markers match
- * the string as stored.
- */
 export const matchToolchainMarkers = (
   value: string,
   terminated = true,
@@ -682,8 +625,6 @@ export const matchToolchainMarkers = (
     seen.add(marker.id);
     hits.push({ marker, version });
   };
-  // A run cut by the scan budget or the string cap is only a prefix of the
-  // stored string: exact and end-anchored matches need end-of-string proof.
   const endAnchored = (marker: ToolchainMarkerDefinition): boolean =>
     marker.match.kind === "exact" ||
     (marker.match.kind === "pattern" &&
@@ -703,9 +644,6 @@ export const matchToolchainMarkers = (
     for (const candidate of candidates) {
       const found = matchOne(marker, candidate);
       if (found === null) continue;
-      // On an unterminated run the scan may have stopped inside the version:
-      // keep the marker, and keep its version only when a character that
-      // cannot continue a version token was read after the match.
       const version =
         found === true ||
         (!terminated &&
@@ -716,9 +654,6 @@ export const matchToolchainMarkers = (
       break;
     }
   }
-  // One string is one observation: per language it counts as its first strong
-  // marker, else its first weak one, so a name such as caml_main is not also
-  // counted as the generic caml_* marker.
   return NATIVE_TOOLCHAIN_LANGUAGES.flatMap((language) => {
     const own = hits.filter((hit) => hit.marker.language === language);
     const chosen =
@@ -729,7 +664,6 @@ export const matchToolchainMarkers = (
 
 const safeInt = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 
-/** One explicit-file toolchain identification. */
 export const identifyNativeToolchainInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to an ELF, PE, or Mach-O image",
@@ -757,11 +691,8 @@ export type IdentifyNativeToolchainInput = z.infer<
 >;
 
 const locationSchema = z.strictObject({
-  /** Artifact file offset of the matched string. */
   offset: safeInt,
-  /** Containing section name, or null outside every named section (including sections whose name table is unavailable). */
   section: z.string().nullable(),
-  /** Containing Mach-O segment when no section holds the string, such as __LINKEDIT symbol strings. */
   segment: z.string().nullable(),
   text: z.string().min(1).max(MAX_TOOLCHAIN_MARKER_TEXT),
   text_truncated: z.boolean(),
@@ -775,7 +706,6 @@ const markerSchema = z.strictObject({
   description: z.string().min(1),
   occurrences: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
   locations: z.array(locationSchema).min(1).max(MAX_TOOLCHAIN_MARKER_LOCATIONS),
-  /** Every distinct version this marker states, in scan order. */
   versions: z.array(z.string().min(1)),
 });
 
@@ -783,9 +713,7 @@ const candidateSchema = z.strictObject({
   language: z.enum(NATIVE_TOOLCHAIN_LANGUAGES),
   strong_markers: z.number().int().min(0),
   weak_markers: z.number().int().min(0),
-  /** At least two distinct markers, one of them strong. */
   supported: z.boolean(),
-  /** Every distinct version its version marker states; each language has at most one version marker. */
   versions: z.array(z.string().min(1)),
 });
 
@@ -799,10 +727,8 @@ const verdictSchema = z
   .strictObject({
     status: z.enum(["identified", "unknown"]),
     language: z.enum(NATIVE_TOOLCHAIN_LANGUAGES).nullable(),
-    /** high: two or more distinct strong markers; medium: one strong and at least one more. */
     confidence: z.enum(["high", "medium"]).nullable(),
     unknown_reason: z.enum(TOOLCHAIN_UNKNOWN_REASONS).nullable(),
-    /** Stated by exactly one distinct version marker value; null otherwise. */
     version: z.string().min(1).nullable(),
     basis: z.string().min(1),
   })
@@ -838,13 +764,10 @@ export const nativeToolchainSchema = z
     markers: z.array(markerSchema).max(TOOLCHAIN_MARKERS.length),
     coverage: z.strictObject({
       status: coverageStatusSchema.exclude(["unknown"]),
-      /** Total image bytes searched, in scan order; not a file-offset window. */
       examined_bytes: safeInt,
       image_bytes: safeInt,
       strings_examined: safeInt,
-      /** Printable runs longer than the matched prefix; text past it was not matched. */
       strings_truncated: safeInt,
-      /** The control that stopped a partial search; null when complete. */
       stopped_by: z.enum(TOOLCHAIN_SCAN_STOPS).nullable(),
       reason: z.string().min(1).nullable(),
     }),
@@ -948,11 +871,6 @@ const LANGUAGE_LABELS: Readonly<Record<NativeToolchainLanguage, string>> = {
 
 const distinct = (values: readonly string[]): string[] => [...new Set(values)];
 
-/**
- * Derive candidates and the verdict from observed markers only. A language is
- * supported by two or more distinct markers, at least one strong. More than
- * one supported language is a conflict and stays unknown.
- */
 export const classifyToolchainMarkers = (
   markers: readonly Pick<
     NativeToolchainMarker,

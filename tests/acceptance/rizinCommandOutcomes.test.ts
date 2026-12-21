@@ -17,7 +17,6 @@ const outcomes = [
     command: "axffj",
     stdout: "",
     stderr: "ERROR: Command 'axffj' does not exist.\n",
-    // The refusal line on stderr is classified; process facts stay as observed.
     completion: "rejected",
   },
   { command: "q", stdout: "", stderr: "", completion: "complete" },
@@ -25,7 +24,6 @@ const outcomes = [
     command: "echo diagnostic",
     stdout: "ERROR: Command 'axffj' does not exist.\n",
     stderr: "WARNING: fixture warning\n",
-    // Refusal text on stdout is command output, not a Rizin diagnostic.
     completion: "complete",
   },
 ] as const;
@@ -38,7 +36,6 @@ cliTest.skipIf(process.platform === "win32").for(outcomes)(
     const artifact = join(root, "artifact.bin");
     const content = "caller-selected inert artifact";
     await writeFile(artifact, content);
-    // Real Node subprocesses simulate producer output; they are not Rizin.
     await writeFile(
       provider,
       `#!${process.execPath}\n` +
@@ -71,7 +68,6 @@ cliTest.skipIf(process.platform === "win32").for(outcomes)(
       path: artifact,
       command: outcome.command,
     });
-    // Even unqualified commands must disclose the provider validity gap.
     expect(limitations).not.toHaveLength(0);
     for (const raw of [response.json, mcp.structuredContent]) {
       const evidence = contract.outputSchema.parse(raw);
@@ -92,9 +88,6 @@ cliTest.skipIf(process.platform === "win32").for(outcomes)(
         expect.arrayContaining([...limitations]),
       );
     }
-    // The listing delivers the advertised projection's description, which
-    // adds guidance the portable dialect cannot carry. The MCP boundary test
-    // checks that guidance's facts.
     expect(definition?.description).toBe(
       advertiseToolInput(
         contract.description,

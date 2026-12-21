@@ -56,7 +56,6 @@ const referenceCoverage = (
       };
 };
 
-/** Object levels have canonical key order; row identity is (parent, level, source_index). */
 export const projectNativeGraphRows = (
   source: NativeCallGraph,
   view: { readonly offset: number; readonly limit: number },

@@ -16,10 +16,6 @@ const OPEN_STEP_SYNTAX_CODES = [
   "unexpected_character",
 ] as const;
 
-/**
- * NeXTSTEP character encoding mapping table for octal bytes 0x80 (128) to 0xFF (255)
- * defined by Apple CoreFoundation CFOldStylePList / CFBuiltinConverters.
- */
 const NEXT_STEP_LATIN_TABLE: readonly number[] = [
   0x00a0, 0x00c0, 0x00c1, 0x00c2, 0x00c3, 0x00c4, 0x00c5, 0x00c7, 0x00c8,
   0x00c9, 0x00ca, 0x00cb, 0x00cc, 0x00cd, 0x00ce, 0x00cf, 0x00d0, 0x00d1,
@@ -50,12 +46,7 @@ const readUnicodeEscape = (content: string, start: number) => {
   return { value, end };
 };
 
-/**
- * Decode OpenStep quoted string escape sequences according to Apple CoreFoundation CFOldStylePList:
- * supports \a, \b, \f, \n, \r, \t, \v, \", \\, \Uxxxx (4-hex unicode), and \ooo (1-3 octal digits in NeXTSTEP encoding).
- */
 export const decodeOpenStepQuotedString = (token: string): string => {
-  // Validate token syntax with pinned parser to preserve parser error diagnosis.
   parseOpenStep(token);
   const content = token.slice(1, -1);
   let result = "";
@@ -148,7 +139,6 @@ export const decodeOpenStepQuotedString = (token: string): string => {
 
 export type OpenStepPropertyListCode = (typeof OPEN_STEP_SYNTAX_CODES)[number];
 
-/** OpenStep syntax refusal. `code` is the contract; `position` is the source offset. */
 class OpenStepPropertyListError extends ParseFailureError<"malformed"> {
   constructor(
     readonly code: OpenStepPropertyListCode,
@@ -159,7 +149,6 @@ class OpenStepPropertyListError extends ParseFailureError<"malformed"> {
   }
 }
 
-/** Locate the first value for the XML owner's existing OpenStep autodetection. */
 export const startsOpenStepPropertyList = (text: string): boolean => {
   const cursor = skipTrivia(text, 0, false);
   return text[cursor] === "{" || text[cursor] === "(";
@@ -171,8 +160,6 @@ const skipTrivia = (text: string, start: number, strict = true): number => {
     if (/\s/u.test(text[cursor]!)) cursor += 1;
     else if (text.startsWith("//", cursor)) {
       cursor += 2;
-      // CoreFoundation line comments end at LF, CR, LS or PS. Do not consume
-      // subsequent data merely because the producer used another line ending.
       while (
         cursor < text.length &&
         !"\n\r\u2028\u2029".includes(text[cursor]!)
@@ -194,10 +181,6 @@ const skipTrivia = (text: string, start: number, strict = true): number => {
   return cursor;
 };
 
-/**
- * Own OpenStep containers, source depth and dictionary members together.
- * The pinned scalar decoder retains its quoted escape and hexadecimal semantics.
- */
 export const decodeOpenStepPropertyList = (
   text: string,
   maximumDepth = MAX_PLIST_DEPTH,
@@ -286,7 +269,6 @@ export const decodeOpenStepPropertyList = (
       if (cursor === start)
         throw new OpenStepPropertyListError("unexpected_character", cursor);
     }
-    // Scalar dictionary keys do not add source-value nesting; compound keys do.
     if (!dictionaryKey) assertDepth(depth);
     const token = text.slice(start, cursor);
     if (character === '"') {
@@ -294,6 +276,5 @@ export const decodeOpenStepPropertyList = (
     }
     return character === "<" ? parseOpenStep(token) : token;
   };
-  // The pinned format reads one root and leaves all trailing source untouched.
   return value(0);
 };

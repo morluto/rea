@@ -30,7 +30,6 @@ import { requireAuthenticationHeadroom } from "../JsonAuthenticationHeadroom.js"
 
 const OPERATION = "inspect_wasm_artifact";
 
-/** Shared artifact validation and typed inline Evidence for CLI/MCP. */
 export class WasmArtifactService extends ArtifactProviderService<WasmArtifactPort> {
   constructor(
     provider: WasmArtifactPort,
@@ -39,7 +38,6 @@ export class WasmArtifactService extends ArtifactProviderService<WasmArtifactPor
     super(provider);
   }
 
-  /** Preserve exact selected artifact identity and validated upstream observations. */
   async inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -53,7 +51,6 @@ export class WasmArtifactService extends ArtifactProviderService<WasmArtifactPor
     if (!input.ok) return input;
     const maximumPaths =
       input.value.max_artifact_paths ?? DEFAULT_WASM_ARTIFACT_PATHS;
-    // Each selection field is bounded alone, so the retry needs the larger.
     const requiredPaths = Math.max(
       input.value.glue_paths.length,
       input.value.candidate_paths.length,

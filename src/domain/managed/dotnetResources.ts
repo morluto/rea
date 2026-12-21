@@ -8,36 +8,20 @@ import {
 import { err, ok, type Result } from "../result.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 
-/**
- * .NET resource sets (`.resources`): a ResourceManager header, then a
- * RuntimeResourceSet header, a sorted name table and a data section. Layout
- * follows System.Resources.ResourceReader and ResourceWriter in .NET Framework
- * 4.x and .NET 5+, which write the same bytes.
- */
 export const DOTNET_RESOURCES_MAGIC = 0xbeefcace;
 
-/** A ResourceManager header needs its magic, version and skip length. */
 const MANAGER_HEADER_FIXED_BYTES = 12;
 
-/** The ResourceManager header version whose body names the reader and set types. */
 const NAMED_MANAGER_HEADER_VERSION = 1;
 
-/** RuntimeResourceSet versions ResourceReader accepts. */
 const RESOURCE_SET_VERSIONS = [1, 2] as const;
 
-/** A 7-bit encoded Int32 never spans more than five bytes. */
 const MAX_7BIT_INT32_BYTES = 5;
 
-/**
- * Bytes at the start of an entry that settle its type and payload range: the
- * 7-bit type code and, for the widest fixed value, a 16-byte decimal.
- */
 export const DOTNET_RESOURCE_VALUE_HEAD_BYTES = MAX_7BIT_INT32_BYTES + 16;
 
-/** User types start here in a version 2 set; lower codes are primitives. */
 const FIRST_USER_TYPE_CODE = 0x40;
 
-/** ResourceTypeCode names for the codes ResourceWriter writes. */
 const PRIMITIVE_TYPE_CODES = {
   0x00: "Null",
   0x01: "String",
@@ -90,18 +74,31 @@ const DATE_TIME_KINDS = DOTNET_DATE_TIME_KINDS;
 
 const FORMAT = "dotnet-resources";
 
-/** Little-endian reads; callers check every range before reading. */
 const littleEndian = (bytes: Uint8Array): BinaryReader =>
   BinaryReader.fromView(bytes, true, FORMAT);
 
-/** Whether the bytes start with a resource set's magic and a usable header. */
-export const hasDotnetResourcesHeader = (prefix: Uint8Array): boolean => {
-  if (prefix.length < MANAGER_HEADER_FIXED_BYTES) return false;
+const MAGIC_BYTES = 4;
+
+const CUT_MAGIC_MIN_BYTES = 2;
+
+const isCutMagic = (prefix: Uint8Array): boolean =>
+  prefix.length >= CUT_MAGIC_MIN_BYTES &&
+  prefix.every(
+    (byte, index) => byte === (DOTNET_RESOURCES_MAGIC >>> (index * 8)) % 0x100,
+  );
+
+export const hasDotnetResourcesHeader = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean => {
+  if (fileSize < MAGIC_BYTES)
+    return prefix.length === fileSize && isCutMagic(prefix);
+  if (prefix.length < MAGIC_BYTES) return false;
   const reader = littleEndian(prefix);
   return (
     reader.u32(0) === DOTNET_RESOURCES_MAGIC &&
-    reader.i32(4) >= NAMED_MANAGER_HEADER_VERSION &&
-    reader.i32(8) >= 0
+    (prefix.length < MANAGER_HEADER_FIXED_BYTES ||
+      (reader.i32(4) >= NAMED_MANAGER_HEADER_VERSION && reader.i32(8) >= 0))
   );
 };
 
@@ -111,7 +108,6 @@ export interface DotnetResourcesLimits {
   readonly header_bytes: number;
 }
 
-/** The allowance named in a header `limit` failure. */
 export const dotnetResourcesLimitName = <
   Field extends keyof DotnetResourcesLimits | "retained_name_bytes",
 >(
@@ -120,26 +116,17 @@ export const dotnetResourcesLimitName = <
 
 export interface DotnetResourceSetHeader {
   readonly managerHeaderVersion: number;
-  /** Null when a newer ResourceManager header version is skipped unread. */
   readonly readerType: string | null;
   readonly resourceSetType: string | null;
   readonly version: (typeof RESOURCE_SET_VERSIONS)[number];
   readonly resourceCount: number;
   readonly typeNames: readonly string[];
-  /** Name hashes in table order; ResourceReader binary-searches them. */
   readonly nameHashes: readonly number[];
-  /** Each name's offset from `nameSectionOffset`, in table order. */
   readonly namePositions: readonly number[];
   readonly nameSectionOffset: number;
-  /** Absolute offset of the data section; also the end of the name section. */
   readonly dataSectionOffset: number;
 }
 
-/**
- * Sequential little-endian header reads. A field that continues past the
- * supplied bytes is `truncated`, with the bytes required in its extent, so a
- * caller holding only a prefix can read more and parse again.
- */
 class HeaderCursor {
   offset = 0;
   readonly #reader: BinaryReader;
@@ -206,7 +193,6 @@ class HeaderCursor {
     });
   }
 
-  /** A BinaryReader string: 7-bit byte length, then UTF-8. */
   utf8(field: string): string {
     const start = this.offset;
     const length = this.int7(`${field} length`);
@@ -229,10 +215,6 @@ class HeaderCursor {
   }
 }
 
-/**
- * Decode a 7-bit encoded Int32 as BinaryReader.Read7BitEncodedInt does:
- * five groups at most, and the fifth group carries only the top four bits.
- */
 export const readInt7 = (
   bytes: Uint8Array,
   offset: number,
@@ -264,14 +246,6 @@ const overLimit = (
     required,
   });
 
-/**
- * Parse the ResourceManager and RuntimeResourceSet headers through the end of
- * the name-position table. `prefix` holds the first bytes of a set of
- * `fileSize` bytes. Throws `ParseFailureError`: `truncated` with the required
- * bytes when the header continues past `prefix`, `unsupported` for a set
- * version ResourceReader does not read, `limit` naming the exceeded
- * `artifact_limits.dotnet_resources` field, and `malformed` otherwise.
- */
 export const readDotnetResourceSetHeader = (
   prefix: Buffer,
   fileSize: number,
@@ -365,7 +339,6 @@ export const readDotnetResourceSetHeader = (
         "The type table exceeds the header byte allowance",
       );
   }
-  // ResourceWriter pads with "PAD" so the hash table is 8-byte aligned.
   cursor.offset += (8 - (cursor.offset % 8)) % 8;
   const tableBytes = cursor.offset + resourceCount * 8 + 4;
   if (tableBytes > limits.header_bytes)
@@ -424,17 +397,10 @@ export const readDotnetResourceSetHeader = (
 const UTF16LE = new TextDecoder("utf-16le", { fatal: true, ignoreBOM: true });
 
 export interface DotnetResourceNameRecord {
-  /** The stored UTF-16LE name, a view of the name section. */
   readonly nameBytes: Buffer;
-  /** The entry's offset from the data section. */
   readonly dataOffset: number;
 }
 
-/**
- * Read the name-table record at `position`: a 7-bit byte length, UTF-16LE
- * name and the Int32 data offset. The name is not decoded here, so callers
- * can bound what they retain before decoding.
- */
 export const readDotnetResourceName = (
   nameSection: BinaryReader,
   position: number,
@@ -455,7 +421,6 @@ export const readDotnetResourceName = (
   });
 };
 
-/** A stored name as text, or null when it is not well-formed UTF-16. */
 export const decodeDotnetResourceName = (nameBytes: Buffer): string | null => {
   try {
     return UTF16LE.decode(nameBytes);
@@ -464,7 +429,6 @@ export const decodeDotnetResourceName = (nameBytes: Buffer): string | null => {
   }
 };
 
-/** ResourceReader's name hash: djb2 with XOR over UTF-16 code units. */
 export const dotnetResourceNameHash = (name: string): number => {
   let hash = 5381;
   for (let index = 0; index < name.length; index += 1)
@@ -476,20 +440,11 @@ export type DotnetResourceScalar = string | number | boolean | null;
 
 export interface DotnetResourceValue {
   readonly valueKind: DotnetResourceValueKind;
-  /** Version 2 type code; null in a version 1 set. */
   readonly typeCode: number | null;
   readonly typeCodeName: DotnetResourceTypeCodeName | null;
-  /** The type table entry a user type code or version 1 index names. */
   readonly userTypeName: string | null;
-  /** Payload start and length relative to the entry's data offset. */
   readonly payloadStart: number;
   readonly payloadLength: number;
-  /**
-   * Decoded value of a fixed-size primitive. Strings, bytes and streams are
-   * the payload itself; 64-bit integers, decimals, dates and time spans are
-   * decimal or ISO text; JSON cannot represent non-finite or negative-zero
-   * floating values faithfully, so those stay null.
-   */
   readonly value: DotnetResourceScalar;
   readonly dateTimeKind?: (typeof DATE_TIME_KINDS)[number];
 }
@@ -515,7 +470,6 @@ const FIXED_SIZES: Readonly<Partial<Record<number, number>>> = {
 const finiteOrNull = (value: number): number | null =>
   Number.isFinite(value) && !Object.is(value, -0) ? value : null;
 
-/** System.Decimal: 96-bit integer, scale in flags bits 16-23, sign in bit 31. */
 const decimalText = (reader: BinaryReader, offset: number): string | null => {
   const low = BigInt(reader.u32(offset));
   const middle = BigInt(reader.u32(offset + 4));
@@ -533,10 +487,8 @@ const decimalText = (reader: BinaryReader, offset: number): string | null => {
 };
 
 const TICKS_PER_MILLISECOND = 10_000n;
-/** Milliseconds from 0001-01-01 to the Unix epoch. */
 const EPOCH_OFFSET_MS = 62_135_596_800_000n;
 
-/** DateTime binary: 62-bit ticks since 0001-01-01 and a two-bit kind. */
 const dateTimeValue = (
   raw: bigint,
 ): {
@@ -547,8 +499,6 @@ const dateTimeValue = (
   const kind =
     kindBits === 0 ? "unspecified" : kindBits === 1 ? "utc" : "local";
   let ticks = BigInt.asUintN(62, raw);
-  // TimeZoneInfo bounds UTC offsets to +/-14 hours. Local ToBinary ticks
-  // may cross the calendar bounds; negative ticks wrap just below 2^62.
   const margin = kind === "local" ? 504_000_000_000n : 0n;
   const ceiling = 1n << 62n;
   if (ticks >= ceiling - margin) ticks -= ceiling;
@@ -562,10 +512,7 @@ const dateTimeValue = (
     (ticks - remainder) / TICKS_PER_MILLISECOND - EPOCH_OFFSET_MS;
   const date = new Date(Number(milliseconds));
   const iso = date.toISOString();
-  // Keep toISOString's expanded year when Local UTC ticks reach year 10000.
   const subMillisecond = remainder.toString().padStart(4, "0");
-  // ToBinary stores a Local value's UTC instant, so it is shown as UTC too;
-  // only an Unspecified value has no instant.
   const text = `${iso.slice(0, -1)}${subMillisecond}${kind === "unspecified" ? "" : "Z"}`;
   return { text, kind };
 };
@@ -580,7 +527,6 @@ const primitiveValue = (
       return { value: reader.u8(offset) !== 0 };
     case 0x03: {
       const unit = reader.u16(offset);
-      // A lone surrogate is not a JSON-safe character.
       return {
         value:
           unit >= 0xd800 && unit <= 0xdfff ? null : String.fromCharCode(unit),
@@ -626,12 +572,6 @@ const resourcePayloadRange = (
   payloadLength: number,
 ) => ok({ ...base, valueKind, payloadStart, payloadLength, value: null });
 
-/**
- * Decode one entry from the start of its data at `entry` in the reader's
- * bytes, which hold at least DOTNET_RESOURCE_VALUE_HEAD_BYTES of it, or all of
- * it when shorter. `extent` is the entry's full length, to the next entry or
- * the end of the set. Payload offsets are relative to the entry.
- */
 export const readDotnetResourceValue = (
   reader: BinaryReader,
   entry: number,
@@ -647,7 +587,6 @@ export const readDotnetResourceValue = (
   const remaining = extent - start;
   const raw = code.value.value;
 
-  // Version 1 stores a type-table index, or -1 for null.
   if (version === 1 && raw === -1)
     return ok({
       valueKind: "null",

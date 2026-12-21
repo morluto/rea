@@ -5,11 +5,6 @@ import type {
 } from "./hardwareInstructionChannels.js";
 import type { ClassifiedInstruction } from "./hardwareInstructionClassification.js";
 
-/**
- * Architectural 8-bit x86 I/O ports reachable through immediate `IN`/`OUT`
- * (`imm8`, `0x00..0xff`). 16-bit ports above `0xff` (such as `0x3f8` UART or
- * `0xcf8`/`0xcfc` PCI configuration space) must be selected through `DX`.
- */
 const X86_KNOWN_IMM8_PORTS: Readonly<Record<number, string>> = {
   0x20: "8259A Master PIC Command",
   0x21: "8259A Master PIC Data / IMR",

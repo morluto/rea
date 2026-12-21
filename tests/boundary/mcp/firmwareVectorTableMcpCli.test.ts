@@ -67,10 +67,10 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
     const dir = await createTestTempDirectory("rea-fw-vt-");
     const fwPath = join(dir, "stm32.bin");
     const img = Buffer.alloc(128, 0);
-    img.writeUInt32LE(0x20020000, 0); // InitialSP
-    img.writeUInt32LE(0x08000081, 4); // Reset
+    img.writeUInt32LE(0x20020000, 0);
+    img.writeUInt32LE(0x08000081, 4);
     img.writeUInt32LE(0x08000091, 8); // NMI
-    img.writeUInt32LE(0x08000091, 12); // HardFault (shared with NMI)
+    img.writeUInt32LE(0x08000091, 12);
     img.writeUInt32LE(0x080000a1, 16 * 4); // IRQ 0
     await writeFile(fwPath, img);
 
@@ -140,7 +140,6 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
     ).error.details;
     expect(oversizedError).toMatchObject({
       error: {
-        // The recovery is the shared refusal formatter over the reported limit.
         remediation: {
           action: analysisRefusalRemediation({
             kind: "adjustable_budget",
@@ -214,7 +213,6 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
       },
     });
 
-    // MCP summary delivery + inspect_analysis_view pagination
     const mcpSummaryRes = await client.callTool({
       name: "inspect_firmware_vector_table",
       arguments: {
@@ -298,7 +296,6 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
       source_index: 16,
     });
 
-    // CLI --detail summary --evidence_output writes complete bundle and prints summary
     const bundlePath = join(dir, "vt-bundle.json");
     const { stdout: cliSummaryStdout, exitCode: cliSummaryExit } =
       await serveInProcessCli(createCli({}), [
@@ -393,9 +390,6 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
     const SELECTED_BUDGET_BYTES = 12_000;
     const dir = await createTestTempDirectory("rea-fw-vt-budget-");
     const fwPath = join(dir, "vt.bin");
-    // 48 slots: a complete report (about 18 KB) above a 12,000-byte budget,
-    // whose summary answer still fits it, and under the 32768-byte default,
-    // so only the selected budget summarizes it.
     const img = Buffer.alloc(48 * 4, 0);
     img.writeUInt32LE(0x20020000, 0);
     for (let i = 1; i < 48; i += 1)
@@ -417,7 +411,6 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
         },
       });
     };
-    // The test environment seeds a complete-delivery budget; drop it.
     const { [AGENT_RESULT_BUDGET_ENVIRONMENT]: _seed, ...defaults } =
       process.env;
 
@@ -459,21 +452,21 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
     const dir = await createTestTempDirectory("rea-fw-vt-multi-");
     const armArPath = join(dir, "arm_ar.bin");
     const armArImg = Buffer.alloc(48, 0);
-    armArImg.writeUInt32LE(0xe59f_f018, 0); // Reset: LDR pc, [pc, #0x18] -> 0x20
+    armArImg.writeUInt32LE(0xe59f_f018, 0);
     armArImg.writeUInt32LE(0x0001_0000, 0x20);
     await writeFile(armArPath, armArImg);
 
     const avrPath = join(dir, "avr.bin");
     const avrImg = Buffer.alloc(4, 0);
-    avrImg.writeUInt16LE(0xc00f, 0); // RESET: rjmp +30 -> 0x20
+    avrImg.writeUInt16LE(0xc00f, 0);
     avrImg.writeUInt16LE(0x9518, 2); // IRQ 0: reti
     await writeFile(avrPath, avrImg);
 
     const m68kPath = join(dir, "m68k.bin");
     const m68kImg = Buffer.alloc(12, 0);
-    m68kImg.writeUInt32BE(0x00ff_ff00, 0); // InitialSSP
-    m68kImg.writeUInt32BE(0x0000_0200, 4); // Reset
-    m68kImg.writeUInt32BE(0x0000_0300, 8); // BusError
+    m68kImg.writeUInt32BE(0x00ff_ff00, 0);
+    m68kImg.writeUInt32BE(0x0000_0200, 4);
+    m68kImg.writeUInt32BE(0x0000_0300, 8);
     await writeFile(m68kPath, m68kImg);
 
     const client = await connectFirmwareInspectionClient("fw-vt-multi-test");

@@ -15,7 +15,6 @@ it("compares UnityFS member declarations without their layout", async () => {
   const resource = { path: "CAB-cafe.resS", data: "resource bytes" };
   const left = await inspect("left.unity3d", [serialized, resource]);
 
-  // The same bytes with other raw node flags.
   const flagged = await inspect("flags.unity3d", [
     { ...serialized, flags: 0 },
     resource,
@@ -42,8 +41,6 @@ it("compares UnityFS member declarations without their layout", async () => {
     },
   ]);
 
-  // A path stored decomposed pairs with its composed form, and the stored
-  // spelling is the member's declared source path.
   const decomposed = await inspect("nfd.unity3d", [
     { ...serialized, path: "CAB-café" },
     resource,
@@ -59,7 +56,6 @@ it("compares UnityFS member declarations without their layout", async () => {
     }),
   ]);
 
-  // Directory order and stream offsets are layout.
   const reordered = await inspect("reordered.unity3d", [resource, serialized]);
   expect(occurrenceAt(reordered, nfc).format_metadata).toMatchObject({
     index: 1,

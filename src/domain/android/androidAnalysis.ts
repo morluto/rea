@@ -43,13 +43,8 @@ const mappingPath = {
     ),
 };
 
-/**
- * Default page of class-name matches: an empty query lists every class, and
- * a large APK has tens of thousands.
- */
 export const ANDROID_CLASS_SEARCH_PAGE = 256;
 
-/** Caller intent for static Android inspection, independent of its engine. */
 export const androidInputSchemas = {
   inspect_android_package: z.strictObject(target),
   inspect_android_jni_bindings: androidJniSelectionSchema.extend(target),
@@ -106,7 +101,6 @@ export const androidInputSchemas = {
   }),
 } as const;
 
-/** JNI selection excludes target path and backend routing fields. */
 export const androidJniSelectionFromInput = (
   input: z.infer<typeof androidInputSchemas.inspect_android_jni_bindings>,
 ): AndroidJniSelection => ({
@@ -123,7 +117,6 @@ export const androidJniSelectionFromInput = (
     : { library_paths: input.library_paths }),
 });
 
-/** Optional retained delivery is separate from the engine's APK request. */
 export const androidPackageInspectionInputSchema =
   androidInputSchemas.inspect_android_package
     .extend({
@@ -132,7 +125,6 @@ export const androidPackageInspectionInputSchema =
     })
     .superRefine(validateAndroidPackageDelivery);
 
-/** Delivery is an adapter/application choice, never a provider analysis option. */
 export const androidSymbolInspectionInputSchemas = {
   inspect_android_class: androidInputSchemas.inspect_android_class
     .extend({
@@ -145,7 +137,6 @@ export const androidSymbolInspectionInputSchemas = {
   }),
 } as const;
 
-/** Reference delivery and its view never reach the engine. */
 export const androidReferencesInspectionInputSchema =
   androidInputSchemas.trace_android_references
     .extend({
@@ -154,7 +145,6 @@ export const androidReferencesInspectionInputSchema =
     })
     .superRefine(validateAndroidPackageDelivery);
 
-/** JNI selection changes analysis; delivery only selects retained views. */
 export const androidJniInspectionInputSchema =
   androidInputSchemas.inspect_android_jni_bindings
     .extend({
@@ -163,9 +153,7 @@ export const androidJniInspectionInputSchema =
     })
     .superRefine(validateAndroidPackageDelivery);
 
-/** Supported static Android operations. */
 export type AndroidOperation = keyof typeof androidInputSchemas;
-/** Validated Android requests carry their selected operation. */
 export type AndroidRequest = {
   [Name in AndroidOperation]: {
     operation: Name;
@@ -173,7 +161,6 @@ export type AndroidRequest = {
   };
 }[AndroidOperation];
 
-/** Validate operation and input together so their types remain correlated. */
 export const androidRequestSchema = z.discriminatedUnion("operation", [
   z.strictObject({
     operation: z.literal("inspect_android_jni_bindings"),
@@ -214,7 +201,6 @@ const integral = <Type extends string>(type: Type, min: number, max: number) =>
   });
 const LONG_MIN = -(2n ** 63n);
 const LONG_MAX = 2n ** 63n - 1n;
-/** Finite text must name a value of the given width; only zero text may round to zero. */
 const floating = <Type extends "float" | "double">(
   type: Type,
   round: (value: number) => number,
@@ -233,7 +219,6 @@ const floating = <Type extends "float" | "double">(
         );
       }),
   });
-/** A static final field's DEX static value; wide and floating values keep Java text. */
 export const dexStaticValueSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("boolean"), value: z.boolean() }),
   integral("byte", -128, 127),
@@ -255,14 +240,21 @@ export const dexStaticValueSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("string"), value: z.string() }),
 ]);
 
+export const androidMethodAccessFlagSchema = z.enum([
+  "abstract",
+  "bridge",
+  "native",
+  "static",
+  "synthetic",
+]);
 const method = z.strictObject({
   name: z.string(),
   reported_signature: z.string(),
   overload_index: z.int().nonnegative(),
   is_constructor: z.boolean(),
+  access_flags: z.array(androidMethodAccessFlagSchema).exactOptional(),
   dex_descriptor: dexDescriptorSchema,
 });
-/** Exact member selector shared with follow-up APK method inspection. */
 export const androidMethodSelectorSchema = z.strictObject({
   class_name: z.string().min(1),
   method_name: z.string().min(1),
@@ -295,7 +287,6 @@ const classSearchResult = z.strictObject({
   coverage: knownCoverageStatusSchema,
 });
 
-/** Portable observations with explicit decompiler and identity limitations. */
 const methodInspectionIdentity = {
   ...common,
   class_name: z.string(),
@@ -338,7 +329,6 @@ export const androidResultSchemas = {
       z.strictObject({
         name: z.string(),
         reported_type: z.string(),
-        /** Null unless a static final field encodes a supported non-null value; initializers are not applied. */
         dex_static_value: dexStaticValueSchema.nullable(),
       }),
     ),
@@ -367,7 +357,6 @@ export const androidResultSchemas = {
   trace_android_references: z.strictObject({
     ...common,
     target_definition: z.enum(["defined", "external"]),
-    /** External results inventory directly encoded invokes, not reflection or dispatch. */
     reference_scope: z.literal("direct_dex_invokes").exactOptional(),
     class_name: z.string(),
     method_name: z.string().nullable(),
@@ -375,7 +364,6 @@ export const androidResultSchemas = {
     reported_signature: z.string().nullable(),
     dex_descriptor: dexDescriptorSchema.nullable(),
     total: z.int().nonnegative(),
-    /** Position coverage is separate from the complete using-node inventory. */
     direct_invokes_coverage: z.strictObject({
       complete_using_nodes: z.int().nonnegative(),
       partial_using_nodes: z.int().nonnegative(),
@@ -391,11 +379,8 @@ export const androidResultSchemas = {
         top_class: z.string(),
         source_line: z.null(),
         dex_offset: z.null(),
-        /** An explicit follow-up selector accepted by inspect_android_method. */
         source_selector: androidMethodSelectorSchema.exactOptional(),
-        /** false means transport-bounded instruction evidence; null is unknown. */
         direct_invokes_exhaustive: z.boolean().nullable(),
-        /** Raw direct invoke instructions inside this using node, when available. */
         direct_invokes: z
           .array(
             z.strictObject({

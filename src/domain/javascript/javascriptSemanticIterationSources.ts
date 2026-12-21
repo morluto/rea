@@ -21,21 +21,17 @@ import type {
   SemanticIterationSource,
 } from "./javascriptSemanticIterationFacts.js";
 
-/** A property value obtained by destructuring or an own-enumerable copy. */
 export interface SemanticPropertyReadSource
   extends IterationSourceValue, SourceGuards {
   readonly mutation: t.Node;
   readonly lookup: "prototype" | "own";
-  /** The language protocol invokes a callable value read from this slot. */
   readonly invoke?: true;
 }
 
 interface PatternSource extends IterationSourceValue {
-  // A rest binding is a fresh array whose children retain their source indices.
   readonly restStartIndex?: number;
 }
 
-/** Select an assigned slot while retaining fresh rest-copy identity and offsets. */
 export const semanticStoredSourceSelection = (
   source: SemanticIterationSource,
   selected: JavaScriptSemanticPropertyPath,
@@ -125,8 +121,6 @@ const visit = (
   pattern = unwrapJavaScriptExpression(pattern).node;
   const { sources, mutation } = context;
   if (t.isMemberExpression(pattern)) {
-    // Property stores have no lexical alias binding. Preserve the selected
-    // reference's escape rather than claiming later writes cannot reach it.
     if (source !== undefined)
       add(
         sources,
@@ -214,8 +208,6 @@ const visit = (
             mutation,
             lookup: "own",
           });
-        // A rest copy owns its scalar slots; only selected child references
-        // escape when that fresh copy is stored through a member target.
         visit(context, property.argument, rest, guards);
         continue;
       }
@@ -285,8 +277,6 @@ const emptySourceFacts: SemanticSourceFacts = {
   iterations: [],
   propertyReads: [],
 };
-// Immutable AST subtree summaries are reused by enclosing and nested catches.
-// Property reads can invoke getters; tags and coercions can execute user code.
 const guardedExecutions = new WeakMap<t.Node, boolean>();
 const guardedBodyMayCall = (body: t.BlockStatement): boolean => {
   const pending: { node: t.Node; parent: t.Node | null; finish: boolean }[] = [
@@ -305,8 +295,6 @@ const guardedBodyMayCall = (body: t.BlockStatement): boolean => {
       for (const child of children)
         pending.push({ node: child, parent: node, finish: false });
     } else {
-      // Without scope proof an identifier may resolve through a global accessor,
-      // including when its enclosing operator itself performs no coercion.
       const direct =
         javaScriptExecutions(node, parent).length > 0 ||
         (t.isIdentifier(node) &&
@@ -326,7 +314,6 @@ const sourceFacts = new WeakMap<
   { readonly parent: t.Node | null; readonly facts: SemanticSourceFacts }
 >();
 
-/** One owner for pattern projections, guards, iteration and copy-read sources. */
 const semanticSourceFacts = (
   node: t.Node,
   parent: t.Node | null,
@@ -390,9 +377,6 @@ const semanticSourceFacts = (
     visit(context, node.param, { node: node.param, projection: [null] });
   else if (t.isFunction(node))
     for (const parameter of runtimeFunctionParameters(node))
-      // A caller-supplied value is unknown, not an absent property-read source.
-      // Retain the owning pattern as an unresolved source, including alongside
-      // default-value projections, instead of dropping its property lookups.
       visit(context, parameter, { node: parameter, projection: [] });
   const facts = { iterations: sources, propertyReads };
   sourceFacts.set(node, { parent, facts });
@@ -405,7 +389,6 @@ export const semanticIterationSources = (
 ): readonly SemanticIterationSource[] =>
   semanticSourceFacts(node, parent).iterations;
 
-/** Pattern reads from an explicitly retained source, including thrown values. */
 export const semanticPatternPropertyReadSources = (
   pattern: t.Node,
   source: IterationSourceValue,

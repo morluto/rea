@@ -10,7 +10,6 @@ import {
   FIRMWARE_TOOL_REQUIREMENTS,
 } from "./firmwareToolRequirements.js";
 
-/** Explicit local firmware observations and extraction, backed by caller-supplied tools. */
 export const FIRMWARE_TOOL_CONTRACTS = [
   {
     name: "inspect_firmware_regions",

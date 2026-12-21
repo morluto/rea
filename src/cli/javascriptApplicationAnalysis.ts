@@ -28,15 +28,8 @@ import { artifactCloseFailureDialect } from "../providers/artifactCloseFailure.j
 
 const OPERATION = "analyze_javascript_application";
 const CLI_ERROR = "JavaScript application analysis failed";
-/** At most one per-source progress line a second; the newest is at most a second old. */
 const CLI_SOURCE_PROGRESS_INTERVAL_MS = 1000;
 
-/**
- * Combine repeated `--source-path` values with `--source-paths-json`, an inline
- * JSON array or a JSON file. A file keeps large selections below the host
- * command-line limit; entries remain exact application-relative paths and are
- * not resolved against the working directory.
- */
 export const cliJavaScriptSourcePaths = async (
   sourcePath: readonly string[] | undefined,
   sourcePathsJson: string | undefined,
@@ -66,13 +59,8 @@ export const cliJavaScriptSourcePaths = async (
   return { ok: true, value: [...(sourcePath ?? []), ...parsed.data] };
 };
 
-/**
- * JavaScript resources for one CLI host. Reusable hosts park healthy workers;
- * invocation hosts finalize them before returning analysis. Hosts do not share scopes.
- */
 export class CliJavaScriptAnalysisHost {
   #retainedScope: ArtifactResourceScope | undefined;
-  /** Concurrent callers share one shutdown attempt; failed close stays retryable. */
   #closing: Promise<void> | undefined;
 
   constructor(readonly callerLifetime: AnalysisCallerLifetime = "continuing") {}
@@ -82,10 +70,6 @@ export class CliJavaScriptAnalysisHost {
     return this.#retainedScope;
   }
 
-  /**
-   * Stop this host's worker. Overlapping callers share the attempt in flight.
-   * The scope stays owned when shutdown fails, so the next call retries.
-   */
   close(): Promise<void> {
     if (this.#closing !== undefined) return this.#closing;
     const scope = this.#retainedScope;
@@ -104,14 +88,12 @@ export class CliJavaScriptAnalysisHost {
   }
 }
 
-/** Process CLI host used when a caller does not pass its own host. */
 const processJavaScriptAnalysis = new CliJavaScriptAnalysisHost();
 
 ownCliProcessResource("javascript-analysis", () =>
   processJavaScriptAnalysis.close(),
 );
 
-/** Execute the shared CLI boundary for static JavaScript analysis. */
 export const runCliJavaScriptApplicationAnalysis = async (
   input: unknown,
   environment: Readonly<Record<string, string | undefined>>,
@@ -129,9 +111,6 @@ export const runCliJavaScriptApplicationAnalysis = async (
       import("../application/javascript/JavaScriptApplicationService.js"),
       import("../composition/javascriptSourceAnalysis.js"),
     ]);
-  // Every stage is reported once, while the per-source stream is coalesced:
-  // it alternates six phases per file, so a per-phase bound would print
-  // nearly every update into the agent's context.
   const progress = createProgressReporter(
     async (update) => {
       writeCliProgressLine(update);
@@ -148,14 +127,12 @@ export const runCliJavaScriptApplicationAnalysis = async (
       ...(signal === undefined ? {} : { signal }),
     });
   } finally {
-    // No deferred progress line may follow the result on a reused host.
     progress.close();
   }
   let completedBeforeCleanup:
     | ReturnType<typeof completeProviderEvidence>
     | undefined;
   try {
-    // Retry failed owners without stopping a healthy parked worker.
     await resources.retryCleanup();
   } catch (cause: unknown) {
     const failure = classifyProviderFailure(
@@ -232,11 +209,6 @@ const cliError = (
   ...projectAnalysisError(error),
 });
 
-/**
- * How the CLI spells `analyze_javascript_application` beyond its contract:
- * the target positional, the artifact-format and source-path names, and the
- * options whose values may be JSON files rather than argv text.
- */
 export const javaScriptApplicationCliProjection = (target: string) =>
   ({
     positionals: ["input_path"],
@@ -276,11 +248,6 @@ export const javaScriptApplicationCliProjection = (target: string) =>
     },
   }) as const;
 
-/**
- * Run `analyze_javascript_application` on its admitted contract input,
- * adding the file-backed source selection and
- * delivering Evidence as the caller selected.
- */
 export const runJavaScriptApplicationCommand =
   (
     environment: Readonly<Record<string, string | undefined>>,

@@ -24,7 +24,6 @@ import { completeEvidenceCliArguments } from "./complete-evidence.mjs";
 
 const dispatcher = fileURLToPath(new URL("../rea.mjs", import.meta.url));
 
-/** Exercise real Hopper annotation and malformed-input boundaries over MCP. */
 export async function verifyHopperBoundaryContracts(
   client,
   options,
@@ -305,7 +304,6 @@ export async function verifyHopperBoundaryContracts(
       { pattern: "[", mode: "regex" },
       /Invalid regex pattern/u,
     );
-    // Invalid calls must leave the same authenticated bridge usable.
     assert.equal(
       (await call("read_bytes", { address, length: 8 })).returned_bytes,
       8,
@@ -405,7 +403,6 @@ export async function verifyHopperBoundaryContracts(
   };
 }
 
-/** Prove actual document disposal and shared CLI/MCP behavior on disposable copies. */
 export async function verifyHopperLifecycleAndCli(
   client,
   options,
@@ -427,8 +424,6 @@ export async function verifyHopperLifecycleAndCli(
       await client.callTool({ name, arguments: args }, options),
       name,
     );
-  // Non-zero CLI exits keep the execFile-shaped code and stdout the refusal
-  // assertion reads. The process itself belongs to the command owner.
   const runCli = async (args) => {
     try {
       return await commands.exec(process.execPath, args, {
@@ -457,10 +452,6 @@ export async function verifyHopperLifecycleAndCli(
       procedure: entry.value,
       detail: "complete",
     });
-    // REA opens an owned copy of every target under a fixed image name, so
-    // native document names cannot tell targets apart. Identify the target
-    // through the session, and show disposal by a document count that never
-    // grows across target switches.
     const requireSelectedTarget = async (path, documentCount, message) => {
       assert.equal(
         (await call("binary_session")).path,
@@ -659,7 +650,6 @@ const verifyBatchCancellation = async (client, options, procedures) => {
         signal: controller.signal,
         onprogress: (update) => {
           options.onprogress?.(update);
-          // Cancel between real decompilations, after Hopper served one item.
           if (update.message?.includes("Hopper bridge completed request")) {
             cancelled = true;
             controller.abort();

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import type { Image4Metadata } from "../formatMetadata/firmwareMetadata.js";
 import {
   ASN1_MAX_TAG_NUMBER_OCTETS,
@@ -20,35 +22,14 @@ import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 import { byteToHex } from "../../kernel/byteToHex.js";
 import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
 
-/** Image4 DER nesting. Real containers sit well under this. */
 export const IMAGE4_MAX_DEPTH = 32;
-/** TLV values, including one unparsed payload octet string. */
 export const IMAGE4_MAX_ELEMENTS = 4096;
-/** Manifest and restore property rows retained on one container. */
 export const IMAGE4_MAX_PROPERTIES = 256;
-/** One IA5, UTF-8 or PrintableString retained as text. */
 export const IMAGE4_MAX_STRING_BYTES = 4096;
-/** Octet properties rendered as hex. Longer values are omitted. */
 export const IMAGE4_MAX_OCTET_HEX_BYTES = 64;
-/** INTEGER contents decoded as a decimal string. */
 export const IMAGE4_MAX_INTEGER_BYTES = 16;
-/**
- * Largest definite DER value parsed as a tree. Larger values are walked by
- * header so a payload octet string is a range, not a loaded buffer. This is
- * a parse strategy, not a refusal.
- */
 export const IMAGE4_MAX_NESTED_BYTES = 256 * 1024;
-/**
- * Largest primitive value read when it is walked on its own. Nothing larger
- * is ever decoded (text, scalars and keybags are all smaller), so a bigger
- * primitive stays a range and its bytes are not loaded. A parse strategy.
- */
 const IMAGE4_MAX_DECODED_PRIMITIVE_BYTES = IMAGE4_MAX_STRING_BYTES;
-/**
- * Encoded bytes tree-parsed and kept in memory for one inspection. Past this,
- * values are walked by header only: structure is still checked, but their
- * bytes are not retained. A parse strategy, not a refusal.
- */
 export const IMAGE4_MAX_RETAINED_BYTES = 8 * 1024 * 1024;
 
 export const IMAGE4_DER_DEPTH_LIMIT = "image4_der_depth";
@@ -59,15 +40,10 @@ export const IMAGE4_STRING_BYTES_LIMIT = "image4_string_bytes";
 const FORMAT = "apple-img4";
 
 export type Image4Magic = Image4Metadata["magic"];
-/**
- * LZFSE block magics. `bvx2` is v2, `bvx1` is v1, `bvxn` is LZVN, and `bvx-`
- * is a raw block. Each one is compressed storage, not plain payload bytes.
- */
 export const IMAGE4_LZFSE_MAGICS = ["bvx2", "bvx1", "bvxn", "bvx-"] as const;
 export type Image4LzfseMagic = (typeof IMAGE4_LZFSE_MAGICS)[number];
 export const IMAGE4_COMPRESSIONS = [
   "none",
-  /** Neither a known compression field nor readable stored bytes decide it. */
   "unknown",
   ...IMAGE4_LZFSE_MAGICS,
   "complzss",
@@ -128,7 +104,6 @@ export type Image4Inspection =
       readonly limitations: readonly string[];
     };
 
-/** Random-access bytes. A short read is truncation. */
 export interface Image4ByteSource {
   readonly length: number;
   read(offset: number, length: number): Promise<Uint8Array>;
@@ -137,31 +112,14 @@ export interface Image4ByteSource {
 const MAGICS = new Set<string>(["IMG4", "IM4P", "IM4M"]);
 const UNIVERSAL_SEQUENCE = 16;
 const UNIVERSAL_IA5_STRING = 22;
-/**
- * Bytes recognition reads: a SEQUENCE header with up to four length octets,
- * an IA5String header with up to four length octets, and the four-byte magic.
- */
 export const IMAGE4_PREFIX_BYTES = 16;
 
-/**
- * True when `prefix` begins with a DER SEQUENCE whose first element is the
- * IA5String `IMG4`, `IM4P` or `IM4M`.
- */
-export const image4PrefixMagic = (
-  prefix: Uint8Array,
-): Image4Magic | undefined => {
-  // Recognition reads both headers with the same decoder inspection uses, so
-  // a length form inspection tolerates, such as 81 04, is also recognized.
+const image4MagicOffset = (prefix: Uint8Array): number | undefined => {
+  if (prefix[0] !== 0x30) return undefined;
   let outer: Asn1BerHeader;
   let inner: Asn1BerHeader;
   try {
     outer = readAsn1BerHeader(prefix, 0, prefix.length);
-    if (
-      outer.tagClass !== "universal" ||
-      outer.tagNumber !== UNIVERSAL_SEQUENCE ||
-      !outer.constructed
-    )
-      return undefined;
     inner = readAsn1BerHeader(prefix, outer.headerLength, prefix.length);
   } catch (cause: unknown) {
     if (cause instanceof Asn1BerFailure) return undefined;
@@ -174,15 +132,31 @@ export const image4PrefixMagic = (
     inner.length !== 4
   )
     return undefined;
-  const at = outer.headerLength + inner.headerLength;
-  if (at + 4 > prefix.length) return undefined;
-  const magic = String.fromCharCode(
-    prefix[at] ?? 0,
-    prefix[at + 1] ?? 0,
-    prefix[at + 2] ?? 0,
-    prefix[at + 3] ?? 0,
-  );
+  return outer.headerLength + inner.headerLength;
+};
+
+export const image4PrefixMagic = (
+  prefix: Uint8Array,
+): Image4Magic | undefined => {
+  const offset = image4MagicOffset(prefix);
+  if (offset === undefined || offset + 4 > prefix.length) return undefined;
+  const magic = String.fromCharCode(...prefix.subarray(offset, offset + 4));
   return MAGICS.has(magic) ? (magic as Image4Magic) : undefined;
+};
+
+export const image4TruncatedMagicPrefix = (
+  prefix: Uint8Array,
+  fileSize = prefix.length,
+): { readonly offset: number; readonly availableBytes: number } | undefined => {
+  if (prefix.length !== fileSize) return undefined;
+  const offset = image4MagicOffset(prefix);
+  if (offset === undefined) return undefined;
+  const availableBytes = prefix.length - offset;
+  if (availableBytes < 1 || availableBytes >= 4) return undefined;
+  const observed = String.fromCharCode(...prefix.subarray(offset));
+  for (const magic of MAGICS)
+    if (magic.startsWith(observed)) return { offset, availableBytes };
+  return undefined;
 };
 
 /** @see image4PrefixMagic */
@@ -262,10 +236,6 @@ type DerValue =
       readonly end: number;
     }
   | { readonly kind: "span"; readonly header: TlvHeader }
-  /**
-   * A value whose extent could not be bounded. Its identifier is still known,
-   * so a slot it occupies keeps its role; its content was not examined.
-   */
   | {
       readonly kind: "stopped";
       readonly offset: number;
@@ -276,12 +246,20 @@ const readExact = async (
   source: Image4ByteSource,
   offset: number,
   length: number,
+  field = "value",
 ): Promise<Buffer> => {
   if (!isSafeByteRange(offset, length) || offset + length > source.length)
     throw truncatedInput(
       FORMAT,
       `Image4 value at offset ${offset} extends past the ${source.length}-byte file.`,
-      { offset },
+      {
+        offset,
+        field,
+        extent: {
+          availableBytes: Math.max(0, source.length - offset),
+          requiredBytes: length,
+        },
+      },
     );
   if (length === 0) return Buffer.alloc(0);
   const chunk = await source.read(offset, length);
@@ -289,7 +267,11 @@ const readExact = async (
     throw truncatedInput(
       FORMAT,
       `Image4 read at offset ${offset} returned ${chunk.length} of ${length} bytes.`,
-      { offset },
+      {
+        offset,
+        field,
+        extent: { availableBytes: chunk.length, requiredBytes: length },
+      },
     );
   return Buffer.from(chunk);
 };
@@ -303,7 +285,6 @@ const countNodes = (node: Asn1BerNode): number => {
 const minimalWidth = (length: number): number =>
   length < 0x100 ? 1 : length < 0x10000 ? 2 : length < 0x1000000 ? 3 : 4;
 
-/** True when the length octets are not the DER minimum for the content. */
 const nonMinimalLengthOctets = (
   lengthOctets: number,
   contentLength: number,
@@ -312,41 +293,56 @@ const nonMinimalLengthOctets = (
     ? lengthOctets !== 1
     : lengthOctets - 1 !== minimalWidth(contentLength);
 
-/** Identifier octets plus up to four long-form length octets. */
 const MAX_HEADER_BYTES = 1 + ASN1_MAX_TAG_NUMBER_OCTETS + 1 + 4;
 
-const berFailure = (cause: Asn1BerFailure, offset: number): never => {
-  if (cause.truncated)
-    throw truncatedInput(FORMAT, cause.message, { offset, cause });
-  throw malformedInput(FORMAT, cause.message, { offset, cause });
+const berFailure = (
+  cause: Asn1BerFailure,
+  base: number,
+  location: { readonly offset?: number } = {},
+): never => {
+  const failure = cause.failure;
+  if (failure.kind === "truncated") {
+    const { offset, field, extent } = failure;
+    throw truncatedInput(FORMAT, failure.detail, {
+      ...(offset === undefined ? location : { offset: base + offset }),
+      ...(field === undefined ? {} : { field }),
+      ...(extent === undefined ? {} : { extent }),
+      cause,
+    });
+  }
+  throw malformedInput(FORMAT, failure.detail, { ...location, cause });
 };
 
-/**
- * Reads one identifier and length through the shared BER header decoder so a
- * large payload is ranged without loading its content.
- */
 const readHeader = async (
   source: Image4ByteSource,
   offset: number,
   limit: number,
 ): Promise<TlvHeader> => {
-  if (offset >= limit || offset + 2 > limit)
+  if (offset >= limit)
     throw truncatedInput(
       FORMAT,
       `Image4 value at offset ${offset} is truncated.`,
-      { offset },
+      {
+        offset,
+        field: "header",
+        extent: {
+          availableBytes: Math.max(0, limit - offset),
+          requiredBytes: 2,
+        },
+      },
     );
   const peek = await readExact(
     source,
     offset,
     Math.min(MAX_HEADER_BYTES, limit - offset),
+    "header",
   );
   let header: Asn1BerHeader;
   try {
     header = readAsn1BerHeader(peek, 0, peek.length);
   } catch (cause: unknown) {
     if (!(cause instanceof Asn1BerFailure)) throw cause;
-    return berFailure(cause, offset);
+    return berFailure(cause, offset, { offset });
   }
   const contentStart = offset + header.headerLength;
   const length = header.length;
@@ -356,7 +352,14 @@ const readHeader = async (
     throw truncatedInput(
       FORMAT,
       `Image4 value at offset ${offset} extends past its parent.`,
-      { offset },
+      {
+        offset,
+        field: "value",
+        extent: {
+          availableBytes: Math.max(0, limit - offset),
+          requiredBytes: contentEnd - offset,
+        },
+      },
     );
   return {
     ...header,
@@ -378,6 +381,7 @@ const parseDer = (
   bytes: Buffer,
   maxNodes: number,
   maxDepth: number,
+  base: number,
 ): Asn1BerNode => {
   try {
     return new Asn1BerReader(bytes, maxNodes, maxDepth).read();
@@ -385,8 +389,7 @@ const parseDer = (
     if (!(cause instanceof Asn1BerFailure)) throw cause;
     if (cause.constraint?.resource === "depth") depthLimit();
     if (cause.constraint?.resource === "nodes") elementLimit();
-    if (cause.truncated) throw truncatedInput(FORMAT, cause.message, { cause });
-    throw malformedInput(FORMAT, cause.message, { cause });
+    return berFailure(cause, base);
   }
 };
 
@@ -440,9 +443,7 @@ const noteStructure = (node: Asn1BerNode, notes: Notes, base: number): void => {
 
 class Walk {
   readonly #elements = new Budget(IMAGE4_MAX_ELEMENTS);
-  /** Encoded bytes this walk may load and retain as parsed trees. */
   readonly #retained = new Budget(IMAGE4_MAX_RETAINED_BYTES);
-  /** Children of a header-walked value, read and charged exactly once. */
   readonly #spanChildren = new WeakMap<TlvHeader, DerValue[]>();
 
   constructor(
@@ -456,7 +457,7 @@ class Walk {
 
   adopt(bytes: Buffer, base: number, depth: number): DerValue {
     const remaining = this.#elements.remaining;
-    const node = parseDer(bytes, remaining, IMAGE4_MAX_DEPTH - depth);
+    const node = parseDer(bytes, remaining, IMAGE4_MAX_DEPTH - depth, base);
     this.charge(countNodes(node));
     noteStructure(node, this.notes, base);
     return { kind: "node", node, base, end: base + node.end };
@@ -489,8 +490,6 @@ class Walk {
         `Image4 value at offset ${offset} uses a non-minimal length.`,
       );
     const encoded = header.end - header.start;
-    // Load a value only when its bytes may be decoded and fit what this walk
-    // retains; otherwise walk it by header so memory stays bounded.
     const opaque =
       !header.constructed &&
       header.contentEnd - header.contentStart >
@@ -510,22 +509,14 @@ class Walk {
     this.charge(1);
     noteConstructedString(header, this.notes, offset);
     const span: DerValue = { kind: "span", header };
-    // Walk every constructed value once, even when no consumer decodes its
-    // meaning, so its structure, depth and element count are always checked.
     if (header.constructed) await this.childrenOf(span, depth);
     return span;
   }
 
-  /** Reserve `bytes` of retained tree before loading them. */
   #retain(bytes: number): boolean {
     return this.#retained.tryCharge(bytes);
   }
 
-  /**
-   * The children of a constructed value. A tree-parsed node already holds its
-   * charged children; a header-walked value reads its children on first use
-   * and returns the same values afterwards, so asking twice charges nothing.
-   */
   async childrenOf(value: DerValue, depth: number): Promise<DerValue[]> {
     if (value.kind === "stopped") return [];
     if (value.kind === "node")
@@ -579,7 +570,6 @@ const fileOffset = (value: DerValue): number => {
   return value.offset;
 };
 
-/** First identifier octet, for diagnostics only. Never compare it to a type. */
 const rawTagOf = (value: DerValue): number => {
   if (value.kind === "node") return value.node.tag;
   return value.header.tag;
@@ -590,7 +580,6 @@ const tagClassOf = (value: DerValue): Asn1TagClass => {
   return value.header.tagClass;
 };
 
-/** Universal tag numbers Image4 uses. The constructed bit is separate. */
 const UNIVERSAL = {
   boolean: 1,
   integer: 2,
@@ -608,16 +597,11 @@ const STRING_TAGS: ReadonlySet<number> = new Set([
   UNIVERSAL.ia5String,
 ]);
 
-/**
- * The universal tag number of a value, or undefined for any other class. A
- * constructed OCTET STRING (identifier 0x24) is universal 4 and constructed.
- */
 const universalTag = (value: DerValue | undefined): number | undefined =>
   value !== undefined && tagClassOf(value) === "universal"
     ? tagNumberOf(value)
     : undefined;
 
-/** A universal value of `tag` in primitive form. */
 const isPrimitive = (
   value: DerValue | undefined,
   tag: number,
@@ -634,7 +618,6 @@ const isSet = (value: DerValue | undefined): value is DerValue =>
   universalTag(value) === UNIVERSAL.set &&
   isConstructed(value);
 
-/** Note a universal string or OCTET STRING sent in constructed (segmented) form. */
 const noteConstructedString = (
   { tagClass, tagNumber, constructed }: Asn1BerNode | TlvHeader,
   notes: Notes,
@@ -655,7 +638,6 @@ const tagNumberOf = (value: DerValue): number => {
   return value.header.tagNumber;
 };
 
-/** A readable private-tagged entry; a stopped one cannot be unwrapped. */
 const isPrivateTagged = (value: DerValue): boolean =>
   value.kind !== "stopped" &&
   tagClassOf(value) === "private" &&
@@ -694,7 +676,6 @@ const encodedRange = (
 
 const hexTag = (tag: number | undefined): string => byteToHex(tag ?? 0);
 
-/** A 32-bit tag number as four printable ASCII characters, such as `MANB`. */
 const fourCharCode = (tagNumber: number | undefined): string | undefined => {
   if (
     tagNumber === undefined ||
@@ -724,14 +705,8 @@ const unknownTag = (value: DerValue, notes: Notes): void => {
   );
 };
 
-/** PrintableString's repertoire (X.680): letters, digits and ` '()+,-./:=?`. */
 const PRINTABLE_STRING = /^[A-Za-z0-9 '()+,\-./:=?]*$/u;
 
-/**
- * Decodes a primitive IA5String, PrintableString or UTF8String by its own
- * encoding. Bytes outside that encoding are reported and the text is treated
- * as absent rather than returned altered.
- */
 const ia5Text = (
   value: DerValue | undefined,
   notes?: Notes,
@@ -739,8 +714,6 @@ const ia5Text = (
   if (value === undefined || value.kind === "stopped") return undefined;
   if (!STRING_TAGS.has(universalTag(value) ?? -1) || isConstructed(value))
     return undefined;
-  // This is the one owner of the retained-text allowance. A string too large
-  // to be tree-parsed is refused here rather than reported as absent.
   const range = contentRange(value);
   if (range !== undefined && range.length > IMAGE4_MAX_STRING_BYTES)
     stringLimit(range.offset, range.length);
@@ -748,7 +721,6 @@ const ia5Text = (
   const { node, base } = value;
   const offset = base + node.start;
   if (node.tagNumber === UNIVERSAL.utf8String) {
-    // A BOM is part of the field's value, not an encoding signature.
     const text = decodeUtf8PreservingBomOrNull(node.content);
     if (text === null)
       notes?.add(`Image4 UTF8String at offset ${offset} is not valid UTF-8.`);
@@ -772,12 +744,6 @@ const ia5Text = (
   return text;
 };
 
-/**
- * Image4 manifest and restore entries are a SEQUENCE { IA5String name, value }
- * wrapped in a constructed PRIVATE-class tag whose number is the same name as
- * a big-endian four-character code. Returns the inner SEQUENCE, or the value
- * itself when it is not so wrapped.
- */
 const unwrapPrivate = async (
   value: DerValue,
   walk: Walk,
@@ -852,7 +818,6 @@ const decodeBoolean = (value: DerValue, notes: Notes): Image4PropertyValue => {
       byte_length: contentRange(value)?.length ?? 0,
     };
   }
-  // noteStructure owns the canonical-encoding check for every BOOLEAN.
   const byte = value.node.content[0] ?? 0;
   return { type: "boolean", value: byte !== 0 };
 };
@@ -910,7 +875,6 @@ const tryProperty = async (
     );
     return "ignored";
   }
-  // A property is { name, value }; anything after the value is not decoded.
   for (const extra of kids.slice(2)) unknownTag(extra, notes);
   counter.charge();
   return { name, value: decodeScalar(scalar, notes) };
@@ -924,9 +888,6 @@ const takeProperties = async (
   counter: PropertyCounter,
   into: Image4Property[],
 ): Promise<void> => {
-  // A property body is a SET of properties (img4tool builds a SET); a
-  // SEQUENCE is tolerated. Anything else is unsupported structure, reported
-  // rather than read as an empty property set.
   if (value.kind === "stopped" || (!isSet(value) && !isSequence(value))) {
     unknownTag(value, notes);
     return;
@@ -945,8 +906,6 @@ const uint32Integer = (value: DerValue | undefined): number | undefined => {
   const content = value.node.content;
   if (content.length === 0 || ((content[0] ?? 0) & 0x80) !== 0)
     return undefined;
-  // DER prefixes a zero octet when the high bit of a positive value is set,
-  // so 0xffffffff is five octets: 00 ff ff ff ff.
   const bytes =
     content.length > 1 && content[0] === 0 ? content.subarray(1) : content;
   if (bytes.length > 4) return undefined;
@@ -975,7 +934,6 @@ interface KeybagFacts {
   readonly types: number[];
 }
 
-/** An octet string in the keybag slot that is not a decodable keybag. */
 type KeybagAttempt = KeybagFacts | "unrecognized";
 
 const finishKeybag = (
@@ -996,7 +954,6 @@ const finishKeybag = (
   return { count: entries.length, types };
 };
 
-/** SEQUENCE OF SEQUENCE { INTEGER type, OCTET STRING iv, OCTET STRING key }. */
 const keybagEntries = async (
   value: DerValue,
   walk: Walk,
@@ -1013,11 +970,6 @@ const keybagEntries = async (
   return entries;
 };
 
-/**
- * An IM4P keybag is an OCTET STRING after the payload whose contents are DER
- * for a SEQUENCE of keybags. Anything else in that slot is reported as an
- * unrecognized keybag so the payload is never presented as plain.
- */
 const asKeybag = async (
   value: DerValue,
   walk: Walk,
@@ -1077,18 +1029,9 @@ const printable = (text: string): string | undefined => {
   return text;
 };
 
-/** IM4M version img4tool's `isIM4M` accepts; no other version is described. */
 const IMAGE4_MANIFEST_VERSION = "0";
 
-/**
- * IM4P compression algorithm 1 is LZFSE ({@link IMAGE4_LZFSE_MAGICS}): the
- * only number img4lib, img4tool and pyimg4 decode in the compression field.
- */
 const IMAGE4_COMPRESSION_LZFSE = 1;
-/**
- * `complzss` layout: magic, big-endian adler32 at offset 8, big-endian
- * uncompressed size at offset 12, big-endian compressed size at offset 16.
- */
 const COMPLZSS_UNCOMPRESSED_SIZE_OFFSET = 12;
 const COMPLZSS_UNCOMPRESSED_SIZE_BYTES = 16;
 
@@ -1097,7 +1040,6 @@ interface CompressionInfo {
   readonly size: number | null;
 }
 
-/** SEQUENCE { INTEGER algorithm, INTEGER uncompressed size }. */
 const asCompression = async (
   value: DerValue,
   walk: Walk,
@@ -1119,8 +1061,6 @@ const asCompression = async (
   const algorithm = uint32Integer(algorithmValue);
   const decoded = decodeInteger(sizeValue, notes);
   const offset = fileOffset(sizeValue);
-  // decodeInteger already notes an omitted value; a decoded one that is not a
-  // usable size is noted here so the unknown size is explained.
   if (decoded.type !== "integer") return { algorithm, size: null };
   if (!UNSIGNED_DECIMAL.test(decoded.decimal)) {
     notes.add(
@@ -1165,7 +1105,7 @@ const sniffPayload = async (
 }> => {
   if (length <= 0) return { magic: null, uncompressed: null };
   const wanted = Math.min(COMPLZSS_UNCOMPRESSED_SIZE_BYTES, length);
-  const bytes = await readExact(source, offset, wanted);
+  const bytes = await readExact(source, offset, wanted, "payload");
   const lzfse = lzfseBlockMagic(bytes);
   if (lzfse !== undefined) return { magic: lzfse, uncompressed: null };
   if (startsWith(bytes, "bvx")) {
@@ -1204,9 +1144,6 @@ const buildPayload = async (
   source: Image4ByteSource,
   notes: Notes,
 ): Promise<PayloadBuild> => {
-  // IM4P is SEQUENCE { "IM4P", type, [description], payload OCTET STRING,
-  // [keybag OCTET STRING], [compression SEQUENCE] }. Each field is read from
-  // its position, so a later sibling never takes a slot it does not fill.
   let index = 1;
   const isText = (value: DerValue | undefined): value is DerValue =>
     value !== undefined && STRING_TAGS.has(universalTag(value) ?? -1);
@@ -1219,8 +1156,6 @@ const buildPayload = async (
   if (slot !== undefined) {
     index += 1;
     if (slot.kind === "stopped") {
-      // The payload slot is occupied but its extent is unknown: keep the slot
-      // and expose nothing rather than letting a later field take its place.
       unsupportedPayload = true;
       notes.add(
         `Image4 payload at offset ${slot.offset} was not bounded; its bytes are not exposed.`,
@@ -1233,19 +1168,14 @@ const buildPayload = async (
       );
     } else extras.push(slot);
   }
-  // A stopped value still occupies its slot; childrenOf ends the list there.
   for (const kid of kids.slice(index)) extras.push(kid);
   const type = ia5Text(typeValue, notes) ?? "";
-  // Absent or undecodable text is unknown (null), never an empty string.
   const description = ia5Text(descriptionValue, notes) ?? null;
   if (type.length === 0) notes.add("Image4 payload type is absent.");
   else if (type.length !== 4)
     notes.add(`Image4 payload type is ${type.length} characters.`);
   if (descriptionValue === undefined)
     notes.add("Image4 payload description is absent.");
-  // After the payload, img4lib and img4tool place an optional keybag OCTET
-  // STRING first, then an optional compression SEQUENCE, then optional PAYP
-  // properties in [0]. A field is decoded only in its own slot.
   let keybag: KeybagAttempt | undefined;
   let compression: CompressionInfo | undefined;
   let slotIndex = 0;
@@ -1280,12 +1210,8 @@ const buildPayload = async (
     notes.add("Image4 payload octet string is absent.");
     return { payload: null, entry: null };
   }
-  // Any value in the keybag slot means the payload may be encrypted, even
-  // when the keybag is empty or its layout is not recognized.
   const encrypted = keybag !== undefined;
   const sniffed = await sniffPayload(source, range.offset, range.length, notes);
-  // Encrypted bytes carry no readable magic, so only the compression field
-  // can describe them; without it the compression is unknown, not "none".
   let algorithm: Image4Compression = encrypted
     ? "unknown"
     : (sniffed.magic ?? "none");
@@ -1298,8 +1224,6 @@ const buildPayload = async (
           ? "Image4 compression algorithm does not fit in an unsigned 32-bit integer."
           : `Image4 compression algorithm ${compression.algorithm} is not LZFSE (1).`,
       );
-      // A declared algorithm REA cannot name leaves the compression unknown
-      // unless the stored bytes show a known magic.
       if (encrypted || sniffed.magic === null) algorithm = "unknown";
     } else {
       if (sniffed.magic !== null && !isLzfseMagic(sniffed.magic))
@@ -1325,7 +1249,6 @@ const buildPayload = async (
       uncompressed_size: uncompressed,
       payload_magic: sniffed.magic,
       encrypted,
-      // No keybag means zero; a keybag that was not decoded is unknown.
       keybag_count: keybag === undefined ? 0 : (bag?.count ?? null),
       keybag_types: keybag === undefined ? [] : (bag?.types ?? null),
     },
@@ -1376,8 +1299,6 @@ const parseManifestKids = async (
     signatureSize = contentRange(signature)?.length ?? null;
   else unknownTag(signature, notes);
   let certificateChainSize: number | null = null;
-  // The certificate chain is a SEQUENCE of certificates. Its contents are not
-  // decoded, but the walker has examined their structure.
   const certificates = kids[4];
   if (isSequence(certificates))
     certificateChainSize = contentRange(certificates)?.length ?? null;
@@ -1391,11 +1312,6 @@ const parseManifestKids = async (
   };
 };
 
-/**
- * How a manifest or restore value names itself. An entry is a SEQUENCE whose
- * first field is a string; when that string cannot be read the entry is
- * still an entry, so its value is never walked as further entries.
- */
 type EntryName =
   | { readonly kind: "named"; readonly name: string }
   | { readonly kind: "unreadable" }
@@ -1429,9 +1345,6 @@ const consumeManifest = async (
   }
   if (isPrivateTagged(value)) {
     const inner = await unwrapPrivate(value, walk, depth, notes);
-    // A PRIVATE value is one manifest entry and must name itself. When its
-    // name cannot be read, its value is reported and never interpreted as
-    // manifest facts.
     if (
       inner !== value &&
       entryName(await walk.childrenOf(inner, depth + 1), notes).kind !== "named"
@@ -1459,16 +1372,11 @@ const consumeManifest = async (
     unknownTag(value, notes);
     return;
   }
-  // A named manifest entry is a universal SEQUENCE { name, body }, after any
-  // PRIVATE wrapper. A context-, application- or other-tagged value that
-  // happens to start with a name is unsupported structure, not an entry.
   if (!isSequence(value)) {
     unknownTag(value, notes);
     return;
   }
   const { name } = named;
-  // MANB, MANP and IM4R each hold their contents after the name. A name with
-  // nothing after it is a missing body, not a confirmed-empty one.
   if ((name === "MANB" || name === "MANP") && kids.length < 2)
     notes.add(
       `Image4 ${name} entry at offset ${fileOffset(value)} has no body after its name.`,
@@ -1505,7 +1413,6 @@ const consumeManifest = async (
   }
   const objectProperties: Image4Property[] = [];
   await takeProperties(body, walk, depth + 1, notes, counter, objectProperties);
-  // An object is { name, SET of properties }; later fields are not decoded.
   for (const extra of kids.slice(2)) unknownTag(extra, notes);
   let digest: string | null = null;
   for (const property of objectProperties)
@@ -1529,9 +1436,6 @@ const collectRestoreNames = async (
     unknownTag(value, walk.notes);
     return;
   }
-  // A PRIVATE-tagged value is one restore property. Its boundary is kept
-  // whatever it holds: only its name may be reported, and its value is never
-  // walked for further names, even when the name is unreadable or is IM4R.
   if (isPrivateTagged(value)) {
     const inner = await unwrapPrivate(value, walk, depth, walk.notes);
     const kids = inner === value ? [] : await walk.childrenOf(inner, depth + 1);
@@ -1550,15 +1454,10 @@ const collectRestoreNames = async (
   }
   const kids = await walk.childrenOf(value, depth);
   const named = entryName(kids, walk.notes);
-  // An entry whose name cannot be read stays one unknown entry: its value is
-  // redacted and is never walked for further names.
   if (named.kind === "unreadable") {
     unreadableEntry(value, walk.notes);
     return;
   }
-  // IM4R holds its properties in one SET (img4tool). Only a SET is walked as
-  // a container: any other unnamed value is reported and its contents, which
-  // may be restore values, are never searched for names.
   if (named.kind === "container") {
     if (isSet(value)) {
       for (const kid of kids)
@@ -1568,12 +1467,8 @@ const collectRestoreNames = async (
     unknownTag(value, walk.notes);
     return;
   }
-  // IM4R is the magic of the top-level restore SEQUENCE only (parseRestore);
-  // a nested value that names itself IM4R is an ordinary entry.
   const { name } = named;
   if (name.length > 0 && kids.length >= 2 && isSequence(value)) {
-    // Only the name is reported; restore values stay redacted. Fields after
-    // the value are noted by position without exposing them.
     if (kids.length > 2)
       walk.notes.add(
         `Image4 restore entry at offset ${fileOffset(value)} has ${kids.length - 2} fields after its value that were not decoded.`,
@@ -1582,7 +1477,6 @@ const collectRestoreNames = async (
     names.push(name);
     return;
   }
-  // A named value this reader does not recognize: tag and position only.
   unknownTag(value, walk.notes);
 };
 
@@ -1621,7 +1515,6 @@ const wrappedSequence = async (
   walk: Walk,
   depth: number,
 ): Promise<DerValue | undefined> => {
-  // An EXPLICIT tag wraps exactly one value; anything after it is reported.
   const kids = await walk.childrenOf(value, depth);
   const [first, ...rest] = kids;
   for (const extra of rest)
@@ -1631,6 +1524,7 @@ const wrappedSequence = async (
 
 interface Img4Slots {
   readonly payloadKids: readonly DerValue[] | undefined;
+  readonly payloadRange: ByteRange | undefined;
   readonly manifest:
     | { readonly facts: Image4ManifestFacts; readonly range: ByteRange }
     | undefined;
@@ -1644,20 +1538,11 @@ interface ByteRange {
   readonly length: number;
 }
 
-/** The IMG4 payload, manifest and restore slots, each read in its position. */
-/** One position in a structure: untagged, or identified by a context tag. */
 interface SlotSpec<Key extends string> {
   readonly key: Key;
   readonly context?: number;
 }
 
-/**
- * Assign a structure's values to its ordered slots. A context-tagged value
- * fills the slot with its tag number, skipping earlier optional slots. Any
- * other value occupies the next slot in position, even when it cannot fill
- * it, so an unsupported value never shifts a later sibling out of its slot.
- * Values that fit no remaining slot are returned as extras.
- */
 const assignSlots = <Key extends string>(
   values: readonly DerValue[],
   layout: readonly SlotSpec<Key>[],
@@ -1686,14 +1571,12 @@ const assignSlots = <Key extends string>(
   return { slots, extras };
 };
 
-/** IMG4 after its magic: IM4P, [0] IM4M, [1] IM4R (img4tool, img4lib). */
 const IMG4_LAYOUT = [
   { key: "payload" },
   { key: "manifest", context: 0 },
   { key: "restore", context: 1 },
 ] as const satisfies readonly SlotSpec<string>[];
 
-/** The IMG4 payload, manifest and restore slots, each read in its position. */
 const img4Slots = async (
   kids: readonly DerValue[],
   walk: Walk,
@@ -1702,13 +1585,16 @@ const img4Slots = async (
 ): Promise<Img4Slots> => {
   const { slots, extras } = assignSlots(kids.slice(1), IMG4_LAYOUT);
   let payloadKids: readonly DerValue[] | undefined;
+  let payloadRange: ByteRange | undefined;
   const payloadSlot = slots.get("payload");
   if (payloadSlot !== undefined) {
     const inner = isSequence(payloadSlot)
       ? await walk.childrenOf(payloadSlot, 1)
       : [];
-    if (ia5Text(inner[0], notes) === "IM4P") payloadKids = inner;
-    else unknownTag(payloadSlot, notes);
+    if (ia5Text(inner[0], notes) === "IM4P") {
+      payloadKids = inner;
+      if (!isIndefinite(payloadSlot)) payloadRange = encodedRange(payloadSlot);
+    } else unknownTag(payloadSlot, notes);
   }
   let manifest: Img4Slots["manifest"];
   const manifestSlot = slots.get("manifest");
@@ -1738,20 +1624,102 @@ const img4Slots = async (
     else unknownTag(restoreSlot, notes);
   }
   for (const extra of extras) unknownTag(extra, notes);
-  return { payloadKids, manifest, restore };
+  return { payloadKids, payloadRange, manifest, restore };
 };
 
-/** An EXPLICIT context wrapper that can be read: constructed, not stopped. */
+const isIndefinite = (value: DerValue): boolean =>
+  value.kind === "span"
+    ? value.header.indefinite
+    : value.kind === "node" && value.node.lengthForm === "indefinite";
+
 const isContextWrapper = (value: DerValue): boolean =>
   value.kind !== "stopped" &&
   tagClassOf(value) === "context" &&
   isConstructed(value);
 
-/**
- * Decode an Image4 DER container. Payload bodies are not loaded when the
- * encoded value exceeds {@link IMAGE4_MAX_NESTED_BYTES}. Keybag IV and key
- * bytes are never copied into the result.
- */
+const PAYLOAD_DIGEST_CHUNK_BYTES = 64 * 1024;
+
+const dgstAlgorithm = (
+  hexLength: number,
+): { readonly name: "sha1" | "sha384"; readonly label: string } | undefined =>
+  hexLength === 40
+    ? { name: "sha1", label: "SHA-1" }
+    : hexLength === 96
+      ? { name: "sha384", label: "SHA-384" }
+      : undefined;
+
+const im4pDigestHex = async (
+  source: Image4ByteSource,
+  range: ByteRange,
+  algorithm: "sha1" | "sha384",
+): Promise<string> => {
+  const hash = createHash(algorithm);
+  for (
+    let offset = range.offset;
+    offset < range.offset + range.length;
+    offset += PAYLOAD_DIGEST_CHUNK_BYTES
+  )
+    hash.update(
+      await readExact(
+        source,
+        offset,
+        Math.min(
+          PAYLOAD_DIGEST_CHUNK_BYTES,
+          range.offset + range.length - offset,
+        ),
+        "payload",
+      ),
+    );
+  return hash.digest("hex");
+};
+
+const checkManifestDigest = async (
+  source: Image4ByteSource,
+  payload: Image4PayloadFacts | null,
+  payloadRange: ByteRange | undefined,
+  manifest: Image4ManifestFacts | null,
+  notes: Notes,
+): Promise<void> => {
+  if (payload === null || manifest === null) return;
+  const computed = new Map<string, string>();
+  for (const object of manifest.objects) {
+    if (object.name !== payload.type) continue;
+    for (const property of object.properties) {
+      if (property.name !== "DGST") continue;
+      if (property.value.type !== "octet") {
+        notes.add(
+          property.value.type === "omitted"
+            ? "Image4 manifest DGST value was omitted; it was not compared to the payload."
+            : "Image4 manifest DGST is not an octet string; it was not compared to the payload.",
+        );
+        continue;
+      }
+      const algorithm = dgstAlgorithm(property.value.hex.length);
+      if (algorithm === undefined) {
+        notes.add(
+          `Image4 manifest DGST is ${property.value.hex.length / 2} bytes; no known Image4 digest algorithm has that length, so it was not compared to the payload.`,
+        );
+        continue;
+      }
+      if (payloadRange === undefined) {
+        notes.add(
+          "Image4 manifest DGST was not compared because the IM4P element was not bounded.",
+        );
+        continue;
+      }
+      let digest = computed.get(algorithm.name);
+      if (digest === undefined) {
+        digest = await im4pDigestHex(source, payloadRange, algorithm.name);
+        computed.set(algorithm.name, digest);
+      }
+      if (digest !== property.value.hex)
+        notes.add(
+          `Image4 manifest DGST does not match the ${algorithm.label} digest of the encoded IM4P element.`,
+        );
+    }
+  }
+};
+
 export const inspectImage4 = async (
   source: Image4ByteSource,
 ): Promise<Image4Inspection> => {
@@ -1764,13 +1732,22 @@ export const inspectImage4 = async (
     source,
     0,
     Math.min(source.length, IMAGE4_PREFIX_BYTES),
+    "header",
   );
   const magic = image4PrefixMagic(prefix);
-  if (magic === undefined)
+  if (magic === undefined) {
+    const cut = image4TruncatedMagicPrefix(prefix, source.length);
+    if (cut !== undefined)
+      throw truncatedInput(FORMAT, "Image4 magic is incomplete.", {
+        offset: cut.offset,
+        field: "magic",
+        extent: { availableBytes: cut.availableBytes, requiredBytes: 4 },
+      });
     return {
       kind: "unrecognized",
       detail: "Image4 magic is not IM4P, IMG4, or IM4M.",
     };
+  }
   const notes = new Notes();
   const counter = new PropertyCounter();
   const walk = new Walk(source, notes);
@@ -1819,9 +1796,6 @@ export const inspectImage4 = async (
     if (manifest !== null && range !== undefined)
       entries.push(derEntry("manifest", range));
   } else {
-    // IMG4 is SEQUENCE { "IMG4", IM4P, [0] IM4M, [1] IM4R } (img4tool,
-    // img4lib). Each slot is read from its position; a value that does not
-    // fill its slot is reported and does not shift the later slots.
     const slots = await img4Slots(kids, walk, notes, counter);
     const payloadKids = slots.payloadKids;
     manifest = slots.manifest?.facts ?? null;
@@ -1837,6 +1811,13 @@ export const inspectImage4 = async (
       payload = built.payload;
       if (built.entry !== null) entries.unshift(built.entry);
     }
+    await checkManifestDigest(
+      source,
+      payload,
+      slots.payloadRange,
+      manifest,
+      notes,
+    );
   }
   return {
     kind: "image4",

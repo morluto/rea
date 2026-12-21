@@ -10,7 +10,6 @@ import {
 } from "./objcSwiftMetadata.js";
 import { jsonObjectSchema } from "../jsonValue.js";
 
-/** Entity kinds shared by decoded Interface Builder archives and native code. */
 export const nativeInvestigationNodeKindSchema = z.enum([
   "storyboard",
   "scene",
@@ -41,7 +40,6 @@ export const nativeInvestigationNodeKindSchema = z.enum([
   "unknown",
 ]);
 
-/** One UI, dispatch, or value entity with optional decoded source location. */
 export const nativeInvestigationNodeSchema = z.strictObject({
   id: z.string().min(1),
   kind: nativeInvestigationNodeKindSchema,
@@ -51,7 +49,6 @@ export const nativeInvestigationNodeSchema = z.strictObject({
   evidence: z.array(nativeMetadataEvidenceSchema),
 });
 
-/** Relationship types preserve UI wiring, native dispatch, and value flow. */
 export const nativeInvestigationRelationSchema = z.enum([
   "contains",
   "outlet_to",
@@ -70,7 +67,6 @@ export const nativeInvestigationRelationSchema = z.enum([
   "controls",
 ]);
 
-/** An observed, inferred, or unresolved relationship between entities. */
 export const nativeInvestigationEdgeSchema = z.discriminatedUnion(
   "resolution",
   [
@@ -100,7 +96,6 @@ export type NativeInvestigationEdge = z.infer<
   typeof nativeInvestigationEdgeSchema
 >;
 
-/** Explicit inventory coverage so missing graph parts are not read as absent. */
 export const nativeInvestigationCoverageSchema = z.strictObject({
   facet: z.string().min(1),
   status: z
@@ -123,7 +118,6 @@ export const nativeInvestigationProviderSchema = z.strictObject({
   tool_version: z.string().min(1),
 });
 
-/** Complete provider-neutral graph bound to one immutable target identity. */
 export const nativeInvestigationGraphSchema = z.strictObject({
   target_sha256: z
     .string()
@@ -140,7 +134,6 @@ export type NativeInvestigationGraph = z.infer<
   typeof nativeInvestigationGraphSchema
 >;
 
-/** Caller-controlled hard limits for a bounded relationship trace. */
 export const nativeInvestigationTraceLimitsSchema = z.strictObject({
   max_depth: z.int().min(0).max(32).default(8),
   max_nodes: z.int().min(1).max(2000).default(250),
@@ -151,7 +144,6 @@ export type NativeInvestigationTraceLimits = z.infer<
   typeof nativeInvestigationTraceLimitsSchema
 >;
 
-/** Exact graph route and any unresolved edges encountered along the route. */
 export const nativeInvestigationTraceSchema = z.strictObject({
   target_sha256: z
     .string()
@@ -183,7 +175,6 @@ export type NativeInvestigationTrace = z.infer<
   typeof nativeInvestigationTraceSchema
 >;
 
-/** Trace known relationships while retaining unknown indirect dispatch edges. */
 export const traceNativeInvestigationGraph = (
   graph: NativeInvestigationGraph,
   input: {
@@ -268,8 +259,6 @@ export const traceNativeInvestigationGraph = (
         reason ??= "max_depth_reached";
         continue;
       }
-      // Check destination capacity before retaining its edge. Otherwise the node
-      // bound leaves a resolved edge pointing outside the returned trace.
       if (!alreadyVisited && visited.size >= limits.max_nodes) {
         truncated = true;
         reason = "max_nodes_reached";
@@ -278,8 +267,6 @@ export const traceNativeInvestigationGraph = (
       selectedEdges.set(edge.id, edge);
       if (alreadyVisited) continue;
       visited.add(nextId);
-      // A retained node has already been reached even if a later sibling
-      // exhausts a budget before this node is dequeued for expansion.
       reachedDepth = Math.max(reachedDepth, current.depth + 1);
       queue.push({ id: nextId, depth: current.depth + 1 });
     }
@@ -349,7 +336,6 @@ const indexInstanceImplementations = (
   return { bySelector, bySelectorAndClass };
 };
 
-/** Join authored UI actions to exact Objective-C method symbols when known. */
 export const joinInterfaceBuilderDispatch = (
   graph: NativeInvestigationGraph,
   metadata: ObjcSwiftMetadata,
@@ -453,7 +439,6 @@ export const joinInterfaceBuilderDispatch = (
         name: `${implementation.class_name} ${selector}`,
         location: {
           address: implementation.implementation_address,
-          // The implementation location identifies the method record, not its code.
           file_offset: null,
         },
         attributes: {

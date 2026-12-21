@@ -302,7 +302,6 @@ it.skipIf(process.platform === "win32")(
               entered.push(path);
               return operation();
             });
-            // Receipt from the real owner after the queue lookup.
             if (++requests === 2) queued.arrive(path);
             return attempt;
           },

@@ -20,10 +20,12 @@ Without explicit tool commands, this family resolves them through PATH and
 records that selection source. On Linux and macOS it runs the tool found in the
 first absolute PATH entry holding an executable file, the same selection the
 [packet capture tools](packet-captures.md) make; relative PATH entries are
-skipped. Windows keeps PATH/PATHEXT resolution in the process launcher. Client
-inspection reads no capture file; on hosts where PATH/PATHEXT does not expose
-an absolute candidate, its executable digest and resolved path are reported as
-unresolved. Otherwise the canonical executable path and SHA-256 are reported.
+skipped. On Windows, REA uses `PATH` and `PATHEXT` to find the first
+`.exe` or `.com` match in an absolute `PATH` entry and passes that path to the
+launcher. When no matching tool is found, the call returns a capability
+refusal naming the missing tool and its `REA_TSHARK_COMMAND` or
+`REA_CAPINFOS_COMMAND` setting. A successful `inspect_pcap_client` reports the
+canonical executable path and SHA-256 for both tools. It reads no capture file.
 The pcap provider and packet tools share the selected-tool identity check, and
 changes to a resolved executable during a run fail with artifact-changed
 Evidence. Capture
@@ -39,11 +41,22 @@ personal Wireshark configuration is used; this is not an OS sandbox.
 
 ## Inspect only the needed facts
 
-MCP `inspect_pcap_capture` accepts `path` and optional `detail: "summary"`.
-Complete delivery remains the default. Summary commits and retains the same
-complete Evidence, returning identity, capture metadata, observed counts,
-retained counts, source coverage and diagnostic lengths without large lists.
-Then use its `normalized_result.parent_evidence_id` with
+The one-shot CLI command `rea inspect-pcap-capture` returns complete Evidence
+inline and has no `--detail` option.
+
+On an MCP server that retains Evidence and offers `inspect_analysis_view`,
+call `inspect_pcap_capture` with `path`. With `detail` omitted, the server
+returns complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+For larger results, follow `delivery.next` in the automatic summary to page
+the retained Evidence. If the summary is withheld, use
+`details.reported_limits.agent_budget.next` from the `resource_constraint`
+error.
+
+Explicit `detail: "summary"` retains the same complete Evidence and returns
+identity, capture metadata, observed counts, retained counts, source coverage
+and diagnostic lengths without large lists. Use the explicit summary's
+`normalized_result.parent_evidence_id` with
 `inspect_analysis_view` source kind `retained-evidence`:
 
 ```json
@@ -57,8 +70,8 @@ Then use its `normalized_result.parent_evidence_id` with
 Other row facets are `protocols`, `http-uris` and `unattributed-addresses`.
 Defaults are offset 0 and limit 64. A row page can return fewer rows than
 `limit` to fit the 1 MiB analysis-view page budget; continue from
-`coverage.next_offset`. If one row cannot fit, that page is refused and the
-complete parent Evidence remains available. DNS question pages give address counts;
+`coverage.next_offset`. A single row larger than that budget is returned alone,
+with `coverage.next_offset` naming the row that follows. DNS question pages give address counts;
 select one exact retained question to page its addresses. Diagnostic windows
 count UTF-16 code units; other windows count rows. Missing/ambiguous selectors
 fail. Unknown legacy diagnostics remain unknown, not an observed empty stream.
@@ -134,16 +147,21 @@ are streamed into a read-only owned snapshot bounded by
 capture commands enforce Linux address-space ceilings of at most 1 GiB,
 300 CPU seconds, 64 MiB per file and no core dumps, preserving stricter inherited
 limits. Windows uses a 1 GiB committed-memory limit for each owned tool tree.
-These are not aggregate machine or filesystem quotas.
+These are not aggregate machine or filesystem quotas. On Linux this family and
+the [packet capture tools](packet-captures.md) admit the selected limiter the
+same way: an absolute regular executable that reports util-linux prlimit and
+advertises `--as`, `--fsize`, `--cpu` and `--core`. Only the ceilings differ;
+packet inspection defaults to 30 CPU seconds.
 
 Each TShark JSON pass is bounded by `producer_limits.output_bytes`, which counts its stdout and stderr together (default
 8 MiB, at most 128 MiB). Its known five-level selected-field shape and the fixed
 128 MiB graph-expansion estimate across both passes are checked before
 allocation, so raising the output budget does not raise that estimate. Retained
-facts have a separate fixed 16 MiB estimate. A refusal at either producer limit
-reports `details.limit` with `parameter: "producer_limits.<field>"`, the
-effective value, default and range; raise it on the next call. Capinfos output
-and version probes are limited to 64 KiB. Command
+facts have a separate fixed 16 MiB estimate. A refusal at the configurable
+input or output limit reports `details.limit` with the `producer_limits` field,
+effective value, default, and range. Raise that field on the next call if
+needed. For a fixed graph or retained-facts limit, select a smaller capture.
+Capinfos output and version probes are limited to 64 KiB. Command
 wall deadlines are 300 s for dissection, 60 s for metadata and 20 s for probes.
 Native ownership preparation has its own bounded lifecycle.
 

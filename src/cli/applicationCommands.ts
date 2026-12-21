@@ -19,7 +19,6 @@ import {
   runEvidenceInputCommand,
 } from "./evidenceInputCommand.js";
 
-/** Application workflows whose CLI input is one Evidence-carrying JSON document. */
 type EvidenceWorkflowOperation =
   | "trace_application_feature"
   | "trace_javascript_semantics"
@@ -31,7 +30,6 @@ type EvidenceWorkflowOperation =
 
 const workflowJsonDescription = "Inline workflow JSON or JSON file path";
 
-/** Register CLI equivalents of provider-neutral application graph workflows. */
 export const registerApplicationCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -122,10 +120,6 @@ export const registerApplicationCommands = (
   });
 };
 
-/**
- * Inline reconstruction workflows. Each owner authenticates its embedded
- * Evidence bundle itself, so the handler passes the decoded document on.
- */
 const registerReconstructionDocumentCommand = <
   Operation extends
     | "build_reconstruction_obligation_ledger"
@@ -187,7 +181,6 @@ const registerCoverageCommand = (cli: CliInstance, logger: Logger): void =>
     },
   );
 
-/** Evidence consumers share one explicit portable source and cancellation lifetime. */
 const registerEvidenceJsonCommand = ({
   cli,
   logger,

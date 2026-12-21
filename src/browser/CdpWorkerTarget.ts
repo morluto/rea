@@ -14,7 +14,6 @@ export interface CdpWorkerTarget extends CdpWorkerRelationships {
   readonly attached: boolean;
 }
 
-/** Admit protocol facts before either consumer applies target or URL policy. */
 const parseCdpWorkerTarget = (
   input: unknown,
 ): Result<
@@ -52,7 +51,6 @@ const parseCdpWorkerTarget = (
   });
 };
 
-/** Optional CDP relationships establish ownership only when supplied. */
 const workerTargetOwnership = (
   relationships: CdpWorkerRelationships,
   selectedTargetId: string,
@@ -69,7 +67,6 @@ const workerTargetOwnership = (
     : "foreign";
 };
 
-/** Project a target-list row to its selected worker or its exclusion reason. */
 export const observedWorkerTarget = (
   entry: unknown,
   targetId: string,

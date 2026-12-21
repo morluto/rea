@@ -26,8 +26,6 @@ const commandBudgetFailure = () =>
   });
 
 const changedSourceRead = (path: string) => async () => {
-  // A different size: a same-size rewrite within one file-system timestamp
-  // tick keeps the stat identity, so detection would depend on timing.
   await writeFile(path, "changed selected source bytes");
   throw commandBudgetFailure();
 };

@@ -142,7 +142,6 @@ it.each([
 
 const netTarget = '"https://api.example.test/v1/config"';
 
-// A `require` source needs CommonJS wrapper authority to prove the loader.
 it.each([
   [`const { net } = require("electron"); net.fetch(${netTarget});`, true, true],
   [`import { net } from "electron/main"; net.request(${netTarget});`, true],

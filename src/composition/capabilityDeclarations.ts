@@ -61,6 +61,7 @@ import {
   UNIFFI_LIBRARY_PROVIDER,
   RELEASE_EXPOSURE_PROVIDER,
   ESP_NVS_PROVIDER,
+  SOLIDITY_METADATA_BINDING_PROVIDER,
   FIRMWARE_MMIO_PROVIDER,
   FIRMWARE_VECTOR_TABLE_PROVIDER,
   WEB_SCRIPT_EXPORT_PROVIDER,
@@ -100,6 +101,7 @@ import {
 import { IL2CPP_METADATA_PROVIDER_IDENTITY } from "../il2cpp/Il2CppMetadataProviderIdentity.js";
 import { V8_INSPECTOR_PROVIDER_IDENTITY } from "../inspector/providerIdentity.js";
 import { WAKARU_PROVIDER_IDENTITY } from "../javascript/recovery/WakaruProviderIdentity.js";
+import { VINEFLOWER_PROVIDER_IDENTITY } from "../jvm/VineflowerProviderIdentity.js";
 import { JEB_PROVIDER_IDENTITY } from "../jeb/JebProviderIdentity.js";
 import {
   KUNA_OPERATIONS,
@@ -113,6 +115,7 @@ import { PWNTOOLS_PROVIDER_IDENTITY } from "../native/pwntools/PwntoolsProviderI
 import { OBJDUMP_PROVIDER_IDENTITY } from "../objdump/ObjdumpProviderIdentity.js";
 import { PCAP_PROVIDER_IDENTITY } from "../pcap/PcapProviderIdentity.js";
 import { NUGET_NUPKG_PROVIDER_IDENTITY } from "../nuget/NugetNupkgProviderIdentity.js";
+import { PYTHON_WHEEL_PROVIDER_IDENTITY } from "../python/PythonWheelProviderIdentity.js";
 import { VSIX_PACKAGE_PROVIDER_IDENTITY } from "../vsix/VsixPackageProviderIdentity.js";
 import { OCI_IMAGE_LAYOUT_PROVIDER_IDENTITY } from "../oci/OciImageLayoutProviderIdentity.js";
 import { YARA_PROVIDER_IDENTITY } from "../yara/YaraProviderIdentity.js";
@@ -129,12 +132,10 @@ import { WABT_PROVIDER_IDENTITY } from "../wasm/WabtRelease.js";
 
 type CanonicalOperationName = (typeof TOOL_CONTRACTS)[number]["name"];
 
-/** Whole source groups grow with their canonical contracts; provider subsets stay explicit. */
 export type CapabilityOperationSelection =
   | readonly CanonicalOperationName[]
   | { readonly group: ToolContractGroupId };
 
-/** Static provenance bindings; host availability belongs to runtime inspection. */
 export interface CapabilityDeclaration {
   readonly providers: readonly {
     readonly identity: ProviderIdentity;
@@ -152,7 +153,6 @@ const singleOperation = <const Operation extends CanonicalOperationName>(
   operation: Operation,
 ) => ({ providers: [providerBinding(identity, [operation])] }) as const;
 
-/** Shared source facts, with no factory, schema or generated-catalog imports. */
 export const CAPABILITY_DECLARATIONS = {
   adbDevice: {
     providers: [
@@ -308,6 +308,13 @@ export const CAPABILITY_DECLARATIONS = {
       }),
     ],
   },
+  solidityMetadata: {
+    providers: [
+      providerBinding(SOLIDITY_METADATA_BINDING_PROVIDER, {
+        group: "SOLIDITY_METADATA_TOOL_CONTRACTS",
+      }),
+    ],
+  },
   firmwareAnalysis: {
     providers: [
       providerBinding(BINWALK_PROVIDER_IDENTITY, ["inspect_firmware_regions"]),
@@ -403,6 +410,13 @@ export const CAPABILITY_DECLARATIONS = {
     JAVASCRIPT_RUNTIME_RECONCILIATION_PROVIDER,
     "reconcile_javascript_runtime",
   ),
+  jvm: {
+    providers: [
+      providerBinding(VINEFLOWER_PROVIDER_IDENTITY, {
+        group: "JVM_TOOL_CONTRACTS",
+      }),
+    ],
+  },
   jeb: {
     providers: [
       providerBinding(JEB_PROVIDER_IDENTITY, { group: "JEB_TOOL_CONTRACTS" }),
@@ -561,6 +575,13 @@ export const CAPABILITY_DECLARATIONS = {
     providers: [
       providerBinding(NUGET_NUPKG_PROVIDER_IDENTITY, {
         group: "NUGET_NUPKG_TOOL_CONTRACTS",
+      }),
+    ],
+  },
+  pythonWheel: {
+    providers: [
+      providerBinding(PYTHON_WHEEL_PROVIDER_IDENTITY, {
+        group: "PYTHON_WHEEL_TOOL_CONTRACTS",
       }),
     ],
   },

@@ -222,7 +222,6 @@ it("includes fallback effects when an advertised available aggregate read declin
   expect(result.ok).toBe(true);
   expect(calls[0]).toBe("read_binary_inventory_summary");
   expect(calls).toContain("list_strings");
-  // Every descriptor, including the aggregate, advertises availability.
   expect(
     inventory(calls, "list_strings").find(
       (row) => row.name === "binary_overview",

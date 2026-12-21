@@ -9,7 +9,6 @@ import type {
 } from "../../domain/erlang/beam.js";
 import type { Result } from "../../domain/result.js";
 
-/** Stable read and BEAM IFF decoding, independent of a disassembler session. */
 export interface BeamPort {
   readonly identity: ProviderIdentity;
   close(): Promise<void>;

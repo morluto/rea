@@ -37,7 +37,6 @@ const page = {
   offset: z.number().int().nonnegative().default(0),
   limit: z.number().int().positive().default(64),
 };
-/** Select completed mapping facts or their candidate relationships without reclassifying a subset. */
 export const sourceToBundleViewRequestSchema = z.discriminatedUnion(
   "collection",
   [
@@ -85,7 +84,6 @@ export const sourceToBundleViewContextSchema =
       unmapped_current_node_count: z.number().int().nonnegative(),
     });
 
-/** Page facts owned by a complete comparison; page exhaustion does not upgrade source coverage. */
 export const projectSourceToBundleView = createReportProjector(
   sourceToBundleComparisonResultSchema,
   ["summary", "source-to-bundle"],

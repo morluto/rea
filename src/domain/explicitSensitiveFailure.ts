@@ -5,6 +5,7 @@ import {
   EvidenceFileError,
   hardlinkPublicationRecovery,
 } from "./evidenceErrors.js";
+import { withProjectedCleanupResources } from "./analysisErrorCleanup.js";
 import type { AnalysisError } from "./analysisErrorBase.js";
 import {
   AnalysisAccessDeniedError,
@@ -29,7 +30,6 @@ import {
   type FileSnapshotPartialObservation,
 } from "./fileSnapshotObservation.js";
 
-/** Exclude whole identity values; redacted text is no longer a path or digest. */
 const excludeSnapshotIdentity = (
   value: unknown,
   text: (value: string) => string,
@@ -69,7 +69,6 @@ const redactSensitivePointer = (
   return parent;
 };
 
-/** Exclude explicit literals from common acquisition/decoder failures, preserving typed diagnostics. */
 export const redactExplicitFailure = (
   error: AnalysisError,
   values: readonly string[],
@@ -80,7 +79,6 @@ export const redactExplicitFailure = (
   );
 };
 
-/** Apply the producer's parsed sensitivity rules without exporting resolved secrets. */
 export const redactSensitiveFailure = (
   error: AnalysisError,
   text: (value: string) => string,
@@ -88,7 +86,6 @@ export const redactSensitiveFailure = (
   const snapshot = excludeSnapshotIdentity(error.partialObservation, text);
   if (snapshot !== undefined) error.partialObservation = snapshot;
   const redacted = redactFailure(error, text);
-  // Other observation owners already apply their format-aware exclusions.
   if (redacted !== error && error.partialObservation !== undefined)
     redacted.retainPartialObservation(error.partialObservation);
   if (redacted !== error)
@@ -97,7 +94,6 @@ export const redactSensitiveFailure = (
   return redacted === error ? error : mirrorCleanup(error, redacted, text);
 };
 
-/** An input refusal's own text and contract side, with sensitive values redacted. */
 const inputRefusalText = (
   error: AnalysisInputError,
   text: (value: string) => string,
@@ -111,7 +107,6 @@ const inputRefusalText = (
       : text(error.remediationAction);
   if (error.ambiguousSelector !== undefined)
     return {
-      // Candidates are target values and may hold an excluded one.
       ambiguousSelector: {
         field: error.ambiguousSelector.field,
         candidates: error.ambiguousSelector.candidates.map(json),
@@ -119,7 +114,6 @@ const inputRefusalText = (
       ...(userMessage === undefined ? {} : { userMessage }),
       ...(remediationAction === undefined ? {} : { remediationAction }),
     };
-  // A conforming refusal always carries both; the constructor requires them.
   if (error.conformsToInputContract && userMessage !== undefined) {
     if (error.selectorRecovery !== undefined)
       return {
@@ -177,7 +171,6 @@ const redactFailure = (
   };
   const issueProjection = (issue: AnalysisInputIssue): AnalysisInputIssue => ({
     ...issue,
-    // Unknown arguments are literal names, not producer JSON pointers.
     path: path(issue.path, issue.reason === "unknown_argument"),
     ...(issue.message === undefined ? {} : { message: text(issue.message) }),
     ...(issue.expected === undefined
@@ -250,14 +243,21 @@ const redactFailure = (
           },
         }),
   };
-  if (error instanceof BrowserObservationError)
+  if (error instanceof BrowserObservationError) {
+    const { limit: _ignoredLimit, ...restContext } = context;
     return new BrowserObservationError(error.operation, error.reason, {
-      ...context,
-      ...(error.detail === undefined ? {} : { detail: text(error.detail) }),
-      ...(error.remediationAction === undefined
+      ...restContext,
+      ...(error.deadlineRecoveryContext === undefined
         ? {}
-        : { remediationAction: text(error.remediationAction) }),
+        : { deadlineRecoveryContext: text(error.deadlineRecoveryContext) }),
+      ...(error.detail === undefined ? {} : { detail: text(error.detail) }),
+      ...(error.limit !== undefined
+        ? { limit: error.limit }
+        : error.remediationAction === undefined
+          ? {}
+          : { remediationAction: text(error.remediationAction) }),
     });
+  }
   if (error instanceof EvidenceFileError) {
     const identity = (value: string | undefined): string | undefined =>
       value !== undefined && text(value) !== value ? undefined : value;
@@ -392,16 +392,16 @@ const redactFailure = (
         retry: error.retry,
       },
     );
-  if (error instanceof AnalysisResourceConstraintError)
+  if (error instanceof AnalysisResourceConstraintError) {
+    const { limit: _ignoredLimit, ...restContext } = context;
     return new AnalysisResourceConstraintError(
       error.operation,
       error.resource,
       text(error.reason),
       error.reportedLimits === null ? null : diagnostics(error.reportedLimits),
       {
-        ...context,
+        ...restContext,
         ...resourceConstraintRecovery(error, text),
-        ...(error.limit === undefined ? {} : { limit: error.limit }),
 
         ...(error.related === undefined ? {} : { related: error.related }),
         ...(error.requestSent === undefined
@@ -409,6 +409,7 @@ const redactFailure = (
           : { requestSent: error.requestSent }),
       },
     );
+  }
   if (error instanceof ProviderCleanupError)
     return new ProviderCleanupError(
       error.providerId,
@@ -437,7 +438,7 @@ const mirrorCleanup = <Value extends AnalysisError>(
   redacted: Value,
   redact: (value: string) => string,
 ): Value =>
-  redacted.bindCleanupDependencies([source], {
+  withProjectedCleanupResources(redacted, source, {
     get cleanupResources(): readonly string[] {
       return source.cleanupResources.map(redact);
     },

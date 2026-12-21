@@ -13,7 +13,6 @@ import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "recover_protobuf_descriptors";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI and MCP. */
 export class ProtobufDescriptorsService extends ArtifactProviderService<ProtobufDescriptorsPort> {
   inspect(
     rawInput: unknown,

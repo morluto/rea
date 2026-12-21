@@ -70,8 +70,6 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         ...encoding,
         symbols: [{ name: "kept_export" }],
       });
-      // The authored fixture's dynamic symbol table starts at file offset 0x100.
-      // Byte 4 is st_info for ELF64 and part of st_value for ELF32, never st_name.
       bytes[0x104] = 1;
       await writeFile(path, bytes);
       let error: unknown;
@@ -132,7 +130,6 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         ...encoding,
         symbols: [{ name: "kept_export" }],
       });
-      // The fixture's dynamic symbol table starts at file offset 0x100.
       if (encoding.little) bytes.writeUInt32LE(0x956, 0x100);
       else bytes.writeUInt32BE(0x956, 0x100);
       await writeFile(path, bytes);
@@ -142,7 +139,6 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         issues: [],
         coverage: { status: "complete", examined_entries: 1, exports: 1 },
       });
-      // The skipped null entry is noted by its index, offset and st_name.
       expect(result.limitations).toContainEqual(
         expect.stringMatching(/symbol 0\b.*0x100\b.*0x956\b/su),
       );

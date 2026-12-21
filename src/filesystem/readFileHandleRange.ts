@@ -16,12 +16,6 @@ const assertReadRange = (
     throw new RangeError("Invalid file read range");
 };
 
-/**
- * Fill a positional window until its end or explicit EOF, without owning the descriptor.
- * Checkpoints receive cumulative acquired bytes so an owner can defer cancellation
- * of a completed range to its finalization without losing the completed observation.
- * A destination view lets the caller fill part of an existing allocation.
- */
 export const readFileHandleRange = async (
   handle: Pick<FileHandle, "read">,
   position: number,
@@ -41,8 +35,6 @@ export const readFileHandleRange = async (
       length - filled,
       position + filled,
     );
-    // Let the caller interpret physical EOF before checking cancellation.
-    // A native I/O rejection also remains primary if cancellation arrived in flight.
     if (bytesRead === 0) break;
     filled += bytesRead;
     assertActive(filled);
@@ -50,10 +42,6 @@ export const readFileHandleRange = async (
   return bytes.subarray(0, filled);
 };
 
-/**
- * Serve positional reads from an already-admitted prefix when covered, falling
- * back to `readFileHandleRange` for ranges beyond the prefix.
- */
 export const createCachedPrefixReader =
   (
     handle: Pick<FileHandle, "read">,

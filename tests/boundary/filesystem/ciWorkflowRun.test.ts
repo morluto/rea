@@ -1,5 +1,8 @@
 import { expect, it } from "vitest";
-import { normalizeWorkflowRun } from "../../../scripts/ci/workflow-run.mjs";
+import {
+  isRecent,
+  normalizeWorkflowRun,
+} from "../../../scripts/ci/workflow-run.mjs";
 
 it.each([
   [".github/workflows/ci.yml", ".github/workflows/ci.yml", null],
@@ -52,3 +55,18 @@ it.each([
     expect(parsed.workflowPath).toBeNull();
   },
 );
+
+it("rejects malformed creation times without coercing JSON objects", () => {
+  const now = Date.parse("2026-03-01T00:01:00Z");
+  expect(isRecent({ toString: null }, now, 60000)).toBe(false);
+  expect(isRecent("2026-03-01T00:00:00Z", now, 60000)).toBe(false);
+  expect(isRecent("2026-03-01T00:00:01Z", now, 60000)).toBe(true);
+  expect(isRecent("2026-03-01T00:01:01Z", now, 60000)).toBe(false);
+});
+
+it("requires a real calendar date and an explicit time zone for workflow freshness", () => {
+  const now = Date.parse("2026-03-01T00:01:00Z");
+  expect(isRecent("2026-02-29T00:00:01Z", now, 60_000)).toBe(false);
+  expect(isRecent("2026-03-01T00:00:01", now, 60_000)).toBe(false);
+  expect(isRecent("2026-03-01T01:00:01.125+01:00", now, 60_000)).toBe(true);
+});

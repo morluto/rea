@@ -1,4 +1,3 @@
-// Authored guide ownership: physical sources and stable public routes.
 const markdownPathForRoute = (route: string) => `${route.slice(1)}.md`;
 const guideAtRoute = (text: string, route: string, sourcePrefix = "") => ({
   text,
@@ -34,6 +33,11 @@ export const documentationSections = [
       guideAtRoute(
         "Guided MCP prompts and completion",
         "/mcp-prompts",
+        "getting-started/",
+      ),
+      guideAtRoute(
+        "A temporary MCP session",
+        "/temporary-mcp-session",
         "getting-started/",
       ),
     ],
@@ -135,6 +139,11 @@ export const documentationSections = [
       guideAtRoute(
         "Acquired NTFS metadata",
         "/ntfs-metadata",
+        "guides/native/",
+      ),
+      guideAtRoute(
+        "Windows Prefetch files",
+        "/windows-prefetch",
         "guides/native/",
       ),
       guideAtRoute("Binary hardening", "/binary-hardening"),
@@ -306,6 +315,11 @@ export const documentationSections = [
         "guides/apple/",
       ),
       guideAtRoute("Apple IPS crash reports", "/apple-ips"),
+      guideAtRoute(
+        "Classic Mac OS PEF containers",
+        "/pef-containers",
+        "guides/apple/",
+      ),
     ],
   },
   {
@@ -423,6 +437,11 @@ export const documentationSections = [
         "/kubernetes-audit-logs",
         "guides/artifacts/",
       ),
+      guideAtRoute(
+        "Linux auditd logs",
+        "/linux-auditd-logs",
+        "guides/artifacts/",
+      ),
     ],
   },
   {
@@ -445,6 +464,11 @@ export const documentationSections = [
         "guides/native/",
       ),
       guideAtRoute(
+        "Export Java source with Vineflower",
+        "/jvm-analysis",
+        "guides/artifacts/",
+      ),
+      guideAtRoute(
         "Maven POM and Gradle module metadata",
         "/maven-gradle-metadata",
       ),
@@ -456,6 +480,16 @@ export const documentationSections = [
       ),
       guideAtRoute("Debian package inspection", "/deb-package"),
       guideAtRoute("CPython pyc inspection", "/python-pyc"),
+      guideAtRoute(
+        "Python wheel inspection",
+        "/python-wheel",
+        "guides/artifacts/",
+      ),
+      guideAtRoute(
+        "Reconstruct source for one JVM class",
+        "/jvm-selected-class",
+        "guides/artifacts/",
+      ),
       guideAtRoute(
         "Lua precompiled chunks",
         "/lua-bytecode",
@@ -519,6 +553,11 @@ export const documentationSections = [
     text: "EVM contracts",
     items: [
       guideAtRoute("Offline EVM bytecode", "/evm-bytecode", "guides/evm/"),
+      guideAtRoute(
+        "Solidity metadata verification",
+        "/solidity-metadata",
+        "guides/evm/",
+      ),
     ],
   },
   {
@@ -537,6 +576,11 @@ export const documentationSections = [
       guideAtRoute(
         "Packet capture summaries",
         "/pcap-analysis",
+        "guides/data/",
+      ),
+      guideAtRoute(
+        "Offline Cargo manifests",
+        "/cargo-manifests",
         "guides/data/",
       ),
       guideAtRoute(
@@ -628,6 +672,7 @@ export const documentationSections = [
         "reference/",
       ),
       guideAtRoute("Reconstruction coverage", "/reconstruction-coverage"),
+      guideAtRoute("How REA records evidence", "/rea-guide"),
     ],
   },
   {

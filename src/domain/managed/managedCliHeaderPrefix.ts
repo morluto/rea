@@ -1,13 +1,8 @@
 import { BinaryReader } from "../binaryContainer.js";
 import { err, ok } from "../result.js";
 
-/** Bytes of IMAGE_COR20_HEADER through its Resources directory. */
 export const MANAGED_CLI_HEADER_RESOURCES_PREFIX_BYTES = 32;
 
-/**
- * IMAGE_COR20_HEADER's first 16 bytes, and its Resources directory when the
- * prefix reaches it; consumers own directory/range admission.
- */
 export const readManagedCliHeaderPrefix = (bytes: Buffer) => {
   if (bytes.length < 16)
     return err({

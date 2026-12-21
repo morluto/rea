@@ -9,7 +9,6 @@ import {
 } from "./javascriptFeatureTraceSchemas.js";
 import type { JsonValue } from "../jsonValue.js";
 
-/** One explicit field that matched a feature seed. */
 export interface ApplicationFeatureSeedMatch {
   readonly node_id: string;
   readonly kind: ApplicationNode["kind"];
@@ -81,13 +80,11 @@ const keyMatchesAny = (
   return false;
 };
 
-/** Locate every graph node matching a typed literal seed without regex execution. */
 export const findApplicationFeatureSeeds = (
   nodes: readonly ApplicationNode[],
   seed: ApplicationFeatureSeed,
 ): ApplicationFeatureSeedMatch[] => collectSeedMatches([nodes], seed);
 
-/** Locate matching seeds using immutable graph indexes when available. */
 export const findApplicationFeatureSeedsInGraph = (
   graph: JavaScriptApplicationGraph,
   seed: ApplicationFeatureSeed,
@@ -379,7 +376,6 @@ const firstMatchingPropertyField = (
   return undefined;
 };
 
-/** Normalize literal matching identically across application and semantic labels. */
 export const normalizeFeatureSeedText = (
   value: string,
   caseSensitive: boolean,

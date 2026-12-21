@@ -124,8 +124,6 @@ await withVerifierCleanup(async () => {
     try {
       clientVersion = await readClientVersion(commands, command, environment);
     } catch (cause) {
-      // npm installs put only an opencode.cmd shim on PATH; cross-spawn runs
-      // that shim, and a desktop installation ships a real executable.
       const windowsPackage = dialect === "v1" ? "opencode-ai" : "@opencode/cli";
       const windowsHint =
         process.platform === "win32"
@@ -145,7 +143,6 @@ await withVerifierCleanup(async () => {
       directory: lab,
       prefix: "opencode",
       onRequest: async ({ body, tools, requestIndex }) => {
-        // Native session-title requests do not execute the analyst's workflow.
         if (tools.length === 0)
           return { role: "assistant", content: "REA fixture title" };
         const analysis = tools.find((t) =>
@@ -237,7 +234,6 @@ await withVerifierCleanup(async () => {
           const skill = tools.find((t) => t.name === "skill");
           assert(skill, "OpenCode must expose its native skill tool");
           skillRequested = true;
-          // OpenCode V2 names the skill argument `id`; V1 accepted `name`.
           return call(skill.name, {
             [dialect === "v1" ? "name" : "id"]: "reverse-engineer-anything",
           });
@@ -249,9 +245,6 @@ await withVerifierCleanup(async () => {
         return call(analysis.name, { input_path: target, format: "directory" });
       },
     });
-    // The registration REA's setup writes is the same launcher it selects for
-    // itself. Seeding it keeps the lane on REA's own refresh path and proves
-    // that a client-owned server option survives that refresh.
     const reaLauncher = currentClientRegistrationCommand({
       entrypointPath: join(runtimeRoot, "scripts/rea.mjs"),
       environment,
@@ -262,10 +255,6 @@ await withVerifierCleanup(async () => {
         registeredAubeShim(reaLauncher) !== undefined,
       "REA must resolve a runtime/script/mcp launcher or an Aube-managed shim",
     );
-    // OpenCode V2 groups MCP tools behind its Code Mode tool by default.
-    // Call and chat observe the forwarded catalog as direct function tools
-    // through the documented `codemode: false` option. Scoped-chat keeps the
-    // default so it can exercise the paginated Code Mode search path.
     const reaServer = {
       type: "local",
       command: [...reaLauncher],
@@ -283,18 +272,15 @@ await withVerifierCleanup(async () => {
       JSON.stringify(
         {
           autoupdate: false,
-          // OpenCode V2 reads additional skill sources as an array.
           skills:
             dialect === "v1"
               ? { paths: [join(account, ".agents", "skills")] }
               : [join(account, ".agents", "skills")],
-          // OpenCode V2 replaced the V1 permission map with ordered rules.
           ...(dialect === "v1"
             ? { permission: { "*": "allow" } }
             : {
                 permissions: [{ action: "*", resource: "*", effect: "allow" }],
               }),
-          // No external plugin package may join the verified run.
           plugins: [],
           provider: {
             "rea-fixture": {
@@ -313,8 +299,6 @@ await withVerifierCleanup(async () => {
               },
             },
           },
-          // OpenCode V2 keeps server names under `mcp.servers`; the V1 table
-          // placed them directly under `mcp`.
           mcp:
             dialect === "v2"
               ? { servers: { other: unrelatedServer, rea: reaServer } }
@@ -349,9 +333,6 @@ await withVerifierCleanup(async () => {
             "run",
             "--format",
             "json",
-            // The shared background service keeps the environment it started
-            // with, so it would ignore this lane's isolated configuration
-            // directory. A private server reads the redirected one.
             ...(dialect === "v2" ? ["--standalone"] : []),
             "--model",
             "rea-fixture/rea-client-fixture",

@@ -20,7 +20,6 @@ import ghidra.app.decompiler.DecompileResults;
 import ghidra.app.decompiler.DecompileProcess.DisposeState;
 import ghidra.util.task.TaskMonitor;
 
-/** Real source-identity cases unavailable through ordinary single-file CLI imports. */
 public final class ReaFileOffsetSourceProbe extends HeadlessScript {
     @Override
     public void run() throws Exception {
@@ -56,15 +55,12 @@ public final class ReaFileOffsetSourceProbe extends HeadlessScript {
         rejectedCode(reverse, bridge, "file_mapping_absent",
             "has no authoritative mapping to the admitted target file", reverseInput("0x140100910"));
 
-        // Well-formed addresses without source bytes keep distinct outcomes.
         memory.createUninitializedBlock("rea_uninitialized", toAddr(0x140400000L), 0x100, false);
         rejectedCode(reverse, bridge, "address_uninitialized",
             "is in uninitialized Ghidra memory block rea_uninitialized", reverseInput("0x140400010"));
         rejectedCode(reverse, bridge, "address_unmapped",
             "is outside every Ghidra memory block", reverseInput("0x140500000"));
 
-        // A source object's declared original-file start does not make its local
-        // offsets a complete, digest-matched target representation.
         var partial = memory.createFileBytes("partial.bin", 0x200, 0x200,
             new ByteArrayInputStream(bytes, 0x200, 0x200), monitor);
         memory.createInitializedBlock("partial", toAddr(0x140300000L), partial, 0, 0x200, false);
@@ -75,7 +71,6 @@ public final class ReaFileOffsetSourceProbe extends HeadlessScript {
         var mapped = (JsonObject)reverse.invoke(bridge, reverseInput("0x140001010"));
         require(mapped.get("file_offset").getAsLong() == 0x210, "original target round trip");
 
-        // An imported universal Mach-O slice starts at a nonzero container offset.
         var base = bridge.getClass().getDeclaredField("targetFileOffsetBase");
         base.setAccessible(true);
         base.set(bridge, 0x4000L);
@@ -90,7 +85,6 @@ public final class ReaFileOffsetSourceProbe extends HeadlessScript {
             reverseInput("0x140001010"));
         base.set(bridge, 0L);
 
-        // The session descriptor admits only an exact non-negative JSON integer base.
         var readDescriptor = bridge.getClass().getDeclaredMethod("readDescriptor", Path.class);
         readDescriptor.setAccessible(true);
         Path descriptorFile = Files.createTempFile("rea-descriptor", ".json");
@@ -105,8 +99,6 @@ public final class ReaFileOffsetSourceProbe extends HeadlessScript {
         descriptorBase.setAccessible(true);
         require((long)descriptorBase.invoke(descriptor) == 16384L, "descriptor slice base admitted");
 
-        // Inject backend failures after real source/function resolution. This
-        // verifies context propagation, not a naturally failing decompiler.
         var pseudocode = bridge.getClass().getDeclaredMethod("procedurePseudocode", JsonObject.class);
         pseudocode.setAccessible(true);
         var decompiler = bridge.getClass().getDeclaredField("decompiler");

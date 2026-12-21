@@ -562,7 +562,6 @@ describe("configuration failure diagnostics", () => {
       });
       expect(projected.message).toMatch(/absolute/iu);
       expect(projected.remediation.action).toMatch(/correct/iu);
-      // The rejected value itself is not echoed.
       expect(JSON.stringify(projected)).not.toContain(value);
     },
   );

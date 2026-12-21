@@ -117,7 +117,6 @@ export const launchAnalysisSetting = (
   return ok({ value: parsed.data, source: "setting" as const });
 };
 
-/** Inspect explicit launch seeds for diagnostics and registration without changing lazy runtime admission. */
 export const inspectAnalysisSettingSeeds = (
   environment: Readonly<Record<string, string | undefined>>,
   unresolvedSettings: ReadonlySet<string> = new Set(),

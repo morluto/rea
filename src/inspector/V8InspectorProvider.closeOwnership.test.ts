@@ -56,7 +56,6 @@ const inspectorCloseFixture = async () => {
   const firstClose = new Promise<void>((_resolve, reject) => {
     rejectFirstClose = reject;
   });
-  // Cleanup may reject the gate before a transport consumes it.
   void firstClose.catch(() => undefined);
   const originalClose = CdpConnection.prototype.close;
   const closeSpy = vi

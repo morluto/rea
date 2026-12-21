@@ -97,7 +97,6 @@ const completionVerifierReportObjectSchema = z.strictObject({
   claims: z.array(reportClaimSchema).min(1),
 });
 
-/** Strict output contract implemented by completion-aware verifiers. */
 export const completionVerifierReportSchema =
   completionVerifierReportObjectSchema.superRefine((report, context) => {
     for (const [index, claim] of report.claims.entries())
@@ -164,13 +163,11 @@ const manifestIssues = (
     });
 };
 
-/** Canonical immutable commitments for one verifier run. */
 export const completionManifestSchema =
   completionManifestObjectSchema.superRefine(manifestIssues);
 
 export type CompletionManifest = z.infer<typeof completionManifestSchema>;
 
-/** Generated completion metadata derived from a verifier report. */
 export interface CompletionLedgerArtifacts {
   readonly manifest: CompletionManifest;
   readonly ledger: EvidenceCompletionLedger;
@@ -187,7 +184,6 @@ const canonicalClaims = (
     }))
     .sort((left, right) => compareUtf16Strings(left.claim_id, right.claim_id));
 
-/** Generate canonical manifest and ledger artifacts from live verifier output. */
 export const createCompletionLedgerArtifacts = (
   input: unknown,
   skillDigests: readonly z.input<typeof skillDigestSchema>[],

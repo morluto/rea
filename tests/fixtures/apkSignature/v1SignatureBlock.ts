@@ -1,11 +1,3 @@
-/**
- * v1 (JAR) signature block fixtures. The two CMS blocks were produced by
- * `openssl cms -sign -binary -noattr [-keyid] -md sha256` over a one-line .SF
- * with an EC P-256 signer certificate issued by a separate root, and carry
- * [leaf, root] in that order. The DER builders below assemble the shapes a
- * producer may emit but OpenSSL does not (reordered or missing certificates,
- * several SignerInfos, BER indefinite lengths, malformed fields).
- */
 import { u32, u64 } from "./integers.js";
 import { Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { apkSchemeValue } from "./signingScheme.js";
@@ -13,7 +5,6 @@ import { apkSchemeValue } from "./signingScheme.js";
 const fromBase64 = (text: string): Uint8Array =>
   Uint8Array.from(Buffer.from(text, "base64"));
 
-/** CN=REA Test Signer,O=REA,C=PT; serial 0x1234; issued by the root below. */
 export const LEAF_CERTIFICATE = fromBase64(
   "MIIBjzCCATWgAwIBAgICEjQwCgYIKoZIzj0EAwIwJjEWMBQGA1UEAwwNUkVBIFRlc3QgUm9vdDEMMAoGA1UECgwDUkVBMCAXDTI2MTAxNzEyMTMxOFoYDzIxMjYwOTIzMTIxMzE4WjA1MRgwFgYDVQQDDA9SRUEgVGVzdCBTaWduZXIxDDAKBgNVBAoMA1JFQTELMAkGA1UEBhMCUFQwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATGFItDQ8IkJ0NGd9sM72grl0tW7m+86cN02S7okjsg7Pk0YLJ3bD6QRDBRxfE97ykcOik6ytLtIcj+rkJE1Joro0IwQDAdBgNVHQ4EFgQU7u5MpCXpdQ16uVQpq8x8ZqEIafgwHwYDVR0jBBgwFoAUu6si+isK/nuIGf2i6Fggd7gEabkwCgYIKoZIzj0EAwIDSAAwRQIgSviQ7GDMVMTJ/5rns7i7mhLqqj/pTF+t41X0QYr/qacCIQDAuFe4to58G0aLLg/ajUWsnS0TtzbV1vCF82wIbcTnaQ==",
 );
@@ -21,19 +12,16 @@ export const LEAF_SHA256 =
   "9224e30fd7981ebeb903d2593075845316d5c4f546c2f3e4675c03ef3302ef88";
 export const LEAF_SUBJECT = "CN=REA Test Signer\nO=REA\nC=PT";
 
-/** CN=REA Test Root,O=REA; self-signed, serial 1. */
 export const ROOT_CERTIFICATE = fromBase64(
   "MIIBkDCCATagAwIBAgIBATAKBggqhkjOPQQDAjAmMRYwFAYDVQQDDA1SRUEgVGVzdCBSb290MQwwCgYDVQQKDANSRUEwIBcNMjYxMDE3MTIxMzE4WhgPMjEyNjA5MjMxMjEzMThaMCYxFjAUBgNVBAMMDVJFQSBUZXN0IFJvb3QxDDAKBgNVBAoMA1JFQTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABP1ZSF3TjoEuKOPudKO/iJl6/YDqTqW8rYc8JNsxwSDcWnvOmuEdX/usLAZ2vI9MxDGrg8mX/LpPRJwSxMkA1lijUzBRMB0GA1UdDgQWBBS7qyL6Kwr+e4gZ/aLoWCB3uARpuTAfBgNVHSMEGDAWgBS7qyL6Kwr+e4gZ/aLoWCB3uARpuTAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIEzOCpuf6I5Tm9O/v+/KYBVW6t6F7/s0vMVBtpbd9XUvAiEAiAfaZ1xLTu+iS2G8RzZBm+4CwHBai9Vss4Yj/Ppb574=",
 );
 export const ROOT_SHA256 =
   "b8470a4468a232423983c0b4b0414c43af60ae66ea167fdd05a06a3511ebb04d";
 
-/** OpenSSL CMS, SignerInfo identified by issuerAndSerialNumber. */
 export const OPENSSL_BLOCK_ISSUER_SERIAL = fromBase64(
   "MIID9QYJKoZIhvcNAQcCoIID5jCCA+ICAQExDTALBglghkgBZQMEAgEwCwYJKoZIhvcNAQcBoIIDJzCCAY8wggE1oAMCAQICAhI0MAoGCCqGSM49BAMCMCYxFjAUBgNVBAMMDVJFQSBUZXN0IFJvb3QxDDAKBgNVBAoMA1JFQTAgFw0yNjEwMTcxMjEzMThaGA8yMTI2MDkyMzEyMTMxOFowNTEYMBYGA1UEAwwPUkVBIFRlc3QgU2lnbmVyMQwwCgYDVQQKDANSRUExCzAJBgNVBAYTAlBUMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAExhSLQ0PCJCdDRnfbDO9oK5dLVu5vvOnDdNku6JI7IOz5NGCyd2w+kEQwUcXxPe8pHDopOsrS7SHI/q5CRNSaK6NCMEAwHQYDVR0OBBYEFO7uTKQl6XUNerlUKavMfGahCGn4MB8GA1UdIwQYMBaAFLurIvorCv57iBn9ouhYIHe4BGm5MAoGCCqGSM49BAMCA0gAMEUCIEr4kOxgzFTEyf+a57O4u5oS6qo/6UxfreNV9EGK/6mnAiEAwLhXuLaOfBtGiy4P2o1FrJ0tE7c21dbwhfNsCG3E52kwggGQMIIBNqADAgECAgEBMAoGCCqGSM49BAMCMCYxFjAUBgNVBAMMDVJFQSBUZXN0IFJvb3QxDDAKBgNVBAoMA1JFQTAgFw0yNjEwMTcxMjEzMThaGA8yMTI2MDkyMzEyMTMxOFowJjEWMBQGA1UEAwwNUkVBIFRlc3QgUm9vdDEMMAoGA1UECgwDUkVBMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE/VlIXdOOgS4o4+50o7+ImXr9gOpOpbythzwk2zHBINxae86a4R1f+6wsBna8j0zEMauDyZf8uk9EnBLEyQDWWKNTMFEwHQYDVR0OBBYEFLurIvorCv57iBn9ouhYIHe4BGm5MB8GA1UdIwQYMBaAFLurIvorCv57iBn9ouhYIHe4BGm5MA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSAAwRQIgTM4Km5/ojlOb07+/78pgFVbq3oXv+zS8xUG2lt31dS8CIQCIB9pnXEtO76JLYbxHNkGb7gLAcFqL1WyzhiP8+lvnvjGBlTCBkgIBATAsMCYxFjAUBgNVBAMMDVJFQSBUZXN0IFJvb3QxDDAKBgNVBAoMA1JFQQICEjQwCwYJYIZIAWUDBAIBMAoGCCqGSM49BAMCBEYwRAIgdE1HcVYt2jYd5ZhkrHhcZ5V+qfuO9SwdT0gWz1MXpdICIEMkyi87x+4KIT0Vc5XX9k0IHhnwIANPw4Lcx+0owlAg",
 );
 
-/** OpenSSL CMS (`-keyid`), SignerInfo identified by subjectKeyIdentifier. */
 export const OPENSSL_BLOCK_KEY_ID = fromBase64(
   "MIID3AYJKoZIhvcNAQcCoIIDzTCCA8kCAQMxDTALBglghkgBZQMEAgEwCwYJKoZIhvcNAQcBoIIDJzCCAY8wggE1oAMCAQICAhI0MAoGCCqGSM49BAMCMCYxFjAUBgNVBAMMDVJFQSBUZXN0IFJvb3QxDDAKBgNVBAoMA1JFQTAgFw0yNjEwMTcxMjEzMThaGA8yMTI2MDkyMzEyMTMxOFowNTEYMBYGA1UEAwwPUkVBIFRlc3QgU2lnbmVyMQwwCgYDVQQKDANSRUExCzAJBgNVBAYTAlBUMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAExhSLQ0PCJCdDRnfbDO9oK5dLVu5vvOnDdNku6JI7IOz5NGCyd2w+kEQwUcXxPe8pHDopOsrS7SHI/q5CRNSaK6NCMEAwHQYDVR0OBBYEFO7uTKQl6XUNerlUKavMfGahCGn4MB8GA1UdIwQYMBaAFLurIvorCv57iBn9ouhYIHe4BGm5MAoGCCqGSM49BAMCA0gAMEUCIEr4kOxgzFTEyf+a57O4u5oS6qo/6UxfreNV9EGK/6mnAiEAwLhXuLaOfBtGiy4P2o1FrJ0tE7c21dbwhfNsCG3E52kwggGQMIIBNqADAgECAgEBMAoGCCqGSM49BAMCMCYxFjAUBgNVBAMMDVJFQSBUZXN0IFJvb3QxDDAKBgNVBAoMA1JFQTAgFw0yNjEwMTcxMjEzMThaGA8yMTI2MDkyMzEyMTMxOFowJjEWMBQGA1UEAwwNUkVBIFRlc3QgUm9vdDEMMAoGA1UECgwDUkVBMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE/VlIXdOOgS4o4+50o7+ImXr9gOpOpbythzwk2zHBINxae86a4R1f+6wsBna8j0zEMauDyZf8uk9EnBLEyQDWWKNTMFEwHQYDVR0OBBYEFLurIvorCv57iBn9ouhYIHe4BGm5MB8GA1UdIwQYMBaAFLurIvorCv57iBn9ouhYIHe4BGm5MA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSAAwRQIgTM4Km5/ojlOb07+/78pgFVbq3oXv+zS8xUG2lt31dS8CIQCIB9pnXEtO76JLYbxHNkGb7gLAcFqL1WyzhiP8+lvnvjF9MHsCAQOAFO7uTKQl6XUNerlUKavMfGahCGn4MAsGCWCGSAFlAwQCATAKBggqhkjOPQQDAgRHMEUCICTKaKt+DjSOz1TMGWDildMG7y6j/YxpuhVihbL2dqlLAiEA/lt/MfWWelivz5TMG0ylVpYcIdk7GF3PXoO7eq0dEus=",
 );
@@ -41,7 +29,6 @@ export const OPENSSL_BLOCK_KEY_ID = fromBase64(
 export const OID_SHA256 = "2.16.840.1.101.3.4.2.1";
 export const OID_ECDSA_SHA256 = "1.2.840.10045.4.3.2";
 
-/** DER length octets (definite form). */
 const lengthOctets = (length: number): number[] => {
   if (length < 0x80) return [length];
   const out: number[] = [];
@@ -56,7 +43,6 @@ export const tlv = (
   const body = Buffer.concat(content);
   return Uint8Array.from([tag, ...lengthOctets(body.length), ...body]);
 };
-/** A constructed element in BER indefinite-length form. */
 export const indefinite = (
   tag: number,
   ...content: readonly Uint8Array[]
@@ -87,7 +73,6 @@ interface DerSpan {
   readonly end: number;
 }
 
-/** Definite-length children of `bytes[start, end)`; fixture certificates only. */
 const derChildren = (
   bytes: Uint8Array,
   start: number,
@@ -107,7 +92,6 @@ const derChildren = (
   return out;
 };
 
-/** The v3 tbsCertificate fields of a fixture certificate, and its outer parts. */
 const certificateParts = (certificate: Uint8Array) => {
   const [cert] = derChildren(certificate, 0, certificate.length);
   const [tbs, ...outer] = derChildren(certificate, cert!.content, cert!.end);
@@ -117,12 +101,10 @@ const certificateParts = (certificate: Uint8Array) => {
   };
 };
 
-/** tbsCertificate fields a SignerInfo names: issuer Name TLV and serial content. */
 const issuerAndSerial = (
   certificate: Uint8Array,
   serial?: Uint8Array,
 ): Uint8Array => {
-  // Fixture certificates are v3 with short-form serials: walk the known layout.
   const { fields } = certificateParts(certificate);
   const serialField = fields[1]!;
   const issuer = fields[3]!;
@@ -133,7 +115,6 @@ const issuerAndSerial = (
   );
 };
 
-/** A Name of `count` OU attributes, each a UTF8String of `value`. */
 export const organizationalUnits = (count: number, value: string): Uint8Array =>
   tlv(
     0x30,
@@ -145,11 +126,6 @@ export const organizationalUnits = (count: number, value: string): Uint8Array =>
     ),
   );
 
-/**
- * `certificate` with its subject replaced. The signature no longer matches,
- * which nothing here verifies; issuer and serial are kept so a SignerInfo
- * still names it.
- */
 export const withSubject = (
   certificate: Uint8Array,
   subject: Uint8Array,
@@ -166,7 +142,6 @@ export const withSubject = (
   );
 };
 
-/** Replace a fixture serial INTEGER (the full TLV) without asserting a valid signature. */
 export const withSerial = (
   certificate: Uint8Array,
   serial: Uint8Array,
@@ -183,7 +158,6 @@ export const withSerial = (
   );
 };
 
-/** Replace a fixture's issuer or extensions without asserting a valid signature. */
 export const withIssuer = (
   certificate: Uint8Array,
   issuer: Uint8Array,
@@ -221,7 +195,6 @@ export const withExtension = (
   );
 };
 
-/** The certificate with its `extensions [3]` field declared twice. */
 export const withRepeatedExtensions = (certificate: Uint8Array): Uint8Array => {
   const { fields, outer } = certificateParts(certificate);
   const part = ({ start, end }: DerSpan) => certificate.subarray(start, end);
@@ -239,10 +212,6 @@ export const withRepeatedExtensions = (certificate: Uint8Array): Uint8Array => {
   );
 };
 
-/**
- * The certificate with its one `extensions [3]` field replaced by a
- * subjectKeyIdentifier extension for each key identifier, in order.
- */
 export const withSubjectKeyIdentifiers = (
   certificate: Uint8Array,
   ...keyIdentifiers: readonly Uint8Array[]
@@ -271,16 +240,9 @@ export const withSubjectKeyIdentifiers = (
 };
 
 export interface SignerInfoSpec {
-  /** Certificate whose issuer and serial the SignerInfo names. */
   readonly names: Uint8Array;
-  /** Replace the required signature TLV, including omission for malformed fixtures. */
   readonly signature?: Uint8Array;
-  /**
-   * INTEGER content of issuerAndSerialNumber.serialNumber when it must differ
-   * from the certificate named by `names`.
-   */
   readonly serial?: Uint8Array;
-  /** Complete digest algorithm OID TLV, including bounded-parser fixtures. */
   readonly digestAlgorithmOid?: Uint8Array;
 }
 
@@ -302,7 +264,6 @@ export const signerInfo = ({
     signature ?? tlv(0x04, Uint8Array.from([1, 2, 3])),
   );
 
-/** ContentInfo { signedData, [0] SignedData { … certificates, signerInfos } }. */
 export const signedDataBlock = (options: {
   readonly certificates: readonly Uint8Array[];
   readonly signerInfos: readonly Uint8Array[];
@@ -332,11 +293,6 @@ export const signedDataBlock = (options: {
     ),
   );
 
-/**
- * A v1-signed archive: each entry stored or deflated as requested. Local
- * headers defer their sizes to a data descriptor unless `dataDescriptor` is
- * false, as apksigner writes them.
- */
 export const zipWith = async (
   entries: readonly {
     readonly name: string;
@@ -364,7 +320,6 @@ export const zipWith = async (
 const lp = (b: Uint8Array): Buffer =>
   Buffer.concat([Buffer.from(u32(b.length)), b]);
 
-/** An APK Signature Scheme v2 value with one signer carrying `certificate`. */
 export const v2SchemeValue = (certificate: Uint8Array): Uint8Array => {
   const digest = lp(
     Buffer.concat([Buffer.from(u32(0x0103)), lp(new Uint8Array(32))]),
@@ -377,7 +332,6 @@ export const v2SchemeValue = (certificate: Uint8Array): Uint8Array => {
   return apkSchemeValue(signedData);
 };
 
-/** Insert an APK Signing Block before the central directory of a comment-free ZIP. */
 export const withSigningBlock = (
   zip: Uint8Array,
   pairs: readonly { readonly id: number; readonly value: Uint8Array }[],
@@ -412,13 +366,6 @@ export const APK_SIGNATURE_V2_ID = 0x7109871a;
 export const APK_SIGNATURE_V3_ID = 0xf05368c0;
 const PROOF_OF_ROTATION_ATTR_ID = 0x3ba06f8c;
 
-/**
- * An APK Signature Scheme v3 value with one signer carrying `certificate` and,
- * when given, a proof-of-rotation lineage over `lineage` (oldest first, every
- * capability retained). Null declares an empty certificate sequence rather
- * than a certificate containing zero bytes. Node signatures are empty:
- * nothing here is verified.
- */
 export const v3SchemeValue = (
   certificate: Uint8Array | null,
   lineage?: readonly Uint8Array[],
@@ -457,7 +404,6 @@ export const v3SchemeValue = (
   return apkSchemeValue(signedData, { min: 28, max: 0x7fffffff });
 };
 
-/** The central-directory record and local header offsets of the entry `name`. */
 export const zipEntryOffsets = (
   zip: Uint8Array,
   name: string,

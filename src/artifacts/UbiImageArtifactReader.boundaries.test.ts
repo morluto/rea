@@ -315,8 +315,6 @@ it.each([
     const readAhead = new Promise<void>((resolve) => {
       acknowledgeReadAhead = resolve;
     });
-    // The first LEB fills the paused output. Both chunks of the next LEB
-    // are read ahead, one into each producer stream.
     const lastReadPosition = BigInt(
       (layouts.length + 1) * wide.pebSize + wide.dataOffset + 64 * 1024,
     );
@@ -351,7 +349,6 @@ it.each([
       const failure = await Promise.race([
         (async () => {
           await readAhead;
-          // Let the producer continuations publish the completed read and yield.
           await setImmediate(undefined, { signal: deadline.signal });
           expect(volumeStream.isPaused()).toBe(true);
           expect(volumeStream.readableLength).toBeGreaterThanOrEqual(
@@ -438,8 +435,6 @@ it("refuses a header on a smaller eraseblock grid beyond the spacing check", asy
 });
 
 it("reads a static volume whose payload holds EC headers no smaller LEB could hold", async () => {
-  // A nested UBI image in full 126976-byte static LEBs puts valid headers on
-  // the 64 KiB grid inside and the 32 KiB grid beyond the spacing check.
   const wide = { pebSize: 128 * 1024, dataOffset: 4096 };
   const lebBytes = wide.pebSize - wide.dataOffset;
   const nestedHeader = ubiImage([{ kind: "free" }], wide).subarray(0, 64);
@@ -474,9 +469,6 @@ it("reads a static volume whose payload holds EC headers no smaller LEB could ho
 });
 
 it("reads past nested EC headers no eraseblock could begin at", async () => {
-  // The dump starts with a static LEB holding a nested header 64 KiB in, and
-  // a dynamic LEB in PEB 2 starts with a nested image of 2 KiB eraseblocks,
-  // whose headers lie 4096 and 6144 bytes into the 128 KiB eraseblock.
   const wide = { pebSize: 128 * 1024, dataOffset: 4096 };
   const lebBytes = wide.pebSize - wide.dataOffset;
   const records = [
@@ -527,8 +519,6 @@ it("reads past nested EC headers no eraseblock could begin at", async () => {
 });
 
 it("reads a first dynamic LEB holding a nested image", async () => {
-  // Four 128 KiB eraseblocks; the nested image's header 6144 bytes in does
-  // not divide the 524288-byte file, so it cannot be the eraseblock size.
   const wide = { pebSize: 128 * 1024, dataOffset: 4096 };
   const lebBytes = wide.pebSize - wide.dataOffset;
   const records = [

@@ -7,16 +7,6 @@ import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.
 import type { firmwareFixture } from "./provider.js";
 import { createTestTempDirectory } from "../temporaryDirectory.js";
 
-/**
- * Run the production firmware provider and real prlimit with a synthetic
- * Unblob producer that writes one staged file of attemptedBytes. Real Unblob
- * has its own verifier. Python keeps SIGXFSZ ignored, so an over-limit write
- * fails with EFBIG and leaves a truncated file, as the real producer would.
- * The producer asserts the per-file limits it inherits and that the kernel
- * left exactly min(attempted, limit) bytes, then reports what is on disk, so
- * only REA's limit and inventory can expose the truncation. Python is used
- * because Node cannot start under the 1 GiB address-space limit.
- */
 export const firmwareFileSizeService = async (limits: {
   attemptedBytes: number;
   probeFileBytes: number;

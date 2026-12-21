@@ -9,7 +9,6 @@ import {
   type ObjectDataPropertyValue,
 } from "./javascript/javascriptAstValues.js";
 
-/** Read a statically known own property value from an object expression. */
 export const objectValue = (
   object: t.ObjectExpression,
   name: string,
@@ -23,7 +22,6 @@ export const objectString = (
   name: string,
 ): string | undefined => stringValue(objectValue(object, name));
 
-/** Whether module syntax supplies a URL location without a package/import-map resolver. */
 export const isUrlLikeModuleSpecifier = (specifier: string): boolean =>
   specifier.startsWith("/") ||
   specifier.startsWith("./") ||
@@ -40,7 +38,6 @@ export const resolveSpecifier = (
       return null;
     return sanitizeBrowserUrl(resolved.href).url;
   } catch (cause: unknown) {
-    // Unresolvable specifiers are represented by the null return.
     void cause;
     return null;
   }

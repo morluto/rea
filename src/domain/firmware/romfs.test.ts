@@ -20,12 +20,17 @@ const bufferReader = (bytes: Buffer) => ({
 });
 
 describe("romfs domain parser", () => {
-  it("recognizes -rom1fs- magic only when at least 16 bytes are present", () => {
+  it("recognizes -rom1fs- magic independently of the 16-byte superblock", () => {
     const valid = buildRomfsImage({ entries: [] }).bytes;
-    expect(hasRomfsMagic(valid)).toBe(true);
-    expect(hasRomfsMagic(valid.subarray(0, 16))).toBe(true);
-    expect(hasRomfsMagic(valid.subarray(0, 15))).toBe(false);
-    expect(hasRomfsMagic(Buffer.from("-rom2fs-00000000"))).toBe(false);
+    expect(hasRomfsMagic(valid, valid.length)).toBe(true);
+    expect(hasRomfsMagic(valid.subarray(0, 16), valid.length)).toBe(true);
+    expect(hasRomfsMagic(valid.subarray(0, 15), 15)).toBe(true);
+    expect(hasRomfsMagic(valid.subarray(0, 8), 8)).toBe(true);
+    expect(hasRomfsMagic(valid.subarray(0, 7), 7)).toBe(true);
+    expect(hasRomfsMagic(valid.subarray(0, 7), 16)).toBe(false);
+    expect(hasRomfsMagic(Buffer.alloc(0), 0)).toBe(false);
+    expect(hasRomfsMagic(Buffer.from("-rom2"), 5)).toBe(false);
+    expect(hasRomfsMagic(Buffer.from("-rom2fs-00000000"), 16)).toBe(false);
   });
 
   it("pads NUL-terminated names to 16-byte boundaries", () => {
@@ -368,7 +373,6 @@ describe("romfs domain parser", () => {
         { kind: "hardlink", name: "c", targetPath: "aaaa" },
       ],
     });
-    // Listed paths charge 8 + 2 + 2 bytes; each resolved target charges 4.
     const reader = { ...bufferReader(built.bytes), maxPathBytes: 16 };
 
     const refused = await parseRomfsImage(built.bytes.length, reader);
@@ -415,11 +419,8 @@ describe("romfs domain parser", () => {
       ],
     });
     const dirHeader = built.headerOffsets.get("d")!;
-    // Point d's spec_info back to itself so the walk stops as malformed.
     const cyclicDir = Buffer.from(built.bytes);
     cyclicDir.writeUInt32BE(dirHeader, dirHeader + 4);
-    // Listed paths charge 4 + 2 + 2 + 2 bytes; the first resolved target
-    // would charge 2 more, past the 10-byte budget.
     const reader = { ...bufferReader(cyclicDir), maxPathBytes: 10 };
 
     const result = await inventoryRomfsImage(cyclicDir.length, reader);
@@ -520,6 +521,35 @@ describe("romfs domain parser", () => {
       "dup.txt-2",
     ]);
     expect(result.value.entries[0]?.sourceName).toBe("bad/name");
+  });
+
+  it("keeps filenames whose percent escapes are ordinary name characters", async () => {
+    const built = buildRomfsImage({
+      entries: [
+        { kind: "file", name: "report%2F2024.txt", content: "one" },
+        { kind: "file", name: "v1%2e0.txt", content: "two" },
+        { kind: "file", name: "a%5Cb", content: "three" },
+        { kind: "file", name: "a\\b", content: "four" },
+        { kind: "directory", name: "C:", children: [] },
+      ],
+    });
+    const result = await parseRomfsImage(
+      built.bytes.length,
+      bufferReader(built.bytes),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.entries.map((entry) => entry.path)).toEqual([
+      "report%2F2024.txt",
+      "v1%2e0.txt",
+      "a%5Cb",
+      "entry-3",
+      "entry-4",
+    ]);
+    expect(
+      result.value.entries.map((entry) => entry.limitations.length),
+    ).toEqual([0, 0, 0, 1, 1]);
+    expect(result.value.entries[3]?.sourceName).toBe("a\\b");
   });
 
   it("keeps non-UTF-8 filename bytes as a structured fact", async () => {
@@ -738,7 +768,6 @@ describe("romfs domain parser", () => {
       ],
     });
     const loopHeader = built.headerOffsets.get("loop")!;
-    // Point loop's spec_info back to itself.
     const cyclicDir = Buffer.from(built.bytes);
     cyclicDir.writeUInt32BE(loopHeader, loopHeader + 4);
     const dirRes = await parseRomfsImage(
@@ -751,7 +780,6 @@ describe("romfs domain parser", () => {
       expect(dirRes.error.message).toContain("cycle");
     }
 
-    // Point next_filehdr of loop back to itself.
     const cyclicSibling = Buffer.from(built.bytes);
     const origNext = cyclicSibling.readUInt32BE(loopHeader);
     cyclicSibling.writeUInt32BE(
@@ -828,7 +856,6 @@ describe("romfs domain parser", () => {
     expect(rangeRes.ok).toBe(false);
     if (!rangeRes.ok) expect(rangeRes.error.kind).toBe("malformed");
 
-    // Unaligned spec_info on the root directory header.
     const dirBuilt = buildRomfsImage({
       includeRootDotEntries: false,
       entries: [{ kind: "directory", name: "d", children: [] }],

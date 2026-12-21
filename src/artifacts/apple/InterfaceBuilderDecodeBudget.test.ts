@@ -224,7 +224,6 @@ it("retains explicit date uncertainty for an overlapping binary plist object", a
       "com.apple.ibtool.document.classes": {},
     }),
   );
-  // The fixture date is 978307200 seconds before the 2001 plist epoch.
   const encodedDate = Buffer.alloc(9);
   encodedDate[0] = 0x33;
   encodedDate.writeDoubleBE(-978307200, 1);
@@ -239,7 +238,6 @@ it("retains explicit date uncertainty for an overlapping binary plist object", a
   }
   if (dataObjectId === undefined)
     throw new Error("fixture lost its empty data");
-  // Keep both objects reachable through a recognized archive while sharing source bytes.
   bytes.writeDoubleBE(0.0005, dateOffset + 1);
   bytes[dateOffset + 2] = 0x40;
   writeBinaryPlistObjectOffset(bytes, table, dataObjectId, dateOffset + 2);
@@ -350,8 +348,6 @@ describe("binary Interface Builder plist dates", () => {
   });
 
   it("reports a reference cycle as an invalid archive, not a budget omission", async () => {
-    // One array (offset 8) whose only reference is itself; 1-byte offsets
-    // and references, offset table at 10.
     const trailer = Buffer.alloc(32);
     trailer[6] = 1;
     trailer[7] = 1;

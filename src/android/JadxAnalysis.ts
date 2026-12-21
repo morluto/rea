@@ -35,7 +35,6 @@ import {
   normalizeJadxText,
 } from "./JadxProtocol.js";
 
-/** The adapter consumes tool payloads, never provider RPC details outside this layer. */
 export interface JadxToolPort {
   listClasses(input: {
     readonly query: string;
@@ -56,7 +55,9 @@ type Engine = z.infer<
   typeof androidResultSchemas.inspect_android_package
 >["engine"];
 type ClassSummary = z.infer<typeof jadxClassSchema>;
-/** Session facts shared by every request, and the caller's optional mapping. */
+type MethodSummary = Omit<ClassSummary["methods"][number], "access_flags"> & {
+  readonly access_flags?: ClassSummary["methods"][number]["access_flags"];
+};
 export interface JadxAnalysisContext {
   readonly loaded: z.infer<typeof jadxLoadSchema> | undefined;
   readonly engine: Engine;
@@ -68,7 +69,7 @@ export interface JadxAnalysisContext {
   };
 }
 
-const methodsOf = (summary: Pick<ClassSummary, "methods">) => {
+const methodsOf = (summary: { readonly methods: readonly MethodSummary[] }) => {
   const seen = new Map<string, number>();
   return summary.methods.map((method) => {
     const index = seen.get(method.name) ?? 0;
@@ -78,12 +79,12 @@ const methodsOf = (summary: Pick<ClassSummary, "methods">) => {
       reported_signature: method.signature,
       overload_index: index,
       is_constructor: method.is_constructor,
+      access_flags: method.access_flags ?? [],
       dex_descriptor: method.dex_descriptor,
     };
   });
 };
 
-/** Mapping lookups use the bridge's raw DEX identities, never display aliases. */
 const classQuery = (summary: ClassSummary): AndroidMappingQuery => ({
   kind: "class",
   name: summary.full_name,
@@ -118,7 +119,6 @@ const fieldQueries = (summary: ClassSummary): AndroidMappingQuery[] =>
     dex_type: field.dex_type,
   }));
 
-/** The optional mapping block; absent unless the caller selected a mapping. */
 const mappingOf = (
   mapping: AndroidMappingSource | undefined,
   queries: () => AndroidMappingQuery[],
@@ -146,7 +146,8 @@ type ClassRequest = Exclude<
       | "inspect_android_jni_bindings";
   }
 >;
-type ReferenceSummary = Pick<ClassSummary, "full_name" | "methods"> & {
+type ReferenceSummary = Pick<ClassSummary, "full_name"> & {
+  readonly methods: readonly MethodSummary[];
   readonly reference_target?: "external";
 };
 
@@ -291,7 +292,6 @@ const searchClasses = async (
 ): Promise<JsonValue> => {
   const matchOffset = request.input.offset ?? 0;
   const matchLimit = request.input.limit;
-  // One match past the page proves whether another page follows.
   const stopAfter = matchOffset + matchLimit;
   const matches: string[] = [];
   const maximumPageSize = 4096;
@@ -372,7 +372,6 @@ const matchingMethods = (
   return candidates;
 };
 
-/** The method name matched several overloads and no overload_index chose one. */
 const ambiguousOverload = (
   request: AndroidRequest,
   candidates: ReturnType<typeof matchingMethods>,
@@ -467,7 +466,6 @@ const inspectMethod = async (
   });
 };
 
-/** Normalize only the selected analyst outcome and reject ambiguous engine selectors. */
 export const analyzeJadxRequest = async (
   tools: JadxToolPort,
   request: AndroidRequest,

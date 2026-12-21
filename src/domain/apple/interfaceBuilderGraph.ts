@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { knownCoverage } from "../coverageAccumulator.js";
+import type { JsonValue } from "../jsonValue.js";
 import {
   bundleResourceBoundResultSchema,
   type BundleResourceRoot,
@@ -21,7 +22,6 @@ import {
   nativeInvestigationTraceLimitsSchema,
 } from "../native/nativeInvestigationGraph.js";
 
-/** One compiled Interface Builder document projected from ibtool output. */
 export const interfaceBuilderDocumentSchema = z.strictObject({
   relative_path: z.string().min(1),
   archive_sha256: z.string().regex(/^[a-f0-9]{64}$/u),
@@ -31,7 +31,6 @@ export const interfaceBuilderDocumentSchema = z.strictObject({
   hierarchy_complete: z.boolean(),
 });
 
-/** Normalized read-only Interface Builder graph with archive provenance. */
 export const interfaceBuilderAnalysisSchema = bundleResourceBoundResultSchema(
   z.string().regex(/^[a-f0-9]{64}$/u),
   {
@@ -50,16 +49,14 @@ export interface InterfaceBuilderDocumentInput {
   readonly archiveSha256: string;
   readonly documentKind: "nib" | "storyboard_scene";
   readonly raw: unknown;
-  /** Original plist number types, observed before lossy JavaScript decoding. */
   readonly numberLiterals?: PlistNumberLiterals;
-  /** Serialized hierarchy links omitted before normalized graph projection. */
+  readonly exactIntegers?: ReadonlyMap<unknown, JsonValue>;
   readonly omittedSerializedHierarchyReferences?: number;
 }
 
 type InvestigationNode = z.infer<typeof nativeInvestigationNodeSchema>;
 type InvestigationEdge = z.infer<typeof nativeInvestigationEdgeSchema>;
 
-/** Build the graph returned by the static Interface Builder archive decoder. */
 export const buildInterfaceBuilderAnalysis = (input: {
   readonly targetSha256: string | null;
   readonly resourceRoot?: BundleResourceRoot;
@@ -81,11 +78,17 @@ export const buildInterfaceBuilderAnalysis = (input: {
   let truncated = false;
   let omittedGraphNodes = 0;
   for (const document of input.documents.slice(0, input.limits.max_documents)) {
-    const parsed = parseInterfaceBuilderRecords(document.raw);
+    const parsed = parseInterfaceBuilderRecords(
+      document.raw,
+      document.exactIntegers,
+    );
     const numbers =
       document.numberLiterals === undefined
         ? undefined
-        : createPlistNumberProjection(document.numberLiterals);
+        : createPlistNumberProjection(
+            document.numberLiterals,
+            document.exactIntegers,
+          );
     const prefix = `ib:${JSON.stringify(document.relativePath)}:`;
     const graphId = (kind: string, parts: readonly unknown[] = []): string =>
       `${prefix}${kind}:${JSON.stringify(parts)}`;
@@ -94,8 +97,6 @@ export const buildInterfaceBuilderAnalysis = (input: {
     const evidenceFor = (description: string) => [
       {
         kind: "interface_builder_resource" as const,
-        // artifact_path names the archive; repeating it here cost a path per
-        // node and edge.
         description,
         location: { address: null, file_offset: null },
         artifact_path: document.relativePath,
@@ -109,8 +110,6 @@ export const buildInterfaceBuilderAnalysis = (input: {
         omittedGraphNodes += 1;
         return false;
       }
-      // Resolve graph structure first; exact integer representation affects only
-      // serialized attributes, never object identity or UID-derived links.
       nodes.set(
         node.id,
         numbers === undefined
@@ -248,8 +247,6 @@ export const buildInterfaceBuilderAnalysis = (input: {
         );
         let nextParent = parentId;
         if (objectId !== null && hierarchyCount >= input.limits.max_objects) {
-          // The walk continues over the decoded records so the omission is
-          // counted rather than reported as an unknown remainder.
           truncated = true;
           hierarchyTruncated = true;
           documentOmittedHierarchyNodes += 1;
@@ -301,7 +298,6 @@ export const buildInterfaceBuilderAnalysis = (input: {
       let destinationId: string | null = null;
       if (item.destination_id !== null) {
         const id = objectNodeId(item.destination_id);
-        // A decoded local object can still be omitted by the graph budget.
         if (objectIds.has(item.destination_id) || nodes.has(id))
           destinationId = id;
       }
@@ -416,9 +412,6 @@ export const buildInterfaceBuilderAnalysis = (input: {
     const connectionsTruncated =
       parserOmittedConnections > 0 ||
       parsed.connections.length > input.limits.max_connections;
-    // A recognized connector the parser could not attach to an owner produces
-    // no connection record, so its coverage is partial with its own reason
-    // rather than absent or truncated.
     const connectionsUnresolved = parsed.unresolvedConnections > 0;
     const unsupportedConnections = parsed.connections.some(
       ({ kind }) => kind === "other",
@@ -556,7 +549,6 @@ export const buildInterfaceBuilderAnalysis = (input: {
   });
 };
 
-/** Hard limits shared by Interface Builder archive aggregation and tracing. */
 export const interfaceBuilderLimitsSchema = z.strictObject({
   max_documents: z.int().min(1).max(64).default(64),
   max_objects: z.int().min(1).max(20_000).default(20_000),

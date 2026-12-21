@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { knownCoverageStatusSchema } from "../coverage.js";
 
-/** Component declarations, not effective installation or runtime state. */
 export const ANDROID_COMPONENT_KINDS = [
   "activity",
   "activity-alias",
@@ -10,13 +9,6 @@ export const ANDROID_COMPONENT_KINDS = [
   "provider",
 ] as const;
 export type AndroidComponentKind = (typeof ANDROID_COMPONENT_KINDS)[number];
-
-/** Positions in retained decoded manifest text; offset counts UTF-16 code units. */
-/**
- * Android manifest and text results report known coverage: `partial` records
- * a parse failure, truncation or detail limit the producer observed, so they
- * never report `unknown`.
- */
 
 export const androidManifestLocationSchema = z.strictObject({
   line: z.int().positive(),
@@ -42,7 +34,6 @@ export const androidIntentDataSchema = z.strictObject({
 export const androidIntentFilterSchema = z.strictObject({
   source_index: z.int().nonnegative(),
   location: androidManifestLocationSchema.nullable(),
-  /** Exact declaration, including resource references; no effective priority claim. */
   priority: z.string().nullable(),
   actions: z.array(z.string()),
   categories: z.array(z.string()),

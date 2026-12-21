@@ -39,33 +39,18 @@ import {
 } from "./javascriptSemanticTraversal.js";
 import { semanticConsumerMemo } from "./javascriptSemanticConsumer.js";
 
-/** A standalone Webpack bootstrap uses the module, exports, loader convention. */
 const BOOTSTRAP_RUNTIME = "webpack-bootstrap";
 
-/** Loader bindings and literal externals proven for one standalone bootstrap. */
 interface BootstrapExternals {
-  /** The runtime loader and every factory parameter it is passed as. */
   readonly loaderBindingIds: ReadonlySet<string>;
-  /** Loader bindings with the canonical n.n getter installed before dispatch. */
   readonly interopGetterBindingIds: ReadonlySet<string>;
-  /** Loader bindings with the canonical d and o export helpers installed before dispatch. */
   readonly exportGetterBindingIds: ReadonlySet<string>;
-  /** Table keys whose factory only re-exports one unshadowed literal require; null when a key repeats. */
   readonly externals: ReadonlyMap<string, JavaScriptModuleOrigin | null>;
 }
 
 const proofs =
   semanticConsumerMemo<WeakMap<t.CallExpression, BootstrapExternals | null>>();
 
-/**
- * Recover a literal require reached through a proven Webpack bootstrap.
- *
- * Webpack emits externals as `{45840: e => { e.exports = require("electron") }}`
- * and consumers call the runtime loader, `n(45840)`, instead of `require`. The
- * origin is accepted only when the loader binding is the bootstrap's own loader
- * or a factory parameter that the bootstrap proves it passes the loader as, and
- * the keyed factory consists solely of that re-export.
- */
 export const semanticBundledRequireOrigin = (
   node: t.Node | null | undefined,
   state: JavaScriptSemanticAnalysisState,
@@ -74,7 +59,6 @@ export const semanticBundledRequireOrigin = (
   return result?.origin.loaderAuthority === "candidate" ? undefined : result;
 };
 
-/** Retain conditional externals without treating the bootstrap as host proof. */
 export const semanticBundledRequireOriginCandidate = (
   node: t.Node | null | undefined,
   state: JavaScriptSemanticAnalysisState,
@@ -92,10 +76,6 @@ export const semanticBundledRequireOriginCandidate = (
     t.isIdentifier(current.callee.object) &&
     current.arguments.length === 1
   ) {
-    // Webpack's `n.n(module)` returns its default-export getter. For a
-    // CommonJS external, invoking that getter yields the exact exports object;
-    // bind its identity to the proven registry result while retaining the
-    // nested loader call as the source of provenance.
     const nested = semanticBundledRequireOriginCandidate(
       current.arguments[0],
       state,
@@ -168,22 +148,12 @@ export const semanticBundledRequireOriginCandidate = (
   return undefined;
 };
 
-/**
- * Loader bindings whose `d(exports, definitions)` is the bootstrap's own
- * Webpack export-getter helper. Each definition then installs one live getter
- * unless exports already owns that key.
- */
 export const semanticWebpackExportGetterLoaders = (
   call: t.CallExpression,
   state: JavaScriptSemanticAnalysisState,
 ): ReadonlySet<string> =>
   bootstrapExternals(call, state)?.exportGetterBindingIds ?? new Set();
 
-/**
- * Collect the writes that may select the loader's n, d, o, x and O members.
- * The shared identity-write owner covers assignment, delete, destructuring,
- * and Object/Reflect mutators; any write that may select a member counts.
- */
 export const webpackLoaderMemberWrites = (
   loaderBindingIds: ReadonlySet<string>,
   state: JavaScriptSemanticAnalysisState,
@@ -197,8 +167,6 @@ export const webpackLoaderMemberWrites = (
   const loaderMayOwnReference = (root: t.Node): boolean => {
     const first = unwrapJavaScriptExpression(root).node;
     if (!t.isIdentifier(first)) return !excludesLoader(first);
-    // Only proven separate values are terminals. An unsupported expression
-    // might return the loader, so preserve that uncertainty instead of dropping it.
     const pending = [first];
     const seen = new Set<t.Identifier>();
     while (pending.length > 0) {
@@ -218,7 +186,6 @@ export const webpackLoaderMemberWrites = (
         selected.referenceInitializers,
       ])
         for (const source of initializers) {
-          // A fresh container does not establish the selected property's value.
           if (source.projection.length !== 0) return true;
           const next = unwrapJavaScriptExpression(source.node).node;
           if (t.isIdentifier(next)) pending.push(next);
@@ -249,7 +216,6 @@ export const webpackLoaderMemberWrites = (
   return writes;
 };
 
-/** Prove the source-local n.n, d and o helpers and reject visible replacements. */
 const canonicalWebpackRuntimeHelpers = (
   loaderBindingIds: ReadonlySet<string>,
   bootstrapBody: t.BlockStatement,
@@ -290,7 +256,6 @@ const canonicalWebpackRuntimeHelpers = (
   };
 };
 
-/** A two-parameter helper assigned by `=`: its parameter bindings and sole statement. */
 const helperFunction = (
   write: t.AssignmentExpression,
   state: JavaScriptSemanticAnalysisState,
@@ -322,7 +287,6 @@ const bindingIdOf = (
     ? resolveSemanticBindingState(state, node, node.name)?.bindingId
     : undefined;
 
-/** Braces around one statement do not add operations. */
 const soleStatement = (node: t.Node): t.Node | undefined => {
   let current: t.Node | undefined = node;
   while (t.isBlockStatement(current))
@@ -330,7 +294,6 @@ const soleStatement = (node: t.Node): t.Node | undefined => {
   return current;
 };
 
-/** A call whose arguments are exactly these bindings; `null` admits any argument. */
 const callsWith = (
   node: t.Node | null | undefined,
   state: JavaScriptSemanticAnalysisState,
@@ -343,13 +306,6 @@ const callsWith = (
       id === null || sameBinding(node.arguments[index]!, id, state),
   );
 
-/**
- * Webpack's `d(exports, definition)` defines one enumerable getter per own
- * definition key that exports does not own yet:
- * `for (var key in definition) if (o(definition, key) && !o(exports, key))
- * Object.defineProperty(exports, key, {enumerable: true, get: definition[key]})`.
- * Minifiers emit the same operation as one `&&` expression statement.
- */
 const isCanonicalExportGetters = (
   write: t.AssignmentExpression,
   loaderBindingIds: ReadonlySet<string>,
@@ -403,7 +359,6 @@ const isCanonicalExportGetters = (
     ])
   )
     return false;
-  // Webpack emits exactly `{ enumerable: true, get: definition[key] }`.
   const descriptor = define.arguments[2];
   const [enumerable, getter, ...others] = t.isObjectExpression(descriptor)
     ? descriptor.properties
@@ -423,11 +378,6 @@ const isCanonicalExportGetters = (
   );
 };
 
-/**
- * Webpack's `o(object, key)`: `Object.prototype.hasOwnProperty.call(object, key)`.
- * The invoked `call` is hasOwnProperty's own property or the inherited
- * `Function.prototype.call`; a visible write to either replaces the check.
- */
 const isCanonicalOwnPropertyCheck = (
   write: t.AssignmentExpression,
   state: JavaScriptSemanticAnalysisState,
@@ -574,7 +524,6 @@ const proveBootstrapExternals = (
   state: JavaScriptSemanticAnalysisState,
 ): BootstrapExternals | null => {
   const bootstrap = javascriptBootstrapAt(call, state);
-  // A replaced loader no longer dispatches the declared table.
   if (
     bootstrap === undefined ||
     !singleDefinition(state, bootstrap.loaderBindingId, "function")
@@ -586,7 +535,6 @@ const proveBootstrapExternals = (
     return factory === undefined ? [] : [{ property, factory }];
   });
   for (const { factory } of factories) {
-    // The bootstrap proves `table[key](module, module.exports, loader)`.
     const loaderParameter = javascriptBundlerFactoryRoles(
       factory,
       BOOTSTRAP_RUNTIME,
@@ -624,10 +572,6 @@ const proveBootstrapExternals = (
   };
 };
 
-/**
- * Accept only `module.exports = require("specifier")` as the whole body of an
- * ordinary factory; generator, async and accessor factories do not run it.
- */
 const externalSpecifier = (
   factory: t.FunctionExpression | t.ArrowFunctionExpression | t.ObjectMethod,
   state: JavaScriptSemanticAnalysisState,

@@ -117,7 +117,6 @@ it("uses the selected discovery budget across handshake and catalog pages", asyn
   await withVerifierCleanup(async () => {
     const signal = AbortSignal.timeout(testWaitDeadline());
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
-    // Each reply arrives beyond the SDK default, within one shared limit.
     controls.initializeElapsedMs = 65_000;
     controls.pageElapsedMs = 65_000;
     expect(await connection.listTools(signal)).toEqual(initialTools);
@@ -133,7 +132,6 @@ it("uses the selected discovery budget across handshake and catalog pages", asyn
     ]);
 
     for (const owner of [connection, acquiring]) {
-      // A fifth page would be available if the deadline were renewed per page.
       controls.continuedPages = 5;
       controls.pageElapsedMs = 55_000;
       const before = controls.pageCount;

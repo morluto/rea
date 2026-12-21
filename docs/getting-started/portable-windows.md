@@ -55,15 +55,19 @@ not a signature or a claim that every optional provider has been verified.
 
 ## Prepare a directory on a build machine
 
-Use Windows x64, the pinned development toolchain, and a clean locked dependency
-installation. Build REA following CONTRIBUTING.md. Prepare the Windows native
-artifact using the existing Windows native build lane. Obtain and verify the
-official Node.js Windows x64 archive for the version in `.nvmrc`, then extract it.
-The builder consumes that local distribution and does not download Node.
+Use Windows x64 and the pinned development toolchain. Before packaging,
+prepare the native addon and its manifest. Follow the
+[Linux build procedure](https://github.com/morluto/rea/blob/main/native/windows/README.md#build)
+for your checkout, or
+[restore a compatible artifact](https://github.com/morluto/rea/blob/main/native/windows/README.md#restore-the-artifact-in-a-source-checkout)
+for a checkout that matches a published release.
+
+Download and verify the official Node.js Windows x64 archive for the version
+in `.nvmrc`. Extract it and pass its directory to the packager.
 
 ```powershell
 $nodeVersion = (Get-Content .nvmrc).Trim()
-npm ci
+npm ci --include=dev
 npm run build:cached
 npm run package:portable:windows -- --node-directory "C:\build\node-v$nodeVersion-win-x64" --output-directory C:\build\rea-portable
 ```
@@ -76,7 +80,8 @@ or deploying it. npm and the build toolchain are needed only on the preparation
 machine. This initial packaging lane targets Windows x64; it does not produce
 Linux, macOS, or Windows ARM64 packages.
 
-From the source checkout, verify an extracted directory with:
+From the source checkout used to build the package, verify an extracted
+directory with:
 
 ```powershell
 npm run verify:portable:windows -- --directory C:\relocated\rea-portable
@@ -84,6 +89,12 @@ npm run verify:portable:windows -- --directory C:\relocated\rea-portable
 
 This requires the exact file inventory and only its parent directories, rejecting
 stale files and empty package directories that can change Node resolution.
+After checking the inventory and hashes, the verifier compares `rea.ps1` and
+`runtime/launch.mjs` byte for byte with `scripts/lib/portable-launcher.ps1`
+and `scripts/lib/portable-node-bootstrap.mjs` in the checkout. If it reports
+`Portable launcher must match the checked-out template`, check the source
+revision and line endings before retrying.
+
 It checks the actual command launcher, isolated setup,
 offline `doctor --client codex --skill`, repeated setup without additional writes,
 removal of the client registration and installed skill, and matching CLI/MCP static

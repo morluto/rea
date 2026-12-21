@@ -16,7 +16,6 @@ export type MemberDefinitionTable = 4 | 6;
 
 export interface TypeMemberListRange {
   readonly start: number | null;
-  /** Next TypeDef's validated start, or the one-past-end sentinel. */
   readonly end: number | null;
 }
 
@@ -26,7 +25,6 @@ export interface TypeMemberListEntry {
   readonly method: TypeMemberListRange;
 }
 
-/** Parsed TypeDef list coordinates for one metadata-layout lifetime. */
 export interface TypeMemberListFacts {
   readonly entries: readonly TypeMemberListEntry[];
   readonly issues: readonly ManagedParseIssue[];
@@ -53,9 +51,6 @@ export const readTypeMemberListFacts = (
   const issues: ManagedParseIssue[] = [];
   const types = layout.table(2);
   const typeCount = types?.rowCount ?? 0;
-  // Peak retained shape includes shared scalar source facts, the parsed-start
-  // and range arrays, plus each eventual JSON object/key projection. Malformed
-  // row diagnostics are admitted separately before they are allocated.
   managedDecodeBudget(layout).reserve(
     typeCount * 640 + 256,
     types?.offset ?? null,
@@ -85,8 +80,6 @@ export const readTypeMemberListFacts = (
   for (const [index, entry] of rows.entries()) {
     for (const [member, name, , offsetKey] of memberListCoordinates) {
       const after = entry[member];
-      // An invalid coordinate cannot establish a range endpoint, but it
-      // cannot hide a decrease between the surrounding valid coordinates.
       if (after === null) continue;
       const preceding = previousKnown[member];
       const before = rows[preceding]?.[member] ?? null;

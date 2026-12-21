@@ -30,8 +30,6 @@ it("admits a BEAM form with no tables", () => {
 });
 
 it("reparses retained BEAM Evidence that predates the trailing-bytes field", () => {
-  // A record written by an earlier build carries no coverage.trailing_bytes;
-  // the retained-Evidence view must still reparse it instead of failing.
   const legacy = {
     artifact: {
       path: "/artifacts/app.beam",
@@ -51,8 +49,6 @@ it("reparses retained BEAM Evidence that predates the trailing-bytes field", () 
     limitations: [],
   };
   const parsed = erlangBeamSchema.parse(legacy);
-  // Preserved as unknown, not a fabricated zero, even though the bounds imply a
-  // trailer; the producing build never measured it.
   expect(parsed.coverage.trailing_bytes).toBeUndefined();
   expect(parsed.coverage.status).toBe("complete");
 });

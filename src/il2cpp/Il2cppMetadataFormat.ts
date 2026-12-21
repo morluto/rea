@@ -1,5 +1,4 @@
 import type { BinaryReader } from "../domain/binaryContainer.js";
-/** Stable machine-readable reason for each rejected input. */
 export const IL2CPP_METADATA_FAILURE_REASONS = {
   unsupported: ["unrecognized-magic", "unsupported-version"],
   corrupt: [
@@ -20,12 +19,17 @@ export const IL2CPP_METADATA_FAILURE_REASONS = {
 export type Il2cppMetadataFailureReason =
   (typeof IL2CPP_METADATA_FAILURE_REASONS)[keyof typeof IL2CPP_METADATA_FAILURE_REASONS][number];
 
-/** The ParseFailure format of an IL2CPP `global-metadata.dat`. */
 export const IL2CPP_METADATA_FORMAT = "il2cpp-metadata";
+
+export type Il2cppMetadataTruncatedSite = Pick<
+  TargetFailureFacts,
+  "offset" | "field"
+> & { readonly extent?: TruncatedExtent };
 
 const metadataFailure = (
   reason: Il2cppMetadataFailureReason,
   detail: string,
+  site: Il2cppMetadataTruncatedSite,
 ): ParseFailure & {
   readonly kind: "malformed" | "truncated" | "unsupported";
 } =>
@@ -38,30 +42,26 @@ const metadataFailure = (
         detail,
         undecodedContent: false,
       }
-    : {
-        kind: reason === "truncated-header" ? "truncated" : "malformed",
-        format: IL2CPP_METADATA_FORMAT,
-        detail,
-      };
+    : reason === "truncated-header"
+      ? { kind: "truncated", format: IL2CPP_METADATA_FORMAT, detail, ...site }
+      : { kind: "malformed", format: IL2CPP_METADATA_FORMAT, detail };
 
-/**
- * Distinguish inputs outside decoder coverage from damaged metadata. The
- * stable `reason` names the IL2CPP rule the bytes broke.
- */
 export class Il2cppMetadataFormatFailure extends ParseFailureError<
   "malformed" | "truncated" | "unsupported"
 > {
   constructor(
     readonly reason: Il2cppMetadataFailureReason,
     message: string,
-    options?: ErrorOptions,
+    {
+      site = {},
+      ...options
+    }: ErrorOptions & { readonly site?: Il2cppMetadataTruncatedSite } = {},
   ) {
-    super(metadataFailure(reason, `${reason}: ${message}`), options);
+    super(metadataFailure(reason, `${reason}: ${message}`, site), options);
     this.name = "Il2cppMetadataFormatFailure";
   }
 }
 
-/** Validate a section against a known serialized record width once. */
 export const checkedSectionCount = (
   section: Il2cppMetadataSection,
   recordBytes: number,
@@ -94,7 +94,6 @@ export const checkRange = (
     );
 };
 
-/** Read a serialized index; the all-ones value of narrow widths means -1. */
 export const readIndex = (
   reader: BinaryReader,
   offset: number,
@@ -115,3 +114,7 @@ import {
   ParseFailureError,
   type ParseFailure,
 } from "../domain/parseFailure.js";
+import type {
+  TargetFailureFacts,
+  TruncatedExtent,
+} from "../domain/targetFailure.js";

@@ -25,10 +25,6 @@ permissions:
 env:
   NODE_OPTIONS: --max-old-space-size=768
   HUSKY: "0"
-  # A called workflow sees the caller event, so workflow_call is not an event
-  # name here. Writes when remote_cache_write is set, or on the default branch
-  # for push, schedule, and manual dispatch. Open pull requests stay empty-token
-  # and use the local cache only.
   TURBO_TOKEN: "${{ (inputs.remote_cache_write == true || (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))) && secrets.TURBO_TOKEN || '' }}"
   TURBO_TEAM: ${{ vars.TURBO_TEAM }}
   TURBO_CACHE: "${{ (inputs.remote_cache_write == true || (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))) && 'local:rw,remote:rw' || 'local:rw' }}"
@@ -44,15 +40,17 @@ jobs:
       fail-fast: false
       matrix:
         image: ["ubuntu:24.04", "debian:trixie-slim"]
-    container: ${{ matrix.image }}
+    container:
+      image: mirror.gcr.io/library/${{ matrix.image }}
     steps:
       - name: Install fixture and debugger prerequisites in the disposable container
         shell: bash
         run: |
           packages=(--yes --no-install-recommends ca-certificates git python3-venv gcc libc6-dev strace gdb)
-          # Fail on stale or partial indexes. Bound network acquisition
-          # separately so an interrupted download never interrupts dpkg.
-          # Package installation does not consume translated descriptions.
+          apt_archives=$(mktemp -d "${TMPDIR:-/tmp}/rea-crash-apt.XXXXXXXXXX")
+          trap 'rm -rf -- "$apt_archives"' EXIT
+          chmod 0755 "$apt_archives"
+          archive_options=(-o "Dir::Cache::archives=$apt_archives")
           os_release="${REA_OS_RELEASE:-/etc/os-release}"
           is_ubuntu_noble=false
           if [ -r "$os_release" ]; then
@@ -61,43 +59,46 @@ jobs:
               is_ubuntu_noble=true
             fi
           fi
-          refresh_timeout="150s"
+          refresh_timeout=150
           if [[ "$is_ubuntu_noble" == true ]]; then
-            refresh_timeout="75s"
+            refresh_timeout=75
           fi
-          if timeout --kill-after=5s "$refresh_timeout" \
-            apt-get -o Acquire::Retries=2 -o Acquire::Languages=none --error-on=any update; then
-            :
-          else
-            status=$?
-            if [[ "$is_ubuntu_noble" == true ]]; then
-              echo "Recorded-crash APT index refresh failed (exit ${status}); retrying with the Ubuntu Azure archive" >&2
-              sources_root="${REA_APT_SOURCES_ROOT:-/etc/apt}"
-              for source in "${sources_root}/sources.list" "${sources_root}/sources.list.d/ubuntu.sources"; do
-                if [ -f "$source" ]; then
-                  # Keep source stanzas, signing keys, suites, and components intact;
-                  # ca-certificates is not installed yet so keep http://.
-                  sed -i.azure.bak -E 's#https?://(archive|security)\.ubuntu\.com/ubuntu(/|[[:space:]]|$)#http://azure.archive.ubuntu.com/ubuntu\2#g' "$source"
-                fi
-              done
-              timeout --kill-after=5s 75s \
-                apt-get -o Acquire::Retries=2 -o Acquire::Languages=none --error-on=any update || {
-                  status=$?
-                  echo "::error::Recorded-crash APT index refresh failed (exit ${status})"
-                  exit "$status"
-                }
-            else
-              echo "::error::Recorded-crash APT index refresh failed (exit ${status})"
-              exit "$status"
+          deadline=$((SECONDS + 330))
+          bounded_apt() {
+            local limit="$1"
+            shift
+            local remaining=$((deadline - SECONDS))
+            (( remaining > 0 )) || return 124
+            if (( remaining < limit )); then
+              limit="$remaining"
             fi
-          fi
-          timeout --kill-after=5s 180s \
-            apt-get -o Acquire::Retries=2 --download-only install "${packages[@]}" || {
-              status=$?
-              echo "::error::Recorded-crash APT package download failed (exit ${status})"
-              exit "$status"
-            }
-          apt-get --no-download install "${packages[@]}"
+            timeout --kill-after=5s "${limit}s" apt-get "$@"
+          }
+          acquire_packages() {
+            stage="index refresh"
+            bounded_apt "$refresh_timeout" -o Acquire::Retries=2 -o Acquire::Languages=none --error-on=any update || return "$?"
+            stage="package download"
+            bounded_apt 180 "${archive_options[@]}" -o Acquire::Retries=2 --download-only install "${packages[@]}"
+          }
+          fail_acquisition() {
+            echo "::error::Recorded-crash APT ${stage} failed (exit $1)"
+            exit "$1"
+          }
+          acquire_packages || {
+            status=$?
+            if [[ "$is_ubuntu_noble" != true ]] || (( SECONDS >= deadline )); then
+              fail_acquisition "$status"
+            fi
+            echo "Recorded-crash APT ${stage} failed (exit ${status}); retrying with the Ubuntu Azure archive" >&2
+            sources_root="${REA_APT_SOURCES_ROOT:-/etc/apt}"
+            for source in "${sources_root}/sources.list" "${sources_root}/sources.list.d/ubuntu.sources"; do
+              if [ -f "$source" ]; then
+                sed -i.azure.bak -E 's#https?://(archive|security)\.ubuntu\.com/ubuntu(/|[[:space:]]|$)#http://azure.archive.ubuntu.com/ubuntu\2#g' "$source"
+              fi
+            done
+            acquire_packages || fail_acquisition "$?"
+          }
+          apt-get "${archive_options[@]}" --no-download install "${packages[@]}"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

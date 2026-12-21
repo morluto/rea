@@ -105,7 +105,6 @@ import { sha256Hex } from "../kernel/sha256Hex.js";
 
 const OPERATION = "inspect_evm_interface";
 
-/** The caller's cancellation, observed as `signal`'s own abort. */
 const abortedFailure = (
   signal: AbortedSignal,
   retainedOutput: AnalysisCapturedOutput | undefined,
@@ -120,7 +119,6 @@ const HOST_REQUIREMENT =
 const HOST_REMEDIATION =
   "Run inspect_evm_interface on a Linux x64 host with caller-supplied util-linux prlimit (/usr/bin/prlimit or REA_EVM_PRLIMIT_COMMAND); no setting enables it on this host.";
 
-/** The EVM interface profile runs only on Linux x64; discovery and execution share this check. */
 export const evmHostSupported = (
   platform: NodeJS.Platform,
   arch: string,
@@ -133,7 +131,6 @@ interface EvmLimiterProbeFileSystem {
 }
 
 interface EvmLimiterProbeOptions {
-  /** The host the limiter would run on; it decides whether EVM analysis is supported. */
   readonly platform: NodeJS.Platform;
   readonly arch: string;
   readonly fs?: EvmLimiterProbeFileSystem;
@@ -151,7 +148,6 @@ type EvmLimiterUnavailable = EvmLimiterSelection & {
   readonly cause: unknown;
 };
 
-/** Select and validate the exact limiter using the same owner check at discovery and admission. */
 const selectEvmLimiter = async (
   environment: Readonly<NodeJS.ProcessEnv>,
   probes: {
@@ -225,7 +221,6 @@ const selectEvmLimiter = async (
   }
 };
 
-/** Fresh, process-free observation of the limiter prerequisite used by EVM execution. */
 export const evmLimiterAvailability = async (
   environment: Readonly<NodeJS.ProcessEnv>,
   probes: EvmLimiterProbeOptions,
@@ -362,8 +357,6 @@ const inheritedLimitsDialect = {
 const compactErrorProjection = (error: AnalysisError) => {
   const projection = projectAnalysisError(error);
   if (error.capturedOutput === undefined) return projection;
-  // The cleanup result owns this exact captured stream. Other diagnostics and
-  // partial Evidence retain their original fields, including stdout/stderr.
   const details = { ...projection.details };
   delete details.captured_output;
   return { ...projection, details };
@@ -402,7 +395,6 @@ const evmCleanupFailure = (
   );
 };
 
-/** The private reply owner separates completed bytes from descriptor finalization. */
 const evmReplyCompletionFailure = (
   cause: ArtifactReaderFailure,
   capturedOutput: AnalysisCapturedOutput,
@@ -431,7 +423,6 @@ const evmReplyCompletionFailure = (
     : analysisErrorWithCleanupDependencies(cancellation, cleanup, OPERATION);
 };
 
-/** Run unchanged EVMole/WASM in an owned worker; no target, chain or network execution. */
 export class EvmoleInterfaceProvider implements EvmInterfacePort {
   readonly #resources = new ArtifactResourceScope();
   #resourceScopeLease: AnalysisCleanupLease | undefined;
@@ -462,11 +453,9 @@ export class EvmoleInterfaceProvider implements EvmInterfacePort {
     readonly createRuntime: () => Promise<
       Pick<PrivateRuntimeRoot, "path" | "close">
     > = () => PrivateRuntimeRoot.create({ prefix: "rea-evm-interface-" }),
-    /** The host the worker runs on; selects the supported-host gate and environment rules. */
     readonly host: HostPlatform = HOST_PLATFORM,
   ) {}
 
-  /** Bind recovered interface candidates to both original carrier and decoded byte identity. */
   inspect(
     input: InspectEvmInterfaceInput,
     options?: ExecutionOptions,
@@ -770,7 +759,6 @@ export class EvmoleInterfaceProvider implements EvmInterfacePort {
             reply.message,
             { capturedOutput },
           );
-        // The worker rejected the selected bytecode, not the request.
         if (reply.reason === "malformed")
           throw new AnalysisTargetFailureError(
             OPERATION,
@@ -911,13 +899,10 @@ export class EvmoleInterfaceProvider implements EvmInterfacePort {
           };
         }
       }
-      // Only this caller's own abort is a cancellation; an abort error with
-      // another reason is classified as the failure it is.
       const signal = options?.signal;
       let failure = isAbortOf(cause, signal)
         ? abortedFailure(signal, retainedOutput)
-        : // Owns the selected carrier's cleanup binding and snapshot identity.
-          classifyProviderFailure(
+        : classifyProviderFailure(
             cause,
             evmFailureDialect({
               phase,

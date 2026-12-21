@@ -118,6 +118,24 @@ single-parameter syntax limit remain fixed ceilings; see
 Graph tools accept per-call traversal bounds (`max_depth` and `max_nodes` on
 `get_call_graph` and `trace_call_path`).
 
+`compare_functions` accepts `max_named_symbol_code_units` with
+`include_normalized_views: true`: the code units each side's named-symbol
+matching may examine (default 1,000,000, floor 1, maximum
+`Number.MAX_SAFE_INTEGER`). It never refuses the comparison. Once either side
+has spent it, a normalized view is `unknown`, and its limitations name the
+parameter, its effective value and source, and the next call. It does not raise
+the line diff of each view, which has its own per-call allowances:
+`max_normalized_diff_edits` (line edits, default 10,000) and
+`normalized_diff_timeout_ms` (default 100 ms, at most 2,147,483,647). Pseudocode
+and assembly each get the full allowances, both have floor 1, and both need
+`include_normalized_views: true`. A diff that stops leaves its view `unknown` with
+both digests and the masking record. Within its time allowance only the edit
+allowance can stop it, so the limitation names that parameter and says that
+raising it does not raise `normalized_diff_timeout_ms`; once the time allowance
+has passed it names both, since either may have stopped it. Each allowance that
+may have stopped the diff comes with its effective value, source, default and
+range, and the next call can raise it with no restart.
+
 `inspect_elf_notes` and `inspect_elf_debug_link` refuse a file above
 `max_file_bytes`, a decoded section-name table above it, a streamed
 `candidate_path` above `max_candidate_bytes` (default 4 GiB minus 1 byte, up to
@@ -149,7 +167,7 @@ their per-call budgets (`max_file_bytes`, entry, depth and decoded-byte budgets,
 `inspect_v8_code_cache` (`max_file_bytes`, `max_strings`) and
 `inspect_erlang_beam` and `inspect_model_artifact` (`max_pickle_opcodes`,
 `max_pickle_memo_entries`; see [model files](../model-artifacts.md#bounds-and-unsupported-inputs))
-report it too. The per-page symbol-name text allowance of `inspect_elf_unwind_ranges` is a fixed allowance (`details.refusal.kind` `fixed_ceiling`); its `narrowing` asks for a smaller page `limit` or paging with `offset`. `inspect_erlang_beam` accepts `max_table_rows` (export,
+report it too. For `inspect_elf_unwind_ranges`, `max_text_bytes` (default 16 MiB, at most 256 MiB) bounds the symbol-name text decoded for one returned page; refusals report `details.limit` without `required_value` (decoding stops at the first excess), and callers can pass a higher `max_text_bytes`, request a smaller page `limit`, or page with `offset`. `inspect_erlang_beam` accepts `max_table_rows` (export,
 import and lambda rows combined; default 65,536, at most 1,048,576).
 
 `recover_protobuf_descriptors` reports `details.limit` for `max_descriptor_bytes`, `max_descriptor_depth`, `max_snapshot_bytes` and `max_metadata_representation_bytes`.
@@ -231,8 +249,9 @@ Those readers also report `details.limit` for their per-call inventory budgets:
 names, default 16 MiB, at most 256 MiB); `inspect_pe_load_config`
 `max_callbacks`; `inspect_pe_unwind_ranges` `max_entries` (default 2,097,152, at
 most 16,777,216; the declared count is its `required_value`);
-`inspect_macho_function_starts` `max_entries` (default 2,097,152, at most
-16,777,216; the combined start and data-in-code count is its `required_value`);
+[`inspect_macho_function_starts`](../guides/native/macho-function-starts.md)
+`max_entries` (default 2,097,152, at most 16,777,216). Its refusal can report
+`required_value` when there is no readable starts table;
 and
 `inspect_pe_resources` `max_entries` and `max_metadata_bytes` (the complete
 result, default 8 MiB, at most 256 MiB).
@@ -336,9 +355,28 @@ are runtime-wide, not scoped to a target or an individual connection.
 
 ### Failure and retry
 
-An ASAR admission error supplies `details.limit` with the exact setting,
+AgentEnv guest-file admission derives its wire allowance from a quarter of the
+current V8 heap, divided among three simultaneous answer copies. When the
+base64 answer and file envelopes exceed it, `details.refusal.kind` is
+`host_capacity`. Its `effective_value` and `required_value` are wire bytes;
+`derivation` records the heap-quarter source, observed bytes and copy count.
+The refusal keeps `retry_class: "change_first"`. Restart REA with a larger
+Node `--max-old-space-size` (or use it for the next CLI invocation), then retry
+when the resulting allowance covers the answer. This is a launch-derived
+capacity, not a fixed release ceiling or an `update_analysis_settings` control.
+Incorrect guest size reports keep their separate correction guidance.
+
+Check the ASAR inventory error before raising a limit. When
+`inspect_artifact` reports `details.format: "asar"`, `field: "header"` and
+`failure_kind: "truncated"`, the declared header extends past the end of
+the archive. Obtain a complete copy and retry. Raising
+`asar.max_header_bytes` cannot restore missing bytes.
+
+An ASAR budget refusal supplies `details.limit` with the exact setting,
 effective value, units, bounds, scope, application point, `update_mode`,
-`pending_restart` and, when known, required bytes and value source. The agent can immediately call:
+`pending_restart` and, when known, required bytes and value source.
+For example, if the reported setting is `asar.max_header_bytes` and
+32 MiB covers the required size, call `update_analysis_settings` with:
 
 ```json
 {
@@ -453,13 +491,9 @@ same effective setting so readiness changes along with repair and reset.
 
 ## Agent result budget
 
-`delivery.agent_result_budget_bytes` is a delivery budget, not an admission
-limit. It defaults to 32,768 compact JSON bytes. Claude Code moves MCP
-results above 25,000 tokens out of context, and dense JSON (addresses,
-digests, identifiers) measured about 2.9 bytes per token there, so the
-default is about 11,000 tokens: under half the cap, with room for the
-delivery facts. Token figures in delivery facts use an estimate of 3 bytes
-per token, not a tokenizer measurement. The budget applies to tools with a
+`delivery.agent_result_budget_bytes` sizes the inline result. It defaults to
+32,768 compact JSON bytes. Delivery facts estimate token counts at three
+bytes per token. The budget applies to tools with a
 `detail` selector when the caller omits `detail`, on MCP and the CLI; it is
 the only size that chooses between complete and summary delivery. An MCP
 session summarizes only when it retains Evidence and advertises
@@ -484,13 +518,13 @@ allowance raises it, and its `narrowing` names the paging or export step that
 fits the reply. A `resources/read` refusal is a protocol error that names the
 crossed bound in its message and data instead.
 
-When complete Evidence fits, it is delivered inline as before. When it does
-not, the complete result remains intact. Delivery can be withheld when its
-summary exceeds the budget or cannot be retained:
+When complete Evidence fits, REA returns it inline. For larger results,
+the delivery facts describe how to recover the complete result:
 
-- MCP retains the complete Evidence in the session and returns
-  `{"summary": …, "delivery": …}`, the shape the CLI prints. `summary` is the
-  operation's summary view, the same record `detail: "summary"` returns, so
+- MCP retains the complete Evidence in the session. When the summary fits
+  and the session can retain it, MCP returns `{"summary": …, "delivery": …}`.
+  `summary` is the operation's summary view, the same record
+  `detail: "summary"` returns, so
   its identity holds wherever a summary is accepted. `delivery` carries
   `budget_bytes`, `budget_source`, the range, `complete_bytes`,
   `estimated_complete_tokens`, `evidence_id`, `retained`, `next` (the exact
@@ -501,13 +535,10 @@ summary exceeds the budget or cannot be retained:
   CLI, LangChain). Each budgeted tool's output schema admits this result.
 - When the summary exceeds the budget or cannot be retained, MCP returns a
   `resource_constraint` error instead. For a retention failure, the
-  delivery note says the summary could not be retained. The complete Evidence is still retained,
-  and `details.reported_limits.agent_budget` carries the same delivery facts,
-  including `next`, so the next call pages the record within the budget.
-  `details.limit` names `delivery.agent_result_budget_bytes` with the
-  effective value and its source. The CLI prints the delivery facts without the summary, and `--evidence_output`
-  or the retained-Evidence cache still holds the complete Evidence that
-  `delivery.next` pages.
+  delivery note says the summary could not be retained. The complete Evidence
+  stays in the session. Use `details.reported_limits.agent_budget.next` to page
+  it. `details.limit` names `delivery.agent_result_budget_bytes` with the
+  effective value and its source.
 - `inspect_analysis_view` with view
   `{kind: "evidence-json", offset, limit}` pages the exact JSON text of the
   retained record in UTF-16 code units. It is the recovery every client can
@@ -526,6 +557,15 @@ summary exceeds the budget or cannot be retained:
   An explicit `limit` counts code units, up to 1,048,576, and is not sized
   to the budget. The producer's own views (`managed-members`, `inventory`
   and so on) select facts more cheaply.
+- When replaying a paging request against an exported `evidence-file` or
+  `inline` source, remove `retain_page`. Both `true` and `false` are
+  rejected for these sources. Keep the same parent and follow
+  `normalized_result.coverage.next_offset` until it is null.
+  To reconstruct the parent from saved page replies in offset order, use
+  `jq -j '.normalized_result.text' page-1.json page-2.json > parent.json`
+  for a two-page result. Plain `jq -r` inserts a newline between pages.
+  If the page boundary falls inside a JSON string, that newline makes the
+  reconstructed record invalid.
 - For clients that read MCP resources, the summary also carries a
   `resource_link` to `rea://evidence/<evidence_id>`, named
   `complete-evidence`, whose `size` is the complete record's UTF-8 JSON
@@ -540,21 +580,17 @@ summary exceeds the budget or cannot be retained:
   `data.next`, the cursor. `data.constraint` names the limit it crossed:
   `receive-buffer` for the response budget, or `string-length` for REA's
   single-string limit, which no response budget raises. The link and the
-  read use the same check. Claude Code 2.1 shows the link
-  to the model as one line, about 70 tokens, and never reads it by itself;
-  when the model reads it, Claude Code saves a large read to a file and
-  shows a preview.
-- The CLI with `--evidence_output` prints
-  `{"summary", "evidence_bundle", "delivery"}`, whose `delivery.next` names
-  the bundle as an `evidence-file` source.
-- Without `--evidence_output`, the one-shot CLI keeps the complete Evidence
-  in its private retained-Evidence cache and prints the same three fields,
-  with `retained: "cache-file"`. `evidence_bundle` gives the bundle file's path
-  and size, and `record_sha256`, the digest of the complete record it holds
-  (the file is the bundle around that record, so its own digest differs). `delivery.next` pages it with
-  `rea inspect-analysis-view`, so the analysis never has to run again.
-  Composed commands keep the source records the bundle needs, as they do
-  for `--evidence_output`.
+  read use the same check.
+- On the CLI, an over-budget result can include `summary` and `delivery`.
+  When the summary exceeds the budget, the output omits `summary` and keeps
+  the delivery facts and any bundle receipt. Follow `delivery.next` when
+  present to page the complete record with `rea inspect-analysis-view`.
+- Use `--evidence_output` to save complete Evidence at a chosen path. Without
+  that option, the one-shot CLI normally saves it in its private
+  retained-Evidence cache with `delivery.retained: "cache-file"`. A saved
+  bundle's `evidence_bundle` receipt gives the path, size and `record_sha256`,
+  the digest of the complete record inside the bundle. Composed commands
+  also save the source records the bundle needs.
   - **Location:** `rea/evidence` under the user cache directory
     (`~/Library/Caches` on macOS, `XDG_CACHE_HOME` or `~/.cache` elsewhere).
     The directory is created `0700` and must be a real directory the user
@@ -575,25 +611,34 @@ summary exceeds the budget or cannot be retained:
     `REA_CLI_RETAINED_EVIDENCE_BYTES=0` for every run that environment
     reaches. An invalid seed also retains nothing, and settings inspection
     reports it. The MCP server ignores this setting: its session retains
-    over-budget Evidence instead.
+    over-budget Evidence instead. That session retention has its own
+    allowance, one quarter of the V8 heap that the REA process had
+    available when its session started, which `binary_session` reports as
+    `maximum_representation_bytes` beside `retained_representation_bytes`.
+    `reset_investigation` empties the retained records but keeps the
+    allowance; only a larger process heap at the next start
+    (`NODE_OPTIONS=--max-old-space-size=<MiB>`) raises it. A refusal's
+    `requested_delta_bytes` counts the request only until it passes the
+    remaining space, so it is a lower bound. A request that cannot fit even
+    an empty investigation is refused with `retry_class: "change_first"`.
   - **Directory inputs:** if the cache resolves to the input directory or
     a directory inside it, the CLI skips automatic retention so the read
     does not change the input. Use `--detail complete` or choose an
     `--evidence_output` path outside the input to keep the full result.
-  - **Fallback:** when nothing is kept (opted out, too large, a cache path
-    that holds a value marked sensitive, or the save failed), the CLI writes
-    nothing and prints `{"summary", "delivery"}`
-    with `retained: "not-retained"`. `delivery.retention_failure` says why a
-    save failed, and `delivery.rerun` gives the arguments to add to the
-    original command as argv arrays: `complete` (`["--detail", "complete"]`)
-    and `retained` (`["--evidence_output", "<new-bundle-path>"]`). The
-    analysis never fails because of retention. A save that published the
+  - **Fallback:** if the CLI saves no copy for a repeatable command, it
+    reports `delivery.retained: "not-retained"`. The summary appears when it
+    fits. `delivery.retention_failure` can explain why a save failed. Add
+    `delivery.rerun.complete` (`["--detail", "complete"]`) to the original
+    command to print the result inline, or add `delivery.rerun.retained`
+    (`["--evidence_output", "<new-bundle-path>"]`) to save it. If a rerun
+    cannot recover the result and the cache cannot save it, the CLI returns
+    complete Evidence inline. A save that published the
     file but then failed (staging cleanup or cancellation) reports that
     failure and its cleanup state, as `--evidence_output` does; unfinished
     staging cleanup before commit likewise reports `cleanup_incomplete` with
     its remaining resources, and an oversized bundle whose post-write removal
-    fails keeps its receipt, paging cursor, and `retention_failure`. Caller inputs are never
-    echoed, since they can carry access credentials; the note names both.
+    fails keeps its receipt, paging cursor, and `retention_failure`. The
+    rerun arrays contain only recovery flags, so reuse the original inputs.
 
 A failure's `details.partial_observation`, when it is the complete
 Evidence of work that finished before the failure, gets the same decision
@@ -717,6 +762,13 @@ byte allowance"). This release has no runtime override for them. Regular file by
 `artifact_limits.expanded_bytes`. See
 [Linux romfs images](../guides/firmware/romfs-images.md).
 
+Classic Mac OS PEF (`Joy!peff`) parsing refuses two representation allowances.
+The PEF section count allowance is 256 sections. The PEF loader section read
+allowance is 8388608 bytes (8 MiB). This release has no runtime override for
+them. Inline loader arrays retain at most 256 imported libraries, 1024 imported
+symbols, and 1024 exported symbols, recording omitted counts in metadata and
+limitations. See [Classic Mac OS PEF containers](../guides/apple/pef-containers.md).
+
 MetaTrader EX4 and EX5 inventory refuses a program declaring more than 65,536
 resources at the MQL program resource record allowance, before the resource
 table is read.
@@ -729,20 +781,19 @@ release has no runtime override. See
 A producer that refuses a request types the refusal instead of leaving
 recovery to the resource kind. The domain owner is
 [`analysisRefusal.ts`](https://github.com/morluto/rea/blob/main/src/domain/analysisRefusal.ts).
-It has three variants. Each one projects under `details.refusal` with the
+It has four variants. Each one projects under `details.refusal` with the
 `operation` the error is attributed to:
 
 | Variant              | Producer fact                                                                                                                            | Projected fields                                                                                                                                    |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `fixed_ceiling`      | `fixedAllowanceOptions(name, kind, { limit, unit, narrowing })`, or an artifact reader's `artifactFixedLimitFailure(allowance, outcome)` | `allowance`, `allowance_kind`, `limit`, `unit`, `narrowing`                                                                                         |
 | `adjustable_budget`  | an `AnalysisSettingLimit`, or a `control_kind: "parameter"` limit, bound as `limit`                                                      | `control`, `setting` and `source` (settings only), `effective_value`, `unit`, `range`, `default_value` (parameters only), optional `required_value` |
+| `host_capacity`      | an `AnalysisResourceConstraintError` option `hostCapacity: { effectiveBytes, requiredBytes, derivation, recovery: "node-heap-startup" }` | `effective_value`, `required_value`, `unit`, `derivation`, `recovery`, `applies_at`                                                                 |
 | `ambiguous_selector` | `AnalysisInputError` option `ambiguousSelector: { field, candidates }`                                                                   | `field`, `candidates`                                                                                                                               |
 
-Presentation is total over these variants. Authored remediation still wins,
-so a producer that binds a parameter or setting limit omits it unless it adds
-something the facts cannot say. Without it, the variant names the recovery:
+Presentation is total over these variants. Typed refusal guidance takes precedence over authored `remediationAction`, and `limit` is mutually exclusive with a free-text `remediationAction` in resource-constraint error options (except for environment-controlled limits where the type permits an explicit remediation note). The variant names the recovery:
 fixed ceilings and their narrowing step, the budget's control and range for the
-caller's lifetime, or the selector field and its candidates. A resource refusal
+caller's lifetime, a launch-derived host capacity and its restart recovery, or the selector field and its candidates. A resource refusal
 never falls back to text about worker limits, the MCP transport, or doctor. An
 ambiguous selector conforms to the input contract, so it does not ask the
 caller to inspect the schema.
@@ -913,14 +964,13 @@ editable setting or active worker telemetry.
 
 ## Artifact reader admission
 
-`inspect_artifact` and `extract_artifact` accept `bun`, `dotnet_bundle`,
-`node_sea`, `godot`, `iso9660`, `deno`, `wxapkg`, `ar`, `dotnet_assembly`, `dotnet_resources`, `tar` and
-`android_sparse_image`, `android_super_image`, `android_vbmeta`,
-`media_asset`, `android_dtbo` and `kubernetes_audit_log` groups in
-`artifact_limits`. Their controls apply when
-recognition or inventory encounters that format. Supplying a policy does not
-assert the format is present. Unsupported keys are rejected. Each group follows
-one domain-owned default policy. See [.NET bundles](../dotnet-bundles.md),
+`inspect_artifact` and `extract_artifact` accept per-format controls in
+`artifact_limits`. For the complete list of groups and keys, check the
+advertised input schema or the
+[artifact reader limit definitions](https://github.com/morluto/rea/blob/main/src/domain/artifactReaderLimits.ts).
+A group applies when recognition or inventory encounters its format.
+The reader rejects unknown keys and uses the format's defaults for omitted
+values. See [.NET bundles](../dotnet-bundles.md),
 [Node SEA](../node-sea.md), [Godot PCK](../godot-pck.md),
 [Bun standalone](../bun-standalone.md), [Deno compile](../deno-standalone.md),
 [wxapkg](../wxapkg.md), [ar](../guides/artifacts/ar-archives.md),

@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { BaseSequencer, type TestSpecification } from "vitest/node";
 import { z } from "zod";
@@ -60,19 +60,41 @@ export async function readTestDurations(
   }
 }
 
+function medianDuration(values: number[]): number {
+  values.sort((left, right) => left - right);
+  const lower = values[Math.floor((values.length - 1) / 2)]!;
+  return lower + (values[Math.floor(values.length / 2)]! - lower) / 2;
+}
+
+export async function readTestHistory(
+  directory: string,
+  root: string,
+): Promise<Map<string, number> | undefined> {
+  const reports = await Promise.all(
+    ["", "previous-2", "previous-3"].map((slot) =>
+      readTestDurations(join(directory, slot, "test-results.json"), root),
+    ),
+  );
+  const samples = new Map<string, number[]>();
+  for (const report of reports) {
+    if (!report) continue;
+    for (const [path, duration] of report) {
+      const values = samples.get(path);
+      if (values) values.push(duration);
+      else samples.set(path, [duration]);
+    }
+  }
+  if (!samples.size) return undefined;
+  return new Map(
+    Array.from(samples, ([path, values]) => [path, medianDuration(values)]),
+  );
+}
+
 type TimedItem<T> = {
   item: T;
   key: string;
   duration: number | undefined;
-  /**
-   * Workers for this file's sequence group. The file still occupies one worker
-   * for its full duration; the other lanes only overlap its peers.
-   */
   laneWidth?: number;
-  /**
-   * Vitest sequence group. Groups run from lowest to highest, so a later group
-   * adds its own makespan instead of overlapping an earlier one.
-   */
   groupOrder?: number;
 };
 
@@ -106,7 +128,6 @@ const wallOf = (phases: ReadonlyMap<number, Phase>): number => {
   return wall;
 };
 
-/** Place one whole file on the least-loaded lane of its sequence group. */
 const place = <T>(
   phases: ReadonlyMap<number, Phase>,
   entry: TimedItem<T>,
@@ -129,11 +150,6 @@ const place = <T>(
   return next;
 };
 
-/**
- * Wall time of one shard. Each file keeps its full duration on one worker.
- * Files overlap only inside a sequence group, up to that group's lane width,
- * and later groups run after earlier ones.
- */
 export function scheduleWall<T>(
   items: readonly TimedItem<T>[],
   unknownMs: number,
@@ -151,60 +167,111 @@ export function scheduleWall<T>(
   );
 }
 
-/** Distribute the longest files first, retaining every discovered specification. */
 export function allocateByDuration<T>(
   items: readonly TimedItem<T>[],
   shardCount: number,
 ): T[][] | undefined {
   if (!Number.isInteger(shardCount) || shardCount < 1)
     throw new RangeError("shardCount must be a positive integer");
-  const known = items
-    .flatMap(({ duration }) => (duration === undefined ? [] : [duration]))
-    .sort((left, right) => left - right);
+  const known = items.flatMap(({ duration }) =>
+    duration === undefined ? [] : [duration],
+  );
   if (!known.length) return undefined;
-  const lower = known[Math.floor((known.length - 1) / 2)]!;
-  const median = lower + (known[Math.floor(known.length / 2)]! - lower) / 2;
+  const median = medianDuration(known);
   const ordered = items.toSorted(
     (left, right) =>
       durationOf(right, median) - durationOf(left, median) ||
       (left.key < right.key ? -1 : left.key > right.key ? 1 : 0),
   );
+  return choosePacking(ordered, shardCount, median).map(({ items }) => items);
+}
+
+function choosePacking<T>(
+  ordered: readonly TimedItem<T>[],
+  shardCount: number,
+  median: number,
+) {
+  const baseline = packShards(ordered, shardCount, median);
+  const serial = ordered.filter((entry) => laneWidthOf(entry) === 1);
+  if (
+    serial.length === 0 ||
+    serial.length === ordered.length ||
+    shardCount === 1
+  )
+    return baseline;
+  const parallel = ordered.filter((entry) => laneWidthOf(entry) > 1);
+  const alternative = packShards([...serial, ...parallel], shardCount, median);
+  const slowest = (shards: typeof baseline) =>
+    shards.reduce((wall, shard) => Math.max(wall, wallOf(shard.phases)), 0);
+  return slowest(alternative) < slowest(baseline) ? alternative : baseline;
+}
+
+function projectedWall(
+  phases: ReadonlyMap<number, Phase>,
+  group: number,
+  width: number,
+  duration: number,
+) {
+  let wall = 0;
+  for (const [order, phase] of phases) {
+    let longest = 0;
+    let shortest = Infinity;
+    for (const lane of phase.lanes) {
+      longest = Math.max(longest, lane);
+      shortest = Math.min(shortest, lane);
+    }
+    if (order === group) {
+      if (phase.laneWidth !== width)
+        throw new RangeError(
+          "one sequence group must keep a single lane width",
+        );
+      longest = Math.max(longest, shortest + duration);
+    }
+    wall += longest;
+  }
+  return phases.has(group) ? wall : wall + duration;
+}
+
+function packShards<T>(
+  ordered: readonly TimedItem<T>[],
+  shardCount: number,
+  median: number,
+) {
   const shards = Array.from({ length: shardCount }, () => ({
     phases: new Map<number, Phase>(),
     items: [] as T[],
   }));
   for (const entry of ordered) {
     const duration = durationOf(entry, median);
+    const group = groupOrderOf(entry);
+    const width = laneWidthOf(entry);
     let chosen = shards[0]!;
-    let chosenPhases = place(chosen.phases, entry, duration);
-    let chosenWall = wallOf(chosenPhases);
-    for (const candidate of shards.slice(1)) {
-      const phases = place(candidate.phases, entry, duration);
-      const wall = wallOf(phases);
+    let chosenWall = Infinity;
+    for (const candidate of shards) {
+      const wall = projectedWall(candidate.phases, group, width, duration);
       if (
         wall < chosenWall ||
         (wall === chosenWall && candidate.items.length < chosen.items.length)
       ) {
         chosen = candidate;
-        chosenPhases = phases;
         chosenWall = wall;
       }
     }
-    chosen.phases = chosenPhases;
+    chosen.phases = place(chosen.phases, entry, duration);
     chosen.items.push(entry.item);
   }
-  return shards.map(({ items }) => items);
+  return shards;
 }
 
 export class CiTestSequencer extends BaseSequencer {
   override async shard(
     files: TestSpecification[],
   ): Promise<TestSpecification[]> {
-    const historyPath = process.env.REA_CI_TEST_HISTORY;
+    const historyDirectory = process.env.REA_CI_TEST_HISTORY_DIRECTORY;
     const shard = this.ctx.config.shard;
-    if (!historyPath || !shard) return super.shard(files);
+    if (!historyDirectory || !shard) return super.shard(files);
     const root = this.ctx.config.root;
-    const durations = await readTestDurations(historyPath, root);
+    const durations = await readTestHistory(historyDirectory, root);
     if (!durations) return super.shard(files);
 
     const weighted = files.map((item) => {

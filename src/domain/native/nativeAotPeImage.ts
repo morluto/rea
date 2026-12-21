@@ -35,8 +35,6 @@ export type NativeAotImageOverlay = {
   readonly bytes: Buffer;
 };
 
-// Compatible PE loaders use raw size when VirtualSize is zero. Otherwise,
-// RVA containment follows the declared VirtualSize, independent of file size.
 export const virtualExtent = (section: NativeAotPeSection): number =>
   section.virtualSize === 0 ? section.rawSize : section.virtualSize;
 
@@ -75,8 +73,6 @@ export class NativeAotPeImage {
     this.#machine = coff.value.machine;
     const { sectionCount: count, optionalHeaderSize: optionalSize } =
       coff.value;
-    // Microsoft documents a 96-section Windows image-loader limit. This
-    // parser accepts executable PE images, not arbitrary COFF object files.
     if (count > WINDOWS_IMAGE_LOADER_SECTION_LIMIT)
       throw new NativeAotAdmissionError({
         code: "section_limit",
@@ -85,8 +81,6 @@ export class NativeAotPeImage {
       });
     const optional = peOffset + 24;
     this.#range(optional, optionalSize);
-    // Mapping fields through SizeOfHeaders must belong to this header,
-    // independently of whether the following file bytes are available.
     if (optionalSize < 64)
       throw new NativeAotAdmissionError({ code: "optional_header_too_short" });
     const fixed = readPeOptionalHeaderFixedFields(
@@ -143,8 +137,6 @@ export class NativeAotPeImage {
       if (section.rva + virtualExtent(section) > this.sizeOfImage)
         throw new NativeAotAdmissionError({ code: "section_exceeds_image" });
     }
-    // Establish one virtual owner before any scan, read, permission query or
-    // hydration. Empty sections own no bytes; adjacent intervals remain valid.
     const mapped = this.sections
       .filter((section) => virtualExtent(section) > 0)
       .sort((left, right) => left.rva - right.rva);
@@ -215,7 +207,6 @@ export class NativeAotPeImage {
       ? null
       : loc.reader.bytes.subarray(loc.offset, loc.offset + size);
   }
-  // This checks executable section membership, not file-backed instruction bytes.
   isExecutable(address: bigint, budget: NativeAotWorkBudget): boolean {
     if (address < this.imageBase) return false;
     const rva = address - this.imageBase;

@@ -97,10 +97,13 @@ it.skipIf(process.platform !== "win32")(
 
 it
   .skipIf(process.platform !== "win32")
-  .each(["powershell", "batch", "session"])(
+  .concurrent.for(["powershell", "batch", "session"])(
   "%s portable timeout settles only after the launcher's descendant stops writing",
-  async (mode) => {
-    const root = await createTestTempDirectory("rea-portable-timeout-");
+  async (mode, { onTestFinished }) => {
+    const root = await createTestTempDirectory(
+      "rea-portable-timeout-",
+      onTestFinished,
+    );
     const activity = join(root, "activity");
     const stop = join(root, "stop");
     await writeFile(
@@ -145,9 +148,6 @@ it
           : [...arguments_, join(root, "rea.ps1")];
     const commands = await createVerifierCommands();
     try {
-      // The deadline is not the behavior under test, only that it fires and
-      // settles after the descendant stopped writing; a cold Windows host can
-      // take over ten seconds to start the launcher's Node child.
       await expect(
         executePortableCommand(commands, command, args, {
           cwd: root,
@@ -157,14 +157,11 @@ it
           windowsVerbatimArguments: mode === "batch",
         }),
       ).rejects.toMatchObject({ code: "ETIMEDOUT" });
-      // The marker proves the actual bundled launcher started its Node child
-      // before the timeout settled the command.
       const atCompletion = await readFile(activity, "utf8");
       expect(atCompletion.length).toBeGreaterThan(0);
       await delay(200);
       expect(await readFile(activity, "utf8")).toBe(atCompletion);
     } finally {
-      // Also stops the pre-fix orphan when exercising this regression in red.
       await writeFile(stop, "stop", "utf8");
       await delay(200);
       await commands.close();
@@ -225,8 +222,6 @@ it.skipIf(process.platform !== "win32").each([
               ...(shell === "powershell-utf8" ||
               (shell === "powershell.exe" && mode === "-")
                 ? [
-                    // Windows PowerShell rejects a lone "-" during -File
-                    // argument binding, before the launcher starts.
                     "-Command",
                     `${shell === "powershell-utf8" ? "[Console]::InputEncoding = [Text.UTF8Encoding]::new($true); " : ""}& '${join(root, "rea.ps1").replaceAll("'", "''")}' '${mode}'; exit $LASTEXITCODE`,
                   ]

@@ -72,7 +72,6 @@ describe("artifact inventory entry order", () => {
   it("resolves deep ZIP members without inventing missing directories", async () => {
     const root = await createTestTempDirectory("rea-deep-archive-parent-");
     const archive = join(root, "deep.zip");
-    // Fits the ZIP filename field while exceeding the formerly expensive depth.
     const members = ["data.txt", "second.txt", "third.bin"].map(
       (name) => `observed/${"d/".repeat(30_000)}${name}`,
     );

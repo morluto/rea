@@ -28,8 +28,6 @@ import {
   XTENSA_FIXTURE_SYMBOLS,
 } from "./xtensa-fixture.mjs";
 
-// GNU readelf 2.43.1 (Espressif esp-14.2.0_20251107) output for the
-// source-owned fixture. This tests the reader boundary, not Ghidra.
 const readelf = `ELF Header:
   Magic:   7f 45 4c 46 01 01 01 00 00 00 00 00 00 00 00 00
   Class:                             ELF32
@@ -99,8 +97,6 @@ const decoded = {
 };
 const addresses = { leaf: "0x40080014", literal: "0x40080000" };
 
-// Ghidra 12.1.4 decompiled the fixtures this way in verify:ghidra:xtensa;
-// Ghidra 12.2 produced the same entry and C-fixture output.
 const ENTRY =
   "\nundefined4 rea_xtensa_entry(void)\n\n{\n  undefined4 uVar1;\n  \n  uVar1 = rea_xtensa_leaf(0x12345678);\n  return uVar1;\n}\n\n";
 const LEAF =
@@ -141,7 +137,6 @@ describe("Xtensa lane oracle and assertions", () => {
     expect(() =>
       parseXtensaReadelf(readelf.replace(/Displaying notes[^]*$/u, ""), names),
     ).toThrow(/Xtensa_Info note/u);
-    // ABI=1 is call0; binutils defines no other value.
     const call0 = readelf.replace("41 42 49 3d 30 0a", "41 42 49 3d 31 0a");
     expect(parseXtensaReadelf(call0, names).xtensa.abi).toEqual({
       status: "declared",
@@ -392,16 +387,12 @@ describe("Xtensa lane decompiled C dataflow", () => {
   });
 });
 
-// Ghidra 12.1.4 decompiled the call0 fixture this way in verify:ghidra:xtensa,
-// and the same bytes declared windowed with the default prototype; Ghidra 12.2
-// produced the same entry, windowed-control and -mabi=call0 output.
 const CALL0_ENTRY =
   "\nint __call0 rea_xtensa_call0_entry(int param_1)\n\n{\n  int iVar1;\n  \n  iVar1 = rea_xtensa_call0_leaf(0x12345678);\n  return iVar1 + param_1 + 5;\n}\n\n";
 const WINDOWED_DEFAULT_ENTRY =
   "\nint rea_xtensa_call0_entry(int param_1)\n\n{\n  int iVar1;\n  \n  param_1 = param_1 + 5;\n  iVar1 = rea_xtensa_call0_leaf(0x12345678);\n  return iVar1 + param_1;\n}\n\n";
 const CALL0_LEAF =
   "\nint __call0 rea_xtensa_call0_leaf(int param_1)\n\n{\n  return param_1 + 7;\n}\n\n";
-// verify:ghidra:xtensa output for xtensa-esp32-elf-gcc 14.2.0 -mabi=call0 -O1 -g.
 const CALL0_C_ENTRY =
   "\nuint __call0 rea_xtensa_call0_c_entry(uint value)\n\n{\n  uint uVar1;\n  \n                    /* Unresolved local var: uint kept@[???] */\n  uVar1 = rea_xtensa_call0_c_scale(value ^ 0x5a,5);\n  return uVar1 + (value ^ 0x5a);\n}\n\n";
 const CALL0_C_SCALE =
@@ -510,7 +501,6 @@ describe("Xtensa call0 lane dataflow", () => {
       error: /rea_xtensa_call0_entry must return right after its call/u,
     })),
     {
-      // Not a declaration, so the value is not carried in a12 untouched.
       name: "an increment before the call",
       entry: CALL0_ENTRY.replace("iVar1 = ", "param_1++;\n  iVar1 = "),
       error: /plus its argument plus 5:/u,
@@ -522,7 +512,6 @@ describe("Xtensa call0 lane dataflow", () => {
   });
 
   it("classifies the mask-ROM call, which has no function and keeps the default", () => {
-    // Ghidra 12.1.4 decompiled the fixture's ROM caller this way with `__call0`.
     expect(
       xtensaCall0RomKeptValue(
         ROM_CALLER(
@@ -577,7 +566,6 @@ describe("Xtensa call0 lane dataflow", () => {
         XTENSA_CALL0_C_FIXTURE_VALUES,
       ),
     ).not.toThrow();
-    // Ghidra 12.1.4 printed this for the same build with the default prototype.
     const spilled = CALL0_C_ENTRY.replace(
       "uVar1 = rea_xtensa_call0_c_scale(value ^ 0x5a,5);\n  return uVar1 + (value ^ 0x5a);",
       "value_00 = value ^ 0x5a;\n  uVar1 = rea_xtensa_call0_c_scale(value_00,5);\n  return uVar1 + value_00;",

@@ -27,7 +27,6 @@ const unavailable = {
   reason: "Provider returned null" as const,
 };
 
-/** Project the original scalar observation, never another decompilation or a synthetic dossier. */
 export const projectProcedurePseudocodeView = (
   parent: AnalysisViewParent,
   request: AdmittedView,

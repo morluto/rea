@@ -72,7 +72,6 @@ interface MutableArtifactAnalysis {
   parseFailures: number;
 }
 
-/** Analyze sources behind a hard heap boundary, retaining collected facts on interruption. */
 export const analyzeAndAdoptJavaScriptArtifactFiles = async (
   fileSet: JavaScriptArtifactFileSet,
   worker: Pick<
@@ -88,9 +87,7 @@ export const analyzeAndAdoptJavaScriptArtifactFiles = async (
   signal?: AbortSignal,
   onPhase?: (file: JavaScriptArtifactFile, phase: string) => Promise<void>,
   preloadPaths: ReadonlySet<string> = new Set(),
-  /** Discovery gaps that may leave a declared preload in its package scope. */
   preloadLimitations: readonly string[] = [],
-  /** Return static and application facts without semantic analysis. */
   structureOnly: boolean = false,
 ): Promise<{
   readonly analysis: JavaScriptArtifactAnalysis;
@@ -308,8 +305,6 @@ export const analyzeAndAdoptJavaScriptArtifactFiles = async (
             ? { worker_timeout_ms: interruption.timeoutMs }
             : null,
     };
-    // This interruption has one cause. Share its immutable failure per phase
-    // rather than copying it for every unvisited source in a large bundle.
     const failures = new Map<
       JavaScriptArtifactAnalysisScope,
       JavaScriptArtifactAnalysisFailure
@@ -351,18 +346,9 @@ export const analyzeAndAdoptJavaScriptArtifactFiles = async (
   };
 };
 
-/** A source inside an installed dependency package, not the application. */
 const dependencySourcePath = (path: string): boolean =>
   path.split("/").slice(0, -1).includes("node_modules");
 
-/**
- * Every source in one analysis charges the same parent result budget, so the
- * order sources are offered decides which ones keep semantic and application
- * facts when that budget runs out. Inventory order is lexical, which lets a
- * large `node_modules` tree spend the budget before first-party entrypoints,
- * preloads, and Electron windows are examined. Offer application JavaScript
- * first and dependency JavaScript last; metadata files keep their position.
- */
 const javaScriptAnalysisOrder = (
   files: readonly JavaScriptArtifactFile[],
 ): JavaScriptArtifactFile[] => {
@@ -376,7 +362,6 @@ const javaScriptAnalysisOrder = (
   return [...application, ...dependencies];
 };
 
-/** Analysis order is an admission policy; reported files keep inventory order. */
 const restoreInventoryOrder = (
   inventory: readonly JavaScriptArtifactFile[],
   analyzed: AnalyzedJavaScriptArtifactFile[],
@@ -439,7 +424,6 @@ const analyzeArtifactMetadata = (
   addStructuredObservations(file, state);
   if (file.kind === "html" && file.text.included) {
     const html = parseHtmlScripts(file.path, file.text.value);
-    // Append without spreading: argument count is bounded by the engine.
     for (const script of html.scripts) state.htmlScripts.push(script);
     if (html.inlineScripts !== null)
       state.htmlInlineScripts.push(html.inlineScripts);
@@ -487,13 +471,6 @@ const addStructuredObservations = (
   if (json.status === "invalid") state.parseFailures += 1;
 };
 
-/**
- * Node's package scope for a source is its nearest package.json; the lookup
- * stops at a `node_modules` directory (Node's package scope resolution). Only
- * a same-container, readable manifest object establishes the type; any other
- * nearest manifest, including one whose bytes are unavailable, or none in the
- * inventory, leaves the scope unknown.
- */
 export const createJavaScriptPackageTypeLookup = (
   fileSet: JavaScriptArtifactFileSet,
   jsonDocuments: JavaScriptJsonDocuments,
@@ -529,7 +506,6 @@ export const createJavaScriptPackageTypeLookup = (
         const type = document.packageFields.type;
         return type === "module" || type === "commonjs" ? type : "unspecified";
       }
-      // An unvisited nearer manifest may override an observed ancestor's type.
       const coverage = fileSet.unanalyzed_files?.coverage;
       if (coverage !== undefined && coverage.status !== "complete")
         return "unknown";
@@ -705,7 +681,6 @@ const collectSourceMapOriginals = (
     },
   );
 
-/** Name the HTML file and lines whose inline JavaScript was not analyzed. */
 export const htmlInlineScriptLimitation = ({
   path,
   script_count: count,
@@ -722,7 +697,6 @@ export const htmlInlineScriptLimitation = ({
   return `${path} has ${String(count)} inline JavaScript ${one ? "body" : "bodies"} starting at line${one ? "" : "s"} ${lines.join(", ")}${unnamed > 0 ? ` and ${String(unnamed)} more` : ""} that ${one ? "was" : "were"} not analyzed; endpoints, storage, imports and other facts in ${one ? "it" : "them"} are absent from the evidence.`;
 };
 
-// Keep the agent-facing limitation short; the unknown scope keeps the ranges.
 const HTML_INLINE_SCRIPT_LIMITATION_LINES = 10;
 
 const invalidSourceMap = (
