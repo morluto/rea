@@ -1,6 +1,12 @@
-import { zstdCompressSync } from "node:zlib";
+import { constants, zstdCompressSync } from "node:zlib";
 
 import { ReportersMap } from "vitest/node";
+
+function encode(value) {
+  return zstdCompressSync(JSON.stringify(value), {
+    params: { [constants.ZSTD_c_compressionLevel]: 1 },
+  }).toString("base64");
+}
 
 export default class CoverageBlobReporter extends ReportersMap.blob {
   onCoverage(coverage) {
@@ -17,7 +23,6 @@ export default class CoverageBlobReporter extends ReportersMap.blob {
         .sort()
         .map((name) => [name, locations[name]]),
     );
-    const records = JSON.stringify(maps) + "\n" + JSON.stringify(counters);
-    super.onCoverage("v2:" + zstdCompressSync(records).toString("base64"));
+    super.onCoverage(`v3:${encode(maps)}:${encode(counters)}`);
   }
 }

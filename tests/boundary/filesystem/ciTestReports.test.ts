@@ -1473,23 +1473,26 @@ it("shares coverage locations across file orders and refreshes changed locations
   const shard = (map: ReturnType<typeof files>) => {
     const reporter = new Reporter({});
     reporter.onCoverage(map);
-    const report = z.string().startsWith("v2:").parse(reporter.coverage);
-    const records = zstdDecompressSync(Buffer.from(report.slice(3), "base64"));
-    const end = records.indexOf("\n");
-    expect(end).toBeGreaterThan(0);
+    const report = z.string().parse(reporter.coverage);
+    const [, locations, hits] = z
+      .tuple([z.literal("v3"), z.string(), z.string()])
+      .parse(report.split(":"));
+    const decode = (value: string) =>
+      zstdDecompressSync(Buffer.from(value, "base64")).toString();
     const counters = z
       .record(z.string(), z.unknown())
-      .parse(JSON.parse(records.toString("utf8", end + 1)));
+      .parse(JSON.parse(decode(hits)));
     expect(Object.keys(counters)).toEqual(map.files());
-    return { report, locations: records.subarray(0, end) };
+    const v2 = zstdCompressSync(decode(locations) + "\n" + decode(hits));
+    return { report, locations, previous: "v2:" + v2.toString("base64") };
   };
   const first = files(1, 2);
   const second = files(1, 3, true);
   const forward = shard(first);
   const backward = shard(second);
   const moved = shard(files(2, 7));
-  expect(forward.locations.equals(backward.locations)).toBe(true);
-  expect(forward.locations.equals(moved.locations)).toBe(false);
+  expect(forward.locations).toBe(backward.locations);
+  expect(forward.locations).not.toBe(moved.locations);
   const results: Record<string, number>[][] = [];
   provider.generateReports = async (map) => {
     results.push(
@@ -1497,9 +1500,15 @@ it("shares coverage locations across file orders and refreshes changed locations
     );
   };
   await provider.mergeReports([backward.report, forward.report, moved.report]);
+  await provider.mergeReports([
+    backward.previous,
+    forward.previous,
+    moved.report,
+  ]);
   const legacy = zstdCompressSync(JSON.stringify(second)).toString("base64");
   await provider.mergeReports([first, legacy, moved.report]);
   expect(results).toEqual([
+    [{ 9: 33 }, { 1: 5, 2: 7 }],
     [{ 9: 33 }, { 1: 5, 2: 7 }],
     [{ 1: 5, 2: 7 }, { 9: 33 }],
   ]);
@@ -1576,6 +1585,14 @@ it("stops at invalid coverage before loading another shard", async () => {
     "Invalid file coverage object",
   );
   expect(readNext).toBe(false);
+  const locations = zstdCompressSync('{"one.ts":{}}').toString("base64");
+  const hits = zstdCompressSync('{"other.ts":{}}').toString("base64");
+  await expect(provider.mergeReports([`v3:${locations}`])).rejects.toThrow(
+    "Missing coverage counters",
+  );
+  await expect(
+    provider.mergeReports([`v3:${locations}:${hits}`]),
+  ).rejects.toThrow("Mismatched coverage files");
   const mismatched = zstdCompressSync('{"one.ts":{}}\n{"other.ts":{}}');
   await expect(
     provider.mergeReports(["v2:" + mismatched.toString("base64")]),

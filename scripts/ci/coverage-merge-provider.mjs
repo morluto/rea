@@ -48,25 +48,45 @@ function addHits(merged, file) {
   }
 }
 
+function decode(encoded, maxOutputLength = constants.MAX_STRING_LENGTH) {
+  return zstdDecompressSync(Buffer.from(encoded, "base64"), {
+    maxOutputLength,
+  });
+}
+
 function createCoverageMerger(coverage) {
   let previous;
   return (report) => {
     if (typeof report !== "string") return coverage.merge(report);
-    const split = report.startsWith("v2:");
-    const bytes = zstdDecompressSync(
-      Buffer.from(split ? report.slice(3) : report, "base64"),
-      {
-        maxOutputLength: constants.MAX_STRING_LENGTH,
-      },
-    );
-    if (!split) return coverage.merge(JSON.parse(bytes.toString()));
-    const end = bytes.indexOf("\n");
-    if (end < 0) throw new Error("Missing coverage counters");
-    const raw = bytes.subarray(0, end);
-    if (!previous?.raw.equals(raw)) {
-      previous = { raw, maps: JSON.parse(raw.toString()), merged: 0 };
+    let files;
+    if (report.startsWith("v3:")) {
+      const end = report.indexOf(":", 3);
+      if (end < 0) throw new Error("Missing coverage counters");
+      const encoded = report.slice(3, end);
+      if (encoded !== previous?.encoded) {
+        const raw = decode(encoded);
+        previous = {
+          encoded,
+          maps: JSON.parse(raw.toString()),
+          remaining: constants.MAX_STRING_LENGTH - raw.length - 1,
+          merged: 0,
+        };
+      }
+      files = JSON.parse(
+        decode(report.slice(end + 1), previous.remaining).toString(),
+      );
+    } else if (report.startsWith("v2:")) {
+      const bytes = decode(report.slice(3));
+      const end = bytes.indexOf("\n");
+      if (end < 0) throw new Error("Missing coverage counters");
+      const raw = bytes.subarray(0, end);
+      if (!previous?.raw?.equals(raw)) {
+        previous = { raw, maps: JSON.parse(raw.toString()), merged: 0 };
+      }
+      files = JSON.parse(bytes.toString("utf8", end + 1));
+    } else {
+      return coverage.merge(JSON.parse(decode(report).toString()));
     }
-    const files = JSON.parse(bytes.toString("utf8", end + 1));
     const names = Object.keys(files);
     if (
       names.length !== Object.keys(previous.maps).length ||
