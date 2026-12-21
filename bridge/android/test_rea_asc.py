@@ -348,6 +348,31 @@ class DirectoryBudgetTests(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(zip64)) as archive:
             self.assertEqual(len(archive.infolist()), 3)
 
+    def test_zip64_record_is_used_whenever_a_locator_precedes_the_end_record(self):
+        entries, size, offset = probe.directory_record(io.BytesIO(self.data), len(self.data))
+        end_at = self.data.rfind(b'PK\x05\x06')
+        body = self.data[:end_at]
+        record = b'PK\x06\x06' + struct.pack('<QHHIIQQQQ', 44, 45, 45, 0, 0, entries, entries, size, offset)
+        for marked in (False, True):
+            with self.subTest(marked=marked):
+                end = bytearray(self.data[end_at:end_at + 22])
+                if marked:
+                    struct.pack_into('<HHII', end, 8, 0xffff, 0xffff, 0xffffffff, 0xffffffff)
+                else:
+                    struct.pack_into('<HHII', end, 8, 1, 1, 46, 0)
+                locator = b'PK\x06\x07' + struct.pack('<IQI', 0, len(body), 1)
+                zip64 = body + record + locator + bytes(end) + self.data[end_at + 22:]
+                self.assertEqual(probe.admit_directory(io.BytesIO(zip64), len(zip64), 0), 3)
+                with zipfile.ZipFile(io.BytesIO(zip64)) as archive:
+                    self.assertEqual(len(archive.infolist()), 3)
+
+    def test_signature_in_the_last_bytes_without_a_full_record_is_an_input_error(self):
+        end_at = self.data.rfind(b'PK\x05\x06')
+        for cut in (10, 21):
+            with self.subTest(cut=cut), self.assertRaises(probe.ProbeError) as rejected:
+                probe.admit_directory(io.BytesIO(self.data[:end_at + cut]), end_at + cut, 0)
+            self.assertEqual(rejected.exception.kind, 'input')
+
     def test_inconsistent_or_truncated_directories_are_input_errors(self):
         real = struct.unpack_from
 

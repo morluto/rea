@@ -176,15 +176,17 @@ def directory_record(source, file_size):
     if start < 0 or start + 22 > len(data):
         raise ProbeError('input', 'ZIP end-of-central-directory record is missing or not last.')
     entries, size, offset = fields[3], fields[4], fields[5]
+    if start >= 20 and data[start - 20:start - 16] == b'PK\x06\x07':
+        located = struct.unpack_from('<Q', data, start - 12)[0]
+        for position in (located, file_size - (len(data) - start - 20) - 56):
+            source.seek(position)
+            record = source.read(56)
+            if len(record) == 56 and record[:4] == b'PK\x06\x06':
+                zip64 = struct.unpack_from('<QHHIIQQQQ', record, 4)
+                return zip64[6], zip64[7], zip64[8]
+        raise ProbeError('input', 'ZIP64 end-of-central-directory record is missing.')
     if 0xffff in fields[2:4] or 0xffffffff in fields[4:6]:
-        if start < 20 or data[start - 20:start - 16] != b'PK\x06\x07':
-            raise ProbeError('input', 'ZIP64 end-of-central-directory locator is missing.')
-        source.seek(struct.unpack_from('<Q', data, start - 12)[0])
-        record = source.read(56)
-        if len(record) != 56 or record[:4] != b'PK\x06\x06':
-            raise ProbeError('input', 'ZIP64 end-of-central-directory record is missing.')
-        zip64 = struct.unpack_from('<QHHIIQQQQ', record, 4)
-        entries, size, offset = zip64[6], zip64[7], zip64[8]
+        raise ProbeError('input', 'ZIP64 end-of-central-directory locator is missing.')
     return entries, size, offset
 
 
