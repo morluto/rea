@@ -11,17 +11,11 @@ registry.
 rea inspect-oci-image-layout /absolute/path/to/busybox.oci --json
 ```
 
-With `detail` omitted, the CLI returns the complete report inline when it
-fits the [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
-MCP uses the same budget when the session retains Evidence and offers
-`inspect_analysis_view` for paging. Other MCP sessions return complete
-Evidence subject to the transport limit.
-
-If the complete report exceeds the budget, a summary can be returned when it
-fits and can be retained. It includes layout identity, coverage, and counts
-of indexes, images, blobs, findings and limitations. If the summary is withheld,
-the CLI prints the delivery facts and MCP returns `resource_constraint` with
-the paging call at `details.reported_limits.agent_budget.next`.
+The summary includes layout identity, coverage, and counts of indexes,
+images, blobs, findings and limitations. The
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
+controls automatic delivery on the CLI and on MCP sessions with retention
+and paging.
 
 Follow `delivery.next` when present to page the retained report. If the CLI
 returns `delivery.retained: "not-retained"`, use `delivery.rerun.retained` to
