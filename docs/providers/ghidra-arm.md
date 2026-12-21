@@ -34,10 +34,10 @@ REA performs static analysis of the ELF in a temporary project.
 
 For the hard-float ARMv7-A ET_EXEC shape, REA pins `-processor ARM:LE:32:v7` with the default
 compiler spec and checks the bridge-reported `language_id` after import, the
-same mechanism the DOS lanes use. A caller-selected
-`REA_GHIDRA_LANGUAGE_ID`/`REA_GHIDRA_COMPILER_SPEC_ID` still wins over the pin;
-combining the pinned profile with an environment override is a typed refusal
-that asks for a reopen without the override.
+same mechanism the DOS lanes use. On a fresh open, an explicit `REA_GHIDRA_LANGUAGE_ID` selects a configured
+profile, with `REA_GHIDRA_COMPILER_SPEC_ID` when supplied. If a target already has
+a pinned profile, reopen it to resolve a new profile after changing the
+environment override.
 
 The profile records `elf32-exec-le-eabi5-v7-pinned` for the pinned import or
 `elf32-le-header-selected` for the compatibility cases. It includes the

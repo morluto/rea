@@ -1,6 +1,6 @@
 # Release exposure
 
-`audit_release_exposure` / `audit-release-exposure` reads one shipped artifact and reports what static analysis of that artifact recovers. The input is a macOS `.app` bundle, an install directory, an ASAR, or a single executable. Each reported check has a stable id, a status, the observation behind that status, and fixed remediation text. A check that cannot apply to the artifact's detected formats is omitted from `checks` and named in `coverage.inapplicable_checks`.
+`audit_release_exposure` / `audit-release-exposure` reads one shipped artifact and reports what static analysis of that artifact recovers. The input is a macOS `.app` bundle, an install directory, or any single selected file, such as an ASAR, an executable, or another package. Each reported check has a stable id, a status, the observation behind that status, and fixed remediation text. A check that cannot apply to the artifact's detected formats is omitted from `checks` and named in `coverage.inapplicable_checks`.
 
 The report does not establish that an application is secure. A check that could not be completed is `unknown` or `not_assessed`, and those counts stay beside the findings. There is no pass verdict and no letter grade.
 

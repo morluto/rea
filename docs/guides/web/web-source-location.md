@@ -111,6 +111,18 @@ entries with different embedded contents. Missing source names retain a null
 resolved URL. Original coordinates outside embedded text retain the reported
 coordinates and a null offset.
 
+When `original_position.offset` is null, check `content_position` in the
+same object. For example, a map with three sources,
+`sourcesContent: [null, "", "x"]` and `mappings: "AAAA,ACAA,ACAE"`
+returns three matches at generated line 1, column 0:
+
+- The first source has no embedded text, so its position is
+  `content-unavailable` and the offset is null.
+- The empty string has a valid position at line 1, column 0.
+  Its offset is `0` and its position is `verified-in-embedded-text`.
+- The last mapping points to column 2 of the one-character source.
+  Its position is `outside-embedded-text` and its offset is null.
+
 An `ignored: true` match still includes its mapping and any embedded source.
 Check the section-local `source_index` against that map's `ignoreList`.
 For example, with `sources: ["same.ts", "same.ts"]` and `ignoreList: [1]`,

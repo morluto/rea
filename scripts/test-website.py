@@ -2990,7 +2990,9 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             PREPARE.prepare_notes_example(site)
             page = WEBSITE.new_page(root, "blog/new-example", 'A <test> & "result"', 'Check "quotes" & <markup>.')
             source = page.read_text()
-            self.assertIn('href="../../blog/" aria-current="page"', source)
+            self.assertIn('href="../../blog/" aria-current="true"', source)
+            self.assertNotIn('aria-current="page"', source)
+            self.assertIn('href="../blog/" aria-current="page"', (site / "blog/index.html").read_text())
             self.assertIn('href="../../assets/styles.css"', source)
             self.assertIn("A &lt;test&gt; &amp; &quot;result&quot;", source)
             with self.assertRaisesRegex(ValueError, "Page already exists"):

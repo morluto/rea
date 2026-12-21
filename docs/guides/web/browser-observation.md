@@ -641,7 +641,7 @@ rea capture-web-screenshot http://127.0.0.1:9222 TARGET_ID \
 
 The omitted observation window and capture options use conservative defaults.
 Set an option only when the investigation needs that additional content.
-Collection counts are not capped. Per-value validation, the selected observation
+Collection budgets can omit records. Check the omission fields for the capture you requested. Per-value validation, the selected observation
 window, and CDP protocol limits still apply; any incomplete or truncated values
 are reported in the result.
 
@@ -713,6 +713,14 @@ timeline allowance does not raise the request-identity counter, and the
 reverse is also true. Event count has no separate ceiling.
 
 ## Data minimization
+
+In `inspect-web-page --detail complete --json`, read
+`normalized_result.metadata.responses[].content_length` as the declared
+length. Two identical `Content-Length: 4` headers yield `4`. A streamed
+response without that header can deliver four bytes and still report
+`null`. A declared zero is recorded as `0`. Check `content_encoding`
+before comparing the length with the body your application reads. A gzip
+response declaring 35 bytes can expand to 2,048 bytes in the browser.
 
 Response metadata parses repeated CDP header field lines independently. The
 Link projection retains their declarations in order. `csp.directives` lists the
@@ -930,20 +938,8 @@ close, the resource error retains the response cleanup owner and reports the
 selected budget as `details.reported_limits.boundary: "output_bytes"` and
 `details.reported_limits.maximum`.
 
-A fully read response that fails UTF-8, JSON, mapping, or structural validation
-retains `artifact: null`, empty original-source, module-edge, and mapping
-arrays, and an explicit failure limitation. Invalid content is `invalid`;
-decoder or structural capacity refusal is `fetch_failed`. Its
-`response_identity`, always present on an `invalid` item, records the complete body's SHA-256 digest, byte count,
-and `fetch-response-body-bytes` representation without retaining malformed
-text or charging that text to the 32 MiB output budget. These are bytes
-delivered by Fetch after HTTP content decoding and before UTF-8 decoding, not
-HTTP wire bytes. A `fetch_failed` item omits the identity when the body was not fully read. A response whose text cannot fit the existing
-output budget is likewise `fetch_failed` with text omitted and completed-body
-identity; JSON parsing and source-map decoding are not attempted. Successful and partial maps keep their
-full text artifacts. Their original text, including an initial BOM or XSSI
-line, remains distinct from the parsing view that removes that framing.
-Collection reads the body once and does not raise its response or output limits.
+See [browser source-map collection results](web-source-location.md#browser-collection-results)
+for response identity, retained text, parse coverage, and failure results.
 
 When fetching is selected, source-map `excluded` facts preserve the capture
 ledger's reasons and counts for declarations rejected before download. No
