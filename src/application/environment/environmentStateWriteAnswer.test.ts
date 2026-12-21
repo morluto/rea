@@ -1614,6 +1614,29 @@ describe("values the state started with", () => {
 });
 
 describe("paged lines", () => {
+  it("confirms an update from a read-back whose recorded list exceeds its count", () => {
+    const changed = renamedBook(FIRST_BOOK, "Captured edition", 3);
+    const books = servedFrom([
+      ["GET", "/api/books?count=1", [FIRST_BOOK, SECOND_BOOK]],
+      ["GET", "/api/books/1", FIRST_BOOK],
+      ["GET", "/api/books/2", SECOND_BOOK],
+      ["PATCH", "/api/books/1", changed, 200, { name: "Captured edition" }],
+      ["GET", "/api/books?count=1", [changed, SECOND_BOOK]],
+    ]);
+    expect(books.state.writes.get("patch_books_by_id")).toMatchObject({
+      served: true,
+    });
+    expect(
+      books.answer("patch_books_by_id", {
+        id: "1",
+        body: { name: "Next edition" },
+      }),
+    ).toMatchObject({
+      body: { name: "Next edition" },
+      state: { source: "state", view: "update" },
+    });
+  });
+
   it("answers a requested page the collection has outgrown from its recording, and a call with no query from the state", () => {
     const books = servedFrom([
       ["GET", "/api/books?limit=2", [FIRST_BOOK, SECOND_BOOK]],

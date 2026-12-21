@@ -26,7 +26,6 @@ export const pageBound = (
   query: string | undefined,
   recorded: number,
 ): number | undefined => {
-  const unboundedZero = recorded > 0;
   let size = Infinity;
   const range = { start: 0, end: Infinity };
   let unsafeNumber = false;
@@ -39,11 +38,12 @@ export const pageBound = (
       continue;
     }
     if (pagingRole(key) === "limit") {
-      if (number > 0 || !unboundedZero) size = Math.min(size, number);
+      if (number >= recorded) size = Math.min(size, number);
     } else if (key === "_start") range.start = number;
     else if (key === "_end") range.end = number;
   }
   if (unsafeNumber) return undefined;
-  const width = Math.min(size, Math.max(range.end - range.start, 0));
+  const rangeWidth = Math.max(range.end - range.start, 0);
+  const width = rangeWidth >= recorded ? Math.min(size, rangeWidth) : size;
   return Number.isFinite(width) ? width : undefined;
 };
