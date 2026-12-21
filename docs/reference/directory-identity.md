@@ -49,8 +49,8 @@ second has mode `0755`. Both inspections report the same
 `subject.identity.sha256`.
 
 ```sh
-rea inspect-artifact a --json
-rea inspect-artifact b --json
+rea inspect-artifact a --detail complete --json
+rea inspect-artifact b --detail complete --json
 rea compare-artifacts '{"left":{"kind":"path","path":"a"},"right":{"kind":"path","path":"b"}}' --json
 ```
 

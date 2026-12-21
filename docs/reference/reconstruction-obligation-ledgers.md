@@ -253,11 +253,14 @@ The proof producer must document the exact hashed inputs and any canonicalizatio
 so another verifier can reproduce that commitment; a path or symbol name alone
 does not define it.
 
+The example below uses synthetic paths, digests, and verifier output to show
+the manifest shape.
+
 ```json
 {
   "obligation_id": "protocol.rpc.cancel",
   "owner": {
-    "module_path": "src/protocol/requestRouter.ts",
+    "module_path": "example/src/request-router.ts",
     "symbol": "cancelRequest",
     "owner_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
   },
@@ -325,7 +328,7 @@ does not define it.
   "verifier": {
     "verifier_id": "rpc.cancel.conformance",
     "claim_id": "protocol.rpc.cancel.v1",
-    "command": "npm run test:focused -- tests/boundary/mcp/progressMcp.test.ts",
+    "command": "./example/verify-cancellation",
     "authority": "protocol",
     "status": "pass",
     "result_evidence_id": "ev_5555555555555555555555555555555555555555555555555555555555555555",

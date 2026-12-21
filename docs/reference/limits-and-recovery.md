@@ -249,8 +249,9 @@ Those readers also report `details.limit` for their per-call inventory budgets:
 names, default 16 MiB, at most 256 MiB); `inspect_pe_load_config`
 `max_callbacks`; `inspect_pe_unwind_ranges` `max_entries` (default 2,097,152, at
 most 16,777,216; the declared count is its `required_value`);
-`inspect_macho_function_starts` `max_entries` (default 2,097,152, at most
-16,777,216; the combined start and data-in-code count is its `required_value`);
+[`inspect_macho_function_starts`](../guides/native/macho-function-starts.md)
+`max_entries` (default 2,097,152, at most 16,777,216). Its refusal can report
+`required_value` when there is no readable starts table;
 and
 `inspect_pe_resources` `max_entries` and `max_metadata_bytes` (the complete
 result, default 8 MiB, at most 256 MiB).
