@@ -826,6 +826,8 @@
 
 - Reuse the verified package name so npm can skip unpacking the archive to discover it during CI install checks.
 
+- Run the relative path and output capture checks together in separate PowerShell sessions during Windows portable verification.
+
 - Speed up architecture checks by skipping comment parsing in files with no comment openers.
 
 - Speed up affected-test selection by recognizing single-character punctuation directly in the source scanner.
