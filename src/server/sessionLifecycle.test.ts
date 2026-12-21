@@ -99,3 +99,16 @@ it("keeps a process capture's collected facts on the close that reports them", a
   });
   expect(cleanup.partialObservation).toEqual({ scenario_id: "cap-kept" });
 });
+
+it("preserves the session failure when the secondary rejection cannot be stringified", async () => {
+  const primary = new Error("session close failed");
+  const close = closeWithProcessResources({
+    logger: silentLogger,
+    closeProcessResources: async () => Promise.reject({ toString: null }),
+  });
+  await expect(
+    close(async () => {
+      throw primary;
+    }),
+  ).rejects.toBe(primary);
+});
