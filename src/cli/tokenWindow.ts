@@ -58,6 +58,9 @@ export const formatTokenWindow = (
   return {
     truncated: true,
     text: `${window.text}\n[truncated: showing tokens ${window.start}–${window.end} of ${window.total}]`,
-    nextOffset: window.end < window.total ? window.end : undefined,
+    nextOffset:
+      window.start < window.end && window.end < window.total
+        ? window.end
+        : undefined,
   };
 };

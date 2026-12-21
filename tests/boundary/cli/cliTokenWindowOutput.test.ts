@@ -112,6 +112,16 @@ describe("successful CLI token windows", () => {
     },
   );
 
+  it.each([0, 2])(
+    "omits a non-advancing nextOffset for a zero limit at offset %i",
+    async (offset) => {
+      const page = await renderWindow("one two three four", offset, 0, true);
+      expect(page.handled).toBe(true);
+      expect(page.text).toContain(`showing tokens ${offset}–${offset} of`);
+      expect(page.text).not.toContain("nextOffset");
+    },
+  );
+
   it("retains full-output metadata while returning a truncated page", async () => {
     const page = await renderWindow(
       { value: "abcdefghij" },
