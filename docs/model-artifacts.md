@@ -486,14 +486,13 @@ A separate limitation lists the extension codes the stream uses. An unpickler
 resolves each code through its process's copyreg registry or cache and refuses
 an unknown code. The stream alone cannot identify the registered object.
 
-An extension lookup does not itself call the object. For example, a protocol 2
-stream ending in `EXT1 42`, `STOP` gives one reference to code 42 in
-`pickle.callables`. Insert `EMPTY_TUPLE`, `REDUCE` before `STOP` and the
-count becomes two. Check `pickle.references` to distinguish the lookup
-from the single call requested by `REDUCE`.
+In `pickle.references`, an `EXT1`, `EXT2` or `EXT4` row records a lookup
+of the registered object. A `REDUCE` row with the same `extension_code`
+records a separate request to call it. The reference count in
+`pickle.callables` includes both kinds of observations, so it cannot
+serve as a call count.
 
-Unpicklers refuse
-an extension code of 0, and read an `EXT4` code of 2^31 or more as negative and
+Unpicklers refuse an extension code of 0, and read an `EXT4` code of 2^31 or more as negative and
 refuse it too; REA reports both as malformed.
 This is an observation of what the stream states, not a malware verdict: an
 allow-listed name is not proof of safety, and a foreign name is not proof of
