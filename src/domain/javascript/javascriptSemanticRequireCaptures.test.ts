@@ -89,6 +89,8 @@ it.each([
     "const wrapperArguments=arguments;wrapperArguments[3]='/elsewhere/main.cjs';",
     "",
   ],
+  ["__filename", "for (arguments[3] of ['/elsewhere/entry.cjs']) {}", ""],
+  ["__filename", "for (arguments[3] in {'/elsewhere/entry.cjs': true}) {}", ""],
   ["__filename", "{let __filename='/elsewhere/main.js';", "}"],
 ])("keeps createRequire(%s) unknown with %j", (base, before, after) => {
   expect(commonJsCreateRequireLoads(base, before, after)).toEqual([
@@ -106,6 +108,7 @@ it.each([
   ],
   ["a different parameter", "", "arguments[4]='/elsewhere';", ""],
   ["a write after capture", "", "", "arguments[3]='/elsewhere/entry.cjs';"],
+  ["an empty loop", "", "for (arguments[3] of []) {}", ""],
 ])(
   "preserves the filename base with %s",
   (_label, directive, before, after) => {

@@ -1963,6 +1963,7 @@ const bindAssignment = (
     for (const pattern of t.isVariableDeclaration(node.left)
       ? node.left.declarations.map(({ id }) => id)
       : [node.left]) {
+      bindMappedArgumentWrite(pattern, node, state, conditionallySkipped);
       for (const identifier of semanticWriteTargets(pattern))
         if (t.isIdentifier(identifier))
           addAssignment(
