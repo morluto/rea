@@ -133,7 +133,7 @@ export const zipEntryShortfall = async (
   let directory = false;
   for (let records = 0; offset < fileSize; records += 1) {
     scan.checkpoint();
-    if (records >= scan.maximumEntries * 2) return undefined;
+    if (records > scan.maximumEntries * 2) return undefined;
     const at = { offset, available: fileSize - offset, fileSize };
     const bytes = await read(
       offset,

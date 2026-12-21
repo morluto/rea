@@ -91,7 +91,7 @@ it("reports a cut entry whose stored data holds a ZIP64 end signature", async ()
   expect(shortfall?.offset).toBe(0);
 });
 
-it("stops without a verdict past twice the member limit and checks cancellation per record", async () => {
+it("stops without a verdict past the member limit's local, central and end records and checks cancellation per record", async () => {
   const zip = await zipArchive(false);
   const file = zip.subarray(0, zip.length - 5);
   let checks = 0;
@@ -105,7 +105,7 @@ it("stops without a verdict past twice the member limit and checks cancellation 
       },
     }),
   ).toBeUndefined();
-  expect(checks).toBe(3);
+  expect(checks).toBe(4);
   await expect(
     zipEntryShortfall(file.length, read, {
       maximumEntries: 10,
@@ -130,4 +130,20 @@ it("reads each record with at most one central directory header of bytes", async
   );
   expect(shortfall?.field).toBe("directory");
   expect(Math.max(...lengths)).toBeLessThanOrEqual(46);
+});
+
+it("reports a cut end record when the member limit equals the member count", async () => {
+  const zip = await zipArchive(false);
+  const file = zip.subarray(0, zip.length - 5);
+  const shortfall = await zipEntryShortfall(
+    file.length,
+    async (start, size) => file.subarray(start, start + size),
+    { maximumEntries: 2, checkpoint: () => undefined },
+  );
+  expect(shortfall).toEqual({
+    detail: `ZIP EOCD record at offset ${String(zip.length - 22)} needs 22 bytes; 17 remain`,
+    offset: zip.length - 22,
+    field: "directory",
+    extent: { availableBytes: 17, requiredBytes: 22 },
+  });
 });
