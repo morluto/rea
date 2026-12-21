@@ -29,6 +29,7 @@ export interface LoadedCliCommandRegistration {
 }
 
 export interface CliShellOptions {
+  readonly rootHelp?: CliInstance["rootHelp"];
   readonly selectedEnvironment: Readonly<Record<string, string | undefined>>;
   readonly savedDefaults?: ReadonlySet<string> | undefined;
   readonly registrations: readonly LoadedCliCommandRegistration[];
@@ -72,6 +73,7 @@ export const createCliShell = (options: CliShellOptions): CliInstance => {
   );
   const cli: CliInstance = {
     name: PRODUCT_IDENTITY.cliBinary,
+    rootHelp: options.rootHelp,
     serve,
   };
 
