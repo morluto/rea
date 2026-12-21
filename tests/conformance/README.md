@@ -6,8 +6,10 @@ before running `npm run verify:fixtures`:
 
 - macOS: Clang and the macOS SDK, found through `xcrun`. Swift fixtures
   also require `swiftc`.
-- Linux: a C compiler named `cc`, or set `CC` to another compiler.
-- Both platforms: `nm` and `strings` on `PATH`.
+- Linux: a C compiler. Use `cc` on `PATH` or select a compiler with `CC`.
+  The builder uses `which` to find compiler names. An explicit compiler path
+  in `CC` skips that lookup.
+- Both platforms: `file`, `nm`, and `strings` on `PATH`.
 
 The verifier builds the fixtures in ignored `build/conformance/`, records
 hashes and toolchain versions in a manifest, and checks symbols and strings.
