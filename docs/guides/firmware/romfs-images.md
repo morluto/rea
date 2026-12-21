@@ -79,13 +79,27 @@ coverage `unknown`.
 
 Unsafe filenames (empty, containing `/`, `\`, or a control
 character, or a root directory such as `C:` that Windows reads as a drive) are
-renamed to `entry-<index>`, and sibling collisions gain a numeric suffix.
+renamed to `entry-<index>`. REA normalizes safe names to Unicode NFC before
+checking for sibling collisions. A later collision gains a numeric suffix.
 Percent escapes such as `%2e` are literal filename text. `source_path` and
 `format_metadata.source_name` keep the stored name. A filename that is not
 strict UTF-8 is shown as Latin-1 in `source_name`, and
 `format_metadata.source_name_bytes_hex` keeps its stored bytes. Artifact
 comparison compares `source_name_bytes_hex`, so a name stored as byte `e9` and
 one stored as UTF-8 `c3a9` differ even though both read as `é`.
+
+## Match a logical path to its stored name
+
+Two distinct UTF-8 names can produce the same logical path. For example,
+`c3 a9` (é) and `65 cc 81` (e followed by a combining acute accent) both
+normalize to `é`. As the only two regular files in the root, in that order,
+they appear as `é` and `é-1` even with `complete` coverage. Check
+`format_metadata.source_name` for the original spelling. Both names are
+valid UTF-8, so neither entry includes `source_name_bytes_hex`.
+
+If two images each contain just one of these names with identical file
+contents, `compare-artifacts` pairs the entries at `é` and reports a
+`metadata` change. The root also changes because the stored bytes differ.
 
 ## Check a file range in a padded image
 

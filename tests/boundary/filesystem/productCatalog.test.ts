@@ -21,6 +21,7 @@ import { createCli } from "../../../src/cli.js";
 import { cliCommands } from "../../../src/cli/commandRegistry.js";
 import { FRIDA_PROVIDER_IDENTITY } from "../../../src/frida/FridaProviderIdentity.js";
 import { TOOL_CONTRACTS } from "../../../src/contracts/toolContracts.js";
+import { compareBrowserScenariosInputSchema } from "../../../src/domain/browserScenarioDiffValues.js";
 import {
   HOPPER_OPERATIONS,
   HOPPER_PROVIDER_IDENTITY,
@@ -118,24 +119,36 @@ describe("canonical product catalog", () => {
     },
   );
 
-  it("admits every documented browser scenario through the named contract", async () => {
+  it("admits documented browser scenarios and normalization policies through their contracts", async () => {
     const guide = await readFile(
       join(root, "docs/guides/web/browser-scenario-contract.md"),
       "utf8",
     );
-    const examples = [
-      ...guide.matchAll(/```json\r?\n([\s\S]*?)\r?\n```/gu),
-    ].map((match) => match[1] ?? "");
+    const sections = guide.split(/(?=^## )/mu);
+    const comparison = sections.find((section) =>
+      /^## Scenario comparison\r?$/mu.test(section),
+    );
+    if (comparison === undefined)
+      throw new Error("Missing browser scenario comparison documentation");
+    const readExamples = (section: string): unknown[] =>
+      [...section.matchAll(/```json\r?\n([\s\S]*?)\r?\n```/gu)].map(
+        (match): unknown => JSON.parse(match[1] ?? ""),
+      );
+    const examples = sections
+      .filter((section) => section !== comparison)
+      .flatMap(readExamples);
     expect(examples.length).toBeGreaterThanOrEqual(2);
     const contract = TOOL_CONTRACTS.find(
       ({ name }) => name === "capture_browser_scenario",
     );
     if (contract === undefined)
       throw new Error("Missing browser scenario contract");
-    for (const example of examples)
-      expect(contract.inputSchema.safeParse(JSON.parse(example)).success).toBe(
-        true,
-      );
+    for (const example of examples) contract.inputSchema.parse(example);
+
+    const policies = readExamples(comparison);
+    expect(policies.length).toBeGreaterThan(0);
+    for (const policy of policies)
+      compareBrowserScenariosInputSchema.shape.normalization.parse(policy);
   });
 
   it("matches every source-derived build-generated product fact", async () => {

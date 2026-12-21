@@ -236,3 +236,33 @@ it("prefers the smaller single-field layout over two-field truncation when deliv
   expect(summary.remediation.action).toBe("abcde");
   expect(summary.details?.truncated_fields).toEqual(["message"]);
 });
+
+it("keeps a complete Unicode character when it exactly fits the failure summary", () => {
+  const limit = 4096;
+  const failure = {
+    code: "execution_failure",
+    category: "execution_failure",
+    message: "😀…",
+    retryable: false,
+    remediation: { action: "Retry." },
+    details: {},
+  } as unknown as AnalysisErrorProjection;
+  const expected = {
+    ...failure,
+    details: {
+      omitted_details: [],
+      truncated_fields: ["message"],
+      failure_delivery: delivery,
+    },
+  };
+  const prefix = "a".repeat(
+    limit - Buffer.byteLength(JSON.stringify(expected)),
+  );
+  const summary = boundedFailureSummary(
+    { ...failure, message: prefix + "😀" + prefix },
+    limit,
+    delivery,
+  );
+  expect(summary.message.endsWith("😀…")).toBe(true);
+  expect(Buffer.byteLength(JSON.stringify(summary))).toBe(limit);
+});

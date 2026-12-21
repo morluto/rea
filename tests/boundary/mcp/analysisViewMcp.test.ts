@@ -61,7 +61,10 @@ import {
   timedCaptureEvidence,
 } from "../../fixtures/analysisView.js";
 import { BOOK_ROWS } from "../../fixtures/environmentStateWrites.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import {
+  createDeferred,
+  createTestBinarySession,
+} from "../../fixtures/binarySession.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
@@ -72,6 +75,8 @@ import {
   FIXTURE_RETURN_TYPE_NAME,
 } from "../../fixtures/il2cpp/binary.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { EVIDENCE_JSON_CACHE_CODE_UNITS } from "../../../src/domain/analysisView/evidenceJsonView.js";
+import * as jsonSerialization from "../../../src/domain/jsonSerialization.js";
 import { il2cppMetadataSummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/il2cppMetadataSummarySchema.js";
 import {
   BINARY_LAYOUT_TEST_PROVIDER,
@@ -289,6 +294,94 @@ const connect = async (
     },
   });
 };
+
+it("cancels a far seek in an oversized retained Evidence JSON window", async () => {
+  const { client, session } = await connect();
+  const parent = createEvidence(
+    { path: "/fixtures/paged.txt", format: "file", sha256: "a".repeat(64) },
+    { id: "fixture", name: "Fixture", version: "1" },
+    {
+      operation: "paging_fixture",
+      parameters: {},
+      result: { text: "x".repeat(EVIDENCE_JSON_CACHE_CODE_UNITS + 1) },
+    },
+  );
+  expect(session.recordEvidence(parent).ok).toBe(true);
+  const expected = JSON.stringify(parent);
+  const offset = expected.length - 25;
+  const argumentsFor = (offset: number) => ({
+    source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+    view: { kind: "evidence-json", offset, limit: 1 },
+    retain_page: false,
+  });
+  const name = "inspect_analysis_view";
+  const controller = new AbortController();
+  const interruption = createDeferred<number>();
+  const cursorClosed = createDeferred<number>();
+  const jsonParts = jsonSerialization.jsonParts;
+  let armed = false;
+  let claimed = false;
+  const spy = vi.spyOn(jsonSerialization, "jsonParts");
+  spy.mockImplementation(function* (value, pretty) {
+    let seeking = false;
+    let traversed = 0;
+    try {
+      for (const part of jsonParts(value, pretty)) {
+        if (
+          armed &&
+          !claimed &&
+          value !== null &&
+          typeof value === "object" &&
+          "evidence_id" in value &&
+          value.evidence_id === parent.evidence_id
+        ) {
+          seeking = claimed = true;
+          setImmediate(() => {
+            interruption.resolve(traversed);
+            controller.abort();
+          });
+        }
+        if (seeking) traversed += part.length;
+        yield part;
+      }
+    } finally {
+      if (seeking) cursorClosed.resolve(traversed);
+    }
+  });
+  try {
+    const prefix = await client.callTool({ name, arguments: argumentsFor(0) });
+    expect(prefix.isError).not.toBe(true);
+    armed = true;
+    const read = client.callTool(
+      { name, arguments: argumentsFor(offset) },
+      { signal: controller.signal },
+    );
+    const outcome = await read.then(
+      () => "fulfilled",
+      () => "rejected",
+    );
+    expect(await interruption.promise).toBeLessThan(offset);
+    expect(outcome).toBe("rejected");
+    expect(await cursorClosed.promise).toBeLessThan(offset);
+    const retry = await client.callTool({
+      name,
+      arguments: argumentsFor(offset),
+    });
+    expect(
+      parseEvidence(retry.structuredContent).normalized_result,
+    ).toMatchObject({
+      text: expected[offset],
+      coverage: {
+        examined: 1,
+        total: expected.length,
+        next_offset: offset + 1,
+      },
+    });
+  } finally {
+    controller.abort();
+    spy.mockRestore();
+  }
+}, 20_000);
 
 it("retains a selected view and its parent without encoding success after cancellation", async () => {
   const { client, session } = await connect();

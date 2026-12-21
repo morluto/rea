@@ -26,6 +26,7 @@ import {
 import {
   formatDelimitedOutputParts,
   formatCliOutput,
+  terminateCliOutput,
   prepareDelimitedOutput,
   delimitedOutputInputError,
   containsUnpairedSurrogate,
@@ -309,7 +310,9 @@ export const createCliResultOutput = (
       format === "jsonl" ? jsonLinesErrorRecord(document) : document,
       recoveryFormat,
     );
-    return writeOwnedOutput(() => writeOutputText(destination, `${text}\n`));
+    return writeOwnedOutput(() =>
+      writeOutputText(destination, terminateCliOutput(text, recoveryFormat)),
+    );
   };
   const write = async (
     input: unknown,
@@ -553,7 +556,13 @@ export const createCliResultOutput = (
       handled = true;
       await writeOutputText(
         destination,
-        `${formatCliOutput(format === "jsonl" ? jsonLinesErrorRecord(document) : document, format)}\n`,
+        terminateCliOutput(
+          formatCliOutput(
+            format === "jsonl" ? jsonLinesErrorRecord(document) : document,
+            format,
+          ),
+          format,
+        ),
       );
       return true;
     }
@@ -599,11 +608,15 @@ export const createCliResultOutput = (
       containsUnrepresentableMarkdown(selected)
     )
       return refuseUnrepresentableText();
+    const ownsSuccessfulTokenWindow =
+      !failureReported &&
+      options.tokenWindow &&
+      !options.tokenCount &&
+      format !== "json" &&
+      format !== "jsonl";
     if (format === "toon") {
       const usesRawString =
-        typeof selected === "string" &&
-        !failureReported &&
-        (options.tokenCount ? !options.fullOutput : options.tokenWindow);
+        typeof selected === "string" && ownsSuccessfulTokenWindow;
       if (!usesRawString && containsUnpairedSurrogate(selected))
         return refuseUnrepresentableText();
     }
@@ -613,12 +626,6 @@ export const createCliResultOutput = (
       Array.isArray(selected)
         ? normalizeJsonArrayValues(selected)
         : selected;
-    const ownsSuccessfulTokenWindow =
-      !failureReported &&
-      options.tokenWindow &&
-      !options.tokenCount &&
-      format !== "json" &&
-      format !== "jsonl";
     if (format === "jsonl")
       return writeOwnedOutput(async () => {
         error = await writeCliJsonLines(
@@ -662,7 +669,7 @@ export const createCliResultOutput = (
           ? jsonTextForTokenCount(() =>
               jsonOutputParts(document, "json", isTerminalOutput(destination)),
             )
-          : ok(`${formatCliOutput(document, format)}\n`);
+          : ok(terminateCliOutput(formatCliOutput(document, format), format));
       if (formatted.ok) {
         const count = estimateTokenCount(formatted.value);
         return writeOwnedOutput(() =>
@@ -694,10 +701,12 @@ export const createCliResultOutput = (
       );
     }
     if (ownsSuccessfulTokenWindow) {
-      const formatted = formatCliOutput(
-        format === "md" && !options.fullOutput ? document : filtered,
-        format,
-      );
+      const windowValue =
+        format === "md" && !options.fullOutput ? document : filtered;
+      const formatted =
+        format === "toon" && typeof windowValue === "string"
+          ? windowValue
+          : formatCliOutput(windowValue, format);
       const window = formatTokenWindow(formatted, options);
       if (!window.truncated && !options.fullOutput && formatted === "")
         return false;
@@ -748,7 +757,10 @@ export const createCliResultOutput = (
       return false;
     return writeOwnedOutput(() =>
       formattedText !== undefined
-        ? writeOutputText(destination, `${formattedText}\n`)
+        ? writeOutputText(
+            destination,
+            terminateCliOutput(formattedText, format),
+          )
         : writeJsonOutput(
             error === undefined
               ? document
@@ -985,14 +997,22 @@ const projectChildPaths = (
     : projectObjectPaths(value, paths);
 };
 
+interface FilterInterval {
+  readonly start: number;
+  readonly end: number;
+  readonly tail: OutputFilterPath;
+  readonly order: number;
+}
+
 const projectArraySlices = (
   source: readonly unknown[],
   paths: readonly OutputFilterPath[],
 ): FilterProjection => {
-  const selected = new Map<number, OutputFilterPath[]>();
-  let slice:
-    | { start: number; end: number; siblings: readonly OutputFilterPath[] }
-    | undefined;
+  const intervals: FilterInterval[] = [];
+  const select = (start: number, end: number, tail: OutputFilterPath): void => {
+    if (start < end)
+      intervals.push({ start, end, tail, order: intervals.length });
+  };
   for (const path of paths) {
     const [segment, ...tail] = path;
     if (segment === undefined) continue;
@@ -1008,56 +1028,60 @@ const projectArraySlices = (
         return err(
           `The --filter-output selection mixes array slices with the non-index property ${JSON.stringify(segment.key)}. These selections cannot share an array result.`,
         );
-      appendToMapList(selected, index, tail);
+      select(index, index + 1, tail);
       continue;
     }
     if ("index" in segment) {
       const { index } = segment;
       const position = index < 0 ? source.length + index : index;
       if (position >= 0 && position < source.length)
-        appendToMapList(selected, position, tail);
+        select(position, position + 1, tail);
       continue;
     }
-    const start = normalizeSliceIndex(segment.start, source.length);
-    const end = normalizeSliceIndex(segment.end, source.length);
-    if (paths.length === 1) {
-      slice = { start, end, siblings: [tail] };
-      break;
-    }
-    if (
-      path === paths[0] &&
-      paths.every(
-        ([head]) =>
-          head !== undefined &&
-          "start" in head &&
-          head.start === segment.start &&
-          head.end === segment.end,
-      )
-    ) {
-      slice = {
-        start,
-        end,
-        siblings: paths.map((sibling) => sibling.slice(1)),
-      };
-      break;
-    }
-    for (let index = start; index < end; index += 1)
-      appendToMapList(selected, index, tail);
+    select(
+      normalizeSliceIndex(segment.start, source.length),
+      normalizeSliceIndex(segment.end, source.length),
+      tail,
+    );
   }
+  intervals.sort((left, right) => left.start - right.start);
+  return projectIntervals(source, intervals);
+};
+
+const projectIntervals = (
+  source: readonly unknown[],
+  intervals: readonly FilterInterval[],
+): FilterProjection => {
   const result: unknown[] = [];
-  const indices = [...selected.keys()].sort((left, right) => left - right);
-  const end = slice?.end ?? indices.length;
-  for (let at = slice?.start ?? 0; at < end; at += 1) {
-    const index = slice === undefined ? indices[at]! : at;
-    const siblings = slice?.siblings ?? selected.get(index)!;
-    const item = source[index];
-    if (siblings.some((path) => path.length === 0)) {
-      result.push(item === undefined ? null : item);
-      continue;
+  let active: FilterInterval[] = [];
+  let next = 0;
+  let start = 0;
+  while (next < intervals.length || active.length > 0) {
+    if (active.length === 0) start = intervals[next]!.start;
+    if (intervals[next]?.start === start) {
+      while (intervals[next]?.start === start) active.push(intervals[next++]!);
+      if (active.length > 1)
+        active.sort((left, right) => left.order - right.order);
     }
-    const projection = projectChildPaths(item, siblings);
-    if (!projection.ok) return projection;
-    result.push(projection.value ?? {});
+    let end = intervals[next]?.start ?? source.length;
+    const siblings: OutputFilterPath[] = [];
+    for (const interval of active) {
+      end = Math.min(end, interval.end);
+      siblings.push(interval.tail);
+    }
+    const wholeRow = siblings.some((path) => path.length === 0);
+    for (let index = start; index < end; index += 1) {
+      const item = source[index];
+      if (wholeRow) {
+        result.push(item === undefined ? null : item);
+        continue;
+      }
+      const projection = projectChildPaths(item, siblings);
+      if (!projection.ok) return projection;
+      result.push(projection.value ?? {});
+    }
+    active = active.filter((interval) => interval.end > end);
+    start = end;
   }
   return ok(result);
 };

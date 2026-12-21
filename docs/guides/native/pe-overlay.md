@@ -38,6 +38,22 @@ the shared PE reader accepted but the loader ignores or caps, such as a
 `SizeOfHeaders` that ends before the section table, so the reported
 `size_of_headers` keeps its warning.
 
+When `section_coverage.status` is `partial`, use `image_end` directly.
+Computing it from the returned `sections` alone can produce a false
+overlay. For example, consider a 5,120-byte file with 4,608 bytes of
+headers and 97 sections. The first 96 declare zero raw bytes.
+Compare two results from `rea inspect-pe-overlay app.exe --json`
+when only the last section's raw size changes.
+
+| Raw bytes in section 97 at offset 4,608 | `image_end` | `present` | Overlay size |
+| --------------------------------------- | ----------- | --------- | ------------ |
+| 0                                       | 4608        | `true`    | 512 bytes    |
+| 512 bytes of code                       | 5120        | `false`   | 0 bytes      |
+
+Both reports have `section_coverage.declared: 97` and
+`section_coverage.reported: 96`. The section that changes the result
+is outside the returned list.
+
 The overlay is the half-open span from the image end to the file size.
 `security_directory` records the declared `IMAGE_DIRECTORY_ENTRY_SECURITY`
 offset and size with its outcome: `absent`, `table`, or `malformed` with the

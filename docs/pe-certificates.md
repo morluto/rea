@@ -47,6 +47,21 @@ signer identifier facts. A signer identified by subject key identifier reports
 that value as `subject_key_identifier_hex`. Other certificate types keep
 `pkcs7` null.
 
+Check `coverage.examined_entries` and `coverage.certificates` separately.
+For example, inspect a PE32 file whose table contains a type-2 entry
+with one embedded certificate followed by a type-1 entry.
+
+```sh
+rea inspect-pe-certificates pair.exe --json
+```
+
+The report can show complete coverage with two entries examined and
+one certificate counted. For the second entry, `certificate_type_name`
+is `x509` and `pkcs7` is `null`. The name comes from the type field.
+The payload range and SHA-256 remain available even if the bytes do
+not encode a valid X.509 certificate. Use `pkcs7.certificates` on each
+type-2 entry to find the decoded certificate fields.
+
 Each name attribute reports `rdn_index`, the zero-based position of its relative
 distinguished name (RDN) in the encoded name. Attributes in the same RDN share
 an index. Older retained Evidence may omit the index.
@@ -118,10 +133,32 @@ eight-byte padding run at the first padding byte with
 `field: "WIN_CERTIFICATE alignment padding"`. The
 [PE format specification](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#the-attribute-certificate-table-image-only)
 requires the sum of the rounded entry lengths to equal the directory size.
+
+Compare the file length with the declared directory size before
+requesting a longer capture. For example, a PE32 file of 528 bytes can
+store one type-1 entry at offset 512 with `dwLength` 11 and five padding
+bytes. The complete 16-byte table yields one examined entry.
+
+| File bytes | Directory size | Result from `inspect-pe-certificates --json`              |
+| ---------- | -------------- | --------------------------------------------------------- |
+| 527        | 16             | `truncated` at offset 512, 15 of 16 table bytes available |
+| 528        | 15             | `truncated` at offset 523, 4 of 5 padding bytes available |
+| 528        | 10             | `malformed` because `dwLength` exceeds the table          |
+
+Only the first case lacks bytes in the file. In the other two, the
+directory ends too early for the entry or its padding. Appending bytes
+to the file would leave that boundary unchanged.
+
 The reader checks the next entry's header and rounded extent before applying
 `max_entries`. Only a framed entry can exhaust the count budget.
 SignedData must contain at least one `SignerInfo`, and each `SignerInfo` must
-carry a non-empty signature value. Each embedded X.509
+carry a non-empty signature value. A `SignerInfo` with `signedAttrs` must carry
+exactly one `content-type` and one `message-digest` attribute, each with a
+single value of its required type. Its `content-type` value must equal the
+enclosing `eContentType`, and `signedAttrs` may be omitted only when
+`eContentType` is `id-data`. Every other signed attribute must use the
+`SEQUENCE { OBJECT IDENTIFIER, SET }` shape, though its value is not
+interpreted. The message digest is not recomputed. Each embedded X.509
 certificate must include `subjectPublicKeyInfo` and `signatureValue`.
 Certificate issuer/subject and signer issuer names require nonempty RDN sets
 and exactly two fields (type and value) in each attribute, as defined in

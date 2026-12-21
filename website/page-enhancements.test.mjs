@@ -107,7 +107,7 @@ await test(
     t.mock.getter(globalThis, "navigator", () => ({
       clipboard: { writeText: denied },
     }));
-    headings[0].children[0].click();
+    headings[0].children[0].click({ defaultPrevented: false });
     assert.equal(toast.textContent, "Link added to address bar");
     assert.equal(
       window.history.replaceState.mock.calls[0].arguments[2],
@@ -123,6 +123,10 @@ await test(
     const directory = mkdtempSync(join(tmpdir(), "rea-page-"));
     const source = new URL("./public/assets/page.js", import.meta.url);
     cpSync(source, join(directory, "page.js"));
+    cpSync(
+      new URL("heading-text.js", source),
+      join(directory, "heading-text.js"),
+    );
     const fake = 'await gate;\nexport const t = () => "translated";\n';
     const translationModule = pathToFileURL(join(directory, "i18n.js"));
     writeFileSync(translationModule, fake);

@@ -70,6 +70,7 @@ import {
   sameSecondClocks,
   sentRule,
   slugRule,
+  type SlugIndex,
   type SlugSource,
   type UpdateEvidence,
 } from "./environmentStateWriteChanges.js";
@@ -85,23 +86,40 @@ export interface CreateEvidence {
   readonly hints?: readonly FieldRule[];
 }
 
+const slugIndex = (): SlugIndex => ({
+  unique: new Map(),
+  ambiguous: new Map(),
+});
+
 interface BodyIndex {
   readonly copies: ReadonlyMap<string, string>;
-  readonly slugs: ReadonlyMap<string, SlugSource>;
+  readonly slugs: SlugIndex;
 }
 
 const addSlugs = (
-  slugs: Map<string, SlugSource>,
+  slugs: SlugIndex,
   member: string,
   sent: string,
   own = false,
 ): void => {
-  for (const { slug, ampersand } of slugSpellings(sent))
-    if ((own || slug !== sent) && !slugs.has(slug))
-      slugs.set(slug, {
+  for (const { slug, ampersand } of slugSpellings(sent)) {
+    if (!own && slug === sent) continue;
+    const candidates = slugs.ambiguous.get(slug);
+    if (candidates !== undefined) {
+      candidates.add(member);
+      continue;
+    }
+    const previous = slugs.unique.get(slug);
+    if (previous === undefined)
+      slugs.unique.set(slug, {
         from: member,
         ...(ampersand === undefined ? {} : { ampersand }),
       });
+    else if (previous.from !== member) {
+      slugs.unique.delete(slug);
+      slugs.ambiguous.set(slug, new Set([previous.from, member]));
+    }
+  }
 };
 
 const indexBody = (body: JsonObject): BodyIndex => {
@@ -127,7 +145,7 @@ const indexBody = (body: JsonObject): BodyIndex => {
         pointer: `${next.pointer}${pointerTo(key)}`,
       });
   }
-  const slugs = new Map<string, SlugSource>();
+  const slugs = slugIndex();
   for (const [member, sent] of Object.entries(body))
     if (typeof sent === "string") addSlugs(slugs, member, sent);
   return { copies, slugs };
@@ -163,7 +181,7 @@ const requestRule = (
   index: BodyIndex,
   field: string,
   value: JsonValue,
-): FieldRule | "ambiguous-path" | undefined => {
+): FieldRule | "ambiguous-path" | Set<string> | undefined => {
   const { body, pathValues } = evidence.call;
   if (Object.hasOwn(body, field) && same(body[field], value))
     return { field, rule: "echo" };
@@ -179,9 +197,11 @@ const requestRule = (
   );
   if (paths.length > 1) return "ambiguous-path";
   if (paths.length === 1) return { field, rule: "path", from: paths[0]![0] };
-  const slugged = typeof value === "string" && value.length >= 3;
-  const source = slugged ? index.slugs.get(value) : undefined;
-  return source === undefined ? undefined : slugRule(field, source);
+  if (typeof value !== "string" || value.length < 3) return undefined;
+  const source = index.slugs.unique.get(value);
+  return source === undefined
+    ? index.slugs.ambiguous.get(value)
+    : slugRule(field, source);
 };
 
 const learnedClockFormat = (
@@ -335,12 +355,19 @@ export const explainCreate = (
   const unexplained: string[] = [];
   const index = indexBody(evidence.call.body);
   const refusedSlugs = new Map<string, string>();
+  const constants: string[] = [];
+  const ambiguousSources = new Set<Set<string>>();
   let ambiguousPath = false;
   for (const [field, value] of Object.entries(evidence.entity)) {
     const requested = requestRule(evidence, index, field, value);
     if (requested === "ambiguous-path") {
       ambiguousPath = true;
       unexplained.push(field);
+      continue;
+    }
+    if (requested instanceof Set) {
+      ambiguousSources.add(requested);
+      constants.push(field);
       continue;
     }
     const held = heldSlugRule(requested, evidence.call.body, evidence.type);
@@ -371,7 +398,6 @@ export const explainCreate = (
         !echoed.has(scalarText(ownMember(evidence.entity, rule.field))),
     ),
   ];
-  const constants: string[] = [];
   const composed = createdComposer(evidence.entity, rules, evidence.type);
   const hints = new Map<string, Extract<FieldRule, { rule: "composed" }>[]>();
   const indexHints = unexplained.length > 1;
@@ -415,6 +441,7 @@ export const explainCreate = (
   const texts = [...constants, ...templates];
   const stranded = strandedCopies(rules, evidence.entity, texts);
   const referenced = new Set([
+    ...[...ambiguousSources].flatMap((members) => [...members]),
     ...referencedMembers(
       evidence.call.body,
       evidence.entity,
@@ -463,11 +490,8 @@ export const explainCreate = (
   };
 };
 
-const echoedSlugs = (
-  body: JsonObject,
-  echoed: ReadonlySet<string>,
-): Map<string, SlugSource> => {
-  const slugs = new Map<string, SlugSource>();
+const echoedSlugs = (body: JsonObject, echoed: Iterable<string>): SlugIndex => {
+  const slugs = slugIndex();
   for (const member of echoed) {
     const sent = ownMember(body, member);
     if (typeof sent === "string") addSlugs(slugs, member, sent, true);
@@ -508,7 +532,14 @@ export const explainUpdate = (
   const defaults: { readonly member: string; readonly value: JsonValue }[] = [];
   const generated = new Set<string>();
   let identity: string | null = null;
-  const held = Object.keys(body).filter(
+  const submitted = Object.keys(body);
+  const submittedSlugs = echoedSlugs(
+    body,
+    submitted.filter((member) =>
+      same(ownMember(evidence.after, member), body[member]),
+    ),
+  );
+  const held = submitted.filter(
     (member) =>
       member !== evidence.idField && heldClock(evidence, member, body[member]!),
   );
@@ -525,11 +556,11 @@ export const explainUpdate = (
       continue;
     }
     if (!Object.hasOwn(evidence.after, member)) continue;
-    const rule = heldSlugRule(
-      sentRule(evidence, member, held),
-      body,
-      knownEntities,
-    );
+    const inferred = sentRule(evidence, member, held, submittedSlugs);
+    const rule =
+      inferred === "ambiguous-slug"
+        ? undefined
+        : heldSlugRule(inferred, body, knownEntities);
     if (rule === undefined) {
       unexplained.push(member);
       continue;
@@ -572,11 +603,12 @@ export const explainUpdate = (
       )
     )
       continue;
-    const rule = heldSlugRule(
-      changeRule(evidence, field, slugs),
-      body,
-      knownEntities,
-    );
+    const inferred = changeRule(evidence, field, slugs);
+    if (inferred === "ambiguous-slug") {
+      unexplained.push(field);
+      continue;
+    }
+    const rule = heldSlugRule(inferred, body, knownEntities);
     if (rule !== undefined) rules.push(rule);
     else if (
       evidence.method === "PUT" &&
