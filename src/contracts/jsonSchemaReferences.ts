@@ -26,6 +26,7 @@ type LocalReference =
       readonly kind: "target";
       readonly value: unknown;
       readonly path: readonly string[];
+      readonly scope?: JsonSchemaScope;
     }
   | { readonly kind: "anchor" }
   | {
@@ -329,7 +330,8 @@ const resolveLocalReference = (
   } catch {
     return { kind: "unresolved", reason: "fragment" };
   }
-  if (fragment === "") return { kind: "target", value: scope.root, path: [] };
+  if (fragment === "")
+    return { kind: "target", value: scope.root, path: [], scope };
   if (!fragment.startsWith("/")) return { kind: "anchor" };
   let value: unknown = scope.root;
   if (jsonPointerSyntaxProblem(fragment) !== null)
@@ -352,5 +354,5 @@ const resolveLocalReference = (
     }
     value = Reflect.get(value, key);
   }
-  return { kind: "target", value, path };
+  return { kind: "target", value, path, scope };
 };
