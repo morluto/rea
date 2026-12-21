@@ -40,7 +40,7 @@ registerHooks({ resolve(specifier, context, next) {
 }, load(url, context, next) {
   const recording = ${JSON.stringify(recording ?? null)};
   if (recording !== null && url.endsWith("/dist/recordedCliCommandRegistrations.js"))
-    return { format: "module", shortCircuit: true, source: "export const RECORDED_CLI_COMMAND_REGISTRATIONS = " + JSON.stringify(recording) + "; export const RECORDED_CLI_OPTION_VALUE_FLAGS = undefined;" };
+    return { format: "module", shortCircuit: true, source: "export const RECORDED_CLI_COMMAND_REGISTRATIONS = " + JSON.stringify(recording) + "; export const RECORDED_CLI_OPTION_VALUE_FLAGS = undefined; export const recordedRootHelp = undefined;" };
   return next(url, context);
 } });`)}`;
 
@@ -299,6 +299,11 @@ const assertRootIndex = (stdout: string): void => {
 
 const LAZY_DISCOVERY_CASES: readonly LazyDiscoveryCase[] = [
   {
+    label: "root --help",
+    arguments: ["--help"],
+    assertOutput: assertRootHelp,
+  },
+  {
     label: "builtin completions --help",
     arguments: ["completions", "--help"],
     assertOutput: (stdout) => {
@@ -368,11 +373,6 @@ const COMPLETE_CLI_DISCOVERY_CASES: readonly LazyDiscoveryCase[] = [
     label: "MCP --llms",
     arguments: ["mcp", "--llms"],
     assertOutput: assertRootIndex,
-  },
-  {
-    label: "root --help",
-    arguments: ["--help"],
-    assertOutput: assertRootHelp,
   },
   {
     label: "root --llms",
