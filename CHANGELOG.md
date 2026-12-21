@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Compare normalized function text faster when many qualified symbols share the same suffix.
+
 - Avoid reusing a recorded editor name when the request supplies the editor ID and only one field starts with `last`. [#23128](https://github.com/morluto/rea/pull/23128). Thanks @Plastic-time.
 
 - Install the shared skill with `rea setup --skill` even when a client is already registered. [#22910](https://github.com/morluto/rea/pull/22910). Thanks @Plastic-time.
