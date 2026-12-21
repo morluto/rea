@@ -12,6 +12,7 @@ import struct
 import sys
 from types import SimpleNamespace
 import zipfile
+import zlib
 
 
 class ProbeError(Exception):
@@ -145,18 +146,50 @@ def occurrences(backend, data, name, needle):
 def read_dex(archive, entry, allowed, checkpoint=lambda: None):
     if entry.file_size > allowed:
         raise ProbeError('capacity', 'DEX entry exceeds the remaining max-dex-bytes before decompression.')
+    try:
+        with archive.open(entry):
+            pass
+    except (OSError, zipfile.BadZipFile) as error:
+        raise ProbeError('input', str(error)) from error
+    source = archive.fp
+    source.seek(entry.header_offset)
+    header = source.read(30)
+    if len(header) != 30 or header[:4] != b'PK\x03\x04':
+        raise ProbeError('input', 'Bad ZIP local header for DEX entry ' + repr(entry.filename))
+    name_size, extra_size = struct.unpack_from('<HH', header, 26)
+    source.seek(entry.header_offset + 30 + name_size + extra_size)
+    inflate = zlib.decompressobj(-15) if entry.compress_type == zipfile.ZIP_DEFLATED else None
     data = bytearray()
-    with archive.open(entry) as member:
-        while len(data) <= allowed:
-            checkpoint()
-            chunk = member.read(min(65536, allowed + 1 - len(data)))
-            if not chunk:
+    pending = entry.compress_size
+    while True:
+        checkpoint()
+        if len(data) > allowed:
+            raise ProbeError('capacity', 'Expanded DEX bytes exceed the remaining max-dex-bytes during decompression.')
+        limit = min(65536, allowed + 1 - len(data))
+        fresh = True
+        if inflate is None:
+            if pending == 0:
                 break
-            data += chunk
-    if len(data) > allowed:
-        raise ProbeError('capacity', 'Expanded DEX bytes exceed the remaining max-dex-bytes during decompression.')
+            chunk = source.read(min(limit, pending))
+        elif inflate.unconsumed_tail:
+            chunk, fresh = inflate.unconsumed_tail, False
+        elif pending > 0:
+            chunk = source.read(min(65536, pending))
+        elif inflate.eof:
+            break
+        else:
+            raise ProbeError('input', 'DEX entry ends before its Deflate stream completes.')
+        if not chunk:
+            raise ProbeError('input', 'DEX entry is shorter than its advertised compressed size.')
+        if fresh:
+            pending -= len(chunk)
+        data += chunk if inflate is None else inflate.decompress(chunk, limit)
+    if inflate is not None and (not inflate.eof or pending or inflate.unused_data):
+        raise ProbeError('input', 'DEX entry Deflate stream does not end at its advertised compressed size.')
     if len(data) != entry.file_size:
         raise ProbeError('input', 'DEX entry expanded to a different size than its advertised size.')
+    if zlib.crc32(data) != entry.CRC:
+        raise ProbeError('input', 'Bad CRC-32 for DEX entry ' + repr(entry.filename))
     return bytes(data)
 
 

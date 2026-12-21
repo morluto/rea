@@ -1,5 +1,6 @@
 """Wrapper-boundary tests only; doubles do not establish ASC correctness."""
 from contextlib import contextmanager, redirect_stdout
+import copy
 import hashlib
 import importlib.util
 import os
@@ -173,31 +174,12 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(result['error']['kind'], 'input')
         self.assertEqual(result['dexes'], [])
 
-    def inflated_member(self):
-        original = zipfile.ZipExtFile.read
-
-        def inflating(member, n=-1):
-            data = original(member, n)
-            return data + b'x' * 64 if data else data
-
-        return patch.object(zipfile.ZipExtFile, 'read', inflating)
-
-    def test_expanded_output_over_remaining_budget_is_rejected_before_decode(self):
-        self.archive([('classes.dex', b'first')])
-        self.backend.classes = lambda _: self.fail('DEX decoded over the actual budget')
-        with self.inflated_member():
-            result = self.run_probe(max_dex_bytes=200)
+    def test_total_budget_equal_to_the_expanded_total_is_accepted(self):
+        total = sum(len(wrapper_dex(marker)) for marker in (b'first', b'second'))
+        self.assertTrue(self.run_probe(max_dex_bytes=total)['complete'])
+        result = self.run_probe(max_dex_bytes=total - 1)
         self.assertFalse(result['complete'])
         self.assertEqual(result['error']['kind'], 'capacity')
-
-    def test_expanded_extent_must_match_the_advertised_size(self):
-        self.archive([('classes.dex', b'first')])
-        self.backend.classes = lambda _: self.fail('provider called for a mis-sized member')
-        with self.inflated_member():
-            result = self.run_probe()
-        self.assertFalse(result['complete'])
-        self.assertEqual(result['error']['kind'], 'input')
-        self.assertIn('advertised size', result['error']['message'])
 
     def test_crc_failure_and_malformed_dex_are_incomplete(self):
         data = bytearray(self.apk.read_bytes())
@@ -298,6 +280,68 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(probe.main(), 1)
             run.assert_not_called()
         self.assertEqual(json.loads(output.getvalue())['error']['kind'], 'input')
+
+
+class ReadDexTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.apk = Path(self.tmp.name) / 'members.apk'
+        self.payloads = [('classes.dex', bytes(range(256)) * 300),
+                         ('classes2.dex', b'dex\n035\0' + bytes(700)),
+                         ('classes3.dex', b'stored' * 40)]
+        with zipfile.ZipFile(self.apk, 'w') as archive:
+            archive.writestr(self.payloads[0][0], self.payloads[0][1], zipfile.ZIP_DEFLATED)
+            archive.writestr(self.payloads[1][0], self.payloads[1][1], zipfile.ZIP_DEFLATED)
+            archive.writestr(self.payloads[2][0], self.payloads[2][1], zipfile.ZIP_STORED)
+        self.archive = zipfile.ZipFile(self.apk)
+        self.addCleanup(self.archive.close)
+
+    def entry(self, index, **changes):
+        entry = copy.copy(self.archive.getinfo(self.payloads[index][0]))
+        for name, value in changes.items():
+            setattr(entry, name, value)
+        return entry
+
+    def read(self, index, allowed, **changes):
+        return probe.read_dex(self.archive, self.entry(index, **changes), allowed)
+
+    def test_decodes_real_compressed_data_to_the_expected_length(self):
+        for index, (name, payload) in enumerate(self.payloads):
+            with self.subTest(name=name):
+                self.assertEqual(self.read(index, len(payload)), payload)
+                self.assertEqual(len(self.read(index, len(payload) + 1)), len(payload))
+
+    def test_accepts_exactly_the_limit_and_rejects_one_byte_more(self):
+        size = len(self.payloads[0][1])
+        self.assertEqual(len(self.read(0, size)), size)
+        with self.assertRaises(probe.ProbeError) as rejected:
+            self.read(0, size - 1)
+        self.assertEqual(rejected.exception.kind, 'capacity')
+
+    def test_entries_share_one_remaining_budget(self):
+        first, second = (len(payload) for _, payload in self.payloads[:2])
+        self.assertEqual(len(self.read(0, first + second)), first)
+        self.assertEqual(len(self.read(1, first + second - first)), second)
+        with self.assertRaises(probe.ProbeError) as rejected:
+            self.read(1, first + second - first - 1)
+        self.assertEqual(rejected.exception.kind, 'capacity')
+
+    def test_length_and_stream_end_must_match_the_entry(self):
+        for index, changes in [(0, dict(file_size=len(self.payloads[0][1]) + 1)),
+                              (0, dict(compress_size=self.archive.getinfo('classes.dex').compress_size - 1)),
+                              (0, dict(compress_size=self.archive.getinfo('classes.dex').compress_size + 1)),
+                              (2, dict(compress_size=len(self.payloads[2][1]) + 1))]:
+            with self.subTest(index=index, changes=changes), self.assertRaises(probe.ProbeError) as rejected:
+                self.read(index, 10 ** 6, **changes)
+            self.assertEqual(rejected.exception.kind, 'input')
+
+    def test_digest_mismatch_is_an_input_error(self):
+        with self.assertRaises(probe.ProbeError) as rejected:
+            self.read(0, 10 ** 6, CRC=0)
+        self.assertEqual(rejected.exception.kind, 'input')
+        self.assertIn('CRC-32', str(rejected.exception))
+
 
 
 if __name__ == '__main__':
