@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import { fc, it } from "@fast-check/vitest";
 import canonicalize from "canonicalize";
-import { describe, expect } from "vitest";
+import { describe, expect, vi } from "vitest";
 
 import {
   CanonicalDigestError,
@@ -19,6 +19,33 @@ const strictDigest = (value: unknown): string => {
 };
 
 describe("incremental canonical digest", () => {
+  it("reuses encoded member keys across independent digests", () => {
+    const value = {
+      sharedAlpha: "one",
+      sharedBeta: "two",
+      sharedGamma: "three",
+      sharedDelta: "four",
+    };
+    const digests: string[] = [];
+    const serialized: (string | undefined)[] = [];
+    let stringifyCalls = 0;
+    const stringify = vi.spyOn(JSON, "stringify");
+    try {
+      for (let index = 0; index < 50; index += 1) {
+        digests.push(digestCanonicalValue(value));
+        serialized.push(serializeCanonicalValue(value));
+      }
+      stringifyCalls = stringify.mock.calls.length;
+    } finally {
+      stringify.mockRestore();
+    }
+    expect(new Set(digests)).toEqual(new Set([strictDigest(value)]));
+    expect(new Set(serialized)).toEqual(new Set([canonicalize(value)]));
+    // Re-encoding the four member keys on every call would double the
+    // stringify count from about 404 to about 800.
+    expect(stringifyCalls).toBeLessThan(600);
+  });
+
   it.prop([fc.jsonValue()])(
     "preserves canonicalize digests for JSON values",
     (value) => {
