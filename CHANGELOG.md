@@ -2024,6 +2024,8 @@
 
 - Reduce browser scenario comparison time by selecting applicable normalization rules once per artifact. [#20273](https://github.com/morluto/rea/pull/20273). Thanks @ShuaixinHuang01.
 
+- Explain how to wrap a bare page inspection before comparing web captures. [#23278](https://github.com/morluto/rea/pull/23278). Thanks @Ali-Raza-Arain.
+
 - Explain how to deepen a shallow checkout when `test:changed` cannot find a shared commit. Thanks @Zarl-prog. [#19691](https://github.com/morluto/rea/pull/19691)
 
 - Fetch PR mergeability details concurrently within the existing CI health scan limits.
