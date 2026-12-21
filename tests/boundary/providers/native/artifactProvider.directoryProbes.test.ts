@@ -115,7 +115,7 @@ describe("directory inspection probes", () => {
     const module = Buffer.from("0061736d01000000", "hex");
     await writeFixtureFiles(root, {
       "bin/game.wasm": module,
-      "lib/math.WASM": module,
+      "lib/math.wasm": module,
       "main.js": "export const ok = true;",
     });
 
@@ -133,6 +133,15 @@ describe("directory inspection probes", () => {
       { operation: "analyze_javascript_application" },
       { operation: "inspect_wasm_artifact", authority: "artifact-bytes" },
     ]);
+  });
+
+  it("suggests inspection when the only WebAssembly candidate uses uppercase .WASM", async () => {
+    const root = await createTestTempDirectory("rea-artifact-wasm-");
+    await writeFile(
+      join(root, "math.WASM"),
+      Buffer.from("0061736d01000000", "hex"),
+    );
+    expect(await probeOperations(root)).toEqual(["inspect_wasm_artifact"]);
   });
 
   it("skips .wasm directories and files identified as another format", async () => {
