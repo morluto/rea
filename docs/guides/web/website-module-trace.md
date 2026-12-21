@@ -77,6 +77,14 @@ capability limitations.
 
 - Static imports, re-exports and literal dynamic imports receive the native
   engine's resolved URL or exact rejection message. Empty strings are retained.
+- An empty `captured_candidates` array can also mean Chromium rejected the
+  import. For example, suppose `https://app.test/main.js` imports
+  `"./local.js"` and the capture includes `https://app.test/local.js`.
+  Without an import map the trace finds that candidate. With
+  `{"imports":{"https://app.test/local.js":null}}`, Chromium blocks the
+  import. The command still succeeds, but the entry has
+  `resolution.state: "rejected"` and no candidates. Check
+  `resolution.message` before recapturing the dependency.
 - Computed dynamic imports retain their expression and source positions with
   `computed-specifier` unknown resolution. For example, neither
   `const path = "./dep.js"; import(path)` nor `import("./" + "dep.js")`
@@ -85,7 +93,13 @@ capability limitations.
   A template without substitutions, such as ``import(`./dep.js`)``,
   does supply a literal specifier for native resolution. Inferred bundler
   IDs are excluded from native import claims.
-- In a selected `.ts` file, `import type { X } from "./a.js"` produces no
+- Check `normalized_result.source.path` before interpreting an empty
+  `imports` array. For example, `export_web_scripts` saves a response from
+  `https://example.test/main.ts` under `isolated/` with a `.js` extension.
+  If its entire body is `import type { A } from "./a.js";`, the trace
+  succeeds with `parser.state: "unparseable"` and `imports: []`. The
+  dependencies are unknown. The reported URL does not select the grammar.
+- In a selected local `.ts` file, `import type { X } from "./a.js"` produces no
   import record. Moving `type` inside the braces, as in
   `import { type X } from "./a.js"`, retains `./a.js` for native resolution.
   The same distinction applies to `export type` and inline type re-exports.

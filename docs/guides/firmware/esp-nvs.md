@@ -46,6 +46,17 @@ still show readable `value_text` with `completeness: "crc_mismatch"`. Treat
 the earlier copy as the last intact observation and check `anomalies` for
 the damaged page and slot.
 
+### When a setting and its namespace point to different pages
+
+An entry's `namespace` uses the selected name for its `namespace_id`,
+even for a setting stored before that name was written. For example,
+suppose page 0 (`seq_no: 12`) names namespace 1 `fresh`, while page 1
+(`seq_no: 5`) names it `old` and stores the key `mode`. In
+`rea inspect-esp-nvs nvs.bin --detail complete --json`, the `mode`
+entry has `page_index: 1` and `namespace: "fresh"`. Follow the matching
+`namespaces` row to page 0 for the name's source. Swapping the physical
+pages changes both page indices but leaves the selected name unchanged.
+
 ### When two complete settings show the same key
 
 Two `u32` entries in the same namespace can both display `é` and remain

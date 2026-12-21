@@ -25,7 +25,7 @@ defines seven little-endian 32-bit words followed by pointer-alignment padding.
 Four-byte alignment produces a 28-byte header. Eight-byte alignment produces a
 32-byte header with a zero padding word. The reader derives the candidate header
 extent from the container length and declared payload length. Each observed word
-appears in `header.fields` with its byte offset, value, role, and confidence.
+appears in `header.fields` with its byte offset, value, role, and status.
 
 | Offset         | Role           | Status      |
 | -------------- | -------------- | ----------- |
@@ -56,10 +56,25 @@ header needs no alignment padding on either pointer width.
 | `0x10` | payload length | confirmed   |
 | `0x14` | reserved       | unconfirmed |
 
-The six-word roles come from that source definition. No producer of those releases was
-measured, so only the magic and the payload-length relation, which admission checks on
-the container itself, are confirmed. A result for such a container says so in
-`limitations`.
+The six-word roles come from that source definition. The reader's
+six-word fixtures are synthetic. Only the magic and payload-length
+relation are confirmed by admission checks on the container itself.
+The result explains this in `limitations`.
+
+To check the layout of a cache from an older Node installation, read
+`normalized_result.header.header_bytes` and `payload.offset` together.
+For example, caches produced from `new vm.Script("1 + 1").createCachedData()`
+on macOS arm64 gave these results with `inspect-v8-code-cache`:
+
+| Node version | File bytes | Payload offset | Payload bytes |
+| ------------ | ---------- | -------------- | ------------- |
+| 20.20.2      | 288        | 24             | 264           |
+| 22.23.4      | 336        | 32             | 304           |
+
+Both reported a source length of 5. Its field at offset 8 is still
+`inferred` for the six-word layout. Applying the newer layout to the
+Node 20 sample would read the reserved zero at `0x14` as the payload
+length and miss all 264 bytes.
 
 Admission requires the V8 magic high half `0xc0de` and a declared payload
 that reaches the end of the file: from a 28- or 32-byte header when read from the word
@@ -169,8 +184,18 @@ and identical payload digests.
   application; it does not decode the embedded code cache.
 - A cache embedded in a Node single-executable application or an Electron app must be
   **extracted first**: this reader admits a container whose magic is at byte zero, so
-  passing the surrounding ELF/PE executable here returns `unsupported_target`. Run
-  `extract_artifact` on the application, then pass the extracted `.jsc` path to this tool.
+  passing the surrounding ELF/PE executable here returns `unsupported_target`.
+  For an Electron archive, pass the extracted cache file to this tool.
+  A [Node SEA](../../node-sea.md) with a code cache stores it at
+  `__node_sea__/code-cache` under the extraction root. Searching for
+  `*.jsc` misses this extensionless file.
+
+  ```bash
+  rea extract-artifact ./application --detail complete --json > extraction.json
+  root=$(jq -er '.normalized_result.output_root' extraction.json)
+  rea inspect-v8-code-cache "$root/__node_sea__/code-cache" --json
+  ```
+
 - For a standalone cache, go directly to `inspect_v8_code_cache`.
   `inspect_artifact` can return `target_unavailable` for a valid cache
   because the generic artifact reader does not recognize its format.

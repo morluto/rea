@@ -160,10 +160,32 @@ const namedNodeImport = (path, moduleName) => {
   return imported.type === "Identifier" ? imported.name : imported.value;
 };
 
-const processMemberName = (node) =>
-  node.object.type === "Identifier" && node.object.name === "process"
+const readsNodeProcess = (path) => {
+  const binding = path.scope.getBinding("process");
+  if (binding === undefined) return true;
+  if (binding.path.isImportSpecifier())
+    return namedNodeImport(path, "process") === "default";
+  if (
+    !binding.path.isImportDefaultSpecifier() &&
+    !binding.path.isImportNamespaceSpecifier()
+  )
+    return false;
+  const declaration = binding.path.parentPath.node;
+  return (
+    declaration.type === "ImportDeclaration" &&
+    declaration.importKind !== "type" &&
+    ["node:process", "process"].includes(declaration.source.value)
+  );
+};
+
+const processMemberName = (path) => {
+  const { node } = path;
+  return node.object.type === "Identifier" &&
+    node.object.name === "process" &&
+    readsNodeProcess(path.get("object"))
     ? directMemberName(node)
     : undefined;
+};
 
 const hostValue = (member, platform) => {
   if (member === "platform") return platform;
@@ -196,7 +218,7 @@ const evaluate = (path, platform, values = new Map()) => {
       return value;
     }
     case "MemberExpression":
-      return hostValue(processMemberName(node), platform);
+      return hostValue(processMemberName(path), platform);
     case "UnaryExpression": {
       if (node.operator !== "!") return UNKNOWN;
       const value = visit(path.get("argument"));

@@ -184,6 +184,14 @@ or `usr/bin/` directory, so Unix mains are found on a Windows host too. Each God
 an executable with a trailer pack, gets an `open_binary` probe that selects it
 for `inspect_artifact`.
 
+For a standalone Godot pack, the directory scan needs 20 bytes to read
+`GDPC`, the pack version and all three engine version fields. A file cut
+at 19 bytes can therefore yield no Godot candidate. At 20 bytes, a
+version 2 prefix for Godot 4.2.0 yields a `godot-pck-header` fact and an
+`open_binary` probe with `application` priority. That prefix still lacks
+the pack directory. Running [`rea inspect-artifact demo.pck`](godot-pck.md)
+on it reports `unsupported_target` with `details.failure_kind: "truncated"`.
+
 For `.deps.json` manifests, `inspect_desktop_application` parses the manifest
 in a bounded single-pass JSON scanner sharing the 32 MiB directory
 representation budget (counting retained targets, library/section storage,

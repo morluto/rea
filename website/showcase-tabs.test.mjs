@@ -147,6 +147,13 @@ await test("showcase arrow keys move visually left and right in each edition", a
     await t.test(route, async (t) => {
       const page = await openShowcase(browser, route);
       t.after(() => page.close());
+      const caption = await page
+        .locator('.home-reading-links a[href$="showcase/"] + p')
+        .innerText();
+      assert.equal(
+        await page.getByRole("tablist", { name: caption, exact: true }).count(),
+        1,
+      );
       const tab = (id) => page.locator("#showcase-tab-" + id);
       const start = tab("dino");
       await start.click();
@@ -600,7 +607,7 @@ await test("late translations preserve the current percent calculation", async (
 });
 
 const aegisBody = (messages = {}) =>
-  `<!doctype html><html lang="en"><head><meta charset="utf-8"><script type="application/json" id="website-messages">${JSON.stringify(messages)}</script><script type="module" src="/assets/aegis-demo.js"></script></head><body><figure data-aegis-demo><input type="range" min="0" max="120" value="59" disabled><output data-aegis-seconds></output><output data-aegis-block></output><code data-aegis-division></code><span data-aegis-window></span><output data-aegis-code></output><p data-aegis-status></p></figure><button data-aegis-check disabled></button><p data-aegis-check-result></p></body></html>`;
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><script type="application/json" id="website-messages">${JSON.stringify(messages)}</script><script type="module" src="/assets/aegis-demo.js"></script></head><body><figure data-aegis-demo><input type="range" min="0" max="120" value="59" disabled><button type="button" data-aegis-time="59" disabled>59 seconds</button><button type="button" data-aegis-time="60" disabled>60 seconds</button><output data-aegis-seconds>59</output><output data-aegis-block>1</output><code data-aegis-division>59 / 30</code><span data-aegis-window></span><output data-aegis-code>example-59</output><p data-aegis-status></p></figure><button data-aegis-check disabled></button><p data-aegis-check-result></p></body></html>`;
 
 async function openAegis(
   browser,
@@ -1082,4 +1089,83 @@ await test("a restored Aegis clock supersedes a pending slider update even when 
     await clock.getAttribute("aria-valuetext"),
     "59 seconds, time block 1",
   );
+});
+
+await test("a failed Aegis recalculation restores the slider and its spoken time", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openAegis(
+    browser,
+    {},
+    false,
+    `
+    export async function generateExampleCode(seconds) {
+      if (seconds === 60) throw new Error("fixture");
+      return "calculated-" + seconds;
+    }
+  `,
+  );
+  const clock = page.getByRole("slider");
+  await clock.fill("60");
+  await page.locator("[data-aegis-status]").waitFor({ state: "visible" });
+  assert.equal(await clock.inputValue(), "59");
+  assert.equal(await page.locator("[data-aegis-seconds]").textContent(), "59");
+  assert.equal(
+    await page.locator("[data-aegis-code]").textContent(),
+    "example-59",
+  );
+  assert.equal(
+    await clock.getAttribute("aria-valuetext"),
+    "59 seconds, time block 1",
+  );
+});
+
+await test("canceled Aegis controls keep the clock and reference result unchanged", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await openAegis(browser);
+  const preset = page.locator('[data-aegis-time="60"]');
+  const clock = page.getByRole("slider");
+  const seconds = page.locator("[data-aegis-seconds]");
+  const block = page.locator("[data-aegis-block]");
+  const code = page.locator("[data-aegis-code]");
+  const check = page.locator("[data-aegis-check]");
+  const result = page.locator("[data-aegis-check-result]");
+  let requests = 0;
+  await page.route("**/test-vectors.json", (route) => {
+    requests++;
+    return route.fallback();
+  });
+  await preset.waitFor({ timeout: 3000 });
+  await page.waitForFunction(
+    () => !document.querySelector('[data-aegis-time="60"]').disabled,
+    null,
+    { timeout: 3000 },
+  );
+  const initialCode = await code.textContent();
+  const cancelNextClick = () =>
+    page.evaluate(() => {
+      document.addEventListener("click", (event) => event.preventDefault(), {
+        capture: true,
+        once: true,
+      });
+    });
+  await cancelNextClick();
+  await preset.press("Enter");
+  assert.equal(await clock.inputValue(), "59");
+  assert.equal(await seconds.textContent(), "59");
+  assert.equal(await block.textContent(), "1");
+  assert.equal(await code.textContent(), initialCode);
+  await cancelNextClick();
+  await check.press("Enter");
+  assert.equal(requests, 0);
+  assert.equal(await result.textContent(), "");
+  assert.equal(await check.getAttribute("aria-disabled"), null);
+  await preset.press("Enter");
+  await seconds.filter({ hasText: "60" }).waitFor({ timeout: 3000 });
+  assert.equal(await clock.inputValue(), "60");
 });

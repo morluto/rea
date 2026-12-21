@@ -39,7 +39,14 @@ The root occurrence's `format_metadata` (`kind: "tar"`) records:
 - `pax_headers` counts pax headers separately. `member_count` counts listed members and excludes traversal omissions.
 - `tar_stream_bytes`: tar bytes examined, which is the decompressed size for gzip.
 - `end_state` and `end_offset`: where the walk stopped. `end-marker` means two consecutive 512-byte zero blocks. `eof` means the stream ended at a header boundary without reaching a zero block. When the walk encounters a zero block at a header boundary, `end_offset` identifies the first block of that marker attempt. `malformed` and `truncated` are described below.
-- `trailing_nonzero_bytes`: non-zero bytes after the first zero block, or trailing non-zero bytes after the gzip stream.
+- `trailing_nonzero_bytes`: the sum of non-zero bytes after the first zero block in the tar stream and any non-zero bytes after the gzip stream.
+
+For example, compress a tar archive with `41 42 00 43` after its end
+marker, then append `58 59 00` to the gzip file. The count is `5`.
+Check both limitations to locate the bytes. The tar limitation counts
+three and gives the marker offset in the decompressed stream. The gzip
+limitation counts two and gives the file offset where the gzip stream
+ends.
 
 Each member's `format_metadata` (`kind: "tar-entry"`) records its header and
 data offsets in the tar stream, typeflag, permission bits, uid, gid, user and

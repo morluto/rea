@@ -175,6 +175,22 @@ alone misses this dependency. A type-only assignment such as
 `import type Type = require("./dep.cjs")` contributes no runtime import
 edge.
 
+When comparing this graph with `import-reference-source` output, an
+internal `imports` relationship alone cannot distinguish a TypeScript
+import type from a dynamic import. For example, with `dep.ts` beside
+`main.ts`, either line below on its own produces the same historical
+relationship from `main.ts` to `dep.ts`.
+
+```ts
+export type Widget = import("./dep.ts").Widget;
+export const widget = import("./dep.ts");
+```
+
+In the complete `analyze-javascript-application` result, check
+`normalized_result.graph.edges`. Only the second example contributes
+an `imports` edge with `properties.kind: "dynamic-import"`. The edge
+identifies a loading expression without establishing execution.
+
 ## Evidence and authority
 
 Every observation and edge carries all of the following:

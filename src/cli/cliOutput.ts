@@ -305,7 +305,7 @@ const validateCliOutputControls = (
   if (delimited && discoveryFlag !== undefined)
     return reject(
       "UNSUPPORTED_OUTPUT_COMBINATION",
-      `${discoveryFlag} returns a complete document and does not support --format ${format}. Use --format json, yaml, md, toon, or jsonl; CSV/TSV output is available only for selected row collections.`,
+      `${discoveryFlag} returns a complete document and does not support --format ${format}. Use --format json for the complete document. CSV/TSV output is available only for selected row collections.`,
     );
   if (delimited && rootVersion)
     return reject(

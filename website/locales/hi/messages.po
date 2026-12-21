@@ -5680,45 +5680,6 @@ msgctxt "page:get-started/index.html"
 msgid "All supported clients and setup IDs"
 msgstr "सभी सपोर्टेड क्लाइंट और सेटअप ID"
 
-#. {ph0}: <code>--client</code>
-#: website/public/get-started/index.html:678
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"Use the ID with {ph0} when choosing a client explicitly. These clients are "
-"supported in npm 6.8.0 and later."
-msgstr ""
-"किसी क्लाइंट को खुद चुनते समय ID को {ph0} के साथ इस्तेमाल करें। ये क्लाइंट "
-"npm 6.8.0 और उसके बाद के वर्शन में सपोर्टेड हैं।"
-
-#: website/public/get-started/index.html:686
-msgctxt "page:get-started/index.html"
-msgid "Client"
-msgstr "क्लाइंट"
-
-#: website/public/get-started/index.html:687
-msgctxt "page:get-started/index.html"
-msgid "Setup ID"
-msgstr "सेटअप ID"
-
-#. {ph0}: <code>droid</code>
-#. {ph1}: <code>dsh</code>
-#. {ph2}: <code>kimi</code>
-#. {ph3}: <code>qoder</code>
-#. {ph4}: <code>trae</code>
-#. {ph5}: <code>workbuddy</code>
-#. {ph6}: <code>zcode</code>
-#. {ph7}: <code>freebuff</code>
-#: website/public/get-started/index.html:794
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or "
-"later. {ph7} requires npm 6.8.0 or later."
-msgstr ""
-"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} और {ph6} के लिए npm 6.5.0 या नया "
-"वर्शन चाहिए। {ph7} के लिए npm 6.8.0 या नया वर्शन चाहिए।"
-
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/client-configuration.md" >
 #. {ph1}: </a >
@@ -6324,45 +6285,6 @@ msgstr ""
 "करें। मूल बाइनरी खुली हुई अटैच्ड GUI चुनें, या एक headless सुपरवाइज़र जो "
 "प्राइवेट डेटाबेस खोलता है।"
 
-#: website/public/get-started/index.html:1348
-msgctxt "page:get-started/index.html"
-msgid ""
-"Verified profiles include the Windows legacy GUI and headless supervisor, "
-"plus a macOS arm64 headless supervisor with IDA Professional 9.1. The "
-"optional native GUI bridge has its own version and platform requirements."
-msgstr ""
-"वेरिफ़ाइड प्रोफ़ाइल में Windows legacy GUI और headless सुपरवाइज़र, और IDA "
-"Professional 9.1 के साथ macOS arm64 headless सुपरवाइज़र शामिल हैं। वैकल्पिक "
-"नेटिव GUI ब्रिज के वर्शन और प्लेटफ़ॉर्म की अपनी ज़रूरतें हैं।"
-
-#. {ph0}: <a
-#. href="https://github.com/morluto/rea/blob/main/CONTRIBUTING.md#development-
-#. setup" >
-#. {ph1}: </a >
-#. {ph2}: <code>6.4.0</code>
-#: website/public/get-started/index.html:1354
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"The macOS headless profile and native GUI bridge require a {ph0}REA source "
-"build{ph1} or a release containing those changes. npm {ph2} does not include"
-" them."
-msgstr ""
-"macOS headless प्रोफ़ाइल और नेटिव GUI ब्रिज के लिए {ph0}REA सोर्स बिल्ड{ph1}"
-" या इन बदलावों वाली रिलीज़ चाहिए। npm {ph2} में ये शामिल नहीं हैं।"
-
-#. {ph0}: <code>node scripts/rea.mjs doctor --provider ida --json</code>
-#. {ph1}: <code>node scripts/rea.mjs setup</code>
-#. {ph2}: <code>npx</code>
-#: website/public/get-started/index.html:1363
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"From the built checkout, run {ph0} and {ph1} instead of the {ph2} commands "
-"below."
-msgstr ""
-"बिल्ड किए गए चेकआउट से नीचे दी गई {ph2} कमांड की जगह {ph0} और {ph1} चलाएँ।"
-
 #: website/public/get-started/index.html:1370
 msgctxt "page:get-started/index.html"
 msgid "Prepare the IDA registration file"
@@ -6394,21 +6316,6 @@ msgid ""
 msgstr ""
 "{ph0}, {ph1} और {ph2} देने वाले headless सुपरवाइज़र के लिए फ़ाइल कुछ ऐसी दिख"
 " सकती है:"
-
-#. {ph0}: <code>command</code>
-#. {ph1}: <code>args</code>
-#. {ph2}: <code>env</code>
-#: website/public/get-started/index.html:1401
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"For an attached legacy 1.4.0 GUI server, copy its working {ph0}, {ph1} and "
-"optional {ph2} into the file. Open the original binary in IDA and start its "
-"upstream plugin before asking REA to inspect it."
-msgstr ""
-"अटैच्ड legacy 1.4.0 GUI सर्वर के लिए उसके काम करते {ph0}, {ph1} और वैकल्पिक "
-"{ph2} फ़ाइल में कॉपी करें। REA से जाँच करवाने से पहले IDA में मूल बाइनरी "
-"खोलें और उसका अपस्ट्रीम प्लगइन शुरू करें।"
 
 #: website/public/get-started/index.html:1443
 msgctxt "page:get-started/index.html"
@@ -9107,7 +9014,7 @@ msgstr ""
 
 #. {ph0}: <a href="https://github.com/scaleapi/agentenv-framework#install" >
 #. {ph1}: </a >
-#. {ph2}: <code>0.9.1334</code>
+#. {ph2}: <code>0.9.1431</code>
 #: website/public/guides/rl-environments/index.html:315
 #, python-brace-format
 msgctxt "page:guides/rl-environments/index.html"
@@ -18390,6 +18297,71 @@ msgstr ""
 msgctxt "page:guides/javascript/index.html"
 msgid "Trace the export channel"
 msgstr "एक्सपोर्ट चैनल को ट्रेस करें"
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "Use the ID with {ph0} when choosing a client explicitly. These clients are "
+#~ "supported in npm 6.8.0 and later."
+#~ msgstr ""
+#~ "किसी क्लाइंट को खुद चुनते समय ID को {ph0} के साथ इस्तेमाल करें। ये क्लाइंट "
+#~ "npm 6.8.0 और उसके बाद के वर्शन में सपोर्टेड हैं।"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid "Client"
+#~ msgstr "क्लाइंट"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid "Setup ID"
+#~ msgstr "सेटअप ID"
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or "
+#~ "later. {ph7} requires npm 6.8.0 or later."
+#~ msgstr ""
+#~ "{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} और {ph6} के लिए npm 6.5.0 या नया "
+#~ "वर्शन चाहिए। {ph7} के लिए npm 6.8.0 या नया वर्शन चाहिए।"
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "Verified profiles include the Windows legacy GUI and headless supervisor, "
+#~ "plus a macOS arm64 headless supervisor with IDA Professional 9.1. The "
+#~ "optional native GUI bridge has its own version and platform requirements."
+#~ msgstr ""
+#~ "वेरिफ़ाइड प्रोफ़ाइल में Windows legacy GUI और headless सुपरवाइज़र, और IDA "
+#~ "Professional 9.1 के साथ macOS arm64 headless सुपरवाइज़र शामिल हैं। वैकल्पिक "
+#~ "नेटिव GUI ब्रिज के वर्शन और प्लेटफ़ॉर्म की अपनी ज़रूरतें हैं।"
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "The macOS headless profile and native GUI bridge require a {ph0}REA source "
+#~ "build{ph1} or a release containing those changes. npm {ph2} does not include"
+#~ " them."
+#~ msgstr ""
+#~ "macOS headless प्रोफ़ाइल और नेटिव GUI ब्रिज के लिए {ph0}REA सोर्स बिल्ड{ph1}"
+#~ " या इन बदलावों वाली रिलीज़ चाहिए। npm {ph2} में ये शामिल नहीं हैं।"
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "From the built checkout, run {ph0} and {ph1} instead of the {ph2} commands "
+#~ "below."
+#~ msgstr ""
+#~ "बिल्ड किए गए चेकआउट से नीचे दी गई {ph2} कमांड की जगह {ph0} और {ph1} चलाएँ।"
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "For an attached legacy 1.4.0 GUI server, copy its working {ph0}, {ph1} and "
+#~ "optional {ph2} into the file. Open the original binary in IDA and start its "
+#~ "upstream plugin before asking REA to inspect it."
+#~ msgstr ""
+#~ "अटैच्ड legacy 1.4.0 GUI सर्वर के लिए उसके काम करते {ph0}, {ph1} और वैकल्पिक "
+#~ "{ph2} फ़ाइल में कॉपी करें। REA से जाँच करवाने से पहले IDA में मूल बाइनरी "
+#~ "खोलें और उसका अपस्ट्रीम प्लगइन शुरू करें।"
 
 #, python-brace-format
 #~ msgctxt "page:guides/javascript/index.html"

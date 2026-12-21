@@ -112,6 +112,9 @@ class ReadingMarkdown(MarkdownConverter):
     def convert_hN(self, n, el, text, parent_tags):
         if "_inline" not in parent_tags:
             text = re.sub(r"(?<!\S)(#+)\s*$", r"\\\1", text)
+            if self.options["heading_style"].lower() == "atx" and el.find(("code", "kbd", "samp")) is not None:
+                line = re.sub(r"\r\n?|\n", " ", text.strip())
+                return f"\n\n{'#' * max(1, min(6, n))} {line}\n\n"
         return super().convert_hN(n, el, text, parent_tags)
 
     def convert_a(self, el, text, parent_tags):
@@ -285,6 +288,8 @@ def prepare_markdown(site):
     def excluded(tag):
         return (
             tag.name in excluded_tags
+            or tag.has_attr("data-contributors-search")
+            or tag.has_attr("data-contributors-empty")
             or "home-page-nav" in tag.get("class", ())
             or tag.get("aria-hidden", "").lower() == "true"
         )
@@ -353,6 +358,8 @@ def prepare_markdown(site):
         parts = path.relative_to(edition).parts
         index = index_guide(site, edition, path, main, indexes)
         canonical = page_url(site, path)
+        for description in main.select(".reading-list li > span"):
+            description.name = "div"
         for node in main.find_all(True):
             if node.name == "span" and not flow_classes.isdisjoint(node.get("class", ())):
                 node.name = "div"

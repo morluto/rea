@@ -676,3 +676,26 @@ await test("RTL homepages keep the home percent rule equation in reading order",
     );
   }
 });
+
+await test("a missing theme script leaves space for the switch without exposing an inert button", async (t) => {
+  const page = await openThemePage(
+    t,
+    (route) => route.abort(),
+    '<!doctype html><html data-theme="dark"><body><button class="theme-toggle" data-theme-toggle></button><a href="/">Next</a></body></html>',
+  );
+  await page.goto(origin);
+  await page.addStyleTag({
+    path: fileURLToPath(new URL("public/assets/styles.css", import.meta.url)),
+  });
+  const toggle = page.locator("[data-theme-toggle]");
+  const next = page.getByRole("link");
+  const before = await next.boundingBox();
+  assert.equal(await toggle.isVisible(), false);
+  await page.keyboard.press("Tab");
+  assert.ok(await next.evaluate((link) => link === document.activeElement));
+  await page.addScriptTag({ url: "/assets/theme.js" });
+  assert.equal(await toggle.isVisible(), true);
+  assert.deepEqual(await next.boundingBox(), before);
+  await toggle.click();
+  assert.equal(await toggle.getAttribute("aria-label"), "Switch to dark mode");
+});

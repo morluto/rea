@@ -11,12 +11,17 @@ name-table references and BSD inline names are supported. Microsoft `.lib`
 archives, including import libraries, keep long names in the same `//` table
 as NUL-terminated strings. The table can end in `00` or in `00 0a` when
 `llvm-lib` includes a newline pad in the table size.
-When `lib.exe` records an
-absolute object path, such as `C:\build\Release\decode.obj`, the member is
-listed under its last component (`decode.obj`), as `llvm-ar x` writes it, and
-`source_path` keeps the recorded name. Members whose last components match
-share one logical path, so extracting them together is refused as a path
-collision; select one occurrence at a time. Symbol tables are counted
+When `lib.exe` records an absolute object path, REA lists the member under
+its last component, as `llvm-ar x` writes it, and `format_metadata.source_path`
+keeps the recorded name. For example, `C:/Debug/decode.obj` and
+`D:/Release/decode.obj` both become `decode.obj`. Extract them separately.
+
+For relative names, compare the full `logical_path` before selecting members.
+`Debug/decode.obj` and `Release/decode.obj` extract together into separate
+directories. In contrast, `./Debug/decode.obj` and `Debug/decode.obj`
+collide because REA removes the leading `./`.
+
+Symbol tables are counted
 separately, including both Microsoft linker members and the optional Arm64EC
 symbol index where LLVM reads it: after the linker members and any long-name
 table. An Arm64EC index anywhere else is read as an ordinary member named

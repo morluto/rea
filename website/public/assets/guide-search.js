@@ -28,13 +28,20 @@ function initializeGuideSearch() {
   updateLabels();
 
   const locale = () => document.documentElement.lang || undefined;
-  const normalize = (text) =>
-    (/^fa(?:-|$)/i.test(locale()) ? persianSearchText(text) : text)
+  const normalize = (text) => {
+    const normalized = (
+      /^fa(?:-|$)/i.test(locale()) ? persianSearchText(text) : text
+    )
       .normalize("NFC")
+      .replaceAll(/[أإآٱ]/gu, "ا")
       .replaceAll(/[\u064b-\u0652]/gu, "")
       .replaceAll(/[‘’]/g, "'")
       .replaceAll(/«\s?|\s?»|[“”„「」]/gu, '"')
       .toLocaleLowerCase(locale());
+    return /^ru(?:-|$)/i.test(locale())
+      ? normalized.replaceAll("ё", "е")
+      : normalized;
+  };
   let revision = 0;
   let query = "";
   let request;

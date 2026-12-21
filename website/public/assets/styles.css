@@ -339,6 +339,9 @@ section[id] {
   background: var(--soft);
   color: var(--ink);
 }
+.theme-toggle:not([aria-label]) {
+  visibility: hidden;
+}
 :root:not([data-theme]) .theme-toggle,
 .theme-toggle[hidden],
 .theme-toggle .theme-sun,

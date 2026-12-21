@@ -46,6 +46,7 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
           title: "Kurulum kılavuzu",
           path: "/tr/guides/setup/",
           sections: [
+            ["Расчёт стереопанорамы звука", "example"],
             ["IDA kurulumu", "ida"],
             ["২. একটি কোডিং এজেন্ট বেছে নিন", "choose-agent"],
             ["2. CSV কোথায় লেখা হয় জিজ্ঞাসা করুন", "ask"],
@@ -62,6 +63,8 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
             ],
             ["پیکربندی", "setup"],
             ["كتاب", "book"],
+            ["الإعداد والتحديثات", "arabic-setup"],
+            ["الأسئلة الشائعة عن REA.", "arabic-faq"],
             ["Bilgisayarınızı hazırlayın", "computer"],
           ],
         },
@@ -101,6 +104,13 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
   assert.deepEqual(await lookup('"Notizen exportieren"'), ["#german"]);
   assert.deepEqual(await lookup('"Exporter les notes"'), ["#french"]);
   assert.deepEqual(await lookup("'Export notes'"), []);
+  assert.deepEqual(await lookup("расчет"), []);
+  document.documentElement.lang = "ru";
+  for (const query of ["расчет", "РАСЧЁТ", "расчёт".normalize("NFD")]) {
+    assert.deepEqual(await lookup(query), ["#example"]);
+    assert.match(list.children[0].children[0].textContent, /^Расчёт /);
+  }
+  assert.deepEqual(await lookup("расчеты"), []);
   document.documentElement.lang = "bn";
   for (const step of ["2.", "২.", "２."]) {
     assert.deepEqual(await lookup(step), ["#choose-agent", "#ask"]);
@@ -132,6 +142,17 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
   assert.deepEqual(await lookup("Export؟"), ["#browser-ar"]);
   assert.deepEqual(await lookup("Export!"), []);
   assert.deepEqual(await lookup("کتاب"), []);
+  for (const query of ["الاعداد", "الإعداد", "الإعداد".normalize("NFD")]) {
+    assert.deepEqual(await lookup(query), ["#arabic-setup"]);
+  }
+  for (const query of [
+    "الاسئلة الشائعة",
+    "الأسئلة الشائعة",
+    "الأسئلة الشائعة".normalize("NFD"),
+  ]) {
+    assert.deepEqual(await lookup(query), ["#arabic-faq"]);
+  }
+  assert.deepEqual(await lookup("الاعدادات"), []);
   document.documentElement.lang = "tr";
 
   input.value = "ida";

@@ -152,8 +152,9 @@ changes `slot_count` from 2 to 3.
   In vectored mode slot 0 also receives every synchronous exception. A CLIC
   table (`mtvt`) holds handler addresses rather than jumps, so its slots decode
   as `unrecognized`.
-- CMSIS-SVD `<interrupt>` values are bound as ARM IRQ numbers, or as RISC-V
-  `mcause` codes 16 and up. A declaration without a name or with a value that
+- CMSIS-SVD `<interrupt>` values are bound as ARM IRQ numbers, M68000
+  user-device `irq_number` values (value `n` names slot `64 + n`, through slot
+  255), or RISC-V `mcause` codes 16 and up. A declaration without a name or with a value that
   is not a non-negative integer is reported in `anomalies` rather than dropped.
 - Slots that would lie past the end of the 32-bit address space are not
   decoded, and coverage is `partial`.

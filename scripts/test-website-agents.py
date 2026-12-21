@@ -349,7 +349,8 @@ class AgentPublishingChecks(unittest.TestCase):
             page = site / "guides/demo/index.html"
             page.parent.mkdir(parents=True)
             page.write_text('<html><head></head><body><main><section class="article-section" id="demo">'
-                            '<h2>Patterns</h2><p>Match <code> foo </code> or <code> a`b </code>.</p>'
+                            '<h2>Patterns <code> a  b </code><br>and <kbd>&#9;</kbd> #</h2>'
+                            '<p>Match <code> foo </code> or <code> a`b </code>.</p>'
                             '<p>Run <code>echo "a  b"</code> and compare <samp>  a   b  </samp>.</p>'
                             '<p>Split on <code>&#9;</code> or match <samp>&#9;name&#9;</samp>.</p>'
                             '<p>Compare <samp>&nbsp;trace&nbsp;</samp>.</p>'
@@ -359,6 +360,8 @@ class AgentPublishingChecks(unittest.TestCase):
             payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
             for content in (page.with_suffix(".md").read_text(), json.loads(payload.string)["demo"]):
                 rendered = BeautifulSoup(render_markdown(parse_markdown(content)), "html5lib")
+                self.assertEqual([node.text for node in rendered.select("h2 code")], [" a  b ", "\t"])
+                self.assertTrue(rendered.h2.text.endswith(" #"))
                 self.assertEqual([node.text for node in rendered.select("p code")], [
                     " foo ", " a`b ", 'echo "a  b"', "  a   b  ", "\t", "\tname\t", "\u00a0trace\u00a0", " ",
                 ])
@@ -572,6 +575,22 @@ class AgentPublishingChecks(unittest.TestCase):
             self.assertEqual(guide["title"], "Guide")
             self.assertEqual(guide["sections"], [["Get started", "intro"]])
             self.assertIn("<span hidden>Draft<i hidden>Nested</i></span>", page.read_text())
+
+    def test_contributor_download_keeps_profiles_without_interactive_search_state(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "contributors/index.html"
+            page.parent.mkdir()
+            page.write_text('<head></head><main><h1>Contributors</h1>'
+                            '<div data-contributors-search hidden><label>Find a contributor</label></div>'
+                            '<ul><li><a href="https://github.com/morluto">@morluto</a></li></ul>'
+                            '<p data-contributors-empty hidden>No matching contributors.</p></main>')
+            prepare_markdown(site)
+            markdown = page.with_suffix(".md").read_text()
+            self.assertIn("[@morluto](https://github.com/morluto)", markdown)
+            for label in ("Find a contributor", "No matching contributors."):
+                self.assertNotIn(label, markdown)
+                self.assertIn(label, page.read_text())
 
     def test_hidden_main_decorations_stay_out_of_search_and_downloads(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1275,6 +1294,23 @@ class AgentPublishingChecks(unittest.TestCase):
                 rendered = BeautifulSoup(MarkdownIt().render(source), "html.parser")
                 self.assertEqual([node.get_text(strip=True) for node in rendered.select("blockquote")], ["Actual quote"])
                 self.assertIn("<file> &copy;", [c.content for c in children if c.type == "code_inline"])
+
+    def test_reading_list_descriptions_stay_separate_in_markdown_and_section_copy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "first-investigation/index.html"
+            page.parent.mkdir()
+            page.write_text('<html><head></head><body><main><section class="article-section" id="next">'
+                            '<h2>Next</h2><ul class="reading-list"><li><a href="../faq/">Troubleshoot</a>'
+                            '<span>Check the connection.</span></li></ul><p>RE<span>A</span></p>'
+                            '</section></main></body></html>')
+            prepare_markdown(site)
+            payload = BeautifulSoup(page.read_text(), "html.parser").find(id="section-markdown")
+            for source in (page.with_suffix(".md").read_text(), json.loads(payload.string)["next"]):
+                rendered = BeautifulSoup(MarkdownIt().render(source), "html.parser")
+                self.assertRegex(rendered.li.get_text(), r"Troubleshoot\s+Check the connection\.")
+                self.assertEqual(rendered.li.a["href"], "https://rea.tools/faq/")
+                self.assertIn("REA", rendered.get_text())
 
     def test_markdown_preserves_content_and_resources_without_publishing_excluded_pages(self):
         with tempfile.TemporaryDirectory() as directory:

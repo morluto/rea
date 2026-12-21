@@ -25,7 +25,8 @@ breakpoint names.
 
 ## Start with a function
 
-Choose an installed provider from [setup](../../getting-started/installation.md#hopper). For Ghidra:
+Set up [Ghidra](../../getting-started/installation.md#ghidra) for these examples.
+For Hopper, see its [installation instructions](../../getting-started/installation.md#hopper).
 
 ```bash
 rea inspect /absolute/path/to/program --provider ghidra --json
@@ -124,7 +125,15 @@ positional/named values fail before analysis starts; identical selections agree.
 
 ## Native instruction, call and type primitives
 
-Ghidra supplies three exact-object operations:
+Use these Ghidra commands to inspect an instruction, resolve call targets, or
+inspect a data type. Substitute addresses and a type path from your target.
+
+```bash
+rea inspect-native-instruction /absolute/path/to/program 0x401000 --provider ghidra
+rea resolve-native-call-targets /absolute/path/to/program 0x401020 --provider ghidra
+rea inspect-native-data-type /absolute/path/to/program --type /MyStruct --provider ghidra
+rea inspect-native-data-type /absolute/path/to/program --address 0x404000 --provider ghidra
+```
 
 Ghidra accepts hexadecimal addresses with or without a `0x` prefix, in either
 letter case, and explicit address-space coordinates such as `EXTERNAL:0x1`.
@@ -205,12 +214,15 @@ For a one-shot CLI handoff, save the complete Evidence and its linked sources:
 
 ```bash
 rea procedure-references /absolute/path/to/program my_function --provider ghidra \
-  --direction incoming --detail summary --evidence_output /absolute/path/to/references.json
+  --direction incoming --detail summary --evidence_output /absolute/path/to/references.json --json
 ```
 
-Use `rea inspect-analysis-view` with that bundle as an `evidence-file` source to
-page it without reopening the target. This command requires a provider supporting
-`procedure_references`; Kuna currently reports that capability unavailable.
+Read `summary.normalized_result.parent_evidence_id` from the JSON reply. Use it in the view
+request's `retained-evidence` source and pass the saved file as `--evidence-bundle`.
+This pages the record without reopening the target. See the
+[CLI bundle input example](../../getting-started/cli.md#import-export-and-compare-evidence).
+This command requires a provider that supports `procedure_references`. Kuna
+reports that capability as unavailable.
 
 Ghidra regex searches use Java Pattern semantics. If compiling or matching a
 pattern exhausts the engine's stack, REA returns a resource constraint and
@@ -251,13 +263,6 @@ or removed; this identity failure does not mark the Ghidra installation unavaila
 On Linux and macOS, an unreadable source reports `access_denied`; a removed or
 nonregular replacement reports `artifact_changed`. Source copying is cancellable
 and never replaces an existing private snapshot.
-
-```bash
-rea inspect-native-instruction <binary> <address> --provider ghidra
-rea resolve-native-call-targets <binary> <call-site> --provider ghidra
-rea inspect-native-data-type <binary> --type /MyStruct --provider ghidra
-rea inspect-native-data-type <binary> --address <typed-data-address> --provider ghidra
-```
 
 Ghidra bit-field components may have a `type_id` that is not a registered
 database type. When `bit_field` is present, `base_type_id` is the provider's
@@ -338,57 +343,12 @@ An `unavailable` result leaves the question open. Neither tool establishes
 runtime execution or identifies Objective-C, Swift, vtable or closure
 mechanisms from names.
 
-`batch_decompile` keeps each caller-selected symbol or address in `items[].address`.
-The separate `procedure` field reports the canonical entry and the provider's
-observed entry label. An interior address therefore remains visible without
-being mistaken for the function entry. Identity failures are reported as
-`procedure.status: "unknown"`; label failures leave a null name and `name_error`.
-Neither failure discards usable pseudocode, and names are not parsed from it.
-A provider answer without pseudocode is an error item that keeps that
-observation's own `limitations`, so a reason the provider reported for that
-entry, such as a Kuna export failure or a missing body, stays with the item.
-Null pseudocode is `capability_unavailable`; empty or non-text pseudocode is
-`unreadable_output`. Provider failures keep their typed error. Successful items
-also keep their own observation's limitations, so repeated selectors that the
-provider answered differently stay distinguishable, and an unavailable item
-keeps the provider's `pseudocode_absence` reason. The batch Evidence still
-aggregates every observation's limitations by provider and operation.
-`total` counts every requested address. When cancellation or another
-traversal-stopping failure ends the batch early, the retained partial result
-keeps the retained items, reports as `remaining` the requested addresses
-without a retained item result (including any interrupted attempt), and
-carries a limitation stating the shortfall; `succeeded + failed + remaining`
-equals `total`, and a complete batch reports `remaining: 0`. In views of
-older Evidence that omitted `remaining`, it is `null` and `total` shows the
-stored count.
-Resolved entries also appear in the composed Evidence locations. New batch
-Evidence commits the revised workflow profile; retained historical Evidence
-remains valid. This tool
-has no dedicated CLI command; the existing `decompile` command remains the
-single-procedure CLI operation.
-
-`detail: "summary"` retains the complete batch and returns only its counts,
-identities and sizes. `inspect_analysis_view` then reads rows or one body from
-the retained record, an Evidence file or a portable bundle without repeating
-decompilation: see [selected batch results](../../reference/mcp-contracts.md#selected-batch-decompile-results).
-
-`batch_decompile` is an agent-budget operation. With `detail` omitted, it
-returns the complete batch inline when it fits the
-[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
-which defaults to 32,768 compact JSON bytes. Otherwise a retaining MCP session
-that offers `inspect_analysis_view` returns the summary when it fits the budget
-and can be retained. The summary keeps the counts, identities and sizes described
-above. Its `normalized_result.parent_evidence_id` identifies the complete batch
-for the item and pseudocode pages. If the summary is withheld, follow
-`details.reported_limits.agent_budget.next` to read the complete retained batch.
-
-When retention or paging is unavailable, MCP delivers the complete batch within
-its transport limit. Select `detail: "complete"` to request the complete batch
-inline regardless of the agent result budget. The MCP transport limit still
-applies.
-
-For a batch expected to exceed the default agent result budget, select
-`detail: "summary"` on the first request:
+Use `batch_decompile` to request a small set of functions. The result keeps
+the caller-selected addresses and reports observed function entries separately.
+When the provider returns null pseudocode, the item reports
+`status: "unavailable"` and `reason: "no_pseudocode"`. See the
+[batch result contract](../../reference/mcp-contracts.md#selected-batch-decompile-results)
+for item status, identity, and retained views.
 
 ```json
 {
@@ -397,17 +357,14 @@ For a batch expected to exceed the default agent result budget, select
 }
 ```
 
-The summary comes from the same analysis. It does not reduce the number of
-requested rows or pseudocode bodies.
+The summary retains the complete batch. Smaller requests reduce provider work
+and retained memory because the workflow keeps each returned body. The
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
+controls delivery. Follow the retained parent to page individual bodies.
 
-Each batch schedules one provider read at a time, but has no shared input-count
-or aggregate retained-output allowance. It retains every requested row and full
-pseudocode body through Evidence construction. The agent result budget and the
-MCP transport response budget limit delivery. Provider work and retained batch
-state still grow with the number and size of requested bodies. Select small
-explicit batches when using this workflow.
-A general batch admission/output policy, including completed per-item facts when
-capacity is exhausted, remains unresolved.
+`remaining` counts requested items without a retained result, including an
+interrupted attempt. For current Evidence, `succeeded + failed + remaining`
+equals `total`. Older Evidence may report a null `remaining`.
 
 `decompile_all` (`rea decompile-all <target> --output <directory>`) writes one
 pseudocode file per analyzed function and returns only a manifest: counts, the
@@ -845,11 +802,27 @@ images receives the generic unsupported-format refusal, including JVM class
 files larger than the bounded admission probe. This does not identify a partial
 prefix as a validated JVM class. When the shared header fields form a plausible
 JVM version, target admission and the Mach-O image reader check complete JVM
-framing up to 16 MiB. A complete class remains
-unsupported even if its constant pool resembles a known FAT CPU declaration.
+framing up to 16 MiB. A complete JVM class does not qualify as a Mach-O
+image even if its constant pool resembles a known FAT CPU declaration.
 Above that bound, a malformed FAT interpretation remains unresolved if the
 prefix could still belong to a JVM class. A header that rules out a JVM class
 allows the reader to report a recognized FAT range error directly.
+
+To distinguish an unsupported operation from an incomplete capture,
+inspect the file before choosing a reader.
+
+```sh
+rea inspect-artifact ./Demo.class --detail complete --json
+rea inspect-jvm-members ./Demo.class --table methods --json
+```
+
+For example, a complete `Demo.class` compiled with `javac --release 8`
+can give `capability_unavailable` from `inspect-macho`. Its inventory
+reports `artifact_format: "jvm-class"` and `major_version: 52` on the root
+occurrence, and the second command lists its methods. If the file contains
+only `ca fe ba`, the CLI can instead stop at `file_format_rejected` with
+`details.file_bytes: 3`. Recover the complete file before choosing between
+the JVM and Mach-O readers.
 
 `inspect_artifact` and `extract_artifact` retain universal Mach-O slices under
 their exact `lipo` names, including 32-bit ARM implementations such as `armv7`,
@@ -945,8 +918,11 @@ allowances, and the unchanged request fails the same way.
 
 On macOS, `rea inspect-plist <path> --json` can return `target_unavailable`
 when the file is readable but cannot be decoded. For example, a file
-containing only `bplist00` has a complete binary header and no object data.
-Check the decoding message before changing the selected path. A missing or
+containing only `bplist00` or `bplist01` has a complete binary header and no
+object data. The eighth byte accepts revisions `00` and `01`; a `bplist01`
+header is normalized in copied bytes before its object table is decoded.
+Other eighth-byte values are not a binary plist signature. Check the decoding
+message before changing the selected path. A missing or
 unreadable default plist of another target reports `capability_unavailable`.
 Permission failures remain `access_denied`; output and cleanup failures retain
 their own error categories.
@@ -1838,16 +1814,12 @@ is present. A denied trace reports the `debugger-attach-denied` reason.
 
 ## Provider and verification boundaries
 
-Install a Ghidra 12.x (>=12.2) release and the 64-bit full JDK it declares, then configure REA to
-use them. Ghidra analysis supports Linux x64/arm64 and macOS x64/arm64; each installation requires
-the matching native decompiler. Experimental Windows x64 P0 admits native
-x86, x86-64, ARMNT (Thumb-2) and ARM64 PE applications and DLLs, [DOS MZ
-executables](../../providers/ghidra-dos.md), plus explicitly selected
-[raw NMOS 6502 images](../../providers/raw-binary.md#nmos-6502) with a caller-supplied load address,
-on fixed local NTFS/ReFS volumes. Other raw CPU families remain unsupported on Windows.
-The boundary uses bundled Job Object ownership, protected runtime DACLs, and
-handle-based path admission. See [Windows Ghidra P0](../../providers/windows-ghidra-p0.md) and
-[issue #527](https://github.com/morluto/rea/issues/527).
+Use the [Ghidra setup guide](../../getting-started/installation.md#ghidra)
+to select the engine and JDK. Check
+[host compatibility](../../reference/supported-targets.md#host-compatibility)
+and the [Windows Ghidra P0 boundary](../../providers/windows-ghidra-p0.md#supported-boundary)
+before choosing a platform.
+
 On Linux and macOS, `annotate_native_function` atomically edits a function name
 and entry comments in the ephemeral database, returning refreshed analysis
 without changing executable bytes. A Ghidra address inside a function selects
@@ -1976,24 +1948,12 @@ type name that exists in several categories is accepted only when every type
 of that name is equivalent; otherwise the refusal lists their category paths,
 because C text cannot select one.
 
-Ghidra's C parser cannot be cancelled, so REA bounds the text it parses. Each
-bound has a per-call parameter, and a refusal names it with its effective
-value, range and the measured need:
+Use the [C text limits](../../providers/ghidra-provider.md#c-text-for-signatures-and-type-definitions)
+to size or split a signature or a set of declarations. Both edits invalidate
+immutable snapshots. Normal close saves them in checkpoint mode and discards
+them in temporary mode. Cancelling an active edit
+[stops Ghidra without saving](../../providers/ghidra-provider.md#active-request-cancellation).
 
-| Parameter                                             | Default | Range    | Bounds                              |
-| ----------------------------------------------------- | ------: | -------- | ----------------------------------- |
-| `signature_max_utf16` (`annotate_native_function`)    |    2048 | 16..4096 | UTF-16 code units of `signature`    |
-| `declarations_max_utf16` (`define_native_data_types`) |    4096 | 16..8192 | UTF-16 code units of `declarations` |
-| `parenthesis_max_depth` (`annotate_native_function`)  |       8 | 1..12    | Parenthesis nesting in `signature`  |
-
-The maxima follow measured parse times on Ghidra 12.2: the slowest admitted
-text at the maxima took about 7 seconds (a single chain of 8192 pointer
-declarators); twice the length took 100 seconds. Each level of parentheses
-doubles the time (12 levels took 2.2 seconds). Split a larger set
-of definitions across calls. Both edits invalidate immutable analysis
-snapshots and persist exactly as names and comments do: saved on normal close
-in checkpoint mode, discarded otherwise. Cancelling an active edit stops the
-Ghidra process without saving it.
 For a before-and-after `compare_functions` in MCP, call `analyze_function`
 before and after the edit while the session remains open; the annotation Evidence
 itself is not an `analyze_function` input. If comparing after close, export the
@@ -2056,25 +2016,11 @@ rename input. Edits retain the existing namespace; other namespace-like text
 remains literal leaf-name text. A qualified name with an empty leaf is rejected
 before any comment or name is changed.
 
-- `npm run verify:ghidra`: host-native debug/stripped targets, native type layout,
-  instruction/call facts, value dependencies and process/project cleanup.
-- `npm run verify:ghidra:aarch64-jump-table`: optimized ELF and byte/halfword
-  relative tables, plus ARM64 Mach-O on an ARM64 macOS host. The `and #0xff`
-  byte-offset fixture is expected to stay unrecovered on Ghidra 12.2.
-- `npm run verify:apple-dispatch`: source-built Objective-C protocols, classes,
-  properties and categories, and Swift conformances and vtables. Each is linked
-  with legacy `LC_DYLD_INFO` and with chained fixups (and as arm64e on Apple
-  silicon), then repeated after stripping local symbols.
-- `npm run verify:native-ui`: one source-owned fixture window, successful
-  selected-window capture and actions, changed-target rejection, and cleanup.
-  Missing OS permissions fail this lane.
-- `npm run verify:native-ui:permissions`: permits a permission-denial result and
-  reports `positive_e2e: false` when capture is denied. That result verifies the
-  OS permission boundary, not successful UI capture or actions.
-
-macOS ARM64 is the real host verified during this implementation. Admission of
-macOS Intel does not claim an Intel verification run. Unsupported metadata and
-unresolved runtime/value semantics remain visible in results.
+See the [real-toolchain lanes](../../testing-lanes.md#real-toolchain-verification-lanes)
+for Ghidra and architecture fixture checks. The
+[Apple metadata and UI lanes](../../testing-lanes.md#apple-native-metadata-and-ui)
+record positive coverage separately from permission-denial checks. Check each
+lane's recorded host before applying its results to another platform.
 
 Signature inspection requests the selected architecture explicitly for identity,
 hashes, designated requirements, entitlements and runtime flags. For universal
@@ -2217,6 +2163,13 @@ app bundle refuses an `Info.plist` that may declare `CFBundleExecutable` more
 than once, because which declaration names the program is ambiguous. JSON
 sources and plists decoded through a `plutil` conversion are not checked:
 those parsers keep one value per key before REA sees the result.
+
+When two XML keys look identical, check their line endings before
+normalizing the file. For example, `rea inspect-plist file.plist --json`
+preserves both `"a\r\nb"` and `"a\nb"` in `normalized_result.value` when
+the source keys contain a literal CRLF and LF respectively. Converting
+the CRLF to LF before inspection collapses the two keys. The last
+value survives and `limitations` reports the duplicate.
 
 Known non-finite reals are reported as
 `{ "$plist_type": "real", "value": "nan" | "+infinity" | "-infinity" }`.

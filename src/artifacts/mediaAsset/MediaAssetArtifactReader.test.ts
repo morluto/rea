@@ -115,6 +115,42 @@ describe("media asset recognition", () => {
     });
   });
 
+  it.each(["O", "Og", "Ogg"])(
+    "claims an Ogg capture magic cut to %j and resolves the file as ogg-opus",
+    async (magic) => {
+      const bytes = Buffer.from(magic, "latin1");
+      expect(recognizeArtifactFormat(recognitionInput(bytes))).toMatchObject({
+        state: "recognized",
+        format: "ogg-opus",
+      });
+      const path = await write("cut-capture-magic.ogg", bytes);
+      expect(await parseBinaryTarget(path)).toMatchObject({
+        ok: true,
+        value: { format: "ogg-opus" },
+      });
+    },
+  );
+
+  it("reports an Ogg file cut inside its capture magic as truncated", async () => {
+    await expect(
+      read("ogg-opus", Buffer.from("Ogg", "latin1")),
+    ).rejects.toMatchObject({
+      parseFailure: {
+        kind: "truncated",
+        format: "ogg-opus",
+        offset: 0,
+        extent: { availableBytes: 3, requiredBytes: 27 },
+      },
+    });
+  });
+
+  it("does not claim bytes that differ inside the Ogg capture magic", () => {
+    expect(
+      recognizeArtifactFormat(recognitionInput(Buffer.from("OggX", "latin1")))
+        ?.format,
+    ).not.toBe("ogg-opus");
+  });
+
   it("reports an Ogg capture header cut before its first page as truncated", async () => {
     const bytes = Buffer.from("OggS", "latin1");
     await expect(read("ogg-opus", bytes)).rejects.toMatchObject({

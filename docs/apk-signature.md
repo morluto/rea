@@ -287,7 +287,11 @@ When `inspect-apk-signature --json` returns `unsupported_target`, check
 signature reports `truncated` with `details.field` set to `header` and the
 available and required byte counts. A ZIP with local headers but no
 end-of-central-directory record reports `malformed` with `details.format` set
-to `zip`. Retrieve a complete copy before checking the signing schemes.
+to `zip`. A central-directory offset that leaves the 16-byte block magic before
+it but fewer than the 24-byte signing block footer reports `truncated` with
+`details.field` set to `signing block footer`, the central-directory offset as
+`available_bytes`, and 24 as `required_bytes`. Retrieve a complete copy before
+checking the signing schemes.
 
 A central directory that cannot be walked or whose declared record count
 does not account for all its bytes, or a malformed signing block or signer,

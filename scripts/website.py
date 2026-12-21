@@ -682,8 +682,10 @@ def shared_blocks(root, path, source, *, templates=None, inventory=None, metadat
     links = []
     for label, destination in NAVIGATION:
         attributes = ' class="nav-start"' if destination == "get-started/" else ""
-        if route.startswith(destination):
+        if route == destination:
             attributes += ' aria-current="page"'
+        elif route.startswith(destination):
+            attributes += ' aria-current="true"'
         links.append(f'      <a href="{base}{destination}"{attributes}>{label}</a>')
     values = {
         "base": base,

@@ -46,9 +46,19 @@ this order:
 2. Otherwise `yara` on `PATH`.
 3. Otherwise `yr` on `PATH`.
 
-`PATH` is the one REA was started with. An MCP client that starts REA without
-the Homebrew directory on `PATH` needs `REA_YARA_COMMAND` set to the
-executable, for example `/opt/homebrew/bin/yr`.
+`PATH` is the one REA was started with. Use absolute directories on
+POSIX systems. REA resolves relative `PATH` entries from `/`, so a shell
+can find `./tools/yr` through `PATH=tools:$PATH` while REA cannot find that
+copy. An explicit relative command containing a slash resolves from the
+caller's working directory instead.
+
+```sh
+REA_YARA_COMMAND=./tools/yr rea inspect-yara-matches ./sample.bin --rule-paths ./packers.yar --json
+```
+
+For an MCP client that may start elsewhere, set `REA_YARA_COMMAND` to
+an absolute path such as `/opt/homebrew/bin/yr`. To restore discovery,
+unset the variable. An empty value returns `capability_unavailable`.
 
 REA chooses the implementation from the executable's file name: a file named
 `yr` (on Windows, `yr` with any extension, in any case) runs as YARA-X, and any
