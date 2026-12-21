@@ -905,6 +905,7 @@
 * **mcp:** fit tools/list pages to their actual continuation cursor ([#22361](https://github.com/morluto/rea/issues/22361)) ([bf1def5](https://github.com/morluto/rea/commit/bf1def5dedf4fa4afab6761001da7e7ba217b76c))
 * **mcp:** give JavaScript summaries a runnable retained fact query ([#21685](https://github.com/morluto/rea/issues/21685)) ([8072b9a](https://github.com/morluto/rea/commit/8072b9afc74021f5339bb2bd755fd5b661a5e98f))
 * **mcp:** identify the input contract in validation refusals ([#19646](https://github.com/morluto/rea/issues/19646)) ([c4737a1](https://github.com/morluto/rea/commit/c4737a1a9c1e2816830db04720b0bb417e5b62cb)), refs [#19639](https://github.com/morluto/rea/issues/19639)
+* **mcp:** keep defaults referenced by compact schemas ([#23134](https://github.com/morluto/rea/issues/23134)) ([18fad9e](https://github.com/morluto/rea/commit/18fad9e32b50f3e413efa5a04937bc253b6dc331))
 * **mcp:** keep RSS measurements within one procfs line and safe byte range ([#20143](https://github.com/morluto/rea/issues/20143)) ([cc51837](https://github.com/morluto/rea/commit/cc51837b6790c817d37fc7bf90f5a28be9fdc32c))
 * **mcp:** keep stdin detached when stdio closes during startup ([#19665](https://github.com/morluto/rea/issues/19665)) ([212e545](https://github.com/morluto/rea/commit/212e545e26e353c99444f7a882ff1f423b788df8))
 * **mcp:** name a capable provider in capability_unavailable recovery ([#17439](https://github.com/morluto/rea/issues/17439)) ([413e8e6](https://github.com/morluto/rea/commit/413e8e68222f6e7788c6e847cfd1fc6b1117fa68))
