@@ -18,9 +18,12 @@ const manifest = () => ({
   tcc_system: [],
   keychains: {
     search_list: ["/Users/lab/Library/Keychains/login.keychain-db"],
-    files: [{ name: "login.keychain-db", sha256: "aa" }],
+    files: [
+      { name: "./0A1B/keychain-2.db", sha256: "cc" },
+      { name: "./login.keychain-db", sha256: "aa" },
+    ],
   },
-  quarantine: [{ path: "/Applications/My App.app", value: null }],
+  quarantine: [{ path: "/Applications/My App.app", value: "0081;0;Safari;" }],
   virtiofs_mounts: [],
 });
 
@@ -35,8 +38,9 @@ const output = [
   "apple_id_accounts\t0",
   "tcc_user\tkTCCServiceAll\tagent\t2",
   "search_list\t/Users/lab/Library/Keychains/login.keychain-db",
-  "keychain_file\tlogin.keychain-db\taa",
-  "quarantine\t/Applications/My App.app\t",
+  "keychain_file\t./0A1B/keychain-2.db\tcc",
+  "keychain_file\t./login.keychain-db\taa",
+  "quarantine\t/Applications/My App.app\t0081;0;Safari;",
   "end",
   "",
 ].join("\n");

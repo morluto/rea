@@ -848,16 +848,19 @@ delete those named `rea-vm-<run id>-*`.
 
 The JSON report records the Tart version, the base name and the SHA-256 of its
 `config.json` (the base snapshot ID), the macOS build, the guest agent version,
-each restore's manifest SHA-256 and any differences. Attach the report to
-issue 381 before closing it. Each manifest holds:
+each restore's manifest SHA-256 and any differences. If the restores differ or
+an isolation check fails, the run fails and keeps `report.json`, with both full
+manifests, in the workspace directory named in the error. Attach the passing
+report to issue 381 before closing it. Each manifest holds:
 
 - macOS version, build and architecture
 - guest agent version
 - the guest user and whether it is an admin
 - the number of Apple ID accounts
 - user and system TCC rows
-- the keychain search list and keychain file hashes
-- quarantine attributes under `~/Downloads`, `~/Applications` and
+- the keychain search list and the hash of every file under
+  `~/Library/Keychains`
+- every quarantine attribute under `~/Downloads`, `~/Applications` and
   `/Applications`
 - virtiofs mounts
 

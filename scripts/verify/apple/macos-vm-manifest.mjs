@@ -41,18 +41,17 @@ tcc tcc_user "$HOME/Library/Application Support/com.apple.TCC/TCC.db"
 tcc tcc_system "/Library/Application Support/com.apple.TCC/TCC.db"
 
 /usr/bin/security list-keychains -d user | /usr/bin/sed 's/^ *"//; s/"$//' | rows search_list
-for f in "$HOME"/Library/Keychains/*(.N); do
-  sha=$(/usr/bin/shasum -a 256 -- "$f" | /usr/bin/cut -d' ' -f1)
-  row keychain_file "$f:t$tab$sha"
+keychains="$HOME/Library/Keychains"
+(cd "$keychains" && /usr/bin/find . -type f) | LC_ALL=C /usr/bin/sort | while IFS= read -r f; do
+  sha=$(/usr/bin/shasum -a 256 -- "$keychains/$f" | /usr/bin/cut -d' ' -f1)
+  row keychain_file "$f$tab$sha"
 done
 
 for d in "$HOME/Downloads" "$HOME/Applications" /Applications; do
-  if [ -d "$d" ]; then /usr/bin/find "$d" -mindepth 1 -maxdepth 2; fi
+  if [ -d "$d" ]; then /usr/bin/find "$d" -xattrname com.apple.quarantine; fi
 done | LC_ALL=C /usr/bin/sort | while IFS= read -r p; do
-  if v=$(/usr/bin/xattr -s -p com.apple.quarantine "$p" 2>&1); then q=$v
-  elif [[ $v == *"No such xattr"* ]]; then q=
-  else fail "cannot read quarantine of $p: $v"; fi
-  row quarantine "$p$tab$q"
+  value=$(/usr/bin/xattr -s -p com.apple.quarantine "$p") || fail "cannot read quarantine of $p"
+  row quarantine "$p$tab$value"
 done
 
 /sbin/mount | /usr/bin/awk -v t="$tab" '/virtiofs/ { print "virtiofs" t $0 }'
@@ -140,7 +139,7 @@ export const parseGuestManifest = (stdout) => {
     },
     quarantine: exactly("quarantine", 2).map(([path, value]) => ({
       path,
-      value: value === "" ? null : value,
+      value,
     })),
     virtiofs_mounts: exactly("virtiofs", 1).map(([mount]) => mount),
   };

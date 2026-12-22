@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
+import { writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -128,13 +129,10 @@ try {
     ),
   );
   const restores = [await restore(1), await restore(2)];
-  for (const { manifest } of restores) assertIsolation(manifest);
   const differences = manifestDifferences(
     comparableManifest(restores[0].manifest),
     comparableManifest(restores[1].manifest),
   );
-  if (differences.length > 0)
-    throw new Error(`Restores differ at: ${differences.join(", ")}`);
   const { macos, guest_agent_version } = restores[0].manifest;
   report = {
     tart_version: tartVersion,
@@ -147,6 +145,17 @@ try {
     })),
     differences,
   };
+  await writeFile(
+    join(fixture.path, "report.json"),
+    JSON.stringify(
+      { ...report, manifests: restores.map(({ manifest }) => manifest) },
+      null,
+      2,
+    ),
+  );
+  for (const { manifest } of restores) assertIsolation(manifest);
+  if (differences.length > 0)
+    throw new Error(`Restores differ at: ${differences.join(", ")}`);
 } catch (cause) {
   primaryFailure = cause;
 }
