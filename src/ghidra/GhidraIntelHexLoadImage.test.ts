@@ -414,7 +414,7 @@ it("names the first failed check with both sides of the comparison", () => {
       backing: "decoded-regions",
       limits: { ghidraStartupTimeoutMs: 1_000 },
       programName: undefined,
-      source: "source-import",
+      source: "fresh-import",
     },
   );
   expect(projected).toMatchObject({
