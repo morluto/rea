@@ -35,6 +35,18 @@ import {
   compareScreenshotRegions,
 } from "./screenshotRegionDiff.js";
 
+type PngField = "before" | "after" | "image";
+
+export class InvalidPngError extends TypeError {
+  constructor(
+    readonly field: PngField,
+    message: string,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+  }
+}
+
 interface DecodedPng {
   readonly width: number;
   readonly height: number;
@@ -42,6 +54,7 @@ interface DecodedPng {
 }
 
 interface ParsedPng {
+  readonly field: PngField;
   readonly bytes: Buffer;
   readonly width: number;
   readonly height: number;
@@ -176,11 +189,12 @@ export const isOneColourPng = (dataBase64: string): boolean | undefined => {
 
 const parsePng = (
   artifact: Pick<WebScreenshotArtifact, "data_base64">,
-  field: "before" | "after" | "image",
+  field: PngField,
 ): ParsedPng => {
+  const invalid = (message: string) => new InvalidPngError(field, message);
   const bytes = decodeCanonicalBase64(artifact.data_base64);
   if (bytes === undefined || !hasPngSignature(bytes))
-    throw new TypeError("Invalid PNG signature");
+    throw invalid("Invalid PNG signature");
   const readChunk = createPngChunkReader(bytes);
   let offset = 8;
   let header: PngIhdrFacts | undefined;
@@ -194,21 +208,20 @@ const parsePng = (
   let unsupportedReason: string | undefined;
   while (offset < bytes.length) {
     const chunk = readChunk(offset);
-    if (!chunk.ok) throw new TypeError(chunk.error);
+    if (!chunk.ok) throw invalid(chunk.error);
     const { type, data, nextOffset } = chunk.value;
     const length = data.length;
     if (type !== "IDAT" && compressed.length > 0) imageDataEnded = true;
     if (type === "IHDR") {
       if (offset !== 8 || header !== undefined)
-        throw new TypeError("Invalid PNG header order");
+        throw invalid("Invalid PNG header order");
       const parsed = readPngIhdrFacts(data);
-      if (!parsed.ok) throw new TypeError(parsed.error);
+      if (!parsed.ok) throw invalid(parsed.error);
       header = parsed.value;
-    } else if (header === undefined)
-      throw new TypeError("Invalid PNG header order");
+    } else if (header === undefined) throw invalid("Invalid PNG header order");
     else if (type === "tRNS") {
       if (sawTransparency || compressed.length > 0)
-        throw new TypeError("Invalid PNG transparency order");
+        throw invalid("Invalid PNG transparency order");
       sawTransparency = true;
       if (header.colorType === 2 && data.length === 6) {
         const sampleMask = (1 << header.bitDepth) - 1;
@@ -228,7 +241,7 @@ const parsePng = (
         unsupportedReason ??=
           "PNG transparency for this color type is not supported.";
       } else {
-        throw new TypeError("Unsupported PNG transparency");
+        throw invalid("Unsupported PNG transparency");
       }
     } else if (type === "PLTE") {
       if (
@@ -243,15 +256,15 @@ const parsePng = (
           header.colorType !== 3 &&
           header.colorType !== 6)
       )
-        throw new TypeError("Invalid PNG palette");
+        throw invalid("Invalid PNG palette");
       sawPalette = true;
       paletteEntries = length / 3;
     } else if (type === "IDAT") {
-      if (imageDataEnded) throw new TypeError("Nonconsecutive PNG image data");
+      if (imageDataEnded) throw invalid("Nonconsecutive PNG image data");
       compressed.push(data);
     } else if (type === "IEND") {
       if (length !== 0 || nextOffset !== bytes.length)
-        throw new TypeError("Invalid PNG end chunk");
+        throw invalid("Invalid PNG end chunk");
       sawEnd = true;
       break;
     } else if (/^[A-Z]/u.test(type)) {
@@ -260,9 +273,9 @@ const parsePng = (
     offset = nextOffset;
   }
   if (header === undefined || !sawEnd || compressed.length === 0)
-    throw new TypeError("Incomplete PNG");
+    throw invalid("Incomplete PNG");
   if (header.colorType === 3 && !sawPalette)
-    throw new TypeError("Missing PNG palette");
+    throw invalid("Missing PNG palette");
   if (unsupportedReason !== undefined)
     throw unsupportedTarget(
       "compare_web_screenshots",
@@ -286,6 +299,7 @@ const parsePng = (
   const expectedRawBytes =
     (BigInt(header.width) * BigInt(channels) + 1n) * BigInt(header.height);
   return {
+    field,
     bytes,
     width: header.width,
     height: header.height,
@@ -305,13 +319,14 @@ const decodePng = (
   const compressed = Buffer.isBuffer(plan.compressed)
     ? plan.compressed
     : Buffer.concat(plan.compressed);
-  const raw = inflatePng(compressed, expected + 1);
-  if (raw.byteLength !== expected) throw new TypeError("Unexpected PNG size");
+  const raw = inflatePng(compressed, expected + 1, plan.field);
+  if (raw.byteLength !== expected)
+    throw new InvalidPngError(plan.field, "Unexpected PNG size");
   const samples =
     plan.channels === 4 && lifetime === "retained"
       ? Buffer.alloc(Number(plan.rgbaBytes))
       : raw.subarray(0, raw.length - plan.height);
-  unfilter(raw, samples, plan.width, plan.height, plan.channels);
+  unfilter(raw, samples, plan);
   return {
     width: plan.width,
     height: plan.height,
@@ -455,7 +470,11 @@ const pngWorkingMemoryError = (
     ),
   );
 
-const inflatePng = (compressed: Buffer, maxOutputLength: number): Buffer => {
+const inflatePng = (
+  compressed: Buffer,
+  maxOutputLength: number,
+  field: PngField,
+): Buffer => {
   try {
     return inflateSync(compressed, {
       maxOutputLength,
@@ -470,7 +489,7 @@ const inflatePng = (compressed: Buffer, maxOutputLength: number): Buffer => {
         cause.code === "Z_NEED_DICT" ||
         cause.code === "ERR_BUFFER_TOO_LARGE")
     )
-      throw new TypeError("Invalid PNG image data", { cause });
+      throw new InvalidPngError(field, "Invalid PNG image data", { cause });
     throw cause;
   }
 };
@@ -478,9 +497,12 @@ const inflatePng = (compressed: Buffer, maxOutputLength: number): Buffer => {
 const unfilter = (
   raw: Buffer,
   decoded: Buffer,
-  width: number,
-  height: number,
-  channels: number,
+  {
+    field,
+    width,
+    height,
+    channels,
+  }: Pick<ParsedPng, "field" | "width" | "height" | "channels">,
 ): void => {
   const rowBytes = width * channels;
   for (let row = 0; row < height; row += 1) {
@@ -543,7 +565,7 @@ const unfilter = (
         }
         break;
       default:
-        throw new TypeError("Unsupported PNG filter");
+        throw new InvalidPngError(field, "Unsupported PNG filter");
     }
   }
 };

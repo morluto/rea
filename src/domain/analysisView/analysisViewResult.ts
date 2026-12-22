@@ -1,14 +1,10 @@
 import { artifactComparisonPageViewResultSchema } from "./artifactComparisonView.js";
 import { bundleComparisonPageViewResultSchema } from "./bundleComparisonView.js";
 import { nativeInventoryOperationSchema } from "../native/nativeInventory.js";
-import {
-  NATIVE_INVENTORY_OPERATIONS,
-  NATIVE_OBSERVATION_OPERATIONS,
-  type NativeObservationOperation,
-} from "../native/nativeOperations.js";
+import type { NativeObservationOperation } from "../native/nativeOperations.js";
 import { z } from "zod";
 import { fileStringsPageViewResultSchema } from "./summarySchemas/fileStringsSummarySchema.js";
-import type { RetainedViewOperationName } from "./retainedViewOperations.js";
+import { SHARED_VIEW_PARENT_OPERATIONS } from "./retainedViewOperations.js";
 import { retainedSummaryViewResultSchema } from "./retainedSummaryViewResults.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
 import { digestSchema, prefixedDigestSchema } from "../digests.js";
@@ -246,66 +242,7 @@ import {
 
 const viewResultBase = {
   ...viewResultBaseFields,
-  parent_operation: z.enum([
-    "trace_web_source_location",
-    "inspect_python_pyc",
-    "inspect_deb_package",
-    "inspect_sqlite_database",
-    "inspect_nuget_nupkg",
-    "inspect_python_wheel",
-    "inspect_vsix_package",
-    "inspect_baml",
-    "inspect_uniffi_library",
-    "recover_protobuf_descriptors",
-    "inventory_managed_features",
-    "inspect_oci_image_layout",
-    "inspect_erlang_beam",
-    "inspect_devicetree",
-    "inspect_esp_nvs",
-    "inspect_firmware_mmio",
-    "inspect_firmware_vector_table",
-    "inspect_labview_artifact",
-    "inspect_byte_entropy",
-    "inspect_native_exports",
-    "inspect_pe_imports",
-    "inspect_pe_resources",
-    "inspect_elf_dependencies",
-    "inspect_binary_layout",
-    "inspect_go_binary",
-    "gdb_console",
-    "frida_session_status",
-    "inspect_with_objdump",
-    "inspect_desktop_application",
-    "analyze_javascript_application",
-    "analyze_web_bundle",
-    "analyze_function",
-    "procedure_pseudo_code",
-    "inspect_artifact",
-    "inventory_artifact",
-    "inspect_wasm_artifact",
-    "inspect_macho",
-    "decode_interface_builder",
-    "inspect_evm_interface",
-    "inspect_managed_artifact",
-    "inspect_managed_members",
-    "inspect_web_network_capture",
-    "inspect_android_package",
-    "inspect_android_class",
-    "inspect_android_method",
-    "inspect_android_jni_bindings",
-    "inspect_pcap_capture",
-    "inspect_dart_aot",
-    "inspect_il2cpp_metadata",
-    "inspect_model_artifact",
-    "inspect_gpu_code_objects",
-    ...NATIVE_INVENTORY_OPERATIONS,
-    ...NATIVE_OBSERVATION_OPERATIONS,
-    "trace_native_values",
-    "match_native_functions",
-    "procedure_references",
-    "inspect_evtx_archive",
-    "inspect_file_strings",
-  ] as const satisfies readonly RetainedViewOperationName[]),
+  parent_operation: z.enum(SHARED_VIEW_PARENT_OPERATIONS),
 } as const;
 
 const nativeObservationPageFor = <Operation extends NativeObservationOperation>(

@@ -686,7 +686,7 @@ const assertScreenshotPngFailures = async (client: Client): Promise<void> => {
   const malformed = await client.callTool({
     name: "compare_web_screenshots",
     arguments: {
-      before: malformedArtifact,
+      before: singlePixelScreenshot([10, 20, 30]),
       after: malformedArtifact,
     },
   });
@@ -696,7 +696,13 @@ const assertScreenshotPngFailures = async (client: Client): Promise<void> => {
       category: "invalid_input",
       details: {
         operation: "compare_web_screenshots",
-        issues: [{ path: [], reason: "invalid_format" }],
+        issues: [
+          {
+            path: ["after", "data_base64"],
+            reason: "invalid_format",
+            message: "Invalid PNG image data",
+          },
+        ],
       },
     },
   });

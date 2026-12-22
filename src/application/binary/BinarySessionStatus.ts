@@ -28,7 +28,10 @@ import type {
   SessionProviderRouter,
 } from "./SessionProviderRouter.js";
 import { compareUnicodeCodePoints } from "../../domain/unicodeCodePointOrder.js";
-import type { BinarySessionDetail } from "../../contracts/sessionStatusContract.js";
+import type {
+  BinarySessionDetail,
+  ProviderSessionReset,
+} from "../../contracts/sessionStatusContract.js";
 import type { AnalysisCleanupRetry } from "../../domain/analysisErrorRecovery.js";
 import type { ProviderSelectionRejection } from "../../domain/providerSelectionError.js";
 
@@ -50,6 +53,7 @@ interface BinarySessionStatusInput extends BinarySessionStatusOptions {
     { readonly reason: string }
   >;
   readonly runId: string | undefined;
+  readonly sessionResets: readonly ProviderSessionReset[];
   readonly runtimeLineageSnapshots: readonly ProviderRuntimeLineageSnapshot[];
   readonly requestActivitySnapshots: readonly ProviderRequestActivitySnapshot[];
   readonly providerOperationHealth?: ProviderOperationHealth | null;
@@ -90,6 +94,7 @@ export const binarySessionStatus = async ({
   router,
   runtimeUnavailability,
   runId,
+  sessionResets,
   runtimeLineageSnapshots,
   requestActivitySnapshots,
   providerOperationHealth,
@@ -187,6 +192,9 @@ export const binarySessionStatus = async ({
         ? null
         : {
             run_id: runId,
+            ...(sessionResets.length === 0
+              ? {}
+              : { provider_session_resets: [...sessionResets] }),
             process_lineage: processLineageStatus(runtimeLineageSnapshots),
           },
     analysis_activity: requestActivityStatus(requestActivitySnapshots),

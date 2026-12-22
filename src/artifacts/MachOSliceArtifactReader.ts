@@ -30,7 +30,9 @@ import {
   readMachoImage,
   type ReadAt,
 } from "../domain/apple/machoLoadCommandReader.js";
-import { fatUnaccountedBytes } from "../domain/apple/machoContainer.js";
+import { fatByteAccounting } from "../domain/apple/machoContainer.js";
+import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
+import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import type { ArtifactIntegrityPolicyName } from "../domain/artifactIntegrityPolicy.js";
@@ -42,7 +44,9 @@ import {
 } from "../domain/apple/lipo.js";
 import { RetryableClose } from "../kernel/RetryableClose.js";
 
-type FatPlacedSlice = Parameters<typeof fatUnaccountedBytes>[2][number];
+type FatPlacedSlice = Parameters<typeof fatByteAccounting>[2][number];
+
+const PADDING_SCAN_CHUNK_BYTES = 64 * 1024;
 
 const alignmentExponent = (alignment: number | null): number | null => {
   if (alignment === null || alignment <= 0) return null;
@@ -73,6 +77,7 @@ export class MachOSliceArtifactReader implements ArtifactReader {
     ),
     source?: StableRegularFileDescriptor,
     private readonly integrity: ArtifactIntegrityPolicyName = "fail",
+    private readonly expandedBytes?: number,
   ) {
     this.#source = new ArtifactFileSource(path, "Universal Mach-O", source);
   }
@@ -292,15 +297,17 @@ export class MachOSliceArtifactReader implements ArtifactReader {
           reported === undefined ? [] : lipoRowEvidence(reported),
         );
       }
-      this.#recordUnaccountedBytes(
+      await this.#recordUnaccountedBytes({
+        handle: source.handle,
+        signal,
         tableEnd,
         fileSize,
-        [...slices, ...hiddenSlices].map((slice) => ({
+        slices: [...slices, ...hiddenSlices].map((slice) => ({
           offset: slice.slice_offset,
           size: slice.slice_size,
           alignmentExponent: slice.fat_alignment_exponent,
         })),
-      );
+      });
       return;
     }
     if (disagreements.length > 0)
@@ -351,16 +358,72 @@ export class MachOSliceArtifactReader implements ArtifactReader {
         ...lipoCpuSourceLimitations(architecture),
       ]);
     }
-    this.#recordUnaccountedBytes(tableEnd, fileSize, placed);
+    await this.#recordUnaccountedBytes({
+      handle: source.handle,
+      signal,
+      tableEnd,
+      fileSize,
+      slices: placed,
+    });
   }
 
-  #recordUnaccountedBytes(
-    tableEnd: number | undefined,
-    fileSize: number,
-    slices: readonly FatPlacedSlice[],
-  ): void {
-    const unaccounted = fatUnaccountedBytes(tableEnd, fileSize, slices);
-    if (tableEnd !== undefined && unaccounted.firstOffset === null) return;
+  async #recordUnaccountedBytes(input: {
+    readonly handle: FileHandle;
+    readonly signal: AbortSignal | undefined;
+    readonly tableEnd: number | undefined;
+    readonly fileSize: number;
+    readonly slices: readonly FatPlacedSlice[];
+  }): Promise<void> {
+    const { handle, signal, tableEnd, fileSize, slices } = input;
+    const { unaccounted, padding } = fatByteAccounting(
+      tableEnd,
+      fileSize,
+      slices,
+    );
+    const read = createExactArtifactRead(
+      "mach-o-universal",
+      handle,
+      fileSize,
+      signal,
+    );
+    let remainingScan =
+      this.expandedBytes ?? artifactExpansionBudgetBytes(fileSize);
+    let nonzeroBytes = 0;
+    let firstNonzero: number | undefined;
+    let uncheckedBytes = 0;
+    let firstUnchecked: number | undefined;
+    for (const range of padding) {
+      let cursor = range.offset;
+      const end = cursor + range.size;
+      while (cursor < end && remainingScan > 0) {
+        const chunk = await read(
+          cursor,
+          Math.min(end - cursor, remainingScan, PADDING_SCAN_CHUNK_BYTES),
+        );
+        this.#assertOpen(signal);
+        for (let index = 0; index < chunk.length; index += 1) {
+          if (chunk[index] !== 0) {
+            nonzeroBytes += 1;
+            firstNonzero ??= cursor + index;
+          }
+        }
+        cursor += chunk.length;
+        remainingScan -= chunk.length;
+      }
+      if (cursor < end) {
+        uncheckedBytes += end - cursor;
+        firstUnchecked ??= cursor;
+      }
+    }
+    await this.#source.readSelectedPath();
+    this.#assertOpen(signal);
+    if (
+      tableEnd !== undefined &&
+      unaccounted.firstOffset === null &&
+      nonzeroBytes === 0 &&
+      uncheckedBytes === 0
+    )
+      return;
     const limitations = [...this.#coverage.limitations];
     if (tableEnd === undefined)
       limitations.push(
@@ -369,6 +432,14 @@ export class MachOSliceArtifactReader implements ArtifactReader {
     if (unaccounted.firstOffset !== null)
       limitations.push(
         `${String(unaccounted.bytes)} byte(s) in ${String(unaccounted.ranges)} range(s), the first at offset ${String(unaccounted.firstOffset)}, lie outside the FAT table, every slice and its alignment padding and were not exposed as entries.`,
+      );
+    if (nonzeroBytes > 0)
+      limitations.push(
+        `${String(nonzeroBytes)} nonzero byte(s) in Mach-O FAT alignment padding, the first at offset ${String(firstNonzero)}, were not exposed as entries.`,
+      );
+    if (uncheckedBytes > 0)
+      limitations.push(
+        `${String(uncheckedBytes)} byte(s) of Mach-O FAT alignment padding, the first at offset ${String(firstUnchecked)}, were not checked because the optional scan exhausted artifact_limits.expanded_bytes.`,
       );
     this.#coverage = { status: "unknown", limitations };
   }

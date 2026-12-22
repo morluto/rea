@@ -148,8 +148,13 @@ jobs:
         run: |
           npm run build:cached
           npm pack --ignore-scripts --json --pack-destination "${RUNNER_TEMP}" > "${RUNNER_TEMP}/rea-core-pack.json"
-          core_package_name=$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))[0].filename' "${RUNNER_TEMP}/rea-core-pack.json")
-          npm install --prefix "${RUNNER_TEMP}/rea-core-installed" --ignore-scripts --no-fund --no-audit "${RUNNER_TEMP}/${core_package_name}"
+          core_tarball=$(node -e '
+            const [pack, ...extra] = require(process.argv[1]);
+            if (extra.length || pack?.name !== "rea-agents" || !pack.filename)
+              throw new Error("Expected one packed rea-agents archive");
+            process.stdout.write(pack.filename);
+          ' "${RUNNER_TEMP}/rea-core-pack.json")
+          npm install --prefix "${RUNNER_TEMP}/rea-core-installed" --ignore-scripts --no-fund --no-audit "rea-agents@${RUNNER_TEMP}/${core_tarball}"
       - name: Verify installed CLI and MCP against the source-owned recording
         shell: bash
         run: node scripts/verify-recorded-crash.mjs "${RUNNER_TEMP}/rea-core-installed/node_modules/rea-agents/scripts/rea.mjs"
