@@ -38,6 +38,11 @@ function initializeGuideSearch() {
       .replaceAll(/[‘’]/g, "'")
       .replaceAll(/«\s?|\s?»|[“”„「」]/gu, '"')
       .toLocaleLowerCase(locale());
+    if (/^el(?:-|$)/i.test(locale()))
+      return normalized
+        .normalize("NFD")
+        .replaceAll(/[\u0300-\u036f]/gu, "")
+        .replaceAll("ς", "σ");
     return /^ru(?:-|$)/i.test(locale())
       ? normalized.replaceAll("ё", "е")
       : normalized;

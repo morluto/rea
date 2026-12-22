@@ -97,12 +97,13 @@ server; older servers keep the complete request after schema discovery.
 
 ## Interpret the result
 
-- **`flutter_detected`** is true when any `lib/<abi>/libapp.so` exists.
-  If `identify-flutter-build` returns `false`, check `normalized_result.abis`.
-  An APK with neither library returns an empty list and complete coverage.
-  An APK with only `lib/x86_64/libflutter.so` still returns `false`, but
-  coverage is partial. The `x86_64` entry retains the engine digest under
-  `libflutter.sha256`.
+- **`flutter_detected`** is true when any `lib/<abi>/libapp.so` or
+  `lib/<abi>/libflutter.so` exists. An APK with neither library returns `false`,
+  an empty `normalized_result.abis` list and complete coverage. A debug (JIT)
+  build ships `libflutter.so` without `libapp.so`: it returns `true` with partial
+  coverage, each of its ABIs reports `libapp.present: false` and retains the
+  engine digest under `libflutter.sha256`, and the limitations state that no
+  AOT payload was found.
 - **`snapshot_hash`** is the Dart build hash observed 20 bytes after the
   snapshot magic (`f5 f5 dc dc`) inside `libapp.so`. Identification scans
   byte patterns, while AOT inspection reads headers at the exported data boundaries.
