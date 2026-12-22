@@ -301,19 +301,22 @@ const projectPrimarySessionError = (
     failure.kind === "admission" &&
     failure.cause instanceof GhidraAdmissionError &&
     failure.cause.code === "decoded_map_mismatch"
-  )
+  ) {
+    const { check = "unavailable", ...comparison } = failure.cause.detail ?? {};
     return new ProviderAdapterError("ghidra", operation, {
       ...context,
       diagnostics: {
         ...failure.diagnostics,
         reason: failure.cause.code,
-        failed_check: failure.cause.detail?.check ?? "unavailable",
+        failed_check: check,
+        ...comparison,
       },
       userMessage:
         "Ghidra's memory map does not match the selected Intel HEX program. REA stopped startup before returning native results.",
       remediationAction:
-        "Omit the format and load fields to inspect the original Intel HEX regions. Compare their addresses and digests with the source. Resolve any cleanup problem before reopening.",
+        "Compare expected with observed in diagnostics. To list the original regions, reopen the file with open_binary and only its path, then run inspect_artifact. Resolve any cleanup problem before reopening.",
     });
+  }
   // A well-formed address that lacks one exact source offset keeps the
   // bridge's reason and the caller's exact spelling, not schema advice.
   const fileOffset = isGhidraRemoteFailure(failure)

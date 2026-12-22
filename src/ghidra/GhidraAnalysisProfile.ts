@@ -153,14 +153,14 @@ export const ghidraIntelHexUnsupportedReason = (
 ): string | null => {
   if (target.format !== "intel-hex-program") return null;
   if (platform !== "linux")
-    return "Ghidra opens Intel HEX programs on Linux. Omit the load fields and format to inspect the original file.";
+    return "Ghidra opens Intel HEX programs on Linux. To inspect the original file, use open_binary with only its path, then inspect_artifact.";
   if (target.intelHex.regions.length > INTEL_HEX_PROGRAM_MAX_REGIONS)
     return (
       "Ghidra supports up to " +
       String(INTEL_HEX_PROGRAM_MAX_REGIONS) +
       " initialized regions for Intel HEX programs. The file has " +
       target.intelHex.regions.length +
-      ". Omit the load fields and format to inspect every region."
+      ". To inspect every region, use open_binary with only the path, then inspect_artifact."
     );
   return null;
 };

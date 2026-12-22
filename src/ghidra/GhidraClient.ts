@@ -1,6 +1,9 @@
 import { GhidraAdmissionError } from "./GhidraAdmissionError.js";
 import { prepareGhidraIntelHexSnapshot } from "./GhidraIntelHexSnapshot.js";
-import { attestGhidraIntelHexLoadImage } from "./GhidraIntelHexLoadImage.js";
+import {
+  attestGhidraIntelHexLoadImage,
+  decodedMapMismatch,
+} from "./GhidraIntelHexLoadImage.js";
 import { parseGhidraInventoryResult } from "./GhidraInventoryValues.js";
 import {
   ghidraAsciiLiteralCandidate,
@@ -1491,13 +1494,10 @@ export class GhidraClient {
           this.#failure(
             "admission",
             "Ghidra's memory map does not match the selected Intel HEX program",
-            new GhidraAdmissionError("decoded_map_mismatch", {
-              check:
-                verified.ok && "checks" in verified.value
-                  ? (verified.value.checks.find((item) => !item.matched)
-                      ?.name ?? "observations")
-                  : "unrepresentable",
-            }),
+            new GhidraAdmissionError(
+              "decoded_map_mismatch",
+              decodedMapMismatch(verified),
+            ),
           ),
           deadline,
         );

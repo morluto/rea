@@ -95,7 +95,7 @@ public final class ReaGhidraPrepareIntelHex extends HeadlessScript {
             var context = currentProgram.getProgramContext();
             context.setValue(mode, reset, reset, BigInteger.ONE);
             addEntryPoint(reset);
-            if (!disassemble(reset) || createFunction(reset, "entry") == null) {
+            if (!disassemble(reset) || createFunction(reset, null) == null) {
                 throw new IllegalStateException("Intel HEX Reset at " + reset + " cannot be decoded as a function");
             }
             AddressIterator entries = currentProgram.getSymbolTable().getExternalEntryPointIterator();

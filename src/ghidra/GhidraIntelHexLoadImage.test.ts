@@ -10,8 +10,15 @@ import { intelHexRecord } from "../domain/firmware/hexRecords.fixture.js";
 import { createHexRecordDecoder } from "../domain/firmware/hexRecords.js";
 import { planIntelHexProgram } from "../domain/firmware/intelHexProgram.js";
 import type { NativeLoadImageObservation } from "../domain/native/nativeLoadImage.js";
-import { attestGhidraIntelHexLoadImage } from "./GhidraIntelHexLoadImage.js";
+import { err } from "../domain/result.js";
+import {
+  attestGhidraIntelHexLoadImage,
+  decodedMapMismatch,
+} from "./GhidraIntelHexLoadImage.js";
+import { GhidraAdmissionError } from "./GhidraAdmissionError.js";
 import { attestGhidraNativeLoadImage } from "./GhidraLoadImageAttest.js";
+import { GhidraSessionError } from "./GhidraSessionError.js";
+import { projectSessionError } from "./GhidraSessionErrorProjection.js";
 
 type Mapping = NativeLoadImageObservation["mappings"][number];
 const table = Buffer.from("00020020910a0008", "hex");
@@ -100,7 +107,6 @@ const fixture = (source = carrier) => {
         length: 2,
         sha256: sha256(code),
       }),
-      { ...scratchRam },
       mapping({
         start: "0x8000a80",
         end: "0x8000a87",
@@ -119,6 +125,17 @@ const fixture = (source = carrier) => {
   };
   return { target, measured };
 };
+
+const withStarts = (
+  starts: readonly (readonly [type: number, data: readonly number[]])[],
+) =>
+  Buffer.from(
+    [
+      ...carrier.toString().split("\n").slice(0, -1),
+      ...starts.map(([type, data]) => intelHexRecord(type, 0, [...data])),
+      intelHexRecord(1, 0),
+    ].join("\n"),
+  );
 
 it("attests the sparse image through inspection and pages contributing HEX lines", async () => {
   const { target, measured } = fixture();
@@ -261,13 +278,17 @@ it.each<[string, (observation: NativeLoadImageObservation) => void]>([
   [
     "decoded_region_mapping",
     (o) => {
-      o.mappings[1]!.initialized = true;
+      o.mappings.push({ ...scratchRam });
     },
   ],
   [
     "decoded_region_mapping",
     (o) => {
-      Object.assign(o.mappings[1]!, { start: "0x8000a86", end: "0x8000a89" });
+      o.mappings.push({
+        ...scratchRam,
+        start: "0x8000a88",
+        end: "0x8000a8b",
+      });
     },
   ],
   [
@@ -320,21 +341,13 @@ it("records offset disclosure as a mismatch without retaining the packed offset"
 });
 
 it.each([
-  { start: [8, 0, 0x0a, 0x80], names: "0x8000a80" },
-  { start: [8, 0, 0x0a, 0x91], names: undefined },
-  { start: undefined, names: undefined },
-])(
+  { starts: [[5, [8, 0, 0x0a, 0x80]]], names: ["0x8000a80"] },
+  { starts: [[5, [8, 0, 0x0a, 0x91]]], names: [] },
+  { starts: [], names: [] },
+] as const)(
   "reports a declared start only when it names the vector table (%o)",
-  ({ start, names }) => {
-    const { target, measured } = fixture(
-      Buffer.from(
-        [
-          ...carrier.toString().split("\n").slice(0, -1),
-          ...(start === undefined ? [] : [intelHexRecord(5, 0, start)]),
-          intelHexRecord(1, 0),
-        ].join("\n"),
-      ),
-    );
+  ({ starts, names }) => {
+    const { target, measured } = fixture(withStarts(starts));
     const result = attestGhidraIntelHexLoadImage(target, measured);
     if (!result.ok) throw new Error(result.error);
     expect(result.value).toMatchObject({
@@ -344,9 +357,80 @@ it.each([
     const reported = result.value.limitations.filter((line) =>
       line.includes("declares its start"),
     );
-    expect(reported).toHaveLength(names === undefined ? 0 : 1);
-    if (names === undefined) return;
-    expect(reported[0]).toContain(names);
-    expect(reported[0]).toContain("0x8000a90");
+    expect(reported).toHaveLength(names.length);
+    for (const [index, name] of names.entries()) {
+      expect(reported[index]).toContain(name);
+      expect(reported[index]).toContain("0x8000a90");
+    }
   },
 );
+
+it("reports each start record that names the vector table", () => {
+  const { target, measured } = fixture();
+  const result = attestGhidraIntelHexLoadImage(
+    {
+      ...target,
+      intelHex: {
+        ...target.intelHex,
+        declaredStart: 0xa80,
+        declaredStartSegment: { cs: 0x080, ip: 0x280, line: 2 },
+        selection: { ...target.intelHex.selection, vectorAddress: 0xa80 },
+      },
+    },
+    measured,
+  );
+  if (!result.ok) throw new Error(result.error);
+  expect(
+    result.value.limitations.filter((line) =>
+      line.includes("declares its start"),
+    ),
+  ).toEqual([
+    expect.stringContaining("start as 0xa80"),
+    expect.stringContaining("start as CS:IP 0080:0280"),
+  ]);
+});
+
+it("names the first failed check with both sides of the comparison", () => {
+  const { target, measured } = fixture();
+  measured.mappings[0]!.sha256 = sha256(table);
+  const mismatch = decodedMapMismatch(
+    attestGhidraIntelHexLoadImage(target, measured),
+  );
+  expect(mismatch).toMatchObject({
+    check: "decoded_region_mapping",
+    address: "0x8000a90",
+  });
+  expect(mismatch.expected).toContain(sha256(code));
+  expect(mismatch.observed).toContain(sha256(table));
+  const projected = projectSessionError(
+    "health",
+    GhidraSessionError.create(
+      "admission",
+      "mismatch",
+      {},
+      { cause: new GhidraAdmissionError("decoded_map_mismatch", mismatch) },
+    ),
+    {
+      backing: "decoded-regions",
+      limits: { ghidraStartupTimeoutMs: 1_000 },
+      programName: undefined,
+      source: "source-import",
+    },
+  );
+  expect(projected).toMatchObject({
+    diagnostics: {
+      reason: "decoded_map_mismatch",
+      failed_check: "decoded_region_mapping",
+      address: "0x8000a90",
+      expected: mismatch.expected,
+      observed: mismatch.observed,
+    },
+    remediationAction: expect.stringMatching(
+      /open_binary and only its path, then run inspect_artifact/u,
+    ),
+  });
+  expect(decodedMapMismatch(err("unusable"))).toEqual({
+    check: "unrepresentable",
+    observed: "unusable",
+  });
+});

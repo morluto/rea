@@ -134,8 +134,8 @@ rea inspect-native-load-image ./firmware.hex \
   --provider ghidra --detail complete --json
 ```
 
-Check that `status` is `verified`. If the checks disagree, inspect the failed
-checks before following any calls. Compare `vector_table.reset_vector`, the
+REA opens the program only when Ghidra's memory map matches the file. A refusal
+names the first failed check with its expected and observed values. Compare `vector_table.reset_vector`, the
 word stored in the file, with `entry.address`, the first instruction of
 Reset. The low bit of the stored word identifies Thumb mode. For example,
 `0x08015001` gives the instruction address `0x8015000`.

@@ -5,7 +5,6 @@ import {
   armSlotMinimumBytes,
 } from "../domain/firmware/armMProfileVectorWords.js";
 import { declaredStartRole } from "../domain/firmware/intelHexProgram.js";
-import { nativeAddressCoordinateInputSchema } from "../domain/native/nativeAddress.js";
 import {
   nativeIntelHexLoadImageSchema,
   type NativeLoadImage,
@@ -13,7 +12,6 @@ import {
 } from "../domain/native/nativeLoadImage.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { hexWord } from "../kernel/hexWord.js";
-import { partitionPoint } from "../kernel/partitionPoint.js";
 import { createLoadImageChecks } from "./GhidraLoadImageChecks.js";
 import {
   GHIDRA_RAW_ENTRY_CONTEXT,
@@ -63,41 +61,6 @@ const mappingFacts = ({
   executable,
 });
 
-const isUninitializedRam = (
-  mapping: Mapping,
-  space: string,
-  regions: IntelHexTarget["intelHex"]["regions"],
-): boolean => {
-  if (
-    mapping.initialized ||
-    mapping.overlay ||
-    mapping.executable ||
-    mapping.address_space !== space ||
-    mapping.source_file_index !== null ||
-    mapping.file_offset !== null ||
-    mapping.sha256 !== null
-  )
-    return false;
-
-  const start = nativeAddressCoordinateInputSchema.parse(mapping.start);
-  const end = nativeAddressCoordinateInputSchema.parse(mapping.end);
-  if (
-    start.space !== null ||
-    end.space !== null ||
-    end.offset > 0xffff_ffffn ||
-    end.offset - start.offset + 1n !== BigInt(mapping.length)
-  )
-    return false;
-  const after = partitionPoint(
-    regions.length,
-    (index) => regions[index]!.start <= Number(end.offset),
-  );
-  const prior = regions[after - 1];
-  return (
-    prior === undefined || prior.start + prior.length <= Number(start.offset)
-  );
-};
-
 const irq0Guidance = ({
   selection,
   resetAddress,
@@ -130,16 +93,46 @@ const irq0Guidance = ({
 
 const declaredStartGuidance = (
   program: IntelHexTarget["intelHex"],
-): string | undefined => {
-  const segment = program.declaredStartSegment;
-  const declared =
-    segment === undefined
-      ? program.declaredStart
-      : segment.cs * 16 + segment.ip;
-  return declared !== null &&
-    declaredStartRole(program, declared) === "vector-table"
-    ? `The file declares its start as ${hex(declared)}, the address of the selected vector table. REA uses the Reset address stored in that table, ${hex(program.resetAddress)}.`
-    : undefined;
+): readonly string[] => {
+  const { declaredStart, declaredStartSegment: segment } = program;
+  return [
+    ...(declaredStart === null
+      ? []
+      : [[hex(declaredStart), declaredStart] as const]),
+    ...(segment === undefined
+      ? []
+      : [
+          [
+            `CS:IP ${segment.cs.toString(16).padStart(4, "0")}:${segment.ip.toString(16).padStart(4, "0")}`,
+            segment.cs * 16 + segment.ip,
+          ] as const,
+        ]),
+  ]
+    .filter(
+      ([, address]) => declaredStartRole(program, address) === "vector-table",
+    )
+    .map(
+      ([label]) =>
+        `The file declares its start as ${label}, the address of the selected vector table. REA uses the Reset address stored in that table, ${hex(program.resetAddress)}.`,
+    );
+};
+
+export const decodedMapMismatch = (
+  image: Result<NativeLoadImage, string>,
+): Readonly<Record<string, string>> => {
+  if (!image.ok) return { check: "unrepresentable", observed: image.error };
+  const failed =
+    "checks" in image.value
+      ? image.value.checks.find(({ matched }) => !matched)
+      : undefined;
+  return failed === undefined
+    ? { check: "observations" }
+    : {
+        check: failed.name,
+        ...(failed.address === null ? {} : { address: failed.address }),
+        expected: JSON.stringify(failed.expected),
+        observed: JSON.stringify(failed.observed),
+      };
 };
 
 export const attestGhidraIntelHexLoadImage = (
@@ -183,7 +176,6 @@ export const attestGhidraIntelHexLoadImage = (
     }),
   );
   for (const mapping of observations.mappings) {
-    if (isUninitializedRam(mapping, space, program.regions)) continue;
     if (mapping.file_offset !== null)
       check("mapping_file_offset_absent", true, false, null, mapping.start);
     const expected = pending.get(mapping.start);
@@ -223,7 +215,6 @@ export const attestGhidraIntelHexLoadImage = (
 
   const verified = checks.every(({ matched }) => matched);
   const resetVector = hexWord(program.resetWord);
-  const declaredStart = declaredStartGuidance(program);
   const represented = nativeIntelHexLoadImageSchema.safeParse({
     status: verified ? "verified" : "mismatch",
     format: "intel-hex-program",
@@ -260,13 +251,13 @@ export const attestGhidraIntelHexLoadImage = (
     observations: withoutGhidraIntelHexFileOffsets(observations),
     checks,
     limitations: [
-      ...(declaredStart === undefined ? [] : [declaredStart]),
+      ...declaredStartGuidance(program),
       verified
         ? `The selected table stores Reset as ${resetVector}. The low bit indicates Thumb mode. To inspect startup code, use analyze_function with procedure ${entry} (entry.address).`
         : "The imported image disagrees with the selected HEX program. Review the failed checks before following Reset.",
       ...(verified ? [irq0Guidance(program)] : []),
       "The packed file is derived from decoded Intel HEX records. Mapping ends are inclusive. Line bounds trace contributing records and may span other records or gaps.",
-      "Verification covers decoded regions and the selected Thumb Reset entry. Exact read, write and execute permissions are import settings. Unbacked, non-executable, uninitialized RAM outside decoded regions is preserved as an observation.",
+      "Verification covers decoded regions and the selected Thumb Reset entry. Exact read, write and execute permissions are import settings. Any other mapping fails verification.",
       "The initial stack pointer is reported as stored. Table length, boot behavior, hardware state and runtime permissions are unverified.",
     ],
   });
