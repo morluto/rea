@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show `rea --help` and `rea -h` faster by reading the command list recorded during the build.
+
 - Compare normalized function text faster when many qualified symbols share the same suffix.
 
 - Avoid reusing a recorded editor name when the request supplies the editor ID and only one field starts with `last`. [#23128](https://github.com/morluto/rea/pull/23128). Thanks @Plastic-time.
