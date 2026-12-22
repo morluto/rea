@@ -22,10 +22,10 @@ import type { VpkMetadata } from "../domain/formatMetadata/vpkMetadata.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
   ArtifactEntryContentUnavailable,
+  ArtifactReaderFailure,
   artifactParseFailure,
   artifactReaderLimitFailure,
   type ArtifactEntry,
-  type ArtifactReaderFailure,
 } from "../resources/index.js";
 import { admitRepeatedStoredRanges } from "./artifactExpansionAdmission.js";
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
@@ -37,6 +37,19 @@ import {
 import { separatedMemberSource } from "./separatedMemberSource.js";
 
 type VpkArtifactEntry = ArtifactEntry & { readonly declaredSize: number };
+
+const treeStop = (
+  cause: unknown,
+  signal: AbortSignal | undefined,
+): ArtifactReaderFailure => {
+  const failure = artifactParseFailure(cause, signal);
+  if (
+    failure instanceof ArtifactReaderFailure &&
+    (failure.reason === "malformed" || failure.reason === "limit")
+  )
+    return failure;
+  throw failure;
+};
 
 const SPLIT_LIMITATION =
   "The member joins preload bytes in the directory tree with bytes in the data section; source_location covers only the preload bytes.";
@@ -126,26 +139,36 @@ export class VpkArtifactReader extends PositionalArtifactReader<
           ),
         );
       });
-      let next = parsed.next();
-      for (; !next.done; next = parsed.next()) {
-        if (entries.length % 1024 === 0) {
-          await setImmediate();
-          this.assertOpen(signal);
+      let treeEnd: number | undefined;
+      let terminalFailure: ArtifactReaderFailure | undefined;
+      try {
+        let next = parsed.next();
+        for (; !next.done; next = parsed.next()) {
+          if (entries.length % 1024 === 0) {
+            await setImmediate();
+            this.assertOpen(signal);
+          }
+          if (entries.length >= this.limits.entry_count)
+            throw artifactReaderLimitFailure(
+              "artifact_limits.vpk.entry_count",
+              this.limits.entry_count,
+              "count",
+              entries.length + 1,
+              "memory",
+            );
+          const { metadata } = next.value;
+          if (
+            metadata.storage === "archive" &&
+            metadata.archive_index !== null
+          ) {
+            archiveEntries += 1;
+            archives.add(metadata.archive_index);
+          }
+          entries.push(this.#entry(next.value, header, fileSize));
         }
-        if (entries.length >= this.limits.entry_count)
-          throw artifactReaderLimitFailure(
-            "artifact_limits.vpk.entry_count",
-            this.limits.entry_count,
-            "count",
-            entries.length + 1,
-            "memory",
-          );
-        const { metadata } = next.value;
-        if (metadata.storage === "archive" && metadata.archive_index !== null) {
-          archiveEntries += 1;
-          archives.add(metadata.archive_index);
-        }
-        entries.push(this.#entry(next.value, header, fileSize));
+        treeEnd = next.value;
+      } catch (cause: unknown) {
+        terminalFailure = treeStop(cause, signal);
       }
       admitRepeatedStoredRanges(
         entries.flatMap((entry) =>
@@ -156,9 +179,10 @@ export class VpkArtifactReader extends PositionalArtifactReader<
       );
       const limitations = [
         vpkSizeLimitation(header, fileSize),
-        next.value === header.treeBytes
+        terminalFailure?.message,
+        treeEnd === undefined || treeEnd === header.treeBytes
           ? undefined
-          : `The directory tree ends after ${String(next.value)} of its ${String(header.treeBytes)} declared bytes.`,
+          : `The directory tree ends after ${String(treeEnd)} of its ${String(header.treeBytes)} declared bytes.`,
         archiveEntries === 0
           ? undefined
           : `${String(archiveEntries)} of ${String(entries.length)} members store bytes in ${String(archives.size)} numbered companion archives, which are not opened.`,
@@ -168,6 +192,7 @@ export class VpkArtifactReader extends PositionalArtifactReader<
       ].filter((limitation) => limitation !== undefined);
       return {
         entries,
+        ...(terminalFailure === undefined ? {} : { terminalFailure }),
         coverage: {
           status: limitations.length === 0 ? "complete" : "unknown",
           limitations,

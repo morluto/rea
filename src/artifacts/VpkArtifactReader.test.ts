@@ -171,6 +171,83 @@ describe("VPK reader", () => {
     );
   });
 
+  it("keeps the members read before a damaged tree record", async () => {
+    const image = vpk(
+      ["first", "second"].map((name) => ({
+        extension: "txt",
+        directory: " ",
+        name,
+        data: Buffer.from(name),
+      })),
+    );
+    const record = image.indexOf("second\0") + "second\0".length;
+    image.writeUInt16LE(0, record + 16);
+    const path = await write(image);
+    const failure = {
+      reason: "malformed",
+      parseFailure: {
+        kind: "malformed",
+        format: "vpk",
+        offset: record + 16,
+        field: "entry-terminator",
+      },
+    };
+    const causes: unknown[] = [];
+    const result = await readArtifactEntries(
+      new VpkArtifactReader(path),
+      (cause) => causes.push(cause),
+    );
+    expect(causes).toHaveLength(1);
+    expect(causes[0]).toMatchObject(failure);
+    expect([...result.contents]).toEqual([["first.txt", Buffer.from("first")]]);
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [expect.stringContaining("does not end with 0xffff")],
+      },
+    ]);
+    await expect(inventoryArtifact(path)).rejects.toMatchObject({
+      ...failure,
+      partialObservation: {
+        normalized_result: {
+          coverage: { status: "unknown" },
+          occurrences: expect.arrayContaining([
+            expect.objectContaining({
+              format_metadata: expect.objectContaining({
+                kind: "vpk",
+                entry_count: 1,
+              }),
+            }),
+            expect.objectContaining({
+              logical_path: "first.txt",
+              hash_status: "verified",
+            }),
+          ]),
+        },
+      },
+    });
+  });
+
+  it("keeps the members read before the entry limit", async () => {
+    const causes: unknown[] = [];
+    const { entries } = await readArtifactEntries(
+      new VpkArtifactReader(await write(vpk(LOCAL)), undefined, {
+        ...DEFAULT_VPK_READER_LIMITS,
+        entry_count: 2,
+      }),
+      (cause) => causes.push(cause),
+    );
+    expect(entries).toHaveLength(2);
+    expect(causes).toEqual([
+      expect.objectContaining({
+        reason: "limit",
+        readerLimit: expect.objectContaining({
+          parameter: "artifact_limits.vpk.entry_count",
+        }),
+      }),
+    ]);
+  });
+
   it("refuses a small tree whose shared directory expands past the path limit", async () => {
     const image = vpk(
       Array.from({ length: 2000 }, (_, index) => ({

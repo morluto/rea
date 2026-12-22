@@ -51,6 +51,9 @@ Members stored in this file count toward `artifact_limits.expanded_bytes`.
   version 2 header declares, is listed without bytes.
 - A version 2 size that disagrees with the file, or a tree that ends before its
   declared size, is reported as a limitation.
+- A damaged tree record, `entry_count` or `path_bytes` stops the read. The
+  failure keeps the members before that point as partial Evidence with
+  `unknown` coverage.
 - Maps, materials, models and compiled resources inside a package are not
   decoded.
 
