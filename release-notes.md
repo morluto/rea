@@ -2470,6 +2470,7 @@
 * **tests:** prepare CLI startup import markers once per process ([#23373](https://github.com/morluto/rea/issues/23373)) ([fbd86db](https://github.com/morluto/rea/commit/fbd86dbe22219e5be3cf16ff52237b4398f73c18))
 * **tests:** project MCP fixture output schemas on first use ([#23318](https://github.com/morluto/rea/issues/23318)) ([c086d76](https://github.com/morluto/rea/commit/c086d7659c155e2d0c0cfaeb5d124119721ff622))
 * **tests:** reduce deferred MCP runtime fixture setup ([#23472](https://github.com/morluto/rea/issues/23472)) ([59a2338](https://github.com/morluto/rea/commit/59a2338264a3cbfce4ed5b05bfabba0954ed1a73))
+* **tests:** reuse Node bytecode across Linux CLI startup import probes ([#23537](https://github.com/morluto/rea/issues/23537)) ([77dec7a](https://github.com/morluto/rea/commit/77dec7aae9007a5ba5b2d9c946a24c40ba80529f))
 * **tests:** reuse the artifact startup trace ([#20288](https://github.com/morluto/rea/issues/20288)) ([55cb9c0](https://github.com/morluto/rea/commit/55cb9c0754c6847b8d9aa288ef7737d5c4a881e4))
 * **tests:** reuse the cold compiler cache fixture across invalidation cases ([#23320](https://github.com/morluto/rea/issues/23320)) ([d3d1847](https://github.com/morluto/rea/commit/d3d18474c7d6dfa0670f41ea5896c8169ad008d2))
 * **tests:** share CLI detail command names across fast acceptance workers ([#23315](https://github.com/morluto/rea/issues/23315)) ([8854ca9](https://github.com/morluto/rea/commit/8854ca9c3d5a925442511300b846aaef895b0fc8))
