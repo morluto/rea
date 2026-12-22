@@ -2266,24 +2266,32 @@ it("accounts exact JSON byte charges across unicode, surrogates, control chars, 
     },
     Buffer.from([1, 2, 3, 4]),
   );
-  const paddedObserved = manager.status(started.value.sessionId)?.messages[2];
-  const paddedCharge = Buffer.byteLength(JSON.stringify(paddedObserved));
-  const copies = 8;
-  const secondMessageCharge = Buffer.byteLength(
-    JSON.stringify({
-      script_id: loaded.value.scriptId,
-      sequence: copies + 1,
-      received_elapsed_ms: 0,
-      type: "send",
-      payload: "ok",
-    }),
-  );
-  const exactFit = loadedCharge + copies * paddedCharge + secondMessageCharge;
+  const paddedObserved = manager.status(started.value.sessionId)
+    ?.messages[2] as Record<string, unknown>;
+  const copies = 12;
+  const elapsedAt = (sequence: number) => sequence * 100;
+  const chargeAt = (message: Record<string, unknown>, sequence: number) =>
+    Buffer.byteLength(
+      JSON.stringify({
+        ...message,
+        sequence,
+        received_elapsed_ms: elapsedAt(sequence),
+      }),
+    );
+  let exactFit =
+    loadedCharge +
+    chargeAt(
+      { script_id: loaded.value.scriptId, type: "send", payload: "ok" },
+      copies + 1,
+    );
+  for (let sequence = 1; sequence <= copies; sequence += 1)
+    exactFit += chargeAt(paddedObserved, sequence);
 
   for (const [sessionBytes, expectedCount, expectedTruncated] of [
     [exactFit, copies + 2, false],
     [exactFit - 1, copies + 1, true],
   ] as const) {
+    clock.mockReturnValue(0);
     const tightBindings = new FakeDeviceManager();
     const tightManager = new FridaInstrumentationManager({
       deviceManager: tightBindings,
@@ -2305,7 +2313,8 @@ it("accounts exact JSON byte charges across unicode, surrogates, control chars, 
     );
     if (!tightLoad.ok) throw tightLoad.error;
     const tightScript = tightBindings.device.session.scripts[0]!;
-    for (let i = 0; i < copies; i += 1) {
+    for (let sequence = 1; sequence <= copies; sequence += 1) {
+      clock.mockReturnValue(elapsedAt(sequence));
       tightScript.message.emit(
         {
           type: "error",
@@ -2319,6 +2328,7 @@ it("accounts exact JSON byte charges across unicode, surrogates, control chars, 
         Buffer.from([1, 2, 3, 4]),
       );
     }
+    clock.mockReturnValue(elapsedAt(copies + 1));
     tightScript.message.emit({ type: "send", payload: "ok" }, null);
     const tightStatus = tightManager.status(tightSession.value.sessionId)!;
     expect(tightStatus.messages).toHaveLength(expectedCount);
