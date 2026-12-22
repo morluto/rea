@@ -1,6 +1,7 @@
 import { constants, zstdCompressSync } from "node:zlib";
 
 import { ReportersMap } from "vitest/node";
+import { packRanges } from "./coverage-ranges.mjs";
 
 function encode(value) {
   return zstdCompressSync(JSON.stringify(value), {
@@ -18,6 +19,19 @@ function denseValues(counts) {
   return values;
 }
 
+function denseTables(statements, functions, branches) {
+  const s = denseValues(statements);
+  const f = denseValues(functions);
+  const b = denseValues(branches);
+  return s && f && b ? [s, f, b] : undefined;
+}
+
+function packLocations(map) {
+  if (typeof map.path !== "string" || Object.keys(map).length !== 4) return map;
+  const tables = denseTables(map.statementMap, map.fnMap, map.branchMap);
+  return tables && packRanges(tables) ? [map.path, ...tables] : map;
+}
+
 export default class CoverageBlobReporter extends ReportersMap.blob {
   onCoverage(coverage) {
     const files = coverage.toJSON();
@@ -25,20 +39,14 @@ export default class CoverageBlobReporter extends ReportersMap.blob {
     const locations = Object.create(null);
     for (const name of Object.keys(files)) {
       const { s, f, b, meta: _builderState, ...map } = files[name].toJSON();
-      const statements = denseValues(s);
-      const functions = denseValues(f);
-      const branches = denseValues(b);
-      counters[name] =
-        statements && functions && branches
-          ? [statements, functions, branches]
-          : { s, f, b };
-      locations[name] = map;
+      counters[name] = denseTables(s, f, b) ?? { s, f, b };
+      locations[name] = packLocations(map);
     }
     const maps = Object.fromEntries(
       Object.keys(locations)
         .sort()
         .map((name) => [name, locations[name]]),
     );
-    super.onCoverage(`v4:${encode(maps)}:${encode(counters)}`);
+    super.onCoverage(`v7:${encode(maps)}:${encode(counters)}`);
   }
 }

@@ -20,6 +20,7 @@ import {
   formatCompletions,
   type CompletionCommand,
 } from "./completionProtocol.js";
+import type { RecordedCliRootCommand } from "../recordedCliCommandRegistrations.js";
 import { parseRegisteredCliArguments } from "./argvParser.js";
 import {
   cliCommand,
@@ -106,16 +107,20 @@ const standardGlobals = (
 
 const completionCommands = (
   cli: CliInstance,
+  rootCompletions?: readonly RecordedCliRootCommand[],
 ): ReadonlyMap<string, CompletionCommand> => {
   const commands = new Map<string, CompletionCommand>(
-    cliCommands(cli).map(({ name, definition }) => [
-      name,
-      {
-        description: definition.description,
-        options: definition.options,
-        alias: definition.alias,
-      },
-    ]),
+    rootCompletions?.map(
+      ({ name, description }) => [name, { description }] as const,
+    ) ??
+      cliCommands(cli).map(({ name, definition }) => [
+        name,
+        {
+          description: definition.description,
+          options: definition.options,
+          alias: definition.alias,
+        },
+      ]),
   );
   commands.set("mcp", {
     _group: true,
@@ -160,6 +165,7 @@ export const readCliCompletionInput = (
 export const createCliCompletions = (
   cli: CliInstance,
   environment: Readonly<NodeJS.ProcessEnv>,
+  rootCompletions?: readonly RecordedCliRootCommand[],
 ): {
   complete(arguments_: readonly string[], options: ServeOptions): boolean;
   writeScript(global: CliGlobalArguments, options: ServeOptions): boolean;
@@ -205,12 +211,17 @@ export const createCliCompletions = (
     const candidates =
       inlineOutputValue || (previousIsValue && !current.startsWith("-"))
         ? []
-        : completeWords(completionCommands(cli), input, input.length - 1, {
-            schema: doctor
-              ? MCP_DOCTOR_OPTIONS.extend({ timings: z.boolean().optional() })
-              : standardGlobals(cli, before),
-            alias: doctor ? MCP_DOCTOR_ALIAS : { help: "h" },
-          });
+        : completeWords(
+            completionCommands(cli, rootCompletions),
+            input,
+            input.length - 1,
+            {
+              schema: doctor
+                ? MCP_DOCTOR_OPTIONS.extend({ timings: z.boolean().optional() })
+                : standardGlobals(cli, before),
+              alias: doctor ? MCP_DOCTOR_ALIAS : { help: "h" },
+            },
+          );
     const result = formatCompletions(
       shell,
       prefixLength === 0

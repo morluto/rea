@@ -14,10 +14,12 @@ async function checkPackIsolation({
   name,
   mcpName,
   expectedFailure,
+  extractPlugin,
 }: {
   name: string;
   mcpName: string;
   expectedFailure: string;
+  extractPlugin: boolean;
 }) {
   const testRoot = await createTestTempDirectory("rea-pack-isolation-");
   const packageRoot = join(testRoot, "source");
@@ -50,6 +52,7 @@ async function checkPackIsolation({
       }),
     ),
     writeFile(archivePath, sentinel),
+    writeFile(join(packageRoot, "payload.txt"), "from the packed plugin"),
   ]);
   const packageContentsBefore = (await readdir(packageRoot)).sort();
   const packerUrl = pathToFileURL(
@@ -62,10 +65,13 @@ async function checkPackIsolation({
     resolve("scripts/lib/verifier-cleanup.mjs"),
   ).href;
   const harness = `
-import { rm } from "node:fs/promises";
+import { rm, readFile, readdir } from "node:fs/promises";
+import { join } from "node:path";
+import assert from "node:assert/strict";
 import { createPackageVerifierCommands } from ${JSON.stringify(commandsUrl)};
 import { withVerifierCleanup } from ${JSON.stringify(cleanupUrl)};
 const workspace = ${JSON.stringify(workspace)};
+const extractPlugin = ${JSON.stringify(extractPlugin)};
 const scratch = { path: workspace, close: () => rm(workspace, { recursive: true, force: true }) };
 let commands;
 let failure;
@@ -73,10 +79,19 @@ await withVerifierCleanup(async () => {
 commands = await createPackageVerifierCommands({ workspace: scratch });
 try {
   const { verifyPackagePack } = await import(${JSON.stringify(packerUrl)});
-  await verifyPackagePack({ root: ${JSON.stringify(packageRoot)}, workspace, commands });
+  await verifyPackagePack({ root: ${JSON.stringify(packageRoot)}, workspace, commands, extractPlugin });
 } catch (cause) {
   if (!(cause instanceof Error) || cause.message !== ${JSON.stringify(expectedFailure)}) throw cause;
   failure = cause.message;
+  const plugin = join(workspace, "extracted-plugin", "package");
+  const metadata = join(workspace, "packed-metadata", "package");
+  if (extractPlugin) {
+    assert.equal(await readFile(join(plugin, "payload.txt"), "utf8"), "from the packed plugin");
+    await assert.rejects(readdir(metadata), { code: "ENOENT" });
+  } else {
+    assert.equal((await readdir(metadata)).includes("payload.txt"), false);
+    await assert.rejects(readdir(plugin), { code: "ENOENT" });
+  }
 }
 }, [() => commands === undefined ? scratch.close() : commands.close()]);
 if (failure !== ${JSON.stringify(expectedFailure)}) throw new Error("Expected package metadata validation to fail after packing");
@@ -109,11 +124,13 @@ it.each([
   {
     name: "rea-agents",
     mcpName: "invalid-owner",
+    extractPlugin: true,
     expectedFailure: "package did not retain its MCP Registry ownership marker",
   },
   {
     name: "unexpected-package",
     mcpName: "io.github.morluto/rea",
+    extractPlugin: false,
     expectedFailure: "Packed package name differs from the product identity",
   },
 ])("isolates the archive when validation rejects $name", checkPackIsolation);

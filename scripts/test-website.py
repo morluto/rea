@@ -1851,7 +1851,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
     def test_interrupted_refresh_reports_retained_stage(self):
         for during_cleanup in (False, True):
             with self.subTest(during_cleanup=during_cleanup), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
+                root = Path(directory).resolve()
                 snapshot = root / "website/public/contributors/people.json"
                 snapshot.parent.mkdir(parents=True)
                 snapshot.write_bytes(b"old snapshot")
@@ -2521,7 +2521,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         for command in ("sync", "serve"):
             for after_publish in (False, True):
                 with self.subTest(command=command, after_publish=after_publish), tempfile.TemporaryDirectory() as directory:
-                    root = Path(directory)
+                    root = Path(directory).resolve()
                     site = root / "website/public"
                     site.mkdir(parents=True)
                     first, last = site / "a.html", site / "z.html"

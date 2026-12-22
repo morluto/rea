@@ -1,8 +1,13 @@
 import { constants } from "node:buffer";
+import { createRequire } from "node:module";
 import { zstdDecompressSync } from "node:zlib";
 
 import v8 from "@vitest/coverage-v8";
 import { BaseCoverageProvider } from "vitest/node";
+
+const { unpackRanges } = createRequire(import.meta.url)(
+  "./coverage-ranges.mjs",
+);
 
 const hitMaps = [
   ["s", "statementMap"],
@@ -102,6 +107,33 @@ function expand(values) {
   return counts;
 }
 
+function decodeLocations(raw, packed) {
+  const maps = JSON.parse(raw.toString());
+  if (!packed) return maps;
+  for (const name of Object.keys(maps)) {
+    const map = maps[name];
+    if (!Array.isArray(map)) continue;
+    const [path, statements, functions, branches] = map;
+    if (
+      map.length !== 4 ||
+      typeof path !== "string" ||
+      !Array.isArray(statements) ||
+      !Array.isArray(functions) ||
+      !Array.isArray(branches) ||
+      (packed !== "tables" &&
+        !unpackRanges([statements, functions, branches], packed))
+    )
+      throw new Error("Invalid coverage locations");
+    maps[name] = {
+      path,
+      statementMap: expand(statements),
+      fnMap: expand(functions),
+      branchMap: expand(branches),
+    };
+  }
+  return maps;
+}
+
 function mergeFile(target, map, counts, { compact, firstPair }) {
   const packed = compact && Array.isArray(counts);
   if (packed && (counts.length !== 3 || !counts.every(Array.isArray)))
@@ -121,29 +153,42 @@ function mergeFile(target, map, counts, { compact, firstPair }) {
     : { ...locations, s, f, b, meta };
 }
 
+function readLocations(previous, encoded, packedMaps) {
+  if (encoded === previous?.encoded && packedMaps === previous.packedMaps)
+    return previous;
+  const raw = decode(encoded);
+  return {
+    encoded,
+    packedMaps,
+    maps: decodeLocations(raw, packedMaps),
+    remaining: constants.MAX_STRING_LENGTH - raw.length - 1,
+    merged: 0,
+  };
+}
+
+const locationPacking = new Map([
+  ["v5:", "tables"],
+  ["v6:", "ranges"],
+  ["v7:", "deltas"],
+]);
+
 function createCoverageMerger(coverage) {
   let previous;
   return (report) => {
     if (typeof report !== "string") return coverage.merge(report);
     let files;
-    const compact = report.startsWith("v4:");
-    if (compact || report.startsWith("v3:")) {
+    const prefix = report.slice(0, 3);
+    const packedMaps = locationPacking.get(prefix);
+    const compact = packedMaps !== undefined || prefix === "v4:";
+    if (compact || prefix === "v3:") {
       const end = report.indexOf(":", 3);
       if (end < 0) throw new Error("Missing coverage counters");
       const encoded = report.slice(3, end);
-      if (encoded !== previous?.encoded) {
-        const raw = decode(encoded);
-        previous = {
-          encoded,
-          maps: JSON.parse(raw.toString()),
-          remaining: constants.MAX_STRING_LENGTH - raw.length - 1,
-          merged: 0,
-        };
-      }
+      previous = readLocations(previous, encoded, packedMaps);
       files = JSON.parse(
         decode(report.slice(end + 1), previous.remaining).toString(),
       );
-    } else if (report.startsWith("v2:")) {
+    } else if (prefix === "v2:") {
       const bytes = decode(report.slice(3));
       const end = bytes.indexOf("\n");
       if (end < 0) throw new Error("Missing coverage counters");

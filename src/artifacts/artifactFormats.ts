@@ -697,6 +697,7 @@ const NON_ZIP_FORMATS = {
         undefined,
         sourceOf(options),
         options.integrity,
+        options.readerLimits?.expanded_bytes,
       ),
   }),
   "mach-o": described("mach-o", plain),
