@@ -6,6 +6,8 @@ export interface XbeFixtureOptions {
   readonly entryKey?: number;
   readonly titleName?: Buffer;
   readonly dataAddress?: number;
+  readonly dataRawBytes?: number;
+  readonly debugFilenameAddress?: number;
 }
 
 export const XBE_FIXTURE_BASE = 0x0001_0000;
@@ -30,7 +32,7 @@ export const xbe = (options: XbeFixtureOptions = {}): Buffer => {
     0x128,
   );
   image.writeUInt32LE(0x0001_2100, 0x12c);
-  image.writeUInt32LE(0x0001_0500, 0x150);
+  image.writeUInt32LE(options.debugFilenameAddress ?? 0x0001_0500, 0x150);
   image.writeUInt32LE((0x0001_2000 ^ 0x5b6d_40b6) >>> 0, 0x158);
   image.writeUInt32LE(2, 0x160);
   image.writeUInt32LE(0x0001_0480, 0x164);
@@ -72,7 +74,7 @@ export const xbe = (options: XbeFixtureOptions = {}): Buffer => {
     options.dataAddress ?? 0x0001_2000,
     0x400,
     0x1800,
-    0x200,
+    options.dataRawBytes ?? 0x200,
     0x0001_0408,
   );
   image.write(".text\0", 0x400, "latin1");

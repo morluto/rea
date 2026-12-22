@@ -165,6 +165,78 @@ describe("XBE header", () => {
     ]);
   });
 
+  it.each([
+    ["without raw bytes", { dataRawBytes: 0 }, 0, []],
+    [
+      "whose raw bytes are all missing",
+      { fileBytes: 0x1800 },
+      0x200,
+      [
+        "Section 1 declares 512 raw bytes from offset 0x1800; the file ends at offset 0x1800, so section-1.bin holds 0 bytes.",
+      ],
+    ],
+  ] as const)(
+    "keeps the facts of a section %s",
+    (_, options, rawSize, limitations) => {
+      const image = parse(xbe(options));
+      expect(image.entries[2]).toMatchObject({
+        path: "section-1.bin",
+        length: 0,
+        metadata: {
+          name: ".data",
+          virtual_address: 0x1_2000,
+          virtual_size: 0x400,
+          raw_size: rawSize,
+          flags: { writable: true },
+        },
+      });
+      expect(image.limitations).toEqual(limitations);
+    },
+  );
+
+  it.each([
+    [
+      "outside the headers",
+      { debugFilenameAddress: 0x2_0000 },
+      "The debug file name at 0x20000 does not lie inside the loaded header bytes.",
+    ],
+    [
+      "without a NUL",
+      { headersBytes: 0x505 },
+      "The debug file name at 0x10500 has no NUL before the loaded header bytes end.",
+    ],
+  ] as const)(
+    "reports a debug file name %s as unread",
+    (_, options, limitation) => {
+      const image = parse(xbe(options));
+      expect(image.metadata.debug_filename).toBeNull();
+      expect(image.limitations).toEqual([limitation]);
+    },
+  );
+
+  it("keeps an absent debug file name distinct from an unread one", () => {
+    const image = parse(xbe({ debugFilenameAddress: 0 }));
+    expect(image.metadata.debug_filename).toBeNull();
+    expect(image.limitations).toEqual([]);
+  });
+
+  it("stops reading names that together exceed the headers holding them", () => {
+    const image = xbe({ sectionCount: 20 });
+    image.writeUInt32LE(0x1_0600, 0x120);
+    for (let index = 0; index < 20; index++)
+      image.writeUInt32LE(0x1_0b00, 0x600 + index * 0x38 + 0x14);
+    image.fill("A", 0xb00, 0xf00);
+    const { entries, limitations, metadata } = parse(image);
+    const names = entries.slice(1).map((entry) => entry.metadata.name);
+    expect(names).toHaveLength(20);
+    expect(names.slice(0, 4)).toEqual(Array(4).fill("A".repeat(0x400)));
+    expect(names.slice(4)).toEqual(Array(16).fill(null));
+    expect(metadata.debug_filename).toBeNull();
+    expect(limitations).toEqual([
+      "The section and debug file names overlap and together exceed the 4096 loaded header bytes; the section 4 name and later names are not read.",
+    ]);
+  });
+
   it("keeps sections when the certificate lies outside the headers", () => {
     const image = parse(xbe({ certificateAddress: 0x2_0000 }));
     expect(image.metadata.certificate).toBeNull();

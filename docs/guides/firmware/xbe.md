@@ -27,7 +27,8 @@ Root `format_metadata` (`kind: "xbe"`) holds these fields:
   outside the headers.
 - `library_versions`: each library's name, version numbers, QFE number,
   approval value and debug bit.
-- `debug_filename`, or null when the header does not point to one.
+- `debug_filename`. It is null when the header does not point to one, or, with a
+  limitation, when the name cannot be read.
 - `section_count`.
 
 Addresses inside the headers map to file offsets by subtracting
@@ -38,7 +39,7 @@ Addresses inside the headers map to file offsets by subtracting
 | Path                  | Holds                                           |
 | --------------------- | ----------------------------------------------- |
 | `header.bin`          | The file from offset 0 through the headers size |
-| `section-<index>.bin` | One section's raw bytes, when it has any        |
+| `section-<index>.bin` | One section's raw bytes; empty when it has none |
 
 Each section member's `format_metadata` (`kind: "xbe-entry"`) records its
 `name`, `virtual_address`, `virtual_size`, `raw_size` and `flags`. When
@@ -52,8 +53,12 @@ Coverage is `complete` only when nothing below applies. Otherwise coverage is
 
 - The file ends inside the headers or inside a section. The member holds only
   the bytes present.
-- The certificate, the library versions or a section name lies outside the
-  headers.
+- The certificate, the library versions, a section name or the debug file name
+  lies outside the headers.
+- A section name or the debug file name has no NUL before the headers end. The
+  name is null.
+- The section and debug file names overlap so much that together they exceed the
+  headers. The remaining names are null.
 - The title name is not well-formed UTF-16LE.
 - The image header size is smaller than 0x178 bytes or larger than the headers.
 
@@ -73,6 +78,7 @@ discussed in [#7265](https://github.com/morluto/rea/issues/7265).
 ## Verification scope
 
 Synthetic executables cover the header fields, the certificate, library
-versions, retail and debug entry words, a cut section, cut headers, a misplaced
-certificate, a malformed title name and the expanded-bytes allowance. No real
+versions, retail and debug entry words, empty, cut and missing sections, cut
+headers, a misplaced certificate, unreadable names, a malformed title name and
+the expanded-bytes allowance. No real
 XBE was used.

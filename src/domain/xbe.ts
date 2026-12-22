@@ -182,10 +182,34 @@ export const parseXbe = (headers: Uint8Array, fileSize: number): XbeImage => {
     const at = address - baseAddress;
     return address >= baseAddress && at + length <= available ? at : null;
   };
-  const asciiAt = (address: number): string | null => {
+  const loaded = headers.subarray(0, available);
+  let unreadNameBytes: number | null = available;
+  const asciiAt = (address: number, label: string): string | null => {
     const at = located(address, 1);
-    if (at === null) return null;
-    return printableAscii(nulTerminatedBytes(headers.subarray(at, available)));
+    if (at === null) {
+      limitations.push(
+        `The ${label} at ${hex(address)} does not lie inside the loaded header bytes.`,
+      );
+      return null;
+    }
+    if (unreadNameBytes === null) return null;
+    const nul = loaded.indexOf(0, at);
+    const end = nul < 0 ? available : nul;
+    if (end - at > unreadNameBytes) {
+      unreadNameBytes = null;
+      limitations.push(
+        `The section and debug file names overlap and together exceed the ${String(available)} loaded header bytes; the ${label} and later names are not read.`,
+      );
+      return null;
+    }
+    unreadNameBytes -= end - at;
+    if (nul < 0) {
+      limitations.push(
+        `The ${label} at ${hex(address)} has no NUL before the loaded header bytes end.`,
+      );
+      return null;
+    }
+    return printableAscii(loaded.subarray(at, nul));
   };
 
   const sectionCount = word(XBE_FIELD.sectionCount);
@@ -226,21 +250,16 @@ export const parseXbe = (headers: Uint8Array, fileSize: number): XbeImage => {
     const rawAddress = word(at + 0x0c);
     const rawSize = word(at + 0x10);
     const nameAddress = word(at + 0x14);
-    const name = asciiAt(nameAddress);
-    if (name === null)
-      limitations.push(
-        `Section ${String(index)} names address ${hex(nameAddress)}, outside the loaded header bytes.`,
-      );
+    const name = asciiAt(nameAddress, `section ${String(index)} name`);
     sections.push({ index, address: virtualAddress, size: virtualSize });
     const present = Math.max(0, Math.min(rawSize, fileSize - rawAddress));
     if (present < rawSize)
       limitations.push(
         `Section ${String(index)} declares ${String(rawSize)} raw bytes from offset ${hex(rawAddress)}; the file ends at offset ${hex(fileSize)}, so section-${String(index)}.bin holds ${String(present)} bytes.`,
       );
-    if (present === 0) continue;
     entries.push({
       path: `section-${String(index)}.bin`,
-      offset: rawAddress,
+      offset: Math.min(rawAddress, fileSize),
       length: present,
       metadata: {
         kind: "xbe-entry",
@@ -347,7 +366,9 @@ export const parseXbe = (headers: Uint8Array, fileSize: number): XbeImage => {
     tls_address: word(XBE_FIELD.tlsAddress),
     section_count: sectionCount,
     debug_filename:
-      debugFilenameAddress === 0 ? null : asciiAt(debugFilenameAddress),
+      debugFilenameAddress === 0
+        ? null
+        : asciiAt(debugFilenameAddress, "debug file name"),
     certificate,
     library_versions: libraryVersions,
   } satisfies XbeMetadata;
