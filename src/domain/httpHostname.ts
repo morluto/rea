@@ -6,7 +6,8 @@ export const normalizeHttpHostname = (host: string): string | undefined => {
     host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
   const ipv6 = isIPv6(unbracketed);
   if (
-    /[\s\x00-\x1F\x7F\p{Cf}%\x2F\x5C?#@]/u.test(host) ||
+    /[\s\x00-\x1F\x7F%\x2F\x5C?#@]/u.test(host) ||
+    /[^\P{Cf}\u200C\u200D]/u.test(host) ||
     (!ipv6 && host.includes(":"))
   )
     return undefined;
