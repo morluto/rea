@@ -263,6 +263,21 @@ function packShards<T>(
   return shards;
 }
 
+export class WindowsCuratedSequencer extends BaseSequencer {
+  override async sort(
+    files: TestSpecification[],
+  ): Promise<TestSpecification[]> {
+    const ordered = await super.sort(files);
+    return ordered.sort(
+      (left, right) =>
+        left.project.config.sequence.groupOrder -
+          right.project.config.sequence.groupOrder ||
+        Number(right.project.config.isolate) -
+          Number(left.project.config.isolate),
+    );
+  }
+}
+
 export class CiTestSequencer extends BaseSequencer {
   override async shard(
     files: TestSpecification[],

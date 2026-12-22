@@ -63,6 +63,7 @@ import {
   isClockNear,
   pairedStamps,
   pinnedEchoes,
+  staleActorFields,
 } from "./environmentStateWriteStamps.js";
 import {
   changeRule,
@@ -583,6 +584,7 @@ export const explainUpdate = (
     if (!references.has(rule.field)) references.set(rule.field, rule);
   const shownFields = new Set(evidence.shown);
   const slugs = echoedSlugs(body, echoed);
+  const actorCandidates: string[] = [];
   for (const field of Object.keys(evidence.after)) {
     if (
       Object.hasOwn(body, field) ||
@@ -594,6 +596,8 @@ export const explainUpdate = (
     ) {
       const kept = keptReference(evidence, field, references.get(field));
       if (kept !== undefined) rules.push(kept);
+      else if (!isBlankValue(evidence.after[field]))
+        actorCandidates.push(field);
       continue;
     }
     if (
@@ -618,9 +622,10 @@ export const explainUpdate = (
       defaults.push({ member: field, value: evidence.after[field]! });
     else unexplained.push(field);
   }
-  rules.push(...pairedStamps(evidence, rules));
-  for (const rule of rules)
+  for (const rule of rules) {
     if (rule.rule === "reference") echoed.add(rule.member);
+    if (rule.rule === "stamp") actorCandidates.push(rule.field);
+  }
   unexplained.push(...unexplainedRenewals(rules, evidence));
   const pinned = unreferenced(rules, pinnedEchoes(evidence.after, body));
   const shaped = bodyOf(
@@ -632,14 +637,18 @@ export const explainUpdate = (
       ? Object.keys(body).filter((member) => member !== identity)
       : [],
   );
+  const stale = new Set(staleActorFields(actorCandidates, shaped.accepted));
+  const valid =
+    stale.size === 0 ? rules : rules.filter((rule) => !stale.has(rule.field));
+  valid.push(...pairedStamps(evidence, valid));
   return {
-    rules,
+    rules: valid,
     body: {
       ...shaped,
       identity,
       ...(defaults.length === 0 ? {} : { defaults }),
     },
-    unexplained,
+    unexplained: [...unexplained, ...stale],
     unstamped: sameSecondClocks(evidence),
   };
 };

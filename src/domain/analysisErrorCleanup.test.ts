@@ -622,6 +622,23 @@ it("tracks the original release while projecting only current cleanup resources"
   expect(wrapper.cleanupResources).toEqual([]);
 });
 
+it("keeps the snapshot pending after the worker releases", () => {
+  const worker = new ProviderCleanupError("fixture", ["worker"], {});
+  const snapshot = new ProviderCleanupError("fixture", ["snapshot"], {});
+  const failure = withInheritedCleanupOwnership(
+    new AnalysisInputError("open", undefined, []),
+    worker,
+    snapshot,
+  );
+  expect(failure.cleanupResources).toEqual(["worker", "snapshot"]);
+  releaseOwnedCleanup(worker);
+  expect(failure.cleanupIncomplete).toBe(true);
+  expect(failure.cleanupResources).toEqual(["snapshot"]);
+  releaseOwnedCleanup(snapshot);
+  expect(failure.cleanupIncomplete).toBe(false);
+  expect(failure.cleanupResources).toEqual([]);
+});
+
 it("follows an existing owner's release via withInheritedCleanupOwnership", () => {
   const owner = new ProviderCleanupError("fixture", ["owned-handle"], {});
   const cleanup = { reason: owner.message, resources: owner.cleanupResources };

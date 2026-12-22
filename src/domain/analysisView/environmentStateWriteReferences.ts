@@ -8,7 +8,7 @@ import {
   type JsonObject,
   type StateEntity,
 } from "./environmentStateRules.js";
-import { normalizedFieldName } from "./environmentStateWords.js";
+import { normalizedFieldName } from "../environment/environmentStateWords.js";
 import type { FieldRule, WriteBody } from "./environmentStateWriteRules.js";
 
 type ReferenceRule = Extract<FieldRule, { rule: "reference" }>;

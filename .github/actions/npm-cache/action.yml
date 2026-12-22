@@ -30,10 +30,9 @@ runs:
         cache_prefix="npm-download-${RUNNER_OS}-${runtime_arch}-"
         restore_key="$cache_prefix"
         if [[ "$RUNNER_OS" == "macOS" && "$runtime_arch" == "arm64" ]]; then
-          cache_prefix="${cache_prefix}locked-v1-"
           restore_key=""
         fi
-        cache_key="${cache_prefix}${LOCKFILES_HASH}"
+        cache_key="${cache_prefix}locked-v1-${LOCKFILES_HASH}"
         {
           printf 'can-save=%s\n' "${can_save}"
           printf 'path=%s\n' "${cache_path}"
@@ -46,7 +45,6 @@ runs:
       with:
         path: ${{ steps.context.outputs.path }}
         key: ${{ steps.context.outputs.key }}
-        restore-keys: ${{ steps.context.outputs.restore-key }}
     - name: Restore npm package downloads without saving
       if: steps.context.outputs.can-save != 'true' || inputs.save != 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

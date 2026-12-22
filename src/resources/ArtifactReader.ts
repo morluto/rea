@@ -238,6 +238,7 @@ export interface ArtifactReader {
     | "tar"
     | "ar"
     | "dotnet-resources"
+    | "evtx"
     | "hermes-bytecode"
     | "windows-shortcut"
     | "plist"

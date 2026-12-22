@@ -10,6 +10,7 @@ import { ANDROID_SPARSE_IMAGE_LIMITATIONS } from "../domain/firmware/androidSpar
 import { ESP_IMAGE_LIMITATIONS } from "../domain/firmware/espImageFacts.js";
 import { MCUBOOT_INVENTORY_SCOPE } from "../domain/firmware/mcuboot.js";
 import { UBI_IMAGE_LIMITATIONS } from "../domain/firmware/ubiImage.js";
+import { AUDITD_RETAINED_EVENT_SCOPE } from "../domain/linux/auditdLog.js";
 import {
   ZIP_PACKAGE_FORMATS,
   type ZipPackageFormat,
@@ -697,6 +698,7 @@ const NON_ZIP_FORMATS = {
         undefined,
         sourceOf(options),
         options.integrity,
+        options.readerLimits?.expanded_bytes,
       ),
   }),
   "mach-o": described("mach-o", plain),
@@ -720,7 +722,11 @@ const NON_ZIP_FORMATS = {
     createReader: (path, options) =>
       new HeaderOnlyArtifactReader(path, "plist", sourceOf(options)),
   }),
-  evtx: described("evtx", plain),
+  evtx: described("evtx", {
+    ...headerOnly,
+    createReader: (path, options) =>
+      new HeaderOnlyArtifactReader(path, "evtx", sourceOf(options)),
+  }),
   sqlite: described("sqlite", plain),
   "windows-shortcut": described("windows-shortcut", {
     ...headerOnly,
@@ -936,8 +942,7 @@ const NON_ZIP_FORMATS = {
     ...plain,
     role: "resource",
     retainClassifiedSource: true,
-    readerLimitation:
-      "auditd log inventory reports record and event totals, per-type counts and a bounded window of events joined on their full audit event identity (node, timestamp and serial), with duplicate, out-of-order and malformed records counted. Per-record identity is retained for a bounded window of recent events; events and records past it are counted in the totals but their duplicate and interleaving status is not established. Record key-value fields, hex and escaped values, argument ordering and decoded syscall or permission meanings are not interpreted; the log is not treated as complete or authentic.",
+    readerLimitation: `auditd log inventory reports record and event totals, per-type counts and a sample of events joined by node, timestamp and serial. It counts out-of-order and malformed records. Duplicate record and interleaving checks cover only ${AUDITD_RETAINED_EVENT_SCOPE}. Records for other events still contribute to the totals. Record key-value fields, hex and escaped values, argument ordering and decoded syscall or permission meanings are not interpreted. The log is not treated as complete or authentic.`,
     createReader: (path, options) =>
       new AuditdLogArtifactReader(path, sourceOf(options)),
   }),
