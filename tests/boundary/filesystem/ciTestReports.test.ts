@@ -1680,6 +1680,7 @@ it("matches Istanbul for repeated hits and files that need location merging", as
   const provider = await coverage.getProvider();
   const loc = { start: { line: 1, column: 0 }, end: { line: 1, column: 4 } };
   const other = { start: { line: 2, column: 0 }, end: { line: 2, column: 4 } };
+  const later = { start: { line: 1, column: 6 }, end: { line: 1, column: 8 } };
   const shards = [1, 2, 4, 8].map((hits) => {
     const map = provider.createCoverageMap();
     const file = {
@@ -1697,6 +1698,12 @@ it("matches Istanbul for repeated hits and files that need location merging", as
       path: "duplicate.ts",
       statementMap: { 0: loc, 1: loc },
       s: { 0: 100, 1: hits },
+    });
+    map.addFileCoverage({
+      ...file,
+      path: "duplicate-after-first.ts",
+      statementMap: { 0: loc, 1: later, 2: other, 3: later },
+      s: { 0: hits, 1: 100, 2: hits, 3: hits },
     });
     map.addFileCoverage({
       ...file,
