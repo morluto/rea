@@ -1,12 +1,16 @@
 import {
   malformedInput,
   ParseFailureError,
+  truncatedInput,
   unsupportedInput,
 } from "../domain/parseFailure.js";
 import { OwnerCancellation } from "../domain/analysisErrorCore.js";
 import type { ArtifactIntegrityPolicyName } from "../domain/artifactIntegrityPolicy.js";
 import { zipRecordShortfall } from "../domain/zipPackageFormat.js";
-import { zipEntryShortfall } from "../domain/zip/zipEntryShortfall.js";
+import {
+  zipEntryShortfall,
+  type ZipEntryScan,
+} from "../domain/zip/zipEntryShortfall.js";
 import { assertArtifactReadActive } from "./ArtifactFileOperation.js";
 import {
   ArtifactEntryContentUnavailable,
@@ -512,22 +516,12 @@ export class ZipArtifactReader implements ArtifactReader {
   }
 
   async #cutArchive(cause: unknown, signal?: AbortSignal): Promise<unknown> {
-    if (
-      !(cause instanceof Error) ||
-      cause.message !== ERR_EOCDR_NOT_FOUND ||
-      this.#source.size === undefined
-    )
-      return typedZipFailure(cause);
-    const cut = await zipEntryShortfall(
-      this.#source.size,
-      (offset, length) => this.#source.readUint8Array(offset, length),
-      {
-        maximumEntries: this.#memberCount,
-        checkpoint: () => {
-          this.#assertOpen(signal);
-        },
+    const cut = await zipDirectoryShortfall(cause, this.#source, {
+      maximumEntries: this.#memberCount,
+      checkpoint: () => {
+        this.#assertOpen(signal);
       },
-    );
+    });
     return cut === undefined
       ? typedZipFailure(cause)
       : truncatedArtifact("zip", cut.detail, {
@@ -870,6 +864,46 @@ const typedZipFailure = (
         `ZIP archive uses an unsupported feature: ${cause.message}`,
         { cause: failureCause },
       );
+};
+
+const zipDirectoryShortfall = (
+  cause: unknown,
+  source: Reader<unknown>,
+  scan: ZipEntryScan,
+) => {
+  if (
+    !(cause instanceof Error) ||
+    cause.message !== ERR_EOCDR_NOT_FOUND ||
+    source.size === undefined
+  )
+    return undefined;
+  return zipEntryShortfall(
+    source.size,
+    (offset, length) => Promise.resolve(source.readUint8Array(offset, length)),
+    scan,
+  );
+};
+
+export const checkZipPackageShortfall = async (
+  cause: unknown,
+  source: Reader<unknown>,
+  format: string,
+  maximumEntries: number,
+  signal?: AbortSignal,
+): Promise<void> => {
+  if (signal?.aborted === true) return;
+  const cut = await zipDirectoryShortfall(cause, source, {
+    maximumEntries,
+    checkpoint: () => assertArtifactReadActive(signal),
+  });
+  if (cut === undefined) return;
+  assertArtifactReadActive(signal);
+  throw truncatedInput(format, cut.detail, {
+    offset: cut.offset,
+    field: cut.field,
+    extent: cut.extent,
+    cause,
+  });
 };
 
 export const throwZipPackageFailure = (
