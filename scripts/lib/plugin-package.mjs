@@ -112,21 +112,37 @@ export function pluginPlatformPackages(shrinkwrap) {
   );
 }
 
+const missingVersion = (cause) => {
+  if (cause?.name !== "VerifierCommandExitError" || cause.code !== 1)
+    return false;
+  try {
+    return JSON.parse(cause.snapshot.stdout.text)?.error?.code === "ETARGET";
+  } catch {
+    return false;
+  }
+};
+
 export async function packPluginPlatforms(packages, directory, commands) {
   if (packages.length === 0) return [];
   const spec = ({ name, version }) => `${name}@${version}`;
   const requested = new Set(packages.map(spec));
-  const { stdout } = await commands.execNpm(
-    [
-      "pack",
-      "--ignore-scripts",
-      "--json",
-      "--pack-destination",
-      directory,
-      ...requested,
-    ],
-    { cwd: directory },
-  );
+  const pack = (...options) =>
+    commands.execNpm(
+      [
+        "pack",
+        ...options,
+        "--ignore-scripts",
+        "--json",
+        "--pack-destination",
+        directory,
+        ...requested,
+      ],
+      { cwd: directory },
+    );
+  const { stdout } = await pack("--prefer-offline").catch((cause) => {
+    if (!missingVersion(cause)) throw cause;
+    return pack();
+  });
   const archives = JSON.parse(stdout);
   if (
     !Array.isArray(archives) ||

@@ -3,6 +3,7 @@ import { importVerifierSource } from "./lib/verifier-source-loader.mjs";
 
 import { access, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { PRODUCT_IDENTITY } from "../dist/identity.js";
 import { DEFAULT_CATALOG_IDENTITY } from "../dist/contracts/catalog/catalogIdentity.js";
 
 import { parseTarListing } from "./lib/verify-package-listing.mjs";
@@ -143,6 +144,8 @@ export async function verifyPackagePack({ root, workspace, commands }) {
   const readPackedJson = async (archivePath) =>
     JSON.parse(await readPackedText(archivePath));
   const packedManifest = await readPackedJson("package/package.json");
+  if (packedManifest.name !== PRODUCT_IDENTITY.packageName)
+    throw new Error("Packed package name differs from the product identity");
   if (packedManifest.mcpName !== "io.github.morluto/rea")
     throw new Error("package did not retain its MCP Registry ownership marker");
   const packedLock = await readPackedJson("package/npm-shrinkwrap.json");
@@ -280,5 +283,5 @@ export async function verifyPackagePack({ root, workspace, commands }) {
     `${packedManifest.name}@${packedManifest.version}`,
   );
   await verifyPackedBridge({ tarball, packedFiles, commands });
-  return { tarball };
+  return { tarball, installSpec: `${packedManifest.name}@${tarball}` };
 }

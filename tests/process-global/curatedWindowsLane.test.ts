@@ -19,6 +19,9 @@ const workflowSchema = z.object({
           z.object({
             id: z.string().optional(),
             name: z.string().optional(),
+            env: z
+              .object({ REA_CI_WINDOWS_CURATED: z.string().optional() })
+              .optional(),
             if: z.unknown().optional(),
             run: z.string().optional(),
             with: z.object({ name: z.string().optional() }).optional(),
@@ -324,6 +327,9 @@ it("schedules Windows capability, compiler, installed package, and portable chec
   expect(portableCommandSteps.map((step) => step.if)).toEqual([
     curatedCapabilities,
   ]);
+  expect(
+    steps.filter((step) => step.env?.REA_CI_WINDOWS_CURATED === "1"),
+  ).toEqual(portableCommandSteps);
   expect(portableCommandSteps[0]?.name).toBe(
     "Run curated Windows capability tests",
   );

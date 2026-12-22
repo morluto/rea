@@ -656,7 +656,7 @@ it("exports every canonical scope with read authority for admission and keeps te
   expect(checkout?.with).toEqual({
     ref: "${{ github.event.repository.default_branch }}",
     "persist-credentials": false,
-    "sparse-checkout": ".github/actions/npm-cache\nscripts/ci\n",
+    "sparse-checkout": "scripts/ci",
   });
   const report = timings.jobs.report.steps.find((step) =>
     step.run?.includes("scripts/ci/job-timings-batch.mjs"),
@@ -1151,6 +1151,7 @@ it("retains and uploads the verified package only on full Linux x64 runs", async
   const upload = uploads[0]!;
   expect(steps.indexOf(upload)).toBeGreaterThan(steps.indexOf(verifier));
   expect(upload.uses).toMatch(/^actions\/upload-artifact@/u);
+  expect(upload.with?.["compression-level"]).toBe(0);
   expect(upload.with?.["if-no-files-found"]).toBe("error");
   for (const step of [verifier, upload])
     expect(step["continue-on-error"] ?? false).toBe(false);
