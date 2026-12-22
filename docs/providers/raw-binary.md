@@ -329,7 +329,7 @@ Windows Ghidra P0 does not admit 8051.
 
 There is no source-owned `verify:ghidra:8051` lane yet.
 
-## 32-bit RISC-V
+## RISC-V (32-bit)
 
 ```bash
 rea inspect-native-load-image /absolute/path/to/firmware.bin --target-format raw-binary --architecture riscv32 --entry-point 0x08000000 --provider ghidra --json
