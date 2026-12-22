@@ -62,24 +62,27 @@ function alignedIds(merged, map, counters, { firstPair, packed }) {
   for (const [hits, locations] of hitMaps) {
     const next = counters[hits];
     if (!next || typeof next !== "object") return;
-    const keys = Object.keys(merged[hits]);
+    const current = merged[hits];
+    const previousLocations = merged[locations];
+    const nextLocations = map[locations];
+    const keys = Object.keys(current);
     if (keys.length !== (packed ? next.length : Object.keys(next).length))
       return;
     ids[hits] = keys;
     for (const key of keys) {
       if (
-        !map[locations][key] ||
-        merged[locations][key] !== map[locations][key] ||
-        !matchingCounts(merged[hits][key], next[key], hits === "b")
+        !nextLocations[key] ||
+        previousLocations[key] !== nextLocations[key] ||
+        !matchingCounts(current[key], next[key], hits === "b")
       )
         return;
     }
     if (
       firstPair &&
-      (merged[locations] !== map[locations] ||
-        Array.isArray(merged[hits]) ||
+      (previousLocations !== nextLocations ||
+        Array.isArray(current) ||
         (!packed && Array.isArray(next)) ||
-        !hasCanonicalLocations(hits, map[locations], keys))
+        !hasCanonicalLocations(hits, nextLocations, keys))
     )
       return;
   }
