@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import {
@@ -17,8 +17,9 @@ import {
   writeFile,
   open,
 } from "node:fs/promises";
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, parse, resolve } from "node:path";
+import { basename, dirname, join, parse, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { sha256File } from "./lib/verifier-file-sha256.mjs";
@@ -259,6 +260,110 @@ process.stdout.write(JSON.stringify({executable:basename(process.execPath),abiVe
       .digest("hex");
     assert.ok((await readdir(projectionRoot)).includes(addonDigest));
     report.controls.nativeProjectionRootPrivate = true;
+    const runWorker = (name, request, addonIdentity) =>
+      spawnSync(process.execPath, [join(packageRoot, "scripts", name)], {
+        input: `${JSON.stringify({ addonPath: native.imagePath, addonIdentity, request })}\n`,
+        encoding: "utf8",
+        timeout: 60_000,
+        windowsHide: true,
+      });
+    const sampled = runWorker(
+      "windows-process-sample-worker.mjs",
+      {
+        pid: process.pid,
+        executable: process.execPath,
+        sha256: await sha256File(process.execPath),
+        include_threads: false,
+        include_modules: false,
+        max_threads: 1,
+        max_modules: 1,
+      },
+      native.imageIdentity,
+    );
+    assert.equal(sampled.status, 0, sampled.stderr);
+    assert.equal(JSON.parse(sampled.stdout).ok, true);
+    const observed = runWorker(
+      "windows-native-ui-worker.mjs",
+      {},
+      native.imageIdentity,
+    );
+    assert.equal(observed.status, 1);
+    assert.doesNotMatch(observed.stderr, /other than the verified one/u);
+    report.controls.workersRetainVerifiedImageIdentity = true;
+    const foreignIdentity = {
+      ...native.imageIdentity,
+      fileId:
+        native.imageIdentity.fileId === "0".repeat(32)
+          ? "1".repeat(32)
+          : "0".repeat(32),
+    };
+    for (const worker of [
+      "windows-process-sample-worker.mjs",
+      "windows-native-ui-worker.mjs",
+    ]) {
+      const refused = runWorker(worker, {}, foreignIdentity);
+      assert.equal(refused.status, 1);
+      assert.match(refused.stderr, /other than the verified one/u);
+    }
+    report.controls.workersRefuseForeignImageIdentity = true;
+    const junctionHome = join(workspace, "projection-junction-home");
+    const junctionTarget = join(workspace, "projection-junction-target");
+    await mkdir(junctionHome);
+    await mkdir(junctionTarget);
+    await symlink(junctionTarget, join(junctionHome, ".rea"), "junction");
+    const refusedLoad = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import {requireWindowsNativeAuthority} from ${JSON.stringify(loaderUrl)};
+try { requireWindowsNativeAuthority(); process.stdout.write("loaded"); }
+catch (cause) { process.stdout.write(cause.failureStage + " " + cause.retryable); }`,
+      ],
+      {
+        env: { ...process.env, USERPROFILE: junctionHome, HOME: junctionHome },
+        encoding: "utf8",
+        timeout: 60_000,
+        windowsHide: true,
+      },
+    );
+    assert.equal(refusedLoad.stdout, "projection false", refusedLoad.stderr);
+    assert.deepEqual(await readdir(junctionTarget), []);
+    report.controls.refusedProjectionLoadsNothing = true;
+    const { WindowsNativeProjectionError, projectWindowsNativeArtifact } =
+      await import(
+        pathToFileURL(
+          join(packageRoot, "dist/windows/WindowsNativeProjection.js"),
+        )
+      );
+    const heldHome = join(workspace, "projection-held-home");
+    const heldEnvironment = {
+      execFileSync: (file, args, options) =>
+        execFileSync(file, [...args], options),
+      homedir: () => heldHome,
+      env: process.env,
+      fs: { readFileSync, renameSync, rmSync, writeFileSync },
+    };
+    const heldArtifact = Buffer.from("rea-native-projection-refusal");
+    const heldTarget = projectWindowsNativeArtifact(
+      heldArtifact,
+      heldEnvironment,
+    );
+    await writeFile(heldTarget, "stale");
+    const heldReader = await startDeleteSharingDeniedReader(heldTarget);
+    try {
+      assert.throws(
+        () => projectWindowsNativeArtifact(heldArtifact, heldEnvironment),
+        WindowsNativeProjectionError,
+      );
+    } finally {
+      await stopDeleteSharingDeniedReader(heldReader);
+    }
+    assert.deepEqual(await readdir(dirname(heldTarget)), [
+      basename(heldTarget),
+    ]);
+    assert.equal(await readFile(heldTarget, "utf8"), "stale");
+    report.controls.refusedProjectionRemovesItsTemporaryFile = true;
     const { supportedClients } = await import(
       pathToFileURL(join(packageRoot, "dist/application/SupportedClients.js"))
     );
