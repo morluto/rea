@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import type { GhidraAnalyzerOption } from "../config/ghidraAnalyzerOptions.js";
 import type { GhidraLanguageOverride } from "../config/ghidraLanguageOverride.js";
 import {
   isRecordlessLegacyMipsExecHeader,
@@ -492,6 +493,27 @@ export const ghidraMipsElfImageBaseCommitment = (
     ? undefined
     : { offset: `0x${imageBase}`, selection: "elf-link-base" };
 };
+
+export const isGhidraMipsSingleThreaded = (
+  target: BinaryTarget,
+  analyzerOptions: readonly GhidraAnalyzerOption[] = [],
+): boolean =>
+  target.kind === "executable" &&
+  target.architecture === "mips" &&
+  analyzerOptions.every(
+    ({ analyzer, option, value }) =>
+      analyzer !== "MIPS Constant Reference Analyzer" ||
+      option !== "Max Threads" ||
+      value === 1,
+  );
+
+export const ghidraMipsAnalysisThreadsFailure = (
+  singleThreaded: boolean,
+  threads: number | undefined,
+): string | undefined =>
+  !singleThreaded || threads === 1
+    ? undefined
+    : `The committed MIPS profile analyzes on one thread to keep results repeatable, but the Ghidra session reported ${threads === undefined ? "no thread count" : `${String(threads)} threads`}.`;
 
 export const ghidraMipsProfileParameters = (
   target: BinaryTarget,

@@ -313,6 +313,25 @@ Inspect instructions, caller relationships and data alongside pseudocode. In
 particular, delay-slot semantics are supplied by Ghidra, not reconstructed by
 REA's ELF parser.
 
+### Repeatable results
+
+By default Ghidra analyzes on several threads. For MIPS programs the functions
+and references it finds then depend on which thread finishes first, so the same
+file can list different functions each time it is opened. REA therefore runs
+Ghidra's analysis of a newly imported MIPS program on one thread, with
+`-max-cpu 0`. In Ghidra 12.2 that value gives one thread and `-max-cpu 1` gives
+two. The profile records `analysis_threads: 1`, and the session fails to open
+if Ghidra reports another count.
+
+To use Ghidra's parallel analysis instead, ask for more than one thread and
+restart the server:
+
+```bash
+export REA_GHIDRA_ANALYZER_OPTIONS='{"MIPS Constant Reference Analyzer":{"Max Threads":2}}'
+```
+
+An existing Ghidra project keeps the analysis it already holds.
+
 ## Verification
 
 ### Executables

@@ -68,6 +68,7 @@ import {
   ghidraMipsProfileMismatchReason,
   GHIDRA_MIPS_SOFT_FLOAT_STORAGE,
   ghidraMips1Limitations,
+  ghidraMipsAnalysisThreadsFailure,
   ghidraMipsGnuFloatLimitations,
   ghidraMipsSoftFloatFailure,
   ghidraMipsElfImageBase,
@@ -425,6 +426,7 @@ export const createGhidraProviderClient = (input: {
         "Resolve the soft-float MIPS storage policy into the analysis profile before opening the session.",
       ),
     );
+  const singleThreaded = committedProfile.parameters.analysis_threads === 1;
   const elfImageBase = ghidraMipsElfImageBase(target);
   if (
     !isDeepStrictEqual(
@@ -803,6 +805,7 @@ export const createGhidraProviderClient = (input: {
       ...(pspExtension?.success === true
         ? { pspExtension: pspExtension.data }
         : {}),
+      ...(singleThreaded ? { singleAnalysisThread: true as const } : {}),
       ...(softFloat ? { mipsSoftFloat: true as const } : {}),
       ...(call0 ? { xtensaCall0: true as const } : {}),
       ...(elfImageBase === undefined ? {} : { elfImageBase }),
@@ -1055,6 +1058,10 @@ export const createGhidraProviderClient = (input: {
           riscvLoadPreparation,
           info.elf_load_preparation,
           info.target.default_address_space,
+        ) ??
+        ghidraMipsAnalysisThreadsFailure(
+          singleThreaded,
+          info.analysis_threads,
         ) ??
         ghidraMipsSoftFloatFailure(softFloat, info.mips_soft_float_storage) ??
         ghidraRiscvCallingConventionFailure(

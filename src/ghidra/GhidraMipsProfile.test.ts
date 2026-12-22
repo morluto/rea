@@ -13,6 +13,7 @@ import { silentLogger } from "../logger.js";
 import { HopperProvider } from "../hopper/HopperProvider.js";
 import { hopperLoaderArgsForTarget } from "../hopper/HopperAnalysisProfile.js";
 import { IdaProvider } from "../ida/IdaProvider.js";
+import { GhidraHeadlessLauncher } from "./GhidraLauncher.js";
 import { GhidraProvider } from "./GhidraProvider.js";
 import {
   ghidraMipsElfImageBase,
@@ -574,6 +575,7 @@ const session = async (
   profileFor: BinaryTarget = value,
   sessionConfig: typeof config = config,
   onStart?: (options: GhidraClientOptions) => void,
+  analysisThreads: number | null = 1,
 ) => {
   const counts = { starts: 0, calls: 0, closes: 0 };
   const ghidra = new GhidraProvider(
@@ -594,6 +596,9 @@ const session = async (
             read_only: false,
             analysis_complete: true,
             analysis_timed_out: false,
+            ...(analysisThreads === null
+              ? {}
+              : { analysis_threads: analysisThreads }),
             capabilities: [...GHIDRA_SESSION_CAPABILITIES],
             target: {
               name: "fixture.elf",
@@ -632,6 +637,80 @@ const session = async (
   });
   return { counts, profile: resolved.value.profile, client };
 };
+
+describe("repeatable MIPS analysis", () => {
+  const configuredThreads = (count: number) => {
+    const configured = parseConfig({
+      GHIDRA_INSTALL_DIR: "/ghidra",
+      REA_GHIDRA_ANALYZER_OPTIONS: JSON.stringify({
+        "MIPS Constant Reference Analyzer": { "Max Threads": count },
+      }),
+    });
+    if (!configured.ok) throw configured.error;
+    return configured.value;
+  };
+  const threadsFor = async (value: BinaryTarget, selected = config) => {
+    const resolved = await new GhidraProvider(
+      selected,
+      silentLogger,
+      {},
+      host,
+    ).resolveAnalysisProfile(value);
+    if (!resolved.ok) throw resolved.error;
+    return resolved.value.profile?.parameters.analysis_threads;
+  };
+
+  it.each([
+    ["ABI-flagged MIPS32r2", target()],
+    ["big-endian", target({ byteOrder: "big" })],
+    ["declared-o32 MIPS32", target({ flags: 0x50001007, abiFlags: null })],
+    ["recordless MIPS-I", target({ flags: 0x5, abiFlags: null })],
+    ["shared MIPS32", library()],
+  ])("commits one analysis thread for %s", async (_label, value) => {
+    expect(await threadsFor(value)).toBe(1);
+  });
+
+  it("leaves the thread count to a caller who asks for more", async () => {
+    expect(await threadsFor(target(), configuredThreads(4))).toBeUndefined();
+    expect(await threadsFor(target(), configuredThreads(1))).toBe(1);
+  });
+
+  it("launches one thread and accepts a session that reports it", async () => {
+    const launched: unknown[] = [];
+    const { client } = await session(
+      target(),
+      undefined,
+      target(),
+      config,
+      ({ launcher }) => {
+        if (!(launcher instanceof GhidraHeadlessLauncher))
+          throw new Error("Expected the Ghidra launcher");
+        launched.push(launcher.options.singleAnalysisThread);
+      },
+    );
+    const health = await client.execute("health", {});
+    if (!health.ok) throw health.error;
+    expect(launched).toEqual([true]);
+  });
+
+  it.each([null, 2])(
+    "refuses a session that reports %s analysis threads",
+    async (threads) => {
+      const { counts, client } = await session(
+        target(),
+        undefined,
+        target(),
+        config,
+        undefined,
+        threads,
+      );
+      const failed = await client.execute("list_procedures", {});
+      if (failed.ok) throw new Error("Expected a refusal");
+      expect(failed.error.diagnostics?.reason).toMatch(/one thread/u);
+      expect(counts).toMatchObject({ starts: 1, calls: 0 });
+    },
+  );
+});
 
 describe("legacy profile bindings", () => {
   it("refuses a legacy endian pin committed for a different target", async () => {

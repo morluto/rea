@@ -70,6 +70,7 @@ import com.google.gson.stream.JsonWriter;
 
 import ghidra.app.cmd.function.ApplyFunctionSignatureCmd;
 import ghidra.app.cmd.function.FunctionRenameOption;
+import ghidra.app.plugin.core.analysis.AutoAnalysisManager;
 import ghidra.app.util.cparser.C.CParser;
 import ghidra.app.util.headless.HeadlessScript;
 import ghidra.app.decompiler.DecompInterface;
@@ -760,6 +761,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             result.addProperty("existing_project", true);
         } else result.addProperty("analysis_complete", !timedOut);
         result.addProperty("analysis_timed_out", timedOut);
+        result.addProperty("analysis_threads", AutoAnalysisManager.getSharedAnalsysThreadPool().getMaxThreadCount());
         result.add("capabilities", GSON.toJsonTree(
             java.util.Arrays.stream(CAPABILITIES)
                 .filter(value -> !readOnly || !isMutatingOperation(value))

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- List the same functions each time you open a MIPS program in Ghidra, by analyzing it on one thread.
+
 - Report non-NUL bytes hidden in MQL resource slot padding as unknown inventory coverage instead of complete. [#23409](https://github.com/morluto/rea/issues/23409).
 
 - Give a slow Java 15 seconds to answer the Ghidra readiness check, and suggest trying again instead of replacing the JDK when it does not answer in time.

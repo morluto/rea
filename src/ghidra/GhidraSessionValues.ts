@@ -69,6 +69,7 @@ const sessionInfoSchema = z
     analysis_complete: z.boolean().nullable(),
     existing_project: z.literal(true).optional(),
     analysis_timed_out: z.boolean(),
+    analysis_threads: z.int().positive().optional(),
     pdb: z
       .strictObject({
         file: pdbAttributeSchema,

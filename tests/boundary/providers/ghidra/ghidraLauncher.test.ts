@@ -831,6 +831,68 @@ describe("Ghidra committed ELF image base", () => {
   );
 });
 
+describe("Ghidra analysis threads", () => {
+  it("limits Ghidra's pools to one thread only when asked", () => {
+    const base = {
+      platform: "linux" as const,
+      projectRoot: "/tmp/project",
+      targetPath: "/tmp/target",
+      bridgeScriptPath: "/package/bridge/ReaGhidraBridge.java",
+      descriptorPath: "/tmp/session.json",
+      ghidraLogPath: "/tmp/ghidra.log",
+      scriptLogPath: "/tmp/script.log",
+    };
+    expect(ghidraHeadlessArguments(base)).not.toContain("-max-cpu");
+    const limited = ghidraHeadlessArguments({
+      ...base,
+      singleAnalysisThread: true,
+    });
+    const at = limited.indexOf("-max-cpu");
+    expect(limited[at + 1]).toBe("0");
+    expect(at).toBeLessThan(limited.indexOf("-postScript"));
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "passes the limit to the analysis process",
+    async () => {
+      const parent = await createTestTempDirectory("rea-analysis-threads-");
+      const runtime = await createGhidraTestRuntime(parent);
+      runtimes.push(runtime);
+      const spawned: OwnedProviderProcessSpawnOptions[] = [];
+      await new GhidraHeadlessLauncher({
+        environment: process.env,
+        analyzeHeadlessPath: fixturePath,
+        platform: "linux",
+        configurationDirectoryName: "ghidra_12.1.4_PUBLIC",
+        javaHome: await createFakeJavaHome(parent),
+        bridgeScriptPath: "/package/bridge/ReaGhidraBridge.java",
+        singleAnalysisThread: true,
+        spawnProcess: async (options) => {
+          spawned.push(options);
+          return fakeSpawnedProcess(options.runId);
+        },
+      }).launch(
+        {
+          runtimeRoot: runtime.path,
+          transport: "unix-socket",
+          endpointPath: join(runtime.path, "bridge.sock"),
+          token: "token-for-thread-test",
+          runId: "d6fcbb66-e829-4ff6-a535-0035aec63139",
+          targetPath: "/tmp/target",
+          targetSha256: "c".repeat(64),
+          providerVersion: "12.1.4",
+          profileDigest: "a".repeat(64),
+        },
+        { resourceScope: createTestArtifactResourceScope() },
+      );
+      expect(spawned).toHaveLength(1);
+      expect(spawned[0]?.arguments).toEqual(
+        expect.arrayContaining(["-max-cpu", "0"]),
+      );
+    },
+  );
+});
+
 describe("Ghidra disabled analyzers", () => {
   const base = {
     platform: "darwin" as const,

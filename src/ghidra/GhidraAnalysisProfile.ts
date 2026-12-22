@@ -23,6 +23,7 @@ import {
   ghidraMipsProfileParameters,
   ghidraMipsLanguageOverride,
   isGhidraMipsGnuFloatTarget,
+  isGhidraMipsSingleThreaded,
 } from "./GhidraMipsProfile.js";
 import {
   ghidraRiscvLanguageOverride,
@@ -381,6 +382,9 @@ export const resolveGhidraAnalysisProfile = async (
             }),
         ...analyzerParameters,
         ...ghidraMipsProfileParameters(target, languageOverride),
+        ...(isGhidraMipsSingleThreaded(target, analysis.analyzerOptions)
+          ? { analysis_threads: 1 }
+          : {}),
         ...ghidraArmProfileParameters(target),
         ...ghidraRiscvProfileParameters(target),
         ...ghidraXtensaProfileParameters(target),
