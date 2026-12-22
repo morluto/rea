@@ -4,6 +4,38 @@ import { JUnitReporter } from "vitest/node";
 
 const BATCH_CHARACTERS = 64 * 1024;
 
+const seconds = new Intl.NumberFormat("en-US", {
+  useGrouping: false,
+  maximumFractionDigits: 10,
+});
+
+class MergeJUnitReporter extends JUnitReporter {
+  async writeTasks(tasks, filename, fileAbsPath) {
+    for (const task of tasks) {
+      if (
+        task.type !== "test" ||
+        task.mode !== "run" ||
+        task.result?.state !== "pass" ||
+        task.annotations.length ||
+        task.benchmarks.length ||
+        task.logs?.length
+      ) {
+        await super.writeTasks([task], filename, fileAbsPath);
+        continue;
+      }
+      await this.writeElement(
+        "testcase",
+        {
+          classname: filename,
+          name: task.name,
+          time: seconds.format((task.result.duration ?? 0) / 1_000),
+        },
+        async () => {},
+      );
+    }
+  }
+}
+
 export default class BatchedJUnitReporter {
   onInit(ctx) {
     this.ctx = ctx;
@@ -22,7 +54,7 @@ export default class BatchedJUnitReporter {
         writeFileSync(file, pending);
         pending = "";
       };
-      const reporter = new JUnitReporter({ stdout: true });
+      const reporter = new MergeJUnitReporter({ stdout: true });
       await reporter.onInit({
         config: { ...ctx.config, outputFile: undefined },
         getProjectByName: (name) => ctx.getProjectByName(name),

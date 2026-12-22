@@ -1423,7 +1423,15 @@ it("preserves Vitest JUnit diagnostics across buffered writes", async () => {
   );
   await writeFile(
     join(root, "report.test.js"),
-    `it.skip("skipped", () => {});
+    `it("passes <&>", () => {});
+    it("logs while passing", () => {
+      console.log("passing stdout");
+      console.error("passing stderr");
+    });
+    it("annotates a passing test", async ({ annotate }) => {
+      await annotate("passing note <&>", "detail");
+    });
+    it.skip("skipped", () => {});
     it("failure <&>", () => {
       console.log("界".repeat(70000));
       console.error("captured stderr");
@@ -1450,6 +1458,10 @@ it("preserves Vitest JUnit diagnostics across buffered writes", async () => {
     );
   const reference = await xml("reference.xml");
   for (const diagnostic of [
+    "passes &lt;&amp;&gt;",
+    "passing stdout",
+    "passing stderr",
+    "passing note &lt;&amp;&gt;",
     "<skipped/>",
     "fixture failure",
     "captured stderr",
