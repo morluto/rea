@@ -1,3 +1,4 @@
+import type { RecordedCliRootCommand } from "../recordedCliCommandRegistrations.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 
 import type { FridaInstrumentationPort } from "../ports/frida/FridaInstrumentationPort.js";
@@ -32,6 +33,7 @@ export interface CliShellOptions {
   readonly selectedEnvironment: Readonly<Record<string, string | undefined>>;
   readonly savedDefaults?: ReadonlySet<string> | undefined;
   readonly registrations: readonly LoadedCliCommandRegistration[];
+  readonly rootCompletions?: readonly RecordedCliRootCommand[] | undefined;
   readonly createAnalysis?: (
     environment: Readonly<Record<string, string | undefined>>,
   ) => DirectAnalysis;
@@ -92,7 +94,11 @@ export const createCliShell = (options: CliShellOptions): CliInstance => {
     variables: environment,
     platform: HOST_PLATFORM.platform,
   };
-  const completions = createCliCompletions(cli, environment);
+  const completions = createCliCompletions(
+    cli,
+    environment,
+    options.rootCompletions,
+  );
   function serve(
     arguments_: readonly string[] = process.argv.slice(2),
     serveOptions?: CliServeOptions,
