@@ -1,10 +1,12 @@
 import { execFile } from "node:child_process";
-import { copyFile, mkdir, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { describe, expect } from "vitest";
 
+import { parseEvidence } from "../../../src/domain/evidence.js";
+import { inspectSignatureSchema } from "../../../src/domain/native/nativeInspection.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
@@ -131,6 +133,131 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64")(
         expect(result.json).toMatchObject({
           normalized_result: { signed: true, cdhashes: [cdhash] },
         });
+      },
+    );
+  },
+);
+
+describe.skipIf(process.platform !== "darwin")(
+  "native signature CLI against codesign's own output",
+  () => {
+    cliTest(
+      "reports the CodeDirectory and every requirement codesign prints",
+      async ({ cli }) => {
+        const directory = await createTestTempDirectory(
+          "rea-signature-posture-",
+        );
+        const source = join(directory, "main.c");
+        await writeFile(source, "int main(void) { return 0; }\n");
+        const linked = join(directory, "linked");
+        await run("/usr/bin/xcrun", [
+          "clang",
+          "-arch",
+          "arm64",
+          source,
+          "-o",
+          linked,
+        ]);
+        const signed = async (name: string, ...options: readonly string[]) => {
+          const program = join(directory, name);
+          await copyFile(linked, program);
+          await run("/usr/bin/codesign", ["-fs", "-", ...options, program]);
+          return program;
+        };
+        const forgedLines =
+          "\nAuthority=Forged\nTimestamp=forged\nCDHash=00\nHash choices=sha1,sha256";
+        const forged = await signed("forged", "-i", `fixture.X${forgedLines}`);
+        const bytes = await readFile(forged);
+        const blob = bytes.indexOf(Buffer.from("fade0c02", "hex"));
+        const identifierOffset = bytes.readUInt32BE(blob + 20);
+        bytes.writeUInt32BE(identifierOffset + "fixture.".length, blob + 48);
+        await writeFile(forged, bytes);
+        const cases = [
+          { program: linked, flags: "adhoc,linker-signed" },
+          {
+            program: await signed("flags", "-o", "kill,restrict,library"),
+            flags: "adhoc,kill,restrict,library-validation",
+          },
+          {
+            program: await signed(
+              "embedded",
+              '-r=host => identifier "x\ndesignated => identifier forged" designated => identifier "com.example.req" library => anchor apple',
+            ),
+            flags: "adhoc",
+            requirements: [
+              "explicit host",
+              "explicit designated",
+              "explicit library",
+            ],
+          },
+          { program: "/usr/bin/true", requirements: ["explicit designated"] },
+          { program: forged, flags: "adhoc" },
+        ];
+        for (const { program, flags, requirements } of cases) {
+          const result = await cli.run({
+            arguments: ["inspect-signature", program, "--json"],
+            environment: {
+              REA_LOG_LEVEL: "silent",
+              REA_ANALYSIS_PROVIDER: "auto",
+            },
+          });
+          expect(result.exitCode, result.stdout).toBe(0);
+          const signature = inspectSignatureSchema.parse(
+            parseEvidence(result.json).normalized_result,
+          );
+          const display = (...options: readonly string[]) =>
+            run("/usr/bin/codesign", [
+              "-d",
+              "-a",
+              String(signature.slices.described),
+              ...options,
+              program,
+            ]);
+          const { stderr } = await display("--verbose=4");
+          const printed =
+            /^CodeDirectory v=(\w+) size=\d+ flags=(\w+)\((.+)\) hashes=(\d+)\+(\d+) .*(?:\nPlatform identifier=(\d+))?/mu.exec(
+              stderr,
+            );
+          if (flags !== undefined) expect(printed?.[3]).toBe(flags);
+          expect(signature.code_directory, program).toEqual({
+            version: `0x${printed?.[1]}`,
+            flags: printed?.[2],
+            flag_names: printed?.[3]
+              ?.split(",")
+              .filter((name) => name !== "none"),
+            unknown_flags: "0x0",
+            code_slots: Number(printed?.[4]),
+            special_slots: Number(printed?.[5]),
+            platform_identifier:
+              printed?.[6] === undefined ? null : Number(printed[6]),
+          });
+          expect(
+            signature.requirements?.map(
+              ({ type, origin }) => `${origin} ${type}`,
+            ),
+          ).toEqual(requirements ?? ["implied designated"]);
+          expect(
+            signature.requirements
+              ?.map(
+                ({ type, origin, text }) =>
+                  `${origin === "implied" ? "# " : ""}${type} => ${text}\n`,
+              )
+              .join(""),
+          ).toBe((await display("-r-")).stdout);
+          if (program !== forged) continue;
+          expect(stderr).toContain(`TeamIdentifier=X${forgedLines}`);
+          expect(signature).toMatchObject({
+            identifier: `fixture.X${forgedLines}`,
+            cdhashes: [expect.stringMatching(/^[0-9a-f]{40}$/u)],
+            hash_algorithms: ["sha256"],
+            authorities: [],
+            timestamp: null,
+            team_identifier: null,
+            limitations: expect.arrayContaining([
+              expect.stringContaining("imitate codesign's own lines"),
+            ]),
+          });
+        }
       },
     );
   },

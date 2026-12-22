@@ -203,7 +203,11 @@ it("distinguishes a codesign execution failure from an observed unsigned artifac
     else {
       expect(execution.ok).toBe(true);
       if (execution.ok)
-        expect(execution.value.result).toMatchObject({ signed: false });
+        expect(execution.value.result).toMatchObject({
+          signed: false,
+          code_directory: null,
+          requirements: null,
+        });
     }
   }
 });
@@ -230,7 +234,9 @@ it("reports unsigned slices when a universal Mach-O has mixed signatures", async
     expect(execution.value.result).toMatchObject({
       signed: true,
       identifier: "com.example.fixture",
+      code_directory: { version: "0x20500" },
       designated_requirement: null,
+      requirements: null,
       entitlements: { "com.apple.security.app-sandbox": true },
       slices: {
         described: signedArchitecture,
@@ -1379,20 +1385,45 @@ it.each(["arm64", "x86_64"] as const)(
           ? `designated => identifier com.example.${selected}\n`
           : args.includes("--entitlements")
             ? `<?xml version="1.0"?><plist><dict><key>slice</key><string>${selected}</string></dict></plist>`
-            : display.replace(
-                /^Identifier=.*$/mu,
-                `Identifier=com.example.${selected}`,
-              );
+            : display
+                .replace(
+                  /^Identifier=.*$/mu,
+                  `Identifier=com.example.${selected}`,
+                )
+                .replace(
+                  "flags=0x10000(runtime)",
+                  selected === "arm64"
+                    ? "flags=0x20002(adhoc,linker-signed)"
+                    : "flags=0x2000(library-validation)",
+                );
         return new FixtureRunner({ codesign: output }).run(tool, args, options);
       },
     };
     const inspection = await inspected("inspect_signature", runner, target);
     expect(inspection).toMatchObject({
       identifier: `com.example.${architecture}`,
+      code_directory: {
+        flag_names:
+          architecture === "arm64"
+            ? ["adhoc", "linker-signed"]
+            : ["library-validation"],
+      },
       designated_requirement: `identifier com.example.${architecture}`,
+      requirements: [
+        {
+          type: "designated",
+          origin: "explicit",
+          text: `identifier com.example.${architecture}`,
+        },
+      ],
       entitlements: { slice: architecture },
       limitations: expect.arrayContaining([
-        expect.stringContaining(`requested ${architecture} architecture`),
+        expect.stringMatching(
+          new RegExp(
+            `CodeDirectory, requirements.*requested ${architecture} architecture`,
+            "u",
+          ),
+        ),
       ]),
     });
     expect(

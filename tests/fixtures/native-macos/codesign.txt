@@ -6,5 +6,5 @@ Hash choices=sha256
 CDHash=abcdef0123456789
 Signature size=9000
 Authority=Developer ID Application: Example
-TeamIdentifier=TEAM12345
 Timestamp=Jul 12, 2026 at 12:00:00
+TeamIdentifier=TEAM12345

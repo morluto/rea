@@ -140,7 +140,7 @@ export const NATIVE_MACOS_TOOL_CONTRACTS = [
   native(
     "inspect_signature",
     { ...nativeEvidenceEffects, writesFilesystem: true },
-    "Inspect the selected Mach-O slice's signing identity, hashes, authorities, requirement, entitlements (with derived CarPlay categories, including video) and hardened-runtime state from a digest-verified snapshot. Other slices are checked for unsigned state with separate metadata coverage. Returns command provenance; native_command_timeout_ms bounds each codesign command independently of output admission.",
+    "Inspect the selected Mach-O slice's signing identity, hashes, CodeDirectory flags (such as linker-signed or library-validation), authorities, explicit and implied requirements, entitlements (with derived CarPlay categories, including video) and hardened-runtime state from a digest-verified snapshot. Other slices are checked for unsigned state with separate metadata coverage. Returns command provenance; native_command_timeout_ms bounds each codesign command independently of output admission.",
     z.object({
       native_command_timeout_ms: nativeCommandTimeoutField,
     }),

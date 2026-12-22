@@ -49,7 +49,7 @@ a `__restrict` section in an `__RESTRICT` segment (dyld ignores the segment
 without that section), `LC_CODE_SIGNATURE` presence, encryption from the
 existing encryption reader, the arm64e subtype, and a stack-protector import.
 `hardened_runtime` is `unknown` with `next_probe` `inspect_signature`.
-CodeDirectory flags stay with that tool.
+CodeDirectory flags stay with that tool, in `code_directory.flag_names`.
 
 The report states presence of build-time features, not exploitability.
 

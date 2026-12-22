@@ -217,6 +217,44 @@ export const inspectMachoSchema = z.object({
   limitations: z.array(z.string()),
 });
 
+const codeDirectorySchema = z.object({
+  version: hexAddress.nullable(),
+  flags: hexAddress.nullable(),
+  flag_names: z
+    .array(z.string())
+    .nullable()
+    .describe(
+      "Names codesign prints for the set flags, such as adhoc, linker-signed, runtime, library-validation, restrict and kill.",
+    ),
+  unknown_flags: hexAddress
+    .nullable()
+    .describe(
+      "Set bits of `flags` that REA cannot match to a name in `flag_names`; 0x0 when there are none.",
+    ),
+  code_slots: z.int().min(0).nullable(),
+  special_slots: z.int().min(0).nullable(),
+  platform_identifier: z
+    .int()
+    .nullable()
+    .describe(
+      "Declared by code signed as part of the operating system; null when codesign prints none.",
+    ),
+});
+
+const signatureRequirementSchema = z.object({
+  type: z
+    .string()
+    .describe(
+      "Requirement type as codesign prints it, such as designated, library, host, guest or plugin.",
+    ),
+  origin: z
+    .enum(["explicit", "implied"])
+    .describe(
+      "explicit: codesign prints it as embedded in the signature. implied: codesign marks it as derived, not embedded.",
+    ),
+  text: z.string(),
+});
+
 export const inspectSignatureSchema = z.object({
   bundle_provenance: bundleExecutableProvenanceSchema.exactOptional(),
   signed: z.boolean(),
@@ -226,7 +264,20 @@ export const inspectSignatureSchema = z.object({
   cdhashes: z.array(z.string()),
   hash_algorithms: z.array(z.string()),
   authorities: z.array(z.string()),
+  code_directory: codeDirectorySchema
+    .nullable()
+    .exactOptional()
+    .describe(
+      "The CodeDirectory codesign displays, whose hash is in `cdhashes`; null when the slice is unsigned or REA could not read it, which `limitations` states; omitted in older Evidence.",
+    ),
   designated_requirement: z.string().nullable(),
+  requirements: z
+    .array(signatureRequirementSchema)
+    .nullable()
+    .exactOptional()
+    .describe(
+      "Every requirement codesign prints, including the one in `designated_requirement`; null when codesign reported the slice unsigned; omitted in older Evidence.",
+    ),
   entitlements: jsonValueSchema.nullable(),
   carplay: carPlayEntitlementsSchema
     .exactOptional()
@@ -240,7 +291,7 @@ export const inspectSignatureSchema = z.object({
       .string()
       .nullable()
       .describe(
-        "codesign architecture of the slice the identity, hashes, designated requirement, entitlements and runtime state describe: the selector REA passed for a universal file, or the architecture codesign names for a thin one (null when it names none). Its signing state is the top-level signed.",
+        "codesign architecture of the slice the identity, hashes, CodeDirectory, requirements, entitlements and runtime state describe: the selector REA passed for a universal file, or the architecture codesign names for a thin one (null when it names none). Its signing state is the top-level signed.",
       ),
     architectures: z
       .array(z.string())

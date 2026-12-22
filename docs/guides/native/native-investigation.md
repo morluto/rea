@@ -2068,11 +2068,27 @@ record positive coverage separately from permission-denial checks. Check each
 lane's recorded host before applying its results to another platform.
 
 Signature inspection requests the selected architecture explicitly for identity,
-hashes, designated requirements, entitlements and runtime flags. For universal
-inputs, other slices receive signing-state probes; their detailed metadata is
-not included in the selected result, and coverage states that boundary. The
-digest-verified temporary snapshot writes to the filesystem; discovery declares
-that effect even though the selected artifact is unchanged.
+hashes, the CodeDirectory, requirements, entitlements and runtime flags. For
+universal inputs, other slices receive signing-state probes; their detailed
+metadata is not included in the selected result, and coverage states that
+boundary. The digest-verified temporary snapshot writes to the filesystem;
+discovery declares that effect even though the selected artifact is unchanged.
+
+`code_directory` describes the CodeDirectory `codesign` displays: version, raw
+`flags` with their names, slot counts, and the platform identifier of
+operating-system code. `linker-signed` marks a signature the linker made;
+`codesign` drops that flag when it signs, unless `-o linker-signed` asks for it.
+Set bits without a name stay in `unknown_flags`. `requirements` lists every
+requirement `codesign` prints: the `explicit` ones embedded in the signature,
+and an `implied` designated requirement that `codesign` derives when none is
+embedded. These fields do not validate the signature or establish trust.
+
+A signer can put line breaks in the signing identifier, the team identifier and
+the names in its own certificates. When they imitate `codesign`'s own lines,
+values that cannot be told apart are null or empty and a limitation says so.
+Some go undetected: they can cut a certificate name or team identifier short,
+add an `authorities` entry or, in a signature without a signing time, supply its
+`timestamp`.
 
 ## Interface Builder hierarchy coverage
 
