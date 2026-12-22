@@ -197,6 +197,11 @@ function checkedResult(observation, query, expected, independent) {
     const normalized = value.aggregate.normalized_result;
     assert.equal(normalized.coverage, "complete");
     assert.equal(
+      value.later_pages.length,
+      value.aggregate.pages.length - 1,
+      "Every page after the first is archived as its own Evidence",
+    );
+    assert.equal(
       value.value.normalized_result.matches.length,
       value.aggregate.pages[0].matches,
       "The archived Evidence is the unmodified first page",
@@ -295,6 +300,7 @@ export async function searchClassPages(service, config, signal) {
   return {
     ok: true,
     value: first.value,
+    later_pages: pages.slice(1),
     aggregate: {
       normalized_result: {
         ...page.normalized_result,
@@ -478,6 +484,7 @@ async function recordRun(config, summary, output, independent) {
           summary.runtime_file_hashes_before,
           "Benchmark runtime entrypoint files unchanged during runs",
         );
+        await verifyArchivedPages(observation);
         correctness = checkedResult(
           observation,
           config.query,
@@ -515,6 +522,36 @@ async function recordRun(config, summary, output, independent) {
       return observation;
     },
   );
+}
+
+export async function verifyArchivedPages(observation) {
+  const { parseEvidence } = await import("../../dist/domain/evidence.js");
+  const read = (record) =>
+    parseEvidence(JSON.parse(JSON.stringify(record))).normalized_result;
+  for (const value of observation.result.results) {
+    if (!value.ok) continue;
+    const archived = [value.value, ...value.later_pages].map(read);
+    const ordered = archived.flatMap((result) => result.matches);
+    const aggregate = value.aggregate.normalized_result;
+    assert.deepEqual(
+      ordered,
+      aggregate.matches,
+      "Archived pages reproduce the aggregate matches in page order",
+    );
+    assert.equal(archived.length, value.aggregate.pages.length);
+    for (const [index, result] of archived.entries()) {
+      assert.equal(result.total_classes, aggregate.total_classes);
+      if (index < archived.length - 1)
+        assert.equal(
+          result.next_offset,
+          archived
+            .slice(0, index + 1)
+            .reduce((sum, page) => sum + page.matches.length, 0),
+          "Archived pages are contiguous",
+        );
+    }
+    assert.equal(archived.at(-1).next_offset, aggregate.next_offset);
+  }
 }
 
 export async function writingObservation(observation, summary, context, write) {
@@ -763,6 +800,7 @@ async function selfTest() {
         {
           ok: true,
           value: evidence,
+          later_pages: [],
           aggregate: {
             normalized_result: evidence.normalized_result,
             pages: [{ matches: 2, coverage: "complete", next_offset: null }],
@@ -1118,6 +1156,32 @@ async function selfTest() {
     Object.keys(threePages.aggregate).sort(),
     ["normalized_result", "pages"],
     "Paging facts live only in the aggregate",
+  );
+  assert.equal(
+    threePages.later_pages.length,
+    2,
+    "Pages after the first are archived separately",
+  );
+  assert.equal(
+    threePages.later_pages[0].normalized_result.next_offset,
+    512,
+    "Archived later pages keep their own Evidence result",
+  );
+  assert.equal(
+    single.later_pages.length,
+    0,
+    "A single page archives nothing else",
+  );
+  assert.equal(
+    stalled.later_pages.length,
+    1,
+    "A stalled run archives the page it received",
+  );
+  assert.equal(failed.ok, false, "A failure between pages returns no archive");
+  assert.equal(
+    Object.hasOwn(threePages.later_pages[0], "aggregate"),
+    false,
+    "Later pages carry no aggregate",
   );
   assert.equal(
     single.value.normalized_result.coverage,
