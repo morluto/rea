@@ -791,10 +791,17 @@ it("routes a plain GBL program to extraction with its flash address and names en
         ),
       ).normalized_result,
     );
+  const vectors = Buffer.alloc(16);
+  vectors.writeUInt32LE(0x2000_1008, 0);
+  vectors.writeUInt32LE(0x4009, 4);
+  const bootloader = { id: GBL_TAG.bootloader, words: [1, 0], data: vectors };
   const plain = await inspect(
     "stick.gbl",
     gblFile({
-      tags: [{ id: GBL_TAG.eraseProgram, words: [0x4000], data: [1, 2] }],
+      tags: [
+        bootloader,
+        { id: GBL_TAG.eraseProgram, words: [0x4000], data: vectors },
+      ],
     }),
   );
   expect(plain.subject.root_format).toBe("silabs-gbl");
@@ -802,10 +809,28 @@ it("routes a plain GBL program to extraction with its flash address and names en
     expect.objectContaining({
       operation: "extract_artifact",
       rationale: expect.stringMatching(
-        /program-0-0x00004000-0x00004001\.bin[\s\S]*base_address 0x4000/u,
+        /program-0-0x00004000-0x0000400f\.bin[\s\S]*base_address 0x4000\. Omit entry_point/u,
       ),
     }),
   ]);
+  const noTable = await inspect(
+    "data.gbl",
+    gblFile({
+      tags: [{ id: GBL_TAG.eraseProgram, words: [0x4000], data: [1, 2] }],
+    }),
+  );
+  expect(noTable.next_probes[0]?.rationale).toMatch(
+    /does not start with a recognizable vector table/u,
+  );
+  expect(noTable.next_probes[0]?.rationale).not.toContain("Omit entry_point");
+  const mixed = await inspect(
+    "mixed.gbl",
+    gblFile({
+      type: 1,
+      tags: [{ id: GBL_TAG.eraseProgram, words: [0x4000], data: vectors }],
+    }),
+  );
+  expect(mixed.next_probes).toEqual([]);
   const encrypted = await inspect(
     "bulb.gbl",
     gblFile({ type: 1, tags: [{ id: GBL_TAG.encryptedData, data: [1] }] }),

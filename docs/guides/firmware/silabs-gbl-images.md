@@ -26,8 +26,11 @@ decompress payloads, or run code.
 | `secure-element-upgrade-<n>.bin`                | A Secure Element upgrade blob                                  |
 
 Each entry's `format_metadata` (`silabs-gbl-entry`) records its `role`,
-`start_address`, `end_address`, `length`, `tag_count` and
-`erased_fill_bytes`. Addresses are null when the tag declares none.
+`start_address`, `end_address`, `length`, `tag_count`, `erased_fill_bytes` and
+`vector_table`. Addresses are null when the tag declares none. `vector_table`
+holds the first two words of a program or bootloader region when they fit a
+Cortex-M vector table: an aligned stack pointer in SRAM, and an odd Reset
+address inside the region. It is null otherwise.
 
 ### Joined program regions
 
@@ -39,8 +42,14 @@ same 2 KiB flash page.
 The bootloader erases a page before it writes there, so unwritten bytes in that
 page read as `0xff`. REA fills the gap with that value. `erased_fill_bytes`
 counts the filled bytes, and a limitation names the first four regions. 2 KiB is the
-smallest flash page on the supported parts. A tag in a later page, at a lower
-address or inside an earlier tag stays a separate entry.
+smallest flash page on the supported parts. A tag in a later page stays a
+separate entry.
+
+REA fills nothing when another tag may write to the gap: the file holds a
+compressed or delta payload, or a bootloader inside the program's range. The
+filled bytes in a file never exceed its stored program bytes. When program tags
+overlap or are out of address order, every tag is a separate entry and coverage
+is `unknown`.
 
 For example, tags at `0x4000` (564 bytes) and `0x4238` become one region from
 `0x4000` with four filled bytes.
@@ -72,11 +81,16 @@ coverage is `unknown`, and a limitation gives the number of encrypted bytes.
 The encrypted tags appear in `tags` with their offsets, and no program entry
 exists. The key is stored in the device, not in the file.
 
+A bootloader refuses a file that declares encryption and also holds plain
+content, and one that repeats a tag allowed once, such as `application`. REA
+lists what the file holds, reports the conflict and leaves coverage `unknown`.
+
 ## Open the program
 
 The GBL does not name the chip. EFR32 Series 1 parts use a Cortex-M4 and
 Series 2 parts a Cortex-M33. Confirm the part from the device, extract the
-program region, and pass its start address:
+program region, and pass its start address. This example relies on a
+`vector_table` at the start of the region:
 
 ```sh
 rea list-procedures ./program-0-0x00004000-0x00041b6f.bin \
@@ -96,7 +110,8 @@ than its own fields, or a region that wraps past `0xffffffff`, is malformed.
 Tags with undefined IDs are counted and leave coverage `unknown`, as do bytes
 other than `0x00` or `0xff` after the end tag.
 
-REA reads files up to a fixed 128 MiB and 65,536 tags. A Zigbee update (`.ota`)
+REA reads files up to a fixed 32 MiB and 65,536 tags. See
+[limits and recovery](../../reference/limits-and-recovery.md). A Zigbee update (`.ota`)
 that holds a GBL is a different container. Extract the GBL from it first.
 
 ## Verification scope

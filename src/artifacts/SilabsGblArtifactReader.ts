@@ -1,18 +1,54 @@
+import type { RegionDecodeFailure } from "../domain/firmware/regionDecoder.js";
 import {
+  SILABS_GBL_MAX_FILE_BYTES,
+  SILABS_GBL_MAX_TAGS,
   createSilabsGblDecoder,
   type SilabsGblImage,
 } from "../domain/firmware/silabsGbl.js";
 import { hex32Digits } from "../domain/hex32Literal.js";
+import {
+  artifactFixedLimitFailure,
+  type ArtifactReaderFailure,
+} from "../resources/index.js";
 import {
   DecodedRegionArtifactReader,
   type RegionDecoding,
 } from "./DecodedRegionArtifactReader.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 
+const silabsGblLimitFailure = (
+  failure: RegionDecodeFailure,
+): ArtifactReaderFailure | undefined => {
+  if (failure.ceiling === "file-bytes")
+    return artifactFixedLimitFailure(
+      {
+        name: "The Silicon Labs GBL file allowance",
+        kind: "input",
+        limit: SILABS_GBL_MAX_FILE_BYTES,
+        unit: "bytes",
+      },
+      failure.message,
+      "file-size",
+    );
+  if (failure.ceiling === "tags")
+    return artifactFixedLimitFailure(
+      {
+        name: "The Silicon Labs GBL tag allowance",
+        kind: "parser",
+        limit: SILABS_GBL_MAX_TAGS,
+        unit: "tags",
+      },
+      failure.message,
+      "capacity",
+    );
+  return undefined;
+};
+
 const silabsGblEntries: RegionDecoding<SilabsGblImage> = {
   label: "Silicon Labs GBL",
   keyPrefix: "silabs-gbl",
   createDecoder: createSilabsGblDecoder,
+  limitFailure: silabsGblLimitFailure,
   describe: (image) => ({
     metadata: image.metadata,
     regions: image.entries.map((entry) => ({
@@ -26,6 +62,13 @@ const silabsGblEntries: RegionDecoding<SilabsGblImage> = {
         length: entry.bytes.length,
         tag_count: entry.tagCount,
         erased_fill_bytes: entry.erasedFillBytes,
+        vector_table:
+          entry.vectorTable === null
+            ? null
+            : {
+                initial_stack_pointer: entry.vectorTable.initialStackPointer,
+                reset_handler: entry.vectorTable.resetHandler,
+              },
       },
       bytes: entry.bytes,
     })),

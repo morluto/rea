@@ -50,6 +50,7 @@ it("inventories joined program regions without a single source range", async () 
         length: 2,
         tag_count: 1,
         erased_fill_bytes: 0,
+        vector_table: null,
       },
     ],
     [
@@ -63,6 +64,7 @@ it("inventories joined program regions without a single source range", async () 
         length: 10,
         tag_count: 2,
         erased_fill_bytes: 4,
+        vector_table: null,
       },
     ],
   ]);
@@ -109,5 +111,19 @@ it("reports a cut file as truncated", async () => {
   ).rejects.toMatchObject({
     reason: "truncated",
     parseFailure: { format: "silabs-gbl" },
+  });
+});
+
+it("refuses a file with too many tags as a fixed allowance", async () => {
+  const path = await writeGbl(
+    gblFile({
+      tags: Array.from({ length: 65_536 }, () => ({ id: GBL_TAG.metadata })),
+    }),
+  );
+  await expect(
+    readArtifactEntries(new SilabsGblArtifactReader(path)),
+  ).rejects.toMatchObject({
+    reason: "limit",
+    fixedAllowance: { name: "The Silicon Labs GBL tag allowance" },
   });
 });

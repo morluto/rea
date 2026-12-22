@@ -136,6 +136,9 @@ export const silabsGblEntryMetadataSchema = z.strictObject({
   length: offset,
   tag_count: offset,
   erased_fill_bytes: offset,
+  vector_table: z
+    .strictObject({ initial_stack_pointer: uint32, reset_handler: uint32 })
+    .nullable(),
 });
 
 export const hexRecordsMetadataSchema = z.strictObject({

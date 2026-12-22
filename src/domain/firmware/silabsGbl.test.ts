@@ -97,27 +97,100 @@ describe("Silicon Labs GBL regions", () => {
     );
   });
 
-  it.each([
-    ["the next flash page", 0x4000, 0x4801],
-    ["a lower address", 0x4000, 0x2000],
-    ["an address inside the previous block", 0x4000, 0x4002],
-  ])("keeps a program tag at %s as its own region", (_name, first, second) => {
+  it("keeps a program tag in a later flash page as its own region", () => {
     const decoded = image({
-      tags: [program(first, [1, 2, 3, 4]), program(second, [5, 6, 7, 8])],
+      tags: [program(0x4000, [1, 2, 3, 4]), program(0x4801, [5, 6, 7, 8])],
+    });
+    expect(entryFacts(decoded).map(({ path }) => path)).toEqual([
+      "program-0-0x00004000-0x00004003.bin",
+      "program-1-0x00004801-0x00004804.bin",
+    ]);
+    expect(decoded).toMatchObject({ complete: true, limitations: [] });
+  });
+
+  it.each([
+    ["out of address order", [0x4000, 0x4008, 0x4004]],
+    ["overlapping", [0x4000, 0x4002, 0x4006]],
+  ])(
+    "keeps every program tag separate when tags are %s",
+    (_name, addresses) => {
+      const decoded = image({
+        tags: addresses.map((address) => program(address, [1, 2, 3, 4])),
+      });
+      expect(
+        decoded.entries.map(({ startAddress, erasedFillBytes }) => [
+          startAddress,
+          erasedFillBytes,
+        ]),
+      ).toEqual(addresses.map((address) => [address, 0]));
+      expect(decoded.complete).toBe(false);
+      expect(decoded.limitations).toEqual([
+        expect.stringContaining("out of address order"),
+      ]);
+    },
+  );
+
+  it.each([
+    [
+      "a compressed program",
+      { id: GBL_TAG.programLzma, words: [0x4004], data: [9] },
+    ],
+    [
+      "a delta payload",
+      { id: GBL_TAG.deltaLz4, words: [1, 2, 0x4004], data: [9] },
+    ],
+    ["a bootloader", { id: GBL_TAG.bootloader, words: [1, 0x4004], data: [9] }],
+  ])("leaves a gap unfilled when %s may write there", (_name, tag) => {
+    const decoded = image({
+      tags: [
+        program(0x4000, [1, 2, 3, 4]),
+        tag,
+        program(0x4008, [5]),
+        program(0x4009, [6]),
+      ],
     });
     expect(
-      decoded.entries.map(({ startAddress, dataOffset, erasedFillBytes }) => [
-        startAddress,
-        dataOffset !== null,
-        erasedFillBytes,
-      ]),
+      decoded.entries
+        .filter(({ role }) => role === "program")
+        .map(({ startAddress, bytes }) => [startAddress, [...bytes]]),
     ).toEqual([
-      [first, true, 0],
-      [second, true, 0],
+      [0x4000, [1, 2, 3, 4]],
+      [0x4008, [5, 6]],
     ]);
-    expect(
-      decoded.limitations.some((item) => item.includes("overlap in flash")),
-    ).toBe(second === 0x4002);
+  });
+
+  it("never fills more bytes than the program tags store", () => {
+    const decoded = image({
+      tags: Array.from({ length: 300 }, (_, index) =>
+        program(0x4000 + index * 2048, [1, 2, 3, 4]),
+      ),
+    });
+    const total = decoded.entries.reduce(
+      (sum, { bytes }) => sum + bytes.length,
+      0,
+    );
+    expect(decoded.metadata.program_bytes).toBe(1200);
+    expect(total).toBeLessThanOrEqual(2400);
+    expect(decoded.entries.length).toBeGreaterThan(1);
+  });
+
+  it("records a vector table only when the first words fit one in the region", () => {
+    const vector = (stack: number, reset: number) => {
+      const data = Buffer.alloc(32);
+      data.writeUInt32LE(stack, 0);
+      data.writeUInt32LE(reset, 4);
+      return image({
+        tags: [{ id: GBL_TAG.eraseProgram, words: [0x4000], data }],
+      }).entries[0]?.vectorTable;
+    };
+    expect(vector(0x2000_1008, 0x4011)).toEqual({
+      initialStackPointer: 0x2000_1008,
+      resetHandler: 0x4011,
+    });
+    expect(vector(0x2000_1008, 0x4010)).toBeNull();
+    expect(vector(0x2000_1008, 0x4021)).toBeNull();
+    expect(vector(0x2000_1008, 0)).toBeNull();
+    expect(vector(0x6000_0000, 0x4011)).toBeNull();
   });
 
   it("joins up to the end of the erased page and no further", () => {
@@ -198,6 +271,29 @@ describe("Silicon Labs GBL regions", () => {
     ]);
   });
 
+  it("reports unencrypted content in a GBL that declares encryption", () => {
+    const decoded = image({ type: 1, tags: [program(0x4000, [1])] });
+    expect(decoded.entries).toHaveLength(1);
+    expect(decoded.complete).toBe(false);
+    expect(decoded.limitations.join(" ")).toContain(
+      "also holds unencrypted content",
+    );
+  });
+
+  it("keeps the first of a repeated single tag and names the conflict", () => {
+    const application = (version: number) => ({
+      id: GBL_TAG.application,
+      words: [1, version, 0],
+      data: new Uint8Array(16),
+    });
+    const decoded = image({ tags: [application(1), application(2)] });
+    expect(decoded.metadata.application?.version).toBe(1);
+    expect(decoded.complete).toBe(false);
+    expect(decoded.limitations).toEqual([
+      expect.stringContaining("accepts once: application"),
+    ]);
+  });
+
   it("bounds the inline tag list and keeps later tags in the regions", () => {
     const decoded = image({
       tags: Array.from({ length: 40 }, (_, index) =>
@@ -214,10 +310,7 @@ describe("Silicon Labs GBL regions", () => {
       tags: [
         ...Array.from({ length: 12 }, (_, index) =>
           program(0x1_0000 + index * 0x1000 + (index % 2) * 4, [index]),
-        ).flatMap((tag) => [
-          tag,
-          { ...tag, words: [(tag.words[0] ?? 0) + 2] },
-        ]),
+        ).flatMap((tag) => [tag, { ...tag, words: [(tag.words[0] ?? 0) + 2] }]),
         ...Array.from({ length: 20_000 }, () => ({
           id: GBL_TAG.metadata,
           data: [],
@@ -289,7 +382,7 @@ describe("Silicon Labs GBL refusals", () => {
 
   it("refuses a file over the fixed ceiling before allocating it", () => {
     expect(createSilabsGblDecoder(SILABS_GBL_MAX_FILE_BYTES + 1)).toMatchObject(
-      { ok: false, error: { kind: "limit" } },
+      { ok: false, error: { kind: "limit", ceiling: "file-bytes" } },
     );
   });
 });

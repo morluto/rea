@@ -1,4 +1,5 @@
 import { hex32Literal as hex32 } from "../hex32Literal.js";
+import { isCortexMSramPointer } from "./cortexMStackPointer.js";
 import { readUint32At } from "../binaryContainer.js";
 import { BoundedListCollector, boundedList } from "../boundedList.js";
 import { elfFixedHeaderWidth, readElfFixedHeader } from "../elfFixedHeader.js";
@@ -437,11 +438,6 @@ export const scanEmbeddedElfHeaders = async (
     tallies,
   };
 };
-
-const isCortexMSramPointer = (sp: number): boolean =>
-  (sp & 3) === 0 &&
-  ((sp >= 0x20000100 && sp <= 0x40000000) ||
-    (sp >= 0x10000100 && sp <= 0x10040000));
 
 const deriveCortexMBase = (
   minHandlerCode: number,

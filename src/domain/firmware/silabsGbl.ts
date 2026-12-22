@@ -6,9 +6,9 @@ import { readUint32At } from "../binaryContainer.js";
 import { boundedList, describeBoundedList } from "../boundedList.js";
 import type { SilabsGblMetadata } from "../formatMetadata/firmwareMetadata.js";
 import { err, ok, type Result } from "../result.js";
+import { isCortexMSramPointer } from "./cortexMStackPointer.js";
 import {
   createBufferedRegionDecoder,
-  regionFileSizeLimit,
   type RegionDecodeFailure,
   type RegionDecoder,
 } from "./regionDecoder.js";
@@ -69,6 +69,16 @@ const TAG_NAMES: ReadonlyMap<number, string> = new Map([
   [TAG.certificate, "ecdsa-p256-certificate"],
 ]);
 
+const SINGLE_TAGS: ReadonlySet<number> = new Set([
+  TAG.header,
+  TAG.bootloader,
+  TAG.application,
+  TAG.secureElementUpgrade,
+  TAG.encryptionInit,
+  TAG.signature,
+  TAG.certificate,
+]);
+
 const APPLICATION_TYPES = [
   [0x01, "zigbee"],
   [0x02, "thread"],
@@ -81,7 +91,7 @@ const APPLICATION_TYPES = [
 ] as const;
 
 export const SILABS_GBL_INLINE_TAG_LIMIT = 32;
-export const SILABS_GBL_MAX_FILE_BYTES = 128 * 1024 * 1024;
+export const SILABS_GBL_MAX_FILE_BYTES = 32 * 1024 * 1024;
 export const SILABS_GBL_MAX_TAGS = 65_536;
 
 export const SILABS_GBL_INVENTORY_SCOPE =
@@ -105,6 +115,10 @@ export interface SilabsGblEntry {
   readonly endAddress: number | null;
   readonly tagCount: number;
   readonly erasedFillBytes: number;
+  readonly vectorTable: {
+    readonly initialStackPointer: number;
+    readonly resetHandler: number;
+  } | null;
   readonly bytes: Uint8Array;
 }
 
@@ -146,8 +160,13 @@ export const hasSilabsGblHeader = (
 export const createSilabsGblDecoder = (
   fileBytes: number,
 ): Result<RegionDecoder<SilabsGblImage>, RegionDecodeFailure> =>
-  regionFileSizeLimit(fileBytes, SILABS_GBL_MAX_FILE_BYTES) ??
-  ok(createBufferedRegionDecoder(fileBytes, parseSilabsGbl));
+  fileBytes > SILABS_GBL_MAX_FILE_BYTES
+    ? err({
+        kind: "limit",
+        ceiling: "file-bytes",
+        message: `the file is ${String(fileBytes)} bytes, over the ${String(SILABS_GBL_MAX_FILE_BYTES)}-byte ceiling`,
+      })
+    : ok(createBufferedRegionDecoder(fileBytes, parseSilabsGbl));
 
 const malformedAt = (
   offset: number,
@@ -195,7 +214,7 @@ const readTags = (
     if (tags.length >= SILABS_GBL_MAX_TAGS)
       return err({
         kind: "limit",
-        boundary: "capacity",
+        ceiling: "tags",
         message: `byte offset ${String(offset)}: the file holds more than ${String(SILABS_GBL_MAX_TAGS)} tags`,
       });
     tags.push({
@@ -247,7 +266,11 @@ const parseSilabsGbl = (
     const failure = walk.visit(tag);
     if (failure !== undefined) return failure;
   }
-  const regions = joinProgramBlocks(walk.programs);
+  const { regions, ordered } = layOutPrograms(
+    walk.programs,
+    walk.bootloaders,
+    walk.compressed.size + walk.deltas,
+  );
   const joined = regions.filter((region) => region.erasedFillBytes > 0);
   const entries = [
     ...regions.map((region, index) => regionEntry("program", index, region)),
@@ -278,10 +301,7 @@ const parseSilabsGbl = (
       bootloader_version: walk.bootloaderVersion,
       secure_element_version: walk.secureElementVersion,
       program_region_count: regions.length,
-      program_bytes: walk.programs.reduce(
-        (sum, block) => sum + block.bytes.length,
-        0,
-      ),
+      program_bytes: storedBytes(walk.programs),
       encrypted_bytes: walk.encryptedBytes,
       tag_count: tags.length,
       tags: [...listed.items],
@@ -291,13 +311,28 @@ const parseSilabsGbl = (
       trailing_bytes: trailing.length,
     },
     entries,
-    complete: !encrypted && walk.unknownTags === 0 && paddingOnly,
+    complete:
+      !encrypted &&
+      ordered &&
+      walk.repeatedTags.size === 0 &&
+      walk.unknownTags === 0 &&
+      paddingOnly,
     limitations: [
       ...(encrypted
         ? [
             `The GBL declares AES-CCM encryption. ${String(walk.encryptedBytes)} encrypted byte(s) are listed by offset in tags and have no entry. The key is not in the file, so REA cannot read the program.`,
           ]
         : []),
+      ...(encrypted && entries.length > 0
+        ? [
+            "The GBL declares encryption and also holds unencrypted content. A bootloader refuses that combination. REA serves the unencrypted content as stored.",
+          ]
+        : []),
+      ...(walk.repeatedTags.size === 0
+        ? []
+        : [
+            `The GBL repeats tags that a bootloader accepts once: ${[...walk.repeatedTags].join(", ")}. Root facts describe the first of each.`,
+          ]),
       ...(joined.length === 0
         ? []
         : [
@@ -309,11 +344,11 @@ const parseSilabsGbl = (
               ", ",
             )}.`,
           ]),
-      ...(overlapsEarlierRegion(regions)
-        ? [
-            "Program regions overlap in flash. Each stays a separate entry and no bytes were merged.",
-          ]
-        : []),
+      ...(ordered
+        ? []
+        : [
+            "Program tags overlap or are out of address order, so the flash contents they produce are uncertain. Each tag is a separate entry.",
+          ]),
       ...(walk.compressed.size === 0
         ? []
         : [
@@ -343,60 +378,99 @@ interface ProgramRegion extends ProgramBlock {
   readonly erasedFillBytes: number;
 }
 
+interface ProgramLayout {
+  readonly regions: readonly ProgramRegion[];
+  readonly ordered: boolean;
+}
+
+const endOf = (block: ProgramBlock): number =>
+  block.address + block.bytes.length;
+
 const erasedPageEnd = (address: number): number =>
   Math.ceil(address / SMALLEST_FLASH_PAGE_BYTES) * SMALLEST_FLASH_PAGE_BYTES;
 
-const joinProgramBlocks = (
-  blocks: readonly ProgramBlock[],
-): readonly ProgramRegion[] => {
-  const groups: ProgramBlock[][] = [];
+const isAscending = (blocks: readonly ProgramBlock[]): boolean => {
   let end = 0;
   for (const block of blocks) {
-    const group = groups.at(-1);
-    if (
-      group !== undefined &&
-      block.address >= end &&
-      block.address <= erasedPageEnd(end)
-    )
-      group.push(block);
-    else groups.push([block]);
-    end = block.address + block.bytes.length;
+    if (block.address < end) return false;
+    end = endOf(block);
   }
-  return groups.flatMap((group) => {
-    const [first] = group;
-    if (first === undefined) return [];
-    if (group.length === 1)
-      return [{ ...first, blockCount: 1, erasedFillBytes: 0 }];
-    const last = group.at(-1) ?? first;
-    const bytes = new Uint8Array(
-      last.address + last.bytes.length - first.address,
-    ).fill(0xff);
-    let written = 0;
-    for (const block of group) {
-      bytes.set(block.bytes, block.address - first.address);
-      written += block.bytes.length;
-    }
-    return [
-      {
-        address: first.address,
-        dataOffset: first.dataOffset,
-        bytes,
-        blockCount: group.length,
-        erasedFillBytes: bytes.length - written,
-      },
-    ];
-  });
+  return true;
 };
 
-const overlapsEarlierRegion = (regions: readonly ProgramRegion[]): boolean => {
-  let reach = 0;
-  for (const region of [...regions].sort(
-    (left, right) => left.address - right.address,
-  )) {
-    if (region.address < reach) return true;
-    reach = region.address + region.bytes.length;
+const layOutPrograms = (
+  blocks: readonly ProgramBlock[],
+  bootloaders: readonly ProgramBlock[],
+  otherContentTags: number,
+): ProgramLayout => {
+  const [first] = blocks;
+  const last = blocks.at(-1);
+  if (first === undefined || last === undefined)
+    return { regions: [], ordered: true };
+  if (!isAscending(blocks))
+    return {
+      regions: blocks.map((block) => regionOf([block])),
+      ordered: false,
+    };
+  const gapsAreUnclaimed =
+    otherContentTags === 0 &&
+    bootloaders.every(
+      (block) => endOf(block) <= first.address || block.address >= endOf(last),
+    );
+  let fillBudget = gapsAreUnclaimed ? storedBytes(blocks) : 0;
+  const groups: [ProgramBlock, ...ProgramBlock[]][] = [];
+  for (const block of blocks) {
+    const group = groups.at(-1);
+    const end = endOf(group?.at(-1) ?? block);
+    const gap = block.address - end;
+    if (
+      group !== undefined &&
+      gap <= fillBudget &&
+      block.address <= erasedPageEnd(end)
+    ) {
+      group.push(block);
+      fillBudget -= gap;
+    } else groups.push([block]);
   }
-  return false;
+  return { regions: groups.map(regionOf), ordered: true };
+};
+
+const storedBytes = (blocks: readonly ProgramBlock[]): number =>
+  blocks.reduce((sum, block) => sum + block.bytes.length, 0);
+
+const regionOf = (
+  group: readonly [ProgramBlock, ...ProgramBlock[]],
+): ProgramRegion => {
+  const [first] = group;
+  if (group.length === 1)
+    return { ...first, blockCount: 1, erasedFillBytes: 0 };
+  const bytes = new Uint8Array(
+    endOf(group.at(-1) ?? first) - first.address,
+  ).fill(0xff);
+  for (const block of group)
+    bytes.set(block.bytes, block.address - first.address);
+  return {
+    address: first.address,
+    dataOffset: first.dataOffset,
+    bytes,
+    blockCount: group.length,
+    erasedFillBytes: bytes.length - storedBytes(group),
+  };
+};
+
+const vectorTableOf = (
+  region: ProgramRegion,
+): SilabsGblEntry["vectorTable"] => {
+  if (region.bytes.length < 8) return null;
+  const initialStackPointer = readUint32At(region.bytes, 0, true);
+  const resetHandler = readUint32At(region.bytes, 4, true);
+  const resetCode = resetHandler - 1;
+  return isCortexMSramPointer(initialStackPointer) &&
+    resetHandler % 2 === 1 &&
+    resetCode >= region.address + 8 &&
+    resetCode < endOf(region)
+    ? { initialStackPointer, resetHandler }
+    : null;
 };
 
 const regionEntry = (
@@ -413,12 +487,16 @@ const regionEntry = (
     endAddress,
     tagCount: region.blockCount,
     erasedFillBytes: region.erasedFillBytes,
+    vectorTable: vectorTableOf(region),
     bytes: region.bytes,
   };
 };
 
 class TagWalk {
   readonly programs: ProgramBlock[] = [];
+  readonly bootloaders: ProgramBlock[] = [];
+  readonly repeatedTags = new Set<string>();
+  readonly #seenOnce = new Set<number>();
   readonly entries: SilabsGblEntry[] = [];
   readonly compressed = new Set<string>();
   readonly #counts = new Map<SilabsGblEntryRole, number>();
@@ -430,6 +508,11 @@ class TagWalk {
   deltas = 0;
 
   visit(tag: Tag): Result<never, RegionDecodeFailure> | undefined {
+    if (SINGLE_TAGS.has(tag.id)) {
+      if (this.#seenOnce.has(tag.id))
+        this.repeatedTags.add(TAG_NAMES.get(tag.id) ?? hex32(tag.id));
+      this.#seenOnce.add(tag.id);
+    }
     switch (tag.id) {
       case TAG.program:
       case TAG.eraseProgram:
@@ -454,7 +537,7 @@ class TagWalk {
       case TAG.secureElementUpgrade: {
         const failure = minimumBody(tag, 8);
         if (failure !== undefined) return failure;
-        this.secureElementVersion = readUint32At(tag.body, 4, true);
+        this.secureElementVersion ??= readUint32At(tag.body, 4, true);
         this.#stored("secure-element-upgrade", tag, 8, null);
         return undefined;
       }
@@ -499,8 +582,9 @@ class TagWalk {
     if (failure !== undefined) return failure;
     const block = this.#block(tag, readUint32At(tag.body, 4, true), 8);
     if (!block.ok) return block;
-    this.bootloaderVersion = readUint32At(tag.body, 0, true);
-    if (block.value.bytes.length > 0)
+    this.bootloaderVersion ??= readUint32At(tag.body, 0, true);
+    if (block.value.bytes.length > 0) {
+      this.bootloaders.push(block.value);
       this.entries.push(
         regionEntry("bootloader", this.#nextIndex("bootloader"), {
           ...block.value,
@@ -508,6 +592,7 @@ class TagWalk {
           erasedFillBytes: 0,
         }),
       );
+    }
     return undefined;
   }
 
@@ -515,7 +600,7 @@ class TagWalk {
     const failure = minimumBody(tag, APPLICATION_BODY_BYTES);
     if (failure !== undefined) return failure;
     const type = readUint32At(tag.body, 0, true);
-    this.application = {
+    this.application ??= {
       type,
       type_names: flagNames(type, APPLICATION_TYPES),
       version: readUint32At(tag.body, 4, true),
@@ -582,6 +667,7 @@ class TagWalk {
       endAddress: null,
       tagCount: 1,
       erasedFillBytes: 0,
+      vectorTable: null,
       bytes: tag.body.subarray(headerBytes),
     });
   }
