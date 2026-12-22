@@ -11,6 +11,10 @@ import {
 import { hasHermesBytecodeHeader } from "../domain/javascript/hermesBytecode.js";
 import { truncatedInput } from "../domain/parseFailure.js";
 import {
+  hasSqliteHeader,
+  SQLITE_DATABASE_HEADER_BYTES,
+} from "../domain/sqliteFormat.js";
+import {
   hasWindowsShortcutHeader,
   SHELL_LINK_HEADER_BYTES,
 } from "../domain/windows/windowsShortcutHeader.js";
@@ -28,6 +32,13 @@ const headers = {
     matches: hasEvtxHeader,
     malformed: "EVTX header magic does not match",
     required: `EVTX file header needs ${String(EVTX_FILE_HEADER_BYTES)} bytes`,
+  },
+  sqlite: {
+    label: "SQLite database",
+    bytes: SQLITE_DATABASE_HEADER_BYTES,
+    matches: hasSqliteHeader,
+    malformed: "SQLite header magic does not match",
+    required: `SQLite database header needs ${String(SQLITE_DATABASE_HEADER_BYTES)} bytes`,
   },
   "hermes-bytecode": {
     label: "Hermes bytecode",

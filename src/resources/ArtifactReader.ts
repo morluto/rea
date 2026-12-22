@@ -239,6 +239,7 @@ export interface ArtifactReader {
     | "ar"
     | "dotnet-resources"
     | "evtx"
+    | "sqlite"
     | "hermes-bytecode"
     | "windows-shortcut"
     | "plist"

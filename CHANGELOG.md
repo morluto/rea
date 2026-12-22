@@ -1036,6 +1036,8 @@
 
 - Report SQLite database files with a complete signature and a short database header as truncated. [#21174](https://github.com/morluto/rea/pull/21174). Thanks @XiaoBinGan.
 
+- In artifact inspection, report a SQLite header shorter than 100 bytes as truncated after matching the signature. Thanks @Zarl-prog.
+
 - Report the available and required bytes when a signed systemd journal header is cut short. [#21152](https://github.com/morluto/rea/pull/21152). Thanks @2SinceJuly.
 
 - Report short RIFF headers as truncated for selected XMA files when the observed fields match. [#21198](https://github.com/morluto/rea/pull/21198). Thanks @XiaoBinGan.
