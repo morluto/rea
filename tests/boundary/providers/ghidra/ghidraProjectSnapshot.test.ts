@@ -1,5 +1,6 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import {
   access,
   chmod,
@@ -44,6 +45,37 @@ const fixture = async ({ sharedParent = false } = {}) => {
   await writeFile(join(source, "selected.gpr"), "marker");
   await writeFile(join(source, "selected.rep", "data"), "original program");
   return { source, destination };
+};
+const lockFromAnotherProcess = async (path: string) => {
+  const child = spawn(
+    join(
+      process.env.SystemRoot ?? "C:\\Windows",
+      "System32",
+      "WindowsPowerShell",
+      "v1.0",
+      "powershell.exe",
+    ),
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "$ErrorActionPreference='Stop'; $file=[IO.File]::Open($env:REA_TEST_LOCK_PATH,'Open','ReadWrite','ReadWrite'); $file.Lock(0,$file.Length); [Console]::Out.WriteLine('LOCKED'); [void][Console]::In.Read()",
+    ],
+    {
+      env: { ...process.env, REA_TEST_LOCK_PATH: path },
+      stdio: ["pipe", "pipe", "inherit"],
+    },
+  );
+  const exited = once(child, "exit");
+  onTestFinished(async () => {
+    child.stdin.end();
+    await exited;
+  });
+  const [output] = await Promise.race([
+    once(child.stdout, "data"),
+    exited.then(() => ["lock process exited early"]),
+  ]);
+  expect(String(output).trim()).toBe("LOCKED");
 };
 
 it("rejects a copy whose last block differs from the committed project", async () => {
@@ -371,6 +403,45 @@ it("copies a project held open elsewhere without its leftover lock files", async
   expect(await readFile(join(source, "selected.lock"), "utf8")).toBe("stale");
 });
 
+it.runIf(process.platform === "win32")(
+  "names a project file locked by another process and how to recover",
+  async () => {
+    const { source, destination } = await fixture();
+    const expectedSha256 = await fingerprintGhidraProject(
+      source,
+      "selected",
+      resources,
+    );
+    const locked = join(await realpath(source), "selected.rep", "data");
+    await lockFromAnotherProcess(locked);
+    const message = `Ghidra project file is locked by another program, probably Ghidra (EBUSY): ${locked}. Close the program that has the project open, then retry.`;
+    const failure = {
+      _tag: "AnalysisCapabilityUnavailableError",
+      reason: message,
+      userMessage: message,
+      retry: "same_call",
+      cause: { code: "EBUSY" },
+    };
+    await expect(
+      resolveGhidraProject(
+        { path: join(source, "selected.gpr") },
+        { path: join(source, "target.exe") },
+        resources,
+      ),
+    ).rejects.toMatchObject({
+      ...failure,
+      operation: "resolve_analysis_profile",
+    });
+    await expect(
+      copyExistingGhidraProject(source, destination, {
+        projectName: "selected",
+        expectedSha256,
+        resources,
+      }),
+    ).rejects.toMatchObject({ ...failure, operation: "open_binary" });
+  },
+);
+
 it("copies a project whose source and destination exceed 260 characters", async () => {
   const { source, destination } = await fixture();
   const nested = join(...Array.from({ length: 4 }, () => "d".repeat(70)));
@@ -461,3 +532,50 @@ it("keeps the runtime copy private and removes it when startup is cancelled", as
     "original program",
   );
 });
+
+it.runIf(process.platform === "win32")(
+  "removes the partial runtime copy when a project file is locked",
+  async () => {
+    const { source } = await fixture();
+    const targetPath = join(source, "target.exe");
+    await writeFile(targetPath, "target");
+    const expectedSha256 = await fingerprintGhidraProject(
+      source,
+      "selected",
+      resources,
+    );
+    await lockFromAnotherProcess(join(source, "selected.rep", "data"));
+    let runtimeRoot = "";
+    let partial: string[] = [];
+    const client = new GhidraClient({
+      targetPath,
+      targetSha256: createHash("sha256").update("target").digest("hex"),
+      providerVersion: "fixture",
+      profileDigest: "b".repeat(64),
+      launcher: {
+        async launch(session) {
+          runtimeRoot = session.runtimeRoot;
+          const projectRoot = join(runtimeRoot, "project");
+          await mkdir(projectRoot, { recursive: true });
+          try {
+            await copyExistingGhidraProject(source, projectRoot, {
+              projectName: "selected",
+              expectedSha256,
+              resources,
+            });
+          } finally {
+            partial = await readdir(projectRoot);
+          }
+          throw new Error("unreachable");
+        },
+      },
+    });
+    onTestFinished(async () => {
+      await client.close();
+    });
+    expect((await client.start()).ok).toBe(false);
+    expect(partial).toContain("selected.gpr");
+    await client.close();
+    await expect(access(runtimeRoot)).rejects.toMatchObject({ code: "ENOENT" });
+  },
+);
