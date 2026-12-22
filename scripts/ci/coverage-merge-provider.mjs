@@ -26,13 +26,40 @@ function matchingCounts(left, right, branch) {
   );
 }
 
+function recordRange(range, firstByLine, additionalRanges) {
+  const { start, end } = range ?? {};
+  if (
+    !Number.isSafeInteger(start?.line) ||
+    !Number.isSafeInteger(start?.column) ||
+    !Number.isSafeInteger(end?.line) ||
+    (end.column !== null && !Number.isSafeInteger(end.column))
+  )
+    return false;
+  const first = firstByLine.get(start.line);
+  if (first === undefined) {
+    firstByLine.set(start.line, range);
+    return true;
+  }
+  if (
+    first.start.column === start.column &&
+    first.end.line === end.line &&
+    first.end.column === end.column
+  )
+    return false;
+  const key = `${start.line}:${start.column}-${end.line}:${end.column}`;
+  if (additionalRanges.has(key)) return false;
+  additionalRanges.add(key);
+  return true;
+}
+
 function hasCanonicalLocations(hits, map, keys) {
   if (Array.isArray(map) || Object.keys(map).length !== keys.length)
     return false;
-  const ranges = new Set();
+  const firstByLine = new Map();
+  const additionalRanges = new Set();
   const names = new Set();
-  for (const [index, id] of keys.entries()) {
-    if (id !== index) return false;
+  for (let id = 0; id < keys.length; id++) {
+    if (keys[id] !== id) return false;
     const entry = map[id];
     let range = entry;
     if (hits === "f") {
@@ -42,17 +69,7 @@ function hasCanonicalLocations(hits, map, keys) {
     } else if (hits === "b") {
       range = entry.locations?.[0];
     }
-    const { start, end } = range ?? {};
-    if (
-      !Number.isSafeInteger(start?.line) ||
-      !Number.isSafeInteger(start?.column) ||
-      !Number.isSafeInteger(end?.line) ||
-      (end.column !== null && !Number.isSafeInteger(end.column))
-    )
-      return false;
-    const key = `${start.line}:${start.column}-${end.line}:${end.column}`;
-    if (ranges.has(key)) return false;
-    ranges.add(key);
+    if (!recordRange(range, firstByLine, additionalRanges)) return false;
   }
   return true;
 }
