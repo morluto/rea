@@ -78,7 +78,7 @@ describe("call graph and call path selector errors over MCP", () => {
 
     const pathGoalError = await client.callTool({
       name: "trace_call_path",
-      arguments: { start: "0x401000", goal: "nosuch_goal" },
+      arguments: { start: "0x401000", goal: "nosuch_goal", detail: "complete" },
     });
     expect(pathGoalError.isError).toBe(true);
     expect(jsonResult(pathGoalError)).toEqual({
@@ -180,7 +180,7 @@ describe("call graph and call path selector errors over MCP", () => {
 
     const pathMiss = await client.callTool({
       name: "trace_call_path",
-      arguments: { start: "0x401000", goal: "main" },
+      arguments: { start: "0x401000", goal: "main", detail: "complete" },
     });
     expect(pathMiss.isError).toBe(true);
     const pathResult = jsonResult(pathMiss);
@@ -206,7 +206,7 @@ describe("call graph and call path selector errors over MCP", () => {
     expect(JSON.stringify(pathResult)).not.toContain("by setting procedure");
     const pathRetry = await client.callTool({
       name: "trace_call_path",
-      arguments: { start: "0x401000", goal: "0x100000460" },
+      arguments: { start: "0x401000", goal: "0x100000460", detail: "complete" },
     });
     expect(pathRetry.isError).not.toBe(true);
   });

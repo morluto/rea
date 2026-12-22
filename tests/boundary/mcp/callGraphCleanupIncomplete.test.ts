@@ -100,7 +100,7 @@ const call = (
   arguments:
     tool === "get_call_graph"
       ? { address: "0x1", direction }
-      : { start: "0x1", goal, direction },
+      : { start: "0x1", goal, direction, detail: "complete" },
 });
 
 describe.each(directions)("%s relationship reads", (direction, operation) => {
@@ -158,7 +158,10 @@ describe.each(directions)("%s relationship reads", (direction, operation) => {
       expect(partial).toMatchObject({
         operation: tool,
         confidence: "derived",
-        parameters: call(tool, direction).arguments,
+        parameters:
+          tool === "get_call_graph"
+            ? { address: "0x1", direction }
+            : { start: "0x1", goal: "0x4", direction },
       });
       const stopped = cleanupStoppedTraversal("0x2", 1);
       if (tool === "get_call_graph")

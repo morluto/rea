@@ -225,6 +225,7 @@ export const agentBudgetDelivery = (input: {
   readonly recovery: AgentBudgetRecovery;
   readonly failure?: { readonly tool: string };
   readonly withheld?: true | "retention";
+  readonly withheldSummaryBytes?: number;
 }): AgentBudgetDelivery => {
   const { budget, completeBytes, evidenceId, recovery } = input;
   const source = pageSource(evidenceId, recovery);
@@ -259,16 +260,30 @@ export const agentBudgetDelivery = (input: {
       ? { retention_failure: recovery.reason }
       : {}),
     note:
-      input.withheld === "retention"
-        ? `Complete ${input.operation} Evidence ${evidenceId} is ${sizeAndBudget(completeBytes, budget)}, and its summary could not be retained, so neither was delivered. Nothing was truncated. ${recoveryNote(recovery)}`
-        : input.withheld === true
-          ? `Complete ${input.operation} Evidence ${evidenceId} is ${sizeAndBudget(completeBytes, budget)}, and its summary is over the budget too, so neither was delivered. Nothing was truncated. ${recoveryNote(recovery)}`
-          : input.failure === undefined
-            ? `Complete ${input.operation} Evidence ${evidenceId} is ${sizeAndBudget(completeBytes, budget)}, so its summary was delivered. Nothing was truncated. ${recoveryNote(recovery)}`
-            : `The complete ${input.failure.tool} failure is ${sizeAndBudget(completeBytes, budget)}, so a bounded summary of it was delivered: details.${OMITTED_FAILURE_DETAILS} names the detail fields left out and details.${TRUNCATED_FAILURE_FIELDS} any shortened text. ${input.operation} Evidence ${evidenceId} holds every fact. ${failureRecoveryNote(recovery)}`,
+      input.withheldSummaryBytes !== undefined
+        ? `The selected summary response for ${input.operation} exceeds the agent result budget of ${String(budget.bytes)} bytes, so the summary was not delivered. Complete Evidence ${evidenceId} remains available. Nothing was truncated. ${recoveryNote(recovery)}`
+        : input.withheld === "retention"
+          ? `Complete ${input.operation} Evidence ${evidenceId} is ${sizeAndBudget(completeBytes, budget)}, and its summary could not be retained, so neither was delivered. Nothing was truncated. ${recoveryNote(recovery)}`
+          : input.withheld === true
+            ? `Complete ${input.operation} Evidence ${evidenceId} is ${sizeAndBudget(completeBytes, budget)}, and its summary is over the budget too, so neither was delivered. Nothing was truncated. ${recoveryNote(recovery)}`
+            : input.failure === undefined
+              ? `Complete ${input.operation} Evidence ${evidenceId} is ${sizeAndBudget(completeBytes, budget)}, so its summary was delivered. Nothing was truncated. ${recoveryNote(recovery)}`
+              : `The complete ${input.failure.tool} failure is ${sizeAndBudget(completeBytes, budget)}, so a bounded summary of it was delivered: details.${OMITTED_FAILURE_DETAILS} names the detail fields left out and details.${TRUNCATED_FAILURE_FIELDS} any shortened text. ${input.operation} Evidence ${evidenceId} holds every fact. ${failureRecoveryNote(recovery)}`,
   };
 };
 
 export const agentBudgetSummaryResultOf = <Summary extends z.ZodType>(
   summary: Summary,
 ) => z.strictObject({ summary, delivery: agentBudgetDeliverySchema });
+
+export const selectedSummaryOverflow = (
+  answer: JsonValue,
+  seed?: string,
+):
+  | { readonly budget: AgentResultBudget; readonly bytesAtLeast: number }
+  | undefined => {
+  const budget = currentAgentResultBudget(seed);
+  if (budget === undefined) return undefined;
+  const bytesAtLeast = jsonValueByteLength(answer, budget.bytes + 1);
+  return bytesAtLeast > budget.bytes ? { budget, bytesAtLeast } : undefined;
+};

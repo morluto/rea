@@ -43,6 +43,7 @@ export type DirectAnalysisTool =
   | "search_procedures"
   | "xrefs"
   | "trace_feature"
+  | "trace_call_path"
   | "trace_native_ui_action"
   | "trace_native_values"
   | "decompile_all";
