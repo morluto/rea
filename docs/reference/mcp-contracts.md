@@ -2884,6 +2884,11 @@ product catalog) restricts the registration to those families. A selection
 outside the published family ids fails server startup with the complete id
 list; the setting is read at startup, so restart the server to apply changes.
 
+When a selection excludes families, the `initialize` instructions name the
+selected families and link to [workflow scopes](#choosing-families-for-common-workflows).
+Use that mapping to identify missing families even when guidance tools are
+outside the scope. A family filter says nothing about provider availability.
+
 Out-of-scope tools stay registered but disabled: `tools/list` omits their
 names and schemas entirely, and a direct call fails with the SDK's
 `Tool ... disabled` invalid-params error rather than disappearing silently.
