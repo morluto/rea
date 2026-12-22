@@ -7,6 +7,7 @@ import {
   checkpointCapabilities,
   CAPABILITIES,
   existingProjectCapabilities,
+  refusedConfigurationCapabilities,
   EXISTING_PROJECT_WINDOWS_REMEDIATION,
   EXISTING_PROJECT_WINDOWS_UNAVAILABLE,
   windowsP0Capabilities,
@@ -18,6 +19,7 @@ import {
   ghidraIntelHexUnsupportedReason,
   resolveGhidraAnalysisProfile,
 } from "./GhidraAnalysisProfile.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { resolveGhidraProject } from "./GhidraProjectSnapshot.js";
 import { DeferredAnalysisClient } from "../providers/DeferredAnalysisClient.js";
@@ -168,6 +170,9 @@ export class GhidraProvider implements AnalysisProviderCandidate {
   }
 
   capabilities(): readonly CapabilityDescriptor[] {
+    const refused = this.config.ghidraConfigurationFailure;
+    if (refused !== undefined)
+      return refusedConfigurationCapabilities(refusedConfiguration(refused));
     const platform = this.installationHost?.platform ?? HOST_PLATFORM.platform;
     return this.config.ghidraExistingProject !== undefined
       ? existingProjectCapabilities(platform)
@@ -197,6 +202,14 @@ export class GhidraProvider implements AnalysisProviderCandidate {
     signal: AbortSignal,
     scope?: ProviderInspectionScope,
   ): Promise<AnalysisProviderReadinessSnapshot> {
+    const refused = this.config.ghidraConfigurationFailure;
+    if (refused !== undefined) {
+      const availability = refusedConfiguration(refused);
+      return {
+        availability,
+        capabilities: refusedConfigurationCapabilities(availability),
+      };
+    }
     const installation = await this.#inspectInstallation(
       signal,
       "binary_session",
@@ -442,6 +455,8 @@ export class GhidraProvider implements AnalysisProviderCandidate {
     target: BinaryTarget,
     options?: AnalysisProfileResolutionOptions,
   ): Promise<Result<AnalysisProfileResolution, AnalysisError>> {
+    const refused = this.config.ghidraConfigurationFailure;
+    if (refused !== undefined) return err(refused);
     const installation = await this.#inspectInstallation(
       options?.signal,
       "resolve_analysis_profile",
@@ -679,6 +694,8 @@ export class GhidraProvider implements AnalysisProviderCandidate {
     resolvedInstallation?: GhidraInstallationInspection,
   ): AnalysisClient {
     return new DeferredAnalysisClient(async (signal, resourceOwner) => {
+      const refused = this.config.ghidraConfigurationFailure;
+      if (refused !== undefined) throw refused;
       const admitted = admitGhidraClient(
         target,
         profile,
@@ -829,6 +846,18 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       : inspectGhidraInstallation(options, this.installationHost);
   }
 }
+
+const refusedConfiguration = (error: ConfigurationError) => {
+  const failure = projectAnalysisError(error);
+  const settings = [...new Set(error.settings.map(({ setting }) => setting))];
+  return {
+    status: "unavailable" as const,
+    code: "open_options_invalid" as const,
+    reason: failure.message,
+    remediation: `Ask the person whether to correct or unset ${settings.join(", ")} in the environment that starts REA (the shell or the MCP client's registration), then restart REA. Unsetting changes how Ghidra analyzes the target.`,
+    diagnostics: { configuration_details: failure.details ?? null },
+  };
+};
 
 const existingProjectUnsupported = (): ConfigurationError => {
   const constraint =
