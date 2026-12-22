@@ -2172,6 +2172,7 @@
 * **ci:** stop carrying old npm downloads across macOS ARM64 lockfiles ([#20622](https://github.com/morluto/rea/issues/20622)) ([976850b](https://github.com/morluto/rea/commit/976850bdfaac6233f768cb6acf81db4408b95ae6))
 * **ci:** stop carrying old npm downloads into new cache entries ([#23355](https://github.com/morluto/rea/issues/23355)) ([c3a2390](https://github.com/morluto/rea/commit/c3a2390245e05112b2c63788bce9cfcf75fbbbb2))
 * **ci:** stop reading diagnostic files once source identity differs ([#20834](https://github.com/morluto/rea/issues/20834)) ([5966789](https://github.com/morluto/rea/commit/59667892f91c0e4808a173b773a4c4b0cc413d25))
+* **ci:** stream archive headers during packed bridge verification ([#23529](https://github.com/morluto/rea/issues/23529)) ([c2f40f8](https://github.com/morluto/rea/commit/c2f40f8e8629e26967be7b3a13044cd4db9db7e3))
 * **ci:** use the runner temp directory for Windows package verification ([#20945](https://github.com/morluto/rea/issues/20945)) ([98bd3a3](https://github.com/morluto/rea/commit/98bd3a392708ed987244bc16cff627e49fb06210))
 * **ci:** validate pull request titles on Linux ARM64 ([#20192](https://github.com/morluto/rea/issues/20192)) ([6b6e3e4](https://github.com/morluto/rea/commit/6b6e3e4d991fc4f35dce8af112c19fca2ebc8ac5))
 * **ci:** verify conformance fixtures once in readiness ([#20357](https://github.com/morluto/rea/issues/20357)) ([73fe26d](https://github.com/morluto/rea/commit/73fe26d921cea05ac377c127a2004ca86daa689d))
