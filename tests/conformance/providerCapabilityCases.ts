@@ -168,6 +168,9 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
     cases: ["tests/acceptance/machoFunctionStartsCli.test.ts"],
   },
   peOverlay: { cases: ["tests/acceptance/peOverlayCli.test.ts"] },
+  mfcRuntimeClasses: {
+    cases: ["tests/acceptance/mfcRuntimeClassesCli.test.ts"],
+  },
   peResources: { cases: ["tests/acceptance/applications/peResources.test.ts"] },
   nugetNupkg: { cases: ["tests/acceptance/nugetNupkgCli.test.ts"] },
   vsixPackage: { cases: ["tests/acceptance/vsixPackageCli.test.ts"] },

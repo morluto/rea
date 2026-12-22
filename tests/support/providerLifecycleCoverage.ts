@@ -1718,6 +1718,15 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     ),
     typedFailures("tests/boundary/filesystem/peOverlay.test.ts"),
   ),
+  "rea-mfc-runtime-classes": inProcess(
+    covered(
+      test(
+        "tests/acceptance/mfcRuntimeClassesCli.test.ts",
+        "lists MFC runtime classes identically over CLI and MCP",
+      ),
+    ),
+    typedFailures("src/native/pe/MfcRuntimeClassesProvider.test.ts"),
+  ),
   "rea-pe-resources": inProcess(
     covered(
       test(

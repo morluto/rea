@@ -27,6 +27,7 @@ import type { PeLoadConfigService } from "../application/binaryDiagnostics/PeLoa
 import type { MachoFunctionStartsService } from "../application/binaryDiagnostics/MachoFunctionStartsService.js";
 import type { PeUnwindRangesService } from "../application/binaryDiagnostics/PeUnwindRangesService.js";
 import type { PeOverlayService } from "../application/binaryDiagnostics/PeOverlayService.js";
+import type { MfcRuntimeClassesService } from "../application/binaryDiagnostics/MfcRuntimeClassesService.js";
 import type { PeResourcesService } from "../application/binaryDiagnostics/PeResourcesService.js";
 import type { RecordedCrashService } from "../application/binaryDiagnostics/RecordedCrashService.js";
 import type { UniffiLibraryService } from "../application/binaryDiagnostics/UniffiLibraryService.js";
@@ -171,6 +172,12 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       run: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<PeOverlayService>,
+  mfcRuntimeClasses: ((service) => ({
+    inspect_mfc_runtime_classes: {
+      admission: "application",
+      run: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<MfcRuntimeClassesService>,
   releaseExposure: ((service) => ({
     audit_release_exposure: {
       admission: "sdk",

@@ -49,6 +49,10 @@ import {
   peOverlaySchema,
 } from "../../domain/native/peOverlay.js";
 import {
+  inspectMfcRuntimeClassesInputSchema,
+  mfcRuntimeClassesSchema,
+} from "../../domain/native/mfcRuntimeClasses.js";
+import {
   inspectRecordedCrashInputSchema,
   recordedCrashSchema,
 } from "../../domain/native/recordedCrash.js";
@@ -208,6 +212,23 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
       {
         title: "Report the overlay appended after a PE image",
         input: { path: "/artifacts/program" },
+      },
+    ],
+  },
+  {
+    name: "inspect_mfc_runtime_classes",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_mfc_runtime_classes", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "List MFC CRuntimeClass records in an x86 or x64 PE image: class name, object size, schema number with its VERSIONABLE_SCHEMA flag (null without DECLARE_SERIAL), create function and base class. kind serializable selects DECLARE_SERIAL classes; CArchive writes their names and schema numbers to saved files. A record is listed only when its base links lead to CObject or to a class imported from another image; other data with the same layout is counted in unresolved_records and makes coverage partial. A base imported by ordinal keeps its DLL and ordinal, with a null name. Vftables and Serialize functions are not linked. No execution or disassembler.",
+    inputSchema: inspectMfcRuntimeClassesInputSchema,
+    outputSchema: evidenceResultOf(mfcRuntimeClassesSchema),
+    examples: [
+      {
+        title: "List the serializable MFC classes in an application",
+        input: { path: "/artifacts/program.exe", kind: "serializable" },
       },
     ],
   },

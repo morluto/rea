@@ -269,6 +269,8 @@ explicit path or endpoint and do not need it.
     [Go binary guide](https://github.com/morluto/rea/blob/main/docs/guides/native/go-binaries.md).
   - Rust binaries. `inspect_rust_binary`.
     [Rust binary guide](https://github.com/morluto/rea/blob/main/docs/rust-binaries.md).
+  - MFC classes in a Windows program. `inspect_mfc_runtime_classes`.
+    [MFC runtime classes](https://github.com/morluto/rea/blob/main/docs/guides/native/mfc-runtime-classes.md).
   - UniFFI exports. `inspect_uniffi_library`.
     [UniFFI guide](https://github.com/morluto/rea/blob/main/docs/guides/native/uniffi-libraries.md).
   - CUDA or HIP code objects. `inspect_gpu_code_objects`.

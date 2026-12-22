@@ -237,6 +237,12 @@ export const PE_OVERLAY_PROVIDER = Object.freeze({
   version: "1",
 } as const);
 
+export const MFC_RUNTIME_CLASSES_PROVIDER = Object.freeze({
+  id: "rea-mfc-runtime-classes",
+  name: "REA MFC runtime-class parser",
+  version: "1",
+} as const);
+
 export const RELEASE_EXPOSURE_PROVIDER = Object.freeze({
   id: "rea-release-exposure",
   name: "REA release exposure audit",

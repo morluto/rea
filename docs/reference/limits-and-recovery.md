@@ -174,6 +174,8 @@ import and lambda rows combined; default 65,536, at most 1,048,576).
 
 `inventory_managed_features` reports `details.limit` for `max_entries`, `max_text_bytes`, `max_snapshot_bytes` and `max_metadata_representation_bytes`.
 
+`inspect_mfc_runtime_classes` reports `details.limit` for its per-call budgets (`max_file_bytes` and `max_records`).
+
 `inspect_uniffi_library` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_entries`, `max_text_bytes` and `max_structure_bytes`).
 
 `inspect_baml` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_records`, `max_elements` and `max_text_bytes`).

@@ -302,6 +302,22 @@ export const registerBinaryDiagnosticsCommands = (
   registerContractCommand(
     cli,
     logger,
+    contract("inspect_mfc_runtime_classes"),
+    callerPathHelp(
+      "List MFC runtime classes in a PE image without executing it",
+      "Local x86 or x64 PE image",
+    ),
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/mfcRuntimeClasses.js")
+        ).createMfcRuntimeClassesService(),
+      "rea-mfc-runtime-classes",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contract("inspect_binary_hardening"),
     callerPathHelp(
       "Inspect ELF, PE, and Mach-O hardening without executing the image",

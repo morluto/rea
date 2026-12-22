@@ -163,6 +163,11 @@ export const documentationSections = [
       ),
       guideAtRoute("PE overlay", "/pe-overlay", "guides/native/"),
       guideAtRoute(
+        "MFC runtime classes",
+        "/mfc-runtime-classes",
+        "guides/native/",
+      ),
+      guideAtRoute(
         "Amiga Hunk executables",
         "/amiga-hunk-executables",
         "guides/native/",

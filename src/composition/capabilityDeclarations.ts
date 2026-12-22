@@ -50,6 +50,7 @@ import {
   MACHO_FUNCTION_STARTS_PROVIDER,
   MANAGED_STATIC_PROVIDER,
   MANAGED_WORKFLOW_PROVIDER,
+  MFC_RUNTIME_CLASSES_PROVIDER,
   NATIVE_EXPORTS_PROVIDER,
   NATIVE_INITIALIZERS_PROVIDER,
   PE_CERTIFICATES_PROVIDER,
@@ -515,6 +516,10 @@ export const CAPABILITY_DECLARATIONS = {
     "inspect_pe_unwind_ranges",
   ),
   peOverlay: singleOperation(PE_OVERLAY_PROVIDER, "inspect_pe_overlay"),
+  mfcRuntimeClasses: singleOperation(
+    MFC_RUNTIME_CLASSES_PROVIDER,
+    "inspect_mfc_runtime_classes",
+  ),
   binaryHardening: singleOperation(
     BINARY_HARDENING_PROVIDER,
     "inspect_binary_hardening",
