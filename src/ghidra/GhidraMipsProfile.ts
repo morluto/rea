@@ -225,6 +225,12 @@ export const ghidraMipsUnsupportedReason = (
     arch !== EF_MIPS_ARCH_32R2
   )
     return "This Ghidra MIPS lane requires EF_MIPS_ARCH_32R2, or a recordless legacy EF_MIPS_ARCH_1 (MIPS-I) or EF_MIPS_ARCH_32 header; other ISA revisions need separate verification.";
+  if (
+    standardShared &&
+    isPositionIndependentMipsExecutable(metadata) &&
+    (metadata.flags & (EF_MIPS_ABI_ON32 | EF_MIPS_32BITMODE)) !== 0
+  )
+    return "This MIPS32 position-independent executable also declares EF_MIPS_ABI_ON32 or EF_MIPS_32BITMODE; those options need separate verification.";
   if ((metadata.flags & EF_MIPS_FP64) !== 0)
     return "EF_MIPS_FP64 requires separate verification of 64-bit floating-point register semantics in this Ghidra lane.";
   if ((metadata.flags & EF_MIPS_NAN2008) !== 0)

@@ -1169,6 +1169,14 @@ describe("MIPS32 shared-image profile", () => {
       },
       "other dynamic relocation types",
     ],
+    [
+      { hasInterpreter: true, flags: 0x70001047 },
+      "EF_MIPS_ABI_ON32 or EF_MIPS_32BITMODE",
+    ],
+    [
+      { hasInterpreter: true, flags: 0x70001107 },
+      "EF_MIPS_ABI_ON32 or EF_MIPS_32BITMODE",
+    ],
     [{ abiFlags: null }, "explicit, supported GNU"],
     [{ flags: 0x72001007 }, "ET_EXEC and ET_REL"],
     [{ flags: 0x50001007 }, "32R2"],

@@ -288,6 +288,19 @@ async function verifyFixture(byteOrder, softFloat, kind) {
     const evidence = parseEvidence(JSON.parse(cli.stdout));
     assert.equal(evidence.subject?.identity.architecture, "mips");
     assert.equal(evidence.subject?.identity.sha256, fixture.sha256);
+    for (const caveat of [
+      pie ? "MIPS32 position-independent executable:" : "MIPS32 shared ELF:",
+      "External GOT bindings remain unverified",
+      "TLS relocations",
+    ])
+      assert.ok(
+        evidence.limitations.some((item) => item.includes(caveat)),
+        `Evidence limitation: ${caveat}`,
+      );
+    assert.equal(
+      parameters.mips_elf.shared_load.declares_pie,
+      pie ? true : undefined,
+    );
     assert.equal(
       functionDossierSchema.parse(evidence.normalized_result).procedure.address,
       dossier.procedure.address,
