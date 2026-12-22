@@ -410,7 +410,8 @@ If the file contains only the `PROTO` marker (`0x80`), the protocol number
 is missing. `inspect-model-artifact --json` reports `unsupported_target` with
 `details.failure_kind` set to `truncated` and `details.offset` set to `0`.
 Retrieve the complete file before checking which protocol it uses. A lone
-`0x7f`, for example, does not identify a pickle and is reported as `malformed`.
+`0x7f`, for example, does not identify a pickle and is reported as
+`unrecognized`.
 
 A file holding only the first one to three bytes of the ZIP local header
 signature (`50 4B 03 04`) is reported as `unsupported_target` with
