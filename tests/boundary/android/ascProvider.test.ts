@@ -5,7 +5,10 @@ import { join } from "node:path";
 import { expect, it as test, onTestFinished, vi } from "vitest";
 
 import { AscProvider } from "../../../src/android/AscProvider.js";
-import { parseAscProbe } from "../../../src/android/AscProtocol.js";
+import {
+  ascInterruptedObservation,
+  parseAscProbe,
+} from "../../../src/android/AscProtocol.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { AndroidAnalysisService } from "../../../src/application/android/AndroidAnalysisService.js";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
@@ -69,13 +72,13 @@ if (mode === "changed-target") writeFileSync(field("--apk"),"changed input");
 const interrupted = mode.startsWith("interrupted");
 if (interrupted) { result.complete = false; result.error = {kind:"cancelled",message:"Cancelled; retained evidence is partial."}; }
 if (mode === "interrupted-wrong-identity") result.input.sha256 = "${"d".repeat(64)}";
-if (mode === "interrupted-late-dex" || mode === "interrupted-dangling-dex") {
+const late = ["interrupted-late-dex", "interrupted-dangling-dex", "interrupted-stray-dex"].includes(mode);
+if (late) {
   result.coverage.root_dex_entries = 2;
-  result.dexes.push({...result.dexes[0], entry:"classes2.dex", logical_name:"classes2.dex"});
-  if (mode === "interrupted-dangling-dex") result.dexes.pop();
-  result.classes.push({dex:1,descriptor:"Lfixture/TargetLate;",name:"fixture.TargetLate"});
-  result.total_classes = result.classes.length;
+  result.total_classes = 3;
 }
+if (mode === "interrupted-stray-dex") result.dexes.push({...result.dexes[0], entry:"classes2.dex", logical_name:"classes2.dex"});
+if (mode === "interrupted-dangling-dex") result.coverage.examined_entries.push("classes2.dex");
 if (mode === "output-limit") process.stdout.write("x".repeat(16384));
 else if (mode === "stall") {writeFileSync(${JSON.stringify(marker)},"started");setInterval(()=>{},1000);}
 else if (mode === "sigterm-report" || mode === "sigterm-ignore") {
@@ -1065,7 +1068,7 @@ it.each([
   },
 );
 
-it("retains only the finished DEX entries when the worker is interrupted inside a later DEX", async () => {
+it("retains the finished DEX progress with its definition total when interrupted inside a later DEX", async () => {
   const { service, apk } = await fixture("interrupted-late-dex", {
     REA_ASC_OPERATION_TIMEOUT_MS: "1000",
   });
@@ -1080,6 +1083,7 @@ it("retains only the finished DEX entries when the worker is interrupted inside 
       raw_result: {
         complete: false,
         dexes: [{ entry: "classes.dex" }],
+        total_classes: 3,
         classes: [
           { dex: 0, descriptor: "Lfixture/Target;" },
           { dex: 0, descriptor: "Lfixture/Target;" },
@@ -1097,6 +1101,88 @@ it("retains only the finished DEX entries when the worker is interrupted inside 
     parseEvidence(JSON.parse(JSON.stringify(result.error.partialObservation)))
       .normalized_result,
   ).toEqual({ status: "partial", complete: false });
+});
+
+it("rejects an interrupted report that still lists a DEX it did not finish", async () => {
+  const { service, apk } = await fixture("interrupted-stray-dex", {
+    REA_ASC_OPERATION_TIMEOUT_MS: "1000",
+  });
+  const result = await service.execute("search_android_classes", {
+    path: apk,
+    query: "Target",
+  });
+  if (result.ok) throw new Error("Expected a timeout");
+  expect(result.error).toMatchObject({ _tag: "AnalysisTimeoutError" });
+  expect(result.error.partialObservation).toBeUndefined();
+});
+
+it("checks a large interrupted report without rescanning its rows", async () => {
+  const { apk } = await fixture();
+  const resolved = await parseBinaryTarget(apk);
+  if (!resolved.ok) throw resolved.error;
+  const dexCount = 10_000;
+  const rowCount = 100_000;
+  const dexes = Array.from({ length: dexCount }, (_, index) => ({
+    entry: `classes${index}.dex`,
+    logical_name: `classes${index}.dex`,
+    entry_sha256: "c".repeat(64),
+    sha256: "c".repeat(64),
+  }));
+  const report = {
+    complete: false,
+    input: {
+      path: apk,
+      sha256: createHash("sha256")
+        .update(await readFile(apk))
+        .digest("hex"),
+    },
+    operation: "classes",
+    query: "Target",
+    provider: {
+      name: "droidasc",
+      version: null,
+      python_executable: process.execPath,
+      fingerprint_scope: "Imported entry modules.",
+      modules: [{ name: "droidasc.fixture", path: null, sha256: null }],
+    },
+    total_classes: rowCount,
+    coverage: {
+      root_dex_entries: dexCount,
+      examined_entries: dexes.map((dex) => dex.entry),
+      excluded_entries: 0,
+      scope: "Root ZIP DEX definitions.",
+    },
+    dexes,
+    classes: Array.from({ length: rowCount }, (_, index) => ({
+      dex: index % dexCount,
+      descriptor: "Lfixture/Target;",
+      name: "fixture.Target",
+    })),
+    occurrences: [],
+    error: {
+      kind: "cancelled",
+      message: "Cancelled; retained evidence is partial.",
+    },
+  };
+  const startedAt = Date.now();
+  const evidence = ascInterruptedObservation(
+    report as never,
+    {
+      exitCode: 130,
+      signal: null,
+      stdout: { text: "", bytes: 0, observedBytes: 0 },
+      stderr: { text: "", bytes: 0, observedBytes: 0 },
+    } as never,
+    resolved.value,
+    {
+      operation: "search_android_classes",
+      input: { path: apk, query: "Target" },
+    } as never,
+  );
+  expect((evidence.raw_result as { classes: unknown[] }).classes).toHaveLength(
+    rowCount,
+  );
+  expect(Date.now() - startedAt).toBeLessThan(1_500);
 });
 
 it("keeps the interruption as the only outcome when an examined DEX has no record", async () => {

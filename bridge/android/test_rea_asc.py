@@ -224,6 +224,33 @@ class ProbeTests(unittest.TestCase):
                 self.assertEqual(result['error']['kind'], 'input')
                 self.assertEqual(result['dexes'], [])
 
+    def test_interrupted_report_keeps_only_finished_dex_progress(self):
+        state = {'calls': 0, 'cancel': False}
+
+        def classes(data):
+            state['calls'] += 1
+            if state['calls'] == 1:
+                return ['Lx/Alpha;', 'Lx/Beta;', 'Lx/Gamma;']
+
+            def partial():
+                yield 'Lx/Delta;'
+                yield 'Lx/Epsilon;'
+                state['cancel'] = True
+                yield 'Lx/Zeta;'
+            return partial()
+
+        self.backend.classes = classes
+        for query, names in [('', ['x.Alpha', 'x.Beta', 'x.Gamma']), ('A', ['x.Alpha'])]:
+            with self.subTest(query=query):
+                state.update(calls=0, cancel=False)
+                result = self.run_probe(query=query, cancelled=lambda: state['cancel'])
+                self.assertFalse(result['complete'])
+                self.assertEqual(result['error']['kind'], 'cancelled')
+                self.assertEqual([d['entry'] for d in result['dexes']], ['classes.dex'])
+                self.assertEqual(result['coverage']['examined_entries'], ['classes.dex'])
+                self.assertEqual([c['name'] for c in result['classes']], names)
+                self.assertEqual(result['total_classes'], 3)
+
     def test_total_budget_equal_to_the_expanded_total_is_accepted(self):
         total = sum(len(wrapper_dex(marker)) for marker in (b'first', b'second'))
         self.assertTrue(self.run_probe(max_dex_bytes=total)['complete'])

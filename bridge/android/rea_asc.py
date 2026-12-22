@@ -342,6 +342,8 @@ def run(apk, operation, query, *, expected_sha256, max_apk_bytes, max_dex_bytes,
         result[key].append(row)
         used += cost
 
+    rows_key = 'classes' if operation == 'classes' else 'occurrences'
+    finished = {'dexes': 0, 'rows': 0, 'total_classes': 0}
     try:
         if operation not in ('classes', 'string-refs') or not isinstance(query, str):
             raise ProbeError('input', 'Choose classes or string-refs with a string query.')
@@ -433,6 +435,8 @@ def run(apk, operation, query, *, expected_sha256, max_apk_bytes, max_dex_bytes,
                     if used > max_output_bytes:
                         raise ProbeError('capacity', 'Coverage exceeds max-output-bytes.')
                     result['coverage']['examined_entries'].append(append_coverage)
+                    finished = {'dexes': len(result['dexes']), 'rows': len(result[rows_key]),
+                                'total_classes': result['total_classes']}
                     del data
             checkpoint()
             if target_stat(os.fstat(stream.fileno())) != observed_stat:
@@ -448,6 +452,9 @@ def run(apk, operation, query, *, expected_sha256, max_apk_bytes, max_dex_bytes,
                 result['complete'] = False
                 raise ProbeError('capacity', 'Serialized result exceeds max-output-bytes.')
     except KeyboardInterrupt:
+        result['dexes'] = result['dexes'][:finished['dexes']]
+        result[rows_key] = result[rows_key][:finished['rows']]
+        result['total_classes'] = finished['total_classes']
         result['error'] = {'kind': 'cancelled', 'message': 'Cancelled; retained evidence is partial.'}
     except ProbeError as error:
         result['error'] = {'kind': error.kind, 'message': str(error)}

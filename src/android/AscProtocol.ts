@@ -384,18 +384,17 @@ export const ascInterruptedObservation = (
       request.operation,
       "ASC returned a different target or query.",
     );
-  const examined = [...new Set(report.coverage.examined_entries)];
-  const records = examined.map((entry) =>
-    report.dexes.find((dex) => dex.entry === entry),
-  );
+  const { examined_entries: examined, root_dex_entries } = report.coverage;
   if (
-    examined.length !== report.coverage.examined_entries.length ||
-    examined.length > report.coverage.root_dex_entries ||
-    records.some((record) => record === undefined) ||
+    examined.length !== report.dexes.length ||
+    examined.length > root_dex_entries ||
+    new Set(examined).size !== examined.length ||
+    report.dexes.some((dex, index) => dex.entry !== examined[index]) ||
     report.classes.length > report.total_classes ||
     report.classes.some(
       (cls) =>
-        report.dexes[cls.dex] === undefined ||
+        cls.dex < 0 ||
+        cls.dex >= report.dexes.length ||
         !cls.name.includes(request.input.query),
     )
   )
@@ -403,21 +402,9 @@ export const ascInterruptedObservation = (
       request.operation,
       "ASC class definitions or examined DEX coverage are incomplete or inconsistent.",
     );
-  const finished = report.classes
-    .map((cls) => ({
-      cls,
-      dex: examined.indexOf(report.dexes[cls.dex]!.entry),
-    }))
-    .filter(({ dex }) => dex >= 0)
-    .map(({ cls, dex }) => ({ ...cls, dex }));
-  const completed = jsonValueSchema.parse({
-    ...report,
-    dexes: records,
-    classes: finished,
-  });
-  return ascPartialObservation(target, request, completed, {
+  return ascPartialObservation(target, request, raw, {
     result: { status: "partial", complete: false },
-    rawResult: completed,
+    rawResult: raw,
     limitations: [
       ...LIMITATIONS,
       "The worker was interrupted after the listed DEX entries were examined; later entries, the entry still being examined and their matches are omitted.",
