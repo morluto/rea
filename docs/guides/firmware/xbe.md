@@ -24,7 +24,7 @@ Root `format_metadata` (`kind: "xbe"`) holds these fields:
 - `certificate`: `title_id`, `title_name`, `time_date`,
   `allowed_media_types`, `game_region` with its named `regions`,
   `game_ratings`, `disk_number` and `version`. Null when the certificate lies
-  outside the headers.
+  outside the headers or declares a size too small for these fields.
 - `library_versions`: each library's name, version numbers, QFE number,
   approval value and debug bit.
 - `debug_filename`. It is null when the header does not point to one, or, with a
@@ -53,6 +53,10 @@ Coverage is `complete` only when nothing below applies. Otherwise coverage is
 
 - The file ends inside the headers or inside a section. The member holds only
   the bytes present.
+- Bytes outside the headers and every section are not all zero, such as data
+  appended after the last section. Zero bytes there count as padding.
+- The certificate declares fewer bytes than its fields need. `certificate` is
+  null.
 - The certificate, the library versions, a section name or the debug file name
   lies outside the headers.
 - A section name or the debug file name has no NUL before the headers end. The
@@ -79,6 +83,6 @@ discussed in [#7265](https://github.com/morluto/rea/issues/7265).
 
 Synthetic executables cover the header fields, the certificate, library
 versions, retail and debug entry words, empty, cut and missing sections, cut
-headers, a misplaced certificate, unreadable names, a malformed title name and
+headers, a misplaced or undersized certificate, data outside every member, unreadable names, a malformed title name and
 the expanded-bytes allowance. No real
 XBE was used.

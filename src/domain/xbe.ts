@@ -286,10 +286,15 @@ export const parseXbe = (headers: Uint8Array, fileSize: number): XbeImage => {
 
   const certificateAddress = word(XBE_FIELD.certificateAddress);
   const certificateAt = located(certificateAddress, XBE_CERTIFICATE_BYTES);
+  const certificateBytes = certificateAt === null ? 0 : word(certificateAt);
   let certificate: XbeMetadata["certificate"] = null;
   if (certificateAt === null)
     limitations.push(
       `The certificate at ${hex(certificateAddress)} does not lie inside the loaded header bytes.`,
+    );
+  else if (certificateBytes < XBE_CERTIFICATE_BYTES)
+    limitations.push(
+      `The certificate at ${hex(certificateAddress)} declares ${hex(certificateBytes)} bytes, fewer than the ${hex(XBE_CERTIFICATE_BYTES)} its fields need, so it is not read.`,
     );
   else {
     const titleBytes = headers.subarray(

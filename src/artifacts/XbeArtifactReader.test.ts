@@ -111,6 +111,39 @@ describe("XBE reader", () => {
     ).toMatchObject({ kind: "xbe-entry", name: ".data", raw_size: 0x200 });
   });
 
+  it.each<[string, Buffer, readonly string[]]>([
+    [
+      "appended data",
+      Buffer.concat([xbe(), Buffer.alloc(0x11000), Buffer.alloc(25, 0x41)]),
+      ["25 nonzero byte(s)", "the first at offset 0x12a00"],
+    ],
+    [
+      "data between the headers and the first section",
+      xbe({ headersBytes: 0x600, gapByte: 0x41 }),
+      ["1 nonzero byte(s)", "the first at offset 0x800"],
+    ],
+  ])("reports %s that no member holds", async (_, image, parts) => {
+    const { coverage, contents } = await readArtifactEntries(
+      new XbeArtifactReader(await write(image)),
+    );
+    expect(contents.size).toBe(3);
+    expect(coverage[0]?.status).toBe("unknown");
+    expect(coverage[0]?.limitations).toHaveLength(1);
+    for (const part of parts)
+      expect(coverage[0]?.limitations[0]).toContain(part);
+  });
+
+  it("accepts zero padding around the sections", async () => {
+    const image = Buffer.concat([
+      xbe({ headersBytes: 0x600 }),
+      Buffer.alloc(0x600),
+    ]);
+    const { coverage } = await readArtifactEntries(
+      new XbeArtifactReader(await write(image)),
+    );
+    expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
+  });
+
   it("refuses an image header cut short with the offset where the file ends", async () => {
     const image = xbe().subarray(0, 0x100);
     await expect(

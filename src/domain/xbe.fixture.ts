@@ -3,11 +3,13 @@ export interface XbeFixtureOptions {
   readonly headersBytes?: number;
   readonly sectionCount?: number;
   readonly certificateAddress?: number;
+  readonly certificateBytes?: number;
   readonly entryKey?: number;
   readonly titleName?: Buffer;
   readonly dataAddress?: number;
   readonly dataRawBytes?: number;
   readonly debugFilenameAddress?: number;
+  readonly gapByte?: number;
 }
 
 export const XBE_FIXTURE_BASE = 0x0001_0000;
@@ -37,7 +39,7 @@ export const xbe = (options: XbeFixtureOptions = {}): Buffer => {
   image.writeUInt32LE(2, 0x160);
   image.writeUInt32LE(0x0001_0480, 0x164);
 
-  image.writeUInt32LE(0x1d0, 0x180);
+  image.writeUInt32LE(options.certificateBytes ?? 0x1d0, 0x180);
   image.writeUInt32LE(0x3f1c_2a00, 0x184);
   image.writeUInt32LE(XBE_FIXTURE_TITLE_ID, 0x188);
   (options.titleName ?? Buffer.from("Test Title", "utf16le")).copy(
@@ -92,6 +94,7 @@ export const xbe = (options: XbeFixtureOptions = {}): Buffer => {
   image.writeUInt16LE(0x8000 | (1 << 13), 0x49e);
 
   image.write("default.exe\0", 0x500, "latin1");
+  image[0x800] = options.gapByte ?? 0;
   for (let at = 0x1000; at < 0x1a00; at++) image[at] = at & 0xff;
   return image.subarray(0, options.fileBytes ?? image.length);
 };

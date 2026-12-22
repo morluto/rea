@@ -237,6 +237,26 @@ describe("XBE header", () => {
     ]);
   });
 
+  it.each([0, 0x20, 0xaf])(
+    "reads no certificate field when it declares %i bytes",
+    (certificateBytes) => {
+      const image = parse(xbe({ certificateBytes }));
+      expect(image.metadata.certificate).toBeNull();
+      expect(image.entries).toHaveLength(3);
+      expect(image.limitations).toEqual([
+        expect.stringContaining(
+          `declares 0x${certificateBytes.toString(16)} bytes, fewer than the 0xb0`,
+        ),
+      ]);
+    },
+  );
+
+  it("reads a certificate that holds exactly its reported fields", () => {
+    const image = parse(xbe({ certificateBytes: 0xb0 }));
+    expect(image.metadata.certificate).toMatchObject({ version: 0x10 });
+    expect(image.limitations).toEqual([]);
+  });
+
   it("keeps sections when the certificate lies outside the headers", () => {
     const image = parse(xbe({ certificateAddress: 0x2_0000 }));
     expect(image.metadata.certificate).toBeNull();
