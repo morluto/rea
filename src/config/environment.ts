@@ -39,7 +39,45 @@ import { parseLoaderArgs, parseStringArray } from "./parsers.js";
 import { processStartConfigurationSchema } from "./processStart.js";
 import { parseJebMcpEndpoint } from "./jebMcpEndpoint.js";
 
+const ghidraEnvironmentShape = {
+  GHIDRA_INSTALL_DIR: z
+    .string()
+    .min(1)
+    .refine(isAbsolute, "GHIDRA_INSTALL_DIR must be absolute")
+    .optional(),
+  JAVA_HOME: z
+    .string()
+    .min(1)
+    .refine(isAbsolute, "JAVA_HOME must be absolute")
+    .optional(),
+  REA_GHIDRA_NATIVEAOT_JAR: z
+    .string()
+    .min(1)
+    .refine(isAbsolute, "REA_GHIDRA_NATIVEAOT_JAR must be absolute")
+    .optional(),
+  REA_GHIDRA_PROJECT_PATH: ghidraProjectPathSchema.optional(),
+  REA_GHIDRA_CHECKPOINT_DIR: z
+    .string()
+    .min(1)
+    .refine(
+      (value) => value.startsWith("/") && !value.includes("\0"),
+      "must be an absolute POSIX directory path",
+    )
+    .optional(),
+  REA_GHIDRA_PROGRAM_NAME: ghidraProgramNameSchema.optional(),
+  REA_GHIDRA_LANGUAGE_ID: ghidraLanguageIdSchema.optional(),
+  REA_GHIDRA_COMPILER_SPEC_ID: ghidraCompilerSpecIdSchema.optional(),
+  REA_GHIDRA_DISABLED_ANALYZERS: ghidraDisabledAnalyzersSchema.optional(),
+  REA_GHIDRA_ANALYZER_OPTIONS: ghidraAnalyzerOptionsSchema.optional(),
+  REA_GHIDRA_SEED_FILE: z
+    .string()
+    .min(1)
+    .refine(isAbsolute, "REA_GHIDRA_SEED_FILE must be absolute")
+    .optional(),
+};
+
 const environmentSchema = z.object({
+  ...ghidraEnvironmentShape,
   ...debuggerSessionLimitEnvironmentShape,
   REA_ANALYSIS_PROVIDER: analysisProviderSelectorSchema.default("auto"),
   REA_MCP_MAX_RESPONSE_BYTES: mcpResponseBudgetSchema.optional(),
@@ -72,43 +110,9 @@ const environmentSchema = z.object({
         });
     })
     .optional(),
-  GHIDRA_INSTALL_DIR: z
-    .string()
-    .min(1)
-    .refine(isAbsolute, "GHIDRA_INSTALL_DIR must be absolute")
-    .optional(),
-  JAVA_HOME: z
-    .string()
-    .min(1)
-    .refine(isAbsolute, "JAVA_HOME must be absolute")
-    .optional(),
-  REA_GHIDRA_NATIVEAOT_JAR: z
-    .string()
-    .min(1)
-    .refine(isAbsolute, "REA_GHIDRA_NATIVEAOT_JAR must be absolute")
-    .optional(),
   REA_SWIFTC_COMPILE_TIMEOUT_MS: providerStartupTimeoutSchema.default(
     DEFAULT_SWIFTC_COMPILE_TIMEOUT_MS,
   ),
-  REA_GHIDRA_PROJECT_PATH: ghidraProjectPathSchema.optional(),
-  REA_GHIDRA_CHECKPOINT_DIR: z
-    .string()
-    .min(1)
-    .refine(
-      (value) => value.startsWith("/") && !value.includes("\0"),
-      "must be an absolute POSIX directory path",
-    )
-    .optional(),
-  REA_GHIDRA_PROGRAM_NAME: ghidraProgramNameSchema.optional(),
-  REA_GHIDRA_LANGUAGE_ID: ghidraLanguageIdSchema.optional(),
-  REA_GHIDRA_COMPILER_SPEC_ID: ghidraCompilerSpecIdSchema.optional(),
-  REA_GHIDRA_DISABLED_ANALYZERS: ghidraDisabledAnalyzersSchema.optional(),
-  REA_GHIDRA_ANALYZER_OPTIONS: ghidraAnalyzerOptionsSchema.optional(),
-  REA_GHIDRA_SEED_FILE: z
-    .string()
-    .min(1)
-    .refine(isAbsolute, "REA_GHIDRA_SEED_FILE must be absolute")
-    .optional(),
   REA_ILSPY_CMD_PATH: z
     .string()
     .min(1)
@@ -306,4 +310,35 @@ export const parseEnvironment = (
       }),
     );
   return parsed;
+};
+
+export const parseRuntimeEnvironment = (
+  environment: Readonly<Record<string, string | undefined>>,
+): Result<
+  {
+    readonly environment: Environment;
+    readonly ghidraFailure?: ConfigurationError;
+  },
+  ConfigurationError
+> => {
+  const parsed = parseEnvironment(environment);
+  if (parsed.ok) return ok({ environment: parsed.value });
+  const { settings } = parsed.error;
+  if (
+    settings.length === 0 ||
+    !settings.every(({ setting }) =>
+      Object.hasOwn(ghidraEnvironmentShape, setting),
+    )
+  )
+    return parsed;
+  const shared = parseEnvironment(
+    Object.fromEntries(
+      Object.entries(environment).filter(
+        ([setting]) => !Object.hasOwn(ghidraEnvironmentShape, setting),
+      ),
+    ),
+  );
+  return shared.ok
+    ? ok({ environment: shared.value, ghidraFailure: parsed.error })
+    : shared;
 };
