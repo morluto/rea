@@ -1,7 +1,8 @@
-import type { HelpCommandRow } from "./cli/help.js";
-
 export const recordedCliRootCommands = ():
-  | readonly HelpCommandRow[]
+  | readonly {
+      readonly name: string;
+      readonly description?: string | undefined;
+    }[]
   | undefined => undefined;
 
 export const RECORDED_CLI_COMMAND_REGISTRATIONS:
