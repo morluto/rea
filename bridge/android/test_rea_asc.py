@@ -17,6 +17,7 @@ import unittest
 from unittest.mock import patch
 import warnings
 import zipfile
+import zlib
 
 spec = importlib.util.spec_from_file_location('rea_asc', Path(__file__).with_name('rea_asc.py'))
 probe = importlib.util.module_from_spec(spec)
@@ -173,6 +174,55 @@ class ProbeTests(unittest.TestCase):
         self.assertFalse(result['complete'])
         self.assertEqual(result['error']['kind'], 'input')
         self.assertEqual(result['dexes'], [])
+
+    def unicode_path_archive(self, legacy, unicode):
+        utf8 = unicode.encode('utf-8')
+        extra = struct.pack('<HH', 0x7075, 5 + len(utf8)) + b'\x01' + struct.pack(
+            '<I', zlib.crc32(legacy) & 0xFFFFFFFF) + utf8
+        dex = wrapper_dex(b'first')
+
+        def record(name_bytes, extra_bytes, payload, offset):
+            crc = zlib.crc32(payload) & 0xFFFFFFFF
+            local = struct.pack('<IHHHHHIIIHH', 0x04034B50, 20, 0, 0, 0, 0, crc, len(payload),
+                                len(payload), len(name_bytes), 0) + name_bytes + payload
+            central = struct.pack('<IHHHHHHIIIHHHHHII', 0x02014B50, 20, 20, 0, 0, 0, 0, crc,
+                                  len(payload), len(payload), len(name_bytes), len(extra_bytes), 0, 0,
+                                  0, 0, offset) + name_bytes + extra_bytes
+            return local, central
+
+        first_local, first_central = record(b'classes.dex', b'', dex, 0)
+        second_local, second_central = record(legacy, extra, b'text', len(first_local))
+        central = first_central + second_central
+        end = struct.pack('<IHHHHIIH', 0x06054B50, 0, 0, 2, 2, len(central),
+                          len(first_local) + len(second_local), 0)
+        return first_local + second_local + central + end
+
+    def test_unicode_path_extra_name_is_accepted_for_non_root_entries(self):
+        data = self.unicode_path_archive('資産.txt'.encode('shift_jis'), '資産.txt')
+        self.apk.write_bytes(data)
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            self.assertEqual(archive.testzip(), None)
+        result = self.run_probe()
+        self.assertTrue(result['complete'], result)
+        self.assertEqual([d['entry'] for d in result['dexes']], ['classes.dex'])
+
+    def test_unicode_path_extra_name_cannot_rename_a_root_dex(self):
+        for legacy, unicode in [(b'assets/hidden.dex', 'classes.dex'), (b'classes.dex', 'assets/other.dex')]:
+            with self.subTest(legacy=legacy, unicode=unicode):
+                self.backend.classes = lambda _: self.fail('provider called for a renamed root DEX')
+                data = self.unicode_path_archive(legacy, unicode)
+                self.apk.write_bytes(data)
+                with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                    info = archive.infolist()[1]
+                    self.assertEqual(archive.testzip(), None)
+                    renamed = info.orig_filename != info.filename
+                if not renamed:
+                    self.assertEqual(info.filename, info.orig_filename)
+                    continue
+                result = self.run_probe()
+                self.assertFalse(result['complete'])
+                self.assertEqual(result['error']['kind'], 'input')
+                self.assertEqual(result['dexes'], [])
 
     def test_total_budget_equal_to_the_expanded_total_is_accepted(self):
         total = sum(len(wrapper_dex(marker)) for marker in (b'first', b'second'))

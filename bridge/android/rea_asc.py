@@ -211,6 +211,10 @@ def directory_record(source, file_size):
     return entries, size, record_start - size
 
 
+def root_dex(name):
+    return '/' not in name and name.endswith('.dex')
+
+
 def admit_directory(source, file_size, dex_budget):
     entries, size, offset = directory_record(source, file_size)
     budget = max(dex_budget, MIN_METADATA_BUDGET)
@@ -371,7 +375,9 @@ def run(apk, operation, query, *, expected_sha256, max_apk_bytes, max_dex_bytes,
                 for entry in archive.infolist():
                     checkpoint()
                     name = entry.filename
-                    if entry.orig_filename != name:
+                    if entry.orig_filename != name and (
+                            '\x00' in entry.orig_filename or '\\' in entry.orig_filename
+                            or any(root_dex(candidate) for candidate in (entry.orig_filename, name))):
                         raise ProbeError('input', 'Lossy or truncated ZIP entry name: ' + repr(entry.orig_filename))
                     parts = name[:-1].split('/') if entry.is_dir() else name.split('/')
                     kind = stat.S_IFMT(entry.external_attr >> 16) if entry.create_system == 3 else 0
