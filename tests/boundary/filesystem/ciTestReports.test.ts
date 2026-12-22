@@ -1755,6 +1755,11 @@ it("matches Istanbul for repeated hits and files that need location merging", as
     });
     map.addFileCoverage({
       ...file,
+      path: "long-branch.ts",
+      b: { 0: hits === 4 ? [hits, 1, 2] : [hits, 1] },
+    });
+    map.addFileCoverage({
+      ...file,
       path: "sparse.ts",
       statementMap: { 3: loc },
       s: { 3: hits },
