@@ -109,6 +109,12 @@ and trace/network profile pairing use original names, so `resources/x` and
 `./resources/x` remain distinct. Reader limitations remain attached to each member
 and keep source interpretation partial when present.
 
+A selected file that does not start with a ZIP signature, including an empty
+file, is refused as `unrecognized` with `details.format: "playwright-trace"`
+before any archive read. A file that ends inside the four-byte signature is
+`truncated` with `details.available_bytes` and `details.required_bytes: 4`. A
+ZIP without `.trace` or `.network` members is also `unrecognized`.
+
 `decoder_profile` names the selected interpretation policy, not a verified source version.
 Trace members require an initial numeric v10 context header. Other declared
 versions are refused. Missing, malformed, repeated or ambiguous profiles remain
