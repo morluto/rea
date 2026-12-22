@@ -113,14 +113,20 @@ export async function verifyPackagePack({
       )
     ).stdout.trim(),
   );
-  const listingOutput = await commands.exec("tar", ["-tf", tarball]);
-  const packedFiles = parseTarListing(listingOutput.stdout);
-  const packedFileSet = new Set(packedFiles);
   const extractionRoot = join(
     workspace,
     extractPlugin ? "extracted-plugin" : "packed-metadata",
   );
   await mkdir(extractionRoot);
+  const extractWithListing = extractPlugin && process.platform === "linux";
+  const extractedMembers = extractWithListing
+    ? (await commands.exec("tar", ["-xzvf", tarball, "-C", extractionRoot]))
+        .stdout
+    : "";
+  const packedFiles = parseTarListing(
+    extractedMembers || (await commands.exec("tar", ["-tf", tarball])).stdout,
+  );
+  const packedFileSet = new Set(packedFiles);
   const metadataCandidates = [
     "package/package.json",
     "package/npm-shrinkwrap.json",
@@ -131,7 +137,7 @@ export async function verifyPackagePack({
     "package/.cursor-plugin/plugin.json",
     "package/mcp.json",
   ].filter((archivePath) => packedFileSet.has(archivePath));
-  if (extractPlugin || metadataCandidates.length > 0) {
+  if (!extractWithListing && (extractPlugin || metadataCandidates.length > 0)) {
     await commands.exec("tar", [
       "-xzf",
       tarball,
