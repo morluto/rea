@@ -101,10 +101,13 @@ import {
 } from "./EvmoleProviderIdentity.js";
 import { decodeEvmBytecodeCarrier } from "./EvmBytecodeCarrier.js";
 import { assertArtifactCommandPath } from "../process/ArtifactCommandPath.js";
+import { classifyLaunchFailure } from "../process/classifyProviderOutcome.js";
 import {
   admitLinuxLimiter,
   LIMITER_PROBE_LIMITS,
+  readLimiterProbeOutput,
 } from "../process/LinuxLimiterAdmission.js";
+import { launcherFailureOf } from "../process/launchFailure.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 
@@ -698,6 +701,16 @@ export class EvmoleInterfaceProvider implements EvmInterfacePort {
               },
             },
           ).catch((cause: unknown) => {
+            const launchFailure = launcherFailureOf(cause);
+            if (launchFailure !== undefined)
+              throw classifyLaunchFailure(launchFailure, {
+                providerId: EVMOLE_PROVIDER_IDENTITY.id,
+                operation: OPERATION,
+                command: selected.invocationPath,
+                selection: "the selected limiter",
+                fixedArguments: true,
+                details: { cause },
+              });
             if (
               cause instanceof OwnedCommandFailure &&
               cause.reason === "process" &&
@@ -733,8 +746,7 @@ export class EvmoleInterfaceProvider implements EvmInterfacePort {
                 },
               },
             );
-          const { text } = output.stdout;
-          return { stdout: text, capturedOutput: probeOutput };
+          return readLimiterProbeOutput(output, OPERATION, probeOutput);
         },
       });
       await assertArtifactCommandPath(admittedLimiter, OPERATION, {

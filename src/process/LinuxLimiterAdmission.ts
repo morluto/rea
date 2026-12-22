@@ -27,6 +27,7 @@ import { capturedProviderOutput } from "./capturedProviderOutput.js";
 import { classifyProviderOutcome } from "./classifyProviderOutcome.js";
 import { runOwnedCommand } from "./OwnedCommand.js";
 import { providerOutcomeOf } from "./ProviderOutcome.js";
+import type { ProviderProcessSnapshot } from "./ProviderProcess.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { producerLimitControl } from "../domain/producerResourceLimits.js";
 import {
@@ -52,6 +53,30 @@ export type LimiterProbe = (
 }>;
 
 type Launcher = NonNullable<Parameters<typeof runOwnedCommand>[2]>["launcher"];
+
+export const readLimiterProbeOutput = (
+  output: ProviderProcessSnapshot,
+  operation: string,
+  capturedOutput: AnalysisCapturedOutput,
+): Awaited<ReturnType<LimiterProbe>> => {
+  const invalidUtf8Streams = [
+    ...(output.stdout.invalidUtf8 ? ["stdout"] : []),
+    ...(output.stderr.invalidUtf8 ? ["stderr"] : []),
+  ];
+  if (invalidUtf8Streams.length > 0)
+    throw new AnalysisOutputError(
+      operation,
+      "Limiter output is not valid UTF-8; retained text contains replacement characters.",
+      {
+        capturedOutput,
+        diagnostics: {
+          stage: "limiter",
+          invalid_utf8_streams: invalidUtf8Streams,
+        },
+      },
+    );
+  return { stdout: output.stdout.text, capturedOutput };
+};
 
 const limiterProbeFailure = (
   resources: ArtifactAnalysisResources,
@@ -135,24 +160,7 @@ export const createOwnedLimiterProbe = (owner: {
     await assertArtifactCommandPath(selected, operation, {
       capturedOutput: probeOutput,
     });
-    const invalidUtf8Streams = [
-      ...(output.stdout.invalidUtf8 ? ["stdout"] : []),
-      ...(output.stderr.invalidUtf8 ? ["stderr"] : []),
-    ];
-    if (invalidUtf8Streams.length > 0)
-      throw new AnalysisOutputError(
-        operation,
-        "Limiter output is not valid UTF-8; retained text contains replacement characters.",
-        {
-          capturedOutput: probeOutput,
-          diagnostics: {
-            stage: "limiter",
-            invalid_utf8_streams: invalidUtf8Streams,
-          },
-        },
-      );
-    const { text: stdout } = output.stdout;
-    return { stdout, capturedOutput: probeOutput };
+    return readLimiterProbeOutput(output, operation, probeOutput);
   };
 };
 

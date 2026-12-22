@@ -95,7 +95,7 @@
 
 - Validate the Linux resource limiter before firmware and JavaScript recovery commands run, and report the output from the probe that failed. [#20700](https://github.com/morluto/rea/pull/20700). Thanks @555aaditya.
 
-- Validate the Linux resource limiter before EVM interface inspection and report when the selected executable changes before the worker starts. [#20701](https://github.com/morluto/rea/pull/20701). Thanks @555aaditya.
+- Validate the Linux resource limiter before EVM interface inspection, preserve retryable host-capacity failures, and report unreadable probes or a changed executable before the worker starts. [#20701](https://github.com/morluto/rea/pull/20701). Thanks @555aaditya.
 
 - Optionally return Apktool's decoded resource ID declarations in the Android resource inspection result.
 

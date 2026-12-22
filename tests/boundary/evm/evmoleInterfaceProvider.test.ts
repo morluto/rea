@@ -1049,3 +1049,71 @@ it.runIf(!unsupportedHost)(
     expect(launchedWorker).toBe(false);
   },
 );
+
+it.runIf(!unsupportedHost).each([
+  ["EAGAIN", "processes"],
+  ["ENOMEM", "memory"],
+  ["EMFILE", "file-descriptors"],
+])(
+  "reports %s during a limiter probe as retryable host capacity",
+  async (code, exhaustedResource) => {
+    const { path } = await fixture();
+    const launches: string[][] = [];
+    const provider = new EvmoleInterfaceProvider({}, (spawn) => {
+      launches.push([...spawn.arguments]);
+      throw Object.assign(new Error("Fixture host capacity unavailable"), {
+        code,
+        syscall: "spawn",
+      });
+    });
+    const result = await provider.inspect({ path, encoding: "hex" });
+    if (result.ok) throw new Error("Expected host capacity refusal");
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "resource_constraint",
+      retryable: true,
+      details: {
+        resource: "capacity",
+        reported_limits: {
+          spawn_error: code,
+          exhausted_resource: exhaustedResource,
+        },
+      },
+    });
+    expect(launches).toEqual([["--version"]]);
+  },
+);
+
+it.runIf(!unsupportedHost).each(["stdout", "stderr"] as const)(
+  "refuses unreadable limiter help %s before launching the worker",
+  async (stream) => {
+    const { path } = await fixture();
+    const launches: string[][] = [];
+    const launcher = answeringLimiterProbes(() => {
+      throw new Error("Unexpected EVM worker launch");
+    });
+    const provider = new EvmoleInterfaceProvider({}, (spawn) => {
+      launches.push([...spawn.arguments]);
+      if (spawn.arguments[0] !== "--help") return launcher(spawn);
+      return spawnOwnedProviderProcess({
+        ...spawn,
+        command: process.execPath,
+        expectedCommand: process.execPath,
+        arguments: [
+          "-e",
+          `process.stdout.write("--as --fsize --cpu --core\\n"); process.${stream}.write(Buffer.from([255]));`,
+        ],
+      });
+    });
+    const result = await provider.inspect({ path, encoding: "hex" });
+    if (result.ok) throw new Error("Expected unreadable help refusal");
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "capability_unavailable",
+      message: expect.stringContaining("unreadable help output"),
+      details: {
+        diagnostics: { invalid_utf8_streams: [stream] },
+        captured_output: { [stream]: expect.stringContaining("\ufffd") },
+      },
+    });
+    expect(launches).toEqual([["--version"], ["--help"]]);
+  },
+);
