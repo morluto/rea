@@ -11,7 +11,8 @@ rea inspect-binary-hardening /absolute/path/to/program --max-table-entries 13107
 ```
 
 MCP accepts `{ "path": "/absolute/path/to/program" }`. CLI paths may be relative
-to the current directory; MCP paths must be absolute.
+to the current directory; MCP paths must be absolute. See the shared
+[caller-selected paths](reference/mcp-contracts.md#caller-selected-paths) contract.
 
 Each image has one row per property: `property`, `state`, `confidence`, `basis`,
 `location`, `note`, and `next_probe`. States are `enabled`, `disabled`,

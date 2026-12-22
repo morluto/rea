@@ -13,7 +13,8 @@ rea inspect-macho-function-starts /absolute/path/to/program --architecture arm64
 
 MCP accepts `{ "path": "/absolute/path/to/program" }`. A universal file also
 needs `architecture`. CLI paths may be relative to the current directory; MCP
-paths must be absolute.
+paths must be absolute. See the shared
+[caller-selected paths](../../reference/mcp-contracts.md#caller-selected-paths) contract.
 
 ## What it reports
 
