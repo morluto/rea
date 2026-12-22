@@ -193,6 +193,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 
 - [Offline EVM bytecode](guides/evm/evm-bytecode.md)
 - [Solidity metadata verification](guides/evm/solidity-metadata.md)
+- [Solidity ABI payload decoding](guides/evm/solidity-abi-payloads.md)
 
 ## Databases and recorded packets
 

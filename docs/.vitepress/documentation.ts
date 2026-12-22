@@ -558,6 +558,11 @@ export const documentationSections = [
         "/solidity-metadata",
         "guides/evm/",
       ),
+      guideAtRoute(
+        "Solidity ABI payload decoding",
+        "/solidity-abi-payloads",
+        "guides/evm/",
+      ),
     ],
   },
   {

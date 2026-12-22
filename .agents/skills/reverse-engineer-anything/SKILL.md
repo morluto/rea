@@ -265,6 +265,9 @@ explicit path or endpoint and do not need it.
     [EVM bytecode guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/evm-bytecode.md).
   - Solidity metadata comparison. `verify_solidity_metadata`.
     [metadata guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/solidity-metadata.md).
+  - Solidity calldata, return, revert or log decoding with a local ABI.
+    `decode_solidity_abi_payload`.
+    [ABI payload guide](https://github.com/morluto/rea/blob/main/docs/guides/evm/solidity-abi-payloads.md).
   - Go binaries. `inspect_go_binary`.
     [Go binary guide](https://github.com/morluto/rea/blob/main/docs/guides/native/go-binaries.md).
   - Rust binaries. `inspect_rust_binary`.

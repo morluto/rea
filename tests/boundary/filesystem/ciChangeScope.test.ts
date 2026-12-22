@@ -2068,6 +2068,10 @@ it.each([
     { code: true, evm: true, browser: false, package: false },
   ],
   [
+    "scripts/verify-solidity-abi.mjs",
+    { code: true, evm: true, browser: false, package: false },
+  ],
+  [
     "src/browser/execution/evaluate.ts",
     {
       code: true,

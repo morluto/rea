@@ -202,6 +202,7 @@ export const createServer = (
   const {
     evmInterface,
     solidityMetadata,
+    solidityAbiPayload,
     sqliteDatabase,
     binaryLayout,
     recordedCrash,
@@ -478,6 +479,7 @@ export const createServer = (
         gpuCodeObjects,
         evmInterface,
         solidityMetadata,
+        solidityAbiPayload,
         goBinary,
         il2cppMetadata,
         rustBinary,

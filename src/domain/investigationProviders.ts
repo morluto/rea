@@ -278,3 +278,9 @@ export const SOLIDITY_METADATA_BINDING_PROVIDER = Object.freeze({
   name: "REA offline Solidity metadata verifier",
   version: "1",
 } as const);
+
+export const SOLIDITY_ABI_PAYLOAD_PROVIDER = Object.freeze({
+  id: "rea-solidity-abi-payload",
+  name: "REA offline Solidity ABI payload decoder",
+  version: "1",
+} as const);
