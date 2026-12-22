@@ -55,6 +55,7 @@ it.each([
 it("keeps invalid-project recovery limited to pcap tools", async () => {
   const { client, call } = await connectLocalToolsMcp({
     REA_MCP_TOOL_FAMILIES: "pcap",
+    PATH: join(process.cwd(), "missing-wireshark-tools"),
     REA_GHIDRA_PROJECT_PATH: join(process.cwd(), "invalid.gzf"),
   });
   const { tools } = await client.listTools();
@@ -62,6 +63,16 @@ it("keeps invalid-project recovery limited to pcap tools", async () => {
     "inspect_pcap_capture",
     "inspect_pcap_client",
   ]);
+  const reply = await call("inspect_pcap_client", {});
+  expect(reply.isError).toBe(true);
+  const [content] = reply.content;
+  if (content?.type !== "text") throw new Error("Expected a pcap error body");
+  expect(JSON.parse(content.text)).toMatchObject({
+    error: {
+      code: "capability_unavailable",
+      message: expect.stringMatching(/tshark/i),
+    },
+  });
   await expect(
     call("open_binary", { path: join(process.cwd(), "disabled.elf") }),
   ).rejects.toThrow(/disabled/u);
