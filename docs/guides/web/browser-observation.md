@@ -821,7 +821,10 @@ Workers without either relationship are withheld with an `unattributed_target`
 exclusion and `workers` in `unavailable_sections`: a same-origin URL does not
 establish which page owns a worker. A supplied relationship to another target or
 frame remains `out_of_target_scope`. Missing ownership also remains unknown when
-the worker URL is empty; withheld target details are not returned.
+the worker URL is empty. A worker whose URL is outside the origin scope, such as
+a browser extension's `chrome-extension://` service worker, is excluded for
+that URL even without either relationship, because no owner would make it
+retainable. Withheld target details are not returned.
 
 ## Completeness and limits
 
