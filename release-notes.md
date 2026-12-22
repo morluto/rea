@@ -2396,6 +2396,7 @@
 * **native:** seal file-window Evidence at creation ([#20145](https://github.com/morluto/rea/issues/20145)) ([b0704f1](https://github.com/morluto/rea/commit/b0704f1c017cea20059225347c02053d9f80b85e))
 * **native:** share UTF-16 file string alignment scanning ([#20128](https://github.com/morluto/rea/issues/20128)) ([72c33aa](https://github.com/morluto/rea/commit/72c33aaca6a9ef2cbcb1e65cd36392124fed1adc))
 * **output:** reuse encoded bytes in atomic text writes ([#20221](https://github.com/morluto/rea/issues/20221)) ([04eadd7](https://github.com/morluto/rea/commit/04eadd7c309fe34f386b6f4a7cc5cbd9768aa34c))
+* **packaging:** reduce Windows portable staging overhead ([#23474](https://github.com/morluto/rea/issues/23474)) ([96a07c0](https://github.com/morluto/rea/commit/96a07c0346e366f498cbb66c906ebad146f30fdb))
 * **pe:** index icon candidates once per resource inventory ([#20460](https://github.com/morluto/rea/issues/20460)) ([fd79aac](https://github.com/morluto/rea/commit/fd79aac796bf56c3ea84c8733acce62a33fc8e58))
 * **playwright:** start trace filters with smaller indexed sets ([#20301](https://github.com/morluto/rea/issues/20301)) ([7d30030](https://github.com/morluto/rea/commit/7d30030f469f06056926d479176b56dd869d70f6))
 * **plist:** materialize binary containers incrementally ([#20289](https://github.com/morluto/rea/issues/20289)) ([90290e8](https://github.com/morluto/rea/commit/90290e863460827ac2e417a186ce46803abc7304))
