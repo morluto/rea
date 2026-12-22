@@ -1957,6 +1957,7 @@
 * **audit:** copy only retained Kubernetes log strings ([#20299](https://github.com/morluto/rea/issues/20299)) ([255e376](https://github.com/morluto/rea/commit/255e37684829d17c3e494af9c8cd4119e446c00d))
 * **auditd:** check record prefixes before decoding ([#20345](https://github.com/morluto/rea/issues/20345)) ([53873cc](https://github.com/morluto/rea/commit/53873cce111f273eefc263a86cdfcb455fba8cc6))
 * **browser:** select normalization rules once per scenario artifact ([#20273](https://github.com/morluto/rea/issues/20273)) ([f408f56](https://github.com/morluto/rea/commit/f408f560c25d33b51859f80a4ccd4120a7fb4344))
+* **build:** filter runtime transforms before crossing into JavaScript ([#23374](https://github.com/morluto/rea/issues/23374)) ([134e624](https://github.com/morluto/rea/commit/134e6247e1ed99850db759f6ef18756746015ba2))
 * **build:** share runtime emit across hosts and check types separately ([bcba510](https://github.com/morluto/rea/commit/bcba51036aa2c7939aef9e5394bad0e51d828345))
 * **build:** skip duplicate type checking and reuse the Linux build on Windows ([#19311](https://github.com/morluto/rea/issues/19311)) ([bcba510](https://github.com/morluto/rea/commit/bcba51036aa2c7939aef9e5394bad0e51d828345))
 * **captures:** cache tshark field glossary per tool identity ([#11342](https://github.com/morluto/rea/issues/11342)) ([e9e7336](https://github.com/morluto/rea/commit/e9e73368d1c7d2bdbdcc33ea502f984ee59ddaf1))
