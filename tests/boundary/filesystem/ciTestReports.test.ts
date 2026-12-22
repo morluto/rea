@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify, stripVTControlCharacters } from "node:util";
 import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
@@ -1964,16 +1964,17 @@ it("merges coverage from complementary CI shards and enforces global thresholds"
   );
   await writeFile(
     join(root, "vitest.config.mjs"),
-    'export default { test: { globals: true, fsModuleCache: false, coverage: { include: ["logic.js", "unused.js"] } } };',
+    'export default { test: { globals: true, fsModuleCache: false, coverage: { include: ["logic.js", "nested/unused.js"] } } };',
   );
   await writeFile(
     join(root, "logic.js"),
     "export const sign = x => x > 0 ? 1 : -1;",
   );
+  await mkdir(join(root, "nested"));
   const unusedName = "unused".repeat(12_000);
   await writeFile(
-    join(root, "unused.js"),
-    `export function ${unusedName}() { return 0; }`,
+    join(root, "nested/unused.js"),
+    `export function ${unusedName}() { return "東京🚀"; }`,
   );
   for (const value of [1, -1]) {
     await writeFile(
@@ -2010,7 +2011,7 @@ it("merges coverage from complementary CI shards and enforces global thresholds"
   ]);
   const info = await readFile(join(root, "coverage/lcov.info"), "utf8");
   expect(info).toContain("SF:logic.js");
-  expect(info).toContain("SF:unused.js");
+  expect(info).toContain("SF:" + join("nested", "unused.js"));
   expect(info.length).toBeGreaterThan(2 * 64 * 1024);
   expect(info.endsWith("end_of_record\n")).toBe(true);
   const xml = await readFile(join(root, "test-results.xml"), "utf8");
@@ -2024,8 +2025,23 @@ it("merges coverage from complementary CI shards and enforces global thresholds"
       branches: { pct: 100 },
       functions: { covered: 1 },
     },
-    [join(root, "unused.js")]: { functions: { covered: 0, total: 1 } },
+    [join(root, "nested/unused.js")]: { functions: { covered: 0, total: 1 } },
   });
+  const readPage = async (path: string) => {
+    const html = await readFile(
+      join(root, "coverage/lcov-report", basename(root), path),
+      "utf8",
+    );
+    return html.replace(
+      /(>Vitest<\/a>\s+at )\d{4}-\d{2}-\d{2}T[\d:.]+Z/u,
+      "$1",
+    );
+  };
+  const page = await readPage("nested/unused.js.html");
+  expect(page.length).toBeGreaterThan(64 * 1024);
+  expect(page).toContain("東京🚀");
+  const index = await readPage("index.html");
+  expect(index).toContain("logic.js");
   await rm(join(root, "coverage"), { recursive: true });
   await expect(
     run([
@@ -2039,9 +2055,8 @@ it("merges coverage from complementary CI shards and enforces global thresholds"
   });
   expect(await readFile(summaryPath, "utf8")).toBe(summaryText);
   expect(await readFile(join(root, "coverage/lcov.info"), "utf8")).toBe(info);
-  expect(
-    await readFile(join(root, "coverage/lcov-report/index.html"), "utf8"),
-  ).toContain("logic.js");
+  expect(await readPage("index.html")).toBe(index);
+  expect(await readPage("nested/unused.js.html")).toBe(page);
 });
 
 it("recovers complete module costs from real blob reports without executing tests again", async () => {
