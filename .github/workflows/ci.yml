@@ -819,7 +819,7 @@ jobs:
         env:
           NODE_OPTIONS: "--max-old-space-size=6144"
         run: >-
-          npm run test:ci:merge --
+          node --run test:ci:merge --
           --coverage.reportsDirectory=coverage
           --coverage.reporter=text
           --coverage.reporter="$PWD/scripts/ci/coverage-files-reporter.mjs"
@@ -835,7 +835,7 @@ jobs:
           success() && !cancelled() &&
           needs.changes.outputs.tier == 'fast'
         run: >-
-          npm exec -- vitest --merge-reports
+          node node_modules/vitest/vitest.mjs --merge-reports
           --reporter=minimal --silent=false
           --reporter=./scripts/ci/junit-reporter.mjs
           --reporter=json
