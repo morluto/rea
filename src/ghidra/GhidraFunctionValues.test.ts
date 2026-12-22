@@ -1765,5 +1765,28 @@ describe("Ghidra ARM64 Mach-O ObjC stubs and literal address formation xrefs", (
         ]),
       ),
     ).toMatchObject({ ok: true });
+    for (const field of [
+      "stub_address",
+      "selector_reference_address",
+      "selector_string_address",
+      "dispatcher_slot_address",
+    ] as const) {
+      for (const malformed of ["not-an-address", "0xZZZ", "100003f40"]) {
+        expect(
+          parseFunctionValueFixture("procedure_references", {
+            procedure: ghidraFunctionIdentity(),
+            direction: "outgoing",
+            references: [
+              {
+                ...ghidraReferenceEdge(),
+                objective_c_dispatch: { ...dispatch, [field]: malformed },
+              },
+            ],
+            reference_kinds_available: true,
+            unresolved_calls: [],
+          }),
+        ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
+      }
+    }
   });
 });

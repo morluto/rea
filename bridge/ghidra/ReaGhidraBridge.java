@@ -235,6 +235,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
     private List<ProcedureEntry> procedureInventory;
     private Map<String, Object> procedureNameIndex;
     private List<StringEntry> stringInventory;
+    private Map<Long, List<Address>> literalAddressConstructionsIndex;
+    private long literalAddressConstructionsModification = Long.MIN_VALUE;
     private Boolean swiftProgramCached;
     private DecompInterface decompiler;
     private final LinkedHashMap<DecompileCacheKey, SoftReference<DecompileResults>> decompileResults =
@@ -2190,16 +2192,22 @@ public final class ReaGhidraBridge extends HeadlessScript {
             throws AddressOverflowException, MemoryAccessException {
         var memory = currentProgram.getMemory();
         MemoryBlock block = memory.getBlock(start);
+        if (block == null || !block.contains(start)) return null;
+        Address maxAddress = block.getEnd();
         StringBuilder name = new StringBuilder();
-        for (int offset = 0; offset <= 1024; offset++) {
-            Address address = start.addNoWrap(offset);
-            if (!block.contains(address)) return null;
+        Address address = start;
+        boolean first = true;
+        while (block.contains(address)) {
+            if (monitor.isCancelled()) return null;
             int ch = memory.getByte(address) & 0xff;
             if (ch == 0) return name.isEmpty() ? null : name.toString();
             boolean letter = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z');
             if (!letter && ch != '_' && ch != '$' &&
-                (offset == 0 || (ch != ':' && (ch < '0' || ch > '9')))) return null;
+                (first || (ch != ':' && (ch < '0' || ch > '9')))) return null;
             name.append((char) ch);
+            first = false;
+            if (address.equals(maxAddress)) return null;
+            address = address.addNoWrap(1);
         }
         return null;
     }
@@ -2410,7 +2418,17 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 StringDataInstance.getStringDataInstance(defined).getStringValue() == null) {
             return List.of();
         }
-        List<Address> matches = new ArrayList<>();
+        return literalAddressConstructionsIndex().getOrDefault(literal.getOffset(), List.of());
+    }
+
+    private Map<Long, List<Address>> literalAddressConstructionsIndex() throws Exception {
+        long modification = currentProgram.getModificationNumber();
+        if (literalAddressConstructionsIndex != null &&
+                literalAddressConstructionsModification == modification) {
+            return literalAddressConstructionsIndex;
+        }
+        AddressSpace defaultSpace = currentProgram.getAddressFactory().getDefaultAddressSpace();
+        Map<Long, List<Address>> index = new HashMap<>();
         InstructionIterator code = currentProgram.getListing().getInstructions(true);
         Instruction previous = null;
         while (code.hasNext()) {
@@ -2420,7 +2438,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
                     instruction.getMnemonicString().equalsIgnoreCase("add") &&
                     previous.getLength() == 4 && instruction.getLength() == 4 &&
                     instruction.getAddress().equals(previous.getFallThrough()) &&
-                    instruction.getAddress().getAddressSpace().equals(literal.getAddressSpace())) {
+                    instruction.getAddress().getAddressSpace().equals(defaultSpace)) {
                 int adrp = ByteBuffer.wrap(previous.getBytes()).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt();
                 int add = ByteBuffer.wrap(instruction.getBytes()).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt();
                 int register = adrp & 31;
@@ -2430,18 +2448,27 @@ public final class ReaGhidraBridge extends HeadlessScript {
                     long signedPages = (pageDelta << 11) >> 11;
                     long formed = (previous.getAddress().getOffset() & ~0xfffL) +
                         (signedPages << 12) + ((add >>> 10) & 0xfff);
-                    if (formed == literal.getOffset()) matches.add(instruction.getAddress());
+                    index.computeIfAbsent(formed, unused -> new ArrayList<>())
+                        .add(instruction.getAddress());
                 }
             }
             previous = instruction;
         }
-        return matches;
+        Map<Long, List<Address>> frozen = new HashMap<>(index.size());
+        for (Map.Entry<Long, List<Address>> entry : index.entrySet()) {
+            frozen.put(entry.getKey(), List.copyOf(entry.getValue()));
+        }
+        literalAddressConstructionsIndex = Collections.unmodifiableMap(frozen);
+        literalAddressConstructionsModification = modification;
+        return literalAddressConstructionsIndex;
     }
 
     private void invalidateSymbolAndDecompilerCaches() {
         nameInventory = null;
         procedureInventory = null;
         procedureNameIndex = null;
+        literalAddressConstructionsIndex = null;
+        literalAddressConstructionsModification = Long.MIN_VALUE;
         decompileResults.clear();
         disposeDecompileAhead();
         if (decompiler != null) decompiler.flushCache();
