@@ -831,17 +831,22 @@ allows at most two macOS VMs per Mac; the verifier runs one at a time.
 
 Build the base once by hand:
 
-1. `tart create --from-ipsw latest <name>`.
-2. Boot it once and create a local non-admin user. Skip Apple ID sign-in and
-   share no host folders.
-3. Install and enable the Tart guest agent in the guest, following the
-   [Tart guest agent guide](https://tart.run/blog/2025/06/01/bridging-the-gaps-with-the-tart-guest-agent/).
-   The verifier runs every guest command through the agent, not SSH. Run the
-   agent in the non-admin user's session; the verifier fails if guest commands
-   run as an administrator.
-4. Grant the guest agent Full Disk Access so it can read the TCC databases.
-5. Shut the guest down. Never boot the base again; only clones run.
-6. Record the macOS build.
+1. On a macOS 14 or newer host, run `tart create --from-ipsw latest <name>`.
+2. Boot it with `tart run <name>` and complete Setup Assistant. Skip Apple ID
+   sign-in and leave FileVault off. The first account is always an
+   administrator; use it only for setup. Use throwaway passwords.
+3. Add a second, standard (non-admin) user and turn on automatic login for it.
+   The guest agent starts only once that user is logged in.
+4. Install the [Tart guest agent](https://github.com/cirruslabs/tart-guest-agent#macos)
+   with its `tart-guest-agent.plist` in `/Library/LaunchAgents`. In that file, set
+   `WorkingDirectory` to the standard user's home and the program path to where
+   the agent is installed. Do not run `--run-rpc` or `--run-agent` as a launch
+   daemon: guest commands would run as root and the verifier would fail.
+5. Grant the agent executable Full Disk Access so it can read the TCC databases.
+6. Restart the guest and confirm that `tart exec <name> /usr/bin/id -un` prints
+   the standard user.
+7. Record the macOS build and shut the guest down. Never boot the base again;
+   only clones run.
 
 An interrupted run can leave clones behind. List them with `tart list` and
 delete those named `rea-vm-<run id>-*`.
