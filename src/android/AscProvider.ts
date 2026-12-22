@@ -381,6 +381,7 @@ export class AscProvider implements AndroidAnalysisPort {
           arguments: ["-B", WORKER, ...invocation.args],
           runId: randomUUID(),
           hostEnvironment: this.environment,
+          expectedCommand: null,
         },
         {
           timeoutMs: Math.max(1, deadline.remainingMs()),

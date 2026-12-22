@@ -27,6 +27,7 @@ const fixture = async (
   settings: Readonly<Record<string, string>> = {},
   denyCleanup?: () => boolean,
   beforeCleanup?: () => Promise<void>,
+  launcherCommandCheck = true,
 ) => {
   const root = await createTestTempDirectory("rea-asc-provider-");
   const apk = join(root, "fixture.apk");
@@ -73,6 +74,7 @@ else {process.stdout.write(JSON.stringify(result));process.exitCode=result.compl
   const launches: {
     readonly pid: number | undefined;
     readonly args: readonly string[];
+    readonly expectedCommand: string | null | undefined;
   }[] = [];
   const provider = new AscProvider(
     { ...process.env, REA_ASC_PYTHON: process.execPath, ...settings },
@@ -81,9 +83,13 @@ else {process.stdout.write(JSON.stringify(result));process.exitCode=result.compl
         ...options,
         command: process.execPath,
         arguments: [worker, ...options.arguments.slice(2)],
-        expectedCommand: process.execPath,
+        ...(launcherCommandCheck ? { expectedCommand: process.execPath } : {}),
       });
-      launches.push({ pid: spawned.process.pid, args: options.arguments });
+      launches.push({
+        pid: spawned.process.pid,
+        args: options.arguments,
+        expectedCommand: options.expectedCommand,
+      });
       return denyCleanup === undefined && beforeCleanup === undefined
         ? spawned
         : {
@@ -849,4 +855,24 @@ test("a directory metadata capacity names the budget that actually applied", () 
       limits,
     ),
   ).toThrow(/REA_ASC_MAX_DEX_BYTES/u);
+});
+
+it("launches the interpreter without a launcher-path command check and still cleans up on timeout", async () => {
+  const { service, apk, launches } = await fixture(
+    "stall",
+    { REA_ASC_OPERATION_TIMEOUT_MS: "1000" },
+    undefined,
+    undefined,
+    false,
+  );
+  await expect(
+    service.execute("search_android_classes", { path: apk, query: "Target" }),
+  ).resolves.toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisTimeoutError" },
+  });
+  expect(launches[0]?.expectedCommand).toBeNull();
+  expect(() => process.kill(-launches[0]!.pid!, 0)).toThrowError(
+    expect.objectContaining({ code: "ESRCH" }),
+  );
 });
