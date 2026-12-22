@@ -9,23 +9,29 @@ import {
 import {
   ZIP_CLASSIC_DIRECTORY_LIMITS,
   ZIP_EOCD_BYTES,
+  ZIP64_END,
+  ZIP64_LOCATOR,
 } from "../zipEndOfCentralDirectory.js";
 
 const SIGNATURE_BYTES = 4;
 const DATA_DESCRIPTOR_FLAG = 0x08;
+const DATA_DESCRIPTOR_SIGNATURE = Buffer.from([0x50, 0x4b, 0x07, 0x08]);
+const DATA_DESCRIPTOR_BYTES = 16;
+const ZIP64_DATA_DESCRIPTOR_BYTES = 24;
 const CENTRAL_SIGNATURE = 0x02014b50;
 const END_SIGNATURE = 0x06054b50;
 const RECORD_SIGNATURES = [
   [0x50, 0x4b, 0x01, 0x02],
   [0x50, 0x4b, 0x03, 0x04],
   [0x50, 0x4b, 0x05, 0x06],
+  [0x50, 0x4b, 0x06, 0x06],
 ] as const;
 
 export type ZipEntryShortfall = {
   readonly detail: string;
   readonly offset: number;
   readonly field: string;
-  readonly extent: {
+  readonly extent?: {
     readonly availableBytes: number;
     readonly requiredBytes: number;
   };
@@ -39,8 +45,11 @@ type Position = {
 
 export type ZipEntryScan = {
   readonly maximumEntries: number;
+  readonly windowBytes: number;
   readonly checkpoint: () => void;
 };
+
+type ZipEntrySource = ZipEntryScan & { readonly read: PositionalRead };
 
 type Step =
   | { readonly next: number; readonly directory: boolean }
@@ -75,6 +84,18 @@ const endStep = (header: BinaryReader, at: Position): Step => {
     : { shortfall: undefined };
 };
 
+const zip64EndStep = (header: BinaryReader, at: Position): Step => {
+  const record =
+    at.available < ZIP64_END.sizePrefixBytes
+      ? ZIP64_END.fixedBytes
+      : ZIP64_END.sizePrefixBytes +
+        Number(header.word(ZIP64_END.sizeOffset, 64));
+  const required = record + ZIP64_LOCATOR.bytes + ZIP_EOCD_BYTES;
+  return at.available < required && Number.isSafeInteger(required)
+    ? cut("ZIP64 end of central directory", "directory", at, required)
+    : { shortfall: undefined };
+};
+
 const centralStep = (header: BinaryReader, at: Position): Step => {
   const fixed = ZIP_CENTRAL_HEADER.bytes;
   if (at.available < fixed)
@@ -86,28 +107,90 @@ const centralStep = (header: BinaryReader, at: Position): Step => {
     : { next, directory: true };
 };
 
-const localStep = (header: BinaryReader, at: Position): Step => {
+const descriptorEnd = (
+  window: BinaryReader,
+  at: number,
+  dataBytes: number,
+): number | undefined => {
+  if (
+    at + DATA_DESCRIPTOR_BYTES > window.bytes.length ||
+    window.u32(at + 8) !== dataBytes % 2 ** 32
+  )
+    return undefined;
+  const narrow = at + DATA_DESCRIPTOR_BYTES;
+  const wide =
+    window.u32(at + 12) === Math.floor(dataBytes / 2 ** 32) &&
+    !startsRecordSignature(
+      window.bytes.subarray(narrow, narrow + SIGNATURE_BYTES),
+    );
+  if (wide) return at + ZIP64_DATA_DESCRIPTOR_BYTES;
+  return dataBytes < 2 ** 32 ? narrow : undefined;
+};
+
+const deferredEntryEnd = async (
+  dataOffset: number,
+  fileSize: number,
+  scan: ZipEntrySource,
+): Promise<number | undefined> => {
+  for (let start = dataOffset; start < fileSize;) {
+    scan.checkpoint();
+    const window = BinaryReader.fromView(
+      await scan.read(start, Math.min(scan.windowBytes, fileSize - start)),
+      true,
+      "zip",
+    );
+    const { bytes } = window;
+    for (
+      let at = bytes.indexOf(DATA_DESCRIPTOR_SIGNATURE);
+      at !== -1;
+      at = bytes.indexOf(DATA_DESCRIPTOR_SIGNATURE, at + 1)
+    ) {
+      const end = descriptorEnd(window, at, start + at - dataOffset);
+      if (end !== undefined) return start + end;
+    }
+    if (start + bytes.length >= fileSize) return undefined;
+    start += bytes.length - ZIP64_DATA_DESCRIPTOR_BYTES;
+  }
+  return undefined;
+};
+
+const localStep = async (
+  header: BinaryReader,
+  at: Position,
+  scan: ZipEntrySource,
+): Promise<Step> => {
   if (at.available < ZIP_LOCAL_HEADER_BYTES)
     return cut("ZIP local file header", "header", at, ZIP_LOCAL_HEADER_BYTES);
   const compressed = header.u32(18);
   const dataOffset = zipLocalDataOffset(header, at.offset);
-  if (
-    dataOffset === undefined ||
-    (header.u16(6) & DATA_DESCRIPTOR_FLAG) !== 0 ||
-    compressed === ZIP_CLASSIC_DIRECTORY_LIMITS.size
-  )
+  if (dataOffset === undefined) return { shortfall: undefined };
+  const deferred = (header.u16(6) & DATA_DESCRIPTOR_FLAG) !== 0;
+  if (!deferred && compressed === ZIP_CLASSIC_DIRECTORY_LIMITS.size)
     return { shortfall: undefined };
-  const next = dataOffset + compressed;
+  if (deferred && dataOffset > at.fileSize)
+    return cut("ZIP local file header", "header", at, dataOffset - at.offset);
+  const next = deferred
+    ? await deferredEntryEnd(dataOffset, at.fileSize, scan)
+    : dataOffset + compressed;
+  if (next === undefined)
+    return {
+      shortfall: {
+        detail: `ZIP entry at offset ${String(at.offset)} declares its size in a data descriptor after its data; the file ends before that descriptor`,
+        offset: at.offset,
+        field: "data",
+      },
+    };
   return next > at.fileSize
     ? cut("ZIP entry", "data", at, next - at.offset)
     : { next, directory: false };
 };
 
-const recordStep = (
+const recordStep = async (
   bytes: Uint8Array,
   at: Position,
   directory: boolean,
-): Step => {
+  scan: ZipEntrySource,
+): Promise<Step> => {
   if (bytes.length < SIGNATURE_BYTES)
     return at.offset > 0 && startsRecordSignature(bytes)
       ? cut("ZIP record signature", "header", at, SIGNATURE_BYTES)
@@ -115,10 +198,12 @@ const recordStep = (
   const header = new BinaryReader(Buffer.from(bytes), true, "zip");
   const signature = header.u32(0);
   if (signature === END_SIGNATURE && directory) return endStep(header, at);
+  if (signature === ZIP64_END.signature && directory)
+    return zip64EndStep(header, at);
   if (signature === CENTRAL_SIGNATURE && at.offset > 0)
     return centralStep(header, at);
   return signature === ZIP_LOCAL_HEADER_SIGNATURE && !directory
-    ? localStep(header, at)
+    ? localStep(header, at, scan)
     : { shortfall: undefined };
 };
 
@@ -139,7 +224,7 @@ export const zipEntryShortfall = async (
       offset,
       Math.min(ZIP_CENTRAL_HEADER.bytes, at.available),
     );
-    const step = recordStep(bytes, at, directory);
+    const step = await recordStep(bytes, at, directory, { ...scan, read });
     if ("shortfall" in step) return step.shortfall;
     directory = step.directory;
     offset = step.next;

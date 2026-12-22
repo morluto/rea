@@ -141,6 +141,7 @@ export const ZIP_READER_OPTIONS = {
 
 const ZIP_READ_AHEAD_BYTES = 4096;
 const ZIP_SMALL_READ_BYTES = 256;
+const ZIP_CUT_SCAN_WINDOW_BYTES = 1024 * 1024;
 
 class NodeFileReader extends Reader<string> {
   #readAhead: { readonly start: number; readonly bytes: Buffer } | undefined;
@@ -150,7 +151,7 @@ class NodeFileReader extends Reader<string> {
 
   constructor(
     private readonly path: string,
-    private readonly maximumReadBytes?: number,
+    readonly maximumReadBytes?: number,
     admitted?: StableRegularFileDescriptor,
   ) {
     super(path);
@@ -523,6 +524,10 @@ export class ZipArtifactReader implements ArtifactReader {
       (offset, length) => this.#source.readUint8Array(offset, length),
       {
         maximumEntries: this.#memberCount,
+        windowBytes: Math.min(
+          ZIP_CUT_SCAN_WINDOW_BYTES,
+          this.#source.maximumReadBytes ?? Infinity,
+        ),
         checkpoint: () => {
           this.#assertOpen(signal);
         },

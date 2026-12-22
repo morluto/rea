@@ -423,11 +423,17 @@ past the end of the file is also `truncated`, with `details.format` set to
 `header`, `data` or `directory`, and `details.available_bytes` and
 `details.required_bytes` count from that record. For example, a checkpoint cut
 100 bytes into a 317-byte first entry reports offset `0`, field `data`, 100
-available and 317 required bytes. A file that ends exactly at an entry boundary,
-or whose entries defer their sizes to data descriptors or ZIP64, stays
-`malformed`. The check reads at most one local and one central record per session ZIP
-member, plus the end record, and
-stops when the request is cancelled.
+available and 317 required bytes.
+
+`torch.save` writes each entry's size in a data descriptor after the entry's
+data. For these entries REA searches the data for a signed descriptor whose
+compressed size matches its position, in 32-bit or ZIP64 form. If the file ends
+first, the result is `truncated` with field `data` and no byte counts, because
+the entry's full size was never written. This search reads the file up to the
+cut. A file that ends exactly at an entry boundary, or whose local headers
+defer sizes to a ZIP64 extra field, stays `malformed`. The check follows at
+most one local and one central record per session ZIP member, plus the end
+records, and stops when the request is cancelled.
 
 `format` is `pytorch-zip`, `pytorch-legacy` or `pickle`:
 

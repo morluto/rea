@@ -629,6 +629,14 @@ export default targetFailureReaders([
         },
         identity: false,
       },
+      {
+        name: "pytorch-zip-deferred-entry-cut-short",
+        kind: "truncated",
+        bytes: () =>
+          pytorchZipFixture({ dataDescriptors: true }).subarray(0, 100),
+        facts: { format: "zip", offset: 0, field: "data" },
+        identity: false,
+      },
     ],
   },
   {
