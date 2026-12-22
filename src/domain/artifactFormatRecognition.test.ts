@@ -37,6 +37,7 @@ import {
   mixedAndroidSparseImage,
 } from "./firmware/androidSparseImage.fixture.js";
 import { androidSparseUnsupportedMajor } from "./firmware/androidSparseImage.js";
+import { buildBekenRblImage } from "./firmware/bekenRbl.fixture.js";
 import { devicetreeFixture } from "./firmware/devicetree.fixture.js";
 import { dfuseFile } from "./firmware/dfuse.fixture.js";
 import { DFUSE_SUFFIX_BYTES } from "./firmware/dfuse.js";
@@ -954,6 +955,21 @@ it("recognizes an MCUboot 0x96f3b83d image prefix", () => {
   expect(recognize(buildMcubootImage())).toMatchObject(
     recognizedFormat("mcuboot"),
   );
+});
+
+it("recognizes a Beken RBL image, its 4-byte magic, and a 3-byte cut magic", () => {
+  expect(recognize(buildBekenRblImage())).toMatchObject(
+    recognizedFormat("beken-rbl"),
+  );
+  expect(recognize(Buffer.from([0x52, 0x42, 0x4c, 0x00]))).toMatchObject(
+    recognizedFormat("beken-rbl"),
+  );
+  expect(recognize(Buffer.from([0x52, 0x42, 0x4c]))).toMatchObject(
+    recognizedFormat("beken-rbl"),
+  );
+  expect(recognize(Buffer.from([0x52, 0x42]))).toBeUndefined();
+  expect(recognize(Buffer.from([0x52]))?.format).not.toBe("beken-rbl");
+  expect(recognize(Buffer.from("RIFF\x00\x00\x00\x00"))).toBeUndefined();
 });
 
 it("recognizes a valid romfs with ustar bytes inside file data", async () => {

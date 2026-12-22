@@ -69,6 +69,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   "windows-prefetch": "archive",
   swf: "archive",
   mcuboot: "archive",
+  "beken-rbl": "archive",
   "esp8266-image": "archive",
   "ntfs-mft": "archive",
   "systemd-journal": "archive",

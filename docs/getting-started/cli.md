@@ -547,6 +547,20 @@ longer to extract even when their total size is modest. If you only need the
 archive inventory, run `rea inspect-artifact PATH --json` to get it without
 writing an extracted tree.
 
+### Beken RBL firmware images
+
+Inspect a Beken / RT-Thread `RBL\0` firmware container offline and extract a
+plain `payload.bin` into a new output directory:
+
+```sh
+rea inspect-artifact ./app.rbl --json
+rea extract-artifact ./app.rbl --output-root /absolute/new-directory --json
+```
+
+See [Beken RBL images](../guides/firmware/beken-rbl-images.md) for header
+fields, checksum and FNV-1a raw-hash verification, integrity policies, and
+encrypted or compressed payload behavior.
+
 ## Choose a provider
 
 List the available providers and their supported operations:

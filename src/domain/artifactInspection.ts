@@ -484,6 +484,30 @@ const formatProbes = (
         ]
       : [];
   }
+  if (format === "beken-rbl") {
+    const rootMeta = artifactRootOccurrence(inventory)?.format_metadata;
+    const plainKnown =
+      rootMeta?.kind === "beken-rbl" &&
+      !rootMeta.encrypted &&
+      !rootMeta.compressed &&
+      rootMeta.unknown_algo_bits === 0;
+    return plainKnown &&
+      inventory.occurrences.some(
+        (row) =>
+          row.format_metadata?.kind === "beken-rbl-entry" &&
+          row.format_metadata.role === "payload" &&
+          !row.encrypted,
+      )
+      ? [
+          {
+            operation: "open_binary",
+            rationale:
+              "Extract payload.bin with extract_artifact, then open it as raw-binary with the target CPU architecture and load address.",
+            authority: "native-analysis-provider",
+          },
+        ]
+      : [];
+  }
   if (format === "dotnet-resources") return dotnetResourcesProbes(inventory);
   if (format === "android-dtbo") return androidDtboProbes(inventory);
   if (format === "directory") return directoryProbes(inventory);

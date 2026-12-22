@@ -23,6 +23,7 @@ import {
 } from "./firmware/dfuse.js";
 import { ESP8266_REFUSAL, recognizeEspImage } from "./firmware/espImage.js";
 import { hasFitImagesNode } from "./firmware/fitImage.js";
+import { hasBekenRblMagic } from "./firmware/bekenRbl.js";
 import {
   MCUBOOT_LEGACY_V1_MAGIC,
   MCUBOOT_MAGIC,
@@ -310,6 +311,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
       ? { state: "recognized", format: "mcuboot" }
       : { state: "refused", format: "mcuboot", reason: MCUBOOT_V1_REFUSAL };
   },
+  ({ prefix, fileSize }) =>
+    hasBekenRblMagic(prefix, fileSize)
+      ? { state: "recognized", format: "beken-rbl" }
+      : undefined,
   ({ prefix, fileSize }) =>
     hasNsoMagic(prefix, fileSize)
       ? { state: "recognized", format: "nso" }

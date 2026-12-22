@@ -158,6 +158,7 @@ const TARGETS: TargetFixtures = {
   "windows-prefetch": { ...archive, format: "windows-prefetch" },
   swf: { ...archive, format: "swf" },
   mcuboot: { ...archive, format: "mcuboot" },
+  "beken-rbl": { ...archive, format: "beken-rbl" },
   "ntfs-mft": { ...archive, format: "ntfs-mft" },
   "systemd-journal": { ...archive, format: "systemd-journal" },
   "auditd-log": { ...archive, format: "auditd-log" },

@@ -78,6 +78,8 @@ import {
   hexRecordsMetadataSchema,
   image4EntryMetadataSchema,
   image4MetadataSchema,
+  bekenRblEntryMetadataSchema,
+  bekenRblMetadataSchema,
   mcubootEntryMetadataSchema,
   mcubootMetadataSchema,
   qualcommMbnMetadataSchema,
@@ -213,6 +215,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   mqlProgramEntryMetadataSchema,
   mcubootMetadataSchema,
   mcubootEntryMetadataSchema,
+  bekenRblMetadataSchema,
+  bekenRblEntryMetadataSchema,
   qualcommMbnMetadataSchema,
   esp8266ImageMetadataSchema,
   androidBootImageMetadataSchema,
@@ -552,6 +556,10 @@ const declarationsByKind: {
     "Its header and TLV facts come from the image's own bytes, which content comparison covers.",
   "mcuboot-entry":
     "role restates the entry's path; stored bytes are compared by content when unencrypted.",
+  "beken-rbl":
+    "Its header, checksum and hash facts come from the image's own bytes, which content comparison covers.",
+  "beken-rbl-entry":
+    "role restates the entry's path, encryption and compression restate header flags, and raw_size comes from the header bytes; stored bytes are compared by content when unencrypted.",
   "qualcomm-mbn":
     "Its header and hash-segment facts come from the image's own bytes, which content comparison covers. Signatures are located, not verified.",
   "apple-img4":

@@ -8,6 +8,7 @@ import type { EspFlashSelection } from "../domain/firmware/espFlashLocation.js";
 import { ANDROID_OTA_PAYLOAD_LIMITATIONS } from "../domain/firmware/androidOtaPayload.js";
 import { ANDROID_SPARSE_IMAGE_LIMITATIONS } from "../domain/firmware/androidSparseImage.js";
 import { ESP_IMAGE_LIMITATIONS } from "../domain/firmware/espImageFacts.js";
+import { BEKEN_RBL_INVENTORY_SCOPE } from "../domain/firmware/bekenRbl.js";
 import { MCUBOOT_INVENTORY_SCOPE } from "../domain/firmware/mcuboot.js";
 import { UBI_IMAGE_LIMITATIONS } from "../domain/firmware/ubiImage.js";
 import { AUDITD_RETAINED_EVENT_SCOPE } from "../domain/linux/auditdLog.js";
@@ -43,6 +44,7 @@ import {
 import { EspImageArtifactReader } from "./EspImageArtifactReader.js";
 import { SwfArtifactReader } from "./SwfArtifactReader.js";
 import { FitArtifactReader } from "./FitArtifactReader.js";
+import { BekenRblArtifactReader } from "./BekenRblArtifactReader.js";
 import { McubootArtifactReader } from "./McubootArtifactReader.js";
 import { WindowsPrefetchArtifactReader } from "./WindowsPrefetchArtifactReader.js";
 import type { GodotPckAdmission } from "./GodotPckLocation.js";
@@ -925,6 +927,15 @@ const NON_ZIP_FORMATS = {
     readerLimitation: MCUBOOT_INVENTORY_SCOPE,
     createReader: (path, options) =>
       new McubootArtifactReader(path, sourceOf(options), options.integrity),
+  }),
+  "beken-rbl": container("beken-rbl", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    extractable: true,
+    absentInventory: "unavailable",
+    readerLimitation: BEKEN_RBL_INVENTORY_SCOPE,
+    createReader: (path, options) =>
+      new BekenRblArtifactReader(path, sourceOf(options), options.integrity),
   }),
   "qualcomm-mbn": container("qualcomm-mbn", {
     ...EXTRACTABLE_ROLE_CONTAINER,

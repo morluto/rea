@@ -284,6 +284,7 @@ export interface ArtifactReader {
     | "windows-prefetch"
     | "swf"
     | "mcuboot"
+    | "beken-rbl"
     | "qualcomm-mbn"
     | "apple-img4"
     | "apple-pef"
