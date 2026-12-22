@@ -8,7 +8,8 @@ rea inspect-pe-overlay /absolute/path/to/application.exe --json
 ```
 
 MCP accepts `{ "path": "/absolute/path/to/application.exe" }`. CLI paths may be
-relative to the current directory; MCP paths must be absolute.
+relative to the current directory; MCP paths must be absolute. See the shared
+[caller-selected paths](../../reference/mcp-contracts.md#caller-selected-paths) contract for the recorded selection.
 
 The image end is the maximum of `SizeOfHeaders` and each contributing section's
 declared `PointerToRawData + SizeOfRawData`. Check `sections[].extends_image`
