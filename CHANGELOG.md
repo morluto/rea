@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Print the `rea --llms` command index faster using argument signatures recorded during the build.
+- Print Markdown and structured `rea --llms` indexes faster using command details recorded during the build.
 
 - Get faster shell completions when choosing a top-level `rea` command.
 

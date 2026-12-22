@@ -14,6 +14,7 @@ import {
   renderCliDocument,
   renderCliOutputArgumentError,
   type CliOutputFormat,
+  type ParsedCliOutputArguments,
 } from "./cliOutput.js";
 import { formatCliOutput } from "./cliOutputFormatter.js";
 import { estimateTokenCount } from "tokenx";
@@ -22,12 +23,10 @@ import { formatTokenWindow } from "./tokenWindow.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import {
   commandSchemaDocument,
-  formatLlmsFull,
-  formatLlmsIndex,
-  llmsIndexCommand,
-  llmsManifest,
+  llmsContent,
+  type LlmsSource,
 } from "./commandManifests.js";
-import { cliCommands, type CliCommandEntry } from "./commandRegistry.js";
+import { cliCommands } from "./commandRegistry.js";
 import { suggestCommand } from "./commandSuggestion.js";
 import { unknownCommandReply } from "./unknownCommandReply.js";
 import { cliFailurePresentation, renderFailure } from "./outputEnvelope.js";
@@ -96,21 +95,16 @@ const rootPage = (cli: CliInstance): string =>
 
 export const recordedRootPage = (
   global: CliGlobalArguments,
+  controls: ParsedCliOutputArguments,
   stdoutIsTerminal: boolean,
 ): string | undefined => {
   const commands = recordedCliRootCommands();
   if (commands === undefined) return undefined;
   const name = PRODUCT_IDENTITY.cliBinary;
   const page = global.flags.has("--llms")
-    ? markupAnswer(
-        formatLlmsIndex(
-          name,
-          commands.toSorted(byCommandName),
-          CLI_DESCRIPTION,
-        ),
-      )
+    ? llmsPage(name, { recorded: commands.toSorted(byCommandName) }, controls)
     : answer(formatRootHelp(name, commands));
-  return presentDiscoveryAnswer(page, global, stdoutIsTerminal);
+  return presentDiscoveryAnswer(page, controls, stdoutIsTerminal);
 };
 
 const byCommandName = (
@@ -198,11 +192,10 @@ const documentAnswer = (
 
 const presentDiscoveryAnswer = (
   result: DiscoveryAnswer,
-  global: CliGlobalArguments,
+  controls: ParsedCliOutputArguments,
   stdoutIsTerminal: boolean,
 ): string => {
   if (result.kind === "rendered") return result.text;
-  const controls = readCliOutputArguments(global);
   if (result.kind === "text")
     return result.exitCode !== 0 && controls.format === "jsonl"
       ? renderCliDocument(jsonLinesErrorRecord(result.text), "jsonl", false)
@@ -228,35 +221,36 @@ const presentDiscoveryAnswer = (
   return window.truncated ? `${window.text}\n` : text;
 };
 
-const sortedCommands = (cli: CliInstance): readonly CliCommandEntry[] =>
-  cliCommands(cli).toSorted(byCommandName);
+const llmsPage = (
+  name: string,
+  source: LlmsSource,
+  controls: ParsedCliOutputArguments,
+): DiscoveryAnswer => {
+  const content = llmsContent(
+    source,
+    { name, description: CLI_DESCRIPTION, globals: CLI_CUSTOM_GLOBAL_OPTIONS },
+    controls,
+  );
+  return typeof content === "string"
+    ? markupAnswer(content)
+    : documentAnswer(content, controls.format);
+};
 
 const llmsAnswer = (
   cli: CliInstance,
   global: CliGlobalArguments,
   full: boolean,
 ): DiscoveryAnswer => {
-  const { format, formatExplicit, validation } = readCliOutputArguments(global);
+  const controls = readCliOutputArguments(global);
+  const { validation } = controls;
   if (!validation.ok)
     return renderedAnswer(renderCliOutputArgumentError(validation), 1);
   const scoped = cliCommands(cli).find(
     ({ name }) => name === global.command[0],
   );
-  const commands = scoped === undefined ? sortedCommands(cli) : [scoped];
-  if (!formatExplicit || format === "md")
-    return markupAnswer(
-      full
-        ? formatLlmsFull(cli.name, commands)
-        : formatLlmsIndex(
-            cli.name,
-            commands.map(llmsIndexCommand),
-            CLI_DESCRIPTION,
-          ),
-    );
-  return documentAnswer(
-    llmsManifest(commands, CLI_CUSTOM_GLOBAL_OPTIONS, full),
-    format,
-  );
+  const commands =
+    scoped === undefined ? cliCommands(cli).toSorted(byCommandName) : [scoped];
+  return llmsPage(cli.name, { commands, full }, controls);
 };
 
 const schemaAnswer = (
@@ -512,7 +506,11 @@ export const serveDiscovery = (
   });
   if (result === undefined) return undefined;
   (options.stdout ?? ((text: string) => process.stdout.write(text)))(
-    presentDiscoveryAnswer(result, global, stdoutIsTerminal),
+    presentDiscoveryAnswer(
+      result,
+      readCliOutputArguments(global),
+      stdoutIsTerminal,
+    ),
   );
   if (result.exitCode !== 0) {
     if (options.exit !== undefined) options.exit(result.exitCode);

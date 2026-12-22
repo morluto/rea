@@ -298,6 +298,48 @@ const assertRootIndex = (stdout: string): void => {
   expect(stdout).toContain("`rea demangle-swift <path> <symbols...>`");
 };
 
+const ROOT_DISCOVERY_CASES: readonly LazyDiscoveryCase[] = [
+  { label: "bare rea", arguments: [], assertOutput: assertRootHelp },
+  { label: "--help", arguments: ["--help"], assertOutput: assertRootHelp },
+  { label: "-h", arguments: ["-h"], assertOutput: assertRootHelp },
+  { label: "--llms", arguments: ["--llms"], assertOutput: assertRootIndex },
+  {
+    label: "JSON index",
+    arguments: ["--llms", "--json"],
+    assertOutput: (stdout) => {
+      expect(JSON.parse(stdout)).toMatchObject({
+        version: "incur.v1",
+        globals: { properties: { timings: { type: "boolean" } } },
+        commands: expect.arrayContaining([
+          { name: "analyze", description: expect.any(String) },
+        ]),
+      });
+    },
+  },
+  {
+    label: "explicit JSON Lines index",
+    arguments: ["--format=jsonl", "--llms"],
+    assertOutput: (stdout) => {
+      expect(stdout.trim().split("\n")).toHaveLength(1);
+      expect(JSON.parse(stdout)).toMatchObject({ version: "incur.v1" });
+    },
+  },
+  {
+    label: "index token count",
+    arguments: ["--token-count", "--llms"],
+    assertOutput: (stdout) => {
+      expect(stdout).toMatch(/^[1-9]\d*\n$/);
+    },
+  },
+  {
+    label: "index token window",
+    arguments: ["--llms", "--token-offset", "20", "--token-limit=40"],
+    assertOutput: (stdout) => {
+      expect(stdout).toContain("[truncated: showing tokens 20–60 of ");
+    },
+  },
+];
+
 const LAZY_DISCOVERY_CASES: readonly LazyDiscoveryCase[] = [
   {
     label: "builtin completions --help",
@@ -485,28 +527,9 @@ describe("lazy CLI discovery", () => {
     },
   );
 
-  processTest.for([
-    { label: "bare rea", args: [], assertOutput: assertRootHelp },
-    { label: "--help", args: ["--help"], assertOutput: assertRootHelp },
-    { label: "-h", args: ["-h"], assertOutput: assertRootHelp },
-    { label: "--llms", args: ["--llms"], assertOutput: assertRootIndex },
-    {
-      label: "index token count",
-      args: ["--token-count", "--llms"],
-      assertOutput: (stdout: string) => {
-        expect(stdout).toMatch(/^[1-9]\d*\n$/);
-      },
-    },
-    {
-      label: "index token window",
-      args: ["--llms", "--token-offset", "20", "--token-limit=40"],
-      assertOutput: (stdout: string) => {
-        expect(stdout).toContain("[truncated: showing tokens 20–60 of ");
-      },
-    },
-  ])(
+  processTest.for(ROOT_DISCOVERY_CASES)(
     "uses recorded rows for $label and falls back to the full CLI when absent",
-    async ({ args, assertOutput }, { processes }) => {
+    async ({ arguments: args, assertOutput }, { processes }) => {
       const home = await createTestTempDirectory("rea-root-help-");
       const expected = await serveInProcessCli(createCli(ENVIRONMENT), args);
       assertOutput(expected.stdout);
