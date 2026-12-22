@@ -1,6 +1,8 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { extname } from "node:path";
 import { parse } from "@babel/parser";
+import { Parser } from "yaml";
 import { gitRepository } from "../ci/git-repository.mjs";
 import { COMPLETENESS_ENUM_MARKERS } from "../verify/completeness-enum-guard.mjs";
 import { isReasonMarker } from "../verify/reason-marker.mjs";
@@ -16,12 +18,41 @@ const reasonMarkers = [
   "sample-cap",
 ];
 
+const languages = new Map(
+  [
+    ["javascript", "js jsx mjs cjs ts tsx mts cts"],
+    ["yaml", "yaml yml"],
+    ["toml", "toml"],
+    ["python", "py pyi"],
+    ["ruby", "rb"],
+    ["shellscript", "sh bash"],
+    ["powershell", "ps1"],
+    ["bat", "cmd bat"],
+    ["css", "css"],
+    ["c", "c S ld"],
+    ["go", "go"],
+    ["solidity", "sol"],
+    ["cpp", "h cc cpp cxx hh hpp hxx"],
+    ["objective-c", "m mm"],
+    ["csharp", "cs"],
+    ["java", "java"],
+    ["swift", "swift"],
+  ].flatMap(([language, extensions]) =>
+    extensions.split(" ").map((extension) => ["." + extension, language]),
+  ),
+);
+
+const languageFor = (path) =>
+  /^\.husky\/[a-z-]+$/u.test(path)
+    ? "shellscript"
+    : languages.get(extname(path));
+
 const isSource = (path) =>
   path !== undefined &&
   !path.startsWith("third_party/") &&
   path !== "src/generatedPackageMetadata.ts" &&
   path !== "src/domain/managed/wpfBamlKnownTypes.ts" &&
-  /\.(?:[cm]?[jt]s|[jt]sx)$/u.test(path);
+  languageFor(path) !== undefined;
 
 function requiredJSDoc(path, text) {
   if (!text.startsWith("/**") || !text.includes("@")) return false;
@@ -61,15 +92,99 @@ function requiredJSDoc(path, text) {
   return !hasProse(doc);
 }
 
-const required = (path, text) => {
-  if (text === "/** @alias */") return true;
-  if (path.endsWith(".test.ts") && text === "// @module-tag long-running")
-    return true;
+function rubyMagicComment(text, before, line, inHeader) {
+  if (!text.startsWith("#")) return false;
+  const body = text.slice(1).trim();
+  const modeline = body.startsWith("-*-") && body.endsWith("-*-");
+  const directives = modeline
+    ? body.slice(3, -3).trim().replace(/;$/u, "").split(";")
+    : [body];
+  return directives.every((part) => {
+    const directive = part.trim();
+    if (modeline && /^(?:mode:\s*)?ruby$/iu.test(directive)) return true;
+    if (
+      inHeader &&
+      line <= 2 &&
+      /^(?:en)?coding[:=]\s*[-\w.]+$/iu.test(directive)
+    )
+      return true;
+    const match = /^([\w-]+):\s*("?)(\w+)\2$/u.exec(directive);
+    if (!match) return false;
+    const name = match[1].toLowerCase().replaceAll("-", "_");
+    const value = match[3].toLowerCase();
+    if (name === "shareable_constant_value")
+      return (
+        !before.trim() &&
+        /^(?:none|literal|experimental_copy|experimental_everything)$/u.test(
+          value,
+        )
+      );
+    return (
+      (name === "warn_indent" ||
+        (inHeader && name === "frozen_string_literal")) &&
+      (value === "true" || value === "false")
+    );
+  });
+}
+
+function requiredHeader(path, text) {
+  return (
+    text.startsWith("#!") ||
+    (path === "bridge/ghidra/ReaGhidraBridge.java" &&
+      text === "// @category REA") ||
+    (/^tests\/conformance\/ghidra\/Rea\w+Probe\.java$/u.test(path) &&
+      text === "//@category REA Verification")
+  );
+}
+
+function required(path, language, text, { before, line, inHeader }) {
   if (
-    /^(?:\/[/*]+!?|[ \t]*\*)\s*(?:SPDX-License-Identifier:|@license\b|Copyright (?:\(c\) |© )?\d{4})/imu.test(
+    /^(?:<?#|\/[/*]+!?|[ \t]*\*|@?rem\b|::)\s*(?:SPDX-License-Identifier:|@license\b|Copyright (?:\(c\) |© )?\d{4})/imu.test(
       text,
     )
   )
+    return true;
+  if (language === "yaml")
+    return (
+      (/^\s*(?:-\s+)?uses:\s+\S+@[0-9a-f]{40}\s+$/iu.test(before) &&
+        /^#\s*v\d+(?:\.\d+){0,2}\s*$/u.test(text)) ||
+      /^#\s*(?:yaml-language-server:\s*\$schema=|yamllint (?:disable|enable)\b|zizmor:\s*ignore\[)/u.test(
+        text,
+      )
+    );
+  if (line === 1 && !before && requiredHeader(path, text)) return true;
+  if (language === "ruby")
+    return rubyMagicComment(text, before, line, inHeader);
+  if (language === "go")
+    return /^(?:\/\/go:\w+|\/\/\s*\+build\s|\/\/line\s|\/\*line\s|\/\/nolint\b)/u.test(
+      text,
+    );
+  if (language === "shellscript")
+    return /^#\s*shellcheck\s+[\w-]+=/u.test(text);
+  if (language === "powershell") return /^#requires\s+-\w/iu.test(text);
+  if (language === "css")
+    return /^\/\*\s*(?:stylelint-(?:disable|enable)\b|#\s*sourceMappingURL=)/u.test(
+      text,
+    );
+  if (language === "python")
+    return (
+      (line <= 2 &&
+        !before.trim() &&
+        /^#.*?coding[:=]\s*[-\w.]+/u.test(text)) ||
+      /^#\s*(?:noqa(?:\s*:|\s*$)|type:\s*\S|(?:fmt|isort):\s*(?:on|off|skip)\b|(?:pyright|mypy|pylint):\s*\S)/iu.test(
+        text,
+      )
+    );
+  if (language !== "javascript")
+    return /^(?:\/\/|\/\*)\s*(?:NOLINT(?:NEXTLINE|BEGIN|END)?\b|clang-format (?:on|off)\b|swiftlint:|swift-tools-version:)/u.test(
+      text,
+    );
+  return requiredJavaScript(path, text);
+}
+
+function requiredJavaScript(path, text) {
+  if (text === "/** @alias */") return true;
+  if (path.endsWith(".test.ts") && text === "// @module-tag long-running")
     return true;
   if (text.startsWith("//")) {
     return (
@@ -81,11 +196,94 @@ const required = (path, text) => {
     );
   }
   return requiredJSDoc(path, text);
-};
+}
 
-function prose(path, source) {
-  source = source.replace(/\r\n?/gu, "\n");
-  const { comments } = parse(source, {
+function* yamlComments(token) {
+  if (!token || typeof token !== "object") return;
+  if (token.type === "comment") {
+    yield { start: token.offset, end: token.offset + token.source.length };
+    return;
+  }
+  for (const child of Object.values(token)) yield* yamlComments(child);
+}
+
+function batchCommentStart(line, tokens) {
+  let commandStart = 0;
+  for (const { startIndex, endIndex, scopes } of tokens) {
+    if (scopes.includes("keyword.operator.conditional.batchfile"))
+      commandStart = endIndex;
+    if (
+      !scopes.includes("keyword.command.rem.batchfile") &&
+      !scopes.includes("comment.line.colon.batchfile")
+    )
+      continue;
+    const prefix = line.slice(commandStart, startIndex);
+    if (/^\s*@?$/u.test(prefix))
+      return startIndex - (prefix.endsWith("@") ? 1 : 0);
+  }
+}
+
+function* grammarComments(grammar, source, language) {
+  let state = null;
+  let nextLine = 0;
+  let block;
+  for (const line of source.split("\n")) {
+    const offset = nextLine;
+    nextLine += line.length + 1;
+    const { tokens, ruleStack } = grammar.tokenizeLine(line, state);
+    state = ruleStack;
+    if (language === "bat") {
+      const start = batchCommentStart(line, tokens);
+      if (start !== undefined)
+        yield { start: offset + start, end: offset + line.length };
+      continue;
+    }
+    for (const { startIndex, endIndex, scopes } of tokens) {
+      if (
+        scopes.some((scope) => scope.startsWith("string.regexp.")) ||
+        !scopes.some(
+          (scope) =>
+            scope.startsWith("punctuation.definition.comment.") ||
+            (language === "solidity" &&
+              (scope === "comment.line" || scope === "comment.block")),
+        )
+      )
+        continue;
+      const marker = line.slice(startIndex, endIndex).trimStart();
+      const start = offset + endIndex - marker.length;
+      if (block === undefined) {
+        if (marker.startsWith("//") || marker.startsWith("#")) {
+          yield { start, end: offset + line.length };
+          break;
+        }
+        if (
+          !marker.startsWith("/*") &&
+          !marker.startsWith("<#") &&
+          marker !== "=begin"
+        )
+          continue;
+        block = start;
+      }
+      if (marker.endsWith("*/") || marker.endsWith("#>") || marker === "=end") {
+        yield { start: block, end: offset + endIndex };
+        block = undefined;
+      }
+    }
+  }
+  if (block !== undefined) yield { start: block, end: source.length };
+}
+
+async function comments(path, language, source) {
+  if (language === "yaml") return yamlComments([...new Parser().parse(source)]);
+  if (language !== "javascript") {
+    const { getSingletonHighlighter } = await import("shiki");
+    const highlighter = await getSingletonHighlighter({
+      langs: [language],
+      themes: [],
+    });
+    return grammarComments(highlighter.getLanguage(language), source, language);
+  }
+  return parse(source, {
     sourceFilename: path,
     sourceType: "unambiguous",
     attachComment: false,
@@ -95,20 +293,37 @@ function prose(path, source) {
         ? [["typescript", { dts: /\.d\.[cm]?ts$/u.test(path) }]]
         : []),
     ],
-  });
+  }).comments;
+}
+
+async function prose(path, source) {
+  source = source.replace(/\r\n?/gu, "\n");
+  const language = languageFor(path);
   const result = [];
-  for (const { start, end, loc } of comments) {
+  let line = 1;
+  let lineStart = 0;
+  let inHeader = language === "ruby";
+  let previousEnd = 0;
+  for (const { start, end } of await comments(path, language, source)) {
+    if (inHeader && source.slice(previousEnd, start).trim()) inHeader = false;
+    previousEnd = end;
+    while (lineStart <= start) {
+      const next = source.indexOf("\n", lineStart);
+      if (next < 0 || next >= start) break;
+      lineStart = next + 1;
+      line++;
+    }
     const text = source.slice(start, end);
-    if (required(path, text)) continue;
-    const before = source.slice(start - loc.start.column, start);
+    const before = source.slice(lineStart, start);
+    if (required(path, language, text, { before, line, inHeader })) continue;
     const newline = source.indexOf("\n", end);
     const after = source.slice(end, newline < 0 ? undefined : newline);
     const kind = before.trim() || after.trim() ? "inline" : "standalone";
     result.push({
       key: kind + text,
       kind,
-      line: loc.start.line,
-      column: loc.start.column + 1,
+      line,
+      column: start - lineStart + 1,
     });
   }
   return result;
@@ -119,7 +334,7 @@ const repo = gitRepository();
 if (args[0] === "--audit") {
   for (const path of repo.listFiles("HEAD", args.slice(1)).filter(isSource)) {
     if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) continue;
-    for (const { kind, line, column } of prose(
+    for (const { kind, line, column } of await prose(
       path,
       readFileSync(path, "utf8"),
     ))
@@ -136,22 +351,21 @@ if (args[0] === "--audit") {
   const changes = [...repo.changedSources(base, staged)].filter(([path]) =>
     isSource(path),
   );
-  const previous = repo.readFiles(
-    base,
-    changes.map(([, path]) => path).filter(isSource),
-  );
-  const index = staged
-    ? repo.readIndex(changes.map(([path]) => path))
-    : undefined;
-  for (const [path, oldPath] of changes) {
+  const ids = new Set();
+  for (const [, { oldPath, oldId, newId }] of changes) {
+    if (isSource(oldPath)) ids.add(oldId);
+    if (staged) ids.add(newId);
+  }
+  const blobs = repo.readChangedBlobs([...ids], staged);
+  for (const [path, { oldPath, oldId, newId }] of changes) {
     if (!staged && !lstatSync(path).isFile()) continue;
-    const source = staged ? index.get(path) : readFileSync(path, "utf8");
+    const source = staged ? blobs.get(newId) : readFileSync(path, "utf8");
     const remaining = new Map();
-    if (previous.has(oldPath)) {
-      for (const { key } of prose(oldPath, previous.get(oldPath)))
+    if (isSource(oldPath)) {
+      for (const { key } of await prose(oldPath, blobs.get(oldId)))
         remaining.set(key, (remaining.get(key) ?? 0) + 1);
     }
-    for (const { key, kind, line, column } of prose(path, source)) {
+    for (const { key, kind, line, column } of await prose(path, source)) {
       const count = remaining.get(key) ?? 0;
       if (count > 0) {
         remaining.set(key, count - 1);

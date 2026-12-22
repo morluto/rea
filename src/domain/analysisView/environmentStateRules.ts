@@ -282,10 +282,13 @@ export const decodedSegment = (segment: string): string => {
   }
 };
 
-export const pathSegmentMatches = (segment: string, value: string): boolean =>
-  segment === value ||
-  decodedSegment(segment) === value ||
-  decodedSegment(value) === segment;
+export const pathSegmentMatches = (segment: string, value: string): boolean => {
+  if (segment === value) return true;
+  const decoded = decodedSegment(segment);
+  if (decoded === value) return true;
+  const supplied = decodedSegment(value);
+  return supplied === segment || supplied === decoded;
+};
 
 export interface SuppliedSegment {
   readonly text: string;

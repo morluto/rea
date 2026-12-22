@@ -81,9 +81,13 @@ interface NumberingFacts {
   readonly ambiguous: BoundedList<string>;
 }
 
+const hasUf2StartMagic = (bytes: Uint8Array): boolean =>
+  bytes.length >= 8 &&
+  readUint32At(bytes, 0, true) === UF2_MAGIC_START0 &&
+  readUint32At(bytes, 4, true) === UF2_MAGIC_START1;
+
 const magicFault = (block: Uint8Array): string | undefined =>
-  readUint32At(block, 0, true) !== UF2_MAGIC_START0 ||
-  readUint32At(block, 4, true) !== UF2_MAGIC_START1
+  !hasUf2StartMagic(block)
     ? "start magic numbers do not match"
     : readUint32At(block, UF2_BLOCK_BYTES - 4, true) !== UF2_MAGIC_END
       ? "end magic number does not match"
@@ -134,6 +138,22 @@ const groupText = (group: NumberingGroup): string =>
 
 export const hasUf2Block = (prefix: Uint8Array): boolean =>
   prefix.length >= UF2_BLOCK_BYTES && magicFault(prefix) === undefined;
+
+export const recognizeUf2 = (
+  prefix: Uint8Array,
+  fileSize: number,
+):
+  | { readonly state: "recognized" }
+  | { readonly state: "refused"; readonly reason: string }
+  | undefined => {
+  if (hasUf2Block(prefix)) return { state: "recognized" };
+  if (fileSize >= UF2_BLOCK_BYTES || !hasUf2StartMagic(prefix))
+    return undefined;
+  return {
+    state: "refused",
+    reason: `UF2 block requires ${String(UF2_BLOCK_BYTES)} bytes; the file ends at offset ${String(fileSize)}`,
+  };
+};
 
 export const createUf2Decoder = (
   fileBytes: number,
@@ -204,6 +224,9 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
   #fileContainer = 0;
   #md5 = 0;
   #extensionTags = 0;
+  #slackBlocks = 0;
+  #slackBytes = 0;
+  #firstSlack: number | undefined;
   #repeated = 0;
   #outOfOrder = 0;
   #outOfRange = 0;
@@ -301,6 +324,11 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
       (flags & UF2_FLAG_FAMILY_ID) !== 0 ? readUint32At(block, 28, true) : null;
     if ((flags & UF2_FLAG_MD5) !== 0) this.#md5 += 1;
     if ((flags & UF2_FLAG_EXTENSION_TAGS) !== 0) this.#extensionTags += 1;
+    if (
+      !fileContainer &&
+      (flags & (UF2_FLAG_MD5 | UF2_FLAG_EXTENSION_TAGS)) === 0
+    )
+      this.#recordSlack(index, block, UF2_DATA_OFFSET + size);
     const workaround = isRp2350Workaround(block);
     const numberedPayloadAddress =
       !fileContainer && size > 0 && !workaround ? address : null;
@@ -345,6 +373,20 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
       address,
       block.subarray(UF2_DATA_OFFSET, UF2_DATA_OFFSET + size),
     );
+  }
+
+  #recordSlack(index: number, block: Uint8Array, from: number): void {
+    let bytes = 0;
+    let first: number | undefined;
+    for (let at = from; at < UF2_DATA_OFFSET + UF2_DATA_BYTES; at += 1)
+      if (block[at] !== 0) {
+        bytes += 1;
+        first ??= at;
+      }
+    if (first === undefined) return;
+    this.#slackBlocks += 1;
+    this.#slackBytes += bytes;
+    this.#firstSlack ??= index * UF2_BLOCK_BYTES + first;
   }
 
   #number(
@@ -458,6 +500,10 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
     if (this.#firstInvalid !== undefined)
       unknown.push(
         `${String(this.#invalid)} UF2 block(s) are invalid and were excluded; the first is block ${String(this.#firstInvalid.block)} at byte offset ${String(this.#firstInvalid.block * UF2_BLOCK_BYTES)}: ${this.#firstInvalid.reason}.`,
+      );
+    if (this.#firstSlack !== undefined)
+      unknown.push(
+        `${String(this.#slackBytes)} nonzero byte(s) in the data area of ${String(this.#slackBlocks)} UF2 block(s), the first at offset ${String(this.#firstSlack)}, follow the declared payload and were not examined.`,
       );
     if (numbering.missing > 0)
       unknown.push(

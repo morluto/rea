@@ -3,6 +3,7 @@ import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import {
   decodeLimit,
   malformedInput,
+  truncatedInput,
   unrecognizedInput,
 } from "../domain/parseFailure.js";
 import { ZipReader, type Entry, type FileEntry } from "@zip.js/zip.js";
@@ -37,7 +38,10 @@ import {
 } from "../domain/xmlDocument.js";
 import { decodeXmlPlistText } from "../domain/propertyListXmlText.js";
 import { zipLogicalPath } from "../domain/zipLogicalPath.js";
-import { hasZipSignature } from "../domain/zipPackageFormat.js";
+import {
+  hasZipSignature,
+  zipPackageTruncation,
+} from "../domain/zipPackageFormat.js";
 import {
   NUGET_NUPKG_FORMAT,
   nugetNupkgEntryRole,
@@ -437,6 +441,17 @@ export const parseNugetNupkg = async (
     throw malformedInput(
       NUGET_NUPKG_FORMAT,
       "Selected artifact length disagrees with the retained bytes.",
+    );
+  const truncation = await zipPackageTruncation(source.prefix, source.size);
+  if (truncation !== undefined)
+    throw truncatedInput(
+      NUGET_NUPKG_FORMAT,
+      `NuGet package ${truncation.reason}.`,
+      {
+        offset: 0,
+        field: "header",
+        extent: truncation.extent,
+      },
     );
   if (!hasZipSignature(source.prefix))
     throw unrecognizedInput(

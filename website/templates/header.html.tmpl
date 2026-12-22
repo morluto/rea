@@ -44,7 +44,7 @@ $language_picker
           const saved = JSON.parse(localStorage.getItem("rea-github-stars") ?? "null");
           if (Number.isSafeInteger(saved?.stars) && saved.stars >= 0) {
             const count = document.currentScript.previousElementSibling.lastElementChild;
-            count.textContent = new Intl.NumberFormat(document.documentElement.lang).format(saved.stars);
+            count.textContent = new Intl.NumberFormat(document.documentElement.lang || undefined).format(saved.stars);
             count.hidden = false;
           }
         } catch {}

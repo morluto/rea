@@ -102,9 +102,6 @@ public final class ReaGhidraPrepareElfLoad extends HeadlessScript {
             moved = swap(code, reservation, file, codeOffset, committed);
         }
         catch (Exception failure) {
-            // A failed swap can leave the program half moved: REA must not analyze it. If Ghidra
-            // rolls back the failed script's changes, the refusal goes too, and the missing report
-            // refuses the session instead (not tested).
             refuse("Ghidra failed while moving the committed " + committed + ": " + detail(failure));
             throw failure;
         }
@@ -284,12 +281,6 @@ public final class ReaGhidraPrepareElfLoad extends HeadlessScript {
         return text.length() <= FAILURE_DETAIL_MAX ? text : text.substring(0, FAILURE_DETAIL_MAX);
     }
 
-    /**
-     * A name for a block that exists only during the move. Block names are unique in a program
-     * but carry no meaning here, so a section already named `<name>.rea` must not refuse the image.
-     * The final names stay free too: the reservation's block is gone when the code's temporary is
-     * named, and both blocks take their final names back after it.
-     */
     private String unusedBlockName(String base, String... finalNames) {
         Memory memory = currentProgram.getMemory();
         Set<String> reserved = Set.copyOf(List.of(finalNames));

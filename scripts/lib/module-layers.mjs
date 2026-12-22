@@ -64,6 +64,7 @@ export const UNIT_LAYERS = Object.freeze(
       "javascript",
       "java",
       "jeb",
+      "jvm",
       "kuna",
       "model",
       "native",
@@ -263,7 +264,11 @@ export const ENTRY_FILES = Object.freeze(
       ],
       electron: ["ElectronFuseProvider.ts", "ElectronFuseProviderIdentity.ts"],
       erlang: ["BeamProvider.ts", "ErlangBeamProviderIdentity.ts"],
-      evm: ["EvmoleInterfaceProvider.ts", "EvmoleProviderIdentity.ts"],
+      evm: [
+        "SolidityMetadataBindingProvider.ts",
+        "EvmoleInterfaceProvider.ts",
+        "EvmoleProviderIdentity.ts",
+      ],
       uefi: [
         "UefiAnalysisProvider.ts",
         "UefiProviderIdentity.ts",
@@ -336,6 +341,7 @@ export const ENTRY_FILES = Object.freeze(
         "recovery/WakaruProviderIdentity.ts",
         "sourceMaps/SourceMapDecoder.ts",
       ],
+      jvm: ["VineflowerProvider.ts", "VineflowerProviderIdentity.ts"],
       jeb: ["JebMcpConnection.ts", "JebProvider.ts", "JebProviderIdentity.ts"],
       kuna: ["KunaDoctor.ts", "KunaProvider.ts", "KunaProviderMetadata.ts"],
       model: ["ModelArtifactProvider.ts", "ModelArtifactProviderIdentity.ts"],

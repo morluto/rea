@@ -7,6 +7,7 @@ import { expect, it } from "vitest";
 import { AndroidOtaPayloadArtifactReader } from "./AndroidOtaPayloadArtifactReader.js";
 import { ArtifactEntryContentUnavailable } from "../resources/ArtifactReader.js";
 import {
+  androidOtaSignatureBlob,
   buildAndroidOtaPayload,
   fullAndroidOtaPayload,
   v1AndroidOtaPayload,
@@ -14,9 +15,68 @@ import {
 import { zipArchive } from "../domain/desktop/zipArchive.fixture.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
+import { readArtifactEntries } from "../../tests/fixtures/artifactEntries.js";
 
 const writeCarrier = (name: string, bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-android-ota-", name, bytes);
+
+it.each([Buffer.from("HIDDEN"), Buffer.alloc(6)])(
+  "keeps partition bytes but reports unclaimed blob data",
+  async (gap) => {
+    const data = Buffer.from("DATA");
+    const bytes = buildAndroidOtaPayload({
+      blockSize: 4,
+      rawBlob: Buffer.concat([gap, data]),
+      partitions: [
+        {
+          name: "system",
+          operations: [{ type: 0, data, dataOffset: gap.length }],
+        },
+      ],
+    });
+    const path = await writeCarrier("gap.bin", bytes);
+    const result = await readArtifactEntries(
+      new AndroidOtaPayloadArtifactReader(path),
+    );
+    expect(result.coverage[0]?.status).toBe("unknown");
+    expect(result.contents.get("system.img")?.equals(data)).toBe(true);
+    const snapshot = await scanCanonicalArtifactInventory(path);
+    expect(snapshot.coverage.status).toBe("unknown");
+    expect(
+      snapshot.limitations.some((note) =>
+        note.includes("6 byte(s) in 1 range(s)"),
+      ),
+    ).toBe(true);
+    expect(
+      snapshot.occurrences.find((row) => row.logical_path === "system.img")
+        ?.hash_status,
+    ).toBe("verified");
+  },
+);
+
+it("keeps declared signature padding and zero-length operations complete", async () => {
+  const bytes = buildAndroidOtaPayload({
+    blockSize: 4,
+    metadataSignature: androidOtaSignatureBlob(Buffer.alloc(6)),
+    payloadSignature: androidOtaSignatureBlob(Buffer.alloc(20)),
+    partitions: [
+      {
+        name: "system",
+        newSize: 4,
+        operations: [{ type: 6, dataOffset: 1000, dataLength: 0 }],
+      },
+    ],
+  });
+  const result = await scanCanonicalArtifactInventory(
+    await writeCarrier("padded-signatures.bin", bytes),
+  );
+  expect(result.coverage.status).toBe("complete");
+  expect(
+    result.limitations.some((note) =>
+      note.includes("inside the Android OTA blob span"),
+    ),
+  ).toBe(false);
+});
 
 it("distinguishes supported OTA payload bytes from opaque ZIP members", async () => {
   const archive = zipArchive([

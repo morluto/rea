@@ -175,8 +175,8 @@ describe("inspect_yara_matches with a yara stand-in", () => {
     expect(result.ok).toBe(true);
     expect(JSON.parse(await readFile(args, "utf8")).args).toContain("-f");
     if (result.ok)
-      expect(result.value.limitations).toContainEqual(
-        expect.stringContaining("lower bounds"),
+      expect(result.value.limitations).toContain(
+        "Fast scanning may omit repeated string matches, so string match counts are lower bounds.",
       );
   });
 
@@ -1738,6 +1738,10 @@ const yaraXFixture = async (
   rules: readonly (keyof typeof YARA_X_RECORDED_RULES)[],
 ) => {
   const root = await createTestTempDirectory("rea-yara-x-provider-");
+  await writeFile(
+    join(root, "package.json"),
+    JSON.stringify({ type: "module" }),
+  );
   const command = await writeYaraXStub(root);
   const sample = join(root, "sample.bin");
   await writeFile(sample, SAMPLE);
