@@ -1957,6 +1957,7 @@
 * **audit:** copy only retained Kubernetes log strings ([#20299](https://github.com/morluto/rea/issues/20299)) ([255e376](https://github.com/morluto/rea/commit/255e37684829d17c3e494af9c8cd4119e446c00d))
 * **auditd:** check record prefixes before decoding ([#20345](https://github.com/morluto/rea/issues/20345)) ([53873cc](https://github.com/morluto/rea/commit/53873cce111f273eefc263a86cdfcb455fba8cc6))
 * **browser:** select normalization rules once per scenario artifact ([#20273](https://github.com/morluto/rea/issues/20273)) ([f408f56](https://github.com/morluto/rea/commit/f408f560c25d33b51859f80a4ccd4120a7fb4344))
+* **build:** avoid comparing retained schemas against the full union ([#23380](https://github.com/morluto/rea/issues/23380)) ([a6362a5](https://github.com/morluto/rea/commit/a6362a5c321510e7a2ceccb6057c88d7d70b9a39))
 * **build:** filter runtime transforms before crossing into JavaScript ([#23374](https://github.com/morluto/rea/issues/23374)) ([134e624](https://github.com/morluto/rea/commit/134e6247e1ed99850db759f6ef18756746015ba2))
 * **build:** reuse loaded modules when recording CLI and MCP metadata ([#23379](https://github.com/morluto/rea/issues/23379)) ([fcd0f96](https://github.com/morluto/rea/commit/fcd0f9671e465a7591c76754a2cb4fd778783fff))
 * **build:** share runtime emit across hosts and check types separately ([bcba510](https://github.com/morluto/rea/commit/bcba51036aa2c7939aef9e5394bad0e51d828345))
