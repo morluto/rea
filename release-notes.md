@@ -2014,6 +2014,7 @@
 * **ci:** reduce ZIP compression for full coverage reports ([#23358](https://github.com/morluto/rea/issues/23358)) ([0621212](https://github.com/morluto/rea/commit/06212122edbb47011262a7f9b83a29e140836fad))
 * **ci:** retire the obsolete x64 deep static cache lookup ([#22100](https://github.com/morluto/rea/issues/22100)) ([401bee9](https://github.com/morluto/rea/commit/401bee9ff1c33f939eb7f059d4eda19b471d924f))
 * **ci:** reuse cache when verifying omitted npm dependencies ([#20149](https://github.com/morluto/rea/issues/20149)) ([4ef9423](https://github.com/morluto/rea/commit/4ef942335b823c46a448cbb5e0de2d892a1c7648))
+* **ci:** reuse cached npm archives for locked plugin platforms ([#23367](https://github.com/morluto/rea/issues/23367)) ([929829a](https://github.com/morluto/rea/commit/929829ae5fbabd343bc0010aa00b47b5d8c96866))
 * **ci:** reuse commit and ancestry evidence across failure comparisons ([#20735](https://github.com/morluto/rea/issues/20735)) ([e02b7b9](https://github.com/morluto/rea/commit/e02b7b9903046525c149c2ad3825ca045c58b07c))
 * **ci:** reuse compressed coverage locations across shards ([#23349](https://github.com/morluto/rea/issues/23349)) ([3dac03b](https://github.com/morluto/rea/commit/3dac03b9ca7fd7f946d95d3cc71dc9e6ad411469))
 * **ci:** reuse identical coverage locations across shard reports ([#23324](https://github.com/morluto/rea/issues/23324)) ([2ad07ab](https://github.com/morluto/rea/commit/2ad07abd280d2880dc59b8aaa005bfde2cbd101f))
