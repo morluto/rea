@@ -88,6 +88,25 @@ describe("GameMaker data reader", () => {
     ]);
   });
 
+  it("reads no name when the string count overruns STRG", async () => {
+    const image = gameMakerData({ stringCount: 0x4000_0000 });
+    const { metadata } = await read(image);
+    expect(metadata).toMatchObject({
+      name: null,
+      display_name: null,
+      string_count: 0x4000_0000,
+    });
+    expect(await limitationsOf(image)).toHaveLength(4);
+  });
+
+  it("does not read the string count as a name length", async () => {
+    const image = gameMakerData({ stringCount: 0, displayNamePointer: 0x9c });
+    expect((await read(image)).metadata).toMatchObject({ display_name: null });
+    expect(await limitationsOf(image)).toEqual([
+      expect.stringContaining("display name string pointer 0x9c"),
+    ]);
+  });
+
   it("names bytes after the FORM chunk", async () => {
     expect(
       await limitationsOf(Buffer.concat([gameMakerData(), Buffer.alloc(5)])),
@@ -96,6 +115,11 @@ describe("GameMaker data reader", () => {
 
   it.each<[string, GameMakerDataFixtureOptions, string]>([
     ["outside STRG", { displayNamePointer: 0x20 }, "outside the STRG chunk"],
+    [
+      "inside the STRG pointer table",
+      { displayNamePointer: 0xa0 },
+      "inside its pointer table",
+    ],
     ["not UTF-8", { displayName: Buffer.from([0xff, 0xfe]) }, "is not UTF-8"],
     [
       "too long",

@@ -34,6 +34,3 @@ export const gameMakerDataEntryMetadataSchema = z.strictObject({
   name: z.string().length(4),
   declared_bytes: uint32,
 });
-export type GameMakerDataEntryMetadata = z.infer<
-  typeof gameMakerDataEntryMetadataSchema
->;

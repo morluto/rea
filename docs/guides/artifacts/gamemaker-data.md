@@ -14,7 +14,8 @@ Root `format_metadata` (`kind: "gamemaker-data"`) comes from the `GEN8` chunk:
   `steam_app_id`, as stored. `bytecode_version` has stayed at 17 across many
   releases, so it does not identify the editor version.
 - `file_name`, `configuration`, `name` and `display_name`, read from the `STRG`
-  chunk. A name that cannot be read is null, with a limitation.
+  chunk. A name that cannot be read, or whose pointer leads outside the string
+  records, is null, with a limitation.
 - `string_count`: the count at the start of `STRG`.
 
 The license CRC and MD5 fields are not reported.

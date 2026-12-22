@@ -1,6 +1,7 @@
 export interface GameMakerDataFixtureOptions {
   readonly displayName?: Buffer;
   readonly displayNamePointer?: number;
+  readonly stringCount?: number;
   readonly extraChunks?: readonly (readonly [string, Buffer])[];
 }
 
@@ -23,7 +24,7 @@ export const gameMakerData = (
     options.displayName ?? Buffer.from("Test Gäme"),
   ];
   const table = Buffer.alloc(4 + values.length * 4);
-  table.writeUInt32LE(values.length, 0);
+  table.writeUInt32LE(options.stringCount ?? values.length, 0);
   const strings: Buffer[] = [table];
   const pointers: number[] = [];
   let at = stringsAt + table.length;

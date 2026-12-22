@@ -1,7 +1,10 @@
 import { sha256 } from "../../../support/sha256.js";
-import { artifactInventoryResultSchema } from "../../../../src/domain/artifactGraph.js";
+import {
+  artifactExtractionResultSchema,
+  artifactInventoryResultSchema,
+} from "../../../../src/domain/artifactGraph.js";
 import { projectCliAnalysisResult } from "../../../../src/cli/projectCliAnalysisResult.js";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, it } from "vitest";
@@ -532,6 +535,42 @@ it("inventories GameMaker data chunks through the public artifact route", async 
     "STRG.bin",
   ]);
 });
+
+it.each([
+  ["complete", 0, "complete"],
+  ["cut short", 3, "unknown"],
+] as const)(
+  "extracts every chunk of a %s GameMaker data file through the public artifact route",
+  async (_, missing, coverage) => {
+    const directory = await createTestTempDirectory("rea-gamemaker-extract-");
+    const whole = gameMakerData();
+    const image = whole.subarray(0, whole.length - missing);
+    const path = await writeBytes("data.win", () => image)(directory);
+    const output = join(directory, "out");
+    const { normalized_result } = parseEvidence(
+      await runProviderAnalysis(path, "extract_artifact", {
+        output_root: output,
+      }).then(projectCliAnalysisResult),
+    );
+    const extraction = artifactExtractionResultSchema.parse(normalized_result);
+
+    expect(extraction.coverage.status).toBe(coverage);
+    expect(extraction.artifacts.map((row) => row.relative_path).sort()).toEqual(
+      ["CODE.bin", "GEN8.bin", "STRG.bin"],
+    );
+    for (const name of ["GEN8", "STRG", "CODE"]) {
+      const header = whole.indexOf(name, name === "GEN8" ? 8 : 0, "latin1");
+      const start = header + 8;
+      const end = start + whole.readUInt32LE(header + 4);
+      expect(
+        (await readFile(join(output, `${name}.bin`))).equals(
+          image.subarray(start, end),
+        ),
+        name,
+      ).toBe(true);
+    }
+  },
+);
 
 it("inventories a PS-X EXE as psx-exe without executing it", async () => {
   const directory = await createTestTempDirectory("rea-psx-exe-");

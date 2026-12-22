@@ -169,15 +169,23 @@ export class GameMakerDataArtifactReader extends PositionalArtifactReader<GameMa
     );
     const table = chunks.get("STRG");
     const tableEnd = table === undefined ? 0 : table.offset + present(table);
+    const stringCount =
+      table === undefined || present(table) < 4
+        ? null
+        : gameMakerWord(await read(table.offset, 4));
+    const recordsAt =
+      table === undefined || stringCount === null
+        ? tableEnd
+        : table.offset + 4 + stringCount * 4;
     const text = async (
       field: string,
       pointer: number,
     ): Promise<string | null> => {
       if (pointer === 0) return null;
       const at = pointer - 4;
-      if (table === undefined || at < table.offset || pointer > tableEnd) {
+      if (at < recordsAt || pointer > tableEnd) {
         limitations.push(
-          `The ${field} string pointer ${hex(pointer)} is outside the STRG chunk.`,
+          `The ${field} string pointer ${hex(pointer)} is outside the STRG chunk or inside its pointer table.`,
         );
         return null;
       }
@@ -198,10 +206,7 @@ export class GameMakerDataArtifactReader extends PositionalArtifactReader<GameMa
       configuration: await text("configuration", strings.configuration),
       name: await text("name", strings.name),
       display_name: await text("display name", strings.display_name),
-      string_count:
-        table === undefined || present(table) < 4
-          ? null
-          : gameMakerWord(await read(table.offset, 4)),
+      string_count: stringCount,
     };
   }
 }
