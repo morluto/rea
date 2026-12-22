@@ -33,13 +33,24 @@ with a value of `null` because REA does not resolve workspace inheritance.
 | `dependency_id`    | source-scoped identity, including the manifest digest                                                                         |
 | `name` / `alias`   | package name and the manifest key when it was renamed                                                                         |
 | `source`           | `registry`, `git`, `path`, `workspace` or `unknown`                                                                           |
-| `source_detail`    | path, Git URL with `rev`/`tag`/`branch`, or the registry name                                                                 |
-| `registry`         | the alternate registry named beside any source, or `null`                                                                     |
+| `source_detail`    | path, Git URL with `rev`/`tag`/`branch`, or the `registry` value                                                              |
+| `registry`         | the alternate registry name or index URL declared beside any source, or `null`                                                |
 | `optional`         | `true` only for an explicit `optional = true`, otherwise `false`                                                              |
 | `default_features` | the declared boolean, or `null` when invalid or unsupported. When omitted, `null` for `workspace = true` and `true` otherwise |
 | `declared_by`      | `package` or `workspace`                                                                                                      |
 | `target`           | the `cfg(...)` or target triple from the containing table                                                                     |
 | `source_pointer`   | JSON Pointer into the parsed manifest                                                                                         |
+
+`cargo package` replaces a dependency's `registry` name with a
+`registry-index` URL, because the name exists only in the author's Cargo
+configuration. REA reports that URL in `registry`, without a user name or
+password written before the host. A packaged manifest with
+`registry-index = "https://example.test/index"` therefore yields
+`registry: "https://example.test/index"`, while the author's original yields
+the name. `registry: null` means that neither key holds a string. Cargo refuses
+a dependency that declares both keys, unless it sets `workspace = true`. REA
+keeps the name and reports `invalid-dependency-declaration` for the refused
+form.
 
 [Cargo](https://doc.rust-lang.org/cargo/reference/workspaces.html#the-dependencies-table)
 allows a member to inherit a dependency with `workspace = true, optional = true`,

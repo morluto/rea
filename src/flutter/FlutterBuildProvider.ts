@@ -1031,7 +1031,10 @@ export class FlutterBuildProvider {
     const abis = [...facts.entries()]
       .map(([abi, { libapp, libflutter }]) => ({ abi, libapp, libflutter }))
       .sort((left, right) => compareUnicodeCodePoints(left.abi, right.abi));
-    const flutterDetected = abis.some((entry) => entry.libapp.present);
+    const aotPayload = abis.some((entry) => entry.libapp.present);
+    const flutterDetected = abis.some(
+      (entry) => entry.libapp.present || entry.libflutter.present,
+    );
     const partial =
       abis.some(
         (entry) =>
@@ -1107,7 +1110,7 @@ export class FlutterBuildProvider {
                 (entry) =>
                   `lib/${entry.abi}/libapp.so has a truncated, malformed, or unsupported ELF header or table extent; byte-scanned hashes remain observations only`,
               ),
-            ...(flutterDetected
+            ...(aotPayload
               ? []
               : [
                   "No lib/*/libapp.so was found; the target does not carry a Flutter AOT payload",

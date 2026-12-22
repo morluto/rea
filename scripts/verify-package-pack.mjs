@@ -3,12 +3,14 @@ import { importVerifierSource } from "./lib/verifier-source-loader.mjs";
 
 import { access, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { PRODUCT_IDENTITY } from "../dist/identity.js";
 import { DEFAULT_CATALOG_IDENTITY } from "../dist/contracts/catalog/catalogIdentity.js";
 
 import { parseTarListing } from "./lib/verify-package-listing.mjs";
 import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
 import { verifyPackedBridge } from "./verify-packed-bridge.mjs";
 import {
+  extractPluginPlatforms,
   packPluginPlatforms,
   pluginPackageMetadata,
   pluginPlatformPackages,
@@ -19,7 +21,12 @@ const { parseSkillManifestMetadata } = await importVerifierSource(
   import.meta.url,
 );
 
-export async function verifyPackagePack({ root, workspace, commands }) {
+export async function verifyPackagePack({
+  root,
+  workspace,
+  commands,
+  extractPlugin = false,
+}) {
   const packDirectory = join(workspace, "pack");
   const stagingDirectory = join(workspace, "plugin-package");
   await runSettledConcurrent(
@@ -89,17 +96,12 @@ export async function verifyPackagePack({ root, workspace, commands }) {
     platformDirectory,
     commands,
   );
-  for (const { path, filename } of archives) {
-    const destination = join(stagingDirectory, path);
-    await mkdir(destination, { recursive: true });
-    await commands.exec("tar", [
-      "-xzf",
-      join(platformDirectory, filename),
-      "-C",
-      destination,
-      "--strip-components=1",
-    ]);
-  }
+  await extractPluginPlatforms(
+    archives,
+    platformDirectory,
+    stagingDirectory,
+    commands,
+  );
   const tarball = join(
     packDirectory,
     (
@@ -114,8 +116,11 @@ export async function verifyPackagePack({ root, workspace, commands }) {
   const listingOutput = await commands.exec("tar", ["-tf", tarball]);
   const packedFiles = parseTarListing(listingOutput.stdout);
   const packedFileSet = new Set(packedFiles);
-  const metadataDirectory = join(workspace, "packed-metadata");
-  await mkdir(metadataDirectory);
+  const extractionRoot = join(
+    workspace,
+    extractPlugin ? "extracted-plugin" : "packed-metadata",
+  );
+  await mkdir(extractionRoot);
   const metadataCandidates = [
     "package/package.json",
     "package/npm-shrinkwrap.json",
@@ -126,23 +131,25 @@ export async function verifyPackagePack({ root, workspace, commands }) {
     "package/.cursor-plugin/plugin.json",
     "package/mcp.json",
   ].filter((archivePath) => packedFileSet.has(archivePath));
-  if (metadataCandidates.length > 0) {
+  if (extractPlugin || metadataCandidates.length > 0) {
     await commands.exec("tar", [
       "-xzf",
       tarball,
       "-C",
-      metadataDirectory,
-      ...metadataCandidates,
+      extractionRoot,
+      ...(extractPlugin ? [] : metadataCandidates),
     ]);
   }
   const readPackedText = async (archivePath) => {
     if (!packedFileSet.has(archivePath))
       throw new Error(`package omitted ${archivePath}`);
-    return readFile(join(metadataDirectory, archivePath), "utf8");
+    return readFile(join(extractionRoot, archivePath), "utf8");
   };
   const readPackedJson = async (archivePath) =>
     JSON.parse(await readPackedText(archivePath));
   const packedManifest = await readPackedJson("package/package.json");
+  if (packedManifest.name !== PRODUCT_IDENTITY.packageName)
+    throw new Error("Packed package name differs from the product identity");
   if (packedManifest.mcpName !== "io.github.morluto/rea")
     throw new Error("package did not retain its MCP Registry ownership marker");
   const packedLock = await readPackedJson("package/npm-shrinkwrap.json");
@@ -280,5 +287,11 @@ export async function verifyPackagePack({ root, workspace, commands }) {
     `${packedManifest.name}@${packedManifest.version}`,
   );
   await verifyPackedBridge({ tarball, packedFiles, commands });
-  return { tarball };
+  return {
+    tarball,
+    installSpec: `${packedManifest.name}@${tarball}`,
+    ...(extractPlugin
+      ? { extractedCli: join(extractionRoot, "package", "scripts", "rea.mjs") }
+      : {}),
+  };
 }
