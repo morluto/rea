@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show `rea --help` and `rea -h` faster by reading the command list recorded during the build.
+
 - Link IL2CPP metadata past a false MetadataRegistration candidate whose count fields are imported ELF relocations. [#23332](https://github.com/morluto/rea/issues/23332). Thanks @thiagonaalmeida.
 
 - Compare normalized function text faster when many qualified symbols share the same suffix.
