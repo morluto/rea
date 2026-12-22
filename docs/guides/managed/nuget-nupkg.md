@@ -205,4 +205,5 @@ roles are folder conventions in ZIP names. Package identity, license,
 repository, and dependency metadata are publisher-provided and do not establish
 package safety.
 
-Evidence parameters retain only caller-selected controls; execution resolves omitted budgets from the documented defaults.
+Evidence retains only caller-selected controls; execution resolves omitted budgets
+from the documented defaults. See the shared [per-call resource policy](../../reference/limits-and-recovery.md#per-call-resource-policies-and-selection).

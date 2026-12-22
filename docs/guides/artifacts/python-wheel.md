@@ -185,4 +185,5 @@ encrypted or non-UTF-8 metadata member succeeds with the inventory and an
 explicit limitation. Metadata, requirements and entry points are
 publisher-provided and do not establish runtime behavior or package safety.
 
-Evidence parameters retain only caller-selected controls; execution resolves omitted budgets from the documented defaults.
+Evidence retains only caller-selected controls; execution resolves omitted budgets
+from the documented defaults. See the shared [per-call resource policy](../../reference/limits-and-recovery.md#per-call-resource-policies-and-selection).

@@ -194,5 +194,5 @@ hash preserved as a partial observation.
 This workflow does not decompress or list layer contents. Tar image layouts are
 not inspected.
 
-Evidence parameters retain only caller-selected controls; execution resolves
-omitted budgets from the documented defaults.
+Evidence retains only caller-selected controls; execution resolves omitted budgets
+from the documented defaults. See the shared [per-call resource policy](../../reference/limits-and-recovery.md#per-call-resource-policies-and-selection).
