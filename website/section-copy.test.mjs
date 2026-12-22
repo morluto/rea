@@ -769,11 +769,19 @@ await test("code blocks wider than their column take keyboard focus", async (t) 
       : route.abort();
   });
   await page.goto(origin + "/get-started/");
-  const indexes = await page.locator("pre").evaluateAll((blocks) =>
-    blocks
-      .filter((block) => block.scrollWidth > block.clientWidth)
-      .map((block) => block.tabIndex),
+  const indexes = await page
+    .locator("pre")
+    .evaluateAll((blocks) =>
+      blocks
+        .filter((block) => block.scrollWidth > block.clientWidth)
+        .map((block) => block.tabIndex),
+    );
+  assert.ok(
+    indexes.length > 0,
+    "the page has a code block wider than its column",
   );
-  assert.ok(indexes.length > 0, "the page has a code block wider than its column");
-  assert.deepEqual(indexes.filter((index) => index < 0), []);
+  assert.deepEqual(
+    indexes.filter((index) => index < 0),
+    [],
+  );
 });
