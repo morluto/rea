@@ -179,18 +179,22 @@ const createResolutionHook = (entries: readonly ImportMarker[]): string =>
 import { registerHooks } from "node:module";
 const imports = ${JSON.stringify(entries)};
 const runtimePrefix = "/dist/cli-runtime/";
+const bundled = imports.filter((item) => item.bundledSource);
+const markers = imports.filter((item) => !item.bundledSource).map(({ name, path }) => {
+  if (!path.startsWith("/dist/") || !path.endsWith(".js")) return { name, path };
+  const facade = runtimePrefix + path.slice(6, -3).replaceAll("/", "__") + "-";
+  const shared = runtimePrefix + path.slice(path.lastIndexOf("/") + 1, -3) + "-";
+  return { name, path, facade, shared };
+});
 registerHooks({
   resolve(specifier, context, next) {
     const resolved = next(specifier, context);
     const inRuntime = resolved.url.includes(runtimePrefix);
-    const name = imports.find((item) => {
-      if (item.bundledSource) return false;
-      if (resolved.url.includes(item.path)) return true;
-      if (!inRuntime || !item.path.startsWith("/dist/") || !item.path.endsWith(".js")) return false;
-      const facade = runtimePrefix + item.path.slice(6, -3).split("/").join("__") + "-";
-      const shared = runtimePrefix + item.path.slice(item.path.lastIndexOf("/") + 1, -3) + "-";
-      return resolved.url.includes(facade) || resolved.url.includes(shared);
-    });
+    const name = markers.find((item) =>
+      resolved.url.includes(item.path) ||
+      (inRuntime && item.facade !== undefined &&
+        (resolved.url.includes(item.facade) || resolved.url.includes(item.shared)))
+    );
     if (name !== undefined)
       process.stderr.write(${JSON.stringify(MARKER)} + name.name + "\\n");
     return resolved;
@@ -198,7 +202,6 @@ registerHooks({
   load(url, context, next) {
     const loaded = next(url, context);
     if (!url.includes(runtimePrefix) || loaded.source == null) return loaded;
-    const bundled = imports.filter((item) => item.bundledSource);
     if (bundled.length === 0) return loaded;
     const source = typeof loaded.source === "string"
       ? loaded.source

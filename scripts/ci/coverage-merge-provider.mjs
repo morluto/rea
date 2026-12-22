@@ -52,37 +52,40 @@ function hasCanonicalLocations(hits, map, keys) {
   return true;
 }
 
-function canAddHits(merged, file, firstPair) {
-  if (!merged || merged.all || file.all || merged.bT || file.bT) return false;
+function alignedIds(merged, map, counters, { firstPair, packed }) {
+  const ids = {};
   for (const [hits, locations] of hitMaps) {
-    const next = file[hits];
-    if (!next || typeof next !== "object") return false;
-    const keys = Object.keys(next);
-    if (keys.length !== Object.keys(merged[hits]).length) return false;
+    const next = counters[hits];
+    if (!next || typeof next !== "object") return;
+    const keys = Object.keys(merged[hits]);
+    if (keys.length !== (packed ? next.length : Object.keys(next).length))
+      return;
+    ids[hits] = keys;
     for (const key of keys) {
       if (
-        !file[locations][key] ||
-        merged[locations][key] !== file[locations][key] ||
+        !map[locations][key] ||
+        merged[locations][key] !== map[locations][key] ||
         !matchingCounts(merged[hits][key], next[key], hits === "b")
       )
-        return false;
+        return;
     }
     if (
       firstPair &&
-      (merged[locations] !== file[locations] ||
+      (merged[locations] !== map[locations] ||
         Array.isArray(merged[hits]) ||
-        Array.isArray(next) ||
-        !hasCanonicalLocations(hits, file[locations], keys))
+        (!packed && Array.isArray(next)) ||
+        !hasCanonicalLocations(hits, map[locations], keys))
     )
-      return false;
+      return;
   }
-  return true;
+  return ids;
 }
 
-function addHits(merged, file) {
-  for (const key of Object.keys(file.s)) merged.s[key] += file.s[key];
-  for (const key of Object.keys(file.f)) merged.f[key] += file.f[key];
-  for (const [key, counts] of Object.entries(file.b)) {
+function addHits(merged, file, ids) {
+  for (const key of ids.s) merged.s[key] += file.s[key];
+  for (const key of ids.f) merged.f[key] += file.f[key];
+  for (const key of ids.b) {
+    const counts = file.b[key];
     for (let i = 0; i < counts.length; i++) merged.b[key][i] += counts[i];
   }
 }
@@ -93,24 +96,81 @@ function decode(encoded, maxOutputLength = constants.MAX_STRING_LENGTH) {
   });
 }
 
+function expand(values) {
+  const counts = {};
+  for (let i = 0; i < values.length; i++) counts[i] = values[i];
+  return counts;
+}
+
+function decodeLocations(raw, packed) {
+  const maps = JSON.parse(raw.toString());
+  if (!packed) return maps;
+  for (const name of Object.keys(maps)) {
+    const map = maps[name];
+    if (!Array.isArray(map)) continue;
+    const [path, statements, functions, branches] = map;
+    if (
+      map.length !== 4 ||
+      typeof path !== "string" ||
+      !Array.isArray(statements) ||
+      !Array.isArray(functions) ||
+      !Array.isArray(branches)
+    )
+      throw new Error("Invalid coverage locations");
+    maps[name] = {
+      path,
+      statementMap: expand(statements),
+      fnMap: expand(functions),
+      branchMap: expand(branches),
+    };
+  }
+  return maps;
+}
+
+function mergeFile(target, map, counts, { compact, firstPair }) {
+  const packed = compact && Array.isArray(counts);
+  if (packed && (counts.length !== 3 || !counts.every(Array.isArray)))
+    throw new Error("Invalid coverage counters");
+  const hits = packed ? { s: counts[0], f: counts[1], b: counts[2] } : counts;
+  if (target && !target.all && !map.all && !target.bT && !map.bT) {
+    const ids = alignedIds(target, map, hits, { firstPair, packed });
+    if (ids) {
+      addHits(target, hits, ids);
+      return;
+    }
+  }
+  const { meta, ...locations } = map;
+  const { s, f, b } = hits;
+  return packed
+    ? { ...locations, s: expand(s), f: expand(f), b: expand(b), meta }
+    : { ...locations, s, f, b, meta };
+}
+
+function readLocations(previous, encoded, packedMaps) {
+  if (encoded === previous?.encoded && packedMaps === previous.packedMaps)
+    return previous;
+  const raw = decode(encoded);
+  return {
+    encoded,
+    packedMaps,
+    maps: decodeLocations(raw, packedMaps),
+    remaining: constants.MAX_STRING_LENGTH - raw.length - 1,
+    merged: 0,
+  };
+}
+
 function createCoverageMerger(coverage) {
   let previous;
   return (report) => {
     if (typeof report !== "string") return coverage.merge(report);
     let files;
-    if (report.startsWith("v3:")) {
+    const packedMaps = report.startsWith("v5:");
+    const compact = packedMaps || report.startsWith("v4:");
+    if (compact || report.startsWith("v3:")) {
       const end = report.indexOf(":", 3);
       if (end < 0) throw new Error("Missing coverage counters");
       const encoded = report.slice(3, end);
-      if (encoded !== previous?.encoded) {
-        const raw = decode(encoded);
-        previous = {
-          encoded,
-          maps: JSON.parse(raw.toString()),
-          remaining: constants.MAX_STRING_LENGTH - raw.length - 1,
-          merged: 0,
-        };
-      }
+      previous = readLocations(previous, encoded, packedMaps);
       files = JSON.parse(
         decode(report.slice(end + 1), previous.remaining).toString(),
       );
@@ -138,14 +198,11 @@ function createCoverageMerger(coverage) {
         ? coverage.toJSON()
         : undefined;
     const pending = Object.create(null);
+    const options = { compact, firstPair: previous.merged === 1 };
     for (const name of names) {
-      const { meta, ...locations } = previous.maps[name];
-      const { s, f, b } = files[name];
-      const file = { ...locations, s, f, b, meta };
       const target = targets?.[name]?.toJSON();
-      if (canAddHits(target, file, previous.merged === 1))
-        addHits(target, file);
-      else pending[name] = file;
+      const file = mergeFile(target, previous.maps[name], files[name], options);
+      if (file) pending[name] = file;
     }
     coverage.merge(pending);
     previous.merged++;

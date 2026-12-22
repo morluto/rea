@@ -6,6 +6,8 @@
 
 - Place ESP32-C6 and ESP32-H2 segments past `0x42200000` when the app descriptor declares an MMU page size that covers them.
 
+- Show `rea --help` and `rea -h` faster by reading the command list recorded during the build.
+
 - Compare normalized function text faster when many qualified symbols share the same suffix.
 
 - Avoid reusing a recorded editor name when the request supplies the editor ID and only one field starts with `last`. [#23128](https://github.com/morluto/rea/pull/23128). Thanks @Plastic-time.

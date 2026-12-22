@@ -11,12 +11,14 @@ const [
   { createDirectAnalysis },
   { cliCommand, cliCommands },
   { cliOptionValueFlags },
+  { rootHelpCommands },
 ] = await Promise.all([
   read("cli/cliCommandRegistrations.js"),
   read("cli/cliShell.js"),
   read("composition/directAnalysis.js"),
   read("cli/commandRegistry.js"),
   read("cli/argvParser.js"),
+  read("cli/discovery.js"),
 ]);
 
 const home = await mkdtemp(join(tmpdir(), "rea-cli-commands-"));
@@ -72,6 +74,6 @@ const valueFlags = Object.fromEntries(
 );
 await writeFile(
   join(compiled, "recordedCliCommandRegistrations.js"),
-  `/** Recorded from the compiled CLI registration table by scripts/record-cli-commands.mjs; do not edit. */\nexport const RECORDED_CLI_COMMAND_REGISTRATIONS = Object.freeze(${JSON.stringify(sorted)});\nexport const RECORDED_CLI_OPTION_VALUE_FLAGS = Object.freeze(${JSON.stringify(valueFlags)});\n`,
+  `/** Recorded from the compiled CLI registration table by scripts/record-cli-commands.mjs; do not edit. */\nexport const RECORDED_CLI_COMMAND_REGISTRATIONS = Object.freeze(${JSON.stringify(sorted)});\nexport const RECORDED_CLI_OPTION_VALUE_FLAGS = Object.freeze(${JSON.stringify(valueFlags)});\nexport function recordedCliRootCommands() { return ${JSON.stringify(rootHelpCommands(cli))}; }\n`,
   "utf8",
 );
