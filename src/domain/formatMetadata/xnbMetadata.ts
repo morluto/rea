@@ -12,6 +12,7 @@ export const xnbMetadataSchema = z.strictObject({
   hi_def: z.boolean(),
   compression: z.enum(["none", "lzx", "lz4"]),
   decompressed_bytes: uint32.nullable(),
+  type_reader_count: uint32.nullable(),
   type_readers: z
     .array(
       z.strictObject({

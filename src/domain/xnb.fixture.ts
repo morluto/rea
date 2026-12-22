@@ -4,6 +4,7 @@ export interface XnbFixtureOptions {
   readonly platform?: string;
   readonly readers?: readonly (readonly [string | Buffer, number])[];
   readonly declaredReaders?: number;
+  readonly afterReaders?: Buffer;
   readonly sizeDelta?: number;
 }
 
@@ -12,7 +13,7 @@ export const XNB_FIXTURE_READER =
 
 const encoded = (value: number): Buffer => {
   const bytes: number[] = [];
-  let rest = value;
+  let rest = value >>> 0;
   while (rest >= 0x80) {
     bytes.push((rest & 0x7f) | 0x80);
     rest >>>= 7;
@@ -34,7 +35,7 @@ export const xnb = (options: XnbFixtureOptions = {}): Buffer => {
     number.writeInt32LE(version, 0);
     manifest.push(encoded(text.length), text, number);
   }
-  manifest.push(encoded(1), Buffer.from([1, 0xaa, 0xbb]));
+  manifest.push(options.afterReaders ?? Buffer.from([1, 1, 0xaa, 0xbb]));
   const payload = compressed
     ? Buffer.from([0xff, 0x12, 0x34, 0x56])
     : Buffer.concat(manifest);

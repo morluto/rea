@@ -1,6 +1,7 @@
 import { BinaryReader } from "./binaryContainer.js";
 import type { XnbMetadata } from "./formatMetadata/xnbMetadata.js";
 import { hexLiteral as hex } from "./hexLiteral.js";
+import { readInt7 } from "./managed/dotnetResources.js";
 import { malformedInput, truncatedInput } from "./parseFailure.js";
 import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 
@@ -81,49 +82,77 @@ export const parseXnbHeader = (
   };
 };
 
-export interface XnbManifest {
-  readonly typeReaders: NonNullable<XnbMetadata["type_readers"]>;
-  readonly sharedResourceCount: number;
+export interface XnbManifestProblem {
+  readonly kind: "truncated" | "malformed";
+  readonly detail: string;
 }
 
-export const parseXnbManifest = (
-  bytes: Uint8Array,
-): XnbManifest | { readonly problem: string } => {
+export interface XnbManifest {
+  readonly typeReaderCount: number | null;
+  readonly typeReaders: XnbMetadata["type_readers"];
+  readonly sharedResourceCount: number | null;
+  readonly problem: XnbManifestProblem | null;
+}
+
+export const parseXnbManifest = (bytes: Uint8Array): XnbManifest => {
   const reader = BinaryReader.fromView(bytes, true, XNB_FORMAT);
   let cursor = 0;
-  const encoded = (): number | undefined => {
-    let value = 0;
-    for (let index = 0; index < 5; index += 1) {
-      const byte = bytes[cursor];
-      if (byte === undefined) return undefined;
-      cursor += 1;
-      value += (byte & 0x7f) * 2 ** (index * 7);
-      if ((byte & 0x80) === 0) return value <= 0xffff_ffff ? value : undefined;
-    }
-    return undefined;
+  const problem = (
+    kind: XnbManifestProblem["kind"],
+    field: string,
+    reason: string,
+  ): XnbManifestProblem => ({
+    kind,
+    detail: `The ${field} at payload offset ${hex(cursor)} ${reason}.`,
+  });
+  const count = (field: string): number | XnbManifestProblem => {
+    const decoded = readInt7(bytes, cursor);
+    if (!decoded.ok)
+      return problem(
+        decoded.error,
+        field,
+        decoded.error === "truncated"
+          ? "runs past the bytes read"
+          : "is not a 7-bit encoded Int32",
+      );
+    const { value, size } = decoded.value;
+    if (value < 0)
+      return problem("malformed", field, `is negative (${String(value)})`);
+    cursor += size;
+    return value;
   };
-  const cut = {
-    problem: `ends or is malformed at payload offset ${hex(bytes.length)} or earlier`,
-  };
-  const count = encoded();
-  if (count === undefined) return cut;
+  const typeReaderCount = count("type reader count");
+  if (typeof typeReaderCount !== "number")
+    return {
+      typeReaderCount: null,
+      typeReaders: null,
+      sharedResourceCount: null,
+      problem: typeReaderCount,
+    };
   const typeReaders: { name: string; version: number }[] = [];
-  for (let index = 0; index < count; index += 1) {
-    const length = encoded();
-    if (length === undefined || length + 4 > bytes.length - cursor) return cut;
+  const stoppedBy = (cause: XnbManifestProblem): XnbManifest => ({
+    typeReaderCount,
+    typeReaders,
+    sharedResourceCount: null,
+    problem: cause,
+  });
+  for (let index = 0; index < typeReaderCount; index += 1) {
+    const field = `type reader ${String(index)}`;
+    const length = count(`${field} name length`);
+    if (typeof length !== "number") return stoppedBy(length);
+    if (length + 4 > bytes.length - cursor)
+      return stoppedBy(problem("truncated", field, "runs past the bytes read"));
     const name = decodeUtf8PreservingBomOrNull(
       bytes.subarray(cursor, cursor + length),
     );
     if (name === null)
-      return {
-        problem: `has a name at payload offset ${hex(cursor)} that is not UTF-8`,
-      };
+      return stoppedBy(problem("malformed", `${field} name`, "is not UTF-8"));
     cursor += length;
     typeReaders.push({ name, version: reader.u32(cursor) | 0 });
     cursor += 4;
   }
-  const sharedResourceCount = encoded();
-  return sharedResourceCount === undefined
-    ? cut
-    : { typeReaders, sharedResourceCount };
+  const sharedResourceCount = count("shared resource count");
+  return typeof sharedResourceCount === "number"
+    ? { typeReaderCount, typeReaders, sharedResourceCount, problem: null }
+    : stoppedBy(sharedResourceCount);
 };

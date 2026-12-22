@@ -11,7 +11,10 @@ import {
   parseXnbManifest,
 } from "../domain/xnb.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
-import { artifactParseFailure } from "../resources/index.js";
+import {
+  artifactParseFailure,
+  artifactReaderLimitFailure,
+} from "../resources/index.js";
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import {
   PositionalArtifactReader,
@@ -50,8 +53,12 @@ export class XnbArtifactReader extends PositionalArtifactReader<XnbMetadata> {
         );
       let manifest: Pick<
         XnbMetadata,
-        "type_readers" | "shared_resource_count"
-      > = { type_readers: null, shared_resource_count: null };
+        "type_reader_count" | "type_readers" | "shared_resource_count"
+      > = {
+        type_reader_count: null,
+        type_readers: null,
+        shared_resource_count: null,
+      };
       if (facts.compression !== "none")
         limitations.push(
           `The payload is ${facts.compression.toUpperCase()}-compressed and was not decompressed, so its type readers are unknown.`,
@@ -63,15 +70,18 @@ export class XnbArtifactReader extends PositionalArtifactReader<XnbMetadata> {
             Math.min(payloadBytes, this.limits.manifest_bytes),
           ),
         );
-        if ("problem" in parsed)
+        manifest = {
+          type_reader_count: parsed.typeReaderCount,
+          type_readers: parsed.typeReaders,
+          shared_resource_count: parsed.sharedResourceCount,
+        };
+        if (parsed.problem !== null)
           limitations.push(
-            `The type reader list ${parsed.problem}. artifact_limits.xnb.manifest_bytes allows ${String(this.limits.manifest_bytes)} bytes.`,
+            parsed.problem.kind === "truncated" &&
+              payloadBytes > this.limits.manifest_bytes
+              ? `${parsed.problem.detail} ${artifactReaderLimitFailure("artifact_limits.xnb.manifest_bytes", this.limits.manifest_bytes, "bytes").message}`
+              : parsed.problem.detail,
           );
-        else
-          manifest = {
-            type_readers: parsed.typeReaders,
-            shared_resource_count: parsed.sharedResourceCount,
-          };
       }
       return budgetedPositionalEntries(
         {

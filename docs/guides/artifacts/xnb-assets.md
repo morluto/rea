@@ -14,12 +14,14 @@ Root `format_metadata` (`kind: "xnb"`) holds:
 - `compression` (`none`, `lzx` or `lz4`) and the `decompressed_bytes` a
   compressed asset declares.
 - `declared_file_bytes` beside `file_bytes`.
+- `type_reader_count`: how many readers the asset declares.
 - `type_readers`: each .NET reader type the asset names, with its version. The
   first usually shows what the asset is, such as a texture or a sprite font.
 - `shared_resource_count`.
 
-`type_readers` and `shared_resource_count` are null when the payload is
-compressed or its list cannot be read.
+These last three are null when the payload is compressed. When the list is
+damaged or cut short, `type_readers` keeps the readers before that point, so it
+is shorter than `type_reader_count`, and `shared_resource_count` is null.
 
 The summary view uses kind `xnb-summary`. Its `type_readers` holds the leading
 readers that fit 8 KiB as `items` and counts the rest in `omitted`. The complete

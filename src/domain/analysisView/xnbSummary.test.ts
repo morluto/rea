@@ -15,12 +15,11 @@ const metadataOf = (image: Buffer): XnbMetadata => {
     facts.compression === "none"
       ? parseXnbManifest(image.subarray(headerBytes))
       : undefined;
-  if (manifest !== undefined && "problem" in manifest)
-    throw new Error(manifest.problem);
   return xnbMetadataSchema.parse({
     kind: "xnb",
     file_bytes: image.length,
     ...facts,
+    type_reader_count: manifest?.typeReaderCount ?? null,
     type_readers: manifest?.typeReaders ?? null,
     shared_resource_count: manifest?.sharedResourceCount ?? null,
   });

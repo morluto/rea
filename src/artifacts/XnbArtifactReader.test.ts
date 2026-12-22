@@ -44,6 +44,7 @@ describe("XNB reader", () => {
         hi_def: true,
         compression: "none",
         decompressed_bytes: null,
+        type_reader_count: 2,
         type_readers: [
           { name: XNB_FIXTURE_READER, version: 0 },
           { name: `Example.${"Long".repeat(40)}`, version: -2 },
@@ -67,6 +68,7 @@ describe("XNB reader", () => {
       expect(result.metadata).toMatchObject({
         compression,
         decompressed_bytes: 0x4000,
+        type_reader_count: null,
         type_readers: null,
         shared_resource_count: null,
       });
@@ -80,29 +82,88 @@ describe("XNB reader", () => {
     },
   );
 
-  it.each<[string, XnbFixtureOptions, string]>([
+  it.each<[string, XnbFixtureOptions, number | null, number | null, string]>([
     [
       "a reader count past the payload",
       { declaredReaders: 100_000 },
-      "ends or is malformed",
+      100_000,
+      2,
+      "type reader 2 at payload offset",
     ],
     [
-      "a name that is not UTF-8",
-      { readers: [[Buffer.from([0xff, 0xfe]), 0]] },
-      "not UTF-8",
+      "a negative reader count",
+      { readers: [], declaredReaders: -1 },
+      null,
+      null,
+      "type reader count at payload offset 0x0 is negative (-1)",
     ],
     [
-      "a list longer than the limit",
-      { readers: [["a".repeat(70_000), 0]] },
-      "artifact_limits.xnb.manifest_bytes",
+      "a second name that is not UTF-8",
+      {
+        readers: [
+          [XNB_FIXTURE_READER, 0],
+          [Buffer.from([0xff, 0xfe]), 0],
+        ],
+      },
+      2,
+      1,
+      "type reader 1 name at payload offset 0x35 is not UTF-8",
     ],
-  ])("reports %s without type readers", async (_, options, reason) => {
-    const result = await read(xnb(options));
-    expect(result.metadata).toMatchObject({ type_readers: null });
-    expect(result.coverage[0]).toEqual({
-      status: "unknown",
-      limitations: [expect.stringContaining(reason)],
+    [
+      "a missing shared resource count",
+      { afterReaders: Buffer.alloc(0) },
+      2,
+      2,
+      "shared resource count at payload offset",
+    ],
+    [
+      "a negative shared resource count",
+      { afterReaders: Buffer.from([0xff, 0xff, 0xff, 0xff, 0x0f]) },
+      2,
+      2,
+      "is negative (-1)",
+    ],
+    [
+      "an overlong shared resource count",
+      { afterReaders: Buffer.from([0xff, 0xff, 0xff, 0xff, 0x10]) },
+      2,
+      2,
+      "is not a 7-bit encoded Int32",
+    ],
+  ])(
+    "keeps the type readers read before %s",
+    async (_, options, declared, listed, reason) => {
+      const { coverage, metadata } = await read(xnb(options));
+      expect(metadata).toMatchObject({
+        type_reader_count: declared,
+        shared_resource_count: null,
+      });
+      expect(metadata?.type_readers?.length ?? null).toBe(listed);
+      expect(coverage[0]).toEqual({
+        status: "unknown",
+        limitations: [expect.stringContaining(reason)],
+      });
+      expect(coverage[0]?.limitations[0]).not.toContain("artifact_limits");
+    },
+  );
+
+  it("names the limit and how to raise it when it cuts the list", async () => {
+    const image = xnb({
+      readers: [
+        [XNB_FIXTURE_READER, 0],
+        ["a".repeat(70_000), 0],
+      ],
     });
+    const { coverage, metadata } = await read(image);
+    expect(metadata).toMatchObject({
+      type_reader_count: 2,
+      type_readers: [{ name: XNB_FIXTURE_READER, version: 0 }],
+    });
+    expect(coverage[0]?.limitations).toEqual([
+      expect.stringMatching(
+        /artifact_limits\.xnb\.manifest_bytes \(65536 bytes\).*Select a larger/u,
+      ),
+    ]);
   });
 
   it("names a declared size that disagrees with the file", async () => {

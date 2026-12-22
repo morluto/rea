@@ -577,9 +577,7 @@ it("applies the caller's manifest limit when extracting an XNB asset", async () 
   expect(extraction.effective_limits?.xnb).toEqual({ manifest_bytes: 16 });
   expect(extraction.coverage.status).toBe("unknown");
   expect(extraction.limitations).toContainEqual(
-    expect.stringContaining(
-      "artifact_limits.xnb.manifest_bytes allows 16 bytes",
-    ),
+    expect.stringContaining("artifact_limits.xnb.manifest_bytes (16 bytes)"),
   );
 });
 
