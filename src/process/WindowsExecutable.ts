@@ -49,8 +49,7 @@ const isStoreAliasPath = (
     );
   const segments = pathSegments(path);
   return (
-    segments.slice(-5, -1).join("/") ===
-    "appdata/local/microsoft/windowsapps"
+    segments.slice(-5, -1).join("/") === "appdata/local/microsoft/windowsapps"
   );
 };
 
