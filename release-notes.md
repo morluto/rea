@@ -2058,6 +2058,7 @@
 * **ci:** hash the update fixture archive once per verification ([#21648](https://github.com/morluto/rea/issues/21648)) ([5b475fd](https://github.com/morluto/rea/commit/5b475fdabe452afb633b74165ce2b5f34f84dd8e))
 * **ci:** index workflow runs before classifying PR health ([#20854](https://github.com/morluto/rea/issues/20854)) ([fe91ec5](https://github.com/morluto/rea/commit/fe91ec5c94bdd74b66f787316d7410dfdf179fca))
 * **ci:** install the pinned Skills CLI while copying the repository snapshot ([#23423](https://github.com/morluto/rea/issues/23423)) ([d4adc35](https://github.com/morluto/rea/commit/d4adc35a1c9f702e924f9529047beaf1b540d8a5))
+* **ci:** launch portable report merges with Node ([#23524](https://github.com/morluto/rea/issues/23524)) ([b606fb0](https://github.com/morluto/rea/commit/b606fb0916faf60e3489de9f9ba33d6ad3716a3b))
 * **ci:** leave V8 builder caches out of coverage shards ([#23377](https://github.com/morluto/rea/issues/23377)) ([6ddf47f](https://github.com/morluto/rea/commit/6ddf47fbb53cb9981363c69495dba2d2c8ef478a))
 * **ci:** list package members during full Linux extraction ([#23458](https://github.com/morluto/rea/issues/23458)) ([8e46ead](https://github.com/morluto/rea/commit/8e46ead1d9e55ec16b0b30ec44ff16fb1c89fac9))
 * **ci:** load platform gate checks only for skipped test sources ([#23508](https://github.com/morluto/rea/issues/23508)) ([00d58d4](https://github.com/morluto/rea/commit/00d58d4026a074193c8d08931b7c1b10d46016ca))
