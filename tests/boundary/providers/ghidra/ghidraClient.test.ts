@@ -416,7 +416,12 @@ it.each(["matching", "mismatched", "cancelled"] as const)(
       expect((await readFile(path)).equals(dump)).toBe(true);
     } finally {
       mapReply.release(null);
-      wire.mockRestore();
+      try {
+        await operation;
+      } finally {
+        await client.close();
+        wire.mockRestore();
+      }
     }
   },
 );
