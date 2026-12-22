@@ -2150,6 +2150,7 @@
 * **ci:** skip main evidence downloads for empty PR diagnostics ([#21677](https://github.com/morluto/rea/issues/21677)) ([5c5b024](https://github.com/morluto/rea/commit/5c5b024cdc4efa01c14b9dbad28e6e15f211277b))
 * **ci:** skip main run lookups without PR failures ([#20719](https://github.com/morluto/rea/issues/20719)) ([3be6007](https://github.com/morluto/rea/commit/3be60073eb94a687b88ab4a108a910ebdc6f9542))
 * **ci:** skip native registration for test project configuration ([#20306](https://github.com/morluto/rea/issues/20306)) ([3593182](https://github.com/morluto/rea/commit/35931823495f7d4914418312c1c5c22b9417625f))
+* **ci:** skip npm self-checks in the package update fixture ([#23523](https://github.com/morluto/rea/issues/23523)) ([93d3361](https://github.com/morluto/rea/commit/93d33618400479bbf91994543c2ac88fef479466))
 * **ci:** skip packaged schema checks for test-only PRs ([#20300](https://github.com/morluto/rea/issues/20300)) ([f2c09d1](https://github.com/morluto/rea/commit/f2c09d11e45405f14f97c52ccdea07305ade8691))
 * **ci:** skip per-test progress when merging Vitest reports ([#23356](https://github.com/morluto/rea/issues/23356)) ([a4a0e87](https://github.com/morluto/rea/commit/a4a0e8738dfcf6f2f83a5d2ed87f1402ce277994))
 * **ci:** skip recompressing portable build cache archives ([#23369](https://github.com/morluto/rea/issues/23369)) ([70d8c2d](https://github.com/morluto/rea/commit/70d8c2d7903403051cc4e61c282bcb37624488f7))
