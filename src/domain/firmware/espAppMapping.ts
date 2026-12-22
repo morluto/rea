@@ -10,7 +10,6 @@ import {
   espImageSegmentMetadataSchema,
 } from "../formatMetadata/firmwareMetadata.js";
 import { offset, uint32, sha256Hex } from "../formatMetadata/primitives.js";
-import { completeOrUnknownCoverageSchema } from "../coverage.js";
 import { err, ok, type Result } from "../result.js";
 import { espAppChipSchema, type EspAppChip } from "./espAppChip.js";
 import {
@@ -48,15 +47,8 @@ export const espAppMappingSchema = z.strictObject({
   slot_offset: offset,
   slot_length: offset,
   image_end: offset,
-  partial_partition: z
-    .strictObject({
-      allocated_bytes: offset,
-      captured_bytes: offset,
-      verified_image_end: offset,
-      image_coverage: completeOrUnknownCoverageSchema,
-      limitations: z.array(z.string()),
-    })
-    .exactOptional(),
+  partition_size: offset,
+  image_limitations: z.array(z.string()),
   chip: espImageMetadataSchema.shape.chip
     .unwrap()
     .extend({ target: espAppChipSchema, isa: z.literal("riscv") }),
@@ -66,7 +58,7 @@ export const espAppMappingSchema = z.strictObject({
 });
 export type EspAppMapping = z.output<typeof espAppMappingSchema>;
 
-export type EspAppMappingRefusal =
+type EspAppMappingRefusal =
   | {
       readonly kind: "chip-mismatch";
       readonly declaredChip: EspAppChip;
@@ -80,10 +72,9 @@ export type EspAppMappingRefusal =
         | "unbacked-partition"
         | "conflicting-app-facts"
         | "unrecognized-app"
-        | "undescribed-trailing"
         | "short-image"
         | "image-integrity"
-        | "unknown-image-coverage"
+        | "incomplete-segments"
         | "unsupported-chip"
         | "unknown-segment"
         | "unbacked-segment"
@@ -154,7 +145,7 @@ const mapPartition = (
   )
     return refuse(
       "invalid-occurrence",
-      "Select an app partition occurrence ID from this exact ESP flash inventory.",
+      "Select an app partition occurrence ID from this ESP flash inventory.",
     );
   if (partition.encrypted || slot.encrypted)
     return refuse(
@@ -199,13 +190,6 @@ const mapPartition = (
       "This occurrence has no recognized ESP app image. Check the selected partition and capture its complete image header.",
     );
   const { image } = facts;
-
-  const trailing = image.undescribed_trailing[0];
-  if (trailing !== undefined)
-    return refuse(
-      "undescribed-trailing",
-      `Found ${String(trailing.length)} unexplained trailing bytes at app offset ${offsetText(trailing.offset)}. Check the partition extent and trailing bytes before mapping.`,
-    );
 
   const imageEnd = image.image_end;
   if (imageEnd === null || imageEnd > location.length) {
@@ -254,15 +238,10 @@ const mapPartition = (
       "The verified checksum has no location within the image extent. Reinspect the dump to check the image trailer.",
     );
 
-  const partial = location.length < partition.size;
-  if (
-    facts.coverage === null ||
-    (!partial && facts.coverage !== "complete") ||
-    image.header.segment_count !== facts.segments.length
-  )
+  if (image.header.segment_count !== facts.segments.length)
     return refuse(
-      "unknown-image-coverage",
-      "Image coverage is unresolved. Check the declared segments and capture the complete image and trailer.",
+      "incomplete-segments",
+      `The app header declares ${String(image.header.segment_count)} segments and the inventory holds ${String(facts.segments.length)}. Capture the complete image and trailer.`,
     );
 
   const chip = espAppMappingSchema.shape.chip.safeParse(image.chip).data;
@@ -345,17 +324,8 @@ const mapPartition = (
     slot_offset: location.offset,
     slot_length: location.length,
     image_end: imageEnd,
-    ...(partial
-      ? {
-          partial_partition: {
-            allocated_bytes: partition.size,
-            captured_bytes: location.length,
-            verified_image_end: imageEnd,
-            image_coverage: facts.coverage,
-            limitations: [...facts.limitations],
-          },
-        }
-      : {}),
+    partition_size: partition.size,
+    image_limitations: [...facts.limitations],
     chip,
     ...(pageBytes === undefined ? {} : { mmu_page_bytes: pageBytes }),
     entry,

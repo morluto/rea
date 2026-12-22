@@ -278,6 +278,7 @@ partition, so that every address keeps its position in the dump.
 
 1. Run `inspect_artifact` on the dump. Find the app under `apps[]` and check
    that its `facts.image.chip.target` is `esp32c3`, `esp32c6` or `esp32h2`.
+   The summary view calls this field `summary.chip`.
 2. Find the entry whose `logical_path` equals that app's `path` and copy its
    `occurrence_id`. Two slots can hold identical bytes and still have
    different IDs. If the slot is unclear, ask the person which one they mean.
@@ -307,7 +308,9 @@ appended SHA-256 are valid, every segment fits one known placement, no two
 segments overlap, and the declared entry falls in a segment. Otherwise it
 names the check that failed, and the inventory stays available. On an
 ESP32-C6 or ESP32-H2, a segment can pass `0x42200000` only when the app
-declares a [page size](esp-image.md#segments) that covers it.
+declares a [page size](esp-image.md#segments) that covers it. Bytes left in
+the slot by an earlier, larger update do not block the open. REA maps only the
+verified image and reports where the other bytes start.
 
 Before the first answer, REA compares the segments, bytes, dump offsets and
 entry that Ghidra imported with the selected app. A mismatch stops the open.
@@ -315,10 +318,12 @@ entry that Ghidra imported with the selected app. A mismatch stops the open.
 These points stay unknown or are analysis choices:
 
 - The running slot, peripheral values, ROM contents and boot path are unknown.
-- Ghidra treats loaded segments as writable and flash mappings as read-only.
-  A stored initial value can change at runtime.
+- Ghidra treats loaded segments as writable, flash mappings as read-only and
+  both as executable. A stored initial value can change at runtime.
 - The generic RISC-V processor model does not confirm the chip's instruction
   extensions or the build's calling convention.
+- Ghidra can split one function in two when code continues after an early
+  return.
 - Ghidra can miss functions that it cannot reach from the entry. If
   `inspect_native_instruction` reports `not-in-listing`, use `read_bytes`
   before concluding that the code is absent.

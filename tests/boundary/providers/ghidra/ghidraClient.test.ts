@@ -216,9 +216,11 @@ describe("GhidraClient ready-only dispatch", () => {
   });
 });
 
-it.each([true, false])(
-  "gates ESP app requests on the original dump offsets (matching=%s)",
-  async (matching) => {
+it.each(["matching", "mismatched", "cancelled"] as const)(
+  "gates ESP app requests on the original dump offsets (%s map)",
+  async (outcome) => {
+    const matching = outcome === "matching";
+    const cancellation = new AbortController();
     const runtime = await createTestTempDirectory("rea-esp-startup-");
     const path = join(runtime, "flash.bin");
     const dump = Buffer.alloc(160, 0xff);
@@ -277,7 +279,9 @@ it.each([true, false])(
         table_address: 0x8000,
         slot_offset: selectedSlot,
         slot_length: slotLength,
+        partition_size: slotLength,
         image_end: 56,
+        image_limitations: [],
         chip: { target: "esp32c3", isa: "riscv", source: "header" },
         entry: 0x4038_0000,
         ranges,
@@ -306,13 +310,21 @@ it.each([true, false])(
         params,
         options,
       ) {
-        return method === "inspect_native_load_image"
-          ? ok(await mapReply.hold())
-          : request.call(this, method, params, options);
+        if (method !== "inspect_native_load_image")
+          return request.call(this, method, params, options);
+        const observed = await mapReply.hold();
+        return options.signal?.aborted === true
+          ? request.call(this, method, params, options)
+          : ok(observed);
       });
-    const operation = client.callTool("list_strings", {});
+    const operation = client.callTool(
+      "list_strings",
+      {},
+      { signal: cancellation.signal },
+    );
     try {
       await mapReply.reached(operation, "ESP app map attestation");
+      if (outcome === "cancelled") cancellation.abort();
       expect(client.isReady()).toBe(false);
       await expect(client.callToolIfReady("list_strings", {})).resolves.toBe(
         undefined,
@@ -374,6 +386,12 @@ it.each([true, false])(
         expect(result).toMatchObject({ ok: true });
         expect(client.isReady()).toBe(true);
         await client.close();
+      } else if (outcome === "cancelled") {
+        expect(result).toMatchObject({
+          ok: false,
+          error: { kind: "cancelled", message: "Ghidra startup was cancelled" },
+        });
+        expect(client.isReady()).toBe(false);
       } else {
         expect(result).toMatchObject({
           ok: false,

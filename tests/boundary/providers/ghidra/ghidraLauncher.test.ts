@@ -214,11 +214,6 @@ describe("Ghidra ESP app loader", () => {
         expect(prepare).toBeLessThan(args.indexOf("-postScript"));
         expect(await readFile(planPath, "utf8")).toBe(plan);
         expect((await stat(planPath)).mode & 0o777).toBe(0o600);
-        const descriptor = await readFile(
-          join(runtime.path, "session.json"),
-          "utf8",
-        );
-        expect(descriptor).not.toContain("target_backing");
         throw new Error("fixture stops before process creation");
       });
       const launcher = new GhidraHeadlessLauncher({

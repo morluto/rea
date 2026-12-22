@@ -137,7 +137,7 @@ export const resolveEspAppProgram = async (
             ...details,
             constraint: "file_format_rejected",
             remediationAction:
-              "Inspect the dump with format esp-flash-image and the same flash offsets before choosing an app partition.",
+              "Select a whole ESP flash dump that contains its partition table. For a dump that starts elsewhere in flash, supply flash_offset or partition_table_offset. To inspect a standalone app image, omit format.",
           });
     bindArtifactFileCleanup(cause, error);
     return err(error);

@@ -34,13 +34,16 @@ export const verifyEspAppSlots = async ({ workspace, call, readCli }) => {
   const dump = espFlashDump({
     parts: slots.map(({ offset, initial }) => ({
       at: offset,
-      bytes: espImage({
-        entry: 0x40380000,
-        segments: [
-          { address: 0x40380000, data: code },
-          { address: 0x3fc88000, data: Buffer.from([initial, 0, 0, 0]) },
-        ],
-      }),
+      bytes: Buffer.concat([
+        espImage({
+          entry: 0x40380000,
+          segments: [
+            { address: 0x40380000, data: code },
+            { address: 0x3fc88000, data: Buffer.from([initial, 0, 0, 0]) },
+          ],
+        }),
+        Buffer.from("bytes of an older, larger app"),
+      ]),
     })),
   });
   const sha256 = createHash("sha256").update(dump).digest("hex");
@@ -137,6 +140,7 @@ export const verifyEspAppSlots = async ({ workspace, call, readCli }) => {
         }
         samples.push({
           occurrence_id,
+          profile: map.analysis_profile.digest,
           file_offset: block.file_offset,
           bytes: read.normalized_result.bytes_hex,
         });
@@ -153,6 +157,7 @@ export const verifyEspAppSlots = async ({ workspace, call, readCli }) => {
       assert.deepEqual(cli.normalized_result, observed.normalized_result);
     }
   }
+  assert.notEqual(samples[0].profile, samples[1].profile);
   assert.deepEqual(await readFile(path), dump);
   const atomic = await verifyAtomicApps({
     workspace,

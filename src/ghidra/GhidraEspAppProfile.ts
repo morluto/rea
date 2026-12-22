@@ -2,7 +2,6 @@ import type { AppConfig } from "../config/types.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { EspAppProgram } from "../domain/firmware/espAppProgram.js";
-import { espDeclaredPageNote } from "../domain/firmware/espChips.js";
 import { binaryTargetSelection } from "../domain/targetIdentity.js";
 
 export type EspAppTarget = Extract<BinaryTarget, { format: "esp-app-program" }>;
@@ -34,28 +33,23 @@ export const ghidraEspAppImport = ({ entry, ranges }: EspAppProgram) => ({
   ].join("\n"),
 });
 
-export const ghidraEspAppLimitations = (app: EspAppProgram): string[] => {
-  const { chip, partial_partition: partial } = app;
-  const pageNote =
-    app.mmu_page_bytes === undefined
-      ? undefined
-      : espDeclaredPageNote(app.mmu_page_bytes);
-  return [
-    "Ghidra maps only the selected app's file-backed segments. Mapping ends are inclusive. Dump offsets identify bytes in the original input file. Flash and load addresses use separate coordinate systems.",
-    `Ghidra treats loaded segments as writable and flash mappings as read-only for analysis. Stored initializers may change at runtime. Actual permissions, zero-initialized memory and registers are unknown. The generic RISC-V processor specification supplies no ESP32-${chip.target.slice(5).toUpperCase()} peripheral or ROM model.`,
-    "The app header's entry address identifies a starting point for static analysis. Boot selection and reachability are unverified.",
-    ...(pageNote === undefined ||
-    partial?.limitations.some((line) => line.endsWith(pageNote))
-      ? []
-      : [`Flash placement ${pageNote}`]),
-    ...(partial === undefined
-      ? []
-      : [
-          `The dump captures ${partial.captured_bytes} of ${partial.allocated_bytes} partition bytes. Verification covers the captured image through app offset ${partial.verified_image_end}.`,
-          ...partial.limitations,
-        ]),
-  ];
-};
+export const ghidraEspAppLimitations = ({
+  chip,
+  image_end,
+  image_limitations,
+  partition_size,
+  slot_length,
+}: EspAppProgram): string[] => [
+  "Ghidra maps only the selected app's file-backed segments. Mapping ends are inclusive. Dump offsets identify bytes in the original input file. Flash and load addresses use separate coordinate systems.",
+  `Ghidra treats loaded segments as writable, flash mappings as read-only and both as executable for analysis. Stored initializers may change at runtime. Actual permissions, zero-initialized memory and registers are unknown. The generic RISC-V processor specification supplies no ESP32-${chip.target.slice(5).toUpperCase()} peripheral or ROM model.`,
+  "The app header's entry address identifies a starting point for static analysis. Boot selection and reachability are unverified.",
+  ...(slot_length === partition_size
+    ? []
+    : [
+        `The dump captures ${slot_length} of ${partition_size} partition bytes. Verification covers the image through app offset ${image_end}.`,
+      ]),
+  ...image_limitations,
+];
 
 export const ghidraEspAppUnsupportedReason = (
   target: BinaryTarget,

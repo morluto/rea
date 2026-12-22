@@ -69,7 +69,10 @@ import { err, ok, type Result } from "../domain/result.js";
 import { artifactCapabilities } from "./ArtifactProviderMetadata.js";
 import { ARTIFACT_GRAPH_PROVIDER } from "../domain/investigationProviders.js";
 import type { EvidenceSubjectTarget } from "../domain/evidence.js";
-import { binaryTargetSelection } from "../domain/targetIdentity.js";
+import {
+  binaryTargetSelection,
+  espFlashSelectionFields,
+} from "../domain/targetIdentity.js";
 import type { ArtifactInventoryResult } from "../domain/artifactGraph.js";
 import {
   artifactInventorySubject,
@@ -862,7 +865,16 @@ const subjectFor = (
   const sameTarget =
     manifest.root_sha256 === target.sha256 &&
     manifest.root_format === target.format;
-  const selection = sameTarget ? binaryTargetSelection(target) : null;
+  const selection = sameTarget
+    ? binaryTargetSelection(target)
+    : target.format === "esp-app-program" &&
+        manifest.root_sha256 === target.sha256 &&
+        manifest.root_format === "esp-flash-image"
+      ? {
+          kind: "esp-flash" as const,
+          ...espFlashSelectionFields(target.espFlash),
+        }
+      : null;
   return {
     path: artifactTargetSelectedPath(target),
     sha256: manifest.root_sha256,

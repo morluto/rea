@@ -16,10 +16,7 @@ import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { ghidraDisabledAnalyzerPreset } from "./GhidraDisabledAnalyzers.js";
 import type { GhidraAnalyzerOption } from "../config/ghidraAnalyzerOptions.js";
-import {
-  ghidraEspAppProducerIdentity,
-  ghidraProducerIdentity,
-} from "./GhidraProducerIdentity.js";
+import { ghidraProducerIdentity } from "./GhidraProducerIdentity.js";
 import {
   GHIDRA_ESP_APP_LANGUAGE,
   GHIDRA_ESP_APP_PERMISSIONS,
@@ -80,8 +77,8 @@ import {
   NATIVE_AOT_WORK_UNITS_PER_SOURCE_BYTE,
 } from "../domain/native/nativeAotPe.js";
 
-const sharedAnalysisSemantics = (producer = ghidraProducerIdentity) => ({
-  producer: producer(),
+const sharedAnalysisSemantics = () => ({
+  producer: ghidraProducerIdentity(),
   annotation_policy: "atomic-function-entry-metadata",
 });
 const loaderRelocationSemantics = "volatile-unapplied-relocation-destinations";
@@ -139,11 +136,7 @@ const binaryLoaderPolicy = (
   architecture: target.architecture,
   available_architectures: [...target.availableArchitectures].sort(),
   import_mode: "ephemeral-source-immutable",
-  ...sharedAnalysisSemantics(
-    isEspAppTarget(target)
-      ? ghidraEspAppProducerIdentity
-      : ghidraProducerIdentity,
-  ),
+  ...sharedAnalysisSemantics(),
   no_return_repair:
     installation.platform === "win32"
       ? "disabled-windows-p0"

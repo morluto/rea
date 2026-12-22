@@ -104,7 +104,9 @@ it("binds identical slot data to distinct occurrences and coordinates", async ()
         table_address: origin,
         slot_offset: flash - origin,
         slot_length: slotSize,
+        partition_size: slotSize,
         image_end: app.length,
+        image_limitations: [],
         chip: { target: "esp32c3", isa: "riscv" },
         entry: code.address,
         ranges: [
@@ -129,7 +131,6 @@ it("binds identical slot data to distinct occurrences and coordinates", async ()
         ],
       },
     });
-    if (result.ok) expect(result.value).not.toHaveProperty("partial_partition");
   }
 
   expect(selectOta(inventory, "esp32c6")).toMatchObject({
@@ -188,18 +189,47 @@ it("keeps a verified image in a partially captured partition", async () => {
     ok: true,
     value: {
       slot_length: captured,
+      partition_size: slotSize,
       image_end: app.length,
-      partial_partition: {
-        allocated_bytes: slotSize,
-        captured_bytes: captured,
-        verified_image_end: app.length,
-        image_coverage: "unknown",
-        limitations: expect.arrayContaining([
-          expect.stringContaining("signature blocks may be missing"),
-        ]),
-      },
+      image_limitations: expect.arrayContaining([
+        expect.stringContaining("signature blocks may be missing"),
+      ]),
     },
   });
+});
+
+it("maps the current image in a slot that still holds bytes of a larger update", async () => {
+  const leftover = Buffer.concat([app, Buffer.alloc(32, 0xff), pattern(64, 9)]);
+  const inventory = await inventoryOf(leftover);
+  const clean = await inventoryOf(app);
+  const mapped = selectOta(inventory);
+  const expected = selectOta(clean);
+  if (!mapped.ok || !expected.ok) throw new Error("Expected two mapped apps");
+  expect(mapped.value.ranges).toEqual(expected.value.ranges);
+  expect(mapped.value.image_end).toBe(app.length);
+  expect(mapped.value.image_limitations).toEqual([
+    expect.stringContaining(
+      `after the ESP image, in 1 range(s) from offset 0x${(app.length + 32).toString(16)}`,
+    ),
+  ]);
+});
+
+it("refuses a changed image and an occurrence that is not an app partition", async () => {
+  const changed = Buffer.from(app);
+  changed.writeUInt8(changed.readUInt8(32) ^ 1, 32);
+  const inventory = await inventoryOf(changed);
+  expect(selectOta(inventory)).toMatchObject({
+    ok: false,
+    error: { kind: "image-integrity" },
+  });
+  expect(
+    selectEspAppMapping(inventory, {
+      occurrenceId: inventory.occurrences.find(
+        (row) => row.parent_occurrence_id === null,
+      )!.occurrence_id,
+      chip: "esp32c3",
+    }),
+  ).toMatchObject({ ok: false, error: { kind: "invalid-occurrence" } });
 });
 
 it.each([

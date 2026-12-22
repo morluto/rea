@@ -6,7 +6,7 @@ import type { NativeLoadImageObservation } from "../domain/native/nativeLoadImag
 import { packagedSourcesDigest } from "../filesystem/ProducerIdentity.js";
 import { silentLogger } from "../logger.js";
 import { attestGhidraEspAppLoadImage } from "./GhidraEspAppLoadImage.js";
-import { GHIDRA_COMMON_BRIDGE_SOURCES } from "./GhidraBridgeSources.js";
+import { GHIDRA_BRIDGE_SOURCES } from "./GhidraBridgeSources.js";
 import type { EspAppTarget } from "./GhidraEspAppProfile.js";
 import {
   ghidraProfileConfig,
@@ -15,7 +15,6 @@ import {
 } from "./GhidraInstallation.fixture.js";
 import { attestGhidraNativeLoadImage } from "./GhidraLoadImageAttest.js";
 import { GhidraProvider } from "./GhidraProvider.js";
-import { ghidraProducerIdentity } from "./GhidraProducerIdentity.js";
 
 type Mapping = NativeLoadImageObservation["mappings"][number];
 
@@ -55,7 +54,9 @@ const target = (secondSlot = false): EspAppTarget => {
       table_address: 0x9000,
       slot_offset: slotOffset,
       slot_length: 0x10000,
+      partition_size: 0x10000,
       image_end: 0x80,
+      image_limitations: [],
       chip: { target: "esp32c3", isa: "riscv", source: "ESP-IDF v6.1" },
       entry: 0x40380002,
       ranges: [
@@ -336,7 +337,7 @@ it.each<[string, (measured: NativeLoadImageObservation) => void]>([
   });
 });
 
-it("commits the selected slot and leaves the producer of other targets unchanged", async () => {
+it("commits the selected slot and the prepared map", async () => {
   const installDir = await simulatedInstallDirectory("rea-esp-app-placement-");
   const launch = vi.fn(() => {
     throw new Error("Unexpected launch");
@@ -356,7 +357,6 @@ it("commits the selected slot and leaves the producer of other targets unchanged
     await provider.resolveAnalysisProfile(target(true)),
   ).profile;
   const bridge = new URL("../../bridge/ghidra/", import.meta.url);
-  const commonSources = Object.values(GHIDRA_COMMON_BRIDGE_SOURCES);
 
   expect(first?.parameters).toMatchObject({
     carrier_sha256: dumpSha256,
@@ -368,10 +368,10 @@ it("commits the selected slot and leaves the producer of other targets unchanged
       partition_table_offset: 0x9000,
     },
     producer: {
-      sources_sha256: packagedSourcesDigest(bridge, [
-        ...commonSources,
-        "ReaGhidraPrepareEspApp.java",
-      ]),
+      sources_sha256: packagedSourcesDigest(
+        bridge,
+        Object.values(GHIDRA_BRIDGE_SOURCES),
+      ),
     },
     loader: "BinaryLoader",
     language_id: "RISCV:LE:32:default",
@@ -390,9 +390,6 @@ it("commits the selected slot and leaves the producer of other targets unchanged
   });
   expect(first?.digest).not.toBe(second?.digest);
   expect(functionCoordinateContextsEqual(first, second)).toBe(true);
-  expect(ghidraProducerIdentity().sources_sha256).toBe(
-    packagedSourcesDigest(bridge, commonSources),
-  );
   if (first === null) throw new Error("Expected an ESP app profile");
   const reused = provider.createClient(target(true), first);
   try {
@@ -449,51 +446,32 @@ it("recovers the selected occurrence in an unsupported-host or configured-projec
   });
 });
 
-it.each([
-  { pageBytes: 0x1_0000, inherited: [] },
-  {
-    pageBytes: 0x1_0000,
-    inherited: [
-      ESP_IMAGE_LIMITATIONS.declaredPages("esp32c6", 0x1_0000, 0x4220_0000),
-    ],
-  },
-  { pageBytes: undefined, inherited: undefined },
-])(
-  "names the declared MMU page size behind flash placement once (%o)",
-  ({ pageBytes, inherited }) => {
-    const selected = target();
-    const result = expectResultValue(
-      attestGhidraEspAppLoadImage(
-        {
-          ...selected,
-          espApp: {
-            ...selected.espApp,
-            ...(pageBytes === undefined ? {} : { mmu_page_bytes: pageBytes }),
-            ...(inherited === undefined
-              ? {}
-              : {
-                  partial_partition: {
-                    allocated_bytes: 0x2_0000,
-                    captured_bytes: 0x1_0000,
-                    verified_image_end: 0x80,
-                    image_coverage: "complete" as const,
-                    limitations: [...inherited],
-                  },
-                }),
-          },
+it("keeps what the image inventory left open beside a verified map", () => {
+  const selected = target();
+  const notes = [
+    ESP_IMAGE_LIMITATIONS.declaredPages("esp32c6", 0x1_0000, 0x4220_0000),
+    ESP_IMAGE_LIMITATIONS.undescribedTrailing(16, 1, 0x80),
+  ];
+  const result = expectResultValue(
+    attestGhidraEspAppLoadImage(
+      {
+        ...selected,
+        espApp: {
+          ...selected.espApp,
+          mmu_page_bytes: 0x1_0000,
+          partition_size: 0x2_0000,
+          image_limitations: notes,
         },
-        observations(),
-      ),
-    );
-    const notes = result.limitations.filter((line) =>
-      line.includes("MMU page size"),
-    );
-    expect(notes).toHaveLength(pageBytes === undefined ? 0 : 1);
-    if (pageBytes !== undefined) expect(notes[0]).toContain("64 KiB");
-    expect(result).toMatchObject(
-      pageBytes === undefined
-        ? { status: "verified" }
-        : { status: "verified", app: { mmu_page_bytes: pageBytes } },
-    );
-  },
-);
+      },
+      observations(),
+    ),
+  );
+  expect(result).toMatchObject({
+    status: "verified",
+    app: { mmu_page_bytes: 0x1_0000 },
+    limitations: expect.arrayContaining([
+      expect.stringMatching(/65536 of 131072 partition bytes/u),
+      ...notes,
+    ]),
+  });
+});

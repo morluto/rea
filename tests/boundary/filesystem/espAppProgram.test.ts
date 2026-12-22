@@ -117,6 +117,11 @@ it("opens exactly one ESP app and still inventories the original dump", async ()
       expect(observed.subject).toMatchObject({
         format: "esp-flash-image",
         sha256: sha256(bytes),
+        selection: {
+          kind: "esp-flash",
+          flash_offset: flash.flashOffset,
+          partition_table_offset: flash.partitionTableOffset,
+        },
       });
       expect(observed.result).toMatchObject({ manifest: inventory.manifest });
     } finally {
@@ -211,6 +216,23 @@ it("names the supported chips when the selected app declares another one", async
       constraint: "file_format_rejected",
       diagnostics: { reason: "unsupported-chip" },
       remediationAction: expect.stringContaining("esp32c3, esp32c6, esp32h2"),
+    },
+  });
+});
+
+it("explains that a standalone app image is not a flash dump", async () => {
+  const { request } = await fixture();
+  const path = await createTestTempFile(
+    "rea-esp-app-only-",
+    "app.bin",
+    espImage({ segments: [{ address: 0x4038_0000, data: code }] }),
+  );
+  expect(await open({ ...request("factory"), path })).toMatchObject({
+    ok: false,
+    error: {
+      remediationAction: expect.stringMatching(
+        /whole ESP flash dump.*standalone app image/u,
+      ),
     },
   });
 });
