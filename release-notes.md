@@ -2385,6 +2385,7 @@
 * **website:** reuse indexed line offsets for standalone translation text ([#20998](https://github.com/morluto/rea/issues/20998)) ([6c45d20](https://github.com/morluto/rea/commit/6c45d20d89d68ae34530aa70c9bcd7c5e206caa3))
 * **website:** reuse Markdown heading IDs during repository verification ([#20875](https://github.com/morluto/rea/issues/20875)) ([e11894d](https://github.com/morluto/rea/commit/e11894d8cbc22ffaf4f3e24b2c2598227f8af46b))
 * **website:** reuse normalized guide labels across search queries ([#22088](https://github.com/morluto/rea/issues/22088)) ([c34af51](https://github.com/morluto/rea/commit/c34af515541e1afc829e602bda8c1d789ac18c18))
+* **website:** reuse reading page parses for theme and script checks ([#23366](https://github.com/morluto/rea/issues/23366)) ([7511032](https://github.com/morluto/rea/commit/7511032acc6d20d17a537e55273b0c3caf7b586a))
 * **website:** reuse repository path resolution across documentation links ([#21052](https://github.com/morluto/rea/issues/21052)) ([cdfca31](https://github.com/morluto/rea/commit/cdfca311c111d0ac204f16b10f8c6407f19ec63a))
 * **website:** reuse resolved link paths within each verification pass ([#20932](https://github.com/morluto/rea/issues/20932)) ([8e62b1b](https://github.com/morluto/rea/commit/8e62b1bc35cd413d49968d5fa89a4a4abd69ae3c))
 * **website:** reuse runtime labels across translated editions ([#20699](https://github.com/morluto/rea/issues/20699)) ([d77d13a](https://github.com/morluto/rea/commit/d77d13a647e2ca80a2f9ee5a1da3b1e255745ff8))
