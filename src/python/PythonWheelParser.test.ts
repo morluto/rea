@@ -332,6 +332,7 @@ it("reports undecodable, repeated and unparsed metadata without guessing values"
   );
   expect(report.metadata).toMatchObject({ name: null, version: "1.2.3" });
   expect(report.wheel).toBeNull();
+  expect(report.limitations).not.toContain(WHEEL_LIMITATIONS.noTags);
   expect(report.limitations).toEqual(
     expect.arrayContaining([
       WHEEL_LIMITATIONS.repeatedFields(`${DIST_INFO}/METADATA`, ["name"]),
@@ -367,6 +368,20 @@ it("stops folding wheel headers at malformed lines and resumes at the next field
   );
 });
 
+it.each(["", "Tag:  \t\n"])(
+  "reports no usable compatibility tags in a decoded WHEEL with %j",
+  async (field) => {
+    const report = await parse(
+      await pythonWheelFixture({
+        members: { [`${DIST_INFO}/WHEEL`]: `Wheel-Version: 1.0\n${field}` },
+      }),
+    );
+    expect(report.wheel).toMatchObject({ wheel_version: "1.0", tags: [] });
+    expect(report.limitations).toContain(WHEEL_LIMITATIONS.noTags);
+    expect(report.limitations).not.toContain(WHEEL_LIMITATIONS.tagMismatch);
+  },
+);
+
 it("compares expanded wheel tags without losing their original spelling", async () => {
   const tags = ["py2-NONE-Any", "Py3-none-ANY", "py3-none-any"];
   const bytes = await pythonWheelFixture({
@@ -379,6 +394,7 @@ it("compares expanded wheel tags without losing their original spelling", async 
   });
   expect(report.filename?.python_tags).toEqual(["PY2", "py3"]);
   expect(report.wheel?.tags).toEqual(tags);
+  expect(report.limitations).not.toContain(WHEEL_LIMITATIONS.noTags);
   expect(report.limitations).not.toContain(WHEEL_LIMITATIONS.tagMismatch);
 });
 
