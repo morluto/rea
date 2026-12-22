@@ -471,6 +471,7 @@
 * **ci:** route Termux build hooks with their target scripts ([#21949](https://github.com/morluto/rea/issues/21949)) ([54626dc](https://github.com/morluto/rea/commit/54626dc83febe122c8dbca7b60750d514031d419))
 * **ci:** route Windows gates that exclude Linux and macOS to the Windows lane ([#21649](https://github.com/morluto/rea/issues/21649)) ([36fa061](https://github.com/morluto/rea/commit/36fa0610e9fc5a874c817fc19a34238a54c2f863))
 * **ci:** run affected Windows tests in fast PR checks ([#20999](https://github.com/morluto/rea/issues/20999)) ([4638c82](https://github.com/morluto/rea/commit/4638c8252eb86c7655c4d930456b31bafe480c68))
+* **ci:** run changed Windows-gated tests with full portable plans ([#23422](https://github.com/morluto/rea/issues/23422)) ([54576da](https://github.com/morluto/rea/commit/54576da982230ecf33ae571122feaa00e23b944c))
 * **ci:** run docs checks when docs scripts change ([#19529](https://github.com/morluto/rea/issues/19529)) ([9125aaa](https://github.com/morluto/rea/commit/9125aaa5b718393aa73a239e170c14f5ebf3effb))
 * **ci:** run fixture and readiness checks when their npm scripts change ([#19801](https://github.com/morluto/rea/issues/19801)) ([60f645d](https://github.com/morluto/rea/commit/60f645d2c7de1ec7a0d4552253cd7b2c7b2eca83))
 * **ci:** run target-failure conformance when reader dependencies change ([#19794](https://github.com/morluto/rea/issues/19794)) ([5039365](https://github.com/morluto/rea/commit/50393658378cce7a7c59cc02ba54ea739298f4a8))
