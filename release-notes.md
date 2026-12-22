@@ -2359,6 +2359,7 @@
 * **tests:** reuse the artifact startup trace ([#20288](https://github.com/morluto/rea/issues/20288)) ([55cb9c0](https://github.com/morluto/rea/commit/55cb9c0754c6847b8d9aa288ef7737d5c4a881e4))
 * **tests:** reuse the cold compiler cache fixture across invalidation cases ([#23320](https://github.com/morluto/rea/issues/23320)) ([d3d1847](https://github.com/morluto/rea/commit/d3d18474c7d6dfa0670f41ea5896c8169ad008d2))
 * **tests:** share CLI detail command names across fast acceptance workers ([#23315](https://github.com/morluto/rea/issues/23315)) ([8854ca9](https://github.com/morluto/rea/commit/8854ca9c3d5a925442511300b846aaef895b0fc8))
+* **tests:** skip bundle name construction for unrelated CLI imports ([#23370](https://github.com/morluto/rea/issues/23370)) ([d05581a](https://github.com/morluto/rea/commit/d05581a35a8c34e2bce75396f4c9710390ab62e0))
 * **test:** trim JavaScript route checkpoint fixture ([#20298](https://github.com/morluto/rea/issues/20298)) ([64c73c8](https://github.com/morluto/rea/commit/64c73c83e9df9a8e3beb2c5dceb3883829f78989))
 * **uf2:** bound retained numbering diagnostics ([#17914](https://github.com/morluto/rea/issues/17914)) ([cd691d9](https://github.com/morluto/rea/commit/cd691d95da0b65b14610397046c599ade28b7ff2))
 * **uimage:** batch payload CRC reads ([#20305](https://github.com/morluto/rea/issues/20305)) ([fa6e593](https://github.com/morluto/rea/commit/fa6e59332d6eb89417c7ef01f2f0cb12b049861f))
