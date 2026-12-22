@@ -119,11 +119,16 @@ packages beside it are still reported.
 
 To analyze the packaged Electron app:
 
-1. Extract the full package from the installer with `extract_artifact`; the
-   installer's bundle members appear in `inspect_artifact` under the
-   `squirrel-setup` format.
-2. Extract `lib/net45/resources/app.asar` (or the `resources/app/` folder) from
-   that `.nupkg` the same way.
+1. Get the full package out of the installer. The step depends on
+   `setup.payload.location`:
+   - `resource`: extract the package with `extract_artifact`. The installer's
+     bundle members appear in `inspect_artifact` under the `squirrel-setup`
+     format.
+   - `overlay`, as in a Velopack installer: `extract_artifact` does not open
+     this layout. Copy `setup.payload.bytes` bytes starting at
+     `setup.payload.offset` into a `.nupkg` file.
+2. Extract `resources/app.asar` (or the `resources/app/` folder) under the
+   package's `app_root` from that `.nupkg` with `extract_artifact`.
 3. Run `analyze_javascript_application` on the extracted app.
 
 ## Limits and failures

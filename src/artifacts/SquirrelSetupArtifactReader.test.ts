@@ -12,6 +12,8 @@ import {
   withArtifactResourceScope,
 } from "../../tests/fixtures/artifactInventory.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { bufferByteSource } from "../domain/byteSource.js";
+import { locateSquirrelSetupPayload } from "../domain/squirrel/squirrelSetupPayload.js";
 import {
   appendedPackageImage,
   squirrelBundle,
@@ -142,6 +144,28 @@ it("keeps a PE without a DATA/131 bundle an executable", async () => {
     ),
   );
   expect(graph.manifest.root_format).toBe("pe");
+});
+
+it("extracts an overlay package from a copy of its reported payload range", async () => {
+  const image = appendedPackageImage(
+    await squirrelFullPackage({ appRoot: "lib/app/" }),
+  );
+  const { payload } = await locateSquirrelSetupPayload(bufferByteSource(image));
+  if (payload === undefined) throw new Error("overlay payload is missing");
+  expect(payload.location).toBe("overlay");
+  const graph = await inventoryArtifact(
+    await write(
+      "VeloApp-full.nupkg",
+      image.subarray(payload.offset, payload.offset + payload.bytes),
+    ),
+  );
+  expect(graph.manifest.root_format).toBe("zip");
+  expect(graph.occurrences).toContainEqual(
+    expect.objectContaining({
+      logical_path: "lib/app/resources/app.asar",
+      hash_status: "verified",
+    }),
+  );
 });
 
 it("refuses a Setup.exe reader whose file has no bundle", async () => {

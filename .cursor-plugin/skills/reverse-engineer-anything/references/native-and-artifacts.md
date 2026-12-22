@@ -523,7 +523,9 @@ hashes match the packages. Nothing is run or applied. The CLI equivalent is
 `inspect-squirrel-package PATH`. A Setup.exe with no located payload succeeds
 with unknown coverage; do not read that as "no app". For an Electron app,
 extract the full package and then `resources/app.asar` with `extract_artifact`
-before `analyze_javascript_application`. See
+before `analyze_javascript_application`. When `setup.payload.location` is
+`overlay` (Velopack), `extract_artifact` does not open the installer; copy the
+reported payload byte range to a `.nupkg` first. See
 [Squirrel.Windows installers](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/squirrel-windows.md).
 
 ## VS Code extension packages
