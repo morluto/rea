@@ -2095,6 +2095,7 @@
 * **cli:** answer standalone version requests before loading commands ([#19588](https://github.com/morluto/rea/issues/19588)) ([c2e98ff](https://github.com/morluto/rea/commit/c2e98ff850f063faa876c10ad28154cbed7b88ac))
 * **cli:** bound buffer retention for fragmented JSON stdin ([#19984](https://github.com/morluto/rea/issues/19984)) ([f1e84c3](https://github.com/morluto/rea/commit/f1e84c3fc4b6367b2a3184ec1207a9980ac80c34))
 * **cli:** combine Markdown entity and line break escaping ([#20592](https://github.com/morluto/rea/issues/20592)) ([1cbf9b0](https://github.com/morluto/rea/commit/1cbf9b0124a279a7bd4e589ad48e853a2822aa5c))
+* **cli:** complete top-level commands from recorded descriptions ([#23385](https://github.com/morluto/rea/issues/23385)) ([ffd55f6](https://github.com/morluto/rea/commit/ffd55f6eae1fd0264c2f8937870cb65e44fbc4fc))
 * **cli:** defer the browser provider until an observation is admitted ([#19584](https://github.com/morluto/rea/issues/19584)) ([5953d1e](https://github.com/morluto/rea/commit/5953d1e9de0296f8d4c65d3de6711c85aa2cff22))
 * **cli:** isolate artifact comparison registration ([#17915](https://github.com/morluto/rea/issues/17915)) ([efdd2c1](https://github.com/morluto/rea/commit/efdd2c10379bcd08fa94dce650b3a9d80a3eb038))
 * **cli:** load only the selected command group during tab completion ([#20933](https://github.com/morluto/rea/issues/20933)) ([261bb5a](https://github.com/morluto/rea/commit/261bb5ad2b8d1fdc2172a897a885585b5517909c))
