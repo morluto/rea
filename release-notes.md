@@ -2104,6 +2104,7 @@
 * **cli:** project overlapping output slices by interval ([#22366](https://github.com/morluto/rea/issues/22366)) ([7142c73](https://github.com/morluto/rea/commit/7142c73d512c06eed39df92f9d0d9941ac4dde23))
 * **cli:** render the command index from recorded argument signatures ([#23388](https://github.com/morluto/rea/issues/23388)) ([b9b2f13](https://github.com/morluto/rea/commit/b9b2f137f067ebea2a0bd5a48bd27b777f22055e))
 * **cli:** reuse recorded commands for structured indexes ([#23391](https://github.com/morluto/rea/issues/23391)) ([a8d4722](https://github.com/morluto/rea/commit/a8d4722dca6ec234226e3cacf509e5f9f21163eb))
+* **cli:** reuse recorded commands for typo suggestions ([#23398](https://github.com/morluto/rea/issues/23398)) ([099a44f](https://github.com/morluto/rea/commit/099a44fbb201aeafd8892333131c5b299b0a2314))
 * **cli:** reuse recorded help after validating saved configuration ([#23387](https://github.com/morluto/rea/issues/23387)) ([cd8519f](https://github.com/morluto/rea/commit/cd8519f70336d40813285ffeede3f5dc090ea54f))
 * **cli:** reuse single-buffer JSON when counting tokens ([#19582](https://github.com/morluto/rea/issues/19582)) ([dde5600](https://github.com/morluto/rea/commit/dde56003895478984a012e4282d0ee23425fbfd7))
 * **cli:** reuse the summary when retaining Evidence ([#17898](https://github.com/morluto/rea/issues/17898)) ([a57e168](https://github.com/morluto/rea/commit/a57e168892b09b6bb41bbf797223c7353bf55922))
