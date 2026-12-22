@@ -1450,7 +1450,15 @@ it("preserves Vitest JUnit diagnostics across buffered writes", async () => {
   );
   await writeFile(
     join(root, "report.test.js"),
-    `it("passes <&>", () => {});
+    `it("plain pass", () => {});
+    describe("nested", () => {
+      it("child", () => {});
+    });
+    it("passes <&>", () => {});
+    for (const name of ["x'y", 'x"y', "x&y", "x<y", "x>y", "界"]) {
+      it(name, () => {});
+    }
+    it("removes\\u001b[31m color\\u001b[0m", () => {});
     it("logs while passing", () => {
       console.log("passing stdout");
       console.error("passing stderr");
@@ -1469,6 +1477,7 @@ it("preserves Vitest JUnit diagnostics across buffered writes", async () => {
       await new Promise(resolve => setImmediate(resolve));
     });`,
   );
+  await writeFile(join(root, "a&b.test.js"), `it("plain name", () => {});`);
   const vitest = fileURLToPath(
     new URL("../../../node_modules/vitest/vitest.mjs", import.meta.url),
   );
@@ -1485,6 +1494,15 @@ it("preserves Vitest JUnit diagnostics across buffered writes", async () => {
     );
   const reference = await xml("reference.xml");
   for (const diagnostic of [
+    "plain pass",
+    "nested &gt; child",
+    "x&apos;y",
+    "x&quot;y",
+    "x&amp;y",
+    "x&lt;y",
+    "x&gt;y",
+    "removes color",
+    'classname="a&amp;b.test.js"',
     "passes &lt;&amp;&gt;",
     "passing stdout",
     "passing stderr",
