@@ -17,7 +17,6 @@ import {
   classifyFatContainerIdentity,
   classifyFatContainerEvidence,
   fatByteAccounting,
-  fatUnaccountedBytes,
   findOverlappingFatSlices,
   readFatContainerHeader,
   readFatSliceDeclarations,
@@ -499,19 +498,19 @@ describe("FAT unaccounted bytes", () => {
       alignmentExponent: exponent,
     });
     expect(
-      fatUnaccountedBytes(48, 0x81c8, [
+      fatByteAccounting(48, 0x81c8, [
         slice(0x4000, 0x41c8, 14),
         slice(0x1000, 0x10b0, 12),
-      ]),
+      ]).unaccounted,
     ).toEqual({ bytes: 0, ranges: 0, firstOffset: null });
     expect(
-      fatUnaccountedBytes(48, 0x3010, [
+      fatByteAccounting(48, 0x3010, [
         slice(0x1000, 0x10, 12),
         slice(0x3000, 0x8, 12),
-      ]),
+      ]).unaccounted,
     ).toEqual({ bytes: 0x1000 + 8, ranges: 2, firstOffset: 0x2000 });
     expect(
-      fatUnaccountedBytes(48, 0x1010, [slice(0x1000, 0x10, null)]),
+      fatByteAccounting(48, 0x1010, [slice(0x1000, 0x10, null)]).unaccounted,
     ).toEqual({ bytes: 0x1000 - 48, ranges: 1, firstOffset: 48 });
   });
 

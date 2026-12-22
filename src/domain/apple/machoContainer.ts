@@ -553,13 +553,6 @@ export const fatByteAccounting = (
   return { unaccounted: { bytes, ranges, firstOffset }, padding };
 };
 
-export const fatUnaccountedBytes = (
-  tableEnd: number | undefined,
-  fileSize: number,
-  slices: readonly FatPlacedSlice[],
-): UnaccountedBytes =>
-  fatByteAccounting(tableEnd, fileSize, slices).unaccounted;
-
 export const validateFatSlice = (
   declaration: FatSliceDeclaration,
   containerSize: number,
