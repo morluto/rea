@@ -1644,6 +1644,47 @@ it("shares coverage locations across file orders and refreshes changed locations
   ]);
 });
 
+it("reads dense hits once and preserves sparse IDs after a dense prefix", async () => {
+  const { default: coverage } =
+    await import("../../../scripts/ci/coverage-merge-provider.mjs");
+  const { default: Reporter } =
+    await import("../../../scripts/ci/coverage-blob-reporter.mjs");
+  const map = (await coverage.getProvider()).createCoverageMap();
+  const loc = { start: { line: 1, column: 0 }, end: { line: 1, column: 4 } };
+  let reads = 0;
+  const dense = {
+    path: "dense.ts",
+    statementMap: { 0: loc },
+    s: {
+      get 0() {
+        reads++;
+        return 0;
+      },
+    },
+    f: {},
+    fnMap: {},
+    b: {},
+    branchMap: {},
+  };
+  map.addFileCoverage(dense);
+  map.addFileCoverage({
+    ...dense,
+    path: "sparse.ts",
+    statementMap: { 0: loc, 2: loc },
+    s: { 0: 3, 2: 1 },
+  });
+  const reporter = new Reporter({});
+  reporter.onCoverage(map);
+  expect(reads).toBe(1);
+  const hits = z.string().parse(reporter.coverage).split(":")[2]!;
+  expect(
+    JSON.parse(zstdDecompressSync(Buffer.from(hits, "base64")).toString()),
+  ).toEqual({
+    "dense.ts": [[0], [], []],
+    "sparse.ts": { s: { 0: 3, 2: 1 }, f: {}, b: {} },
+  });
+});
+
 it("preserves open-ended, omitted and annotated positions across the coverage JSON boundary", async () => {
   const { packRanges, unpackRanges } =
     await import("../../../scripts/ci/coverage-ranges.mjs");
