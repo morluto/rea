@@ -23,7 +23,6 @@ import {
   semanticSomeEffectPathCandidate,
 } from "./javascriptSemanticEffectPathIndex.js";
 import {
-  isUnshadowedGlobal,
   isSemanticArrayPatternEffect,
   semanticBindingEffectFollowsCapture,
   semanticEscapeFollowsCapture,
@@ -44,16 +43,39 @@ import {
 } from "./javascriptSemanticState.js";
 import { semanticConsumerMemo } from "./javascriptSemanticConsumer.js";
 
+type AmbientPathResolverFactory = (
+  state: JavaScriptSemanticAnalysisState,
+  possibleWrites: boolean,
+) => (
+  node: t.Node,
+  site: t.Node | undefined,
+) => {
+  paths: readonly (readonly (string | null)[])[];
+  callerPaths: readonly (readonly (string | null)[])[];
+};
+
 export const indexSemanticOpaqueEffects = (
   candidates: readonly {
     node: t.CallExpression;
     scopeId: string;
   }[],
   state: JavaScriptSemanticAnalysisState,
+  createAmbientPathResolver: AmbientPathResolverFactory,
 ): void => {
+  if (candidates.length === 0) return;
+  const ambientPaths = createAmbientPathResolver(state, true);
+  const holdsGlobalEval = (node: t.CallExpression): boolean => {
+    const { paths, callerPaths } = ambientPaths(node.callee, node);
+    return [...paths, ...callerPaths].some(
+      (path) => path.length === 2 && path[0] === "global" && path[1] === "eval",
+    );
+  };
   for (const { node, scopeId } of candidates) {
-    const callee = unwrapJavaScriptExpression(node.callee).node;
-    if (!isUnshadowedGlobal(callee, state, "eval")) continue;
+    if (
+      resolveSemanticBindingState(state, node, "eval") !== undefined &&
+      !holdsGlobalEval(node)
+    )
+      continue;
     state.opaqueEffects.sites.add(node);
     if (!strictEval(node, state)) state.opaqueEffects.sloppySites.add(node);
     appendToMapList(state.opaqueEffects.byScope, scopeId, node);
@@ -73,16 +95,7 @@ export const indexSemanticOpaqueEffects = (
 export const createSemanticOpaqueGlobalObserver = (
   state: JavaScriptSemanticAnalysisState,
   dependencies: {
-    createAmbientPathResolver: (
-      state: JavaScriptSemanticAnalysisState,
-      observeGlobals: boolean,
-    ) => (
-      node: t.Node,
-      site: t.Node | undefined,
-    ) => {
-      paths: readonly (readonly (string | null)[])[];
-      callerPaths: readonly (readonly (string | null)[])[];
-    };
+    createAmbientPathResolver: AmbientPathResolverFactory;
     createSemanticModuleInterop: (
       state: JavaScriptSemanticAnalysisState,
       options?: {

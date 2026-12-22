@@ -1566,7 +1566,11 @@ function* collectProgramDefinitionsSteps(
       },
     ]);
   }
-  indexSemanticOpaqueEffects(opaqueCandidates, state);
+  indexSemanticOpaqueEffects(
+    opaqueCandidates,
+    state,
+    createAmbientPathResolver,
+  );
   if (semanticDirectEvalRecorded(state)) clearSemanticValueCaches(state);
 }
 
