@@ -13,7 +13,10 @@ import { semanticResourceLimitReason } from "../../../../src/domain/javascript/j
 import { getterExpansionSource } from "../../../fixtures/javascriptGetterExpansion.js";
 import { primitiveCandidateExpansionExpression } from "../../../fixtures/javascriptPrimitiveExpansion.js";
 import { scanCanonicalArtifactInventory } from "../../../fixtures/artifactInventory.js";
-import { readJavaScriptArtifactFiles } from "../../../support/javascriptApplicationScope.js";
+import {
+  readJavaScriptArtifactFiles,
+  reconstructJavaScriptFixture,
+} from "../../../support/javascriptApplicationScope.js";
 import { createJavaScriptArtifactReader } from "../../../../src/artifacts/javascript/JavaScriptArtifactReader.js";
 import { analyzeArtifactFiles } from "../../../fixtures/javascriptArtifactAnalysis.js";
 import { immutableArtifactGraph } from "../../../fixtures/javascriptArtifactGraph.js";
@@ -22,7 +25,6 @@ import {
   findExportNode,
   findRelationshipEdge,
   findSourceModule,
-  reconstructJavaScriptFixture,
   writeFixtureFiles,
 } from "../../../support/javascriptApplicationFixture.js";
 
