@@ -2030,6 +2030,7 @@
 * **ci:** balance complete fast runs with median file timings ([#23281](https://github.com/morluto/rea/issues/23281)) ([5e53a77](https://github.com/morluto/rea/commit/5e53a776683fa9d82f6abbffd0ab56ab008afd17))
 * **ci:** balance full test shards using median timings ([#20111](https://github.com/morluto/rea/issues/20111)) ([71ea219](https://github.com/morluto/rea/commit/71ea219f8ac2e386c519b3e68aeb7b473b30d577))
 * **ci:** batch coverage summary writes during full merges ([#23352](https://github.com/morluto/rea/issues/23352)) ([7aa723c](https://github.com/morluto/rea/commit/7aa723cfd33e2e4bbebc77b538d21a82d9be726b))
+* **ci:** batch HTML writes during coverage reporting ([#23493](https://github.com/morluto/rea/issues/23493)) ([84c02a0](https://github.com/morluto/rea/commit/84c02a0b7bd14be0f5fd99c0fdb19e30f9476e78))
 * **ci:** batch JUnit writes during Vitest report merges ([#23316](https://github.com/morluto/rea/issues/23316)) ([5ee590c](https://github.com/morluto/rea/commit/5ee590c7708bf2ab7b8bd4f974888f5a5933a5f0))
 * **ci:** batch LCOV writes during full coverage merges ([#23319](https://github.com/morluto/rea/issues/23319)) ([dd6b1f0](https://github.com/morluto/rea/commit/dd6b1f0727b70fb81987a3c2c7dfb45bd0f4add0))
 * **ci:** batch locked platform extractions in package checks ([#23397](https://github.com/morluto/rea/issues/23397)) ([94662e5](https://github.com/morluto/rea/commit/94662e5a4618a3fe3cc59a0034f657b9473cf2bf))
