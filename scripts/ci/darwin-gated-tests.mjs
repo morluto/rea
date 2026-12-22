@@ -11,7 +11,7 @@ import {
   mayGateTestToDarwin,
   mayGateTestToWindows,
 } from "./darwin-gate-candidates.mjs";
-import { parseTestSelection } from "./test-selection.mjs";
+import { parseTestSelection, SELECTION_CAP } from "./test-selection.mjs";
 
 // Tests gated to macOS never run on the Linux lanes, so the macOS lane runs
 // every one of them. A gate is a Vitest `skipIf`/`runIf` condition, or a
@@ -520,6 +520,9 @@ const platformGatedTests = (root, platformName, isGatedSource) => {
 export const darwinGatedTests = (root) =>
   platformGatedTests(root, "Darwin", isDarwinGatedTestSource);
 
+export const windowsX64GatedTests = (root) =>
+  platformGatedTests(root, "Windows", isWindowsX64GatedTestSource);
+
 const main = () => {
   const command = process.argv[2];
   if (
@@ -530,25 +533,26 @@ const main = () => {
     if (command === "--confirm-selected-windows") {
       const files =
         selection.mode === "full"
-          ? platformGatedTests(
-              process.cwd(),
-              "Windows",
-              isWindowsX64GatedTestSource,
-            )
+          ? windowsX64GatedTests(process.cwd())
           : selection.files.filter((path) =>
               isWindowsX64GatedTestSource(readFileSync(path, "utf8")),
             );
-      const inventory = files.length
-        ? JSON.stringify(
-            parseTestSelection({
-              ...selection,
-              mode: "selected",
-              files,
-              shards: 1,
-            }),
-          )
-        : "";
-      console.log(`selection=${inventory}`);
+      const inventory =
+        files.length > SELECTION_CAP
+          ? {
+              version: selection.version,
+              mode: "full",
+              reason: "Confirmed Windows tests exceed the selection cap",
+            }
+          : files.length
+            ? parseTestSelection({
+                ...selection,
+                mode: "selected",
+                files,
+                shards: 1,
+              })
+            : null;
+      console.log(`selection=${inventory ? JSON.stringify(inventory) : ""}`);
       return;
     }
     if (selection.mode !== "selected")

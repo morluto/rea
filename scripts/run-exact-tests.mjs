@@ -11,15 +11,24 @@ import {
 const args = process.argv.slice(2);
 const ciSelected = args[0] === "ci-selected";
 const ciFastBuilt = args[0] === "ci-fast-built";
-if (ciSelected || ciFastBuilt) args[0] = "run";
+const ciWindowsGated = args[0] === "ci-windows-gated";
+const ciInventory = ciFastBuilt || ciWindowsGated;
+if (ciSelected || ciInventory) args[0] = "run";
 const { filter, options } = parseCLI(["vitest", ...args]);
 if (
-  (ciSelected || ciFastBuilt) &&
+  (ciSelected || ciInventory) &&
   (options.testNamePattern !== undefined || options.tagsFilter !== undefined)
 )
   throw new Error("Selected test groups cannot filter cases by name or tag");
 if (ciFastBuilt && filter.length > 0)
   throw new Error("Fast built test groups use the configured test inventory");
+if (ciWindowsGated && filter.length > 0)
+  throw new Error("Windows-gated test groups use the tracked test inventory");
+const requested = ciWindowsGated
+  ? (await import("./ci/darwin-gated-tests.mjs")).windowsX64GatedTests(
+      process.cwd(),
+    )
+  : filter;
 const vitest = await createVitest({ ...options, watch: false });
 const signalExitCodes = { SIGINT: 130, SIGTERM: 143 };
 let shutdownSignal;
@@ -55,7 +64,7 @@ try {
     const selected = new Set();
     const missing = [];
     let discoveredByIdentity;
-    for (const path of ciFastBuilt ? discovered.keys() : filter) {
+    for (const path of ciFastBuilt ? discovered.keys() : requested) {
       const absolute = resolve(path);
       let matches = discovered.get(absolute) ?? [];
       if (matches.length === 0) {

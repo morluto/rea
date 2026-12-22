@@ -1068,32 +1068,46 @@ it("queues changed Windows-gated tests when the portable suite uses a full plan"
   });
 });
 
-it("discovers Windows-gated tests when candidate paths exceed the selection cap", async () => {
-  const { directory } = await fixture();
-  const shared = "src/process/ExecutableLookup.ts";
-  const windows = "tests/boundary/filesystem/nativeWindows.test.ts";
-  const base = await change(directory, [shared, windows], windowsOnlyTest);
-  const candidates = Array.from(
-    { length: SELECTION_CAP + 1 },
-    (_, index) => `tests/boundary/filesystem/candidate${index}.test.ts`,
-  );
-  await change(
-    directory,
-    candidates,
-    'export const os = "win32";\nit.runIf(true)("runs everywhere", () => {});\n',
-  );
-  const head = await change(directory, [shared]);
+it.for([
+  [false, "selected"],
+  [true, "full"],
+] as const)(
+  "routes Windows candidate overflow with confirmed mode %s / %s",
+  async ([windowsGated, expected]) => {
+    const { directory } = await fixture();
+    const shared = "src/process/ExecutableLookup.ts";
+    const windows = "tests/boundary/filesystem/nativeWindows.test.ts";
+    const base = await change(directory, [shared, windows], windowsOnlyTest);
+    const candidates = Array.from(
+      { length: SELECTION_CAP + 1 },
+      (_, index) => `tests/boundary/filesystem/candidate${index}.test.ts`,
+    );
+    await change(
+      directory,
+      candidates,
+      windowsGated
+        ? windowsOnlyTest
+        : 'export const os = "win32";\nit.runIf(true)("runs everywhere", () => {});\n',
+    );
+    const head = await change(directory, [shared]);
 
-  expect(await runPlanScript(directory, base, head)).toMatchObject({
-    package: false,
-    testSelection: { mode: "full" },
-    windowsTestFiles: candidates.toSorted(),
-  });
-  expect(await confirmWindowsCandidates(directory)).toMatchObject({
-    candidates: { mode: "full" },
-    confirmed: { mode: "selected", files: [windows], shards: 1 },
-  });
-});
+    expect(await runPlanScript(directory, base, head)).toMatchObject({
+      package: false,
+      testSelection: { mode: "full" },
+      windowsTestFiles: candidates.toSorted(),
+    });
+    expect(await confirmWindowsCandidates(directory)).toMatchObject({
+      candidates: { mode: "full" },
+      confirmed:
+        expected === "full"
+          ? {
+              mode: "full",
+              reason: "Confirmed Windows tests exceed the selection cap",
+            }
+          : { mode: "selected", files: [windows], shards: 1 },
+    });
+  },
+);
 
 it("uses selected Apple tests only for fast test-only pull requests", async () => {
   const { directory, base } = await fixture();
