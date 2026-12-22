@@ -1248,6 +1248,7 @@ command. It explains supported inputs, recoverable fields, and coverage limits.
 - [Sega Mega Drive ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/mega-drive-roms.md)
 - [Nintendo 64 ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/n64-roms.md)
 - [PlayStation executables](https://github.com/morluto/rea/blob/main/docs/guides/firmware/psx-exe.md)
+- [Original Xbox executables](https://github.com/morluto/rea/blob/main/docs/guides/firmware/xbe.md)
 - [Switch executables](https://github.com/morluto/rea/blob/main/docs/guides/firmware/switch-executables.md)
 
 ## UEFI firmware and NVRAM

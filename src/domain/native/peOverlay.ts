@@ -60,6 +60,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "mega-drive-rom",
   "n64-rom",
   "psx-exe",
+  "xbe",
   "zip",
   "godot-pck",
   "unityfs",

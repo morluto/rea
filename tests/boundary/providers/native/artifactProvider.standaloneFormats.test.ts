@@ -19,6 +19,7 @@ import { megaDriveRom } from "../../../../src/domain/megaDriveRom.fixture.js";
 import { mqlProgram } from "../../../../src/domain/mqlProgram.fixture.js";
 import { n64RomImage } from "../../../../src/domain/n64Rom.fixture.js";
 import { psxExe } from "../../../../src/domain/psxExe.fixture.js";
+import { XBE_FIXTURE_ENTRY, xbe } from "../../../../src/domain/xbe.fixture.js";
 import { windowsShortcutBytes } from "../../../fixtures/binaryDiagnostics/windowsShortcut.js";
 import { prefetchFixture } from "../../../../src/artifacts/windows/Prefetch.fixture.js";
 import { baml, bamlDocument, knownType } from "../../../fixtures/baml.js";
@@ -504,6 +505,36 @@ it("inventories a Nintendo 64 ROM in any byte order as n64-rom", async () => {
     source_order: "v64",
     decoded: true,
   });
+});
+
+it("inventories an XBE as xbe without executing it", async () => {
+  const directory = await createTestTempDirectory("rea-xbe-");
+  const path = await writeBytes("default.xbe", () => xbe())(directory);
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+
+  expect(inspection.subject.root_format).toBe("xbe");
+  const inventory = inspection.substeps[0]?.evidence.normalized_result;
+  expect(
+    inventory?.occurrences.find((row) => row.logical_path === ".")
+      ?.format_metadata,
+  ).toMatchObject({
+    kind: "xbe",
+    entry_point_candidates: [
+      { build: "retail", address: XBE_FIXTURE_ENTRY, section_index: 0 },
+    ],
+    certificate: { title_name: "Test Title", regions: expect.any(Array) },
+  });
+  expect(
+    inventory?.occurrences.find((row) => row.logical_path === "section-0.bin")
+      ?.format_metadata,
+  ).toMatchObject({ kind: "xbe-entry", role: "section", name: ".text" });
 });
 
 it("inventories a PS-X EXE as psx-exe without executing it", async () => {

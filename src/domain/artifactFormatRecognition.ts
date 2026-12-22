@@ -44,6 +44,7 @@ import { hasGameBoyRomSignature } from "./gameBoyRomHeader.js";
 import { gbaRomRecognition } from "./gbaRomHeader.js";
 import { n64RomRecognition } from "./n64Rom.js";
 import { psxExeRecognition } from "./psxExe.js";
+import { xbeRecognition } from "./xbe.js";
 import { hasLuaBytecodeHeader } from "./luaBytecode.js";
 import { hasNdsHeader } from "./ndsRom.js";
 import {
@@ -234,6 +235,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
   },
   whenClaimed("n64-rom", n64RomRecognition),
   whenClaimed("psx-exe", psxExeRecognition),
+  whenClaimed("xbe", xbeRecognition),
   when("zip", hasZipSignature),
   ({ prefix, fileSize }) =>
     recognizeTarPrefix(prefix, fileSize) === undefined

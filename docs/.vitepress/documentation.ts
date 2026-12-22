@@ -509,6 +509,7 @@ export const documentationSections = [
       ),
       guideAtRoute("Nintendo 64 ROMs", "/n64-roms", "guides/firmware/"),
       guideAtRoute("PlayStation executables", "/psx-exe", "guides/firmware/"),
+      guideAtRoute("Original Xbox executables", "/xbe", "guides/firmware/"),
       guideAtRoute("Flash SWF files", "/swf-artifacts", "guides/artifacts/"),
       guideAtRoute("Unix ar archives", "/ar-archives", "guides/artifacts/"),
       guideAtRoute(

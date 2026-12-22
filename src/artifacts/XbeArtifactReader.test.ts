@@ -1,0 +1,151 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+import { classifyArtifactBytesAtPath } from "../../tests/fixtures/artifactClassification.js";
+import { readArtifactEntries } from "../../tests/fixtures/artifactEntries.js";
+import {
+  inventoryArtifact,
+  materializeArtifactInventory,
+  scanCanonicalArtifactInventory,
+} from "../../tests/fixtures/artifactInventory.js";
+import {
+  createTestTempDirectory,
+  createTestTempFile,
+} from "../../tests/fixtures/temporaryDirectory.js";
+import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
+import { XBE_FIXTURE_TITLE_ID, xbe } from "../domain/xbe.fixture.js";
+import { XbeArtifactReader } from "./XbeArtifactReader.js";
+
+const write = (bytes: Buffer, name = "default.xbe"): Promise<string> =>
+  createTestTempFile("rea-xbe-", name, bytes);
+
+describe("XBE reader", () => {
+  it("serves the headers and each section as stored ranges", async () => {
+    const image = xbe();
+    const result = await readArtifactEntries(
+      new XbeArtifactReader(await write(image)),
+    );
+    expect(result.metadata).toMatchObject({
+      kind: "xbe",
+      base_address: 0x1_0000,
+      certificate: { title_id: XBE_FIXTURE_TITLE_ID, title_name: "Test Title" },
+    });
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+    expect([...result.contents.keys()].sort()).toEqual([
+      "header.bin",
+      "section-0.bin",
+      "section-1.bin",
+    ]);
+    expect(
+      result.contents.get("header.bin")?.equals(image.subarray(0, 0x1000)),
+    ).toBe(true);
+    expect(
+      result.contents
+        .get("section-0.bin")
+        ?.equals(image.subarray(0x1000, 0x1800)),
+    ).toBe(true);
+    expect(
+      result.contents
+        .get("section-1.bin")
+        ?.equals(image.subarray(0x1800, 0x1a00)),
+    ).toBe(true);
+  });
+
+  it("extracts a section with its exact bytes", async () => {
+    const image = xbe();
+    const path = await write(image);
+    const snapshot = await scanCanonicalArtifactInventory(path);
+    const output = join(await createTestTempDirectory("rea-xbe-out-"), "out");
+    const extracted = await materializeArtifactInventory(
+      {
+        inputPath: path,
+        inputFormat: "xbe",
+        outputRoot: output,
+        occurrenceIds: snapshot.occurrences
+          .filter((row) => row.logical_path === "section-0.bin")
+          .map((row) => row.occurrence_id),
+        environment: process.env,
+        integrityPolicy: "fail",
+      },
+      path,
+      snapshot,
+    );
+    expect(extracted.artifacts.map((row) => row.relative_path)).toEqual([
+      "section-0.bin",
+    ]);
+    expect(
+      (await readFile(join(output, "section-0.bin"))).equals(
+        image.subarray(0x1000, 0x1800),
+      ),
+    ).toBe(true);
+  });
+
+  it("classifies by magic, ignoring the name", async () => {
+    const image = xbe();
+    expect(classifyArtifactBytesAtPath("default.xbe", image)).toEqual({
+      kind: "container",
+      format: "xbe",
+    });
+    expect(
+      await parseBinaryTarget(await write(image, "main.bin")),
+    ).toMatchObject({
+      ok: true,
+      value: { kind: "archive", format: "xbe" },
+    });
+  });
+
+  it("inventories a section cut short by the file as unknown coverage", async () => {
+    const image = xbe({ fileBytes: 0x1900 });
+    const graph = await inventoryArtifact(await write(image));
+    expect(graph.manifest.root_format).toBe("xbe");
+    expect(graph.manifest.root_sha256).toBe(
+      createHash("sha256").update(image).digest("hex"),
+    );
+    expect(graph.coverage.status).toBe("unknown");
+    expect(
+      graph.occurrences.find((row) => row.logical_path === "section-1.bin")
+        ?.format_metadata,
+    ).toMatchObject({ kind: "xbe-entry", name: ".data", raw_size: 0x200 });
+  });
+
+  it("refuses an image header cut short with the offset where the file ends", async () => {
+    const image = xbe().subarray(0, 0x100);
+    await expect(
+      readArtifactEntries(new XbeArtifactReader(await write(image))),
+    ).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: { kind: "truncated", format: "xbe", offset: 0x100 },
+    });
+    expect(await parseBinaryTarget(await write(image))).toMatchObject({
+      ok: false,
+      error: { constraint: "file_format_rejected" },
+    });
+  });
+
+  it.each([16, 0x1000])(
+    "charges the headers and sections against %i expanded bytes",
+    async (budget) => {
+      const reader = new XbeArtifactReader(
+        await write(xbe()),
+        undefined,
+        budget,
+      );
+      try {
+        await expect(async () => {
+          for await (const entry of reader.entries()) void entry;
+        }).rejects.toMatchObject({
+          reason: "limit",
+          readerLimit: {
+            parameter: "artifact_limits.expanded_bytes",
+            effective_value: budget,
+          },
+        });
+      } finally {
+        await reader.close();
+      }
+    },
+  );
+});
