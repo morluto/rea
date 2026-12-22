@@ -827,6 +827,44 @@ it.each([
   },
 );
 
+it.each(["draft-2020-12", "draft-07"] as const)(
+  "keeps the embedded resource scope for a fragment target that contains a local reference in %s",
+  (dialect) => {
+    const source = {
+      $schema:
+        dialect === "draft-07"
+          ? "http://json-schema.org/draft-07/schema#"
+          : "https://json-schema.org/draft/2020-12/schema",
+      $id: "https://example.test/root.json",
+      type: "object",
+      definitions: {
+        leaf: { type: "string" },
+        nested: {
+          $id: "nested.json",
+          definitions: {
+            leaf: { type: "number" },
+            proxy: { $ref: "#/definitions/leaf" },
+          },
+        },
+      },
+      properties: {
+        child: { $ref: "nested.json#/definitions/proxy" },
+      },
+      required: ["child"],
+    };
+    const compact = compactAtAdvertisedBudget(source);
+    expect(compact.presentation).toBe("inline");
+    expect(JSON.stringify(compact.schema)).not.toContain('"$ref":');
+    const createAjv = () => validatorFor(dialect);
+    const canonical = createAjv().compile(source);
+    const advertised = createAjv().compile(compact.schema);
+    for (const value of [7, "seven", null]) {
+      const input = { child: value };
+      expect(advertised(input)).toBe(canonical(input));
+    }
+  },
+);
+
 it("decodes URI fragments and JSON Pointer escapes through schema arrays", () => {
   const source = {
     type: "object",
