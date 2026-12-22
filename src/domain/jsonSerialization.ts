@@ -47,7 +47,10 @@ export const jsonByteLength = (
 ): number => {
   const text = scalarText(value);
   if (text !== undefined) return Buffer.byteLength(text, "utf8");
-  if (typeof value === "string") return measureString(value, "bytes", maximum);
+  if (typeof value === "string") {
+    if (maximum < 1) return 1;
+    return measureString(value, "bytes", maximum);
+  }
   return measureJson(value, "bytes", maximum);
 };
 
@@ -62,6 +65,10 @@ const measureString = (
   unit: "bytes" | "units",
   maximum: number,
 ): number => {
+  if (unit === "bytes" && maximum !== Number.POSITIVE_INFINITY)
+    return value.length + 2 > maximum
+      ? value.length + 2
+      : jsonStringByteLength(value, maximum);
   if (value.length <= JSON_STRING_CHUNK_CODE_UNITS)
     return unit === "bytes"
       ? jsonStringByteLength(value, maximum)
@@ -69,21 +76,8 @@ const measureString = (
   let size = 0;
   for (const part of encodeLongString(value)) {
     size += unit === "bytes" ? Buffer.byteLength(part, "utf8") : part.length;
-    if (size > maximum) break;
   }
   return size;
-};
-
-const measureMemberString = (
-  value: string,
-  unit: "bytes" | "units",
-  remaining: number,
-): number => {
-  if (unit !== "bytes" || remaining === Number.POSITIVE_INFINITY)
-    return measureString(value, unit, remaining);
-  return value.length + 2 > remaining
-    ? value.length + 2
-    : jsonStringByteLength(value, remaining);
 };
 
 const measureJson = (
@@ -97,7 +91,7 @@ const measureJson = (
   let pending = root;
   while (true) {
     if (typeof pending === "string")
-      size += measureMemberString(pending, unit, maximum - size);
+      size += measureString(pending, unit, maximum - size);
     else if (isValidJsonScalar(pending)) size += String(pending).length;
     else {
       frames.push(openContainer(pending, frames.length, ancestors, false));
@@ -109,8 +103,7 @@ const measureJson = (
       if (advanceMember(frame)) {
         if (frame.written++ > 0) size++;
         if (frame.memberKey !== undefined)
-          size +=
-            measureMemberString(frame.memberKey, unit, maximum - size) + 1;
+          size += measureString(frame.memberKey, unit, maximum - size) + 1;
         if (size > maximum) return size;
         pending = frame.memberItem;
         break;

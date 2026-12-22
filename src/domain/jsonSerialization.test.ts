@@ -74,10 +74,10 @@ describe("streamed JSON representation", () => {
     expect(() => jsonByteLength(value)).toThrow("unexpected read past budget");
   });
 
-  it("bounds escaping work for long keys and values by the remaining bytes", () => {
+  it("bounds escaping work for long roots, keys and values by the remaining bytes", () => {
     const block = "\u0000".repeat(8192);
     const long = block + "😀";
-    for (const value of [{ name: long }, { [long]: true }]) {
+    for (const value of [long, { name: long }, { [long]: true }]) {
       const exact = Buffer.byteLength(JSON.stringify(value));
       const stringify = vi.spyOn(JSON, "stringify");
       try {
