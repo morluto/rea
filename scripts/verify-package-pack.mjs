@@ -6,7 +6,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { PRODUCT_IDENTITY } from "../dist/identity.js";
 import { DEFAULT_CATALOG_IDENTITY } from "../dist/contracts/catalog/catalogIdentity.js";
 
-import { parseTarListing } from "./lib/verify-package-listing.mjs";
+import { extractPackageFiles } from "./lib/verify-package-listing.mjs";
 import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
 import { verifyPackedBridge } from "./verify-packed-bridge.mjs";
 import {
@@ -113,33 +113,18 @@ export async function verifyPackagePack({
       )
     ).stdout.trim(),
   );
-  const listingOutput = await commands.exec("tar", ["-tf", tarball]);
-  const packedFiles = parseTarListing(listingOutput.stdout);
-  const packedFileSet = new Set(packedFiles);
   const extractionRoot = join(
     workspace,
     extractPlugin ? "extracted-plugin" : "packed-metadata",
   );
   await mkdir(extractionRoot);
-  const metadataCandidates = [
-    "package/package.json",
-    "package/npm-shrinkwrap.json",
-    "package/skills/reverse-engineer-anything/SKILL.md",
-    "package/.claude-plugin/plugin.json",
-    "package/.codex-plugin/plugin.json",
-    "package/.codex-plugin/mcp.json",
-    "package/.cursor-plugin/plugin.json",
-    "package/mcp.json",
-  ].filter((archivePath) => packedFileSet.has(archivePath));
-  if (extractPlugin || metadataCandidates.length > 0) {
-    await commands.exec("tar", [
-      "-xzf",
-      tarball,
-      "-C",
-      extractionRoot,
-      ...(extractPlugin ? [] : metadataCandidates),
-    ]);
-  }
+  const packedFiles = await extractPackageFiles({
+    commands,
+    tarball,
+    extractionRoot,
+    extractPlugin,
+  });
+  const packedFileSet = new Set(packedFiles);
   const readPackedText = async (archivePath) => {
     if (!packedFileSet.has(archivePath))
       throw new Error(`package omitted ${archivePath}`);
