@@ -12,6 +12,7 @@ export interface VpkFixtureEntry {
 
 export interface VpkFixtureOptions {
   readonly version?: number;
+  readonly leadingTree?: string;
   readonly trailingTreeBytes?: number;
 }
 
@@ -64,7 +65,7 @@ export const vpk = (
   options: VpkFixtureOptions = {},
 ): Buffer => {
   const version = options.version ?? 2;
-  const parts: Buffer[] = [];
+  const parts: Buffer[] = [Buffer.from(options.leadingTree ?? "")];
   const data: Buffer[] = [];
   let dataBytes = 0;
   const text = (value: string): void => {

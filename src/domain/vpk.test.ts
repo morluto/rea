@@ -16,12 +16,15 @@ const parse = (image: Buffer) => {
   );
   const entries: VpkEntry[] = [];
   let pathBytes = 0;
+  let pauses = 0;
   const parsed = vpkEntries(tree, header, (bytes) => {
     pathBytes += bytes;
   });
   let next = parsed.next();
-  for (; !next.done; next = parsed.next()) entries.push(next.value);
-  return { header, entries, consumed: next.value, pathBytes };
+  for (; !next.done; next = parsed.next())
+    if (next.value === "pause") pauses += 1;
+    else entries.push(next.value);
+  return { header, entries, consumed: next.value, pathBytes, pauses };
 };
 
 const recognize = (bytes: Buffer) =>
@@ -40,6 +43,18 @@ const refusal = (kind: string, field: string) =>
   });
 
 describe("VPK directory", () => {
+  it.each([
+    ["extensions", "x\0\0".repeat(100_000)],
+    ["directories", `x\0${"d\0\0".repeat(100_000)}\0`],
+  ])("pauses while it walks empty %s", (_, leadingTree) => {
+    const { entries, pauses, consumed, header } = parse(
+      vpk(VPK_FIXTURE_ENTRIES, { leadingTree }),
+    );
+    expect(pauses).toBe(4);
+    expect(entries).toHaveLength(VPK_FIXTURE_ENTRIES.length);
+    expect(consumed).toBe(header.treeBytes);
+  });
+
   it.each([1, 2])(
     "lists version %i members with their stored ranges",
     (version) => {

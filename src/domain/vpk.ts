@@ -20,6 +20,7 @@ const VPK_EMBEDDED_ARCHIVE = 0x7fff;
 const VPK_ENTRY_TERMINATOR = 0xffff;
 const VPK_ENTRY_BYTES = 18;
 const VPK_ABSENT_NAME = " ";
+const VPK_PAUSE_BYTES = 64 * 1024;
 
 const readerOf = (bytes: Uint8Array): BinaryReader =>
   BinaryReader.fromView(bytes, true, VPK_FORMAT);
@@ -152,7 +153,7 @@ export const vpkEntries = function* (
   tree: Uint8Array,
   header: VpkHeader,
   admitPath: (bytes: number) => void,
-): Generator<VpkEntry, number> {
+): Generator<VpkEntry | "pause", number> {
   const reader = readerOf(tree);
   const base = header.headerBytes;
   let cursor = 0;
@@ -178,10 +179,15 @@ export const vpkEntries = function* (
     return { value, bytes };
   };
   let index = 0;
+  let pauseAt = VPK_PAUSE_BYTES;
   for (;;) {
     const extension = text("extension");
     if (extension.value === "") return cursor;
     for (;;) {
+      if (cursor >= pauseAt) {
+        pauseAt = cursor + VPK_PAUSE_BYTES;
+        yield "pause";
+      }
       const directory = text("directory");
       if (directory.value === "") break;
       for (;;) {

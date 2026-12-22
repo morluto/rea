@@ -144,10 +144,11 @@ export class VpkArtifactReader extends PositionalArtifactReader<
       try {
         let next = parsed.next();
         for (; !next.done; next = parsed.next()) {
-          if (entries.length % 1024 === 0) {
+          if (next.value === "pause" || entries.length % 1024 === 0) {
             await setImmediate();
             this.assertOpen(signal);
           }
+          if (next.value === "pause") continue;
           if (entries.length >= this.limits.entry_count)
             throw artifactReaderLimitFailure(
               "artifact_limits.vpk.entry_count",
