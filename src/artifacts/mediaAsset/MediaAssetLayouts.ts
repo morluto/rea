@@ -67,7 +67,6 @@ const WAVEFORMATEX_BYTES = 18;
 const OPUS_TAGS = Buffer.from("OpusTags", "latin1");
 const OPUS_HEAD_BYTES = 19;
 const MAX_INDEXED_OPUS_HEAD_BYTES = OPUS_HEAD_BYTES + 2 + 0xff;
-const TAGS_PREFIX_LIMIT = 12 + MAX_VENDOR_BYTES;
 
 /** RFC 3533 header_type bits. */
 const OGG_CONTINUED_PACKET = 0x01;
@@ -234,6 +233,85 @@ const opusIndexedRouting = (
   };
 };
 
+type OpusTagsField =
+  | "vendorLength"
+  | "vendor"
+  | "commentCount"
+  | "commentLength"
+  | "comment";
+
+const OPUS_TAGS_FIELD_NAMES: Readonly<Record<OpusTagsField, string>> = {
+  vendorLength: "vendor length",
+  vendor: "vendor string",
+  commentCount: "comment count",
+  commentLength: "comment length",
+  comment: "comment",
+};
+
+const opusTagsFraming = () => {
+  let field: OpusTagsField | undefined = "vendorLength";
+  let remaining = 4;
+  let word = 0;
+  let wordBytes = 0;
+  let comments = 0;
+  let vendorLength: number | undefined;
+  const vendorChunks: Buffer[] = [];
+  const enter = (next: OpusTagsField | undefined, length = 4): void => {
+    field = next;
+    remaining = length;
+  };
+  const finishFields = (): void => {
+    while (field !== undefined && remaining === 0) {
+      const value = word;
+      word = 0;
+      wordBytes = 0;
+      if (field === "vendorLength") {
+        vendorLength = value;
+        enter("vendor", value);
+      } else if (field === "vendor") enter("commentCount");
+      else if (field === "commentCount") {
+        comments = value;
+        enter(comments > 0 ? "commentLength" : undefined);
+      } else if (field === "commentLength") enter("comment", value);
+      else {
+        comments -= 1;
+        enter(comments > 0 ? "commentLength" : undefined);
+      }
+    }
+  };
+  return {
+    feed(bytes: Buffer): void {
+      let at = 0;
+      while (at < bytes.length && field !== undefined) {
+        const part = bytes.subarray(
+          at,
+          at + Math.min(remaining, bytes.length - at),
+        );
+        at += part.length;
+        remaining -= part.length;
+        if (field === "vendor") {
+          if (vendorLength! <= MAX_VENDOR_BYTES)
+            vendorChunks.push(Buffer.from(part));
+        } else if (field !== "comment")
+          for (const byte of part) {
+            word += byte * 2 ** (8 * wordBytes);
+            wordBytes += 1;
+          }
+        finishFields();
+      }
+    },
+    missing: (): string | undefined =>
+      field === undefined ? undefined : OPUS_TAGS_FIELD_NAMES[field],
+    vendorLength: (): number | undefined => vendorLength,
+    vendor: (): Buffer | undefined =>
+      vendorLength !== undefined &&
+      vendorLength <= MAX_VENDOR_BYTES &&
+      field !== "vendor"
+        ? Buffer.concat(vendorChunks)
+        : undefined,
+  };
+};
+
 export const oggOpusLayout = async (
   header: Buffer,
   fileSize: number,
@@ -267,15 +345,15 @@ export const oggOpusLayout = async (
     regions.push(region(path, "ogg-page", offset, length, index));
     return offset + length;
   };
-  const tagsPrefixChunks: Buffer[] = [];
-  let tagsPrefixBytes = 0;
   let headPage: OggPageRecord | undefined;
   let headPacket: Buffer | undefined;
   const limitations: string[] = [];
   let at = 0;
   let cutOff: OggPageCutOff | undefined;
   let lastCommentPage: OggPageRecord | undefined;
+  let firstInvalidTagsGranuleOffset: number | undefined;
   let tagsComplete = false;
+  const tagsFraming = opusTagsFraming();
   let otherStreamPages = 0;
   let brokenHeader = false;
   while (at < fileSize) {
@@ -291,6 +369,21 @@ export const oggOpusLayout = async (
       );
     if ("kind" in page) {
       cutOff = page;
+      break;
+    }
+    if ((page.headerType & 0xf8) !== 0) {
+      limitations.push(
+        `The Ogg page at offset ${String(page.offset)} sets reserved header_type bits 0x${byteToHex(page.headerType & 0xf8)}; RFC 3533 requires them to be zero.`,
+      );
+      if (headPage === undefined) {
+        headPage = page;
+        headPacket = page.payload.subarray(
+          0,
+          Math.min(page.packetLength, MAX_INDEXED_OPUS_HEAD_BYTES),
+        );
+        at = retainPage(page);
+      }
+      brokenHeader = true;
       break;
     }
 
@@ -360,19 +453,11 @@ export const oggOpusLayout = async (
       brokenHeader = true;
       break;
     }
-    const prefixLength =
-      lastCommentPage === undefined && page.packetLength < OPUS_TAGS.length
-        ? 0
-        : Math.min(page.packetLength, TAGS_PREFIX_LIMIT - tagsPrefixBytes);
-    const chunk =
-      prefixLength > 0
-        ? Buffer.from(page.payload.subarray(0, prefixLength))
-        : undefined;
+    const packetStart = lastCommentPage === undefined ? OPUS_TAGS.length : 0;
     if (
       lastCommentPage === undefined &&
-      (chunk === undefined ||
-        chunk.length < OPUS_TAGS.length ||
-        !chunk.subarray(0, OPUS_TAGS.length).equals(OPUS_TAGS))
+      (page.packetLength < OPUS_TAGS.length ||
+        !page.payload.subarray(0, OPUS_TAGS.length).equals(OPUS_TAGS))
     ) {
       // RFC 7845 section 3 requires OpusTags as the stream's second packet.
       brokenHeader = true;
@@ -381,12 +466,11 @@ export const oggOpusLayout = async (
       );
       break;
     }
-    if (chunk !== undefined) {
-      tagsPrefixChunks.push(chunk);
-      tagsPrefixBytes += chunk.length;
-    }
     lastCommentPage = page;
+    tagsFraming.feed(page.payload.subarray(packetStart, page.packetLength));
     at = retainPage(page);
+    if (page.continues && page.granule !== -1n)
+      firstInvalidTagsGranuleOffset ??= page.offset;
     if ((page.headerType & OGG_END_OF_STREAM) !== 0) {
       limitations.push(
         page.continues
@@ -413,7 +497,12 @@ export const oggOpusLayout = async (
     throw malformed("ogg-opus", "no Ogg pages were read", 0);
   }
   let truncated = cutOff !== undefined;
+  const tagsMissing = tagsComplete ? tagsFraming.missing() : undefined;
   const lastTagsPage = tagsComplete ? lastCommentPage : undefined;
+  if (firstInvalidTagsGranuleOffset !== undefined)
+    limitations.push(
+      `The OpusTags granule position must be -1 on pages where no packet ends. The first invalid page starts at offset ${String(firstInvalidTagsGranuleOffset)}.`,
+    );
   if (lastTagsPage?.startsAnotherPacket === true)
     limitations.push(
       `The page at offset ${String(lastTagsPage.offset)} that ends OpusTags also starts another packet; RFC 7845 requires audio to begin on a fresh page.`,
@@ -465,34 +554,22 @@ export const oggOpusLayout = async (
   const mappingFamily = head.u8(18);
 
   let vendor: string | null = null;
-  if (tagsComplete) {
-    const tagsPrefix = Buffer.concat(tagsPrefixChunks, tagsPrefixBytes);
-    if (tagsPrefix.length < 12)
+  const vendorLength = tagsComplete ? tagsFraming.vendorLength() : undefined;
+  const vendorBytes = tagsComplete ? tagsFraming.vendor() : undefined;
+  if (
+    vendorLength !== undefined &&
+    vendorLength > MAX_VENDOR_BYTES &&
+    tagsMissing !== OPUS_TAGS_FIELD_NAMES.vendor
+  )
+    limitations.push(
+      `The OpusTags vendor string declares ${String(vendorLength)} bytes, above the ${String(MAX_VENDOR_BYTES)}-byte vendor fact bound; the vendor fact was omitted and its bytes stay in the comment page regions.`,
+    );
+  else if (vendorBytes !== undefined) {
+    vendor = decodeUtf8PreservingBomOrNull(vendorBytes);
+    if (vendor === null)
       limitations.push(
-        "The OpusTags packet ends before its vendor length; the vendor was not read.",
+        "The OpusTags vendor string is not valid UTF-8, which RFC 7845 requires; the vendor fact was omitted.",
       );
-    else {
-      const vendorLength = new BinaryReader(tagsPrefix, true, "ogg-opus").u32(
-        8,
-      );
-      if (vendorLength > MAX_VENDOR_BYTES)
-        limitations.push(
-          `The OpusTags vendor string declares ${String(vendorLength)} bytes, above the ${String(MAX_VENDOR_BYTES)}-byte vendor fact bound; the vendor fact was omitted and its bytes stay in the comment page regions.`,
-        );
-      else if (tagsPrefix.length < 12 + vendorLength)
-        limitations.push(
-          `The OpusTags vendor string declares ${String(vendorLength)} bytes, but only ${String(tagsPrefix.length - 12)} were examined; the vendor was not read.`,
-        );
-      else {
-        vendor = decodeUtf8PreservingBomOrNull(
-          tagsPrefix.subarray(12, 12 + vendorLength),
-        );
-        if (vendor === null)
-          limitations.push(
-            "The OpusTags vendor string is not valid UTF-8, which RFC 7845 requires; the vendor fact was omitted.",
-          );
-      }
-    }
   }
 
   const pageEnd = at;
@@ -517,6 +594,10 @@ export const oggOpusLayout = async (
     limitations.push(
       `OpusTags still continues at offset ${String(pageEnd)}; later bytes were not classified as audio.`,
     );
+  } else if (tagsMissing !== undefined && lastTagsPage !== undefined) {
+    limitations.push(
+      `The OpusTags packet ends at offset ${String(lastTagsPage.packetOffset + lastTagsPage.packetLength)} before its ${tagsMissing}; later bytes were not classified as audio.`,
+    );
   } else if (tagsComplete && !brokenHeader && pageEnd < fileSize) {
     const length = fileSize - pageEnd;
     const index = serials.length;
@@ -525,7 +606,7 @@ export const oggOpusLayout = async (
   }
   const fitted = fitRegions("ogg-opus", regions, fileSize, declaredEnd);
   const extent =
-    truncated || fitted.extent === "truncated"
+    truncated || tagsMissing !== undefined || fitted.extent === "truncated"
       ? "truncated"
       : fitted.extent === "trailing-bytes" ||
           (lastCommentPage !== undefined && !tagsComplete)
@@ -619,6 +700,12 @@ export const riffXma2Layout = async (
     throw malformed("riff-xma2", "WAVE form type is missing", 8);
 
   const declaredEnd = 8 + riffDeclaredSize;
+  if (fileSize < 20 && declaredEnd >= 20)
+    throw truncatedInput("riff-xma2", "WAVE fmt chunk header is cut off", {
+      offset: 12,
+      field: "fmt chunk header",
+      extent: { availableBytes: fileSize - 12, requiredBytes: 8 },
+    });
   const containerEnd = Math.min(fileSize, declaredEnd);
   const chunks: RiffXma2Metadata["chunks"] = [];
   const regions: MediaAssetRegion[] = [];

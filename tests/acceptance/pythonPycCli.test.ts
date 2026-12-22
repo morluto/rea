@@ -1,3 +1,4 @@
+import { expectCliMcpEvidenceParity } from "../fixtures/cliMcpEvidenceParity.js";
 import { createHash } from "node:crypto";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -6,6 +7,7 @@ import { pythonPycSchema } from "../../src/domain/python/pythonPyc.js";
 import { toolContract } from "../../src/contracts/toolContracts.js";
 import {
   marshalCode,
+  marshalInt32,
   marshalUnicode,
   pythonPycFixture,
   pythonPycHeader,
@@ -15,6 +17,8 @@ import {
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { pythonPycEqualityGolden } from "../fixtures/python-pyc-equality/golden.js";
+
+// distinct-adapter: CLI resolves relative inputs and exposes parser controls. MCP checks advertised schemas, malformed integers and historical field validation.
 
 const completePycEvidenceSchema = toolContract(
   "inspect_python_pyc",
@@ -463,40 +467,62 @@ cliTest(
 );
 
 cliTest(
-  "resolves a relative pyc path against the working directory",
+  "preserves signed constants across relative CLI paths and absolute stdio MCP paths",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-python-pyc-cli-rel-");
-    const path = join(root, "sample.pyc");
-    const bytes = pythonPycWithCode(3394, "py37", {
-      flags: 0,
-      consts: [
-        ...signedInt64Constants(),
-        Buffer.from([0x69, 0xd6, 0xff, 0xff, 0xff]),
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
+    for (const [version, bytes] of [
+      [
+        "3.7",
+        pythonPycWithCode(3394, "py37", {
+          flags: 0,
+          consts: [
+            ...signedInt64Constants(),
+            Buffer.from([0x69, 0xd6, 0xff, 0xff, 0xff]),
+          ],
+        }),
       ],
-    });
-    await writeFile(path, bytes);
-    const result = await cli.run({
-      arguments: ["inspect-python-pyc", "sample.pyc", "--json"],
-      cwd: root,
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = completePycEvidenceSchema.parse(result.json);
-    expect(evidence.normalized_result.header.python_version).toBe("3.7");
-    expect(evidence.subject?.local_path).toBe(path);
-    expect(evidence.normalized_result.artifact).toMatchObject({
-      path,
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-    });
-    expect(evidence.normalized_result.code_objects[0]).toMatchObject({
-      flags: 0,
-      consts: [
-        { kind: "int", bits: 6, value: "42" },
-        { kind: "int", bits: 1, value: "-1" },
-        { kind: "int", bits: 64, value: "-9223372036854775808" },
-        { kind: "int", bits: 63, value: "9223372036854775807" },
-        { kind: "int", bits: 6, value: "-42" },
+      [
+        "3.12",
+        pythonPycWithCode(3531, "py311", {
+          consts: [...signedInt64Constants(), marshalInt32(-42)],
+        }),
       ],
-    });
+    ] as const) {
+      const path = join(root, version + ".pyc");
+      await writeFile(path, bytes);
+      const result = await cli.run({
+        arguments: ["inspect-python-pyc", version + ".pyc", "--json"],
+        cwd: root,
+      });
+      expect(result.exitCode, result.stderr).toBe(0);
+      const evidence = completePycEvidenceSchema.parse(result.json);
+      expect(evidence.normalized_result.header.python_version).toBe(version);
+      const response = await call("inspect_python_pyc", { path });
+      expect(response.isError).not.toBe(true);
+      completePycEvidenceSchema.parse(response.structuredContent);
+      expectCliMcpEvidenceParity(
+        result.json,
+        response.structuredContent,
+        version + ".pyc",
+      );
+      expect(evidence.subject?.local_path).toBe(path);
+      expect(evidence.normalized_result.artifact).toMatchObject({
+        path,
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+      });
+      expect(evidence.normalized_result.code_objects[0]).toMatchObject({
+        ...(version === "3.7" ? { flags: 0 } : {}),
+        consts: [
+          { kind: "int", bits: 6, value: "42" },
+          { kind: "int", bits: 1, value: "-1" },
+          { kind: "int", bits: 64, value: "-9223372036854775808" },
+          { kind: "int", bits: 63, value: "9223372036854775807" },
+          { kind: "int", bits: 6, value: "-42" },
+        ],
+      });
+    }
   },
 );
 
@@ -534,7 +560,12 @@ cliTest(
       code: "unsupported_target",
       details: {
         operation: "inspect_python_pyc",
-        failure_kind: "malformed",
+        failure_kind: "truncated",
+        format: "python-pyc",
+        offset: 0,
+        field: "header",
+        available_bytes: 8,
+        required_bytes: 16,
         reason: expect.stringContaining("shorter than a 16-byte CPython"),
       },
     });

@@ -27,7 +27,6 @@ import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { redactExplicitFailure } from "../domain/explicitSensitiveFailure.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { EvidenceFileError } from "../domain/evidenceErrors.js";
-import type { RetentionStop } from "./cliEvidenceRetention.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import {
   cliEvidenceDeliveryInputError,
@@ -121,6 +120,9 @@ export const deliverCliAnalysisEvidence = async (
     signal,
     detail,
     evidenceOutput,
+    ...(input.rerunRecoversResult === undefined
+      ? {}
+      : { rerunRecoversResult: input.rerunRecoversResult }),
     ...(input.callerInputPath === undefined
       ? {}
       : { callerInputPath: input.callerInputPath }),
@@ -158,7 +160,7 @@ export const publishCliAnalysisEvidence = async (
   result: AnalysisResultWithSources<Evidence, JsonValue>,
   input: CliEvidencePublication,
 ): Promise<JsonValue> => {
-  const { detail, evidenceOutput } = input;
+  const { evidenceOutput } = input;
   const capturedSources = [
     ...(input.sourceEvidence ?? []),
     ...(result.sourceEvidence ?? []),
@@ -209,6 +211,13 @@ export const publishCliAnalysisEvidence = async (
   );
   if (!published.ok) {
     const failure = projectFailure(published.error.error);
+    if (published.error.viewRefused === true)
+      return publishRefusedViewParent(
+        failure,
+        complete,
+        evidenceOutput,
+        closureInput,
+      );
     return published.error.committed
       ? failure
       : withUndeliveredSourceClosure(failure, closureInput);
@@ -249,20 +258,16 @@ const deliverRetainedSummary = async (
   );
   if (retained?.ok === false && retained.error.reportError !== undefined)
     return projectFailure(retained.error.reportError);
-  if (retained?.ok !== true && input.rerunRecoversResult === false)
-    return complete;
-  return retained?.ok === true
-    ? budgetedSummaryAnswer(
-        { summary, evidence_bundle: retained.value.receipt },
-        (withheld) => cacheFileDelivery(overBudget, retained.value, withheld),
-      )
+  if (retained?.ok === true)
+    return budgetedSummaryAnswer(
+      { summary, evidence_bundle: retained.value.receipt },
+      (withheld) => cacheFileDelivery(overBudget, retained.value, withheld),
+    );
+  const recovery = rerunRecovery(input, retained?.error.reason);
+  return recovery === undefined
+    ? complete
     : budgetedSummaryAnswer({ summary }, (withheld) =>
-        notRetainedDelivery(
-          overBudget,
-          retained?.error.reason,
-          input,
-          withheld,
-        ),
+        overBudget(recovery, withheld),
       );
 };
 
@@ -300,23 +305,21 @@ const cacheFileDelivery = (
     withheld,
   );
 
-const notRetainedDelivery = (
-  overBudget: OverBudgetDelivery,
+const rerunRecovery = (
+  input: Pick<
+    CliEvidencePublication,
+    "rerunRecoversResult" | "sensitiveValues"
+  >,
   reason: string | undefined,
-  input: Pick<CliEvidencePublication, "sensitiveValues">,
-  withheld = false,
-): AgentBudgetDelivery =>
-  overBudget(
-    {
-      kind: "not-retained",
-      ...(reason === undefined
-        ? {}
-        : {
-            reason: redactExplicitText(reason, input.sensitiveValues ?? []),
-          }),
-    },
-    withheld,
-  );
+): AgentBudgetRecovery | undefined => {
+  if (input.rerunRecoversResult === false) return undefined;
+  return {
+    kind: "not-retained",
+    ...(reason === undefined
+      ? {}
+      : { reason: redactExplicitText(reason, input.sensitiveValues ?? []) }),
+  };
+};
 
 const retainOverBudgetEvidence = async (
   complete: Evidence,
@@ -600,14 +603,14 @@ const budgetFailurePartialEvidence = async (
       },
     };
   }
+  const recovery = rerunRecovery(input, retained?.error.reason);
+  if (recovery === undefined) return failure;
   return {
     ...found.failure,
     details: {
       ...details,
       partial_observation: summary,
-      [PARTIAL_OBSERVATION_DELIVERY]: deliveryJson(
-        notRetainedDelivery(overBudget, retained?.error.reason, input),
-      ),
+      [PARTIAL_OBSERVATION_DELIVERY]: deliveryJson(overBudget(recovery)),
     },
   };
 };
@@ -699,9 +702,9 @@ const retainOverBudgetFailure = async (
 const overBudgetSummary = async (
   complete: Evidence,
 ): Promise<Evidence | undefined> => {
-  const { summarizeOverBudgetEvidence } =
-    await import("../application/analysisView/AnalysisViewService.js");
-  const summary = summarizeOverBudgetEvidence(complete);
+  const { summarizeDeliveredEvidence } =
+    await import("../application/analysisView/DeliveredAnalysisView.js");
+  const summary = await summarizeDeliveredEvidence(complete);
   if (!summary.ok) return undefined;
   return complete.caller_input_path !== undefined ||
     complete.caller_input_paths !== undefined
@@ -725,6 +728,7 @@ interface CliEvidencePublicationFailure {
   readonly error: AnalysisError;
   readonly committed: boolean;
   readonly delivered?: Evidence;
+  readonly viewRefused?: true;
 }
 
 const prepareDeliveredEvidence = async (
@@ -732,27 +736,26 @@ const prepareDeliveredEvidence = async (
   input: CliEvidencePublication,
   budgeted?: Evidence,
 ): Promise<Result<PreparedCliEvidence, CliEvidencePublicationFailure>> => {
-  const summarized = input.detail === "summary" || budgeted !== undefined;
-  const delivered =
+  const explicitView =
     input.detail === "summary"
-      ? (
-          await import("../application/analysisView/AnalysisViewService.js")
-        ).inspectAnalysisViewValidated(
-          {
-            source: { kind: "inline", evidence: complete },
-            view: input.view ?? { kind: "summary" },
-          },
-          undefined,
+      ? await import("../application/analysisView/DeliveredAnalysisView.js")
+      : undefined;
+  const delivered =
+    explicitView === undefined
+      ? ok(budgeted ?? complete)
+      : await explicitView.inspectDeliveredView(
+          complete,
+          input.view ?? { kind: "summary" },
           cliPublicationInvocation().agentBudgetSeed,
-        )
-      : ok(budgeted ?? complete);
+        );
   if (!delivered.ok)
     return err({
       error: delivered.error.retainPartialObservation(complete),
       committed: false,
+      viewRefused: true,
     });
   const selected =
-    input.detail === "summary" &&
+    explicitView !== undefined &&
     (complete.caller_input_path !== undefined ||
       complete.caller_input_paths !== undefined)
       ? withEvidenceCallerInputPath(
@@ -788,7 +791,7 @@ const prepareDeliveredEvidence = async (
     complete,
     delivered: selected,
     bundle,
-    summarized,
+    summarized: explicitView !== undefined || budgeted !== undefined,
     budgeted: budgeted !== undefined,
   });
 };
@@ -945,6 +948,69 @@ const publishFailurePartialEvidence = async (
         ? {}
         : { [PARTIAL_OBSERVATION_DELIVERY]: delivery }),
       diagnostics: { ...diagnostics, evidence_bundle: published.value.receipt },
+    },
+  };
+};
+
+const publishRefusedViewParent = async (
+  failure: JsonValue,
+  parent: Evidence,
+  evidenceOutput: string,
+  input: CliEvidencePublication,
+): Promise<JsonValue> => {
+  const reported =
+    isRecord(failure) && isRecord(failure.details)
+      ? failure.details.reported_limits
+      : undefined;
+  if (!isRecord(reported)) return withUndeliveredSourceClosure(failure, input);
+  const { evidence_reference: reference, ...limits } = reported;
+  if (
+    !isRecord(reference) ||
+    reference.kind !== "retained-evidence" ||
+    reference.evidence_id !== parent.evidence_id
+  )
+    return withUndeliveredSourceClosure(failure, input);
+
+  const { view: _view, ...publication } = input;
+  const result = await publishFailurePartialEvidence(failure, evidenceOutput, {
+    ...publication,
+    detail: "complete",
+  });
+  if (!isRecord(result) || !isRecord(result.details)) return result;
+
+  const { partial_observation: inline, ...details } = result.details;
+  const receipt = isRecord(details.diagnostics)
+    ? details.diagnostics.evidence_bundle
+    : undefined;
+  const path = isRecord(receipt) ? receipt.path : undefined;
+  const source =
+    typeof path === "string"
+      ? { kind: "evidence-file", path, evidence_id: parent.evidence_id }
+      : undefined;
+  const recovery =
+    source === undefined
+      ? "Use details.partial_observation as the evidence in an inline source."
+      : "Use details.reported_limits.evidence_reference as the source.";
+  const { remediation } = result;
+  return {
+    ...result,
+    ...(isRecord(remediation) && typeof remediation.action === "string"
+      ? {
+          remediation: {
+            ...remediation,
+            action: `${remediation.action} ${recovery}`,
+          },
+        }
+      : {}),
+    details: {
+      ...details,
+      ...(source === undefined && inline !== undefined
+        ? { partial_observation: inline }
+        : {}),
+      reported_limits:
+        source === undefined
+          ? limits
+          : { ...limits, evidence_reference: source },
     },
   };
 };

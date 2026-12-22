@@ -1,6 +1,7 @@
 import { buffer } from "node:stream/consumers";
 import { expect, it } from "vitest";
 import { collectEntriesWithCoverage } from "../../tests/fixtures/artifactEntries.js";
+import { inventoryArtifact } from "../../tests/fixtures/artifactInventory.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
 import {
@@ -504,6 +505,23 @@ it("preserves earlier entries when a later member is truncated", async () => {
   ]);
 });
 
+it("reports a cut BSD name as invalid instead of over the name limit", async () => {
+  const result = await inspect(
+    arFile(arMember("first.o/", "ok"), arMember("#1/6", "x", 7)),
+    { ...DEFAULT_AR_READER_LIMITS, name_bytes: 5 },
+  );
+  expect(result.failure).toBeUndefined();
+  expect([...result.contents]).toEqual([["first.o", "ok"]]);
+  expect(result.coverage).toMatchObject([
+    {
+      status: "unknown",
+      limitations: [
+        expect.stringContaining("Invalid or unsupported BSD ar name"),
+      ],
+    },
+  ]);
+});
+
 it("keeps thin external paths as declarations without opening their files", async () => {
   const result = await inspect(
     Buffer.concat([
@@ -757,4 +775,56 @@ it("inventories GNU long names containing a newline and reads their payloads", a
     [second, "control"],
   ]);
   expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+});
+
+it("reports a member header cut short after the magic as truncated", async () => {
+  const result = await inspect(arFile(Buffer.from("cut.o/")));
+  expect(result.entries).toEqual([]);
+  expect(result.failure).toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      format: "ar",
+      offset: AR_MAGIC.length,
+      field: "header",
+      extent: { availableBytes: 6, requiredBytes: 60 },
+    },
+  });
+});
+
+it("retains readable members and inventory facts before a truncated ar header", async () => {
+  const member = arMember("first.o/", "ok");
+  const result = await inspect(arFile(member, Buffer.from("cut.o/")));
+  const failure = {
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      format: "ar",
+      offset: AR_MAGIC.length + member.length,
+      field: "header",
+      extent: { availableBytes: 6, requiredBytes: 60 },
+    },
+  };
+  expect([...result.contents]).toEqual([["first.o", "ok"]]);
+  expect(result.coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [expect.stringContaining("needs 60 bytes")],
+    },
+  ]);
+  const metadata = { kind: "ar", archive_kind: "regular", symbol_tables: 0 };
+  expect(result.metadata).toEqual(metadata);
+  expect(result.failure).toMatchObject(failure);
+  await expect(inventoryArtifact(result.path)).rejects.toMatchObject({
+    ...failure,
+    partialObservation: {
+      normalized_result: {
+        coverage: { scope: "container-entries", status: "unknown" },
+        occurrences: expect.arrayContaining([
+          expect.objectContaining({ format_metadata: metadata }),
+          expect.objectContaining({ logical_path: "first.o" }),
+        ]),
+      },
+    },
+  });
 });

@@ -25,6 +25,7 @@ import {
 import { buildManagedPeFixture } from "../../../src/dotnet/ManagedPe.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
+// distinct-adapter: CLI checks durable summary/paging help, ldtoken MemberRef classification, complete member Evidence after process exit and target removal, and summary refusal without a durable destination. MCP boundary checks oversized retained user strings, full paging after file removal and unknown collections.
 
 const memberSummaryArguments = (path: string, destination: string) => [
   "inspect-managed-members",

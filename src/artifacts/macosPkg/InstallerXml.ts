@@ -191,10 +191,20 @@ export const parseDistributionXml = (
       retained + choices.length + 1,
     );
   retained += choices.length;
-  const osVersionElements = childElements(
-    childElement(installer, "allowed-os-versions") ?? installer,
-    "os-version",
-  );
+  const volumeCheck = childElement(installer, "volume-check");
+  const volumeCheckOsVersions =
+    volumeCheck === undefined
+      ? undefined
+      : childElement(volumeCheck, "allowed-os-versions");
+  const osVersionElements = [
+    ...childElements(
+      childElement(installer, "allowed-os-versions") ?? installer,
+      "os-version",
+    ),
+    ...(volumeCheckOsVersions === undefined
+      ? []
+      : childElements(volumeCheckOsVersions, "os-version")),
+  ];
   if (retained + osVersionElements.length > remainingRecords)
     return metadataRecordLimit(
       "Distribution",
@@ -218,9 +228,7 @@ export const parseDistributionXml = (
     installation_check_script_bytes: scriptLength(
       childElement(installer, "installation-check"),
     ),
-    volume_check_script_bytes: scriptLength(
-      childElement(installer, "volume-check"),
-    ),
+    volume_check_script_bytes: scriptLength(volumeCheck),
   });
 };
 

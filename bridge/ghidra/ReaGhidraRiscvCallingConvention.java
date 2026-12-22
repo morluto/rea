@@ -65,15 +65,6 @@ import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 import org.xml.sax.InputSource;
 
-/**
- * Apply the committed RISC-V calling-convention policy after analysis. Ghidra's generic RV32
- * compiler specification models ilp32d. Each policy derives a program-specific prototype from the
- * program's own default prototype, as its {@link Policy} row and docs/providers/ghidra-riscv.md state. The
- * script installs the prototype as a specification extension and assigns it, with dynamic
- * storage, to every non-thunk function, external function and function definition. A policy
- * whose prototype splits structures between register files also compares every signature with
- * the psABI and refuses an image whose signatures the prototype misplaces.
- */
 public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
   static final String REPORT_KEY = "REA RISC-V calling convention";
   private static final Pattern FLOAT_REGISTER = Pattern.compile("f[ast]\\d+");
@@ -81,17 +72,6 @@ public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
   private static final int REFUSAL_EXAMPLES = 8;
   private static final int REFUSAL_EXAMPLE_LENGTH = 160;
 
-  /**
-   * What a policy changes in the default ilp32d prototype. Every policy also passes values of 9
-   * bytes or more, such as {@code long double}, by reference.
-   *
-   * @param floatEntryBytes the largest value a floating-point register may pass or return; 0
-   *     removes those entries and every rule that assigns floating-point storage
-   * @param preservesFloatRegisters whether fs0-fs11 stay preserved across calls
-   * @param splitsStructures whether a structure of up to 8 bytes takes Ghidra's dual-class join,
-   *     a float register for each 4-byte part that holds one float and an integer register for
-   *     each other part; the script then refuses signatures that join misplaces
-   */
   private record Policy(
       String id,
       String prototype,
@@ -494,15 +474,6 @@ public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
         || erasedUnions.computeIfAbsent(type, this::mayBeTransparentUnion);
   }
 
-  /**
-   * Whether a union parameter may be a transparent union that takes a float register. A
-   * transparent union passes as its first member, but DWARF does not record the attribute, so
-   * Ghidra and the psABI class both see an ordinary union in integer registers. Clang 19 passes
-   * one whose first member is {@code struct { float f; }} in fa0. Clang ignores the attribute
-   * when the first member is a floating-point type or when another member differs from it in
-   * size or alignment; such unions are ordinary. GCC 14 ignores it whenever the first member
-   * would take a float register, so this also refuses some GCC images that are placed right.
-   */
   private boolean mayBeTransparentUnion(DataType type) {
     if (!(strip(type) instanceof Union union) || union.getNumComponents() == 0) return false;
     DataType first = union.getComponent(0).getDataType();
@@ -604,18 +575,6 @@ public final class ReaGhidraRiscvCallingConvention extends GhidraScript {
     return result;
   }
 
-  /**
-   * Collect the psABI's flattened fields, true for a float of at most 32 bits. False when a
-   * field makes the value use the integer convention: a union, a pointer, a value or bit-field
-   * over 32 bits, a third field, a nonzero array of elements without fields, such as C++ empty
-   * classes, which GCC and Clang do not ignore, or a trailing array without elements. Ghidra
-   * imports a flexible array member, which uses the integer convention, and a trailing `[0]`,
-   * which is ignored, alike, so both are treated as the flexible array and fail closed. Either
-   * can start inside the structure's padding, so the position among the members decides. Other
-   * empty members, zero-length arrays and zero-width bit-fields are ignored. Each field records
-   * its first bit within the outer value, starting from {@code bit}: a C++ empty member is
-   * ignored as a field but keeps its byte, so the next field starts after it.
-   */
   private static boolean flatten(DataType type, long bit, List<Field> fields) {
     type = strip(type);
     if (type instanceof Structure structure) {

@@ -18,6 +18,20 @@ import { firmwareFixture } from "../fixtures/firmware/provider.js";
 const test = it.skipIf(process.platform !== "linux" || process.arch !== "x64");
 afterEach(() => vi.restoreAllMocks());
 
+const isLimiterProbe = (
+  fixture: Awaited<ReturnType<typeof firmwareFixture>>,
+  supervisor: ProviderProcessSupervisor,
+): boolean => {
+  const launch = fixture.launches.find(
+    (candidate) => candidate.pid === supervisor.launch.process.pid,
+  );
+  return (
+    launch !== undefined &&
+    launch.args.length === 1 &&
+    ["--version", "--help"].includes(launch.args[0] ?? "")
+  );
+};
+
 test("preserves an already aborted caller reason without launching firmware work", async () => {
   const fixture = await firmwareFixture();
   const reason = { stop: "before admission" };
@@ -275,13 +289,15 @@ test("uses a selected analysis deadline above the default inside an owned comman
   expect(result.value.normalized_result).toMatchObject({
     analysis_timeout_ms: 2 * DEFAULT_FIRMWARE_ANALYSIS_TIMEOUT_MS,
   });
-  expect(fixture.launches).toHaveLength(2);
+  expect(fixture.launches).toHaveLength(4);
   expect(
-    fixture.launches.every((launch) =>
-      launch.args.includes(
-        `--cpu=${String(FIRMWARE_LIMITS.cpuSeconds)}:${String(FIRMWARE_LIMITS.cpuSeconds)}`,
+    fixture.launches
+      .filter((launch) => launch.args.length > 1)
+      .every((launch) =>
+        launch.args.includes(
+          `--cpu=${String(FIRMWARE_LIMITS.cpuSeconds)}:${String(FIRMWARE_LIMITS.cpuSeconds)}`,
+        ),
       ),
-    ),
   ).toBe(true);
   await fixture.close();
   await expectProviderLaunchCleanup(fixture.launches);
@@ -306,7 +322,7 @@ test.each([false, true])(
         ...args
       ) {
         const closed = await wait.apply(this, args);
-        if (closed)
+        if (closed && !isLimiterProbe(fixture, this))
           analysis.abort(
             new DOMException("controlled analysis expiry", "TimeoutError"),
           );
@@ -389,6 +405,7 @@ test.each(["analysis", "clock", "caller", "prior-failure"] as const)(
         ...args
       ) {
         const stopped = await stop.apply(this, args);
+        if (isLimiterProbe(fixture, this)) return stopped;
         if (interruption === "clock") advance(54_322);
         else if (interruption === "caller") caller.abort(reason);
         else
@@ -397,11 +414,23 @@ test.each(["analysis", "clock", "caller", "prior-failure"] as const)(
           );
         return stopped;
       });
-    if (interruption === "prior-failure")
+    if (interruption === "prior-failure") {
+      const wait = ProviderProcessSupervisor.prototype.waitForOutputClose;
+      let rejected = false;
       vi.spyOn(
         ProviderProcessSupervisor.prototype,
         "waitForOutputClose",
-      ).mockRejectedValueOnce(original);
+      ).mockImplementation(async function (
+        this: ProviderProcessSupervisor,
+        ...args
+      ) {
+        if (!rejected && !isLimiterProbe(fixture, this)) {
+          rejected = true;
+          throw original;
+        }
+        return wait.apply(this, args);
+      });
+    }
     const result = await fixture.service.execute(
       "inspect_firmware_regions",
       {

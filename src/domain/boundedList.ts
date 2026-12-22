@@ -10,16 +10,21 @@ export const boundedList = <T>(
   items: readonly T[],
   maximum: number,
   omitted = 0,
-): BoundedList<T> => ({
-  items: items.slice(0, maximum),
-  omitted: omitted + Math.max(0, items.length - maximum),
-});
+): BoundedList<T> => {
+  const maximumItems = Number.isNaN(maximum) ? 0 : Math.max(0, maximum);
+  const retained = items.slice(0, maximumItems);
+  return {
+    items: retained,
+    omitted: omitted + (items.length - retained.length),
+  };
+};
 
 export const byteBoundedMappedList = <Input, Output>(
   items: readonly Input[],
   maximumBytes: number,
   project: (item: Input) => Output,
 ): { items: Output[]; omitted: number } => {
+  if (Number.isNaN(maximumBytes)) return { items: [], omitted: items.length };
   let bytes = 2;
   const kept: Output[] = [];
   for (const input of items) {
@@ -47,7 +52,7 @@ export class BoundedListCollector<T> {
   constructor(readonly maximum: number) {}
 
   push(item: T): void {
-    if (this.#items.length < this.maximum) this.#items.push(item);
+    if (this.#items.length + 1 <= this.maximum) this.#items.push(item);
     else this.#omitted += 1;
   }
 

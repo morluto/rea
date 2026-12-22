@@ -318,6 +318,23 @@ it("refuses a truncated header with the format and extent", async () => {
   });
 });
 
+it("reports a resource payload cut before the declared section end as truncated", async () => {
+  const bytes = mqlProgram({
+    resources: [{ name: "a", payload: Buffer.alloc(16, 1) }],
+  });
+  const cut = bytes.subarray(0, bytes.length - 8);
+  await expect(inspectProgram(cut)).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      format: "mql-program",
+      offset: 0x1c,
+      field: "resource_section",
+      extent: { availableBytes: cut.length, requiredBytes: bytes.length },
+    },
+  });
+});
+
 it("charges every resource record that shares one payload against expanded_bytes", async () => {
   const bytes = mqlProgram({
     resources: ["a", "b", "c"].map((name) => ({

@@ -23,7 +23,7 @@ import {
 import { err, ok } from "../../domain/result.js";
 import { BINARY_HARDENING_PROVIDER } from "../../domain/investigationProviders.js";
 import {
-  hasElfMagic,
+  claimsElfImage,
   BinaryResourceFailure,
 } from "../../domain/binaryContainer.js";
 import { readElfHardeningFromHandle } from "./ElfHardening.js";
@@ -77,7 +77,7 @@ export class BinaryHardeningProvider implements BinaryHardeningPort {
               sha256: handle.sha256,
               bytes: handle.size,
             };
-            if (hasElfMagic(handle.prefix))
+            if (claimsElfImage(handle.prefix, handle.size))
               return {
                 artifact,
                 format: "elf" as const,

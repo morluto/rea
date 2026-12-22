@@ -37,10 +37,14 @@ export const detectAvrSlotLayout = (
     if (isAvrJmpPrefix(evenHw)) {
       return { slotBytes: 4, inspectedBytes: furthestByte };
     }
+    if (!isAvrRjmp(evenHw) && !isAvrReti(evenHw) && !isErasedHalfword(evenHw)) {
+      break;
+    }
     if (off + 4 <= scanLimit) {
       const oddHw = readUint16At(tableBytes, off + 2, true);
       furthestByte = Math.max(furthestByte, off + 4);
       if (!isErasedHalfword(oddHw)) {
+        if (off !== 0 || !(isAvrRjmp(oddHw) || isAvrReti(oddHw))) break;
         return { slotBytes: 2, inspectedBytes: furthestByte };
       }
     }
@@ -124,8 +128,6 @@ const decodeOneAvrRjmpSlot = (options: {
 
 export interface DecodedAvrVectorSlots {
   readonly slotBytes: 2 | 4 | null;
-  readonly addressableEntries: number;
-  readonly widthAmbiguous: boolean;
   readonly slots: AvrVectorSlot[];
   readonly activeTargets: readonly {
     readonly slotIndex: number;
@@ -139,7 +141,7 @@ export interface DecodedAvrVectorSlots {
 export const decodeAvrVectorSlots = (options: {
   readonly tableBytes: Buffer;
   readonly vectorTableOffset: number;
-  readonly baseAddress: number;
+  readonly tableAddress: number;
   readonly maxEntries: number;
   readonly explicitSlotBytes?: 2 | 4;
   readonly svdMap: ReadonlyMap<number, SvdIrqLookupEntry>;
@@ -148,13 +150,12 @@ export const decodeAvrVectorSlots = (options: {
   const {
     tableBytes,
     vectorTableOffset,
-    baseAddress,
+    tableAddress,
     maxEntries,
     explicitSlotBytes,
     svdMap,
     anomalies,
   } = options;
-  const tableAddress = baseAddress + vectorTableOffset;
   const detection =
     explicitSlotBytes !== undefined
       ? { slotBytes: explicitSlotBytes, inspectedBytes: 0 }
@@ -166,11 +167,7 @@ export const decodeAvrVectorSlots = (options: {
   const activeIrqs: number[] = [];
 
   if (slotBytes === null) {
-    if (
-      tableBytes.length >= 2 &&
-      maxEntries >= 1 &&
-      tableAddress < AVR_PROGRAM_SPACE_END_BYTES
-    ) {
+    if (tableBytes.length >= 2 && maxEntries >= 1) {
       const hw0 = readUint16At(tableBytes, 0, true);
       const rawWords = [hex16(hw0)];
       const erased = isErasedHalfword(hw0);
@@ -204,14 +201,9 @@ export const decodeAvrVectorSlots = (options: {
         });
       }
     }
-    anomalies.push(
-      "AVR vector slot width (2 vs 4 bytes) is ambiguous because observed bytes contain neither a 32-bit JMP nor a non-erased odd halfword; pass avr_slot_bytes (2 or 4) to decode interrupt vectors past RESET.",
-    );
     const decodedSlotBytes = slots.length * 2;
     return {
       slotBytes: null,
-      addressableEntries: slots.length,
-      widthAmbiguous: true,
       slots,
       activeTargets,
       activeIrqs,
@@ -220,14 +212,9 @@ export const decodeAvrVectorSlots = (options: {
     };
   }
 
-  const addressableEntries =
-    tableAddress >= AVR_PROGRAM_SPACE_END_BYTES
-      ? 0
-      : Math.floor((AVR_PROGRAM_SPACE_END_BYTES - tableAddress) / slotBytes);
   const entryCount = Math.min(
     maxEntries,
     Math.floor(tableBytes.length / slotBytes),
-    addressableEntries,
   );
 
   for (let i = 0; i < entryCount; i += 1) {
@@ -331,8 +318,6 @@ export const decodeAvrVectorSlots = (options: {
   const decodedSlotBytes = entryCount * slotBytes;
   return {
     slotBytes,
-    addressableEntries,
-    widthAmbiguous: false,
     slots,
     activeTargets,
     activeIrqs,

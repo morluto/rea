@@ -21,7 +21,10 @@ import {
 } from "../config/ghidraCheckpointSaveWait.js";
 import { z } from "zod";
 import { analysisClientFailureForOperation } from "../providers/AnalysisClientFailure.js";
-import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
+import {
+  analysisErrorWithCleanupDependencies,
+  analysisErrorWithCleanupFailure,
+} from "../domain/analysisErrorCleanup.js";
 import { artifactFilePrimaryFacts } from "../resources/index.js";
 import { GhidraAdmissionError } from "./GhidraAdmissionError.js";
 import { GhidraRemoteError } from "./protocol.js";
@@ -42,7 +45,6 @@ import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
   AnalysisTimeoutError,
-  reattributedResourceConstraint,
   cancelledBy,
   carriedReason,
 } from "../domain/analysisErrorCore.js";
@@ -70,7 +72,17 @@ import {
 import type { GhidraSessionSource } from "./GhidraProviderCapabilities.js";
 import {
   GHIDRA_STARTUP_DEADLINE_ELAPSED,
+  isGhidraAnalysisTimeoutFailure,
+  isGhidraAdmissionFailure,
+  isGhidraCancelledFailure,
+  isGhidraCheckpointFailure,
   isGhidraInputFailureCode,
+  isGhidraProcessFailure,
+  isGhidraProcessOrProtocolFailure,
+  isGhidraProtocolFailure,
+  isGhidraRemoteFailure,
+  isGhidraStartFailure,
+  isGhidraTimeoutFailure,
   isGhidraTypeEditRefusalCode,
   isGhidraCParserLimitCode,
   isGhidraRemoteCancellation,
@@ -142,13 +154,26 @@ export const projectSessionError = (
     request,
     entryHint,
   );
+  if (failure.partialObservation !== undefined)
+    primary.retainPartialObservation(failure.partialObservation);
+  if (failure.capturedOutput !== undefined)
+    primary.retainCapturedOutput(failure.capturedOutput);
+  const closeFailure = failure.cleanupFailure;
+  const cleanupOwner = failure.cleanupIncomplete ? failure : closeFailure;
   const projected =
-    failure.cleanupFailure === undefined
+    cleanupOwner === undefined
       ? primary
       : analysisErrorWithCleanupDependencies(
           primary,
-          failure.cleanupFailure,
+          cleanupOwner,
           operation,
+          (primary, cleanup) =>
+            analysisErrorWithCleanupFailure(
+              primary,
+              cleanup,
+              operation,
+              closeFailure?.cleanupIncomplete ? closeFailure : cleanup,
+            ),
         );
   for (const secondary of failure.secondaryFailures)
     projected.retainSecondaryFailure(secondary);
@@ -172,7 +197,7 @@ const projectPrimarySessionError = (
   };
   if (failure.configurationFailure !== undefined)
     return failure.configurationFailure;
-  if (failure.kind === "checkpoint") {
+  if (isGhidraCheckpointFailure(failure)) {
     if (failure.cause instanceof GhidraCheckpointBusyError)
       return new AnalysisCapabilityUnavailableError(
         "ghidra",
@@ -233,33 +258,20 @@ const projectPrimarySessionError = (
   const { cause: physicalCause, origin } = artifactFilePrimaryFacts(
     failure.cause,
   );
-  // A client-side ceiling refusal travels as the cause; re-attribute it to this
-  // operation so callers see a typed resource constraint rather than a generic
-  // session failure, matching how Hopper and Cutter report the same ceiling.
-  if (physicalCause instanceof AnalysisResourceConstraintError)
-    return reattributedResourceConstraint(operation, physicalCause, context);
   if (
-    origin === "owned-or-classified" &&
-    physicalCause instanceof AnalysisAccessDeniedError
+    physicalCause instanceof AnalysisResourceConstraintError ||
+    (origin === "owned-or-classified" &&
+      (physicalCause instanceof AnalysisAccessDeniedError ||
+        physicalCause instanceof AnalysisArtifactChangedError))
   )
-    return new AnalysisAccessDeniedError(
+    return analysisClientFailureForOperation(
+      physicalCause,
+      "ghidra",
       operation,
-      physicalCause.path,
-      physicalCause.systemCode,
-      context,
+      failure.diagnostics,
     );
   if (
-    origin === "owned-or-classified" &&
-    physicalCause instanceof AnalysisArtifactChangedError
-  )
-    return new AnalysisArtifactChangedError(
-      operation,
-      physicalCause.path,
-      physicalCause.reason,
-      { ...context, integrityCheck: physicalCause.integrityCheck },
-    );
-  if (
-    failure.kind === "admission" &&
+    isGhidraAdmissionFailure(failure) &&
     failure.cause instanceof GhidraAdmissionError &&
     (failure.cause.code === "import_identity_unavailable" ||
       failure.cause.code === "import_identity_mismatch")
@@ -286,10 +298,9 @@ const projectPrimarySessionError = (
   }
   // A well-formed address that lacks one exact source offset keeps the
   // bridge's reason and the caller's exact spelling, not schema advice.
-  const fileOffset =
-    failure.kind === "remote"
-      ? ghidraFileOffsetOutcome(failure.remoteCode)
-      : undefined;
+  const fileOffset = isGhidraRemoteFailure(failure)
+    ? ghidraFileOffsetOutcome(failure.remoteCode)
+    : undefined;
   if (fileOffset !== undefined)
     return ghidraFileOffsetUnavailable(
       operation,
@@ -299,7 +310,7 @@ const projectPrimarySessionError = (
       context,
     );
   if (
-    failure.kind === "remote" &&
+    isGhidraRemoteFailure(failure) &&
     isGhidraSearchCursorMismatchFor(operation, failure.remoteCode)
   )
     return ghidraSearchCursorMismatch(
@@ -310,7 +321,7 @@ const projectPrimarySessionError = (
     );
   if (
     operation === "annotate_native_function" &&
-    failure.kind === "remote" &&
+    isGhidraRemoteFailure(failure) &&
     failure.remoteCode === "invalid_function_name"
   )
     return new AnalysisInputError(operation, context, [
@@ -323,10 +334,9 @@ const projectPrimarySessionError = (
     context,
   );
   if (overLimit !== undefined) return overLimit;
-  const typeEdit =
-    failure.kind === "remote"
-      ? ghidraTypeEditRefusal(operation, failure.remoteCode)
-      : undefined;
+  const typeEdit = isGhidraRemoteFailure(failure)
+    ? ghidraTypeEditRefusal(operation, failure.remoteCode)
+    : undefined;
   if (typeEdit !== undefined)
     return new AnalysisInputError(
       operation,
@@ -348,7 +358,7 @@ const projectPrimarySessionError = (
       ],
     );
   if (
-    failure.kind === "remote" &&
+    isGhidraRemoteFailure(failure) &&
     (failure.remoteCode === "procedure_not_found" ||
       failure.remoteCode === "file_offset_unmapped" ||
       failure.remoteCode === "procedure_ambiguous" ||
@@ -463,7 +473,10 @@ const projectPrimarySessionError = (
       ],
     );
   }
-  if (failure.kind === "cancelled" || isGhidraRemoteCancellation(failure)) {
+  if (
+    isGhidraCancelledFailure(failure) ||
+    isGhidraRemoteCancellation(failure)
+  ) {
     const { cause: _failure, ...cancellationContext } = context;
     return cancelledBy(
       operation,
@@ -475,7 +488,10 @@ const projectPrimarySessionError = (
       cancellationContext,
     );
   }
-  if (failure.kind === "remote" && failure.remoteCode === "decompile_failed")
+  if (
+    isGhidraRemoteFailure(failure) &&
+    failure.remoteCode === "decompile_failed"
+  )
     return new ProviderAdapterError("ghidra", operation, {
       ...context,
       related: { operations: ["analyze_function"] },
@@ -489,7 +505,7 @@ const projectPrimarySessionError = (
         "Call analyze_function for the same procedure. It returns assembly, callers, callees, references and basic blocks from the Ghidra listing and records this decompiler failure under facet_availability.pseudocode. Repeating the unchanged decompile request is not expected to succeed.",
     });
   if (
-    failure.kind === "remote" &&
+    isGhidraRemoteFailure(failure) &&
     failure.remoteCode === "decompile_timed_out" &&
     limits.ghidraDecompileTimeoutSeconds !== undefined
   ) {
@@ -523,14 +539,14 @@ const projectPrimarySessionError = (
       },
     );
   }
-  if (failure.kind === "analysis_timeout")
+  if (isGhidraAnalysisTimeoutFailure(failure))
     return new AnalysisTimeoutError(
       operation,
       failure.timeoutMs ?? limits.ghidraStartupTimeoutMs,
       context,
     );
   if (
-    failure.kind === "remote" &&
+    isGhidraRemoteFailure(failure) &&
     failure.remoteCode === "regex_stack_exhausted"
   ) {
     const outcome = ghidraRequestOutcome(
@@ -555,7 +571,7 @@ const projectPrimarySessionError = (
     );
   }
   if (
-    failure.kind === "remote" &&
+    isGhidraRemoteFailure(failure) &&
     failure.remoteCode === "invalid_regex_pattern"
   ) {
     const field =
@@ -570,7 +586,7 @@ const projectPrimarySessionError = (
   }
   // The bridge reports not_found only for a `document` that is not the
   // open program; the caller selects the current one.
-  if (failure.kind === "remote" && failure.remoteCode === "not_found")
+  if (isGhidraRemoteFailure(failure) && failure.remoteCode === "not_found")
     return new AnalysisInputError(
       operation,
       {
@@ -602,7 +618,7 @@ const projectPrimarySessionError = (
   // A lookup the bridge could not resolve is a valid request about the
   // current inventory; only a request the bridge rejected as malformed is
   // left to the input schema.
-  if (failure.kind === "remote" && failure.remoteCode === "ambiguous")
+  if (isGhidraRemoteFailure(failure) && failure.remoteCode === "ambiguous")
     return new AnalysisInputError(
       operation,
       {
@@ -641,11 +657,17 @@ const projectPrimarySessionError = (
       },
       [{ path: [], reason: "invalid_value", message: failure.message }],
     );
-  if (failure.kind === "remote" && isGhidraInputFailureCode(failure.remoteCode))
+  if (
+    isGhidraRemoteFailure(failure) &&
+    isGhidraInputFailureCode(failure.remoteCode)
+  )
     return new AnalysisInputError(operation, context, [
       { path: [], reason: "invalid_value", message: failure.message },
     ]);
-  if (failure.kind === "remote" && failure.remoteCode === "method_unavailable")
+  if (
+    isGhidraRemoteFailure(failure) &&
+    failure.remoteCode === "method_unavailable"
+  )
     return new AnalysisCapabilityUnavailableError(
       "ghidra",
       operation,
@@ -653,10 +675,10 @@ const projectPrimarySessionError = (
       context,
     );
   const output =
-    failure.kind === "start" ||
-    failure.kind === "process" ||
-    failure.kind === "protocol" ||
-    failure.kind === "timeout"
+    isGhidraStartFailure(failure) ||
+    isGhidraProcessFailure(failure) ||
+    isGhidraProtocolFailure(failure) ||
+    isGhidraTimeoutFailure(failure)
       ? readGhidraFailureOutput(failure.diagnostics.failure_output)
       : undefined;
   const memoryFailure = projectObservedJvmMemoryFailure(
@@ -722,7 +744,7 @@ const projectPrimarySessionError = (
     uncertainty,
   });
   if (killed !== undefined) return killed;
-  if (failure.kind === "timeout") {
+  if (isGhidraTimeoutFailure(failure)) {
     const timeoutMs = failure.timeoutMs ?? limits.ghidraStartupTimeoutMs;
     const guidance =
       failure.message === GHIDRA_STARTUP_DEADLINE_ELAPSED
@@ -1109,7 +1131,7 @@ const ghidraCParserLimitRefusal = (
   context: AnalysisErrorOptions,
 ): AnalysisResourceConstraintError | undefined => {
   if (
-    failure.kind !== "remote" ||
+    !isGhidraRemoteFailure(failure) ||
     !isGhidraCParserLimitCode(failure.remoteCode)
   )
     return undefined;
@@ -1217,7 +1239,7 @@ const ghidraRequestOutcome = (
     };
   return {
     userMessage: `${detail} ${
-      failure.cleanupFailure === undefined
+      !failure.cleanupIncomplete
         ? `The request was also cancelled before the failure settled, so REA closed the Ghidra session; the next request starts a new session and ${ghidraSessionRestart(source)}.`
         : "The request was also cancelled, and Ghidra session shutdown left cleanup unconfirmed. Close the target to retry retained cleanup before starting another Ghidra session."
     }`,
@@ -1249,9 +1271,8 @@ const projectSigkill = (
   },
 ): AnalysisError | undefined => {
   if (
-    (failure.kind !== "start" &&
-      failure.kind !== "process" &&
-      failure.kind !== "protocol") ||
+    (!isGhidraStartFailure(failure) &&
+      !isGhidraProcessOrProtocolFailure(failure)) ||
     failure.diagnostics.exit_signal !== "SIGKILL"
   )
     return undefined;
@@ -1260,7 +1281,7 @@ const projectSigkill = (
     failure.diagnostics.memory_cgroup,
   );
   if (
-    (failure.kind === "process" || failure.kind === "protocol") &&
+    isGhidraProcessOrProtocolFailure(failure) &&
     failure.diagnostics.stop_requested === false &&
     cgroup.success &&
     cgroup.data.oom_kill_after > cgroup.data.oom_kill_before
@@ -1379,8 +1400,7 @@ const exitedProviderMessage = (
   health: ProviderOperationHealth | undefined,
   source: GhidraSessionSource,
 ): string | undefined => {
-  if (failure.kind !== "process" && failure.kind !== "protocol")
-    return undefined;
+  if (!isGhidraProcessOrProtocolFailure(failure)) return undefined;
   if (
     health === undefined ||
     providerRetryAction(health.state) !== "restart_provider"

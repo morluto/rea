@@ -84,6 +84,54 @@ describe("guided prompt completion from live analysis", () => {
   });
 });
 
+it("matches an ASCII procedure prefix without normalizing every candidate", async () => {
+  const rows = Array.from({ length: 50_000 }, (_, index) => ({
+    address: `0x${(0x100000 + index * 4).toString(16)}`,
+    value: `Procedure_${index}_WithALongerName`,
+  }));
+  const completion = createPromptCompletionSource({
+    execute: async () =>
+      resultOk(createAnalysisExecution(rows, fixtureProvider)),
+  });
+  const normalize = vi.spyOn(String.prototype, "normalize");
+  const lower = vi.spyOn(String.prototype, "toLowerCase");
+  onTestFinished(() => {
+    normalize.mockRestore();
+    lower.mockRestore();
+  });
+
+  const matches = await completion.complete("procedure", "procedure_4999", {
+    arguments: { document: "App" },
+  });
+  expect(matches).toEqual(
+    [4999, 49990, 49991, 49992, 49993, 49994, 49995, 49996, 49997, 49998, 49999]
+      .map((index) => `Procedure_${index}_WithALongerName`)
+      .sort(),
+  );
+  expect(normalize).toHaveBeenCalledTimes(1);
+  expect(lower).toHaveBeenCalledTimes(1);
+});
+
+it("keeps compatibility normalization for non-ASCII procedure names", async () => {
+  const completion = createPromptCompletionSource({
+    execute: async () =>
+      resultOk(
+        createAnalysisExecution(
+          [{ address: "0x1", value: "ＡppTests" }],
+          fixtureProvider,
+        ),
+      ),
+  });
+  const normalize = vi.spyOn(String.prototype, "normalize");
+  onTestFinished(() => normalize.mockRestore());
+  expect(
+    await completion.complete("procedure", "app", {
+      arguments: { document: "App" },
+    }),
+  ).toEqual(["ＡppTests"]);
+  expect(normalize).toHaveBeenCalledTimes(2);
+});
+
 it("offers only captures admitted by the process comparison identity", async () => {
   const session = createTestBinarySession(() => client([]));
   const captureResult = jsonValueSchema.parse(EMPTY_PROCESS_CAPTURE_EXAMPLE);
@@ -272,7 +320,9 @@ describe("guided prompt completion from investigation records", () => {
     ).toEqual([]);
 
     const retained = await completion.complete("evidence", "ev_");
-    expect(retained).toContain(PROCESS_CAPTURE_REFERENCE.evidence_id);
+    expect(retained).toEqual(
+      session.evidenceInspectionRecords().records.map((row) => row.evidence_id),
+    );
     expect((await session.close()).ok).toBe(true);
     expect(await completion.complete("evidence", "ev_")).toEqual(retained);
     expect(await completion.complete("manifest", "agm_")).toEqual([
@@ -358,21 +408,29 @@ describe("guided prompt completion from retained records", () => {
     },
   );
 
-  it("still completes a valid standalone inventory Evidence", async () => {
+  it("orders IDs across standalone inventories regardless of insertion order", async () => {
     const session = createTestBinarySession(() => client([]));
-    const inventoryEvidence = ARTIFACT_COMPARISON_EXAMPLE.left;
-    expect(session.recordEvidence(inventoryEvidence).ok).toBe(true);
+    const records = Object.values(ARTIFACT_COMPARISON_EXAMPLE);
     const completion = createPromptCompletionSource(session, session);
-    const inventory = artifactInventoryResultSchema.parse(
-      inventoryEvidence.normalized_result,
+    const inventories = records.map((record) =>
+      artifactInventoryResultSchema.parse(record.normalized_result),
+    );
+    const manifests = inventories.map(({ manifest }) => manifest.manifest_id);
+    const occurrences = inventories.flatMap((inventory) =>
+      inventory.occurrences.map(({ occurrence_id }) => occurrence_id),
     );
 
-    expect(await completion.complete("manifest", "agm_")).toEqual([
-      inventory.manifest.manifest_id,
-    ]);
-    expect(await completion.complete("occurrence", "occ_")).toEqual(
-      inventory.occurrences.map(({ occurrence_id }) => occurrence_id).sort(),
-    );
+    for (const order of [records, records.toReversed()]) {
+      for (const record of order)
+        expect(session.recordEvidence(record).ok).toBe(true);
+      expect(await completion.complete("manifest", "agm_")).toEqual(
+        manifests.toSorted(),
+      );
+      expect(await completion.complete("occurrence", "occ_")).toEqual(
+        occurrences.toSorted(),
+      );
+      expect((await session.resetInvestigation()).ok).toBe(true);
+    }
 
     await session.close();
   });

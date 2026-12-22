@@ -214,6 +214,9 @@ it.each<[JsonValue | undefined, number | undefined]>([
 });
 
 it("spells an integer as the recorded value spells integers", () => {
+  expect(spelledLike("009", 10)).toBe("010");
+  expect(spelledLike("009", 1000)).toBe("1000");
+  expect(spelledLike("0th", 8)).toBe("8");
   expect(spelledLike("7", 8)).toBe("8");
   expect(spelledLike(7, 8)).toBe(8);
   expect(spelledLike(null, 8)).toBe(8);

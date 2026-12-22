@@ -9,6 +9,7 @@ import {
   decodeLimit,
   hostRangeErrorKind,
   malformedInput,
+  truncatedInput,
   unrecognizedInput,
   ParseFailureError,
 } from "../domain/parseFailure.js";
@@ -47,7 +48,10 @@ import { countJsonValues } from "../domain/jsonValue.js";
 import { decodeXmlPlistText } from "../domain/propertyListXmlText.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { zipLogicalPath } from "../domain/zipLogicalPath.js";
-import { hasZipSignature } from "../domain/zipPackageFormat.js";
+import {
+  hasZipSignature,
+  zipPackageTruncation,
+} from "../domain/zipPackageFormat.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import { Budget } from "../domain/budget.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
@@ -307,7 +311,18 @@ const capabilityValue = (
   return { supported, description };
 };
 
-const contributeCount = (value: unknown): number => {
+const ENTRY_OR_ENTRY_LIST_CONTRIBUTIONS: ReadonlySet<string> = new Set([
+  "commands",
+  "configuration",
+  "keybindings",
+]);
+
+const contributionEntries = (value: unknown): readonly unknown[] =>
+  Array.isArray(value) ? value : isRecord(value) ? [value] : [];
+
+const contributeCount = (name: string, value: unknown): number => {
+  if (ENTRY_OR_ENTRY_LIST_CONTRIBUTIONS.has(name))
+    return contributionEntries(value).length;
   if (Array.isArray(value)) return value.length;
   if (isRecord(value)) return Object.keys(value).length;
   return 1;
@@ -624,18 +639,10 @@ const parsePackageJsonDocument = (
     contributesRaw === undefined ? [] : Object.entries(contributesRaw);
   if (entries.some(([name]) => name.length === 0))
     limitations.push(VSIX_LIMITATIONS.emptyContributesKey);
-  const commandsRaw = contributesRaw?.commands;
-  const commandRows: readonly unknown[] = Array.isArray(commandsRaw)
-    ? commandsRaw
-    : isRecord(commandsRaw)
-      ? [commandsRaw]
-      : [];
+  const commandRows = contributionEntries(contributesRaw?.commands);
   const keys = entries
     .filter(([name]) => name.length > 0)
-    .map(([name, item]) => ({
-      name,
-      count: name === "commands" ? commandRows.length : contributeCount(item),
-    }));
+    .map(([name, item]) => ({ name, count: contributeCount(name, item) }));
   const listedCommands = boundedList(commandRows, VSIX_COMMANDS_CAP);
   const commands = listedCommands.items.map((command) => {
     if (!isRecord(command)) return { command: null, title: null };
@@ -742,6 +749,17 @@ export const parseVsixPackage = async (
     throw malformedInput(
       VSIX_PACKAGE_FORMAT,
       "Selected artifact length disagrees with the retained bytes.",
+    );
+  const truncation = await zipPackageTruncation(bytes, artifact.bytes);
+  if (truncation !== undefined)
+    throw truncatedInput(
+      VSIX_PACKAGE_FORMAT,
+      `VS Code extension ${truncation.reason}.`,
+      {
+        offset: 0,
+        field: "header",
+        extent: truncation.extent,
+      },
     );
   if (!hasZipSignature(bytes))
     throw unrecognizedInput(

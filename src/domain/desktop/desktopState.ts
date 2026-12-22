@@ -55,30 +55,44 @@ const versionSchema = z.strictObject({
 export type DconfViewFailure = z.infer<typeof dconfViewFailureSchema>;
 export type DconfViewFailureKind = DconfViewFailure["kind"];
 
-const changeSchema = z.strictObject({
-  from_index: index,
-  to_index: index,
-  from: z.string().min(1),
-  to: z.string().min(1),
-  kind: z.enum([
-    "created",
-    "deleted",
-    "lines",
-    "values",
-    "keys",
-    "rows",
-    "content",
-    "format",
-    "unreadable",
-  ]),
-  added: z.array(z.string()),
-  removed: z.array(z.string()),
-  changed: z.array(z.string()),
-  added_count: z.int().min(0),
-  removed_count: z.int().min(0),
-  changed_count: z.int().min(0),
-  complete: z.boolean(),
-});
+const changeSchema = z
+  .strictObject({
+    from_index: index,
+    to_index: index,
+    from: z.string().min(1),
+    to: z.string().min(1),
+    kind: z.enum([
+      "created",
+      "deleted",
+      "lines",
+      "values",
+      "keys",
+      "rows",
+      "content",
+      "format",
+      "unreadable",
+    ]),
+    added: z.array(z.string()),
+    removed: z.array(z.string()),
+    changed: z.array(z.string()),
+    added_count: z.int().min(0),
+    removed_count: z.int().min(0),
+    changed_count: z.int().min(0),
+    complete: z.boolean(),
+  })
+  .refine(
+    (change) =>
+      !change.complete ||
+      (change.kind !== "created" &&
+        change.kind !== "deleted" &&
+        change.kind !== "content" &&
+        change.kind !== "format" &&
+        change.kind !== "unreadable"),
+    {
+      message: "a change that does not enumerate entries cannot be complete",
+      path: ["complete"],
+    },
+  );
 
 export const desktopStatePathSchema = z.strictObject({
   path: z.string().min(1),

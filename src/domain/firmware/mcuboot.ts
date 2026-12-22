@@ -63,13 +63,15 @@ const TLV_TYPE_NAMES: Readonly<Record<number, string>> = {
   0x23: "rsa3072-pss",
   0x24: "ed25519",
   0x25: "sig-pure",
-  0x30: "enc-rsa2048",
-  0x31: "enc-kw",
-  0x32: "enc-ec256",
-  0x33: "enc-x25519",
   0x40: "dependency",
   0x50: "sec-cnt",
   0x60: "boot-record",
+  0x70: "decomp-size",
+  0x71: "decomp-sha",
+  0x72: "decomp-signature",
+  0x73: "comp-dec-size",
+  0x74: "uuid-vid",
+  0x75: "uuid-cid",
 };
 
 const DIGEST_SPECS: Readonly<
@@ -103,7 +105,11 @@ const ENCRYPTION_TLV_TYPES: Readonly<Record<number, string>> = {
   0x31: "enc-kw",
   0x32: "enc-ec256",
   0x33: "enc-x25519",
+  0x34: "enc-x25519-sha512",
 };
+
+export const MCUBOOT_ENCRYPTION_TLV_TYPE_COUNT =
+  Object.keys(ENCRYPTION_TLV_TYPES).length;
 
 export interface McubootVersion {
   readonly major: number;
@@ -380,12 +386,12 @@ export const parseMcubootTlvArea = (
         ),
       );
     const value = reader.bytes.subarray(valueOffset, valueOffset + length);
-    const typeName = TLV_TYPE_NAMES[type] ?? null;
+    const encryptionTlvName = ENCRYPTION_TLV_TYPES[type];
     records.push({
       area,
       index,
       type,
-      type_name: typeName,
+      type_name: encryptionTlvName ?? TLV_TYPE_NAMES[type] ?? null,
       offset: entryOffset,
       length,
     });
@@ -426,8 +432,8 @@ export const parseMcubootTlvArea = (
       pendingKeyhash = null;
     } else {
       pendingKeyhash = null;
-      if (ENCRYPTION_TLV_TYPES[type] !== undefined) {
-        encryptionTlvs.push(ENCRYPTION_TLV_TYPES[type]);
+      if (encryptionTlvName !== undefined) {
+        encryptionTlvs.push(encryptionTlvName);
       } else if (type === 0x40) {
         if (length !== 12)
           return err(

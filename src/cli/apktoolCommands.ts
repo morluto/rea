@@ -59,7 +59,7 @@ export const registerApktoolCommands = (
         },
         view: {
           description:
-            "JSON android-resources strings or manifest view; requires --detail summary and --evidence_output",
+            "JSON android-resources strings, manifest, or resource_ids view; requires --detail summary and --evidence_output",
         },
       },
       evidenceDelivery: true,

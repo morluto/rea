@@ -32,10 +32,12 @@ import type { EvidenceMcpServer } from "./EvidenceMcpServer.js";
 import type { ToolResultEncoding } from "./toolResultEncoding.js";
 import type { OverflowRecovery } from "./ToolResultDelivery.js";
 import { logToolExecution } from "./toolLogging.js";
+import { currentMcpToolRequest } from "./McpToolRequest.js";
 import type { WithAdmittedAnalysis } from "./analysisAdmission.js";
 import { runAdmittedToolOperation } from "./admittedToolOperation.js";
 import { sessionRefusalError } from "../application/binary/sessionAdmission.js";
 import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
+import type { SessionWorkflowRequest } from "../application/SessionWorkflowEvidence.js";
 import type { InvestigationWorkflowExecution } from "../application/investigation/InvestigationWorkflows.js";
 import { withAdmittedAnalysis as sessionAdmission } from "./analysisAdmission.js";
 import { deliverInvestigationWorkflow } from "./deliverInvestigationWorkflow.js";
@@ -444,7 +446,7 @@ export interface AnalysisWorkflowOutcome {
 export type AnalysisWorkflow = (
   input: unknown,
   analysis: AnalysisOperationPort,
-  request: ApplicationWorkflowRequest,
+  request: SessionWorkflowRequest,
 ) => Promise<Result<AnalysisWorkflowOutcome, AnalysisError>>;
 
 export interface AnalysisWorkflowOptions {
@@ -491,8 +493,15 @@ export const createAnalysisToolHandler =
           options.completionProgress,
         );
         await progress.start();
+        const request = currentMcpToolRequest();
         const analyzed = await logToolExecution(logger, contract.name, () =>
-          analyze(input, analysis, { signal, progress }),
+          analyze(input, analysis, {
+            signal,
+            progress,
+            callerParameters: (parameters) =>
+              request?.callerParameters(contract.name, rawInput, parameters) ??
+              parameters,
+          }),
         );
         const response =
           !analyzed.ok || detail === "summary"
