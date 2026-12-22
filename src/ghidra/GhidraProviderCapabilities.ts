@@ -323,7 +323,7 @@ export const existingProjectCapabilities = (
 ): readonly CapabilityDescriptor[] => {
   const windows =
     platform === "win32" ? windowsP0Capabilities(windowsReadiness) : undefined;
-  return CAPABILITIES.map((capability, index): CapabilityDescriptor => {
+  return CAPABILITIES.map((capability): CapabilityDescriptor => {
     const sessionLimitations = limitationsFor(
       capability.operation === "binary_overview"
         ? "read_binary_inventory_summary"
@@ -334,7 +334,9 @@ export const existingProjectCapabilities = (
       windows === undefined
         ? sessionLimitations
         : [...sessionLimitations, ...windowsP0Limitations];
-    const hosted = windows?.[index];
+    const hosted = windows?.find(
+      ({ operation }) => operation === capability.operation,
+    );
     if (hosted?.available === false) return { ...hosted, limitations };
     if (capability.effects.mutatesArtifact)
       return {

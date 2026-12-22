@@ -1438,7 +1438,9 @@ describe("Ghidra Windows batch command construction", () => {
       retry: "change_first",
       userMessage:
         "The Ghidra command is too long for Windows: it has 7001 characters and the limit is 7000.",
-      remediationAction: expect.stringMatching(/set TEMP and TMP to a short/u),
+      remediationAction: expect.stringMatching(
+        /^Set TEMP and TMP to a short.*Moving the target or the project to another folder does not shorten the command/u,
+      ),
     });
   });
 

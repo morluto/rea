@@ -800,7 +800,7 @@ export const windowsGhidraCommandTooLong = (
     retry: "change_first",
     userMessage: message,
     remediationAction:
-      "Use a shorter temporary or project folder: set TEMP and TMP to a short directory in the environment that starts REA, or move the target or Ghidra project to a shorter path. Then restart REA and retry.",
+      "Set TEMP and TMP to a short directory in the environment that starts REA. If that is not enough, install Ghidra or REA in a shorter folder, or use a shorter Ghidra project or program name. Moving the target or the project to another folder does not shorten the command. Then restart REA and retry.",
   });
 };
 

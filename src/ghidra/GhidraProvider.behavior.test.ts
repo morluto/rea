@@ -6461,7 +6461,7 @@ describe("Ghidra missing project program", () => {
         `The Ghidra command is too long for Windows: cmd.exe reported "${line}"`,
       );
       expect(projected.remediation.action).toMatch(
-        /set TEMP and TMP to a short/u,
+        /^Set TEMP and TMP to a short/u,
       );
     },
   );
@@ -8804,6 +8804,35 @@ it("keeps the Windows target limits for an existing project", async () => {
 });
 
 it("reports a Windows existing project of another executable as an invalid project setting", async () => {
+  const native = vi
+    .spyOn(nativeLoader, "systemWindowsNativeAuthority")
+    .mockReturnValue({
+      available: true,
+      authority: {
+        inspection: {
+          abiVersion: 1,
+          nodeApiVersion: 8,
+          architecture: "x64",
+          filesystem: {
+            requestedPath: "C:\\probe",
+            finalPath: "C:\\probe",
+            filesystem: "NTFS",
+            volumeSerial: "0".repeat(16),
+            fileId: "0".repeat(32),
+            size: 0,
+            directory: true,
+          },
+          privateDacl: true,
+          privateBridgeDescriptorAccess: true,
+          atomicJobAssignment: true,
+          killOnOwnerClose: true,
+        },
+        call: () => {
+          throw new Error("Unexpected native call");
+        },
+      },
+    });
+  onTestFinished(() => native.mockRestore());
   const root = await createTestTempDirectory("rea-wrong-executable-project-");
   await mkdir(join(root, "selected.rep"));
   await writeFile(join(root, "selected.gpr"), "marker");

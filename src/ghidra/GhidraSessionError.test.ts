@@ -26,7 +26,10 @@ import {
   isGhidraCancelledFailure,
   isGhidraTimeoutFailure,
 } from "./GhidraSessionError.js";
-import { GhidraLaunchError } from "./GhidraLauncher.js";
+import {
+  GhidraLaunchError,
+  windowsGhidraCommandTooLong,
+} from "./GhidraLauncher.js";
 import { createGhidraDiagnostics } from "./GhidraDiagnostics.js";
 import { releaseOwnedCleanup } from "../../tests/support/cleanupRelease.js";
 
@@ -197,6 +200,28 @@ it("keeps a nested launcher errno in diagnostics", () => {
       name: "GhidraLaunchError",
       cause: { code: "ENOENT" },
     },
+  });
+});
+
+it("reports the launch length refusal under the requested operation", () => {
+  const refusal = windowsGhidraCommandTooLong("open_binary", "fixture");
+  const failure = GhidraSessionError.create(
+    "start",
+    "Ghidra headless launch failed",
+    {},
+    {
+      cause: new GhidraLaunchError("Ghidra headless launch failed", {
+        cause: refusal,
+      }),
+    },
+  );
+  expect(
+    projectSessionError("list_documents", failure, projection),
+  ).toMatchObject({
+    _tag: "AnalysisCapabilityUnavailableError",
+    operation: "list_documents",
+    userMessage: refusal.userMessage,
+    remediationAction: refusal.remediationAction,
   });
 });
 
