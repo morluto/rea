@@ -6,6 +6,30 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { registrationEnvironment } from "../../support/cli/registrationEnvironment.js";
 
+cliTest(
+  "bare help checks the saved configuration while explicit help remains available",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-config-root-help-");
+    const xdg = join(home, ".config");
+    const file = join(xdg, "rea", "rea.json");
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, "{ broken");
+    const run = (args: readonly string[]) =>
+      cli.run({
+        arguments: args,
+        environment: { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: xdg },
+        freshProcess: true,
+      });
+    const bare = await run([]);
+    expect(bare.exitCode).toBe(1);
+    expect(bare.stderr).toContain(file);
+    expect(bare.stdout).toBe("");
+    const help = await run(["--help"]);
+    expect(help.exitCode, help.stderr).toBe(0);
+    expect(help.stdout).toContain("Usage: rea <command>");
+  },
+);
+
 cliTest("rejects JSON Lines before creating a config file", async ({ cli }) => {
   const home = await createTestTempDirectory("rea-config-jsonl-");
   const xdg = join(home, ".config");

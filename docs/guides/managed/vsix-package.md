@@ -91,8 +91,18 @@ REA falls back to `extension/out/index.js`. Both results have
 `present: true`. Compare the returned path with the nested declaration
 before concluding that the packaged entry matches the intended file.
 
-`activation_events` lists each package.json event with `eager` true for `*`
-and `onStartupFinished`. `contributes` lists contribute key names and counts.
+`activation_events` keeps the first occurrence of each nonempty string
+in `activationEvents`, preserving whitespace. Only the exact strings
+`*` and `onStartupFinished` have `eager: true`.
+
+For example, `["*", "*", "* ", "onStartupFinished"]` produces three
+rows. The repeated `"*"` contributes one row, while `"* "` contributes
+a separate row with `eager: false`. In the CLI summary, check
+`summary.normalized_result.summary` for `activation_event_count: 3` and
+`eager_activation_event_count: 2`. These counts describe the retained
+events, so they cannot reveal duplicate declarations.
+
+`contributes` lists contribute key names and counts.
 A single `commands`, `configuration` or `keybindings` object counts as one
 entry, as VS Code accepts one entry or a list for these keys. `contributes` also
 has a capped command list (`commands_total` and `commands_omitted` keep the
@@ -100,6 +110,13 @@ remainder). The command row preserves a nonblank title, including its surroundin
 whitespace. For an exact `%key%` title, `default_title` records the matching
 default string from `extension/package.nls.json` when available within the
 manifest budget. A title such as `" %key% "` stays literal.
+
+For `menus`, the count in `contributes.keys` measures the number of
+menu locations declared. For example, two commands listed under
+`"editor/title"` alone give a count of 1. Adding `"commandPalette": []`
+raises it to 2 without adding any menu items. To count placements, read
+the arrays under `contributes.menus` in `extension/package.json`.
+`commands_total` counts command declarations independently.
 
 If `default_title` is missing, check `limitations`. REA applies
 `max_manifest_bytes` separately to reading the default catalog and to the

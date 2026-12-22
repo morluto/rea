@@ -55,6 +55,14 @@ is the only difference, `compare-artifacts` reports a content change
 on the root and counts `main.txt` as unchanged. Consult the member's
 limitations to see which pack supplied no integrity claim.
 
+When a pack reports unaccounted bytes, check the entire alignment gap.
+For example, suppose a format 2 directory ends just before offset 149
+and the only member starts at 160. If all 11 intervening bytes are zero,
+REA accepts the gap as padding. Set only byte 159 to a nonzero value
+and `rea inspect-artifact game.pck --detail complete --json` reports
+11 unaccounted bytes starting at 149. The limitation gives the size
+and start of the gap, even when its first ten bytes are zero.
+
 Artifact comparison pairs members by `logical_path`, the stored path without
 `res://` and any redundant leading `/` or `./` segments after it, and compares
 their bytes and occurrence facts. It does not compare

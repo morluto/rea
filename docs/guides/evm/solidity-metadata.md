@@ -15,8 +15,11 @@ different file.
 
 ## Verdict
 
-`binding.status` is `match`, `mismatch` or `unverified`. `recorded` is the
-commitment found in the bytecode and `computed` the supplied file's hash.
+`binding.status` is `match`, `mismatch` or `unverified`. For a `match` or
+`mismatch`, `recorded` is the commitment found in the bytecode and `computed`
+is the IPFS UnixFS hash of the supplied file. `computed` is `null` for every
+`unverified` result; `recorded` is also `null` for `no_decoded_trailer`,
+`no_commitment` and `multiple_commitments`.
 
 | `binding.reason`                 | Meaning                                          |
 | -------------------------------- | ------------------------------------------------ |

@@ -11,12 +11,17 @@ name-table references and BSD inline names are supported. Microsoft `.lib`
 archives, including import libraries, keep long names in the same `//` table
 as NUL-terminated strings. The table can end in `00` or in `00 0a` when
 `llvm-lib` includes a newline pad in the table size.
-When `lib.exe` records an
-absolute object path, such as `C:\build\Release\decode.obj`, the member is
-listed under its last component (`decode.obj`), as `llvm-ar x` writes it, and
-`source_path` keeps the recorded name. Members whose last components match
-share one logical path, so extracting them together is refused as a path
-collision; select one occurrence at a time. Symbol tables are counted
+When `lib.exe` records an absolute object path, REA lists the member under
+its last component, as `llvm-ar x` writes it, and `format_metadata.source_path`
+keeps the recorded name. For example, `C:/Debug/decode.obj` and
+`D:/Release/decode.obj` both become `decode.obj`. Extract them separately.
+
+For relative names, compare the full `logical_path` before selecting members.
+`Debug/decode.obj` and `Release/decode.obj` extract together into separate
+directories. In contrast, `./Debug/decode.obj` and `Debug/decode.obj`
+collide because REA removes the leading `./`.
+
+Symbol tables are counted
 separately, including both Microsoft linker members and the optional Arm64EC
 symbol index where LLVM reads it: after the linker members and any long-name
 table. An Arm64EC index anywhere else is read as an ordinary member named
@@ -93,29 +98,19 @@ rea extract-artifact libexample.a --occurrence-id "$second_id" --output-root "$P
 
 ## Delivery
 
-`inspect_artifact` and `extract_artifact` are agent-budget operations. With
-`detail` omitted, the CLI returns complete Evidence inline when it fits the
+`inspect_artifact` and `extract_artifact` use the shared
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
-(32,768 bytes by default). Larger results include `delivery` information and
-a summary when the summary fits. The summary leaves out occurrence IDs and
-the list of written files. Check `delivery.retained` to see whether the
-complete Evidence was saved. When `delivery.next` is present, use it to page
-the saved result with `rea inspect-analysis-view`. To save the complete
-result in a bundle, pass `--detail summary --evidence_output PATH`. To
-return it all inline, pass `--detail complete`. Extraction writes the
-selected files before returning. If the CLI cannot save enough Evidence to
-recover an over-budget extraction result, it returns the complete record
-inline so the written files remain accounted for.
+for automatic delivery and recovery. The summary leaves out occurrence IDs and
+the list of written files; check `delivery.retained` and follow
+`delivery.next` to page a saved result with `rea inspect-analysis-view`.
+On the CLI, `--detail summary` requires `--evidence_output PATH`; extraction
+writes the selected files before returning. If the CLI cannot save enough
+Evidence to recover an over-budget extraction result, it returns the complete
+record inline so the written files remain accounted for.
 
-On MCP, a session that retains Evidence and offers `inspect_analysis_view`
-returns a summary above the budget; other sessions receive complete Evidence
-within the transport limit. If the summary is withheld, the
-`resource_constraint` error carries the paging call at
-`details.reported_limits.agent_budget.next`. `detail: "summary"` retains the
-complete Evidence and returns its summary. `detail: "complete"` requests
-inline Evidence. Page retained inventory with `inspect_analysis_view` kind
-`inventory`, selecting exact paths or IDs, path globs, fields and size order;
-page the written-file list with kind `artifact-extraction`.
+Page retained inventory with `inspect_analysis_view` kind `inventory`,
+selecting exact paths or IDs, path globs, fields and size order; page the
+written-file list with kind `artifact-extraction`.
 
 ## Incomplete members and reader limits
 

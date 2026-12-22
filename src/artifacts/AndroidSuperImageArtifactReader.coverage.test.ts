@@ -44,4 +44,23 @@ describe("Android super bytes past the declared block device", () => {
       }
     },
   );
+
+  it("reports bytes after a template image's metadata as unknown coverage", async () => {
+    const original = androidSuperFixture("template");
+    expect(original.length).toBe(4640);
+    const control = await inventory(original);
+    expect(control.coverage.status).toBe("complete");
+    expect(control.limitations).toEqual([ANDROID_SUPER_INVENTORY_SCOPE]);
+
+    for (const tail of [Buffer.alloc(16, 0x5a), Buffer.alloc(16)]) {
+      const graph = await inventory(Buffer.concat([original, tail]));
+      expect(graph.manifest.root_format).toBe("android-super-image");
+      expect(partitionRows(graph)).toEqual(partitionRows(control));
+      expect(graph.coverage.status).toBe("unknown");
+      expect(graph.limitations).toEqual([
+        ANDROID_SUPER_INVENTORY_SCOPE,
+        "16 byte(s) follow the 4640-byte Android super template metadata, the first at offset 4640, and were not examined.",
+      ]);
+    }
+  });
 });

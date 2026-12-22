@@ -28,13 +28,25 @@ function initializeGuideSearch() {
   updateLabels();
 
   const locale = () => document.documentElement.lang || undefined;
-  const normalize = (text) =>
-    (/^fa(?:-|$)/i.test(locale()) ? persianSearchText(text) : text)
+  const normalize = (text) => {
+    const normalized = (
+      /^fa(?:-|$)/i.test(locale()) ? persianSearchText(text) : text
+    )
       .normalize("NFC")
+      .replaceAll(/[أإآٱ]/gu, "ا")
       .replaceAll(/[\u064b-\u0652]/gu, "")
       .replaceAll(/[‘’]/g, "'")
       .replaceAll(/«\s?|\s?»|[“”„「」]/gu, '"')
       .toLocaleLowerCase(locale());
+    if (/^el(?:-|$)/i.test(locale()))
+      return normalized
+        .normalize("NFD")
+        .replaceAll(/[\u0300-\u036f]/gu, "")
+        .replaceAll("ς", "σ");
+    return /^ru(?:-|$)/i.test(locale())
+      ? normalized.replaceAll("ё", "е")
+      : foldSpanishAccents(normalized, locale());
+  };
   let revision = 0;
   let query = "";
   let request;
@@ -173,4 +185,10 @@ function englishLabel(message, { count } = {}) {
 function persianSearchText(text) {
   const joined = text.replaceAll("\u200c", "");
   return joined.replaceAll("ي", "ی").replaceAll("ك", "ک");
+}
+
+function foldSpanishAccents(text, locale) {
+  return /^es(?:-|$)/i.test(locale)
+    ? text.replaceAll(/[áéíóú]/gu, (vowel) => vowel.normalize("NFD")[0])
+    : text;
 }

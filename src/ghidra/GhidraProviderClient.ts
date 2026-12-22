@@ -201,6 +201,7 @@ export type GhidraProviderClientFactory = (
     Pick<
       GhidraClient,
       | "callToolIfReady"
+      | "cancellationResets"
       | "checkpointRestore"
       | "operationHealthSnapshot"
       | "unsavedCloseReport"
@@ -1620,6 +1621,20 @@ export const createGhidraProviderClient = (input: {
     },
     operationHealthSnapshot: () => client.operationHealthSnapshot?.(),
     unsavedCloseReport: () => client.unsavedCloseReport?.() ?? null,
+    sessionResets: () => {
+      const count = client.cancellationResets ?? 0;
+      return count === 0
+        ? []
+        : [
+            {
+              provider_id: committedProfile.provider.id,
+              reason: "active_request_cancelled",
+              count,
+              remediation:
+                "Cancellation forced a Ghidra Program reset. Earlier Evidence is historical. Check the current names, comments and types before reapplying any missing unsaved edits.",
+            },
+          ];
+    },
     runtimeLineageSnapshots: () => {
       const observation = client.runtimeLineage?.() ?? null;
       return observation === null

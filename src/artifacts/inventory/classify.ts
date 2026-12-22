@@ -383,6 +383,14 @@ const NO_ROOT_NATIVE_FACTS: ArtifactInventoryRootNativeFacts = {
   malformedPe: false,
 };
 
+const JVM_CLASS_MAGIC = Buffer.from([0xca, 0xfe, 0xba, 0xbe]);
+const JVM_CLASS_HEADER_BYTES = 8;
+const hasCutJvmClassMagic = (prefix: Uint8Array, fileSize: number): boolean =>
+  prefix.length > 0 &&
+  prefix.length === fileSize &&
+  prefix.length < JVM_CLASS_MAGIC.length &&
+  JVM_CLASS_MAGIC.subarray(0, prefix.length).equals(prefix);
+
 const readRootHeaderEvidence = async (
   handle: FileHandle,
   evidence: ArtifactClassificationEvidence,
@@ -495,6 +503,17 @@ const classifyRootFormat = async (
       rootNativeFacts: NO_ROOT_NATIVE_FACTS,
     };
   }
+  if (hasCutJvmClassMagic(evidence.prefix, archiveBytes))
+    throw truncatedArtifact(
+      "jvm-class",
+      `JVM class header requires ${String(JVM_CLASS_HEADER_BYTES)} bytes; the file is ${String(archiveBytes)} bytes.`,
+      {
+        offset: 0,
+        field: "header",
+        availableBytes: archiveBytes,
+        requiredBytes: JVM_CLASS_HEADER_BYTES,
+      },
+    );
   const jvmClass =
     archiveBytes > evidence.prefix.length
       ? await readJvmClassIdentity(evidence.prefix, archiveBytes, read)

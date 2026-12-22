@@ -42,6 +42,14 @@ and the pinned codec do. Absolute virtual or file contexts can be selected as we
 does not prove deployment authenticity or execution. Use
 [import tracing](website-module-trace.md) to inspect outgoing native module edges.
 
+Check `matches[].reported_source_root` even when `reported_source` looks
+like an absolute URL. For a map at `https://example.test/maps/app.js.map`
+with `sourceRoot: "../src"`, a source named `https://static.test/util.ts`
+has `resolved_url: "https://example.test/src/https://static.test/util.ts"`.
+With an empty root the same source resolves to `https://static.test/util.ts`.
+Use the reported name to find the original map entry and the resolved URL
+to compare source identities.
+
 To reproduce a successful `analyze-web-bundle --fetch-source-maps` result
 locally, find the matching script's map in
 `normalized_result.observations.source_maps.items`. Pass its
@@ -102,6 +110,18 @@ source index and flattened index. Duplicate URLs remain distinct, including
 entries with different embedded contents. Missing source names retain a null
 resolved URL. Original coordinates outside embedded text retain the reported
 coordinates and a null offset.
+
+When `original_position.offset` is null, check `content_position` in the
+same object. For example, a map with three sources,
+`sourcesContent: [null, "", "x"]` and `mappings: "AAAA,ACAA,ACAE"`
+returns three matches at generated line 1, column 0:
+
+- The first source has no embedded text, so its position is
+  `content-unavailable` and the offset is null.
+- The empty string has a valid position at line 1, column 0.
+  Its offset is `0` and its position is `verified-in-embedded-text`.
+- The last mapping points to column 2 of the one-character source.
+  Its position is `outside-embedded-text` and its offset is null.
 
 An `ignored: true` match still includes its mapping and any embedded source.
 Check the section-local `source_index` against that map's `ignoreList`.
@@ -173,22 +193,9 @@ are made.
 Summary delivery is useful for large point answers. Complete output can answer
 a small-map task with fewer calls.
 
-With `detail` omitted, complete Evidence returns inline when it fits the
+Automatic delivery and recovery follow the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
 Complete delivery includes raw map text and embedded source content.
-
-On the CLI, an over-budget result includes `delivery` information and
-a summary when that also fits. Check `delivery.retained` to see whether
-the complete record was saved. When `delivery.next` is present, pass its
-arguments to `rea inspect-analysis-view` to page the saved record.
-`--no-retain` skips the cache write. Use `--detail complete` for the full
-inline record, or the explicit summary and bundle options below.
-
-On MCP, automatic summary delivery needs a session that retains Evidence and
-offers `inspect_analysis_view`. A retained summary includes `delivery`
-metadata. If the summary itself exceeds the budget, the `resource_constraint`
-error provides the paging call at `details.reported_limits.agent_budget.next`.
-Use `detail: "complete"` to request the full record inline.
 
 Select `detail: "summary"` in MCP, or `--detail summary` with
 `--evidence_output /analysis/source-point.json` in CLI, to retain the same complete
@@ -254,8 +261,22 @@ use `details.reported_limits.evidence_reference` as the source for the next
 `inspect-analysis-view` call. It points to the saved bundle. If the bundle could
 not be written, use `details.partial_observation` as the Evidence in an inline
 source instead. `view` with complete delivery is rejected before artifact
-acquisition. Summary also refuses before acquisition when session retention or
-the CLI Evidence output is unavailable.
+acquisition. Summary also refuses before acquisition when MCP session
+retention is unavailable. Omitting the CLI `--evidence_output` option prevents
+acquisition. Supplying an occupied path can instead fail at publication,
+leaving the existing file untouched. Do not use that file as the parent.
+
+For example, if a 1024-byte initial matches page failed with
+`resource_constraint`, save the JSON error as `error.json`. When either
+source above is present, retry the view with a larger allowance.
+
+```sh
+jq -e '{source: (.details.reported_limits.evidence_reference //
+                 {kind:"inline", evidence:.details.partial_observation}),
+        view: {kind:"source-location", collection:"matches", max_bytes:65536}}' \
+  error.json > retry.json &&
+  rea inspect-analysis-view retry.json --json
+```
 
 These views read retained facts even after the original map is removed. CLI can read
 the saved parent with `inspect-analysis-view` and an `evidence-file` source pointing

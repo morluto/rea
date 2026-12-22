@@ -417,6 +417,18 @@ signature (`50 4B 03 04`) is reported as `unsupported_target` with
 `details.available_bytes` set to the file length, and `details.required_bytes`
 set to `4`.
 
+A PyTorch ZIP without an end of central directory record whose entries run
+past the end of the file is also `truncated`, with `details.format` set to
+`zip`. `details.offset` is the record the file ends inside, `details.field` is
+`header`, `data` or `directory`, and `details.available_bytes` and
+`details.required_bytes` count from that record. For example, a checkpoint cut
+100 bytes into a 317-byte first entry reports offset `0`, field `data`, 100
+available and 317 required bytes. A file that ends exactly at an entry boundary,
+or whose entries defer their sizes to data descriptors or ZIP64, stays
+`malformed`. The check reads at most one local and one central record per session ZIP
+member, plus the end record, and
+stops when the request is cancelled.
+
 `format` is `pytorch-zip`, `pytorch-legacy` or `pickle`:
 
 - `pytorch-zip`: the archive's single `<name>/data.pkl` record names the
@@ -483,10 +495,16 @@ dtype `torch.save` serializes, and the other arguments those functions take:
 quantization schemes. For every other name, a limitation states
 that loading the file with an unrestricted unpickler would import or call it.
 A separate limitation lists the extension codes the stream uses. An unpickler
-looks each code up in its own process's copyreg extension registry and imports
-and calls the callable registered there, or refuses the file when the code is
-unregistered, so the file does not say which callable it is. Unpicklers refuse
-an extension code of 0, and read an `EXT4` code of 2^31 or more as negative and
+resolves each code through its process's copyreg registry or cache and refuses
+an unknown code. The stream alone cannot identify the registered object.
+
+In `pickle.references`, an `EXT1`, `EXT2` or `EXT4` row records a lookup
+of the registered object. A `REDUCE` row with the same `extension_code`
+records a separate request to call it. The reference count in
+`pickle.callables` includes both kinds of observations, so it cannot
+serve as a call count.
+
+Unpicklers refuse an extension code of 0, and read an `EXT4` code of 2^31 or more as negative and
 refuse it too; REA reports both as malformed.
 This is an observation of what the stream states, not a malware verdict: an
 allow-listed name is not proof of safety, and a foreign name is not proof of

@@ -36,7 +36,11 @@ path or directory is reported as `not_configured`, a missing file as
 `REA_EVM_PRLIMIT_COMMAND`; denied access asks for execute permission and
 filesystem access. The original admission or system code stays in diagnostics.
 An available filesystem probe does not verify the selected tool's version or
-util-linux compatibility, and REA does not substitute another command.
+util-linux compatibility. Each `inspect_evm_interface` request does: it admits
+the limiter only when its `--version` reports `<name> from util-linux <version>`
+and its `--help` lists `--as`, `--fsize`, `--cpu` and `--core`, and otherwise
+refuses the request as a capability gap before the worker runs. REA does not
+substitute another command.
 
 ## Evidence semantics
 
@@ -46,8 +50,8 @@ util-linux compatibility, and REA does not substitute another command.
 - Carrier SHA-256 identifies the exact original file, including prefix/casing
   and whitespace. Decoded-byte SHA-256 identifies actual selected EVM bytes.
   Neither digest is the Ethereum Keccak code hash.
-- By default, full bytecode, upstream function offsets and original producer
-  representation are returned inline when they fit the agent result budget;
+- In MCP, full bytecode, upstream function offsets and original producer
+  representation are returned inline by default when they fit the agent result budget;
   larger results follow the summary delivery below. Offsets are byte positions
   in decoded bytecode.
 - Upstream also returns terminal metadata during selector recovery. Its reported

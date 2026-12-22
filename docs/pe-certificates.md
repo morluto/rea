@@ -86,17 +86,19 @@ image is unsigned in every catalog or overlay sense.
 
 ## Limits and failures
 
-With at least two bytes present, a signature other than `MZ` returns
+A file whose bytes differ from `MZ`, even a one-byte file, returns
 `unsupported_target` with `details.failure_kind` `unrecognized` and
 `details.format` `native-binary`. Select a reader for the observed format or
 supply the intended PE file.
 
-A file shorter than two bytes, such as one containing only `M`, has an
-incomplete signature. It returns `unsupported_target` with
-`details.failure_kind` `malformed` and `details.format` `native-binary`.
-The same classification covers a truncated DOS header, invalid DOS page
-counts, and invalid PE declarations. `details.partial_observation` carries
-the file size and SHA-256 when the reader hashed the file before refusal.
+A file shorter than the 28-byte DOS fixed header whose bytes match `MZ` so
+far, such as one containing only `M` or `MZ`, returns `unsupported_target`
+with `details.failure_kind` `truncated`, `details.offset` 0,
+`details.field` `header`, `details.available_bytes` and
+`details.required_bytes` 28. Invalid DOS page counts and invalid PE
+declarations are `malformed`. Both use `details.format` `native-binary`.
+`details.partial_observation` carries the file size and SHA-256 when the
+reader hashed the file before refusal.
 
 The distinction is visible in the CLI result:
 
@@ -105,7 +107,7 @@ rea inspect-pe-certificates /artifacts/not-pe.bin --json
 rea inspect-pe-certificates /artifacts/truncated-mz.exe --json
 ```
 
-The first reports `unrecognized`; the second reports `malformed`.
+The first reports `unrecognized`; the second reports `truncated`.
 
 Confirmed DOS-only MZ files and declared NE, LE, or LX signatures are outside
 this PE32/PE32+ workflow and return `unsupported_target` with target-selection
@@ -152,7 +154,13 @@ to the file would leave that boundary unchanged.
 The reader checks the next entry's header and rounded extent before applying
 `max_entries`. Only a framed entry can exhaust the count budget.
 SignedData must contain at least one `SignerInfo`, and each `SignerInfo` must
-carry a non-empty signature value. Each embedded X.509
+carry a non-empty signature value. A `SignerInfo` with `signedAttrs` must carry
+exactly one `content-type` and one `message-digest` attribute, each with a
+single value of its required type. Its `content-type` value must equal the
+enclosing `eContentType`, and `signedAttrs` may be omitted only when
+`eContentType` is `id-data`. Every other signed attribute must use the
+`SEQUENCE { OBJECT IDENTIFIER, SET }` shape, though its value is not
+interpreted. The message digest is not recomputed. Each embedded X.509
 certificate must include `subjectPublicKeyInfo` and `signatureValue`.
 Certificate issuer/subject and signer issuer names require nonempty RDN sets
 and exactly two fields (type and value) in each attribute, as defined in

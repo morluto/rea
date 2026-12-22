@@ -179,6 +179,7 @@ export const readJavaScriptArtifactFiles = async (
     invalidUtf8: 0,
   };
   await visitReader(reader, "", snapshot.manifest.root_sha256, context);
+  assertReconstructionActive(signal);
   const files = context.files.sort((left, right) => {
     const leftPriority = selectedPaths?.get(left.path) ?? Infinity;
     const rightPriority = selectedPaths?.get(right.path) ?? Infinity;

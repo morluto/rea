@@ -249,8 +249,9 @@ Those readers also report `details.limit` for their per-call inventory budgets:
 names, default 16 MiB, at most 256 MiB); `inspect_pe_load_config`
 `max_callbacks`; `inspect_pe_unwind_ranges` `max_entries` (default 2,097,152, at
 most 16,777,216; the declared count is its `required_value`);
-`inspect_macho_function_starts` `max_entries` (default 2,097,152, at most
-16,777,216; the combined start and data-in-code count is its `required_value`);
+[`inspect_macho_function_starts`](../guides/native/macho-function-starts.md)
+`max_entries` (default 2,097,152, at most 16,777,216). Its refusal can report
+`required_value` when there is no readable starts table;
 and
 `inspect_pe_resources` `max_entries` and `max_metadata_bytes` (the complete
 result, default 8 MiB, at most 256 MiB).
@@ -490,13 +491,9 @@ same effective setting so readiness changes along with repair and reset.
 
 ## Agent result budget
 
-`delivery.agent_result_budget_bytes` is a delivery budget, not an admission
-limit. It defaults to 32,768 compact JSON bytes. Claude Code moves MCP
-results above 25,000 tokens out of context, and dense JSON (addresses,
-digests, identifiers) measured about 2.9 bytes per token there, so the
-default is about 11,000 tokens: under half the cap, with room for the
-delivery facts. Token figures in delivery facts use an estimate of 3 bytes
-per token, not a tokenizer measurement. The budget applies to tools with a
+`delivery.agent_result_budget_bytes` sizes the inline result. It defaults to
+32,768 compact JSON bytes. Delivery facts estimate token counts at three
+bytes per token. The budget applies to tools with a
 `detail` selector when the caller omits `detail`, on MCP and the CLI; it is
 the only size that chooses between complete and summary delivery. An MCP
 session summarizes only when it retains Evidence and advertises
@@ -560,6 +557,15 @@ the delivery facts describe how to recover the complete result:
   An explicit `limit` counts code units, up to 1,048,576, and is not sized
   to the budget. The producer's own views (`managed-members`, `inventory`
   and so on) select facts more cheaply.
+- When replaying a paging request against an exported `evidence-file` or
+  `inline` source, remove `retain_page`. Both `true` and `false` are
+  rejected for these sources. Keep the same parent and follow
+  `normalized_result.coverage.next_offset` until it is null.
+  To reconstruct the parent from saved page replies in offset order, use
+  `jq -j '.normalized_result.text' page-1.json page-2.json > parent.json`
+  for a two-page result. Plain `jq -r` inserts a newline between pages.
+  If the page boundary falls inside a JSON string, that newline makes the
+  reconstructed record invalid.
 - For clients that read MCP resources, the summary also carries a
   `resource_link` to `rea://evidence/<evidence_id>`, named
   `complete-evidence`, whose `size` is the complete record's UTF-8 JSON
@@ -574,10 +580,7 @@ the delivery facts describe how to recover the complete result:
   `data.next`, the cursor. `data.constraint` names the limit it crossed:
   `receive-buffer` for the response budget, or `string-length` for REA's
   single-string limit, which no response budget raises. The link and the
-  read use the same check. Claude Code 2.1 shows the link
-  to the model as one line, about 70 tokens, and never reads it by itself;
-  when the model reads it, Claude Code saves a large read to a file and
-  shows a preview.
+  read use the same check.
 - On the CLI, an over-budget result can include `summary` and `delivery`.
   When the summary exceeds the budget, the output omits `summary` and keeps
   the delivery facts and any bundle receipt. Follow `delivery.next` when
@@ -961,14 +964,13 @@ editable setting or active worker telemetry.
 
 ## Artifact reader admission
 
-`inspect_artifact` and `extract_artifact` accept `bun`, `dotnet_bundle`,
-`node_sea`, `godot`, `iso9660`, `deno`, `wxapkg`, `ar`, `dotnet_assembly`, `dotnet_resources`, `tar` and
-`android_sparse_image`, `android_super_image`, `android_vbmeta`,
-`media_asset`, `android_dtbo` and `kubernetes_audit_log` groups in
-`artifact_limits`. Their controls apply when
-recognition or inventory encounters that format. Supplying a policy does not
-assert the format is present. Unsupported keys are rejected. Each group follows
-one domain-owned default policy. See [.NET bundles](../dotnet-bundles.md),
+`inspect_artifact` and `extract_artifact` accept per-format controls in
+`artifact_limits`. For the complete list of groups and keys, check the
+advertised input schema or the
+[artifact reader limit definitions](https://github.com/morluto/rea/blob/main/src/domain/artifactReaderLimits.ts).
+A group applies when recognition or inventory encounters its format.
+The reader rejects unknown keys and uses the format's defaults for omitted
+values. See [.NET bundles](../dotnet-bundles.md),
 [Node SEA](../node-sea.md), [Godot PCK](../godot-pck.md),
 [Bun standalone](../bun-standalone.md), [Deno compile](../deno-standalone.md),
 [wxapkg](../wxapkg.md), [ar](../guides/artifacts/ar-archives.md),

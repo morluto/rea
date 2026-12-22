@@ -17,20 +17,9 @@ counts, top-level names, coverage, and counts of requirements, entry points,
 native extensions, contents and limitations. MCP `detail: "summary"` returns
 the same summary and retains the complete Evidence in the session.
 
-With `detail` omitted, the CLI returns complete Evidence when it fits the
+For automatic delivery and recovery, see the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
-For larger reports, it prints delivery facts and includes the summary only
-if it fits. Follow `delivery.next` to page a retained report. If the CLI
-could not retain it, use `delivery.rerun.retained` to save it on a new run.
-
-MCP applies this budget when the session retains Evidence and offers
-`inspect_analysis_view`. If the summary is too large or cannot be retained,
-MCP returns `resource_constraint`. Page the complete report using
-`details.reported_limits.agent_budget.next`. Sessions without retention or
-paging use complete delivery.
-
-Use CLI `--detail complete` or MCP `detail: "complete"` to bypass the agent
-result budget. The MCP transport limit still applies.
+Follow `delivery.next` when the result provides a retained-view call.
 
 The CLI resolves relative paths against the caller's working directory. MCP
 requires an absolute filesystem path and preserves that exact selection:
@@ -79,8 +68,9 @@ The summary now ends at `first`. REA reports two omitted lines in
 
 `wheel` reports `Wheel-Version`, `Generator`, `Root-Is-Purelib` (`true` or
 `false` without regard to case, otherwise `null`), `Build`, and every `Tag`
-from `WHEEL`. When the file name's expanded tag set differs from the `Tag`
-fields, a limitation says so.
+from `WHEEL`. REA preserves the spelling on both sides and ignores case when
+comparing the file name's expanded tag set with the declared `Tag` fields.
+A limitation reports differences between the two sets.
 
 To investigate a mismatch, compare complete triples. Each Python tag
 combines with every ABI and platform tag in the file name. For example,

@@ -139,12 +139,21 @@ ELF declaration reader. Invalid escape values and tables that extend past the
 file are rejected before an inventory is returned. Header traversal uses
 64 KiB batches and yields between them for cancellation. Section lookup retains
 only the table kinds used by the inventory and follows string-table links by
-their original section indices. A file shorter than the four-byte magic that
-matches it as far as it goes, or an ELF file that ends before its 16-byte
-identification or its 52-byte (ELF32) or 64-byte (ELF64) header, is `truncated`
-at `offset: 0` with `field` `identification` or `header` and the available and
-required byte counts. A shorter file that differs from the magic is
-`unrecognized`.
+their original section indices.
+
+For a short input, check `details.failure_kind` before requesting more
+bytes. A prefix of the ELF magic or the four magic bytes alone gives
+`truncated` with `field: "identification"` and `required_bytes: 16`.
+A short file that differs from the magic is `unrecognized`.
+
+Once all 16 identification bytes are present, REA checks the ELF class
+before requesting the rest of the header. For example, with a valid
+little-endian ELF64 identification and no further bytes,
+`inspect-elf-dependencies` reports `truncated` at `offset: 0` with
+`field: "header"`, `available_bytes: 16` and `required_bytes: 64`.
+Changing only the class byte at offset 4 to 1 selects ELF32 and requires
+52 bytes. A class byte of 0 gives `malformed` at the same file length.
+Appending bytes cannot correct that class value.
 
 Each dynamic string and `PT_INTERP` path is scanned for its terminator across at
 most 65536 bytes. A scan-limit issue means the admitted extent continues beyond

@@ -17,28 +17,11 @@ region.
 
 ## Delivery
 
-`inspect_artifact` is an
-[agent-budget operation](reference/limits-and-recovery.md#agent-result-budget)
-when `detail` is omitted. If the complete inventory fits the agent result
-budget, it is returned inline. Above it, an MCP session that retains Evidence
-and offers `inspect_analysis_view` returns the retained summary in `summary`.
-Use `summary.normalized_result.parent_evidence_id` with the `inventory` view
-to read selected regions. If the summary also exceeds the budget or cannot be
-retained, MCP returns `resource_constraint`; follow
-`details.reported_limits.agent_budget.next` to page the complete record. Other
-MCP sessions return complete Evidence within the transport limit.
-
-On the CLI, an over-budget omitted-detail result prints delivery facts instead
-of the complete inline record. When `delivery.next` is present, use it to page
-saved Evidence. Rerun with `--evidence_output PATH` to save a complete bundle
-or with `--detail complete` to print the complete record inline.
-`--detail summary` requires `--evidence_output PATH` so the complete record
-has a durable location.
-
-Explicit `detail: "complete"` requests full inline Evidence within the MCP
-transport limit, independent of the agent result budget. Explicit
-`detail: "summary"` retains the complete record and returns the summary; page it
-with `inspect_analysis_view` using the returned `parent_evidence_id`.
+`inspect_artifact` follows the shared
+[agent result budget and delivery rules](reference/limits-and-recovery.md#agent-result-budget).
+The retained summary's `normalized_result.parent_evidence_id` works with the
+`inventory` view for selected regions. On the CLI, `--detail summary` requires
+`--evidence_output PATH`.
 
 ## Recognition
 
@@ -108,6 +91,23 @@ Root `format_metadata` (`hex-records`) records:
 `variant` is `null` for an S-record file in which no data or termination
 record establishes an address width. Start addresses are declared facts, not
 proven entry points.
+
+### Diagnose an empty extraction
+
+Check `region_count` before looking for files under `output_root`. A
+nonzero `data_record_count` can still produce an empty directory.
+For example, this Intel HEX input contains one zero-length data record.
+
+```text
+:00001000F0
+:00000001FF
+```
+
+Inspection reports `data_record_count: 1`, `data_bytes: 0` and
+`region_count: 0`. Both address bounds are null. Extraction succeeds
+without writing a file. Replacing line 1 with `:0100100041AE` keeps
+the record count unchanged but writes one byte (`41`) at address
+`0x10`, giving extraction one region to write.
 
 ### Distinguish an Intel EOF offset from a start address
 
@@ -217,8 +217,7 @@ and stores only written addresses. The decoder retains at most 65,536
 address-discontiguous record runs before merging them into regions. A run is a
 sequence of consecutive records whose addresses continue each other. Both are
 fixed resource bounds, not format limits, and fail as limits (`file-size` and
-`capacity`) with no runtime override. Configurable ceilings are tracked in
-[#6176](https://github.com/morluto/rea/issues/6176). The line-length limits are
+`capacity`) with no runtime override. The line-length limits are
 the one-byte record count: Intel HEX allows 255 data bytes, while S-record
 counts include address and checksum bytes.
 

@@ -9,7 +9,7 @@ rea extract-artifact ./app --json
 
 In MCP, open the executable with `open_binary`, then call `inspect_artifact`. Use `detail: "summary"` for a large virtual filesystem and `inspect_analysis_view` to page retained Evidence.
 
-The recognized carriers are a Mach-O `__SUI` section named `d3n0l4nd`, an Intel Mach-O `<~sui-data~>` trailer, an ELF `PT_NOTE` or `SHT_NOTE` owned by `SUI` with type `0x53554901` and descriptor name `d3n0l4nd`, and a PE `RT_RCDATA` resource named `D3N0L4ND`. These are structural layouts. The metadata JSON has no Deno version field, so the compiler version stays unknown unless another record establishes it. Other layouts, including older eszip trailers, are unsupported.
+The recognized carriers are a `d3n0l4nd` section in the Mach-O `__SUI` segment, an Intel Mach-O `<~sui-data~>` trailer, an ELF `PT_NOTE` or `SHT_NOTE` owned by `SUI` with type `0x53554901` and descriptor name `d3n0l4nd`, and a PE `RT_RCDATA` resource named `D3N0L4ND`. These are structural layouts. The metadata JSON has no Deno version field, so the compiler version stays unknown unless another record establishes it. Other layouts, including older eszip trailers, are unsupported.
 
 When a Mach-O file contains two `d3n0l4nd` sections in `__SUI`, check
 the section bytes before interpreting the virtual file count. Two
@@ -59,7 +59,25 @@ not determine which bytes belong to files.
 
 Remote modules, redirects, and specifiers contribute counts and logical paths when their stored form is unambiguous. When it is not, they stay present with a byte length and an `unsupported` member listing. A module whose specifier is missing starts with an indexed `deno-remote/<index>` path and still exposes its stored bytes. A resolved specifier keeps its logical path when that path can be used. Colons, backslashes, and control characters in a specifier are percent-encoded in the logical path, so `http://localhost:8000/mod.ts` becomes `deno-remote/localhost%3A8000/mod.ts`. Percent escapes in a logical path use uppercase hex. If a module’s initial path or one of its stored region paths conflicts, the reader tries an indexed path using a shared namespace suffix. The suffix starts at zero (`deno-remote`) and advances through `deno-remote-<n>` until the required paths fit. Later fallback searches resume at that suffix. Use the reported `logical_path` to locate the stored bytes. `source_path` keeps the original specifier. A remote specifier is indexed the same way when a path component exceeds 255 UTF-8 bytes or the logical path exceeds 512 UTF-8 bytes, counting the `.deno-*` suffix of its stored regions. Unsafe, deep, or over-long virtual names use `deno-vfs/<index>` (or the first free `deno-vfs-<n>` root when `deno-vfs` is occupied) under the same rule and retain the original spelling when it fits the name allowance. A descendant does not present its own name as a complete source path when an ancestor spelling was dropped.
 
-A fixed-width field cut by the end of a confirmed section is truncated. The error reports the section-relative offset and the available and required bytes. A declared payload length that overruns the section, or a closing marker that does not match, is malformed. An opening marker that is absent is unsupported. A confirmed section that cannot be parsed fails closed and does not fall through to a plain native inventory. An Intel Mach-O sentinel inside a confirmed trailer payload is data of that payload, so an Intel Deno executable stored as a virtual file does not replace the app that stores it. Trailers side by side with different bytes fail closed. A file is confirmed only by its carrier name, so an unrelated native file with malformed tables keeps its native inventory. That inventory does not establish that the file holds no Deno section.
+A fixed-width field cut by the end of a confirmed section is truncated.
+The error reports the section-relative offset and the available and required
+bytes. A declared payload length that overruns the section is malformed.
+
+For the eight-byte `d3n0l4nd` markers, compare the remaining bytes with
+the expected prefix. For example, `rea inspect-artifact app --json`
+distinguishes these three-byte endings in a confirmed Deno section.
+
+| Bytes left | Marker position    | Reported error                                                   |
+| ---------- | ------------------ | ---------------------------------------------------------------- |
+| `d3n`      | Opening or closing | `details.failure_kind: "truncated"`, 3 bytes available of 8      |
+| `d3x`      | Closing            | `details.failure_kind: "malformed"`                              |
+| `d3x`      | Opening            | `artifact_operation_failed` with `details.reason: "unavailable"` |
+
+Only the first case can be explained by the end of the section cutting
+the marker short. For a cut closing marker, `details.offset` points to the
+start of that marker within the section.
+
+A confirmed section that cannot be parsed fails closed and does not fall through to a plain native inventory. An Intel Mach-O sentinel inside a confirmed trailer payload is data of that payload, so an Intel Deno executable stored as a virtual file does not replace the app that stores it. Trailers side by side with different bytes fail closed. A file is confirmed only by its carrier name, so an unrelated native file with malformed tables keeps its native inventory. That inventory does not establish that the file holds no Deno section.
 
 Named allowances are in [Deno compile sections](#deno-compile-sections). Synthetic tests cover the carriers and malformed declarations. Run `npm run verify:deno:standalone` for a local Deno compile of the host and, when the compiler can produce them, Linux, Windows, and Intel macOS targets. Deno is a fixture producer only and is not installed by REA. The produced executable is not run.
 
@@ -96,7 +114,8 @@ lengths; omitted, it is the shared artifact expansion budget with a 256 MiB
 floor.
 
 Carrier location claims a file only after it confirms the carrier name: a
-Mach-O `__SUI` segment, a `SUI` ELF note descriptor named `d3n0l4nd`, a PE
+`d3n0l4nd` section in the Mach-O `__SUI` segment, a `SUI` ELF note descriptor
+named `d3n0l4nd`, a PE
 `D3N0L4ND` resource, or an Intel trailer opening with `d3n0l4nd`. Before that,
 malformed tables and exhausted search budgets leave the file with native
 inventory, and that inventory makes no claim that the file holds no Deno

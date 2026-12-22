@@ -209,15 +209,16 @@ scalar, read that group's observations, with provenance, through
 `where.properties` cannot select array, object or missing values, so read
 such groups by paging `javascript-facts` with the same `where`.
 
-Rows follow retained node/observation order. The default offset/limit is 0/64;
-follow `coverage.next_offset`. `javascript-facts`, `javascript-fact-groups`,
+`javascript-facts` follows retained node and observation order with a default
+offset of 0 and limit of 64. Follow `coverage.next_offset` to page either
+view. `javascript-facts`, `javascript-fact-groups`,
 `javascript`, and module `page` views size pages using the analysis-view byte
 budget and may end before `limit`. An oversized row or required page context is
 preserved for transport delivery, with at most one row per page. Empty or
 exhausted pages remain empty. Selected filters and source coverage stay intact.
-Page totals count matching retained observations,
-while `source_coverage` preserves caller selection and application/semantic
-partial or unknown states. An empty or exhausted page does not establish absence
+The `javascript-facts` total counts matching retained observations.
+Both views report caller selection and application or semantic coverage
+in `source_coverage`. An empty or exhausted page does not establish absence
 outside examined coverage. Complete source Evidence remains available through
 export. CLI `inspect-analysis-view` and portable Evidence use the same contract
 and application implementation as MCP.
@@ -244,6 +245,24 @@ reached through `contains` from one of its children only leads further up its
 containment chain, so a shared asset or artifact root does not pull in its
 other children.
 
+To find both ends of an Electron IPC channel, follow the edges **into**
+the channel. For example, analyze `website/public/examples/notes-electron`
+from the repository and use these fields alongside `application` in the
+trace request.
+
+```json
+{
+  "seed": { "kind": "channel", "value": "notes:export" },
+  "direction": "incoming"
+}
+```
+
+The seed matches one `ipc-channel` node. Both the caller's `invokes` edge
+and the handler's `handles` edge point to that node. With `outgoing`, the
+same seed matches and coverage is still `complete-within-source`, but the
+trace has no edges. Switch to `incoming` or `both` before concluding that
+the graph lacks a handler.
+
 When a string seed has no application match and the supplied Evidence has a
 semantic graph, `semantic_discovery` lists matching retained semantic node
 labels and direct string call arguments using the same matching mode and case
@@ -253,7 +272,14 @@ retained graph; missing or partial source coverage cannot establish absence.
 Results follow retained node order and default to offset 0 and limit 64. Supply
 `semantic_page` and follow `next_offset` for further matches. Use a returned
 `trace_seed` with the same application Evidence and `trace_javascript_semantics`
-to examine relationships from that node. Other typed seeds do not search labels.
+to examine relationships from that node.
+
+Only `string` seeds trigger this semantic fallback. Other seed kinds can
+still match labels in the application graph. In the Notes example above,
+the `channel` seed matches `notes:export` with `basis: "label"` and
+`field: "observations[0].label"` in `normalized_result.seed_matches`.
+If a channel name yields no matches, switch to a `string` seed with
+`match: "exact"` to search for the same literal beyond channel nodes.
 
 The result contains the matching basis, complete reachable subgraph, terminal
 paths, authority summaries, and native handoffs. A bidirectional trace of a
@@ -327,6 +353,15 @@ registrations/removals and dispatch, Node timers and cancellation handles, async
 `node:child_process` creation and ownership, configuration sources and direct
 defaults, request construction and response consumers, parse/coercion/
 validation boundaries, and built-in resource acquisition/release.
+
+For `net.connect` from `node:net`, compare the `call-site` nodes with
+the `acquires` relations in `normalized_result.semantic_graph`. For
+example, `net.connect({ host: "example.org", port: -1 })` retains the
+call site but has no acquisition because the literal port is invalid.
+Changing the port to either `443` or `process.env.PORT` produces a
+`resolved` acquisition in this example. The resolution identifies the
+resource operation. It does not establish that the environment supplied
+a valid port or that a connection succeeded.
 
 For a `spawn` imported from `node:child_process`, check the order of
 option spreads before relying on a literal `stdio` value. With an unknown
@@ -565,6 +600,16 @@ facts. Each item is `unchanged`, `added`, `removed`, `changed`, or `unknown`,
 and the result includes its basis, candidates, changed dimensions, Evidence
 links, limitations, and a `changed_from` graph containing all compared nodes,
 their observations, and relationships.
+
+Check source selection before interpreting an exact digest match.
+Suppose `main.js` imports `lib.js`. Analyze the same directory once
+without a filter and once with `--source-path main.js`. In either
+comparison direction, the `javascript-asset` item for `lib.js` can have
+`match.basis: "exact-content-digest"` with `status: "unknown"` and
+`coverage` in `dimensions`. Its `limitations` explain that source analysis
+was incomplete. The digest establishes that the bytes match, but the
+narrower analysis did not examine the library's relationships. Include
+`lib.js` on both sides to compare those relationships.
 
 A matched pair whose only differing dimension is `location` counts as
 `unchanged` when both input graphs have complete coverage and its neighboring
@@ -844,6 +889,19 @@ which defaults to 32,768 compact JSON bytes. Larger results can return a summary
 when it fits. Other MCP sessions deliver complete Evidence within the transport
 limit. Use `detail: "complete"` to request full inline delivery. On the CLI,
 `--detail summary` requires `--evidence_output` to save the complete Evidence.
+
+When building a `trace-javascript-semantics` request from a complete
+`analyze-javascript-application --detail complete --json` reply, put the
+whole reply in `application` alongside `query`. Passing only the reply's
+`normalized_result` or its `semantic_graph` can cause
+`evidence_integrity_mismatch` at `evidence_id` even if the source files
+have not changed.
+
+To verify the trace of a directory, compare its
+`normalized_result.source_evidence_id` with the analysis record's
+`evidence_id`. The trace has its own `evidence_id` but preserves the
+verified directory's `subject.identity.sha256`. That digest identifies
+the artifact, so it cannot distinguish two analyses of the same bytes.
 
 The summary's `normalized_result.parent_evidence_id` identifies the complete
 record. In the same MCP session, use that ID in a

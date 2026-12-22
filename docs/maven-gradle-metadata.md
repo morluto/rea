@@ -86,9 +86,12 @@ row keeps scope, type, optional, classifier, and exclusions as present.
 `optional` is the interpreted boolean and `optional_spelling` keeps the text as
 written, so a `${property}` value stays visible and is listed in `unresolved`
 with `field` `optional`.
-`version_kind` is `literal`, `range`, `dynamic`, `property`, or `missing`;
-`dynamic` is Gradle's `+` prefix (`1.+`) or a `latest.<status>` selector
-(`latest.release`).
+`version_kind` is `literal`, `range`, `dynamic`, `property`, or `missing`.
+For Gradle, a trailing `+` marks a dynamic selector. For example,
+`1.+` reports `dynamic`, while `+1` reports `literal`. A selector starting
+with `latest.` such as `latest.release` also reports `dynamic`. In a Maven
+POM, both `1.+` and `latest.release` report `literal`. Property references
+take precedence in both formats, so `${major}.+` reports `property`.
 
 For Gradle module metadata, `gradle` records `format_version`,
 `created_by_gradle`, and each variant's name, `org.gradle.category`,
@@ -107,6 +110,39 @@ in `thirdPartyCompatibility.artifactSelector`. REA copies the selector's
 `classifier` and `type` to the dependency row as written, corresponding to
 `<classifier>` and `<type>` in a POM. The selector must be an object. The
 `classifier` and `type` must be strings when present.
+
+Before merging apparent duplicates in `normalized_result.dependencies`,
+compare `classifier` and `type` even within one variant. For example,
+`rea inspect-maven-gradle-metadata demo.module --json` can report two
+`runtimeElements` rows for `org.lwjgl:lwjgl:3.3.3` with type `jar`.
+The classifiers `natives-linux` and `natives-macos-arm64` distinguish
+two platform requests. Removing both artifact selectors leaves two
+rows with `null` in both fields. The row count alone cannot tell you
+how many different artifacts the declarations request.
+
+A dependency can also select a variant by capability, for example a
+library's test fixtures or the build of a plugin for one Gradle version.
+REA copies `requestedCapabilities` to the dependency row as
+`requested_capabilities`, and a variant's own `capabilities` to its entry in
+`gradle.variants`. Each entry has `group`, `name` and `version`. The version
+is `null` when the file omits it, as a request without a version does. Compare
+these fields before merging rows with the same coordinates.
+
+For example, the `gradle70ApiElements` variant in
+`kotlin-gradle-plugin-1.7.20.module` declares
+`org.jetbrains.kotlin:kotlin-gradle-plugin-api:1.7.20` twice. One row requests
+the capability `kotlin-gradle-plugin-api-gradle70`. The other row has no
+`requested_capabilities`. All their other fields are equal.
+
+When a variant or a dependency lacks the field, the file declares no
+capabilities for it. Gradle then uses the coordinates of the variant's module,
+or of the requested module, as the implicit capability. Constraint rows never
+carry the field, because Gradle does not read capabilities from a constraint.
+Older Evidence also omits both fields, without saying whether the file declared
+any.
+
+Both lists must be arrays of objects. The `group`, `name` and `version` of an
+entry must be strings when present, and `version` may also be `null`.
 
 The same string requirement applies to `createdBy.gradle.version`,
 `available-at.url`, `org.gradle.category` and `org.gradle.usage`. Other
@@ -201,7 +237,8 @@ each counted before its report records are built: `xml_nodes` (1,048,576 XML
 nodes: elements, attributes, text, CDATA, comments and processing
 instructions), `dependency_rows` (65,536 dependency and constraint rows),
 `variants` (4,096 Gradle variants), `exclusions` (65,536 dependency exclusions
-summed over every row), `rejected_versions` (65,536 Gradle version rejection
+summed over every row), `capabilities` (65,536 Gradle variant capabilities and
+dependency capability requests), `rejected_versions` (65,536 Gradle version rejection
 entries across dependencies and constraints), `unresolved_records` (65,536 property-reference and
 coordinate-gap records) and `repeated_variant_name_chars` (4,194,304 UTF-16
 code units of variant names repeated across dependency and constraint rows).
