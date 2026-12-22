@@ -4218,6 +4218,7 @@
 * **pe:** compare partial import directories across CLI and MCP ([#20487](https://github.com/morluto/rea/issues/20487)) ([cfc4b87](https://github.com/morluto/rea/commit/cfc4b8785c0a425b0de0456d9cd6bf15fafd17d2))
 * **pe:** compare TLS callback limits and load config evidence across CLI and MCP ([#19829](https://github.com/morluto/rea/issues/19829)) ([1128ee0](https://github.com/morluto/rea/commit/1128ee030db59aa3022424737b4dcda753aaa276))
 * **pe:** reuse certificate inspection coverage across adapters ([#20642](https://github.com/morluto/rea/issues/20642)) ([f896b35](https://github.com/morluto/rea/commit/f896b3589e643fcfcc3a8ee021bdb4e1950e048c))
+* **pe:** verify truncated MZ headers across CLI and MCP ([#23421](https://github.com/morluto/rea/issues/23421)) ([72d3e3c](https://github.com/morluto/rea/commit/72d3e3c24d3fc53dbc9cfbd76797a642787b2747))
 * **providers:** keep mutating operation sets within contract effects ([#19394](https://github.com/morluto/rea/issues/19394)) ([fb223a3](https://github.com/morluto/rea/commit/fb223a3bfce3c8528c3a8e7e2cbb1d48dfe22958))
 * **providers:** share the DOL admission target fixture ([8ebe2a7](https://github.com/morluto/rea/commit/8ebe2a74eec81816814c69b6096ffa6d8258e11f))
 * **python-pyc:** mark the CLI and MCP boundary suites as distinct adapters ([#20778](https://github.com/morluto/rea/issues/20778)) ([74f3eb2](https://github.com/morluto/rea/commit/74f3eb2fbc3d22905de65d4a50e6bfa58a20b718))
