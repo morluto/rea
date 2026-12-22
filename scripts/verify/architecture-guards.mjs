@@ -22,7 +22,7 @@ import {
   optionalFactDefaultCount,
 } from "./optional-fact-default-guard.mjs";
 import { unmarkedMatchCount } from "./reason-marker.mjs";
-import { blankComments } from "./source-tokens.mjs";
+import { blankComments, tokenize } from "./source-tokens.mjs";
 import { moduleReExportCount } from "./module-re-export-guard.mjs";
 import {
   cliTextGuardSelects,
@@ -71,10 +71,15 @@ const listFiles = async (dir, acceptsName) => {
 const sources = await listFiles(join(root, "src"), isTypeScriptSource);
 const files = await mapWithConcurrency(sources, async (path) => {
   const source = await readSourceText(path);
+  const scanned =
+    (source.includes("//") || source.includes("/*")) &&
+    (source.includes("typeof") || source.includes("isRecord"))
+      ? tokenize(source)
+      : undefined;
   return {
     path: relative(root, path).split(sep).join("/"),
-    content: blankComments(source),
-    recordPredicates: recordPredicateCounts(source),
+    content: blankComments(source, scanned?.comments),
+    recordPredicates: recordPredicateCounts(source, scanned?.tokens),
     source,
   };
 });

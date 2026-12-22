@@ -1,5 +1,28 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+
+import { tokenize } from "../../scripts/verify/source-tokens.mjs";
 import { recordPredicateCounts } from "../../scripts/verify/record-predicate-guard.mjs";
+
+vi.mock("../../scripts/verify/source-tokens.mjs", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("../../scripts/verify/source-tokens.mjs")
+    >();
+  return { ...actual, tokenize: vi.fn(actual.tokenize) };
+});
+
+it("reuses the token stream already scanned for a guard source", () => {
+  const source =
+    'const isObject = (input) => typeof input === "object" && input !== null && !Array.isArray(input);';
+  const { tokens } = tokenize(source);
+  vi.mocked(tokenize).mockClear();
+  expect(recordPredicateCounts(source, tokens)).toEqual({
+    named: 0,
+    bodies: 1,
+    inline: 0,
+  });
+  expect(tokenize).not.toHaveBeenCalled();
+});
 
 it("counts both function forms and does not depend on the parameter name", () => {
   const predicate =

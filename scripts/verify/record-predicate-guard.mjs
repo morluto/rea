@@ -123,14 +123,14 @@ const helperTest = (source, tokens, index) => {
   return { test, requiresClosingBrace: arrow && block };
 };
 
-export const recordPredicateCounts = (source) => {
+export const recordPredicateCounts = (source, providedTokens) => {
   let named = 0;
   let bodies = 0;
   let inline = 0;
   if (!source.includes("typeof") && !source.includes("isRecord"))
     return { named, bodies, inline };
 
-  const { tokens } = tokenize(source);
+  const tokens = providedTokens ?? tokenize(source).tokens;
   const helpers = new Map();
   for (const [index, token] of tokens.entries()) {
     const binding = tokens[index + 1]?.kind === "id";
