@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- List the same functions each time you open a MIPS program in Ghidra, by analyzing it on one thread.
+- Stop Ghidra's threads from changing the functions listed for a MIPS program between runs, by analyzing it on one thread.
 
 - Report non-NUL bytes hidden in MQL resource slot padding as unknown inventory coverage instead of complete. [#23409](https://github.com/morluto/rea/issues/23409).
 

@@ -258,10 +258,10 @@ export interface GhidraHeadlessLauncherOptions {
   readonly disabledAnalyzers?: readonly string[];
   readonly analyzerOptions?: readonly GhidraAnalyzerOption[];
   readonly decompileTimeoutSeconds?: number;
+  readonly analysisThreads?: number;
   readonly analysisSeeds?: GhidraSeedCommitment;
   readonly analysisExtensions?: readonly GhidraExtension[];
   readonly pspExtension?: GhidraPspExtension;
-  readonly singleAnalysisThread?: true;
   readonly mipsSoftFloat?: true;
   readonly xtensaCall0?: true;
   readonly elfImageBase?: string;
@@ -480,9 +480,6 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
       const headlessArguments = ghidraHeadlessArguments({
         platform,
         ...(psp === undefined ? {} : { psp: true as const }),
-        ...(this.options.singleAnalysisThread === undefined
-          ? {}
-          : { singleAnalysisThread: this.options.singleAnalysisThread }),
         ...(this.options.mipsSoftFloat === undefined
           ? {}
           : { mipsSoftFloat: this.options.mipsSoftFloat }),
@@ -576,6 +573,10 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
         argumentFileRoot: session.runtimeRoot,
         resourceScope: options.resourceScope,
         arguments: headlessArguments,
+        ...(this.options.analysisThreads === undefined ||
+        packedProgramPath !== undefined
+          ? {}
+          : { analysisThreads: this.options.analysisThreads }),
         environment,
         onStderr: (mode, stderr) => {
           if (stderr === "") return;
@@ -849,7 +850,6 @@ export interface GhidraHeadlessArgumentOptions {
   readonly ghidraLogPath: string;
   readonly scriptLogPath: string;
   readonly psp?: true;
-  readonly singleAnalysisThread?: true;
   readonly mipsSoftFloat?: true;
   readonly xtensaCall0?: true;
   readonly riscvCallingConvention?: GhidraRiscvCallingConvention;
@@ -1125,7 +1125,6 @@ export const ghidraHeadlessArguments = (
           "-deleteProject",
         ]
       : ["-noanalysis", "-readOnly"]),
-    ...(options.singleAnalysisThread === true ? ["-max-cpu", "0"] : []),
     "-log",
     options.ghidraLogPath,
     "-scriptlog",

@@ -68,7 +68,7 @@ import {
   ghidraMipsProfileMismatchReason,
   GHIDRA_MIPS_SOFT_FLOAT_STORAGE,
   ghidraMips1Limitations,
-  ghidraMipsAnalysisThreadsFailure,
+  ghidraMipsAnalysisThreads,
   ghidraMipsGnuFloatLimitations,
   ghidraMipsSoftFloatFailure,
   ghidraMipsElfImageBase,
@@ -426,7 +426,18 @@ export const createGhidraProviderClient = (input: {
         "Resolve the soft-float MIPS storage policy into the analysis profile before opening the session.",
       ),
     );
-  const singleThreaded = committedProfile.parameters.analysis_threads === 1;
+  const analysisThreads = ghidraMipsAnalysisThreads(
+    target,
+    committedProfile.parameters,
+    config.ghidraAnalyzerOptions,
+  );
+  if (committedProfile.parameters.analysis_threads !== analysisThreads)
+    return err(
+      ghidraProfileConflict(
+        "open_binary",
+        "The committed analysis profile records another Ghidra thread count for this MIPS import; reopen the target to resolve a new profile.",
+      ),
+    );
   const elfImageBase = ghidraMipsElfImageBase(target);
   if (
     !isDeepStrictEqual(
@@ -805,7 +816,7 @@ export const createGhidraProviderClient = (input: {
       ...(pspExtension?.success === true
         ? { pspExtension: pspExtension.data }
         : {}),
-      ...(singleThreaded ? { singleAnalysisThread: true as const } : {}),
+      ...(analysisThreads === undefined ? {} : { analysisThreads }),
       ...(softFloat ? { mipsSoftFloat: true as const } : {}),
       ...(call0 ? { xtensaCall0: true as const } : {}),
       ...(elfImageBase === undefined ? {} : { elfImageBase }),
@@ -898,6 +909,9 @@ export const createGhidraProviderClient = (input: {
     ...(elfImageBase === undefined
       ? {}
       : { expectedImageBase: `0x${elfImageBase}` }),
+    ...(analysisThreads === undefined
+      ? {}
+      : { expectedAnalysisThreads: analysisThreads }),
     ...(context === undefined ? {} : { runId: context.runId }),
     logger: logger.child({ layer: "ghidra-bridge" }),
   });
@@ -1058,10 +1072,6 @@ export const createGhidraProviderClient = (input: {
           riscvLoadPreparation,
           info.elf_load_preparation,
           info.target.default_address_space,
-        ) ??
-        ghidraMipsAnalysisThreadsFailure(
-          singleThreaded,
-          info.analysis_threads,
         ) ??
         ghidraMipsSoftFloatFailure(softFloat, info.mips_soft_float_storage) ??
         ghidraRiscvCallingConventionFailure(

@@ -2,6 +2,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ok } from "../domain/result.js";
+import { createAnalysisProfile } from "../domain/analysisProfile.js";
 import { jsonObjectSchema } from "../domain/jsonValue.js";
 import { parseConfig } from "../config/parseConfig.js";
 import { fakeGhidraSessionInfo } from "../../tests/fixtures/fakeGhidraReplies.mjs";
@@ -16,6 +17,7 @@ import { IdaProvider } from "../ida/IdaProvider.js";
 import { GhidraHeadlessLauncher } from "./GhidraLauncher.js";
 import { GhidraProvider } from "./GhidraProvider.js";
 import {
+  ghidraMipsAnalysisThreads,
   ghidraMipsElfImageBase,
   ghidraMipsProfileMismatchReason,
   ghidraMipsProfileParameters,
@@ -575,7 +577,6 @@ const session = async (
   profileFor: BinaryTarget = value,
   sessionConfig: typeof config = config,
   onStart?: (options: GhidraClientOptions) => void,
-  analysisThreads: number | null = 1,
 ) => {
   const counts = { starts: 0, calls: 0, closes: 0 };
   const ghidra = new GhidraProvider(
@@ -596,9 +597,6 @@ const session = async (
             read_only: false,
             analysis_complete: true,
             analysis_timed_out: false,
-            ...(analysisThreads === null
-              ? {}
-              : { analysis_threads: analysisThreads }),
             capabilities: [...GHIDRA_SESSION_CAPABILITIES],
             target: {
               name: "fixture.elf",
@@ -639,16 +637,20 @@ const session = async (
 };
 
 describe("repeatable MIPS analysis", () => {
-  const configuredThreads = (count: number) => {
-    const configured = parseConfig({
+  const configured = (environment: Record<string, string>) => {
+    const parsedConfig = parseConfig({
       GHIDRA_INSTALL_DIR: "/ghidra",
+      ...environment,
+    });
+    if (!parsedConfig.ok) throw parsedConfig.error;
+    return parsedConfig.value;
+  };
+  const maxThreads = (count: number) =>
+    configured({
       REA_GHIDRA_ANALYZER_OPTIONS: JSON.stringify({
         "MIPS Constant Reference Analyzer": { "Max Threads": count },
       }),
     });
-    if (!configured.ok) throw configured.error;
-    return configured.value;
-  };
   const threadsFor = async (value: BinaryTarget, selected = config) => {
     const resolved = await new GhidraProvider(
       selected,
@@ -670,44 +672,97 @@ describe("repeatable MIPS analysis", () => {
     expect(await threadsFor(value)).toBe(1);
   });
 
-  it("leaves the thread count to a caller who asks for more", async () => {
-    expect(await threadsFor(target(), configuredThreads(4))).toBeUndefined();
-    expect(await threadsFor(target(), configuredThreads(1))).toBe(1);
-  });
+  it.each([
+    [4, undefined],
+    [1, 1],
+    [0, 1],
+  ])(
+    "keeps the limit unless the caller asks for more threads: %s",
+    async (count, threads) => {
+      expect(await threadsFor(target(), maxThreads(count))).toBe(threads);
+    },
+  );
 
-  it("launches one thread and accepts a session that reports it", async () => {
+  const fresh = {
+    import_mode: "ephemeral-source-immutable",
+    process_launch: "inspected-jvm-launch-support",
+  };
+  const x86 = { ...target(), architecture: "x86" } as BinaryTarget;
+  it.each([
+    ["detected MIPS", target(), "auto-from-header", {}, 1],
+    ["PSP", target(), "Allegrex:LE:32:default", {}, 1],
+    ["x86 read as MIPS", x86, "MIPS:LE:32:default", {}, 1],
+    ["MIPS read as x86", target(), "x86:LE:32:default", {}, undefined],
+    ["detected x86", x86, "auto-from-header", {}, undefined],
+    [
+      "a saved project",
+      target(),
+      "MIPS:LE:32:default",
+      { import_mode: "existing-project-private-copy" },
+      undefined,
+    ],
+    [
+      "a launch REA cannot limit",
+      target(),
+      "MIPS:LE:32:default",
+      { process_launch: "official-headless-script" },
+      undefined,
+    ],
+  ])(
+    "follows the imported processor for %s",
+    (_label, value, language_id, change, threads) => {
+      expect(
+        ghidraMipsAnalysisThreads(value, { ...fresh, language_id, ...change }),
+      ).toBe(threads);
+    },
+  );
+
+  it("hands the committed count to the launcher and the handshake", async () => {
     const launched: unknown[] = [];
     const { client } = await session(
       target(),
       undefined,
       target(),
       config,
-      ({ launcher }) => {
+      ({ launcher, expectedAnalysisThreads }) => {
         if (!(launcher instanceof GhidraHeadlessLauncher))
           throw new Error("Expected the Ghidra launcher");
-        launched.push(launcher.options.singleAnalysisThread);
+        launched.push([
+          launcher.options.analysisThreads,
+          expectedAnalysisThreads,
+        ]);
       },
     );
-    const health = await client.execute("health", {});
-    if (!health.ok) throw health.error;
-    expect(launched).toEqual([true]);
+    expect((await client.execute("health", {})).ok).toBe(true);
+    expect(launched).toEqual([[1, 1]]);
   });
 
-  it.each([null, 2])(
-    "refuses a session that reports %s analysis threads",
+  it.each([undefined, 2])(
+    "refuses a profile that records %s threads before launch",
     async (threads) => {
-      const { counts, client } = await session(
-        target(),
-        undefined,
-        target(),
+      const { profile } = await session(target(), undefined);
+      const { analysis_threads: _, ...parameters } = profile.parameters;
+      let starts = 0;
+      const provider = new GhidraProvider(
         config,
-        undefined,
-        threads,
+        silentLogger,
+        {},
+        host,
+        () => {
+          starts += 1;
+          throw new Error("unexpected launch");
+        },
       );
-      const failed = await client.execute("list_procedures", {});
-      if (failed.ok) throw new Error("Expected a refusal");
-      expect(failed.error.diagnostics?.reason).toMatch(/one thread/u);
-      expect(counts).toMatchObject({ starts: 1, calls: 0 });
+      const client = provider.createClient(
+        target(),
+        createAnalysisProfile(profile.provider, {
+          ...parameters,
+          ...(threads === undefined ? {} : { analysis_threads: threads }),
+        }),
+      );
+      expect((await client.execute("health", {})).ok).toBe(false);
+      expect(starts).toBe(0);
+      await client.close();
     },
   );
 });
@@ -1291,7 +1346,7 @@ describe("o32 MIPS ELF with a GNU FP declaration and no ABI flags record", () =>
     },
   );
 
-  it("requires the default compiler in the handshake with a matching language-only override", async () => {
+  it("requires the default compiler and one analysis thread in the handshake with a matching language-only override", async () => {
     const languageId = "MIPS:LE:32:default";
     const binary = target({
       abiFlags: null,
@@ -1325,23 +1380,21 @@ describe("o32 MIPS ELF with a GNU FP declaration and no ABI flags record", () =>
     const commitment = { ...options, ...identity };
     const reply = {
       ...observed,
+      analysis_threads: 1,
       target: {
         ...jsonObjectSchema.parse(observed.target),
         language_id: languageId,
+        compiler_spec_id: "default",
       },
     };
-    expect(
-      parseGhidraSessionInfo(
-        { ...reply, target: { ...reply.target, compiler_spec_id: "other" } },
-        commitment,
-      ),
-    ).toMatchObject({ ok: false, error: { code: "handshake_identity" } });
-    expect(
-      parseGhidraSessionInfo(
-        { ...reply, target: { ...reply.target, compiler_spec_id: "default" } },
-        commitment,
-      ).ok,
-    ).toBe(true);
+    for (const mismatch of [
+      { target: { ...reply.target, compiler_spec_id: "other" } },
+      { analysis_threads: 2 },
+    ])
+      expect(
+        parseGhidraSessionInfo({ ...reply, ...mismatch }, commitment),
+      ).toMatchObject({ ok: false, error: { code: "handshake_identity" } });
+    expect(parseGhidraSessionInfo(reply, commitment).ok).toBe(true);
     expect(profile.parameters).toMatchObject({
       language_id: languageId,
       language_selection: "configured",

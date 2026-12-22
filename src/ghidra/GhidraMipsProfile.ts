@@ -494,26 +494,31 @@ export const ghidraMipsElfImageBaseCommitment = (
     : { offset: `0x${imageBase}`, selection: "elf-link-base" };
 };
 
-export const isGhidraMipsSingleThreaded = (
+const importsMipsLanguage = (
   target: BinaryTarget,
-  analyzerOptions: readonly GhidraAnalyzerOption[] = [],
+  languageId: unknown,
 ): boolean =>
-  target.kind === "executable" &&
-  target.architecture === "mips" &&
-  analyzerOptions.every(
-    ({ analyzer, option, value }) =>
-      analyzer !== "MIPS Constant Reference Analyzer" ||
-      option !== "Max Threads" ||
-      value === 1,
-  );
+  languageId === "auto-from-header"
+    ? target.architecture === "mips"
+    : typeof languageId === "string" && /^(?:MIPS|Allegrex):/u.test(languageId);
 
-export const ghidraMipsAnalysisThreadsFailure = (
-  singleThreaded: boolean,
-  threads: number | undefined,
-): string | undefined =>
-  !singleThreaded || threads === 1
-    ? undefined
-    : `The committed MIPS profile analyzes on one thread to keep results repeatable, but the Ghidra session reported ${threads === undefined ? "no thread count" : `${String(threads)} threads`}.`;
+export const ghidraMipsAnalysisThreads = (
+  target: BinaryTarget,
+  profile: Readonly<Record<string, unknown>>,
+  analyzerOptions: readonly GhidraAnalyzerOption[] = [],
+): 1 | undefined =>
+  profile.import_mode === "ephemeral-source-immutable" &&
+  profile.process_launch === "inspected-jvm-launch-support" &&
+  importsMipsLanguage(target, profile.language_id) &&
+  !analyzerOptions.some(
+    ({ analyzer, option, value }) =>
+      analyzer === "MIPS Constant Reference Analyzer" &&
+      option === "Max Threads" &&
+      typeof value === "number" &&
+      value > 1,
+  )
+    ? 1
+    : undefined;
 
 export const ghidraMipsProfileParameters = (
   target: BinaryTarget,

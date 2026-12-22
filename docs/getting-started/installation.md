@@ -2226,9 +2226,9 @@ settings above instead of adding a second `-Xmx` through an injection variable.
 The Linux/macOS launch sets `-XX:ParallelGCThreads=2` and
 `-XX:CICompilerCount=2`; the supported Windows headless script also sets these
 counts. These constrain particular JVM thread pools, not all analysis threads
-or CPU usage. REA passes Ghidra's `-max-cpu` option only for MIPS programs, to
-[keep results repeatable](../providers/ghidra-mips.md#repeatable-results), and
-does not expose a general Ghidra CPU limit. When needed, apply host CPU affinity and scheduling controls
+or CPU usage. REA does not pass Ghidra's `-max-cpu` option or expose a general
+Ghidra CPU limit. For MIPS programs it sets one analysis thread to
+[keep results repeatable](../providers/ghidra-mips.md#repeatable-results). When needed, apply host CPU affinity and scheduling controls
 to the REA process and verify the resulting JVM's affinity. Select CPUs allowed
 on the host; do not assume CPU numbers from another machine are valid.
 

@@ -20,10 +20,10 @@ import { ghidraProducerIdentity } from "./GhidraProducerIdentity.js";
 import type { GhidraInstallationInspection } from "./GhidraInstallation.js";
 import {
   isLegacyMipsAdmission,
+  ghidraMipsAnalysisThreads,
   ghidraMipsProfileParameters,
   ghidraMipsLanguageOverride,
   isGhidraMipsGnuFloatTarget,
-  isGhidraMipsSingleThreaded,
 } from "./GhidraMipsProfile.js";
 import {
   ghidraRiscvLanguageOverride,
@@ -169,8 +169,21 @@ export const resolveGhidraAnalysisProfile = async (
     : null;
   if (pspExtension !== null && !pspExtension.ok) return pspExtension;
   const provider = { ...identity, version: installation.providerVersion };
-  const createProfile = (parameters: Readonly<Record<string, JsonValue>>) =>
-    createGhidraProfile(provider, parameters, target);
+  const createProfile = (parameters: Readonly<Record<string, JsonValue>>) => {
+    const threads = ghidraMipsAnalysisThreads(
+      target,
+      parameters,
+      analysis.analyzerOptions,
+    );
+    return createGhidraProfile(
+      provider,
+      {
+        ...parameters,
+        ...(threads === undefined ? {} : { analysis_threads: threads }),
+      },
+      target,
+    );
+  };
   const analyzerParameters = ghidraAnalyzerParameters(analysis);
   if (target.format === "gamecube-dol") {
     const reason = ghidraDolLanguageUnsupportedReason(languageOverride);
@@ -382,9 +395,6 @@ export const resolveGhidraAnalysisProfile = async (
             }),
         ...analyzerParameters,
         ...ghidraMipsProfileParameters(target, languageOverride),
-        ...(isGhidraMipsSingleThreaded(target, analysis.analyzerOptions)
-          ? { analysis_threads: 1 }
-          : {}),
         ...ghidraArmProfileParameters(target),
         ...ghidraRiscvProfileParameters(target),
         ...ghidraXtensaProfileParameters(target),
