@@ -1049,6 +1049,35 @@ export const createSemanticModuleInterop = (
     );
   };
 
+  const calledMethodMayBeReplaced = (
+    {
+      binding,
+      reference,
+    }: {
+      readonly binding: JavaScriptSemanticBindingState;
+      readonly reference: t.Identifier;
+    },
+    { node, path }: JavaScriptSemanticMemberEffect,
+  ): boolean => {
+    const called =
+      t.isCallExpression(node) || t.isOptionalCallExpression(node)
+        ? node.callee
+        : t.isTaggedTemplateExpression(node)
+          ? node.tag
+          : undefined;
+    if (node === undefined || called === undefined) return true;
+    const callee = unwrapJavaScriptExpression(called).node;
+    if (!t.isMemberExpression(callee) && !t.isOptionalMemberExpression(callee))
+      return true;
+    const method = semanticStaticPropertyKey(callee.property, callee.computed);
+    return (
+      memberSlotEffects(binding, reference, [...path, method], { at: node })
+        .writes.length > 0 ||
+      (method !== null &&
+        intrinsicPrototypeMemberMayHaveChanged(state, "Object", method, node))
+    );
+  };
+
   const memberSlotsUnchanged = (
     node: t.Node,
     path: readonly string[],
@@ -1059,12 +1088,15 @@ export const createSemanticModuleInterop = (
     let reference = root;
     let binding = resolveSemanticBindingState(state, root, root.name);
     while (binding !== undefined) {
+      const owner = { binding, reference };
       const effects = memberSlotEffects(binding, reference, path, { at: node });
       if (
         effects.writes.length > 0 ||
         effects.escapeMayPrecede(
           (effect) =>
-            effect.receiverEscape !== true && effect.path.length < path.length,
+            effect.path.length < path.length &&
+            (effect.receiverEscape !== true ||
+              calledMethodMayBeReplaced(owner, effect)),
         )
       )
         return false;

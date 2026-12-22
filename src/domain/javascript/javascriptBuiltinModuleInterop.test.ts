@@ -983,6 +983,44 @@ describe("Unproven builtin module interop", () => {
     },
   );
 
+  it.each([
+    ["__importDefault", TYPESCRIPT_IMPORT_DEFAULT, "__importDefault"],
+    ...NAMESPACE_HELPERS,
+  ] as const)(
+    "checks methods called on a %s wrapper",
+    (_name, helper, wrap) => {
+      const origins = (before: string, after = "") =>
+        analyzeCommonJsSemanticFixture(
+          `${helper} const ns = ${wrap}(require("child_process"));
+         ${before} const saved = ns.default; ${after} module.exports = saved;`,
+        ).bindings.find(({ name }) => name === "saved")?.provenance.origins;
+      const origin = [
+        {
+          specifier: "child_process",
+          importedPath: [],
+          resolutionMode: "require",
+        },
+      ];
+      for (const call of [
+        "ns.update();",
+        "ns.update?.();",
+        "ns.update``;",
+        "ns[key]();",
+        "const alias = ns; alias.update();",
+      ]) {
+        expect(origins(call)).toEqual(origin);
+        expect(origins(`ns.update = externalPatch; ${call}`)).toEqual([]);
+        expect(origins("ns.update = externalPatch;", call)).toEqual(origin);
+      }
+      expect(origins("ns.update = externalPatch; ns.toString();")).toEqual(
+        origin,
+      );
+      expect(
+        origins("Object.prototype.update = externalPatch; ns.update();"),
+      ).toEqual([]);
+    },
+  );
+
   it.each(NAMESPACE_HELPERS)(
     "checks wrapper escapes before publishing a %s member",
     (_name, helper, wrap) => {
