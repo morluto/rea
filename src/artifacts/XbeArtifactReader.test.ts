@@ -144,6 +144,33 @@ describe("XBE reader", () => {
     expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
   });
 
+  it("stops the padding scan at the expanded-bytes allowance", async () => {
+    const image = Buffer.concat([
+      xbe({ headersBytes: 0x600 }),
+      Buffer.alloc(0x2000),
+      Buffer.of(0x41),
+    ]);
+    const path = await write(image);
+    const limited = await readArtifactEntries(
+      new XbeArtifactReader(path, undefined, 0x1000),
+    );
+    expect(limited.contents.size).toBe(3);
+    expect(limited.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          expect.stringMatching(
+            /^6657 byte\(s\) .* first at offset 0x2000, were not checked .*expanded_bytes \(4096 bytes\)\. Raise that limit/u,
+          ),
+        ],
+      },
+    ]);
+    const full = await readArtifactEntries(new XbeArtifactReader(path));
+    expect(full.coverage[0]?.limitations).toEqual([
+      expect.stringContaining("1 nonzero byte(s)"),
+    ]);
+  });
+
   it("refuses an image header cut short with the offset where the file ends", async () => {
     const image = xbe().subarray(0, 0x100);
     await expect(

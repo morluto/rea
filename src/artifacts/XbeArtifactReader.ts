@@ -13,7 +13,10 @@ import {
 } from "../domain/xbe.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import { artifactParseFailure } from "../resources/index.js";
-import { admitArtifactExpansion } from "./artifactExpansionAdmission.js";
+import {
+  admitArtifactExpansion,
+  admitPositionalRegionBytes,
+} from "./artifactExpansionAdmission.js";
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import {
   PositionalArtifactReader,
@@ -23,26 +26,36 @@ import {
 
 const PADDING_SCAN_CHUNK_BYTES = 64 * 1024;
 
-const uncoveredLimitation = async (
+const uncoveredLimitations = async (
   read: (offset: number, length: number) => Promise<Uint8Array>,
   regions: readonly XbeRegion[],
   fileSize: number,
-): Promise<string | undefined> => {
+  scanBytes: number,
+): Promise<readonly string[]> => {
   let covered = 0;
+  let remaining = scanBytes;
   let nonzero = 0;
-  let first: number | undefined;
+  let firstNonzero: number | undefined;
+  let unchecked = 0;
+  let firstUnchecked: number | undefined;
   const scanTo = async (end: number): Promise<void> => {
-    while (covered < end) {
+    while (covered < end && remaining > 0) {
       const chunk = await read(
         covered,
-        Math.min(end - covered, PADDING_SCAN_CHUNK_BYTES),
+        Math.min(end - covered, remaining, PADDING_SCAN_CHUNK_BYTES),
       );
       for (let index = 0; index < chunk.length; index += 1)
         if (chunk[index] !== 0) {
           nonzero += 1;
-          first ??= covered + index;
+          firstNonzero ??= covered + index;
         }
       covered += chunk.length;
+      remaining -= chunk.length;
+    }
+    if (covered < end) {
+      unchecked += end - covered;
+      firstUnchecked ??= covered;
+      covered = end;
     }
   };
   for (const region of regions
@@ -52,9 +65,18 @@ const uncoveredLimitation = async (
     covered = Math.max(covered, region.offset + region.length);
   }
   await scanTo(fileSize);
-  return first === undefined
-    ? undefined
-    : `${String(nonzero)} nonzero byte(s) lie outside the headers and every section, the first at offset ${hexLiteral(first)}, and are not exposed as entries.`;
+  return [
+    ...(firstNonzero === undefined
+      ? []
+      : [
+          `${String(nonzero)} nonzero byte(s) lie outside the headers and every section, the first at offset ${hexLiteral(firstNonzero)}, and are not exposed as entries.`,
+        ]),
+    ...(firstUnchecked === undefined
+      ? []
+      : [
+          `${String(unchecked)} byte(s) outside the headers and every section, the first at offset ${hexLiteral(firstUnchecked)}, were not checked because the scan reached artifact_limits.expanded_bytes (${String(scanBytes)} bytes). Raise that limit on the next call to check them.`,
+        ]),
+  ];
 };
 
 export class XbeArtifactReader extends PositionalArtifactReader<XbeMetadata> {
@@ -73,8 +95,9 @@ export class XbeArtifactReader extends PositionalArtifactReader<XbeMetadata> {
   ): Promise<PositionalArtifactEntries<XbeMetadata>> {
     const { handle, initial } = await this.verifyCarrier(signal);
     const fileSize = initial.size;
+    const budget = this.expandedBytes ?? artifactExpansionBudgetBytes(fileSize);
     let image: XbeImage;
-    let uncovered: string | undefined;
+    let uncovered: readonly string[];
     try {
       const read = createExactArtifactRead(
         this.format,
@@ -91,22 +114,22 @@ export class XbeArtifactReader extends PositionalArtifactReader<XbeMetadata> {
         fileSize,
         Math.max(XBE_IMAGE_HEADER_BYTES, xbeHeadersBytes(imageHeader)),
       );
-      admitArtifactExpansion(
-        headersLength,
-        this.expandedBytes ?? artifactExpansionBudgetBytes(fileSize),
-      );
+      admitArtifactExpansion(headersLength, budget);
       image = parseXbe(await read(0, headersLength), fileSize);
-      uncovered = await uncoveredLimitation(read, image.entries, fileSize);
+      admitPositionalRegionBytes(image.entries, fileSize, budget);
+      uncovered = await uncoveredLimitations(
+        read,
+        image.entries,
+        fileSize,
+        budget,
+      );
       this.assertOpen(signal);
     } catch (cause: unknown) {
       if (cause instanceof ParseFailureError)
         throw artifactParseFailure(cause, signal);
       throw cause;
     }
-    const limitations =
-      uncovered === undefined
-        ? image.limitations
-        : [...image.limitations, uncovered];
+    const limitations = [...image.limitations, ...uncovered];
     return budgetedPositionalEntries(
       {
         regions: image.entries,
@@ -116,7 +139,7 @@ export class XbeArtifactReader extends PositionalArtifactReader<XbeMetadata> {
       },
       this.format,
       fileSize,
-      this.expandedBytes,
+      budget,
     );
   }
 }

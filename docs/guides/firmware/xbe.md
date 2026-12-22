@@ -55,6 +55,8 @@ Coverage is `complete` only when nothing below applies. Otherwise coverage is
   the bytes present.
 - Bytes outside the headers and every section are not all zero, such as data
   appended after the last section. Zero bytes there count as padding.
+  The check reads at most `artifact_limits.expanded_bytes`; bytes past that are
+  reported as not checked.
 - The certificate declares fewer bytes than its fields need. `certificate` is
   null.
 - The certificate, the library versions, a section name or the debug file name
