@@ -102,14 +102,17 @@ it("checks HTML and template comments without treating examples or data as code"
       '<template><script type="module">',
       "  // context",
       "</script></template>",
+      "<noscript>",
+      "<!-- fallback -->",
       "<style>p { /* color */ color: red }</style>",
+      "</noscript>",
     ].join("\r\n"),
   );
   await workflowGit(root, ["add", "."]);
   await expect(lint(root, "--staged")).rejects.toMatchObject({
     code: 1,
     stderr: expect.stringMatching(
-      /header\.html\.tmpl:1:18: new inline.*page\.html:1:1: new standalone.*page\.html:3:3: new standalone.*page\.html:5:12: new inline/su,
+      /header\.html\.tmpl:1:18: new inline.*page\.html:1:1: new standalone.*page\.html:3:3: new standalone.*page\.html:6:1: new standalone.*page\.html:7:12: new inline/su,
     ),
   });
 });

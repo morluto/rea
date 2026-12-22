@@ -310,7 +310,10 @@ function embeddedLanguage(node) {
 
 async function htmlComments(path, source) {
   const { parseFragment } = await import("parse5");
-  const fragment = parseFragment(source, { sourceCodeLocationInfo: true });
+  const fragment = parseFragment(source, {
+    sourceCodeLocationInfo: true,
+    scriptingEnabled: false,
+  });
   const result = [];
   for (const node of htmlNodes(fragment)) {
     const loc = node.sourceCodeLocation;
