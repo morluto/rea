@@ -472,7 +472,8 @@ def main():
         except (json.JSONDecodeError, UnicodeError) as error:
             result = {'complete': False, 'provider': None,
                       'error': {'kind': 'input', 'message': 'Invalid query JSON: ' + str(error)}}
-    print(encoded(result).decode('utf-8'))
+    sys.stdout.write(encoded(result).decode('utf-8'))
+    sys.stdout.flush()
     return 0 if result['complete'] else (130 if result['error']['kind'] == 'cancelled' else 1)
 
 

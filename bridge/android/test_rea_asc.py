@@ -273,6 +273,16 @@ class ProbeTests(unittest.TestCase):
                     self.assertEqual(run.call_args.kwargs['query'], query)
                 self.assertEqual(json.loads(output.getvalue())['query'], query)
 
+    def test_cli_emits_exactly_the_budgeted_json_without_a_trailing_newline(self):
+        result = {'complete': True, 'query': 'x', 'error': None}
+        output = io.StringIO()
+        with patch.object(sys, 'argv', ['rea_asc', '--operation', 'classes', '--query-json=' + json.dumps('x')]), \
+             patch.object(probe, 'run', return_value=result) as run, \
+             patch.object(probe.signal, 'signal'), redirect_stdout(output):
+            self.assertEqual(probe.main(), 0)
+        self.assertEqual(output.getvalue().encode('utf-8'), probe.encoded(result))
+        self.assertEqual(run.call_args.kwargs['query'], 'x')
+
     def test_cli_malformed_query_json_is_typed_input_not_a_traceback(self):
         output = io.StringIO()
         with patch.object(sys, 'argv', ['rea_asc', '--operation', 'classes', '--query-json=broken']), \
