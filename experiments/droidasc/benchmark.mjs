@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { accessSync, constants as fsConstants, statSync } from "node:fs";
 import { writeFile, mkdir, stat } from "node:fs/promises";
 import os from "node:os";
@@ -12,6 +11,7 @@ import {
   verifyAscClassOracle,
   oracleSelfTest,
 } from "./benchmark-oracle.mjs";
+import { createVerifierCommands } from "../../scripts/lib/verify-commands.mjs";
 import {
   measuredWorker,
   nextRoundAllowed,
@@ -165,6 +165,12 @@ function checkedResult(observation, query, expected, independent) {
   assert.equal(observation.completion.code, 0, "Worker exit status");
   assert.equal(observation.parse_error, null, "Worker JSON");
   assert.equal(
+    observation.sampling_error,
+    null,
+    "Process sampling stayed available",
+  );
+  assert(Array.isArray(observation.profile.remaining_observed_processes));
+  assert.equal(
     observation.profile.remaining_observed_processes.length,
     0,
     "No observed descendants remain",
@@ -188,8 +194,13 @@ function checkedResult(observation, query, expected, independent) {
       observation.backend,
       "Selected provider identity",
     );
-    const normalized = value.value.normalized_result;
+    const normalized = value.aggregate.normalized_result;
     assert.equal(normalized.coverage, "complete");
+    assert.equal(
+      value.value.normalized_result.matches.length,
+      value.aggregate.pages[0].matches,
+      "The archived Evidence is the unmodified first page",
+    );
     const names = normalized.matches,
       total = normalized.total_classes,
       identity = value.value.provider;
@@ -283,8 +294,8 @@ export async function searchClassPages(service, config, signal) {
   }
   return {
     ok: true,
-    value: {
-      ...first.value,
+    value: first.value,
+    aggregate: {
       normalized_result: {
         ...page.normalized_result,
         ...mergedPageCoverage(pages, requested),
@@ -374,16 +385,26 @@ export function benchmarkConfiguration(
 
 export const needsJadxJar = (backends) => backends.includes("jadx");
 
-async function initialSummary(config, selected, sample, backends) {
+const GIT_COMMAND_TIMEOUT_MS = 10000;
+
+export async function gitRevision(
+  commands,
+  timeoutMs = GIT_COMMAND_TIMEOUT_MS,
+) {
+  const { stdout } = await commands.exec("git", ["rev-parse", "HEAD"], {
+    cwd: ROOT,
+    timeout: timeoutMs,
+  });
+  return stdout.trim();
+}
+
+async function initialSummary(config, selected, sample, backends, commands) {
   const { info, independent, expected } = sample;
   const { apk, sha256: before, query, descriptor } = config;
   return {
     schema_version: 1,
     started_at: new Date().toISOString(),
-    revision: execFileSync("git", ["rev-parse", "HEAD"], {
-      cwd: ROOT,
-      encoding: "utf8",
-    }).trim(),
+    revision: await gitRevision(commands),
     harness_sha256: await hashFile(SELF),
     environment: {
       platform: process.platform,
@@ -443,50 +464,68 @@ async function recordRun(config, summary, output, independent) {
     `round ${config.round} ${config.backend}: ${config.apk}\n`,
   );
   const observation = await measuredWorker(config, SELF, ROOT);
-  await writeFile(join(output, rawFile), json(observation));
-  let correctness = null,
-    failure = null;
-  try {
-    assert.deepEqual(
-      await runtimeFingerprint(),
-      summary.runtime_file_hashes_before,
-      "Benchmark runtime entrypoint files unchanged during runs",
-    );
-    correctness = checkedResult(
-      observation,
-      config.query,
-      summary.task.expected_exact_hits,
-      independent,
-    );
-  } catch (error) {
-    failure = String(error);
-    summary.failures.push({
-      round: config.round,
-      backend: config.backend,
-      failure,
-    });
-  }
-  summary.runs.push({
-    backend: config.backend,
-    round: config.round,
-    raw_file: rawFile,
-    wall_ms: observation.wall_ms,
-    phases: observation.result?.phases ?? [],
-    peak_sampled_family_rss_kib:
-      observation.profile.peak_sampled_family_rss_kib,
-    observed_family_cpu_seconds_lower_bound:
-      observation.profile.observed_family_cpu_seconds_lower_bound,
-    correctness,
-    failure,
-  });
-  summary.sample.sha256_after = await hashFile(config.apk);
-  assert.equal(
-    summary.sample.sha256_after,
-    config.sha256,
-    "APK unchanged after each run",
+  return writingObservation(
+    observation,
+    summary,
+    { round: config.round, backend: config.backend },
+    async () => {
+      await writeFile(join(output, rawFile), json(observation));
+      let correctness = null,
+        failure = null;
+      try {
+        assert.deepEqual(
+          await runtimeFingerprint(),
+          summary.runtime_file_hashes_before,
+          "Benchmark runtime entrypoint files unchanged during runs",
+        );
+        correctness = checkedResult(
+          observation,
+          config.query,
+          summary.task.expected_exact_hits,
+          independent,
+        );
+      } catch (error) {
+        failure = String(error);
+        summary.failures.push({
+          round: config.round,
+          backend: config.backend,
+          failure,
+        });
+      }
+      summary.runs.push({
+        backend: config.backend,
+        round: config.round,
+        raw_file: rawFile,
+        wall_ms: observation.wall_ms,
+        phases: observation.result?.phases ?? [],
+        peak_sampled_family_rss_kib:
+          observation.profile.peak_sampled_family_rss_kib,
+        observed_family_cpu_seconds_lower_bound:
+          observation.profile.observed_family_cpu_seconds_lower_bound,
+        correctness,
+        failure,
+      });
+      summary.sample.sha256_after = await hashFile(config.apk);
+      assert.equal(
+        summary.sample.sha256_after,
+        config.sha256,
+        "APK unchanged after each run",
+      );
+      await writeFile(join(output, "summary.json"), json(summary));
+      return observation;
+    },
   );
-  await writeFile(join(output, "summary.json"), json(summary));
-  return observation;
+}
+
+export async function writingObservation(observation, summary, context, write) {
+  const owners = retainedCleanupOwners(observation);
+  try {
+    return await write();
+  } catch (error) {
+    if (owners.length > 0)
+      await settleRetainedCleanup({ ...context, owners }, summary);
+    throw error;
+  }
 }
 
 export async function settleRetainedCleanup(retained, summary) {
@@ -568,12 +607,19 @@ async function main(selected) {
     "Selected exact class must exist in independent DEX oracle",
   );
   await writeFile(join(output, "oracle.json"), json(independent));
-  const summary = await initialSummary(
-    config,
-    selected,
-    { info, independent, expected },
-    backends,
-  );
+  const commands = await createVerifierCommands();
+  let summary;
+  try {
+    summary = await initialSummary(
+      config,
+      selected,
+      { info, independent, expected },
+      backends,
+      commands,
+    );
+  } finally {
+    await commands.close();
+  }
   await writeFile(join(output, "summary.json"), json(summary));
   let retained = null;
   for (let round = 0; round < rounds && retained === null; round++) {
@@ -688,6 +734,7 @@ async function selfTest() {
           guard: null,
           completion: { code: 0 },
           parse_error: null,
+          sampling_error: null,
           profile: { remaining_observed_processes: [] },
           result: {
             failure: null,
@@ -707,11 +754,21 @@ async function selfTest() {
     guard: null,
     completion: { code: 0, signal: null },
     parse_error: null,
+    sampling_error: null,
     profile: { remaining_observed_processes: [] },
     result: {
       failure: null,
       close_error: null,
-      results: [{ ok: true, value: evidence }],
+      results: [
+        {
+          ok: true,
+          value: evidence,
+          aggregate: {
+            normalized_result: evidence.normalized_result,
+            pages: [{ matches: 2, coverage: "complete", next_offset: null }],
+          },
+        },
+      ],
     },
     warm_runs: 0,
     backend: "jadx",
@@ -821,7 +878,7 @@ async function selfTest() {
     new AbortController().signal,
   );
   assert.deepEqual(
-    threePages.value.normalized_result,
+    threePages.aggregate.normalized_result,
     {
       coverage: "complete",
       reason: null,
@@ -832,7 +889,7 @@ async function selfTest() {
     "More than 256 matches are paged to completion in order",
   );
   assert.ok(
-    threePages.value.pages.every((page) => page.coverage === "partial"),
+    threePages.aggregate.pages.every((page) => page.coverage === "partial"),
     "Every real page stays partial while the merged result is complete",
   );
   const shape = (plan) =>
@@ -905,14 +962,18 @@ async function selfTest() {
     "unfinished",
     "An unfinished page sequence stays incomplete",
   );
-  assert.equal(threePages.value.pages.length, 3, "Three pages were requested");
+  assert.equal(
+    threePages.aggregate.pages.length,
+    3,
+    "Three pages were requested",
+  );
   const single = await searchClassPages(
     pagedService([], 10),
     { ...pagedConfig, query: "fixture.Target" },
     new AbortController().signal,
   );
   assert.equal(
-    single.value.pages.length,
+    single.aggregate.pages.length,
     1,
     "A single complete page is not paged further",
   );
@@ -922,12 +983,12 @@ async function selfTest() {
     new AbortController().signal,
   );
   assert.equal(
-    stalled.value.normalized_result.coverage,
+    stalled.aggregate.normalized_result.coverage,
     "partial",
     "A page that makes no offset progress stays incomplete",
   );
   assert.equal(
-    stalled.value.pages.length,
+    stalled.aggregate.pages.length,
     2,
     "No further page is requested without progress",
   );
@@ -1042,6 +1103,150 @@ async function selfTest() {
     needsJadxJar(["jadx"]),
     true,
     "A JADX-only run needs the JADX JAR",
+  );
+  assert.equal(
+    Object.hasOwn(threePages.value, "aggregate"),
+    false,
+    "The archived Evidence carries no paging aggregate",
+  );
+  assert.equal(
+    Object.hasOwn(threePages.value, "pages"),
+    false,
+    "The archived Evidence carries no page list",
+  );
+  assert.deepEqual(
+    Object.keys(threePages.aggregate).sort(),
+    ["normalized_result", "pages"],
+    "Paging facts live only in the aggregate",
+  );
+  assert.equal(
+    single.value.normalized_result.coverage,
+    single.aggregate.normalized_result.coverage,
+    "A single page keeps its Evidence result as the aggregate",
+  );
+  const failingWrite = new Error("ENOSPC: no space left on device");
+  let stops = 0;
+  const retainedObservation = {};
+  Object.defineProperty(retainedObservation, "cleanup_owner", {
+    value: {
+      stop: async () => (
+        (stops += 1),
+        { status: "incomplete", reason: "busy" }
+      ),
+    },
+    enumerable: false,
+  });
+  const writeSummary = { failures: [], complete: true };
+  await assert.rejects(
+    writingObservation(
+      retainedObservation,
+      writeSummary,
+      { round: 1, backend: "asc" },
+      async () => {
+        throw failingWrite;
+      },
+    ),
+    (error) => error === failingWrite,
+    "A failed report write rethrows its own error",
+  );
+  assert.equal(
+    stops,
+    1,
+    "A retained owner is settled when the report write throws",
+  );
+  assert.equal(
+    writeSummary.failures.length,
+    1,
+    "The unfinished cleanup is still reported",
+  );
+  const { acquisitionOwner } = await import("./benchmark-profile.mjs");
+  const { OwnedCommandFailure } =
+    await import("../../dist/process/OwnedCommand.js");
+  const { RegularFileCleanupFailure } =
+    await import("../../dist/filesystem/OwnedRegularFile.js");
+  let closes = 0;
+  const handle = {
+    close: async () => {
+      closes += 1;
+    },
+  };
+  const descriptorFailure = new RegularFileCleanupFailure({
+    path: "/fixture/owned-descriptor",
+    owner: handle,
+    outcome: { kind: "failed", cause: new Error("read failed") },
+    cleanupCause: new Error("close failed"),
+  });
+  const acquisition = await acquisitionOwner(
+    new OwnedCommandFailure("cancelled", "Command cancelled.", null, null, {
+      preparationFailure: descriptorFailure,
+    }),
+  );
+  assert.notEqual(
+    acquisition,
+    null,
+    "A pending descriptor cleanup keeps an owner",
+  );
+  const acquisitionObservation = {};
+  Object.defineProperty(acquisitionObservation, "acquisition_owner", {
+    value: acquisition,
+    enumerable: false,
+  });
+  assert.equal(nextRoundAllowed(acquisitionObservation), false);
+  assert.equal(
+    closes,
+    0,
+    "The descriptor stays open until the owner is settled",
+  );
+  const acquisitionRecord = await settleRetainedCleanup(
+    {
+      round: 2,
+      backend: "jadx",
+      owners: retainedCleanupOwners(acquisitionObservation),
+    },
+    writeSummary,
+  );
+  assert.deepEqual(
+    acquisitionRecord.owners.map(({ kind, status }) => ({ kind, status })),
+    [{ kind: "acquisition", status: "closed" }],
+  );
+  assert.equal(closes, 1, "Settling the owner closes the retained descriptor");
+  assert.equal(await acquisitionOwner(new Error("no retention")), null);
+  assert.equal(await acquisitionOwner(null), null);
+  await assert.rejects(
+    gitRevision(
+      {
+        exec: (_command, _arguments_, options) =>
+          new Promise((_resolve, reject) =>
+            setTimeout(
+              () => reject(new Error("Command deadline elapsed.")),
+              options.timeout,
+            ),
+          ),
+      },
+      50,
+    ),
+    /deadline elapsed/u,
+    "A stalled Git command is bounded by its deadline",
+  );
+  const stalledAt = now();
+  await gitRevision(
+    {
+      exec: (_command, _arguments_, options) =>
+        new Promise((_resolve, reject) =>
+          setTimeout(() => reject(new Error("x")), options.timeout),
+        ),
+    },
+    80,
+  ).catch(() => undefined);
+  assert(
+    now() - stalledAt < 1000,
+    "A stalled Git command does not block the parent event loop",
+  );
+  assert.equal(
+    await gitRevision({
+      exec: async () => ({ stdout: "abc123\n", stderr: "" }),
+    }),
+    "abc123",
   );
   process.stdout.write("benchmark self-test passed\n");
 }
