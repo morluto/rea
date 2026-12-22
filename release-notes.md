@@ -2442,6 +2442,7 @@
 * **tests:** defer MCP meta-schema setup until schema checks ([#23440](https://github.com/morluto/rea/issues/23440)) ([a9aecb4](https://github.com/morluto/rea/commit/a9aecb46541d95215210ce8fdf5bc8b00dffb6c0))
 * **tests:** generate the release notes inventory once per fixture suite ([#23321](https://github.com/morluto/rea/issues/23321)) ([88745e4](https://github.com/morluto/rea/commit/88745e4dd54df7b07c332276ab7e1eff9084b17a))
 * **tests:** keep CLI registration out of MCP fixtures ([#23314](https://github.com/morluto/rea/issues/23314)) ([1debdf9](https://github.com/morluto/rea/commit/1debdf927f0591a55b529fe0874499d6ca5d06df))
+* **tests:** keep full CLI registration out of worker startup ([#23469](https://github.com/morluto/rea/issues/23469)) ([71f22ac](https://github.com/morluto/rea/commit/71f22acddd4d28227eb747953c4c306a4925e3c3))
 * **tests:** prepare CLI startup import markers once per process ([#23373](https://github.com/morluto/rea/issues/23373)) ([fbd86db](https://github.com/morluto/rea/commit/fbd86dbe22219e5be3cf16ff52237b4398f73c18))
 * **tests:** project MCP fixture output schemas on first use ([#23318](https://github.com/morluto/rea/issues/23318)) ([c086d76](https://github.com/morluto/rea/commit/c086d7659c155e2d0c0cfaeb5d124119721ff622))
 * **tests:** reuse the artifact startup trace ([#20288](https://github.com/morluto/rea/issues/20288)) ([55cb9c0](https://github.com/morluto/rea/commit/55cb9c0754c6847b8d9aa288ef7737d5c4a881e4))
