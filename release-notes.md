@@ -4107,6 +4107,7 @@
 * **ci:** check the arguments passed to the schema verifier for each build tier ([#19700](https://github.com/morluto/rea/issues/19700)) ([1685a0b](https://github.com/morluto/rea/commit/1685a0b7e49a63bcbfb6ca903cf3880fde4ac7ac))
 * **ci:** check website and docs routing independently ([#19703](https://github.com/morluto/rea/issues/19703)) ([1af0df2](https://github.com/morluto/rea/commit/1af0df2b94f6165752c8d07d92771ed195cfbe4d))
 * **ci:** check Windows artifact routing independently of upload order ([#19564](https://github.com/morluto/rea/issues/19564)) ([ef44fd9](https://github.com/morluto/rea/commit/ef44fd9fe7a93a310b567a04359cf9a935174012))
+* **ci:** cover workflow cache isolation and refresh ([#23540](https://github.com/morluto/rea/issues/23540)) ([12dcd7c](https://github.com/morluto/rea/commit/12dcd7c26cd3bd97466b1594250f054527ff555b))
 * **ci:** decouple recorded-crash APT coverage from package order ([#19434](https://github.com/morluto/rea/issues/19434)) ([af9a373](https://github.com/morluto/rea/commit/af9a373fdc132a69e0c3026f79875552f2035e3f)), refs [#18954](https://github.com/morluto/rea/issues/18954)
 * **ci:** derive the async chunk fixture analyzer deadline ([#20106](https://github.com/morluto/rea/issues/20106)) ([d92f2d3](https://github.com/morluto/rea/commit/d92f2d3f2063772ab35a0287dc095bc70e41447d))
 * **ci:** enforce title checks, lint ordering and test selection ([#20450](https://github.com/morluto/rea/issues/20450)) ([624eca3](https://github.com/morluto/rea/commit/624eca32db072848ffc436997e7411f8a63fcdef))
