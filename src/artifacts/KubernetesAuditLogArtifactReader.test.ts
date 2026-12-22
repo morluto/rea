@@ -95,7 +95,8 @@ const metadataOf = async (text: string) => {
     await writeLog("audit.log", text),
   );
   try {
-    const { coverage } = await collectEntriesWithCoverage(reader);
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    expect(entries).toHaveLength(0);
     const limitations = coverage.flatMap((traversal) => traversal.limitations);
     const metadata = reader.formatMetadata();
     if (metadata?.kind !== "kubernetes-audit-log")
@@ -997,11 +998,9 @@ it("refuses a file whose lines are not audit events as malformed", async () => {
     await writeLog("audit.log", "hello\nworld\n"),
   );
   try {
-    await expect(async () => {
-      for await (const _entry of reader.entries()) {
-        // No members.
-      }
-    }).rejects.toMatchObject({ reason: "malformed" });
+    await expect(
+      reader.entries()[Symbol.asyncIterator]().next(),
+    ).rejects.toMatchObject({ reason: "malformed" });
   } finally {
     await reader.close();
   }

@@ -105,6 +105,11 @@ export const run = async (
     dependencies.writeStderr(`${projectAnalysisError(config.error).message}\n`);
     return 1;
   }
+  const { ghidraConfigurationFailure } = config.value;
+  if (ghidraConfigurationFailure !== undefined)
+    dependencies.writeStderr(
+      `Ghidra is unavailable until its settings are corrected; other REA tools still work. ${projectAnalysisError(ghidraConfigurationFailure).message}\n`,
+    );
   const recordedOutputCatalog = true;
   const scopedProgressiveCatalog =
     config.value.mcpToolFamilies !== undefined &&
