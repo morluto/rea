@@ -125,6 +125,14 @@ Extraction fails even though the carrier contains bytes through offset 159.
 Recover an image whose declared filesystem contains the entire file.
 Adding more padding cannot repair the entry.
 
+Inside `full_size`, every byte from `first_header_offset` through the available
+filesystem end must belong to a visited header, a visited regular file or
+symlink payload, or zero 16-byte alignment padding following an unaligned file
+or symlink payload. Unaccounted gaps between entries or after the last visited
+entry, nonzero alignment padding bytes, and overlapping visited header or
+payload ranges add a limitation and leave coverage `unknown`. Disjoint
+out-of-order entries with no gaps or overlaps still allow `complete` coverage.
+
 ## Bounded work
 
 Every visited header offset is tracked in a set; cyclic traversal pointers,

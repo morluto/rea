@@ -776,6 +776,18 @@ checks its binding to the target, provider and profile.
 
 ## Import, export and compare Evidence
 
+`export_evidence_bundle` saves the whole investigation. If you share work
+with an older reader, **save a separate bundle before adding target
+selections that reader cannot open**. The CLI command `evidence-export`
+preserves the entire input bundle. Neither export can split an investigation
+or convert it for an older reader.
+
+An older reader can report `evidence_integrity_mismatch` for an intact
+bundle even when both readers use Evidence format 2. If the error points to
+a record's subject or an artifact's format or architecture, keep the original
+and check it with a reader that supports every target and selection. If
+validation still fails, request an unmodified copy.
+
 Evidence `provider` identifies the producer of the observation. Optional
 `provider_selection` records the captured selection of a fresh Hopper, Ghidra,
 IDA, or Kuna execution, including candidate availability, target support, and

@@ -1,7 +1,8 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { validateAttemptJobPages } from "./job-timings.mjs";
 import { isGitHubId, isRecent, normalizeWorkflowRun } from "./workflow-run.mjs";
 import {
@@ -10,6 +11,7 @@ import {
   sameGitHubRepository,
 } from "./github-api.mjs";
 
+const execFileAsync = promisify(execFile);
 const TIER_EVENTS = ["push", "schedule", "workflow_dispatch"];
 const TIER_PROFILES = {
   fast: { artifactName: "test-timings-fast", events: TIER_EVENTS },
@@ -17,6 +19,7 @@ const TIER_PROFILES = {
 };
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_CANDIDATES = 5;
+const RECENT_SCHEDULES = 12;
 const ARTIFACT_PAGE_SIZE = 100;
 const SUCCESSFUL_RUN_PAGE_SIZE = 100;
 const MAX_SUCCESSFUL_RUN_PAGES = 3;
@@ -25,7 +28,7 @@ const EMPTY_SELECTION = { runIds: [], artifactName: "" };
 const newestArtifactFirst = (left, right) =>
   Date.parse(right.created_at) - Date.parse(left.created_at);
 
-function findTimingRuns({
+async function findTimingRuns({
   repository,
   branch,
   repositoryId,
@@ -45,27 +48,29 @@ function findTimingRuns({
   if (!profile) return EMPTY_SELECTION;
   const deadline = Date.now() + 20_000;
   let rateLimited = false;
-  const api = (...arguments_) => {
+  const api = async (...arguments_) => {
     if (rateLimited) throw new Error("github_api_rate_limited");
     const remaining = deadline - Date.now();
     if (remaining <= 0)
       throw new Error("Timing history lookup budget exhausted");
     try {
-      return JSON.parse(
-        execFileSync("gh", ["api", "--method", "GET", ...arguments_], {
+      const { stdout } = await execFileAsync(
+        "gh",
+        ["api", "--method", "GET", ...arguments_],
+        {
           encoding: "utf8",
           timeout: Math.min(10_000, remaining),
           maxBuffer: 4 * 1024 * 1024,
-          stdio: ["ignore", "pipe", "pipe"],
-        }),
+        },
       );
+      return JSON.parse(stdout);
     } catch (cause) {
-      rateLimited = isGhRateLimitError(cause);
+      rateLimited ||= isGhRateLimitError(cause);
       throw cause;
     }
   };
   const { artifactName, events } = profile;
-  const runIds = verifyTimingRuns({
+  const runIds = await verifyTimingRuns({
     api,
     pages: timingArtifactPages({
       api,
@@ -84,7 +89,7 @@ function findTimingRuns({
   return runIds.length ? { runIds, artifactName } : EMPTY_SELECTION;
 }
 
-function* timingArtifactPages({
+async function* timingArtifactPages({
   api,
   repository,
   repositoryId,
@@ -97,7 +102,7 @@ function* timingArtifactPages({
   for (let page = 1; ; page += 1) {
     let listing;
     try {
-      listing = api(
+      listing = await api(
         `repos/${repository}/actions/artifacts`,
         "-f",
         `name=${artifactName}`,
@@ -148,11 +153,10 @@ function* timingArtifactPages({
   }
 }
 
-function publishedInAttempt(api, repository, run, artifact) {
-  if (!isGitHubId(run.run_attempt)) return false;
+async function publishedInAttempt(api, repository, run, artifact) {
   let jobs;
   try {
-    const pages = api(
+    const pages = await api(
       `repos/${repository}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`,
       "-F",
       "per_page=100",
@@ -196,90 +200,117 @@ function publishedInAttempt(api, repository, run, artifact) {
   );
 }
 
-function verifyTimingRuns({
-  api,
-  pages,
-  branch,
-  events,
-  limit,
-  now,
-  repository,
-}) {
-  const accepts = (run, artifact) => {
-    const sameSource =
-      isRecent(run?.created_at, now, MAX_AGE_MS) &&
-      run.id === artifact.workflow_run.id &&
-      run.head_sha === artifact.workflow_run.head_sha &&
-      run.status === "completed" &&
-      run.workflowPath?.file === ".github/workflows/ci.yml" &&
-      events.includes(run.event) &&
-      run.head_branch === branch &&
-      sameGitHubRepository(run.head_repository?.full_name, repository);
-    if (!sameSource) return false;
-    if (run.conclusion === "success") return true;
-    return (
-      ["failure", "cancelled", "timed_out"].includes(run.conclusion) &&
-      publishedInAttempt(api, repository, run, artifact)
+async function listRuns({ api, repository, branch }, filter, size, page = 1) {
+  try {
+    const { workflow_runs: runs } = await api(
+      `repos/${repository}/actions/workflows/ci.yml/runs`,
+      "-f",
+      `branch=${branch}`,
+      "-f",
+      filter,
+      "-F",
+      `per_page=${size}`,
+      "-F",
+      `page=${page}`,
     );
-  };
+    return Array.isArray(runs) ? runs : [];
+  } catch {
+    return [];
+  }
+}
+
+function timingVerifier({ api, branch, events, now, repository }) {
+  const eligible = (run, artifact) =>
+    isRecent(run?.created_at, now, MAX_AGE_MS) &&
+    run.id === artifact.workflow_run.id &&
+    run.head_sha === artifact.workflow_run.head_sha &&
+    run.status === "completed" &&
+    run.workflowPath?.file === ".github/workflows/ci.yml" &&
+    events.includes(run.event) &&
+    run.head_branch === branch &&
+    sameGitHubRepository(run.head_repository?.full_name, repository) &&
+    (run.conclusion === "success" ||
+      (["failure", "cancelled", "timed_out"].includes(run.conclusion) &&
+        isGitHubId(run.run_attempt)));
   const accepted = new Set();
+  const verify = async (run, artifact) => {
+    if (!eligible(run, artifact)) return;
+    if (
+      run.conclusion === "success" ||
+      (await publishedInAttempt(api, repository, run, artifact))
+    )
+      accepted.add(run.id);
+  };
+  return { eligible, accepted, verify };
+}
+
+async function verifyTimingRuns({ pages, limit, ...source }) {
+  const { eligible, accepted, verify } = timingVerifier(source);
+  const recentSchedules = async (direct) =>
+    limit > 1 && direct.length >= limit
+      ? (await listRuns(source, "event=schedule", RECENT_SCHEDULES))
+          .filter((run) => run?.event === "schedule")
+          .map(normalizeWorkflowRun)
+      : [];
   const candidates = [];
   const successful = new Map();
+  const acceptListed = async (artifacts) => {
+    for (const artifact of artifacts) {
+      const id = artifact.workflow_run.id;
+      if (!accepted.has(id)) await verify(successful.get(id), artifact);
+    }
+  };
   let searched = false;
-  for (const page of pages) {
+  for await (const page of pages) {
     const direct = page.slice(
       0,
       Math.max(0, MAX_CANDIDATES - candidates.length),
     );
+    const scheduled =
+      candidates.length === 0 ? await recentSchedules(direct) : [];
     candidates.push(...page);
-    for (const artifact of direct) {
+    const scheduledRun = (artifact) =>
+      scheduled.find((entry) => eligible(entry, artifact));
+    const pending = new Map();
+    for (const artifact of direct.slice(0, limit)) {
+      const run = scheduledRun(artifact);
+      if (!run || pending.has(run.id)) break;
+      pending.set(run.id, verify(run, artifact));
+    }
+    await Promise.all(pending.values());
+    for (const artifact of direct.slice(pending.size)) {
+      if (accepted.size === limit) break;
       if (accepted.has(artifact.workflow_run.id)) continue;
       let run;
       try {
-        run = normalizeWorkflowRun(
-          api(`repos/${repository}/actions/runs/${artifact.workflow_run.id}`),
-        );
+        run =
+          scheduledRun(artifact) ??
+          normalizeWorkflowRun(
+            await source.api(
+              `repos/${source.repository}/actions/runs/${artifact.workflow_run.id}`,
+            ),
+          );
       } catch {
         continue;
       }
-      if (accepts(run, artifact)) accepted.add(run.id);
-      if (accepted.size === limit) break;
+      await verify(run, artifact);
     }
     if (accepted.size === limit) break;
     if (candidates.length <= MAX_CANDIDATES) continue;
     if (searched) {
-      for (const artifact of page) {
-        const run = successful.get(artifact.workflow_run.id);
-        if (accepts(run, artifact)) accepted.add(run.id);
-      }
+      await acceptListed(page);
     } else {
       searched = true;
       for (let index = 1; index <= MAX_SUCCESSFUL_RUN_PAGES; index += 1) {
-        let runs;
-        try {
-          ({ workflow_runs: runs } = api(
-            `repos/${repository}/actions/workflows/ci.yml/runs`,
-            "-f",
-            `branch=${branch}`,
-            "-f",
-            "status=success",
-            "-F",
-            `per_page=${SUCCESSFUL_RUN_PAGE_SIZE}`,
-            "-F",
-            `page=${index}`,
-          ));
-        } catch {
-          break;
-        }
-        if (!Array.isArray(runs)) break;
-        for (const run of runs)
-          if (isGitHubId(run?.id))
-            successful.set(run.id, normalizeWorkflowRun(run));
-        for (const artifact of candidates) {
-          const run = successful.get(artifact.workflow_run.id);
-          if (!accepted.has(artifact.workflow_run.id) && accepts(run, artifact))
-            accepted.add(run.id);
-        }
+        const runs = await listRuns(
+          source,
+          "status=success",
+          SUCCESSFUL_RUN_PAGE_SIZE,
+          index,
+        );
+        for (const run of runs.filter((item) => isGitHubId(item?.id)))
+          successful.set(run.id, normalizeWorkflowRun(run));
+        await acceptListed(candidates);
         if (accepted.size >= limit || runs.length < SUCCESSFUL_RUN_PAGE_SIZE)
           break;
       }
@@ -310,7 +341,7 @@ if (
 ) {
   let selection = EMPTY_SELECTION;
   try {
-    selection = findTimingRuns({
+    selection = await findTimingRuns({
       repository: process.env.CI_REPOSITORY,
       branch: process.env.CI_DEFAULT_BRANCH,
       repositoryId: process.env.CI_REPOSITORY_ID,

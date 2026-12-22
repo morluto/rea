@@ -6,6 +6,7 @@ import {
 import { OwnerCancellation } from "../domain/analysisErrorCore.js";
 import type { ArtifactIntegrityPolicyName } from "../domain/artifactIntegrityPolicy.js";
 import { zipRecordShortfall } from "../domain/zipPackageFormat.js";
+import { zipEntryShortfall } from "../domain/zip/zipEntryShortfall.js";
 import { assertArtifactReadActive } from "./ArtifactFileOperation.js";
 import {
   ArtifactEntryContentUnavailable,
@@ -334,7 +335,7 @@ export class ZipArtifactReader implements ArtifactReader {
     let prefixedMembers = 0;
     const records: ZipLocalRecord[] = [];
     let manifest: ZipJarManifest | null | undefined;
-    const enumeration = typedZipFailures(zipDirectoryRecords(this.#reader));
+    const enumeration = this.#directoryRecords(signal);
     this.#enumerations.add(enumeration);
     try {
       for await (const { entry, declaredEntries } of enumeration) {
@@ -500,6 +501,41 @@ export class ZipArtifactReader implements ArtifactReader {
     if (failures.length === 1) throw failures[0];
     if (failures.length > 1)
       throw new AggregateError(failures, "ZIP reader cleanup failed");
+  }
+
+  #directoryRecords(
+    signal?: AbortSignal,
+  ): AsyncGenerator<ZipDirectoryRecord, void> {
+    return typedZipFailures(zipDirectoryRecords(this.#reader), (cause) =>
+      this.#cutArchive(cause, signal),
+    );
+  }
+
+  async #cutArchive(cause: unknown, signal?: AbortSignal): Promise<unknown> {
+    if (
+      !(cause instanceof Error) ||
+      cause.message !== ERR_EOCDR_NOT_FOUND ||
+      this.#source.size === undefined
+    )
+      return typedZipFailure(cause);
+    const cut = await zipEntryShortfall(
+      this.#source.size,
+      (offset, length) => this.#source.readUint8Array(offset, length),
+      {
+        maximumEntries: this.#memberCount,
+        checkpoint: () => {
+          this.#assertOpen(signal);
+        },
+      },
+    );
+    return cut === undefined
+      ? typedZipFailure(cause)
+      : truncatedArtifact("zip", cut.detail, {
+          offset: cut.offset,
+          field: cut.field,
+          ...cut.extent,
+          cause,
+        });
   }
 
   #assertOpen(signal?: AbortSignal): void {
@@ -863,11 +899,12 @@ export const throwZipPackageFailure = (
 
 async function* typedZipFailures<T>(
   source: AsyncIterable<T>,
+  refine: (cause: unknown) => unknown = typedZipFailure,
 ): AsyncGenerator<T, void> {
   try {
     yield* source;
   } catch (cause: unknown) {
-    throw typedZipFailure(cause);
+    throw await refine(cause);
   }
 }
 
