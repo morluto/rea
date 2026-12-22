@@ -172,7 +172,10 @@ export const resolveGhidraAnalysisProfile = async (
   const createProfile = (parameters: Readonly<Record<string, JsonValue>>) => {
     const threads = ghidraMipsAnalysisThreads(
       target,
-      parameters,
+      {
+        platform: installation.platform,
+        languageId: parameters.language_id,
+      },
       analysis.analyzerOptions,
     );
     return createGhidraProfile(

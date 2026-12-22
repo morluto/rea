@@ -428,7 +428,10 @@ export const createGhidraProviderClient = (input: {
     );
   const analysisThreads = ghidraMipsAnalysisThreads(
     target,
-    committedProfile.parameters,
+    {
+      platform: installation.platform,
+      languageId: committedProfile.parameters.language_id,
+    },
     config.ghidraAnalyzerOptions,
   );
   if (committedProfile.parameters.analysis_threads !== analysisThreads)

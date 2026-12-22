@@ -324,8 +324,9 @@ Ghidra's analysis of a newly imported MIPS program on one thread, with Ghidra's
 `analysis_threads: 1`, and the session fails to open if Ghidra reports another
 count. PSP programs get the same limit.
 
-To use Ghidra's parallel analysis instead, ask for more than one thread and
-restart the server:
+To turn this limit off, ask for more than one thread and restart the server.
+Ghidra then uses its own thread count, including any `cpu.core.override` or
+`cpu.core.limit` in `launch.properties`:
 
 ```bash
 export REA_GHIDRA_ANALYZER_OPTIONS='{"MIPS Constant Reference Analyzer":{"Max Threads":2}}'

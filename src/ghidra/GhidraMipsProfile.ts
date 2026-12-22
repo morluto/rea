@@ -504,12 +504,14 @@ const importsMipsLanguage = (
 
 export const ghidraMipsAnalysisThreads = (
   target: BinaryTarget,
-  profile: Readonly<Record<string, unknown>>,
+  freshImport: {
+    readonly platform: NodeJS.Platform;
+    readonly languageId: unknown;
+  },
   analyzerOptions: readonly GhidraAnalyzerOption[] = [],
 ): 1 | undefined =>
-  profile.import_mode === "ephemeral-source-immutable" &&
-  profile.process_launch === "inspected-jvm-launch-support" &&
-  importsMipsLanguage(target, profile.language_id) &&
+  freshImport.platform !== "win32" &&
+  importsMipsLanguage(target, freshImport.languageId) &&
   !analyzerOptions.some(
     ({ analyzer, option, value }) =>
       analyzer === "MIPS Constant Reference Analyzer" &&

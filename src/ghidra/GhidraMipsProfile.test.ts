@@ -11,6 +11,7 @@ import type {
   MipsElfMetadata,
 } from "../domain/binaryTargetTypes.js";
 import { silentLogger } from "../logger.js";
+import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { HopperProvider } from "../hopper/HopperProvider.js";
 import { hopperLoaderArgsForTarget } from "../hopper/HopperAnalysisProfile.js";
 import { IdaProvider } from "../ida/IdaProvider.js";
@@ -683,39 +684,62 @@ describe("repeatable MIPS analysis", () => {
     },
   );
 
-  const fresh = {
-    import_mode: "ephemeral-source-immutable",
-    process_launch: "inspected-jvm-launch-support",
-  };
   const x86 = { ...target(), architecture: "x86" } as BinaryTarget;
   it.each([
-    ["detected MIPS", target(), "auto-from-header", {}, 1],
-    ["PSP", target(), "Allegrex:LE:32:default", {}, 1],
-    ["x86 read as MIPS", x86, "MIPS:LE:32:default", {}, 1],
-    ["MIPS read as x86", target(), "x86:LE:32:default", {}, undefined],
-    ["detected x86", x86, "auto-from-header", {}, undefined],
-    [
-      "a saved project",
-      target(),
-      "MIPS:LE:32:default",
-      { import_mode: "existing-project-private-copy" },
-      undefined,
-    ],
-    [
-      "a launch REA cannot limit",
-      target(),
-      "MIPS:LE:32:default",
-      { process_launch: "official-headless-script" },
-      undefined,
-    ],
-  ])(
+    ["detected MIPS", target(), "auto-from-header", "linux", 1],
+    ["PSP", target(), "Allegrex:LE:32:default", "linux", 1],
+    ["x86 read as MIPS", x86, "MIPS:LE:32:default", "darwin", 1],
+    ["MIPS read as x86", target(), "x86:LE:32:default", "linux", undefined],
+    ["detected x86", x86, "auto-from-header", "linux", undefined],
+    ["Ghidra's Windows script", x86, "MIPS:LE:32:default", "win32", undefined],
+  ] as const)(
     "follows the imported processor for %s",
-    (_label, value, language_id, change, threads) => {
-      expect(
-        ghidraMipsAnalysisThreads(value, { ...fresh, language_id, ...change }),
-      ).toBe(threads);
+    (_label, value, languageId, platform, threads) => {
+      expect(ghidraMipsAnalysisThreads(value, { platform, languageId })).toBe(
+        threads,
+      );
     },
   );
+
+  it("accepts any reported count from a session without a commitment", () => {
+    const identity = {
+      runId: "11111111-1111-4111-8111-111111111111",
+      profileDigest: "a".repeat(64),
+      targetSha256: "b".repeat(64),
+      providerVersion: "12.2",
+    };
+    const reply = jsonObjectSchema.parse(
+      fakeGhidraSessionInfo({
+        ...identity,
+        transport: "unix-socket",
+        timedOut: false,
+      }),
+    );
+    expect(
+      parseGhidraSessionInfo({ ...reply, analysis_threads: 0 }, identity).ok,
+    ).toBe(true);
+  });
+
+  it("leaves a saved project's analysis and thread count alone", async () => {
+    const root = await createTestTempDirectory("rea-mips-project-");
+    await mkdir(join(root, "selected.rep"));
+    await writeFile(join(root, "selected.gpr"), "marker");
+    const launched: unknown[] = [];
+    const { profile, client } = await session(
+      target(),
+      undefined,
+      target(),
+      configured({ REA_GHIDRA_PROJECT_PATH: join(root, "selected.gpr") }),
+      ({ expectedAnalysisThreads }) => launched.push(expectedAnalysisThreads),
+    );
+    expect(profile.parameters).toMatchObject({
+      import_mode: "existing-project-private-copy",
+    });
+    expect(profile.parameters).not.toHaveProperty("analysis_threads");
+    const health = await client.execute("health", {});
+    if (!health.ok) throw health.error;
+    expect(launched).toEqual([undefined]);
+  });
 
   it("hands the committed count to the launcher and the handshake", async () => {
     const launched: unknown[] = [];
