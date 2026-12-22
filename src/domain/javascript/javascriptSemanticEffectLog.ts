@@ -818,6 +818,19 @@ const sameLiteralPrefix = (
       String(key) === String(path[index]),
   );
 
+export const semanticBindingHasMemberEffectBelow = (
+  binding: JavaScriptSemanticBindingState,
+  path: SemanticAliasSelectionPath,
+  depth: number,
+): boolean =>
+  [binding.memberWrites, binding.escapedPaths].some((effects) =>
+    semanticSomeEffectPathCandidate(
+      effects,
+      path,
+      (effect) => effect.path.length > depth,
+    ),
+  );
+
 export const semanticBindingMemberWritesObservedAt = (
   state: JavaScriptSemanticAnalysisState,
   binding: JavaScriptSemanticBindingState,

@@ -52,6 +52,7 @@ import {
   opaqueCodeMayRebindBinding,
   semanticAmbientIntrinsicWrites,
   semanticAmbientEffectGeneration,
+  semanticBindingHasMemberEffectBelow,
   semanticBindingMemberWritesObservedAt,
 } from "./javascriptSemanticEffectLog.js";
 import {
@@ -74,6 +75,8 @@ const INTRINSICS: Readonly<Record<string, readonly string[]>> = {
   __getOwnPropDesc: ["Object", "getOwnPropertyDescriptor"],
   __hasOwnProp: ["Object", "prototype", "hasOwnProperty"],
 };
+
+const PROTOTYPE_PATHS = [["__proto__"], ["constructor", "prototype"]] as const;
 
 type InvocationNode =
   | t.CallExpression
@@ -110,6 +113,13 @@ const isObservedCallReceiver = (
     semanticStaticPropertyKey(callee.property, callee.computed) === "call"
   );
 };
+
+interface ConvertedWrapperOwner {
+  readonly binding: JavaScriptSemanticBindingState;
+  readonly reference: t.Identifier;
+  readonly replacedMethods: Map<JavaScriptSemanticMemberEffect, boolean>;
+  readonly prototypeEffects: Map<string, boolean>;
+}
 
 interface ConvertedBuiltinExport {
   readonly origin: JavaScriptModuleOrigin;
@@ -1049,16 +1059,40 @@ export const createSemanticModuleInterop = (
     );
   };
 
+  const hasPrototypeEffects = (
+    { binding, reference, prototypeEffects }: ConvertedWrapperOwner,
+    path: JavaScriptSemanticPropertyPath,
+    prototype: readonly string[],
+  ): boolean => {
+    const key = JSON.stringify([path, prototype]);
+    let present = prototypeEffects.get(key);
+    if (present === undefined) {
+      present = semanticBindingHasMemberEffectBelow(
+        semanticBindingAtRead(binding, reference, state).binding,
+        [...path, ...prototype, null],
+        path.length,
+      );
+      prototypeEffects.set(key, present);
+    }
+    return present;
+  };
+
   const calledMethodMayBeReplaced = (
-    {
-      binding,
-      reference,
-    }: {
-      readonly binding: JavaScriptSemanticBindingState;
-      readonly reference: t.Identifier;
-    },
+    owner: ConvertedWrapperOwner,
+    effect: JavaScriptSemanticMemberEffect,
+  ): boolean => {
+    const known = owner.replacedMethods.get(effect);
+    if (known !== undefined) return known;
+    const replaced = readCalledMethodReplacement(owner, effect);
+    owner.replacedMethods.set(effect, replaced);
+    return replaced;
+  };
+
+  const readCalledMethodReplacement = (
+    owner: ConvertedWrapperOwner,
     { node, path }: JavaScriptSemanticMemberEffect,
   ): boolean => {
+    const { binding, reference } = owner;
     const called =
       t.isCallExpression(node) || t.isOptionalCallExpression(node)
         ? node.callee
@@ -1073,6 +1107,24 @@ export const createSemanticModuleInterop = (
     return (
       memberSlotEffects(binding, reference, [...path, method], { at: node })
         .writes.length > 0 ||
+      PROTOTYPE_PATHS.some((prototype) => {
+        if (!hasPrototypeEffects(owner, path, prototype)) return false;
+        const inherited = memberSlotEffects(
+          binding,
+          reference,
+          [...path, ...prototype, method],
+          { at: node },
+        );
+        return (
+          inherited.writes.length > 0 ||
+          inherited.escapeMayPrecede(
+            (effect) =>
+              effect.path.length > path.length &&
+              (effect.receiverEscape !== true ||
+                calledMethodMayBeReplaced(owner, effect)),
+          )
+        );
+      }) ||
       (method !== null &&
         intrinsicPrototypeMemberMayHaveChanged(state, "Object", method, node))
     );
@@ -1088,7 +1140,12 @@ export const createSemanticModuleInterop = (
     let reference = root;
     let binding = resolveSemanticBindingState(state, root, root.name);
     while (binding !== undefined) {
-      const owner = { binding, reference };
+      const owner: ConvertedWrapperOwner = {
+        binding,
+        reference,
+        replacedMethods: new Map(),
+        prototypeEffects: new Map(),
+      };
       const effects = memberSlotEffects(binding, reference, path, { at: node });
       if (
         effects.writes.length > 0 ||

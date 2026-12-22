@@ -1012,6 +1012,55 @@ describe("Unproven builtin module interop", () => {
     });
   });
 
+  it.each([
+    ["__importDefault", TYPESCRIPT_IMPORT_DEFAULT, "__importDefault"],
+    ...NAMESPACE_HELPERS,
+  ] as const)(
+    "checks methods inherited by a %s wrapper",
+    (_name, helper, wrap) => {
+      const origins = (before: string, after = "") =>
+        analyzeCommonJsSemanticFixture(
+          `${helper} const ns = ${wrap}(require("child_process"));
+           ${before} const saved = ns.default; ${after} module.exports = saved;`,
+        ).bindings.find(({ name }) => name === "saved")?.provenance.origins;
+      const origin = [
+        {
+          specifier: "child_process",
+          importedPath: [],
+          resolutionMode: "require",
+        },
+      ];
+      for (const change of [
+        "ns.__proto__ = {update: externalPatch};",
+        'ns["__proto__"] = {update: externalPatch};',
+        "const alias = ns; alias.__proto__ = {update: externalPatch};",
+        "ns.__proto__.update = externalPatch;",
+        "ns.constructor.prototype.update = externalPatch;",
+        "patch(ns.__proto__);",
+        "Object.setPrototypeOf(ns, {update: externalPatch});",
+        "Reflect.setPrototypeOf(ns, {update: externalPatch});",
+        "Object.prototype.update = externalPatch;",
+      ]) {
+        for (const call of ["ns.update();", "ns.update?.();", "ns.update``;"])
+          expect(origins(`${change} ${call}`)).toEqual([]);
+        expect(origins("ns.update();", `${change} ns.update();`)).toEqual(
+          origin,
+        );
+      }
+      for (const ordinary of [
+        "ns.__proto__ = {update: externalPatch};",
+        "ns.__proto__.other = externalPatch; ns.update();",
+        'ns.__proto__.hasOwnProperty("key"); ns.update();',
+        "other.__proto__ = {update: externalPatch}; ns.update();",
+        'ns.spawn("tool");',
+        'ns.default.spawn("tool");',
+        "Array.isArray(value); ns.update();",
+        "Object.prototype.hasOwnProperty.call(value, key); ns.update();",
+      ])
+        expect(origins(ordinary)).toEqual(origin);
+    },
+  );
+
   it("keeps a deferred receiver captured through a sequence unresolved", () => {
     expect(
       spawns(`${DEFAULT} const saved = (0, cp.default);
