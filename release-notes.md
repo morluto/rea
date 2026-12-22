@@ -2357,6 +2357,7 @@
 * **tests:** cut copy overhead in release checkpoint fixtures ([#23322](https://github.com/morluto/rea/issues/23322)) ([4cd8bf0](https://github.com/morluto/rea/commit/4cd8bf08800b1416da3add921f6fc1fbad318929))
 * **tests:** generate the release notes inventory once per fixture suite ([#23321](https://github.com/morluto/rea/issues/23321)) ([88745e4](https://github.com/morluto/rea/commit/88745e4dd54df7b07c332276ab7e1eff9084b17a))
 * **tests:** keep CLI registration out of MCP fixtures ([#23314](https://github.com/morluto/rea/issues/23314)) ([1debdf9](https://github.com/morluto/rea/commit/1debdf927f0591a55b529fe0874499d6ca5d06df))
+* **tests:** prepare CLI startup import markers once per process ([#23373](https://github.com/morluto/rea/issues/23373)) ([fbd86db](https://github.com/morluto/rea/commit/fbd86dbe22219e5be3cf16ff52237b4398f73c18))
 * **tests:** project MCP fixture output schemas on first use ([#23318](https://github.com/morluto/rea/issues/23318)) ([c086d76](https://github.com/morluto/rea/commit/c086d7659c155e2d0c0cfaeb5d124119721ff622))
 * **tests:** reuse the artifact startup trace ([#20288](https://github.com/morluto/rea/issues/20288)) ([55cb9c0](https://github.com/morluto/rea/commit/55cb9c0754c6847b8d9aa288ef7737d5c4a881e4))
 * **tests:** reuse the cold compiler cache fixture across invalidation cases ([#23320](https://github.com/morluto/rea/issues/23320)) ([d3d1847](https://github.com/morluto/rea/commit/d3d18474c7d6dfa0670f41ea5896c8169ad008d2))
