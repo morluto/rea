@@ -67,11 +67,7 @@ export const classifyModelPrefix = (
   const zip = head.equals(ZIP_LOCAL_HEADER);
   if (!pickle && !zip) {
     rejectCutZipSignature(head, size);
-    if (
-      size > 0 &&
-      !prefix.includes(0) &&
-      /^[\t\n\r ]*(?:\{|$)/u.test(prefix.toString("latin1"))
-    )
+    if (!prefix.includes(0) && /^[\t\n\r ]*\{/u.test(prefix.toString("latin1")))
       return "safetensors-index";
     return "safetensors";
   }

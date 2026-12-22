@@ -79,8 +79,9 @@ For `format: "safetensors-index"`, `normalized_result.shard_index` reports
 `tensor_count`, `shard_count` and the declared `metadata.total_size` in bytes
 as `declared_total_size` (decimal string, null when absent). The UTF-8 JSON
 object must have a nonempty `weight_map` from tensor names to strings ending
-in `.safetensors`. Duplicate keys are rejected. The entire index must fit the
-header and report budgets. Both hash modes cover only the selected index.
+in `.safetensors`, and its opening brace must be within the first nine bytes.
+Duplicate keys are rejected. The entire index must fit the header and report
+budgets. Both hash modes cover only the selected index.
 
 Look up `weight_map.output.weight` in the metadata collection. Each
 `SHARD_REFERENCE` row carries the original string and JSON pointer.

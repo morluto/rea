@@ -2370,3 +2370,19 @@ it("rejects invalid UTF-8 in a shard index", async () => {
     error: { failure: { kind: "malformed" } },
   });
 });
+
+it.each([
+  ["text", "plain text"],
+  ["an object", '{"weight_map":{"x":"a.safetensors"}}'],
+])(
+  "does not claim a shard index when the peek is only whitespace before %s",
+  async (_label, rest) => {
+    const result = await inspectFixtureHeader(
+      Buffer.from(`${" \t\r\n".repeat(3)}${rest}`),
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      error: { failure: { kind: "unrecognized" } },
+    });
+  },
+);
