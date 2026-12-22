@@ -24,6 +24,7 @@
 import { z } from "zod";
 
 import type { RecordedCliRootCommand } from "../recordedCliCommandRegistrations.js";
+import type { ParsedCliOutputArguments } from "./cliOutput.js";
 import type { CliCommandEntry } from "./commandRegistry.js";
 import { optionFlagName } from "./optionFields.js";
 
@@ -74,7 +75,7 @@ export const llmsIndexCommand = ({
   return { ...command, positionalArguments: names.join(" ") };
 };
 
-export const formatLlmsIndex = (
+const formatLlmsIndex = (
   cli: string,
   commands: readonly RecordedCliRootCommand[],
   description: string,
@@ -135,10 +136,12 @@ export const formatLlmsFull = (
   commands: readonly CliCommandEntry[],
 ): string => commands.map((command) => commandBody(cli, command)).join("\n\n");
 
-const commandInputSchemas = ({
-  args,
-  options,
-}: CliCommandEntry["definition"]) => ({
+type ManifestDefinition = Pick<
+  CliCommandEntry["definition"],
+  "description" | "args" | "options"
+>;
+
+const commandInputSchemas = ({ args, options }: ManifestDefinition) => ({
   ...(args === undefined ? {} : { args: commandInputJsonSchema(args) }),
   ...(options === undefined
     ? {}
@@ -146,7 +149,10 @@ const commandInputSchemas = ({
 });
 
 export const llmsManifest = (
-  commands: readonly CliCommandEntry[],
+  commands: readonly {
+    readonly name: string;
+    readonly definition: ManifestDefinition;
+  }[],
   globals: z.ZodObject,
   full: boolean,
 ) => ({
@@ -161,6 +167,37 @@ export const llmsManifest = (
   })),
   globals: commandInputJsonSchema(globals),
 });
+
+export type LlmsSource =
+  | { readonly recorded: readonly RecordedCliRootCommand[] }
+  | { readonly commands: readonly CliCommandEntry[]; readonly full: boolean };
+
+export const llmsContent = (
+  source: LlmsSource,
+  {
+    name,
+    description,
+    globals,
+  }: { name: string; description: string; globals: z.ZodObject },
+  { format, formatExplicit }: ParsedCliOutputArguments,
+) => {
+  if (!formatExplicit || format === "md") {
+    if ("commands" in source && source.full)
+      return formatLlmsFull(name, source.commands);
+    const rows =
+      "recorded" in source
+        ? source.recorded
+        : source.commands.map(llmsIndexCommand);
+    return formatLlmsIndex(name, rows, description);
+  }
+  if ("commands" in source)
+    return llmsManifest(source.commands, globals, source.full);
+  const entries = source.recorded.map((definition) => ({
+    name: definition.name,
+    definition,
+  }));
+  return llmsManifest(entries, globals, false);
+};
 
 export const commandSchemaDocument = (
   { definition }: CliCommandEntry,
