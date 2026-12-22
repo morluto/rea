@@ -2485,6 +2485,7 @@
 * **website:** share page discovery between Markdown and the sitemap ([#21651](https://github.com/morluto/rea/issues/21651)) ([4e19fec](https://github.com/morluto/rea/commit/4e19fec47c8b7f4df0ec183ab9f03f35ae492a2f))
 * **website:** share the HTML parse across translation readiness checks ([#20959](https://github.com/morluto/rea/issues/20959)) ([9336d1e](https://github.com/morluto/rea/commit/9336d1ef4d28cc1fcd602c3c1c0ee5941db67c2f))
 * **website:** share the language inventory across authored page synchronization ([#21054](https://github.com/morluto/rea/issues/21054)) ([c7600b3](https://github.com/morluto/rea/commit/c7600b3015e7eaedfbf45ed8488ee74577488ae1))
+* **website:** stop the translation head scan at the body ([#23284](https://github.com/morluto/rea/issues/23284)) ([ebd2a1d](https://github.com/morluto/rea/commit/ebd2a1dc7a40b9a63c564a6d1211853d3acff0fe))
 * **website:** validate and render each edition from a single PO read ([#21535](https://github.com/morluto/rea/issues/21535)) ([b0c412f](https://github.com/morluto/rea/commit/b0c412fd168bce749d1158454d2337d4d946f3b9))
 * **zip:** avoid extra promises for source checks and writes ([#20424](https://github.com/morluto/rea/issues/20424)) ([bf8fb6d](https://github.com/morluto/rea/commit/bf8fb6de52be16af85788eb90285e959256595c3))
 * **zip:** reuse a bounded read-ahead window for adjacent members ([#20023](https://github.com/morluto/rea/issues/20023)) ([61e55dd](https://github.com/morluto/rea/commit/61e55dd516b231ee0272591cc14be0ade9a669f3))
