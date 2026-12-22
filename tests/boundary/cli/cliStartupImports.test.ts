@@ -6,11 +6,16 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { describe, expect, it, onTestFinished } from "vitest";
+import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
 
 import { jvmFixtureExecution } from "../../fixtures/jvmExecution.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { cliCompileCacheEnvironment } from "../../support/cli/cliFixture.js";
+import {
+  createTestWorkspace,
+  removeTestWorkspace,
+} from "../../support/workspace/workspaceFixture.js";
 
 const MARKER = "REA_TEST_RESOLVED ";
 const BROWSER_COMPOSITION = {
@@ -223,6 +228,25 @@ const resolvedMarkers = (stderr: string): ReadonlySet<string> =>
       .map((line) => line.slice(MARKER.length)),
   );
 
+let compileCache: string | undefined;
+
+beforeAll(async () => {
+  if (process.platform !== "linux") return;
+  const workspace = await createTestWorkspace("rea-startup-imports-cache-");
+  compileCache = workspace.path("node-compile");
+  return () => removeTestWorkspace(workspace.root);
+});
+
+const startupCommandOptions = () => ({
+  cwd: process.cwd(),
+  env:
+    compileCache === undefined
+      ? undefined
+      : cliCompileCacheEnvironment(process.env, compileCache),
+  maxBuffer: 16 * 1_024 * 1_024,
+  timeout: 15_000,
+});
+
 const resolvedPackages = async (
   arguments_: readonly string[],
   entries: readonly ImportMarker[] = DEFERRED_IMPORTS,
@@ -234,7 +258,7 @@ const resolvedPackages = async (
       commands.exec(
         process.execPath,
         [`--import=${createResolutionHook(entries)}`, ...arguments_],
-        { cwd: process.cwd(), maxBuffer: 16 * 1_024 * 1_024, timeout: 15_000 },
+        startupCommandOptions(),
       ),
     [() => commands.close()],
   );
@@ -658,11 +682,7 @@ describe("Bundled heavy startup controls", () => {
         entropyCommands.exec(
           process.execPath,
           ["scripts/rea.mjs", "inspect-byte-entropy", samplePath, "--json"],
-          {
-            cwd: process.cwd(),
-            maxBuffer: 16 * 1_024 * 1_024,
-            timeout: 15_000,
-          },
+          startupCommandOptions(),
         ),
       [() => entropyCommands.close()],
     );
@@ -757,20 +777,12 @@ describe("Bundled heavy startup controls", () => {
               leftDir,
               "--json",
             ],
-            {
-              cwd: process.cwd(),
-              maxBuffer: 16 * 1_024 * 1_024,
-              timeout: 15_000,
-            },
+            startupCommandOptions(),
           ),
           inspectCommands.exec(
             process.execPath,
             ["scripts/rea.mjs", "inspect-artifact", rightDir, "--json"],
-            {
-              cwd: process.cwd(),
-              maxBuffer: 16 * 1_024 * 1_024,
-              timeout: 15_000,
-            },
+            startupCommandOptions(),
           ),
         ]),
       [() => inspectCommands.close()],
