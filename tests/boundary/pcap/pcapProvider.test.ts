@@ -429,6 +429,35 @@ it("reports a non-capture file as unsupported", async () => {
   });
 });
 
+it.for(["mime", "mp4", "json", "rfc7468", "ruby_marshal", "tnef"])(
+  "refuses a file capinfos opens as the whole-file %s type",
+  async (fileType) => {
+    const { provider, root } = await providerWith({
+      capinfosText: [
+        `File type:           ${fileType}`,
+        `File encapsulation:  ${fileType}`,
+        "Number of packets:   1",
+      ].join("\n"),
+    });
+    const path = join(root, "picture.png");
+    await writeFile(path, Buffer.from("not a packet capture"));
+    const result = await provider.execute({
+      operation: "inspect_pcap_capture",
+      input: { path },
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "unsupported_target",
+      details: {
+        failure_kind: "unsupported",
+        format: "pcap",
+        reason: `capinfos opened the file as the Wireshark "${fileType}" file type, which presents a whole non-capture file as one record; it is not a packet capture`,
+      },
+    });
+  },
+);
+
 it("reports relative configuration and missing capinfos as capability gaps", async () => {
   const root = await createTestTempDirectory("rea-pcap-config-");
   const { tshark } = await writeStubTools(root);
