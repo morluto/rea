@@ -4,6 +4,7 @@ import {
   armIrq0Address,
   armSlotMinimumBytes,
 } from "../domain/firmware/armMProfileVectorWords.js";
+import { declaredStartRole } from "../domain/firmware/intelHexProgram.js";
 import { nativeAddressCoordinateInputSchema } from "../domain/native/nativeAddress.js";
 import {
   nativeIntelHexLoadImageSchema,
@@ -127,6 +128,20 @@ const irq0Guidance = ({
   }
 };
 
+const declaredStartGuidance = (
+  program: IntelHexTarget["intelHex"],
+): string | undefined => {
+  const segment = program.declaredStartSegment;
+  const declared =
+    segment === undefined
+      ? program.declaredStart
+      : segment.cs * 16 + segment.ip;
+  return declared !== null &&
+    declaredStartRole(program, declared) === "vector-table"
+    ? `The file declares its start as ${hex(declared)}, the address of the selected vector table. REA uses the Reset address stored in that table, ${hex(program.resetAddress)}.`
+    : undefined;
+};
+
 export const attestGhidraIntelHexLoadImage = (
   target: IntelHexTarget,
   observations: NativeLoadImageObservation,
@@ -208,6 +223,7 @@ export const attestGhidraIntelHexLoadImage = (
 
   const verified = checks.every(({ matched }) => matched);
   const resetVector = hexWord(program.resetWord);
+  const declaredStart = declaredStartGuidance(program);
   const represented = nativeIntelHexLoadImageSchema.safeParse({
     status: verified ? "verified" : "mismatch",
     format: "intel-hex-program",
@@ -244,6 +260,7 @@ export const attestGhidraIntelHexLoadImage = (
     observations: withoutGhidraIntelHexFileOffsets(observations),
     checks,
     limitations: [
+      ...(declaredStart === undefined ? [] : [declaredStart]),
       verified
         ? `The selected table stores Reset as ${resetVector}. The low bit indicates Thumb mode. To inspect startup code, use analyze_function with procedure ${entry} (entry.address).`
         : "The imported image disagrees with the selected HEX program. Review the failed checks before following Reset.",

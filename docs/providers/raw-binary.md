@@ -107,7 +107,9 @@ on the original file with `provider_id: "ghidra"`, `format: "intel-hex-program"`
 `vector_table_address` as a 32-bit hexadecimal address aligned to 128 bytes.
 Omit `base_address` and `entry_point`. Record addresses place the regions, and
 admission validates Thumb Reset from the selected table. Any declared start
-must agree with Reset. Opening the file without load hints gives the
+must agree with Reset or name the selected table. Some builds declare the
+table. REA opens those from the stored Reset address and reports both values.
+Opening the file without load hints gives the
 [original archive view](../hex-records.md) for inventory and extraction.
 
 `inspect_native_load_image` traces each initialized region to its address,

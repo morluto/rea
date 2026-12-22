@@ -85,6 +85,19 @@ export type IntelHexProgramRefusal =
       readonly declaredStart: number;
     };
 
+export const declaredStartRole = (
+  {
+    resetAddress,
+    resetWord,
+    selection,
+  }: Pick<IntelHexProgram, "resetAddress" | "resetWord" | "selection">,
+  declaredStart: number,
+): "reset" | "vector-table" | undefined => {
+  if (declaredStart === resetAddress || declaredStart === resetWord)
+    return "reset";
+  return declaredStart === selection.vectorAddress ? "vector-table" : undefined;
+};
+
 const backing = (
   regions: HexRecordImage["regions"],
   address: number,
@@ -173,8 +186,7 @@ export const planIntelHexProgram = (
   )
     return err({ kind: "reset-in-table", ...observed });
 
-  const agrees = (address: number) =>
-    address === resetAddress || address === resetWord;
+  const placement = { selection, resetAddress, resetWord };
   const segment =
     startSegment === undefined
       ? undefined
@@ -183,10 +195,16 @@ export const planIntelHexProgram = (
           ip: startSegment.value[1],
           line: startSegment.line,
         };
-  if (segment !== undefined && !agrees(segment.cs * 16 + segment.ip))
+  if (
+    segment !== undefined &&
+    declaredStartRole(placement, segment.cs * 16 + segment.ip) === undefined
+  )
     return err({ kind: "conflicting-start-segment", resetAddress, ...segment });
   const declaredStart = startLinear?.value ?? null;
-  if (declaredStart !== null && !agrees(declaredStart))
+  if (
+    declaredStart !== null &&
+    declaredStartRole(placement, declaredStart) === undefined
+  )
     return err({ kind: "conflicting-start", declaredStart, resetAddress });
 
   const irq0 = inspectIrq0(regions, vectorAddress, resetAddress, width);

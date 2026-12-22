@@ -56,9 +56,9 @@ const scratchRam: Mapping = {
   source_file_index: null,
 };
 
-const fixture = () => {
-  const decoder = createHexRecordDecoder("intel-hex", carrier.length);
-  if (!decoder.ok || !decoder.value.write(carrier).ok)
+const fixture = (source = carrier) => {
+  const decoder = createHexRecordDecoder("intel-hex", source.length);
+  if (!decoder.ok || !decoder.value.write(source).ok)
     throw new Error("Expected valid authored HEX records");
   const decoded = decoder.value.finish();
   if (!decoded.ok) throw new Error("Expected complete HEX input");
@@ -75,7 +75,7 @@ const fixture = () => {
     availableArchitectures: ["arm"],
     bits: 32,
     byteOrder: "little",
-    sha256: sourceDigest,
+    sha256: source === carrier ? sourceDigest : sha256(source),
     packedSha256: packedDigest,
     intelHex: planned.value,
   } as const satisfies BinaryTarget;
@@ -318,3 +318,35 @@ it("records offset disclosure as a mismatch without retaining the packed offset"
   expect(JSON.stringify(result.value)).not.toContain("123456");
   expect(measured.mappings[0]?.file_offset).toBe(123456);
 });
+
+it.each([
+  { start: [8, 0, 0x0a, 0x80], names: "0x8000a80" },
+  { start: [8, 0, 0x0a, 0x91], names: undefined },
+  { start: undefined, names: undefined },
+])(
+  "reports a declared start only when it names the vector table (%o)",
+  ({ start, names }) => {
+    const { target, measured } = fixture(
+      Buffer.from(
+        [
+          ...carrier.toString().split("\n").slice(0, -1),
+          ...(start === undefined ? [] : [intelHexRecord(5, 0, start)]),
+          intelHexRecord(1, 0),
+        ].join("\n"),
+      ),
+    );
+    const result = attestGhidraIntelHexLoadImage(target, measured);
+    if (!result.ok) throw new Error(result.error);
+    expect(result.value).toMatchObject({
+      status: "verified",
+      entry: { address: "0x8000a90", basis: "vector-table" },
+    });
+    const reported = result.value.limitations.filter((line) =>
+      line.includes("declares its start"),
+    );
+    expect(reported).toHaveLength(names === undefined ? 0 : 1);
+    if (names === undefined) return;
+    expect(reported[0]).toContain(names);
+    expect(reported[0]).toContain("0x8000a90");
+  },
+);

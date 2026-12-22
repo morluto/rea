@@ -135,6 +135,36 @@ describe("one addressed Intel HEX program", () => {
     },
   );
 
+  it("accepts exactly the Reset addresses and the selected table as a declared start", () => {
+    const accepted: number[] = [];
+    for (const [high, last] of [
+      [8, 0x200],
+      [24, 0x10],
+    ] as const)
+      for (let low = 0; low < last; low += 1) {
+        const result = plan([
+          ...lines.slice(0, -1),
+          rec(5, 0, [high, 0, low >> 8, low & 0xff]),
+          eof,
+        ]);
+        const declared = high * 0x0100_0000 + low;
+        if (!result.ok) {
+          expect(result.error).toEqual({
+            kind: "conflicting-start",
+            declaredStart: declared,
+            resetAddress: 0x18000000,
+          });
+          continue;
+        }
+        expect(result.value).toMatchObject({
+          declaredStart: declared,
+          resetAddress: 0x18000000,
+        });
+        accepted.push(declared);
+      }
+    expect(accepted).toEqual([0x08000100, 0x18000000, 0x18000001]);
+  });
+
   it("keeps the caller's program separate from a contradictory start record", () => {
     expect(
       plan([...lines.slice(0, -1), rec(5, 0, [24, 0, 0, 4]), eof]),
@@ -251,6 +281,15 @@ describe("one addressed Intel HEX program", () => {
       resetAddress: 0x200,
       declaredStart: null,
       declaredStartSegment: { cs: 0x20, ip: 0, line: 4 },
+    });
+    expect(
+      plan([...lowRecords, rec(3, 0, [0, 0x8, 0, 0]), eof], lowSelect),
+    ).toMatchObject({
+      ok: true,
+      value: {
+        resetAddress: 0x200,
+        declaredStartSegment: { cs: 0x8, ip: 0, line: 4 },
+      },
     });
     expect(
       plan([...lowRecords, rec(3, 0, [0, 0x20, 0, 4]), eof], lowSelect),
