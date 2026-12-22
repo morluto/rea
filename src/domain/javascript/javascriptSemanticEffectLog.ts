@@ -429,24 +429,13 @@ export const ambientBindingMayObserveWriteAt = (
     semanticEffectMayPrecede(state, read, write),
   );
 
-export const opaqueCodeMayWriteNameAt = (
+export const opaqueCodeMayPrecede = (
   state: JavaScriptSemanticAnalysisState,
   read: t.Node,
-  name: string,
-): boolean => {
-  const observed = resolveSemanticBindingState(state, read, name)?.bindingId;
-  for (const sites of state.opaqueEffects.byScope.values())
-    for (const site of sites) {
-      const written = semanticBindingLookupAt(state, site, name);
-      if (
-        (written.kind !== "binding" ||
-          written.binding.bindingId === observed) &&
-        semanticEffectMayPrecede(state, read, site)
-      )
-        return true;
-    }
-  return false;
-};
+): boolean =>
+  [...state.opaqueEffects.byScope.values()].some((sites) =>
+    sites.some((site) => semanticEffectMayPrecede(state, read, site)),
+  );
 
 export const semanticAmbientEffectGeneration = (
   state: JavaScriptSemanticAnalysisState,

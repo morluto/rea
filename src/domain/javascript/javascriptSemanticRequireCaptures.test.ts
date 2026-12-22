@@ -147,6 +147,26 @@ it.each([
     "",
     `var __filename;${filenameEval}`,
   ],
+  [
+    "a direct eval beside a block-scoped filename",
+    "",
+    `{let __filename;eval("arguments[3]=${elsewhere}");}`,
+  ],
+  [
+    "a direct eval through an arguments alias",
+    "",
+    `const a=arguments;(function(__filename){eval("a[3]=${elsewhere}");})();`,
+  ],
+  [
+    "a write to redeclared arguments",
+    "",
+    `var arguments;arguments[3]=${elsewhere};`,
+  ],
+  [
+    "Object.assign on redeclared arguments",
+    "",
+    `var arguments;${assignArguments}`,
+  ],
   ["Object.assign on arguments", "", assignArguments],
   [
     "Object.assign on an arguments alias",
@@ -175,9 +195,9 @@ it.each([
 it.each([
   ["a direct eval after capture", "", "", filenameEval],
   [
-    "a direct eval on a local filename",
+    "a write to block-scoped arguments",
     "",
-    `(function(__filename){${filenameEval}})();`,
+    `{let arguments=[];arguments[3]=${elsewhere};}`,
     "",
   ],
   ["a redeclared filename", "", "var __filename;", ""],

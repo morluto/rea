@@ -66,8 +66,8 @@ import {
   ambientMemberReadMayChangeAt,
   ambientPathOrMemberMayHaveChanged,
   bindingHasUnmodeledMemberValues,
+  opaqueCodeMayPrecede,
   opaqueCodeMayRebindBinding,
-  opaqueCodeMayWriteNameAt,
   semanticEffectMayPrecede,
   semanticMemberWriteSources,
 } from "./javascriptSemanticEffectLog.js";
@@ -350,9 +350,14 @@ const commonJsFilenameMayHaveChangedAt = (
   state: JavaScriptSemanticAnalysisState,
 ): boolean =>
   ambientBindingMayObserveWriteAt(state, read, "__filename") ||
-  opaqueCodeMayWriteNameAt(state, read, "__filename") ||
+  opaqueCodeMayPrecede(state, read) ||
   (javaScriptStrictnessAt(state.program, state.parentsByNode) !== "strict" &&
-    ambientPathMayObserveAt(state, read, FILENAME_ARGUMENT_PATH, "contents"));
+    (ambientPathMayObserveAt(state, read, FILENAME_ARGUMENT_PATH, "contents") ||
+      resolveSemanticBindingState(
+        state,
+        state.program,
+        "arguments",
+      )?.declarationKinds.has("var") === true));
 
 const sourceRelativeCreateRequireBaseAt = (
   value: t.Node | undefined,
