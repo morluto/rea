@@ -106,19 +106,6 @@ export const runOneShotCli = async (
     return;
   }
 
-  if (
-    global !== undefined &&
-    arguments_.length === 1 &&
-    (arguments_[0] === "--help" || arguments_[0] === "-h")
-  ) {
-    const { recordedRootHelp } = await import("./cli/discovery.js");
-    const help = recordedRootHelp();
-    if (help !== undefined) {
-      host.writeStdout(help);
-      return;
-    }
-  }
-
   let environment = host.environment;
   let savedDefaults: ReadonlySet<string> | undefined;
   if (
@@ -151,6 +138,20 @@ export const runOneShotCli = async (
       return;
     }
     ({ environment, savedDefaults } = configuration.value);
+  }
+
+  if (
+    global !== undefined &&
+    (arguments_.length === 0 ||
+      (arguments_.length === 1 &&
+        (arguments_[0] === "--help" || arguments_[0] === "-h")))
+  ) {
+    const { recordedRootHelp } = await import("./cli/discovery.js");
+    const help = recordedRootHelp();
+    if (help !== undefined) {
+      host.writeStdout(help);
+      return;
+    }
   }
 
   const { loadCliRuntime } = await import("./cliLoader.js");

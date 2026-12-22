@@ -489,14 +489,18 @@ describe("lazy CLI discovery", () => {
     },
   );
 
-  processTest.for(["--help", "-h"])(
-    "uses recorded rows for %s and falls back to the full CLI when absent",
-    async (flag, { processes }) => {
+  processTest.for([
+    { label: "bare rea", args: [] },
+    { label: "--help", args: ["--help"] },
+    { label: "-h", args: ["-h"] },
+  ])(
+    "uses recorded rows for $label and falls back to the full CLI when absent",
+    async ({ args }, { processes }) => {
       const home = await createTestTempDirectory("rea-root-help-");
-      const expected = await serveInProcessCli(createCli(ENVIRONMENT), [flag]);
+      const expected = await serveInProcessCli(createCli(ENVIRONMENT), args);
       assertRootHelp(expected.stdout);
       const run = (recording?: Readonly<Record<string, string>>) =>
-        runMonitoredDiscoveryCli(processes, [flag], {
+        runMonitoredDiscoveryCli(processes, args, {
           home,
           compileCache,
           ...(recording === undefined ? {} : { recording }),

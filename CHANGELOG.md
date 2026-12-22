@@ -4,7 +4,7 @@
 
 - Get faster shell completions when choosing a top-level `rea` command.
 
-- Show `rea --help` and `rea -h` faster by reading the command list recorded during the build.
+- Show help faster for `rea`, `rea --help` and `rea -h` by reading the command list recorded during the build.
 
 - Compare normalized function text faster when many qualified symbols share the same suffix.
 
