@@ -2119,6 +2119,7 @@
 * **ci:** validate pull request titles on Linux ARM64 ([#20192](https://github.com/morluto/rea/issues/20192)) ([6b6e3e4](https://github.com/morluto/rea/commit/6b6e3e4d991fc4f35dce8af112c19fca2ebc8ac5))
 * **ci:** verify conformance fixtures once in readiness ([#20357](https://github.com/morluto/rea/issues/20357)) ([73fe26d](https://github.com/morluto/rea/commit/73fe26d921cea05ac377c127a2004ca86daa689d))
 * **ci:** verify rolling SQLite runtimes on Linux ARM64 ([#20364](https://github.com/morluto/rea/issues/20364)) ([990296b](https://github.com/morluto/rea/commit/990296b1b4704c4c711f5e2fe7195e0657fd8249))
+* **ci:** verify scheduled timing history attempts concurrently ([#23425](https://github.com/morluto/rea/issues/23425)) ([4e06d46](https://github.com/morluto/rea/commit/4e06d467cba732f3b8d0581323e46eaafa580211))
 * **cli:** answer standalone version requests before loading commands ([#19588](https://github.com/morluto/rea/issues/19588)) ([c2e98ff](https://github.com/morluto/rea/commit/c2e98ff850f063faa876c10ad28154cbed7b88ac))
 * **cli:** bound buffer retention for fragmented JSON stdin ([#19984](https://github.com/morluto/rea/issues/19984)) ([f1e84c3](https://github.com/morluto/rea/commit/f1e84c3fc4b6367b2a3184ec1207a9980ac80c34))
 * **cli:** combine Markdown entity and line break escaping ([#20592](https://github.com/morluto/rea/issues/20592)) ([1cbf9b0](https://github.com/morluto/rea/commit/1cbf9b0124a279a7bd4e589ad48e853a2822aa5c))
