@@ -14,8 +14,9 @@ open it. It then copies the verified addon into
 `~/.rea/cache/native/windows/<digest>/rea-windows-x64.node` and loads it from
 there. The same folder is used by the packaged helper processes. Native
 `loaded_image_verify` ties the loaded module to that copy by file identity
-before authority is granted. `rea uninstall` removes the folder with the rest of
-`~/.rea/cache`; deleting it by hand is safe.
+before authority is granted. `rea uninstall --purge-data` removes the folder with
+the rest of `~/.rea/cache` once no REA process is running; deleting it by hand
+is safe.
 
 ## Build
 

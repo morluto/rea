@@ -126,7 +126,7 @@ describe("private projection root verification", () => {
     }
     expect(thrown).toBeInstanceOf(WindowsNativeProjectionError);
     expect(thrown).toMatchObject({ check });
-    expect(() => readdirSync(root())).toThrow();
+    expect(() => readdirSync(root())).toThrow(/ENOENT/u);
   });
 
   it("refuses a reported user that is not an owner token", () => {
