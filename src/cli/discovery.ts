@@ -3,7 +3,6 @@ import { z } from "zod";
 import {
   CLI_COMPLETION_SHELLS,
   declaredSensitiveValues,
-  parseCliGlobalArguments,
   type CliGlobalArguments,
 } from "../cliBuiltinArguments.js";
 import { redactExplicitText } from "../domain/explicitSensitiveValues.js";
@@ -46,7 +45,10 @@ import {
   type HelpCommandRow,
 } from "./help.js";
 import { MCP_SUBCOMMANDS } from "./mcpBuiltinCommands.js";
-import { recordedCliRootCommands } from "../recordedCliCommandRegistrations.js";
+import {
+  recordedCliRootCommands,
+  type RecordedCliRootCommand,
+} from "../recordedCliCommandRegistrations.js";
 import type { CliInstance } from "./types.js";
 
 export const CLI_DESCRIPTION =
@@ -90,8 +92,8 @@ const rootHelpCommands = (cli: CliInstance): readonly HelpCommandRow[] =>
     description: definition.description,
   }));
 
-const rootPage = (cli: CliInstance): string =>
-  formatRootHelp(cli.name, rootHelpCommands(cli));
+const rootPage = (cli: CliInstance, invocation: Invocation): string =>
+  formatRootHelp(cli.name, invocation.rootCommands ?? rootHelpCommands(cli));
 
 export const recordedRootPage = (
   global: CliGlobalArguments,
@@ -256,8 +258,7 @@ const llmsAnswer = (
 const schemaAnswer = (
   cli: CliInstance,
   global: CliGlobalArguments,
-  started: number,
-  stdoutIsTerminal: boolean,
+  { started, stdoutIsTerminal, rootCommands }: Invocation,
 ): DiscoveryAnswer | undefined => {
   const name = global.command[0]!;
   const entry = cliCommands(cli).find((command) => command.name === name);
@@ -266,7 +267,7 @@ const schemaAnswer = (
   if (entry === undefined) {
     const suggestion = suggestCommand(
       name,
-      cliCommands(cli).map((command) => command.name),
+      (rootCommands ?? cliCommands(cli)).map((command) => command.name),
     );
     const { command, cta, failure } = unknownCommandReply({
       name: cli.name,
@@ -296,6 +297,7 @@ interface Invocation {
   readonly environment: UpdateEnvironment;
   readonly stdoutIsTerminal: boolean;
   readonly started: number;
+  readonly rootCommands?: readonly RecordedCliRootCommand[] | undefined;
 }
 
 const updateRefusalAnswer = (
@@ -354,14 +356,14 @@ const retiredMcpAnswer = (
 const unknownCommandAnswer = (
   cli: CliInstance,
   global: CliGlobalArguments,
-  { environment, stdoutIsTerminal, started }: Invocation,
+  { environment, stdoutIsTerminal, started, rootCommands }: Invocation,
 ): DiscoveryAnswer | undefined => {
   const controls = readCliOutputArguments(global);
   const selectedFormat = controls.formatExplicit ? controls.format : "toon";
   const human = stdoutIsTerminal && !structuredOutputRequested(controls);
   const unknown = global.command[0]!;
   const suggestion = suggestCommand(unknown, [
-    ...cliCommands(cli).map(({ name }) => name),
+    ...(rootCommands ?? cliCommands(cli)).map(({ name }) => name),
     "completions",
     "mcp",
   ]);
@@ -464,19 +466,13 @@ const discoveryAnswer = (
   }
   if (flags.has("--version") && !help)
     return answer(PRODUCT_IDENTITY.packageVersion);
-  if (command.length === 0) return answer(rootPage(cli));
+  if (command.length === 0) return answer(rootPage(cli, invocation));
   if (help) {
     const entry = cliCommands(cli).find(({ name }) => name === command[0]);
-    if (entry === undefined) return answer(rootPage(cli));
+    if (entry === undefined) return answer(rootPage(cli, invocation));
     return answer(formatRegisteredCommandHelp(cli.name, entry));
   }
-  if (flags.has("--schema"))
-    return schemaAnswer(
-      cli,
-      global,
-      invocation.started,
-      invocation.stdoutIsTerminal,
-    );
+  if (flags.has("--schema")) return schemaAnswer(cli, global, invocation);
   if (cliCommands(cli).some(({ name }) => name === command[0]))
     return undefined;
   return unknownCommandAnswer(cli, global, invocation);
@@ -486,13 +482,12 @@ type ServeOptions = NonNullable<Parameters<CliInstance["serve"]>[1]>;
 
 export const serveDiscovery = (
   cli: CliInstance,
-  arguments_: readonly string[],
+  global: CliGlobalArguments,
   options: ServeOptions,
   environment: UpdateEnvironment,
   stdoutIsTerminal: boolean,
-  parsed?: CliGlobalArguments,
+  rootCommands?: readonly RecordedCliRootCommand[],
 ): Promise<void> | undefined => {
-  const global = parsed ?? parseCliGlobalArguments(arguments_);
   if (global.flags.has(UPDATE_CHECK_FLAG))
     return refreshUpdateCache(
       cli.name,
@@ -503,6 +498,7 @@ export const serveDiscovery = (
     environment,
     stdoutIsTerminal,
     started: performance.now(),
+    rootCommands,
   });
   if (result === undefined) return undefined;
   (options.stdout ?? ((text: string) => process.stdout.write(text)))(
