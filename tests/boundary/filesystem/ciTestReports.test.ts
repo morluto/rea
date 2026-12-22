@@ -1522,9 +1522,19 @@ it("shares coverage locations across file orders and refreshes changed locations
   };
   const first = files(1, 2);
   const second = files(1, 3, true);
+  const builder = {
+    lastBranch: 0,
+    lastFunction: 0,
+    lastStatement: 1,
+    seen: { "s:1:0:1:1": 0 },
+    fnNames: new Map(),
+  };
+  const original = second.fileCoverageFor("first.ts").toJSON();
+  Object.assign(original, { meta: builder });
   const forward = shard(first);
   const backward = shard(second);
   const moved = shard(files(2, 7));
+  expect(original).toHaveProperty("meta", builder);
   expect(forward.locations).toBe(backward.locations);
   expect(forward.locations).not.toBe(moved.locations);
   const results: Record<string, number>[][] = [];

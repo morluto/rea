@@ -24,7 +24,7 @@ export default class CoverageBlobReporter extends ReportersMap.blob {
     const counters = Object.create(null);
     const locations = Object.create(null);
     for (const name of Object.keys(files)) {
-      const { s, f, b, ...map } = files[name].toJSON();
+      const { s, f, b, meta: _builderState, ...map } = files[name].toJSON();
       const statements = denseValues(s);
       const functions = denseValues(f);
       const branches = denseValues(b);
