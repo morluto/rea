@@ -302,6 +302,11 @@ const ROOT_DISCOVERY_CASES: readonly LazyDiscoveryCase[] = [
   { label: "bare rea", arguments: [], assertOutput: assertRootHelp },
   { label: "--help", arguments: ["--help"], assertOutput: assertRootHelp },
   { label: "-h", arguments: ["-h"], assertOutput: assertRootHelp },
+  {
+    label: "unknown command --help",
+    arguments: ["unknown-command-xyz", "--help"],
+    assertOutput: assertRootHelp,
+  },
   { label: "--llms", arguments: ["--llms"], assertOutput: assertRootIndex },
   {
     label: "JSON index",
@@ -411,11 +416,6 @@ const COMPLETE_CLI_DISCOVERY_CASES: readonly LazyDiscoveryCase[] = [
     label: "MCP --llms",
     arguments: ["mcp", "--llms"],
     assertOutput: assertRootIndex,
-  },
-  {
-    label: "unknown command --help",
-    arguments: ["unknown-command-xyz", "--help"],
-    assertOutput: assertRootHelp,
   },
   {
     label: "completions --llms",
@@ -547,6 +547,33 @@ describe("lazy CLI discovery", () => {
       expect(fallback.exitCode, fallback.stderr).toBe(0);
       expect(fallback.stdout).toBe(expected.stdout);
       expect(fallback.stderr).toContain(COMPLETE_CLI_IMPORT);
+    },
+  );
+
+  processTest.for([
+    { label: "command typo", args: ["doctr", "--json"] },
+    { label: "builtin typo", args: ["mc", "--json"] },
+    { label: "unknown schema", args: ["mc", "--schema", "--json"] },
+    {
+      label: "sensitive name",
+      args: ["doctr", "--sensitive-value", "doctr", "--json"],
+    },
+  ])(
+    "matches the full CLI for $label without loading command implementations",
+    async ({ args }, { processes }) => {
+      const home = await createTestTempDirectory("rea-cli-suggestion-");
+      const recorded = await runMonitoredDiscoveryCli(processes, args, {
+        home,
+        compileCache,
+      });
+      const expected = await serveInProcessCli(createCli(ENVIRONMENT), args);
+      expect(recorded.exitCode, recorded.stderr).toBe(1);
+      expect(recorded.stderr).not.toContain(COMPLETE_CLI_IMPORT);
+      expect(expected.exitCode).toBe(1);
+      expect(JSON.parse(recorded.stdout)).toMatchObject({
+        code: "COMMAND_NOT_FOUND",
+      });
+      expect(recorded.stdout).toBe(expected.stdout);
     },
   );
 

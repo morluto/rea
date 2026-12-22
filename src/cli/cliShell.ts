@@ -33,7 +33,7 @@ export interface CliShellOptions {
   readonly selectedEnvironment: Readonly<Record<string, string | undefined>>;
   readonly savedDefaults?: ReadonlySet<string> | undefined;
   readonly registrations: readonly LoadedCliCommandRegistration[];
-  readonly rootCompletions?: readonly RecordedCliRootCommand[] | undefined;
+  readonly rootCommands?: readonly RecordedCliRootCommand[] | undefined;
   readonly createAnalysis?: (
     environment: Readonly<Record<string, string | undefined>>,
   ) => DirectAnalysis;
@@ -97,7 +97,7 @@ export const createCliShell = (options: CliShellOptions): CliInstance => {
   const completions = createCliCompletions(
     cli,
     environment,
-    options.rootCompletions,
+    options.rootCommands,
   );
   function serve(
     arguments_: readonly string[] = process.argv.slice(2),
@@ -129,11 +129,11 @@ export const createCliShell = (options: CliShellOptions): CliInstance => {
       ? Promise.resolve()
       : (serveDiscovery(
           cli,
-          global.arguments,
+          global,
           serveOptions ?? {},
           updateEnvironment,
           stdoutIsTerminal,
-          global,
+          options.rootCommands,
         ) ??
         runCliCommand(
           cli,
