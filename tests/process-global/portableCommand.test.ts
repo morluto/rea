@@ -43,14 +43,6 @@ const expandWindowsEnvironment = (
     (match, name: string) => environmentValue(environment, name) ?? match,
   );
 
-/**
- * The Microsoft Store `pwsh.exe` alias cannot be started by the owned
- * launcher, and cross-spawn throws `EACCES` while inspecting it. Resolve a
- * regular PowerShell 7 executable instead: PATH first (skipping the Store
- * alias and inaccessible entries), then the standard install locations.
- * Without one, local Windows runs skip the pwsh cases; CI fails loudly so a
- * missing PowerShell 7 there cannot silently drop the coverage.
- */
 const resolvePowerShell7 = (
   environment: Readonly<NodeJS.ProcessEnv>,
   inspect: (path: string) => boolean = (path) => statSync(path).isFile(),
@@ -90,8 +82,6 @@ const resolvePowerShell7 = (
     try {
       if (inspect(candidate)) return { kind: "found", path: candidate };
     } catch {
-      // Missing or inaccessible (including a Store alias whose inspection
-      // is denied): keep looking for a launchable executable.
       continue;
     }
   }
@@ -107,9 +97,12 @@ const powerShell7 =
     ? resolvePowerShell7(process.env)
     : ({ kind: "skip" } as const);
 
-const requirePowerShell7 = (context: { skip: () => void }): string => {
-  if (powerShell7.kind === "found") return powerShell7.path;
-  if (powerShell7.kind === "missing-in-ci")
+const requirePowerShell7 = (
+  context: { skip: () => void },
+  resolution: PowerShell7Resolution = powerShell7,
+): string => {
+  if (resolution.kind === "found") return resolution.path;
+  if (resolution.kind === "missing-in-ci")
     throw new Error(
       "PowerShell 7 (pwsh.exe) is required in CI, but no non-Store installation was found on PATH or in the standard install locations",
     );
@@ -268,19 +261,19 @@ it
   },
 );
 
-it.skipIf(process.platform !== "win32").each([
-  ["node", "mcp"],
-  ["powershell.exe", "mcp"],
-  ["powershell.exe", "--mcp"],
-  ["powershell.exe", "-"],
-  ["powershell-utf8", "mcp"],
-  ["powershell-utf8", "-"],
-  ["pwsh.exe", "mcp"],
-  ["pwsh.exe", "--mcp"],
-  ["pwsh.exe", "-"],
+it.skipIf(process.platform !== "win32").for([
+  { shell: "node", mode: "mcp" },
+  { shell: "powershell.exe", mode: "mcp" },
+  { shell: "powershell.exe", mode: "--mcp" },
+  { shell: "powershell.exe", mode: "-" },
+  { shell: "powershell-utf8", mode: "mcp" },
+  { shell: "powershell-utf8", mode: "-" },
+  { shell: "pwsh.exe", mode: "mcp" },
+  { shell: "pwsh.exe", mode: "--mcp" },
+  { shell: "pwsh.exe", mode: "-" },
 ] as const)(
-  "%s relays full-duplex %s bytes before stdin EOF and preserves the exit code",
-  async (shell, mode, context) => {
+  "$shell relays full-duplex $mode bytes before stdin EOF and preserves the exit code",
+  async ({ shell, mode }, context) => {
     const powerShell7Path =
       shell === "pwsh.exe" ? requirePowerShell7(context) : undefined;
     const firstLine = `${shell === "powershell-utf8" ? "\uFEFF" : ""}first-中文\n`;
@@ -393,14 +386,14 @@ it.skipIf(process.platform !== "win32").each([
   },
 );
 
-it.skipIf(process.platform !== "win32").each([
-  ["powershell.exe", "mcp"],
-  ["powershell.exe", "-"],
-  ["pwsh.exe", "mcp"],
-  ["pwsh.exe", "-"],
+it.skipIf(process.platform !== "win32").for([
+  { shell: "powershell.exe", mode: "mcp" },
+  { shell: "powershell.exe", mode: "-" },
+  { shell: "pwsh.exe", mode: "mcp" },
+  { shell: "pwsh.exe", mode: "-" },
 ] as const)(
-  "%s keeps caller stdin after raw %s returns",
-  async (shell, mode, context) => {
+  "$shell keeps caller stdin after raw $mode returns",
+  async ({ shell, mode }, context) => {
     const powerShell7Path =
       shell === "pwsh.exe" ? requirePowerShell7(context) : undefined;
     const root = await createTestTempDirectory("rea-portable-caller-");
@@ -615,24 +608,28 @@ it("keeps SDK probe descendants owned when verification fails", async () => {
 });
 
 it("resolves a regular PowerShell 7 past the Microsoft Store alias", () => {
-  const alias = String.raw`C:\Users\dev\AppData\Local\Microsoft\WindowsApps\pwsh.exe`;
+  const restricted = String.raw`C:\Restricted\pwsh.exe`;
   const regular = String.raw`C:\Tools\PowerShell\pwsh.exe`;
   const environment = {
     LOCALAPPDATA: String.raw`C:\Users\dev\AppData\Local`,
     PATH: [
       String.raw`C:\Users\dev\AppData\Local\Microsoft\WindowsApps`,
+      String.raw`C:\Restricted`,
       String.raw`C:\Tools\PowerShell`,
     ].join(";"),
   };
+  const inspected: string[] = [];
   expect(
     resolvePowerShell7(environment, (path) => {
-      if (path === alias)
+      inspected.push(path);
+      if (path === restricted)
         throw Object.assign(new Error("permission denied"), {
           code: "EACCES",
         });
       return path === regular;
     }),
   ).toEqual({ kind: "found", path: regular });
+  expect(inspected).toEqual([restricted, regular]);
 });
 
 it("skips pwsh cases locally and fails in CI without a non-Store PowerShell 7", () => {
@@ -665,4 +662,19 @@ it("falls back to the standard PowerShell 7 install location", () => {
       (path) => path === installed,
     ),
   ).toEqual({ kind: "found", path: installed });
+});
+
+it("skips through the test context without a non-Store PowerShell 7", () => {
+  let skipped = false;
+  expect(() =>
+    requirePowerShell7(
+      {
+        skip: () => {
+          skipped = true;
+        },
+      },
+      { kind: "skip" },
+    ),
+  ).toThrow("PowerShell 7 test skipped");
+  expect(skipped).toBe(true);
 });
