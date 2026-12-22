@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report nonzero bytes hidden in universal Mach-O slice alignment padding instead of claiming complete coverage. [#23405](https://github.com/morluto/rea/issues/23405).
+
 - Show suggestions and help faster when you mistype a top-level `rea` command.
 
 - Print Markdown and structured `rea --llms` indexes faster using command details recorded during the build.

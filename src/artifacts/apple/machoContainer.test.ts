@@ -16,6 +16,7 @@ import { isJvmClassFile } from "../../domain/java/jvmClassFile.js";
 import {
   classifyFatContainerIdentity,
   classifyFatContainerEvidence,
+  fatByteAccounting,
   fatUnaccountedBytes,
   findOverlappingFatSlices,
   readFatContainerHeader,
@@ -512,6 +513,32 @@ describe("FAT unaccounted bytes", () => {
     expect(
       fatUnaccountedBytes(48, 0x1010, [slice(0x1000, 0x10, null)]),
     ).toEqual({ bytes: 0x1000 - 48, ranges: 1, firstOffset: 48 });
+  });
+
+  it("returns the alignment padding ranges admitted before each slice", () => {
+    const slice = (offset: number, size: number, exponent: number | null) => ({
+      offset,
+      size,
+      alignmentExponent: exponent,
+    });
+    expect(
+      fatByteAccounting(48, 0x3010, [
+        slice(0x3000, 0x8, 12),
+        slice(0x1000, 0x10, 12),
+      ]).padding,
+    ).toEqual([
+      { offset: 48, size: 0x1000 - 48 },
+      { offset: 0x1010, size: 0x2000 - 0x1010 },
+    ]);
+    expect(
+      fatByteAccounting(48, 0x1010, [slice(0x1000, 0x10, null)]).padding,
+    ).toEqual([]);
+    expect(
+      fatByteAccounting(undefined, 0x2010, [
+        slice(0x1000, 0x10, 12),
+        slice(0x2000, 0x10, 12),
+      ]).padding,
+    ).toEqual([{ offset: 0x1010, size: 0x2000 - 0x1010 }]);
   });
 
   it("ends the FAT table after Apple's hidden ARM64 row", async () => {
