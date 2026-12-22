@@ -89,6 +89,7 @@ async function invoke(
     repositoryId?: string;
     tier?: string;
     testMode?: string;
+    scheduledRuns?: unknown[] | null;
     successfulRuns?: unknown[];
     successfulRunPages?: unknown[][];
     artifactPages?: (unknown[] | null | "rate-limited")[];
@@ -108,6 +109,7 @@ async function invoke(
       runs,
       artifactPages: options.artifactPages,
       attemptJobs: options.attemptJobs ?? {},
+      scheduledRuns: options.scheduledRuns,
       successfulRunPages: options.successfulRunPages ?? [
         options.successfulRuns ?? [],
       ],
@@ -125,6 +127,8 @@ async function invoke(
       'if [ "$4" = "$GH_LIMITED_ENDPOINT" ]; then echo "gh: Too Many Requests (HTTP 429)" >&2; exit 1; fi',
       'if [ "$4" = "repos/example/rea/actions/artifacts" ]; then',
       '  node -e \'const fs=require("node:fs"); const x=JSON.parse(fs.readFileSync(process.env.GH_FIXTURE_RESPONSE,"utf8")); const pages=x.artifactPages??[x.artifacts]; const page=Number(process.argv[1].split("=")[1]??1); if(pages[page-1]===null)process.exit(1); if(pages[page-1]==="rate-limited"){console.error("gh: Too Many Requests (HTTP 429)");process.exit(1);} process.stdout.write(JSON.stringify({total_count:pages.flat().length,artifacts:pages[page-1]??[]}));\' "${10:-page=1}"',
+      'elif [ "$4" = "repos/example/rea/actions/workflows/ci.yml/runs" ] && [ "$8" = "event=schedule" ]; then',
+      '  node -e \'const fs=require("node:fs"); const x=JSON.parse(fs.readFileSync(process.env.GH_FIXTURE_RESPONSE,"utf8")); if (x.scheduledRuns===null) process.exit(1); process.stdout.write(JSON.stringify({workflow_runs:x.scheduledRuns??[]}));\'',
       'elif [ "$4" = "repos/example/rea/actions/workflows/ci.yml/runs" ]; then',
       '  node -e \'const fs=require("node:fs"); const x=JSON.parse(fs.readFileSync(process.env.GH_FIXTURE_RESPONSE,"utf8")); process.stdout.write(JSON.stringify({workflow_runs:x.successfulRunPages[Number(process.argv[1].split("=")[1] ?? 1)-1] ?? []}));\' "${12:-page=1}"',
       'elif [ "${4##*/}" = "jobs" ]; then',
@@ -193,7 +197,8 @@ it("selects the latest trusted full run that actually published timing history",
   expect(calls).toContain("per_page=100");
   expect(calls).not.toContain("actions/runs/13");
   expect(calls.match(/actions\/runs\//gu)).toHaveLength(3);
-  expect(calls).not.toContain("actions/workflows");
+  expect(calls.match(/event=schedule/gu)).toHaveLength(1);
+  expect(calls).not.toContain("status=success");
 });
 
 it("verifies a portable upload beyond the first jobs page without accepting overlap", async () => {
@@ -237,13 +242,14 @@ it("uses timing history that passed the portable gate before the workflow stoppe
       artifact(17, { created_at: new Date(now - 60_500).toISOString() }),
       artifact(16, { created_at: new Date(now - 65_000).toISOString() }),
     ],
-    {
-      18: run(18, { conclusion: "cancelled", run_attempt: 2 }),
-      17: run(17, { conclusion: "failure", run_attempt: 1 }),
-      16: run(16),
-    },
+    {},
     {
       tier: "full",
+      scheduledRuns: [
+        run(16),
+        run(17, { conclusion: "failure", run_attempt: 1 }),
+        run(18, { conclusion: "cancelled", run_attempt: 2 }),
+      ],
       attemptJobs: { "18/2": portableJobs(18, 2), "17/1": portableJobs(17, 1) },
     },
   );
@@ -251,6 +257,8 @@ it("uses timing history that passed the portable gate before the workflow stoppe
     run_ids: ["18", "17", "16"],
     artifact_name: "test-timings-full",
   });
+  expect(calls.trim().split("\n")).toHaveLength(4);
+  expect(calls).toContain("event=schedule");
   expect(calls).toContain("actions/runs/18/attempts/2/jobs");
   expect(calls).toContain("actions/runs/17/attempts/1/jobs");
   expect(calls).not.toContain("actions/runs/16/attempts/");
@@ -278,6 +286,94 @@ it.each([
   },
 );
 
+it("checks missing and mismatched scheduled entries individually and keeps artifact order", async () => {
+  const { result, calls } = await invoke(
+    [54, 53, 52, 51].map((id) => artifact(id)),
+    {
+      53: run(53, { head_repository: { full_name: "fork/rea" } }),
+      52: run(52, { event: "workflow_dispatch" }),
+    },
+    {
+      tier: "full",
+      scheduledRuns: [run(51), run(53, { head_sha: "b".repeat(40) }), run(54)],
+    },
+  );
+  expect(JSON.parse(result.stdout)).toEqual({
+    run_ids: ["54", "52", "51"],
+    artifact_name: "test-timings-full",
+  });
+  expect(calls.trim().split("\n")).toHaveLength(4);
+  expect(calls).toContain("actions/runs/53");
+  expect(calls).toContain("actions/runs/52");
+});
+
+it("checks a second artifact from the same run only if the first was outside the upload", async () => {
+  const { result, calls } = await invoke(
+    [
+      artifact(18, {
+        id: 200,
+        created_at: new Date(now - 50_000).toISOString(),
+      }),
+      artifact(18),
+      artifact(18, { id: 201 }),
+      artifact(17),
+      artifact(16),
+    ],
+    {},
+    {
+      tier: "full",
+      scheduledRuns: [
+        run(18, { conclusion: "failure", run_attempt: 1 }),
+        run(17),
+        run(16),
+      ],
+      attemptJobs: { "18/1": portableJobs(18, 1) },
+    },
+  );
+  expect(JSON.parse(result.stdout)).toEqual({
+    run_ids: ["18", "17", "16"],
+    artifact_name: "test-timings-full",
+  });
+  expect(calls.match(/actions\/runs\/18\/attempts\/1\/jobs/gu)).toHaveLength(2);
+});
+
+it("keeps concurrent attempt proofs but starts no further lookups after a rate limit", async () => {
+  const ids = [18, 17, 16, 15];
+  const { result, calls } = await invoke(
+    ids.map((id) => artifact(id)),
+    {},
+    {
+      tier: "full",
+      scheduledRuns: ids.map((id) =>
+        run(id, { conclusion: "failure", run_attempt: 1 }),
+      ),
+      limitedEndpoint: "repos/example/rea/actions/runs/18/attempts/1/jobs",
+      attemptJobs: { "17/1": portableJobs(17, 1), "16/1": portableJobs(16, 1) },
+    },
+  );
+  expect(JSON.parse(result.stdout)).toEqual({
+    run_ids: ["17", "16"],
+    artifact_name: "test-timings-full",
+  });
+  expect(calls.trim().split("\n")).toHaveLength(5);
+  expect(calls).toContain("actions/runs/18/attempts/1/jobs");
+  expect(calls).not.toContain("actions/runs/15");
+});
+
+it("stops at a rate-limited schedule listing", async () => {
+  const { result, calls } = await invoke(
+    [54, 53, 52].map((id) => artifact(id)),
+    { 54: run(54) },
+    {
+      tier: "full",
+      limitedEndpoint: "repos/example/rea/actions/workflows/ci.yml/runs",
+    },
+  );
+  expect(JSON.parse(result.stdout)).toEqual(noHistorySelection);
+  expect(calls.trim().split("\n")).toHaveLength(2);
+  expect(calls).toContain("event=schedule");
+});
+
 it("uses the newest three distinct trusted full runs", async () => {
   const fullRunIds = [74, 75, 79, 77, 76, 78];
   const reports = fullRunIds.map((id) =>
@@ -288,7 +384,7 @@ it("uses the newest three distinct trusted full runs", async () => {
   const { result, output, calls } = await invoke(
     [reports[2], ...reports],
     Object.fromEntries(fullRunIds.map((id) => [id, run(id)])),
-    { tier: "full" },
+    { tier: "full", scheduledRuns: null },
   );
   expect(JSON.parse(result.stdout)).toEqual({
     run_ids: ["79", "78", "77"],
@@ -298,7 +394,8 @@ it("uses the newest three distinct trusted full runs", async () => {
     'run-ids=["79","78","77"]\nartifact-name=test-timings-full\n',
   );
   expect(calls.match(/actions\/runs\//gu)).toHaveLength(3);
-  expect(calls).not.toContain("actions/workflows");
+  expect(calls.match(/event=schedule/gu)).toHaveLength(1);
+  expect(calls).not.toContain("status=success");
 });
 
 it("rejects expired, old, and pull-request candidates", async () => {
@@ -457,13 +554,16 @@ it.each([
         }),
       ),
       Object.fromEntries(ids.map((id) => [id, run(id)])),
-      { tier: "fast", testMode },
+      { tier: "fast", testMode, scheduledRuns: ids.map((id) => run(id)) },
     );
     expect(JSON.parse(result.stdout)).toEqual({
       run_ids: expected,
       artifact_name: "test-timings-fast",
     });
-    expect(calls.match(/actions\/runs\//gu)).toHaveLength(expected.length);
+    expect(calls.trim().split("\n")).toHaveLength(2);
+    expect(calls).toContain(
+      testMode === "full" ? "event=schedule" : "actions/runs/34",
+    );
   },
 );
 
@@ -585,7 +685,7 @@ it.each(["52", "52/attempts/1/jobs"])(
     );
     expect(calls).toContain(`actions/runs/${endpoint}`);
     expect(calls).not.toContain("actions/runs/51");
-    expect(calls).not.toContain("actions/workflows");
+    expect(calls).not.toContain("status=success");
     expect(JSON.parse(result.stdout)).toEqual({
       run_ids: ["53"],
       artifact_name: "test-timings-full",
@@ -638,9 +738,8 @@ it("finds an older successful timing artifact beyond five unsuccessful runs", as
     artifact_name: "test-timings-full",
   });
   expect(calls.match(/actions\/runs\//gu)).toHaveLength(5);
-  expect(calls.match(/actions\/workflows\/ci\.yml\/runs/gu)).toHaveLength(1);
+  expect(calls.match(/status=success/gu)).toHaveLength(1);
   expect(calls).toContain("branch=main");
-  expect(calls).toContain("status=success");
 });
 
 it("recovers older timing history beyond the first successful run page", async () => {
@@ -683,7 +782,7 @@ it("keeps a directly verified run when the paginated lookup is unavailable", asy
     run_ids: ["107"],
     artifact_name: "test-timings-full",
   });
-  expect(calls).toContain("actions/workflows");
+  expect(calls).toContain("status=success");
 });
 
 it.each([
@@ -802,7 +901,7 @@ it("reuses verified run listings for later timing artifact pages", async () => {
   });
   const requests = calls.trim().split("\n");
   const successfulRunRequests = requests.filter((request) =>
-    request.includes("actions/workflows/ci.yml/runs"),
+    request.includes("status=success"),
   );
   const secondPage = requests.findIndex(
     (request) =>
@@ -836,5 +935,5 @@ it("keeps a direct attempt check available when timing artifact pages overlap", 
   });
   expect(calls.match(/actions\/runs\/51\b/gu)).toHaveLength(1);
   expect(calls).toContain("actions/runs/50/attempts/2/jobs");
-  expect(calls).not.toContain("actions/workflows");
+  expect(calls).not.toContain("status=success");
 });

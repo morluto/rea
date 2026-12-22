@@ -1,3 +1,4 @@
+import type { BrowserExclusionReason } from "../domain/browserCompleteness.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { cdpStringValue, recordValue } from "./CdpCaptureValues.js";
 
@@ -51,11 +52,13 @@ const parseCdpWorkerTarget = (
   });
 };
 
+export type CdpWorkerTargetOwnership = "selected" | "foreign" | "unknown";
+
 const workerTargetOwnership = (
   relationships: CdpWorkerRelationships,
   selectedTargetId: string,
   frameIds: ReadonlySet<string>,
-): "selected" | "foreign" | "unknown" => {
+): CdpWorkerTargetOwnership => {
   const { openerTargetId, parentFrameId } = relationships;
   if (
     openerTargetId === selectedTargetId ||
@@ -72,18 +75,27 @@ export const observedWorkerTarget = (
   targetId: string,
   frameIds: ReadonlySet<string>,
 ):
-  | CdpWorkerTarget
+  | (CdpWorkerTarget & { readonly ownership: CdpWorkerTargetOwnership })
   | "invalid_protocol_value"
-  | "unattributed_target"
-  | "out_of_target_scope"
   | undefined => {
   const parsed = parseCdpWorkerTarget(entry);
   if (!parsed.ok) return "invalid_protocol_value";
   const target = parsed.value;
   if (target.kind === "non_worker") return undefined;
-  const ownership = workerTargetOwnership(target, targetId, frameIds);
-  if (ownership === "selected") return target;
-  return ownership === "unknown"
-    ? "unattributed_target"
-    : "out_of_target_scope";
+  return {
+    ...target,
+    ownership: workerTargetOwnership(target, targetId, frameIds),
+  };
+};
+
+export const admitWorkerTarget = <T>(
+  target: Pick<CdpWorkerTarget, "url"> & {
+    readonly ownership: CdpWorkerTargetOwnership;
+  },
+  scope: Result<T, BrowserExclusionReason>,
+): Result<T, BrowserExclusionReason> => {
+  if (target.ownership === "foreign") return err("out_of_target_scope");
+  if (!scope.ok && target.url !== "") return scope;
+  if (target.ownership === "unknown") return err("unattributed_target");
+  return scope;
 };

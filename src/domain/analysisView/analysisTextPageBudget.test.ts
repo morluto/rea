@@ -629,3 +629,111 @@ it("bounds playwright event-text pages within ANALYSIS_VIEW_PAGE_BYTES", () => {
     largeBody,
   );
 });
+
+const batchParent = (
+  pseudocode: string,
+  name = "main",
+): AnalysisViewParent => ({
+  predicateType: ANALYSIS_EVIDENCE_PREDICATE,
+  evidenceId: PARENT_ID,
+  operation: "batch_decompile",
+  normalizedResult: {
+    items: [
+      {
+        address: "main",
+        procedure: { status: "resolved", address: "0x401000", name },
+        status: "ok",
+        pseudocode,
+        limitations: [],
+      },
+    ],
+    total: 1,
+    succeeded: 1,
+    failed: 0,
+    remaining: 0,
+  },
+  artifact: ARTIFACT,
+  limitations: [],
+});
+
+it("bounds batch-decompile pseudocode pages within ANALYSIS_VIEW_PAGE_BYTES", () => {
+  const body = "中".repeat(600_000);
+  const pages = collectTextPages(
+    batchParent(body),
+    (offset) => ({
+      kind: "batch-decompile",
+      collection: "pseudocode",
+      index: 0,
+      offset,
+      limit: 600_000,
+    }),
+    (result) => {
+      if (result.kind !== "batch-decompile" || !("item" in result))
+        throw new Error("Expected a batch-decompile pseudocode page");
+      return { text: result.item.text, coverage: result.coverage };
+    },
+  );
+  for (const page of pages)
+    expect(page.bytes).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
+  expect(pages).toHaveLength(2);
+  expect(pages.map((page) => page.text).join("")).toBe(body);
+});
+
+it.each([0, 2])(
+  "summarizes the batch when pseudocode metadata cannot fit at offset %i",
+  (offset) => {
+    const parent = batchParent("😀", "x".repeat(ANALYSIS_VIEW_PAGE_BYTES));
+    const result = projectAnalysisView(parent, {
+      kind: "batch-decompile",
+      collection: "pseudocode",
+      index: 0,
+      offset,
+      limit: 2,
+    });
+    if (!result.ok) throw result.error;
+    expect(result.value).toMatchObject({
+      kind: "summary",
+      view: { kind: "summary" },
+      parent_evidence_id: PARENT_ID,
+      summary: {
+        pseudocode: { code_units: 2, largest: { index: 0, code_units: 2 } },
+      },
+      unknowns: expect.arrayContaining([
+        expect.stringContaining("Read or export the parent Evidence"),
+      ]),
+    });
+    expect(Buffer.byteLength(JSON.stringify(result.value))).toBeLessThanOrEqual(
+      ANALYSIS_VIEW_PAGE_BYTES,
+    );
+  },
+);
+
+it("bounds the fallback batch summary when parent metadata also fills the page", () => {
+  const large = "x".repeat(ANALYSIS_VIEW_PAGE_BYTES);
+  const parent: AnalysisViewParent = {
+    ...batchParent("A"),
+    artifact: { ...ARTIFACT, path: `/${large}` },
+    provider: { id: "fixture", name: large, version: "1" },
+  };
+  const result = projectAnalysisView(parent, {
+    kind: "batch-decompile",
+    collection: "pseudocode",
+    index: 0,
+    offset: 0,
+    limit: 1,
+  });
+  if (!result.ok) throw result.error;
+  expect(Buffer.byteLength(JSON.stringify(result.value))).toBeLessThanOrEqual(
+    ANALYSIS_VIEW_PAGE_BYTES,
+  );
+  expect(result.value).toMatchObject({
+    kind: "summary",
+    parent_evidence_id: PARENT_ID,
+    artifact: { path: "", sha256: ARTIFACT.sha256 },
+    summary: { source_provider: null, decompiling_provider: null },
+    unknowns: expect.arrayContaining([
+      expect.stringContaining("Provider details are omitted"),
+      expect.stringContaining("The artifact path is omitted"),
+    ]),
+  });
+});

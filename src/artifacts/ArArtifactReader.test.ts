@@ -828,3 +828,29 @@ it("retains readable members and inventory facts before a truncated ar header", 
     },
   });
 });
+
+it("keeps a complete final ar payload when only the alignment byte is missing", async () => {
+  const archive = arFile(
+    arMember("first.o/", "ok"),
+    arMember("#1/6", "last.oabc"),
+  );
+  const unpadded = await inspect(archive.subarray(0, -1));
+  expect([...unpadded.contents]).toEqual([
+    ["first.o", "ok"],
+    ["last.o", "abc"],
+  ]);
+  expect(unpadded.coverage).toMatchObject([
+    {
+      status: "unknown",
+      limitations: [expect.stringContaining("padding byte")],
+    },
+  ]);
+  const cut = await inspect(archive.subarray(0, -2));
+  expect([...cut.contents]).toEqual([["first.o", "ok"]]);
+  expect(cut.coverage).toMatchObject([
+    {
+      status: "unknown",
+      limitations: [expect.stringContaining("Truncated ar member")],
+    },
+  ]);
+});

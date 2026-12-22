@@ -12,6 +12,7 @@ import {
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { parseEnvironment } from "../config/environment.js";
 import { parseConfig } from "../config/parseConfig.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -384,7 +385,7 @@ describe("Ghidra seed profile", () => {
   });
 
   it("requires an absolute seed path", () => {
-    const parsed = parseConfig({ REA_GHIDRA_SEED_FILE: "seeds.tsv" });
+    const parsed = parseEnvironment({ REA_GHIDRA_SEED_FILE: "seeds.tsv" });
     expect(parsed.ok).toBe(false);
   });
 });

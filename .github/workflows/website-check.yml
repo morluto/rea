@@ -47,4 +47,4 @@ jobs:
             unset REA_BROWSER_EXECUTABLE
             ./node_modules/.bin/playwright-core install --with-deps --only-shell chromium
           fi
-          dbus-run-session -- node --test website/showcase-tabs.test.mjs website/guide-search.test.mjs website/theme-toggle.test.mjs website/contributors-search.test.mjs website/section-copy.test.mjs website/page-toc.test.mjs website/page-contents.test.mjs website/fragment-links.test.mjs website/dino-demo.test.mjs
+          dbus-run-session -- node --test website/showcase-tabs.test.mjs website/guide-search.test.mjs website/theme-toggle.test.mjs website/contributors-search.test.mjs website/section-copy.test.mjs website/page-toc.test.mjs website/page-contents.test.mjs website/fragment-links.test.mjs website/dino-demo.test.mjs website/notes-web-export.test.mjs

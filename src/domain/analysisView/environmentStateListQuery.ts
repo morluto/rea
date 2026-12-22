@@ -3,8 +3,11 @@ import { uniqueSorted } from "../canonicalOrdering.js";
 import type { JsonValue } from "../jsonValue.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
 import { literalSubstringPredicate } from "../analysisSearch.js";
-import { normalizedFieldName } from "./environmentStateWords.js";
-import { directionOf, orderRole } from "./environmentStateOrderParameters.js";
+import { normalizedFieldName } from "../environment/environmentStateWords.js";
+import {
+  directionOf,
+  orderRole,
+} from "../environment/environmentStateOrderParameters.js";
 import {
   evaluatePostgrestFilter,
   parsePostgrestFilter,
