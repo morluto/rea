@@ -1589,6 +1589,27 @@ it.each([null, false, true])(
   },
 );
 
+it("shows old and new executable values on executable changes", () => {
+  const lost = compareArtifacts(
+    packingObservation(undefined, "verified", false, { executable: true }),
+    packingObservation(undefined, "verified", false, { executable: false }),
+  );
+  expect(lost.changes[0]).toMatchObject({
+    dimensions: ["executable"],
+    left_executable: true,
+    right_executable: false,
+  });
+  const gained = compareArtifacts(
+    packingObservation(undefined, "verified", false, { executable: false }),
+    packingObservation(undefined, "verified", false, { executable: true }),
+  );
+  expect(gained.changes[0]).toMatchObject({
+    dimensions: ["executable"],
+    left_executable: false,
+    right_executable: true,
+  });
+});
+
 it("preserves content changes alongside unknown permissions", () => {
   const result = compareArtifacts(
     packingObservation(undefined, "verified", false, { executable: null }),
