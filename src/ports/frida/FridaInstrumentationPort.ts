@@ -79,6 +79,7 @@ export interface FridaScriptObservation {
     readonly loadedSourceSha256: string;
   };
   readonly messages: readonly JsonValue[];
+  readonly messagesReceived: number;
   readonly messagesTruncated: boolean;
 }
 
@@ -103,6 +104,7 @@ export interface FridaSessionStatus extends FridaSessionObservation {
     readonly name: string;
   }[];
   readonly messages: readonly JsonValue[];
+  readonly messagesReceived: number;
   readonly messagesTruncated: boolean;
 }
 

@@ -51,5 +51,6 @@ export const fridaSessionStatusSchema = fridaSessionObservationSchema.extend({
     z.strictObject({ script_id: z.string().uuid(), name: z.string() }),
   ),
   messages: z.array(z.unknown()),
+  messages_received: z.number().int().nonnegative().optional(),
   messages_truncated: z.boolean(),
 });

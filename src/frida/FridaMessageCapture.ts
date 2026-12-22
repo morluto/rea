@@ -22,8 +22,16 @@ export interface FridaCaptureContext {
   readonly secrets: readonly string[];
 }
 
+export interface FridaMessageReceipt {
+  readonly scriptId: string;
+  readonly sequence: number;
+  readonly elapsedMs: number;
+}
+
 const FIELD_PREFIX_BYTES = {
   base: Buffer.byteLength('{"script_id":}'),
+  sequence: Buffer.byteLength(',"sequence":'),
+  receivedElapsedMs: Buffer.byteLength(',"received_elapsed_ms":'),
   type: Buffer.byteLength(',"type":'),
   typeTruncated: Buffer.byteLength(',"type_truncated":true'),
   payload: Buffer.byteLength(',"payload":'),
@@ -184,7 +192,7 @@ const assignPayloadField = (
 
 export const buildCapturedObservation = (
   managed: FridaCaptureContext,
-  scriptId: string,
+  receipt: FridaMessageReceipt,
   message: FridaMessage,
   data: Buffer | null,
 ): {
@@ -226,13 +234,19 @@ export const buildCapturedObservation = (
           secrets,
         );
   const observation: Record<string, JsonValue> = {
-    script_id: scriptId,
+    script_id: receipt.scriptId,
+    sequence: receipt.sequence,
+    received_elapsed_ms: receipt.elapsedMs,
     type: type.value,
     ...(type.truncated ? { type_truncated: true } : {}),
   };
   let charge =
     FIELD_PREFIX_BYTES.base +
-    jsonStringByteLength(scriptId) +
+    jsonStringByteLength(receipt.scriptId) +
+    FIELD_PREFIX_BYTES.sequence +
+    String(receipt.sequence).length +
+    FIELD_PREFIX_BYTES.receivedElapsedMs +
+    String(receipt.elapsedMs).length +
     FIELD_PREFIX_BYTES.type +
     type.bytes +
     (type.truncated ? FIELD_PREFIX_BYTES.typeTruncated : 0);

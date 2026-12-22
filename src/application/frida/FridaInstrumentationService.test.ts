@@ -34,6 +34,7 @@ const createScriptObservation = () => ({
   sourcePath: null,
   sourceSha256: "a".repeat(64),
   messages: [],
+  messagesReceived: 0,
   messagesTruncated: false,
 });
 
@@ -125,6 +126,7 @@ it("keeps default Frida status identity and messages and refreshes every summary
         targetResumeObserved: false,
         scripts: [],
         messages: [{ observed: reads }],
+        messagesReceived: 1,
         messagesTruncated: reads > 1,
       };
     },
@@ -162,6 +164,7 @@ it("keeps default Frida status identity and messages and refreshes every summary
     source_parameters: input,
     summary: {
       state: "detached",
+      messages_received: 1,
       messages_retained: 1,
       messages_truncated: true,
     },
@@ -200,6 +203,7 @@ it("names the Frida field cap and ignores flags inside a caller payload", async 
               payload: { messages_truncated: true, type_truncated: true },
             },
           ],
+          messagesReceived: 1,
           messagesTruncated: false,
         };
       },
@@ -433,6 +437,7 @@ it("reports the spawned session when cancellation arrives during resume", async 
           targetResumeObserved: true,
           scripts: [],
           messages: [],
+          messagesReceived: 0,
           messagesTruncated: false,
         };
       },
@@ -613,6 +618,7 @@ it("does not infer a Frida resume for a running attached target on cancellation"
           targetResumeObserved: false,
           scripts: [],
           messages: [],
+          messagesReceived: 0,
           messagesTruncated: false,
         };
       },
@@ -658,6 +664,7 @@ it("retains an observed spawn resume after the target detaches before cancellati
           targetResumeObserved: true,
           scripts: [],
           messages: [],
+          messagesReceived: 0,
           messagesTruncated: false,
         };
       },
@@ -816,6 +823,7 @@ it("retains a spawned resume reported after detach when remote cleanup fails", a
           targetResumeObserved: statusReads > 1,
           scripts: [],
           messages: [],
+          messagesReceived: 0,
           messagesTruncated: false,
         };
       },
@@ -885,6 +893,7 @@ it.each([
             targetResumeObserved: statusCalls > 1 && resumeObserved,
             scripts: [],
             messages: [],
+            messagesReceived: 0,
             messagesTruncated: false,
           };
         },

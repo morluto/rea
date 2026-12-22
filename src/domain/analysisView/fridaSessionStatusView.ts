@@ -59,7 +59,7 @@ export const projectFridaSessionStatusView = createSummaryReportProjector(
       ),
       unknowns: [
         "This is a captured session observation; querying retained Evidence does not refresh live state or establish target process identity after exit or reuse.",
-        "messages_retained counts queued messages, not all target events. messages_truncated preserves the provider's capture limitation; payload meanings and global event coverage are unknown.",
+        "messages_retained counts queued messages and messages_received, when present, counts messages delivered to REA; neither counts all target events. messages_truncated preserves the provider's capture limitation; payload meanings and global event coverage are unknown.",
       ],
     });
   },
