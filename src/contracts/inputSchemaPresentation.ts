@@ -266,7 +266,16 @@ const flattenRootObjectUnion = (
   const branches = alternatives.map((branch) =>
     objectBranch(references, branch),
   );
-  if (!branches.every((branch) => branch !== undefined)) return root;
+  if (
+    !branches.every(
+      (branch): branch is Readonly<Record<string, unknown>> =>
+        branch !== undefined &&
+        branch.additionalProperties === false &&
+        (!isObject(branch.patternProperties) ||
+          Object.keys(branch.patternProperties).length === 0),
+    )
+  )
+    return root;
   const variants = new Map<string, unknown[]>();
   for (const branch of branches)
     for (const [name, schema] of Object.entries(branch.properties ?? {})) {
