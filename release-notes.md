@@ -2025,6 +2025,7 @@
 * **ci:** name the local tarball during package rehearsal ([#23371](https://github.com/morluto/rea/issues/23371)) ([2bc272c](https://github.com/morluto/rea/commit/2bc272c2baf83bf3777f3c78a2a3fd8e664d2507))
 * **ci:** name the local tarball in Windows package installs ([#23331](https://github.com/morluto/rea/issues/23331)) ([7b8b6cd](https://github.com/morluto/rea/commit/7b8b6cdfffbc48acc1bf343373616e42693ee0df))
 * **ci:** name the verified tarball in npm install checks ([#23289](https://github.com/morluto/rea/issues/23289)) ([a90e564](https://github.com/morluto/rea/commit/a90e564fc44998762247aed9d9cc8d7e35eeb6db))
+* **ci:** name the Windows OpenCode runtime tarball during install ([#23431](https://github.com/morluto/rea/issues/23431)) ([fd690d9](https://github.com/morluto/rea/commit/fd690d936370b75e004bb2c88f7b7731391e0a1c))
 * **ci:** narrow Windows native build checkouts ([#20707](https://github.com/morluto/rea/issues/20707)) ([2b07685](https://github.com/morluto/rea/commit/2b076855aad93fcde52b00e22bdb5afcb89361c0))
 * **ci:** overlap independent macOS bundle checks ([#20790](https://github.com/morluto/rea/issues/20790)) ([06cb8ed](https://github.com/morluto/rea/commit/06cb8edfa9226bcf1db20d2d3930b4e77ed9dd0a))
 * **ci:** overlap independent portable MCP launcher checks ([#23340](https://github.com/morluto/rea/issues/23340)) ([3d944f6](https://github.com/morluto/rea/commit/3d944f6cc5c6ce57fe2fa973398d8f0ed1febcf1))
