@@ -729,10 +729,11 @@ it("bounds the fallback batch summary when parent metadata also fills the page",
   expect(result.value).toMatchObject({
     kind: "summary",
     parent_evidence_id: PARENT_ID,
-    artifact: null,
+    artifact: { path: "", sha256: ARTIFACT.sha256 },
     summary: { source_provider: null, decompiling_provider: null },
     unknowns: expect.arrayContaining([
-      expect.stringContaining("Artifact path and provider details are omitted"),
+      expect.stringContaining("Provider details are omitted"),
+      expect.stringContaining("The artifact path is omitted"),
     ]),
   });
 });

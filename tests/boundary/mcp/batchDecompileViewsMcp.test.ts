@@ -586,77 +586,93 @@ it("reads the same rows from a bundle and an Evidence file without a provider", 
   }
 });
 
-it("returns a bounded summary when an existing procedure name fills the pseudocode page", async () => {
-  const parent = createEvidence(
-    unknownTarget("not-observed"),
-    { id: "fixture", name: "Fixture", version: "1" },
-    {
-      operation: "batch_decompile",
-      parameters: { addresses: ["main"] },
-      result: {
-        items: [
-          {
-            address: "main",
-            procedure: {
-              status: "resolved",
-              address: "0x401000",
-              name: "x".repeat(ANALYSIS_VIEW_PAGE_BYTES),
+it.each(["procedure name", "provider name"])(
+  "returns a bounded file summary when the %s fills the pseudocode page",
+  async (oversized) => {
+    const artifact = { path: "/fixtures/batch.bin", sha256: "a".repeat(64) };
+    const providerName =
+      oversized === "provider name"
+        ? "x".repeat(ANALYSIS_VIEW_PAGE_BYTES)
+        : "Fixture";
+    const parent = createEvidence(
+      { ...artifact, format: "raw-binary" },
+      { id: "fixture", name: providerName, version: "1" },
+      {
+        operation: "batch_decompile",
+        parameters: { addresses: ["main"] },
+        result: {
+          items: [
+            {
+              address: "main",
+              procedure: {
+                status: "resolved",
+                address: "0x401000",
+                name:
+                  oversized === "procedure name"
+                    ? "x".repeat(ANALYSIS_VIEW_PAGE_BYTES)
+                    : "main",
+              },
+              status: "ok",
+              pseudocode: MAIN_BODY,
+              limitations: [],
             },
-            status: "ok",
-            pseudocode: MAIN_BODY,
-            limitations: [],
-          },
-        ],
-        total: 1,
-        succeeded: 1,
-        failed: 0,
-        remaining: 0,
+          ],
+          total: 1,
+          succeeded: 1,
+          failed: 0,
+          remaining: 0,
+        },
+        confidence: "derived",
       },
-      confidence: "derived",
-    },
-  );
-  const root = await createTestTempDirectory("rea-batch-decompile-view-");
-  const path = join(root, "batch.json");
-  await writeFile(path, JSON.stringify(parent));
-  const { client, close } = await createApplicationMcpHarness({
-    session: createTestBinarySession(() => {
-      throw new Error("Retained batch views must not open a provider");
-    }),
-    clientIdentity: {
-      name: "batch-decompile-summary-fallback",
-      version: "1.0.0",
-    },
-    schemaValidator: schemaValidation,
-  });
-  onTestFinished(close);
-  const view = {
-    kind: "batch-decompile",
-    collection: "pseudocode",
-    index: 0,
-    offset: 0,
-    limit: 1,
-  };
-  const reply = await client.callTool({
-    name: "inspect_analysis_view",
-    arguments: { source: { kind: "evidence-file", path }, view },
-  });
-  const evidence = parseEvidence(reply.structuredContent);
-  expect(evidence.parameters).toMatchObject({ view });
-  expect(evidence.evidence_links).toContain(parent.evidence_id);
-  const summary = analysisViewResultSchema.parse(evidence.normalized_result);
-  expect(summary).toMatchObject({
-    kind: "summary",
-    parent_evidence_id: parent.evidence_id,
-    coverage: { status: "complete-within-view", next_offset: null },
-    unknowns: expect.arrayContaining([
-      expect.stringContaining("Read or export the parent Evidence"),
-    ]),
-  });
-  expect(summary).not.toHaveProperty("item");
-  expect(
-    Buffer.byteLength(JSON.stringify(evidence.normalized_result)),
-  ).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
-});
+    );
+    const root = await createTestTempDirectory("rea-batch-decompile-view-");
+    const path = join(root, "batch.json");
+    await writeFile(path, JSON.stringify(parent));
+    const { client, close } = await createApplicationMcpHarness({
+      session: createTestBinarySession(() => {
+        throw new Error("Retained batch views must not open a provider");
+      }),
+      clientIdentity: {
+        name: "batch-decompile-summary-fallback",
+        version: "1.0.0",
+      },
+      schemaValidator: schemaValidation,
+    });
+    onTestFinished(close);
+    const view = {
+      kind: "batch-decompile",
+      collection: "pseudocode",
+      index: 0,
+      offset: 0,
+      limit: 1,
+    };
+    const reply = await client.callTool({
+      name: "inspect_analysis_view",
+      arguments: { source: { kind: "evidence-file", path }, view },
+    });
+    if (reply.isError) throw new Error(parseMcpToolError(reply).error.message);
+    const evidence = parseEvidence(reply.structuredContent);
+    expect(evidence.parameters).toMatchObject({ view });
+    expect(evidence.evidence_links).toContain(parent.evidence_id);
+    const summary = analysisViewResultSchema.parse(evidence.normalized_result);
+    expect(summary).toMatchObject({
+      kind: "summary",
+      parent_evidence_id: parent.evidence_id,
+      artifact,
+      summary: {
+        source_provider: oversized === "provider name" ? null : parent.provider,
+      },
+      coverage: { status: "complete-within-view", next_offset: null },
+      unknowns: expect.arrayContaining([
+        expect.stringContaining("Read or export the parent Evidence"),
+      ]),
+    });
+    expect(summary).not.toHaveProperty("item");
+    expect(
+      Buffer.byteLength(JSON.stringify(evidence.normalized_result)),
+    ).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
+  },
+);
 
 it("reads historical batch Evidence with the prior null-pseudocode error", async () => {
   const harness = await connect("compact");

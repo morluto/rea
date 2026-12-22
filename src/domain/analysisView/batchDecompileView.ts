@@ -325,9 +325,12 @@ export const projectBatchDecompileView = createReportProjector(
         viewPageBytesWithDigest(response.value) <= ANALYSIS_VIEW_PAGE_BYTES
       )
         return response;
-      return ok({
+      const requiredNotes = [
+        pageOmission,
+        "Provider details are omitted from this summary. The parent Evidence preserves these values.",
+      ];
+      const fallback = {
         ...response.value,
-        artifact: null,
         summary: {
           ...response.value.summary,
           source_provider: null,
@@ -337,9 +340,24 @@ export const projectBatchDecompileView = createReportProjector(
           response.value.unknowns,
           parent.evidenceId,
           "unknowns",
+          requiredNotes,
+        ),
+      };
+      if (
+        fallback.artifact === null ||
+        viewPageBytesWithDigest(fallback) <= ANALYSIS_VIEW_PAGE_BYTES
+      )
+        return ok(fallback);
+      return ok({
+        ...fallback,
+        artifact: { path: "", sha256: fallback.artifact.sha256 },
+        unknowns: boundedViewMessages(
+          fallback.unknowns,
+          parent.evidenceId,
+          "unknowns",
           [
-            pageOmission,
-            "Artifact path and provider details are omitted from this summary. The parent Evidence preserves these values.",
+            ...requiredNotes,
+            "The artifact path is omitted from this summary and remains in the parent Evidence.",
           ],
         ),
       });
