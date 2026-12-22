@@ -2102,6 +2102,7 @@
 * **cli:** reuse single-buffer JSON when counting tokens ([#19582](https://github.com/morluto/rea/issues/19582)) ([dde5600](https://github.com/morluto/rea/commit/dde56003895478984a012e4282d0ee23425fbfd7))
 * **cli:** reuse the summary when retaining Evidence ([#17898](https://github.com/morluto/rea/issues/17898)) ([a57e168](https://github.com/morluto/rea/commit/a57e168892b09b6bb41bbf797223c7353bf55922))
 * **cli:** share one array slice across sibling output fields ([#20665](https://github.com/morluto/rea/issues/20665)) ([a10616a](https://github.com/morluto/rea/commit/a10616a95390d92cfd1e462ce56054517a00bea1))
+* **cli:** show root help from recorded command descriptions ([#23383](https://github.com/morluto/rea/issues/23383)) ([c4ec08f](https://github.com/morluto/rea/commit/c4ec08f3c798886703faf6526cb63ee7ede2c98a))
 * **cli:** skip command registration for shell completion scripts and help ([#20909](https://github.com/morluto/rea/issues/20909)) ([f1764d8](https://github.com/morluto/rea/commit/f1764d8bc00057417da76199599575be02fe1319))
 * **cli:** skip edit distances that cannot change a suggestion ([#20843](https://github.com/morluto/rea/issues/20843)) ([c142f70](https://github.com/morluto/rea/commit/c142f7023a86c3d8b33ec14ae012d6e64f48321c))
 * **cli:** skip index expansion for single array slices ([#19589](https://github.com/morluto/rea/issues/19589)) ([1f2416b](https://github.com/morluto/rea/commit/1f2416b65eb8dbd818a5bb551b5f27a512c81d01))
