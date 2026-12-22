@@ -432,7 +432,14 @@ it("reports a non-capture file as unsupported", async () => {
 it.for(["mime", "mp4", "json", "rfc7468", "ruby_marshal", "tnef"])(
   "refuses a file capinfos opens as the whole-file %s type",
   async (fileType) => {
+    const launches = { capinfos: 0, tshark: 0 };
+    const launcher: PcapCommandLauncher = (spawn) => {
+      if (spawn.arguments.includes("-M")) launches.capinfos += 1;
+      if (spawn.arguments.includes("-T")) launches.tshark += 1;
+      return spawnOwnedProviderProcess(spawn);
+    };
     const { provider, root } = await providerWith({
+      launcher,
       capinfosText: [
         `File type:           ${fileType}`,
         `File encapsulation:  ${fileType}`,
@@ -455,6 +462,7 @@ it.for(["mime", "mp4", "json", "rfc7468", "ruby_marshal", "tnef"])(
         reason: `capinfos opened the file as the Wireshark "${fileType}" file type, which presents a whole non-capture file as one record; it is not a packet capture`,
       },
     });
+    expect(launches).toEqual({ capinfos: 1, tshark: 0 });
   },
 );
 
