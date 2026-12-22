@@ -2080,6 +2080,7 @@
 * **ci:** overlap portable Windows file verification ([#21096](https://github.com/morluto/rea/issues/21096)) ([8d667b6](https://github.com/morluto/rea/commit/8d667b6908b780c3bee9c5515367f26c346313f2))
 * **ci:** pack dense coverage counters in shard reports ([#23372](https://github.com/morluto/rea/issues/23372)) ([db66cec](https://github.com/morluto/rea/commit/db66cec4eaf3d62fe05e200d6a237ad804764976))
 * **ci:** pack dense coverage locations in shard reports ([#23382](https://github.com/morluto/rea/issues/23382)) ([aaec92d](https://github.com/morluto/rea/commit/aaec92dfd969fc8b803204c3fedf0b860a520ca6))
+* **ci:** pack repeated coverage row metadata ([#23517](https://github.com/morluto/rea/issues/23517)) ([a3da1ae](https://github.com/morluto/rea/commit/a3da1aea1a9efd6a36a3e32bf1662e5321aae74a))
 * **ci:** pack source coordinates in coverage shard reports ([#23394](https://github.com/morluto/rea/issues/23394)) ([2ff539b](https://github.com/morluto/rea/commit/2ff539b809a9a16a782bde223287a8b4d61ff57f))
 * **ci:** preload built-in modules for portable PowerShell sessions ([#23335](https://github.com/morluto/rea/issues/23335)) ([c7300b3](https://github.com/morluto/rea/commit/c7300b3d063ab6836bed320e1b746da2ff8493d3))
 * **ci:** preload PowerShell Utility for portable pipeline checks ([#23333](https://github.com/morluto/rea/issues/23333)) ([0f3a1e3](https://github.com/morluto/rea/commit/0f3a1e3f36f74cfa2b499e4725b6d0b2b25ce554))
