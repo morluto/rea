@@ -23,9 +23,17 @@ const yul = (id: number, contents: string) => ({
   language: "Yul",
   contents,
 });
-const output = (deployedBytecode: Node, bytecode?: Node) => ({
+const metadataFor = (recorded: object) =>
+  JSON.stringify({ sources: { [UNIT]: recorded } });
+const output = (
+  deployedBytecode: Node,
+  bytecode?: Node,
+  metadata = metadataFor({ urls: ["dweb:/ipfs/recorded"] }),
+) => ({
   sources: { [UNIT]: { id: 0 } },
-  contracts: { [UNIT]: { Probe: { evm: { bytecode, deployedBytecode } } } },
+  contracts: {
+    [UNIT]: { Probe: { metadata, evm: { bytecode, deployedBytecode } } },
+  },
 });
 const request = (
   pcs: readonly number[],
@@ -36,7 +44,8 @@ const request = (
   contract: "Probe",
   code: "deployed",
   pcs,
-  verifiedSources: new Map(
+  ipfsCid: () => "recorded",
+  suppliedSources: new Map(
     source === undefined ? [] : [[UNIT, Buffer.from(source)]],
   ),
   maxSnippetBytes: 240,
@@ -287,6 +296,39 @@ describe("source identity and snippets", () => {
       span: { source_id: 0, start: 0, length: 1 },
       source: { span_status: "source_unverified", snippet: null },
     });
+  });
+
+  it.each([
+    ["verified", null, metadataFor({ content: "ab" })],
+    ["mismatch", null, metadataFor({ content: "ab\n" })],
+    ["verified", null, metadataFor({ urls: ["bzz-raw://1", "dweb:/ipfs/x"] })],
+    ["mismatch", null, metadataFor({ urls: ["dweb:/ipfs/y"] })],
+    ["unverified", "no_recorded_content", metadataFor({ urls: ["bzzr://1"] })],
+    ["unverified", "no_recorded_content", '{"sources":{}}'],
+    ["unverified", "no_metadata", ""],
+  ])("binds a supplied source as %s (%s)", (binding, reason, metadata) => {
+    const { sources, mappings } = decode(
+      output({ object: STOP, sourceMap: "0:1:0:-:0" }, undefined, metadata),
+      request([0], "ab", { ipfsCid: () => "x" }),
+    );
+    expect(sources).toEqual([{ name: UNIT, binding, reason }]);
+    expect(mappings[0]?.source).toMatchObject(
+      binding === "verified"
+        ? { span_status: "verified", snippet: { text: "a" } }
+        : { span_status: "source_unverified", snippet: null },
+    );
+  });
+
+  it("explains a source that cannot be compared", () => {
+    const artifact = output({ object: STOP, sourceMap: "0:1:0:-:0" });
+    const reason = (extra: Partial<SoliditySourceMapRequest>) =>
+      decode(artifact, request([0], "a", extra)).sources[0]?.reason;
+    expect(reason({ ipfsCid: () => undefined })).toBe(
+      "source_exceeds_hashable_size",
+    );
+    expect(
+      reason({ suppliedSources: new Map([["Other.sol", Buffer.from("a")]]) }),
+    ).toBe("unknown_source");
   });
 
   it("truncates a long snippet at a character boundary", () => {

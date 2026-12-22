@@ -2064,6 +2064,10 @@ it.each([
     },
   ],
   [
+    "scripts/verify-solidity-source-map.mjs",
+    { code: true, evm: true, browser: false, package: false },
+  ],
+  [
     "scripts/verify-solidity-metadata.mjs",
     { code: true, evm: true, browser: false, package: false },
   ],

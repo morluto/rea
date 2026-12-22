@@ -1,0 +1,156 @@
+import { createHash } from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import { mapSoliditySourceInputSchema } from "../domain/evm/soliditySourceMapInspection.js";
+import { ipfsFileCid } from "./IpfsFileHash.js";
+import { SoliditySourceMapProvider } from "./SoliditySourceMapProvider.js";
+
+const SOURCE = "// é\ncontract A {}\n";
+const sha256 = (content: string) =>
+  createHash("sha256").update(content).digest("hex");
+
+const compilerOutput = (deployedBytecode: object) =>
+  JSON.stringify({
+    sources: { "A.sol": { id: 0 } },
+    contracts: {
+      "A.sol": {
+        A: {
+          metadata: JSON.stringify({
+            sources: {
+              "A.sol": {
+                urls: [`dweb:/ipfs/${ipfsFileCid(Buffer.from(SOURCE)) ?? ""}`],
+              },
+            },
+          }),
+          evm: { deployedBytecode },
+        },
+      },
+    },
+  });
+const MAPPED = { object: "60ff00", sourceMap: "6:13:0:-:0;" };
+
+const files = async (output = compilerOutput(MAPPED), source = SOURCE) => {
+  const root = await createTestTempDirectory("rea-solidity-source-map-");
+  const path = join(root, "output.json");
+  const sourcePath = join(root, "A.sol");
+  await writeFile(path, output);
+  await writeFile(sourcePath, source);
+  return {
+    path,
+    source_unit: "A.sol",
+    contract: "A",
+    code: "deployed",
+    pcs: [0],
+    sources: [{ name: "A.sol", path: sourcePath }],
+  };
+};
+const map = async (input: Record<string, unknown>, signal?: AbortSignal) => {
+  const provider = new SoliditySourceMapProvider();
+  try {
+    return await provider.inspect(
+      mapSoliditySourceInputSchema.parse(input),
+      signal === undefined ? undefined : { signal },
+    );
+  } finally {
+    await provider.close();
+  }
+};
+const failure = async (
+  input: Record<string, unknown>,
+  signal?: AbortSignal,
+) => {
+  const result = await map(input, signal);
+  if (result.ok) throw new Error("expected a failure");
+  return result.error;
+};
+
+describe("map_solidity_source", () => {
+  it("shows source text only for the file the compiler hashed", async () => {
+    const verified = await map(await files());
+    expect(verified.ok && verified.value).toMatchObject({
+      sources: [{ binding: "verified", sha256: sha256(SOURCE) }],
+      mappings: [
+        {
+          status: "mapped",
+          source: { line: 2, snippet: { text: "contract A {}" } },
+        },
+      ],
+    });
+    const changed = await map(await files(undefined, `${SOURCE} `));
+    expect(changed.ok && changed.value).toMatchObject({
+      sources: [{ binding: "mismatch", sha256: sha256(`${SOURCE} `) }],
+      mappings: [
+        { source: { span_status: "source_unverified", snippet: null } },
+      ],
+    });
+  });
+
+  it("returns typed resource and cancellation failures", async () => {
+    const input = await files();
+    expect(await failure({ ...input, max_artifact_bytes: 3 })).toMatchObject({
+      _tag: "AnalysisResourceConstraintError",
+      limit: { parameter: "max_artifact_bytes" },
+    });
+    expect(await failure({ ...input, max_source_bytes: 3 })).toMatchObject({
+      _tag: "AnalysisResourceConstraintError",
+      limit: {
+        parameter: "max_source_bytes",
+        required_value: Buffer.byteLength(SOURCE),
+      },
+    });
+    expect(await failure(input, AbortSignal.abort())).toMatchObject({
+      _tag: "AnalysisCancelledError",
+    });
+  });
+
+  it("keeps the read artifact and names the failing source field", async () => {
+    const input = await files();
+    const error = await failure({
+      ...input,
+      sources: [{ name: "A.sol", path: "/rea-missing/A.sol" }],
+    });
+    expect(error.argumentObservations).toMatchObject([
+      {
+        argument: "path",
+        observation: {
+          path: input.path,
+          sha256: sha256(compilerOutput(MAPPED)),
+        },
+      },
+    ]);
+    expect(projectAnalysisError(error).details).toMatchObject({
+      issues: [{ path: ["sources", 0, "path"] }],
+    });
+  });
+
+  it.each([
+    ["not JSON", "{", "malformed"],
+    ["not compiler output", "[]", "malformed"],
+    ["ambiguous", '{"contracts":{},"contracts":{}}', "malformed"],
+    ["missing a source map", compilerOutput({ object: "00" }), "unsupported"],
+    [
+      "unlinked",
+      compilerOutput({ ...MAPPED, object: `73__$${"a".repeat(34)}$__` }),
+      "unsupported",
+    ],
+  ])("refuses an artifact that is %s", async (_, output, kind) => {
+    const input = await files(output);
+    expect(await failure(input)).toMatchObject({
+      _tag: "AnalysisTargetFailureError",
+      failure: { kind, format: "solidity-standard-json" },
+      partialObservation: { path: input.path, sha256: sha256(output) },
+    });
+  });
+
+  it("lists the contracts that can be selected", async () => {
+    expect(await failure({ ...(await files()), contract: "B" })).toMatchObject({
+      _tag: "AnalysisInputError",
+      issues: [{ path: ["contract"] }],
+      remediationAction: expect.stringContaining("A.sol:A"),
+    });
+  });
+});

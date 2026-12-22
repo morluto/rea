@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 import { byteToHex } from "../../kernel/byteToHex.js";
+import { sha256Hex } from "../../kernel/sha256Hex.js";
+import { parseJsonWithDuplicatePolicy } from "../jsonDuplicateMember.js";
 import { err, ok, type Result } from "../result.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 
@@ -23,11 +25,37 @@ const compilerOutputSchema = z.object({
   contracts: z.record(z.string(), z.record(z.string(), z.unknown())),
 });
 const contractSchema = z.object({
+  metadata: z.string().optional(),
   evm: z
     .object({ bytecode: z.unknown(), deployedBytecode: z.unknown() })
     .partial()
     .optional(),
 });
+
+const recordedSourcesSchema = z.object({
+  sources: z.record(
+    z.string(),
+    z.object({
+      urls: z.array(z.string()).optional(),
+      content: z.string().optional(),
+    }),
+  ),
+});
+type RecordedSources = z.output<typeof recordedSourcesSchema>["sources"];
+
+export const soliditySourceBindingSchema = z.strictObject({
+  name: z.string(),
+  binding: z.enum(["verified", "mismatch", "unverified"]),
+  reason: z
+    .enum([
+      "unknown_source",
+      "no_metadata",
+      "no_recorded_content",
+      "source_exceeds_hashable_size",
+    ])
+    .nullable(),
+});
+type SoliditySourceBinding = z.output<typeof soliditySourceBindingSchema>;
 
 const mappingSchema = z.strictObject({
   pc: count,
@@ -75,6 +103,10 @@ const mappingSchema = z.strictObject({
 export type SoliditySourceMapping = z.output<typeof mappingSchema>;
 
 export const soliditySourceMapDecodingSchema = z.strictObject({
+  bytecode: z.strictObject({
+    sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    bytes: count,
+  }),
   association: z.enum(["aligned", "mismatch"]),
   generated_sources: z.enum(["present", "none", "not_requested"]),
   coverage: z.strictObject({
@@ -87,6 +119,7 @@ export const soliditySourceMapDecodingSchema = z.strictObject({
     bytes_beyond_map: count,
     truncated_push: z.boolean(),
   }),
+  sources: z.array(soliditySourceBindingSchema),
   mappings: z.array(mappingSchema),
 });
 export type SoliditySourceMapDecoding = z.output<
@@ -96,8 +129,11 @@ export type SoliditySourceMapDecoding = z.output<
 export type SoliditySourceMapFailure =
   | { readonly kind: "malformed_artifact"; readonly detail: string }
   | {
+      readonly kind: "contract_not_found";
+      readonly available: readonly string[];
+    }
+  | {
       readonly kind:
-        | "contract_not_found"
         | "code_not_requested"
         | "source_map_not_requested"
         | "no_bytecode"
@@ -110,11 +146,13 @@ export interface SoliditySourceMapRequest {
   readonly contract: string;
   readonly code: "creation" | "deployed";
   readonly pcs: readonly number[];
-  readonly verifiedSources: ReadonlyMap<string, Uint8Array>;
+  readonly suppliedSources: ReadonlyMap<string, Uint8Array>;
+  readonly ipfsCid: (content: Uint8Array) => string | undefined;
   readonly maxSnippetBytes: number;
 }
 
 interface CodeNode {
+  readonly metadata: string | undefined;
   readonly code: Uint8Array;
   readonly sourceMap: string;
   readonly generatedSources:
@@ -177,7 +215,13 @@ const selectCodeNode = (
     ownValue(contracts, request.sourceUnit) ?? {},
     request.contract,
   );
-  if (contract === undefined) return err({ kind: "contract_not_found" });
+  if (contract === undefined)
+    return err({
+      kind: "contract_not_found",
+      available: Object.entries(contracts).flatMap(([unit, named]) =>
+        Object.keys(named).map((name) => `${unit}:${name}`),
+      ),
+    });
   const parsed = contractSchema.safeParse(contract);
   if (!parsed.success) return malformed(parsed.error);
   const selected =
@@ -192,6 +236,7 @@ const selectCodeNode = (
   if (node.data.sourceMap === undefined)
     return err({ kind: "source_map_not_requested" });
   return ok({
+    metadata: parsed.data.metadata,
     code: code.value,
     sourceMap: node.data.sourceMap,
     generatedSources: node.data.generatedSources,
@@ -237,6 +282,7 @@ const decodeEntries = (sourceMap: string): (MapEntry | null)[] => {
   });
 };
 
+const IPFS_URL = "dweb:/ipfs/";
 const PUSH0 = 0x5f;
 const PUSH32 = 0x7f;
 
@@ -264,10 +310,47 @@ const locatePcs = (
   return located;
 };
 
+const recordedSources = (
+  metadata: string | undefined,
+): RecordedSources | undefined => {
+  if (metadata === undefined) return undefined;
+  const parsed = parseJsonWithDuplicatePolicy(metadata, "reject");
+  return parsed.ok
+    ? recordedSourcesSchema.safeParse(parsed.value).data?.sources
+    : undefined;
+};
+
+const bindSource = (
+  [name, bytes]: readonly [string, Uint8Array],
+  sources: z.output<typeof compilerOutputSchema>["sources"],
+  recorded: RecordedSources | undefined,
+  ipfsCid: SoliditySourceMapRequest["ipfsCid"],
+): SoliditySourceBinding => {
+  const unverified = (
+    reason: SoliditySourceBinding["reason"],
+  ): SoliditySourceBinding => ({ name, binding: "unverified", reason });
+  const compared = (matches: boolean): SoliditySourceBinding => ({
+    name,
+    binding: matches ? "verified" : "mismatch",
+    reason: null,
+  });
+  if (!Object.hasOwn(sources, name)) return unverified("unknown_source");
+  if (recorded === undefined) return unverified("no_metadata");
+  const { content, urls = [] } = ownValue(recorded, name) ?? {};
+  if (content !== undefined)
+    return compared(Buffer.from(content, "utf8").equals(bytes));
+  const links = urls.filter((url) => url.startsWith(IPFS_URL));
+  if (links.length === 0) return unverified("no_recorded_content");
+  const cid = ipfsCid(bytes);
+  return cid === undefined
+    ? unverified("source_exceeds_hashable_size")
+    : compared(links.includes(`${IPFS_URL}${cid}`));
+};
+
 const indexSources = (
   sources: z.output<typeof compilerOutputSchema>["sources"],
   generated: CodeNode["generatedSources"],
-  verified: SoliditySourceMapRequest["verifiedSources"],
+  verified: ReadonlyMap<string, Uint8Array>,
 ): ReadonlyMap<number, Source> =>
   new Map<number, Source>([
     ...(generated ?? []).map(({ id, name, language, contents }) => {
@@ -355,14 +438,19 @@ export const decodeSoliditySourceMap = (
   if (!output.success) return malformed(output.error);
   const node = selectCodeNode(output.data.contracts, request);
   if (!node.ok) return node;
-  const { code, sourceMap, generatedSources } = node.value;
+  const { metadata, code, sourceMap, generatedSources } = node.value;
   const entries = decodeEntries(sourceMap);
   const instructions = walkInstructions(code, entries.length);
-  const sources = indexSources(
-    output.data.sources,
-    generatedSources,
-    request.verifiedSources,
+  const recorded = recordedSources(metadata);
+  const bindings = [...request.suppliedSources].map((supplied) =>
+    bindSource(supplied, output.data.sources, recorded, request.ipfsCid),
   );
+  const verified = new Map(
+    [...request.suppliedSources].filter(
+      (_, index) => bindings[index]?.binding === "verified",
+    ),
+  );
+  const sources = indexSources(output.data.sources, generatedSources, verified);
   const located = locatePcs(instructions, request.pcs);
   const aligned = instructions.length === entries.length;
   const mappedEnd = instructions.at(-1)?.end ?? 0;
@@ -425,6 +513,7 @@ export const decodeSoliditySourceMap = (
   for (const entry of entries) statuses[entryStatus(entry, sources)] += 1;
 
   return ok({
+    bytecode: { sha256: sha256Hex(code), bytes: code.length },
     association: aligned ? "aligned" : "mismatch",
     generated_sources: generatedSourcesStatus(generatedSources),
     coverage: {
@@ -434,6 +523,7 @@ export const decodeSoliditySourceMap = (
       bytes_beyond_map: Math.max(0, code.length - mappedEnd),
       truncated_push: mappedEnd > code.length,
     },
+    sources: bindings,
     mappings: request.pcs.map(mapPc),
   });
 };
