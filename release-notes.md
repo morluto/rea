@@ -2636,6 +2636,7 @@
 * **encoding:** validate Base64 directly before decoding ([#18865](https://github.com/morluto/rea/issues/18865)) ([4f38ccd](https://github.com/morluto/rea/commit/4f38ccd440e94cfcf24668ce3db2bd636e80844e))
 * **environment:** give recorded chronology its own domain ([bf85ff8](https://github.com/morluto/rea/commit/bf85ff806888ff6e2eedce1ada0f23685aa844e8))
 * **environment:** move generated values and clock formats out of analysis views ([#19706](https://github.com/morluto/rea/issues/19706)) ([4ef0f8f](https://github.com/morluto/rea/commit/4ef0f8fff17b4fe6526c2dadb45717da98bbd864))
+* **environment:** move replay ordering out of analysis views ([#23343](https://github.com/morluto/rea/issues/23343)) ([107f530](https://github.com/morluto/rea/commit/107f530508d25a5bf828daa11fd9b479b7719b4e))
 * **environment:** separate record chronology from view rules ([#19565](https://github.com/morluto/rea/issues/19565)) ([bf85ff8](https://github.com/morluto/rea/commit/bf85ff806888ff6e2eedce1ada0f23685aa844e8))
 * **environment:** share description sample sizing ([#18918](https://github.com/morluto/rea/issues/18918)) ([cdeb1d4](https://github.com/morluto/rea/commit/cdeb1d455ce0c4ede1979bb4d4128523ede31a58))
 * **environment:** share state field derivation results ([#18506](https://github.com/morluto/rea/issues/18506)) ([f9b3851](https://github.com/morluto/rea/commit/f9b3851c139b35e1701e0767b589c38de27baeaf))
