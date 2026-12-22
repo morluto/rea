@@ -310,7 +310,7 @@ export const projectBatchDecompileView = createReportProjector(
         summary.procedures.unknown_identity,
         pageOmission,
       );
-      return completeSummaryView(
+      const response = completeSummaryView(
         shared,
         { kind: "summary" },
         {
@@ -319,6 +319,30 @@ export const projectBatchDecompileView = createReportProjector(
           limitation_count: new Set(parent.limitations).size,
         },
       );
+      if (
+        !response.ok ||
+        pageOmission === undefined ||
+        viewPageBytesWithDigest(response.value) <= ANALYSIS_VIEW_PAGE_BYTES
+      )
+        return response;
+      return ok({
+        ...response.value,
+        artifact: null,
+        summary: {
+          ...response.value.summary,
+          source_provider: null,
+          decompiling_provider: null,
+        },
+        unknowns: boundedViewMessages(
+          response.value.unknowns,
+          parent.evidenceId,
+          "unknowns",
+          [
+            pageOmission,
+            "Artifact path and provider details are omitted from this summary. The parent Evidence preserves these values.",
+          ],
+        ),
+      });
     };
     if (view.kind === "summary") return summaryFor();
     let unknownIdentity = 0;

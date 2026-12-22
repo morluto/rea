@@ -707,3 +707,32 @@ it.each([0, 2])(
     );
   },
 );
+
+it("bounds the fallback batch summary when parent metadata also fills the page", () => {
+  const large = "x".repeat(ANALYSIS_VIEW_PAGE_BYTES);
+  const parent: AnalysisViewParent = {
+    ...batchParent("A"),
+    artifact: { ...ARTIFACT, path: `/${large}` },
+    provider: { id: "fixture", name: large, version: "1" },
+  };
+  const result = projectAnalysisView(parent, {
+    kind: "batch-decompile",
+    collection: "pseudocode",
+    index: 0,
+    offset: 0,
+    limit: 1,
+  });
+  if (!result.ok) throw result.error;
+  expect(Buffer.byteLength(JSON.stringify(result.value))).toBeLessThanOrEqual(
+    ANALYSIS_VIEW_PAGE_BYTES,
+  );
+  expect(result.value).toMatchObject({
+    kind: "summary",
+    parent_evidence_id: PARENT_ID,
+    artifact: null,
+    summary: { source_provider: null, decompiling_provider: null },
+    unknowns: expect.arrayContaining([
+      expect.stringContaining("Artifact path and provider details are omitted"),
+    ]),
+  });
+});

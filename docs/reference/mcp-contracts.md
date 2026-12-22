@@ -1218,6 +1218,8 @@ and provider identities:
   unavailable or error item has no text and is refused with a pointer to `items`.
   If the page metadata and the minimum text page exceed the byte allowance, the
   view returns a batch summary with guidance to read or export the parent Evidence.
+  The summary can omit artifact and provider details when they exceed the allowance.
+  Read the parent Evidence for those values.
   The derived Evidence keeps the requested view in `parameters.view`.
 
 Page `coverage` counts the selection only: exhausting it establishes nothing
