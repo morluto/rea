@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { artifactFamilyClusteringInputSchema } from "./artifactFamilyClusteringContracts.js";
 import { bundleComparisonInputSchema } from "../domain/bundleComparison.js";
+import { prefixedDigestSchema } from "../domain/digests.js";
 import { absoluteLocalPathStringSchema } from "../domain/localPath.js";
 import {
   callPathRequestSchema,
@@ -81,6 +82,13 @@ export const exportEvidenceBundleInputSchema = z.strictObject({
     "Absolute local filesystem path for the exported evidence bundle; relative paths are rejected.",
   ),
   overwrite: z.boolean().default(false),
+  evidence_ids: z
+    .array(prefixedDigestSchema("ev"))
+    .min(1)
+    .optional()
+    .describe(
+      "Retained Evidence IDs to export with every retained record their evidence_links reach, instead of the complete session bundle. Omit to export the complete session; residual Unknowns and unselected records are omitted from a selected bundle, and missing linked records are refused.",
+    ),
 });
 
 export { OPEN_BINARY_TOOL_CONTRACT };
@@ -134,7 +142,7 @@ export const SESSION_TOOL_CONTRACTS = [
       writesFilesystem: true,
       mayDiscardData: true,
     }),
-    "Atomically write the session's deterministic Evidence bundle to the requested local path. Existing files require overwrite: true; records and manifests use canonical byte-stable ordering.",
+    "Atomically write the session's deterministic Evidence bundle to the requested local path. Optional evidence_ids exports only those retained records and their transitive evidence_links closure, omitting residual Unknowns and unselected records; unretained IDs or missing linked records are refused. Existing files require overwrite: true; records and manifests use canonical byte-stable ordering.",
     exportEvidenceBundleInputSchema,
   ),
   session(

@@ -66,6 +66,7 @@ import {
   readImmutableEvidenceBundle,
   writeEvidenceBundle,
 } from "../application/EvidenceBundleFiles.js";
+import { evidenceBundleForEvidenceIds } from "../domain/evidenceBundle.js";
 import { inspectEvidenceBundle } from "../application/investigation/InspectEvidenceBundle.js";
 import { toolContract } from "../contracts/toolContracts.js";
 import {
@@ -644,9 +645,14 @@ export const bindSessionRecordTools = ({
     admission: "sdk",
     admitted: true,
     value: async (input, { signal }) => {
-      const bundle = session.immutableEvidenceBundle();
+      const complete = session.immutableEvidenceBundle();
+      const selected =
+        input.evidence_ids === undefined
+          ? ok(complete)
+          : evidenceBundleForEvidenceIds(complete, input.evidence_ids);
+      if (!selected.ok) return selected;
       const written = await writeEvidenceBundle(
-        bundle,
+        selected.value,
         input.path,
         overwriteExceptOpenTarget(input.overwrite, session.activeTarget()),
         resources,
@@ -654,7 +660,7 @@ export const bindSessionRecordTools = ({
         "export_evidence_bundle",
         { operation: "export_evidence_bundle" },
       );
-      return evidenceBundleExportResult(bundle, written);
+      return evidenceBundleExportResult(selected.value, written);
     },
   },
   import_evidence_bundle: {
