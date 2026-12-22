@@ -242,14 +242,17 @@ it("applies default success to step conditions without changing environment valu
 });
 
 it("limits the portable checkout to install, report and test inventory inputs", async () => {
-  const checkout = (await workflow()).test.steps.find((step) =>
+  const { steps } = (await workflow()).test;
+  const install = steps.find((step) => step.run === "npm ci");
+  expect(install?.env?.npm_config_ignore_scripts).toBe("true");
+  expect(install).not.toHaveProperty("env.npm_config_audit");
+  const checkout = steps.find((step) =>
     step.uses?.startsWith("actions/checkout@"),
   )?.with;
   expect(checkout?.["sparse-checkout-cone-mode"] ?? true).toBe(true);
   const paths = z.string().parse(checkout?.["sparse-checkout"]);
   expect(paths.trim().split("\n").sort()).toEqual([
     ".github",
-    "patches",
     "scripts",
     "src",
     "tests",
