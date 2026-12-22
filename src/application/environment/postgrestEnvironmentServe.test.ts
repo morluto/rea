@@ -81,7 +81,6 @@ describe("PostgREST RPC serving through live environment state", () => {
     expect(createTool).toBeDefined();
     expect(listTool).toBeDefined();
 
-    // Serve a new RPC create for a brand-new list_id.
     const created = answer(createTool!, {
       body: { list_id: "list-99", title: "Coffee" },
     });
@@ -91,7 +90,6 @@ describe("PostgREST RPC serving through live environment state", () => {
       title: "Coffee",
     });
 
-    // Query with PostgREST eq. filter for the new list_id.
     const eqRead = answer(listTool!, {
       select: "*",
       list_id: "eq.list-99",
@@ -102,7 +100,6 @@ describe("PostgREST RPC serving through live environment state", () => {
       body: [expect.objectContaining({ list_id: "list-99", title: "Coffee" })],
     });
 
-    // Query with PostgREST in.(...) filter spanning both initial and created lists.
     const inRead = answer(listTool!, {
       select: "*",
       list_id: "in.(list-1,list-99)",

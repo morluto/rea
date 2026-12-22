@@ -45,7 +45,6 @@ interface IpcHandlerInput {
   readonly coverage: JavaScriptArtifactGraphCoverage;
 }
 
-/** Project IPC syntax, handler locations, validations, and exact pairings. */
 export const addElectronIpcBoundaries = (
   context: JavaScriptArtifactGraphContext,
   ipc: ElectronIpcContext,
@@ -436,8 +435,6 @@ const containingHandler = (
     )
       continue;
     const previous = selected?.finding.handler_location;
-    // Parsed handler ranges nest: the innermost starts latest, then ends
-    // earliest. Columns have no fixed upper bound in minified JavaScript.
     if (
       previous == null ||
       compareJavaScriptSourcePoints(location.start, previous.start) > 0 ||

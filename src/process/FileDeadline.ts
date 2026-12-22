@@ -1,7 +1,6 @@
 import { addAbortListener } from "node:events";
 import { Deadline } from "../domain/deadline.js";
 
-/** How a wait for one file-system step ended. */
 export type FileStepOutcome<Value> =
   | { readonly status: "fulfilled"; readonly value: Value }
   | { readonly status: "rejected"; readonly cause: unknown }
@@ -10,15 +9,8 @@ export type FileStepOutcome<Value> =
       readonly by: "cancellation" | "deadline";
     };
 
-/** One deadline and abort listener shared by every step of a file task. */
 export interface FileDeadline {
-  /** How the deadline or cancellation ended the task, once one has. */
   readonly ended: "cancellation" | "deadline" | undefined;
-  /**
-   * Start one step, unless the task has already ended, and wait for it until
-   * it settles or the task ends. A file-system call cannot be cancelled, so a
-   * step the task stops waiting for keeps running until its mount answers.
-   */
   readonly run: <Value>(
     start: () => Promise<Value>,
   ) => Promise<FileStepOutcome<Value>>;
@@ -39,7 +31,6 @@ export const fileDeadline = (
     abortListener = undefined;
   };
   type Reason = "cancellation" | "deadline";
-  // A shared pending promise would retain one reaction per completed step.
   const waiters = new Set<(by: Reason) => void>();
   const interrupt = (by: Reason): void => {
     if (ended !== undefined) return;

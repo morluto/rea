@@ -454,7 +454,6 @@ cliTest(
       report,
     );
 
-    // The default keeps complete Evidence while returning a compact receipt.
     const omitted = await call("inspect_il2cpp_metadata", { path });
     expect(omitted.isError, JSON.stringify(omitted)).not.toBe(true);
     expect(
@@ -492,7 +491,6 @@ cliTest(
     expect(view.summary.binary).toBeNull();
     expect(view.summary.index_widths).toEqual(report.index_widths);
 
-    // Pages come from retained Evidence, not the file.
     await unlink(path);
     for (const collection of [
       "sections",
@@ -1146,9 +1144,7 @@ cliTest(
     const truncatedSlice = createUniversalFixture([
       { cpu: 0x0100000c, bytes: createIl2cppBinaryFixture() },
     ]);
-    // The lone slice keeps its Mach-O magic but declares only 8 bytes.
     truncatedSlice.writeUInt32BE(8, 8 + 12);
-    // Methods 0 and 1 share an image; a version 31 token is at offset 24.
     const tokenPair = createLinkedIl2cppMetadataFixture({ version: 31 });
     const tokenAt = (method: number) =>
       tokenPair.record("methods", method) + 24;
@@ -1157,7 +1153,6 @@ cliTest(
       duplicateToken.readUInt32LE(tokenAt(0)),
       tokenAt(1),
     );
-    // A valid MethodDef row past the binary module's 3 method pointers.
     const tokenBeyondModule = Buffer.from(tokenPair.bytes);
     tokenBeyondModule.writeUInt32LE(0x06000004, tokenAt(0));
     const pairConflict =
@@ -1176,7 +1171,6 @@ cliTest(
           failure_kind: "conflict",
           path,
           reason: expect.stringContaining(`${reason}:`),
-          // Both inputs, each by this adapter's spelling of its field.
           inputs: [
             { field: "path", path },
             { field: binaryField, path: binaryPath },
@@ -1215,12 +1209,9 @@ cliTest(
         "pair",
         linked.bytes,
         createIl2cppBinaryFixture({ codeRegistration: false }),
-        // Both files parse but do not agree: neither is blamed, both
-        // selecting fields are listed in each adapter's spelling.
         pairConflict("code-registration-not-found"),
       ],
       [
-        // The reused row is the metadata's own fault, whatever the binary.
         "duplicate-token",
         duplicateToken,
         createIl2cppBinaryFixture(),
@@ -1235,7 +1226,6 @@ cliTest(
         }),
       ],
       [
-        // A well-formed row only this binary's module cannot hold.
         "token-beyond-module",
         tokenBeyondModule,
         createIl2cppBinaryFixture(),
@@ -1246,7 +1236,6 @@ cliTest(
       const binaryPath = join(root, `${name}-GameAssembly.dylib`);
       await writeFile(path, metadata);
       await writeFile(binaryPath, binary);
-      // Only the universal binary takes an architecture selection.
       const universal = binary === truncatedSlice;
       const result = await cli.run({
         arguments: [
@@ -1360,8 +1349,6 @@ cliTest(
       expect(report.limitations).toContainEqual(
         expect.stringContaining("unresolved type-table slot"),
       );
-      // One transport round trip covers the nullable name contract; all stored
-      // placeholder variants above cross the real CLI workflow.
       if (raw === 0n) {
         const response = await call("inspect_il2cpp_metadata", {
           path,
@@ -1566,7 +1553,6 @@ cliTest(
     const linkedFacts = il2cppMetadataSchema.parse(
       parseEvidence(linked.json).normalized_result,
     );
-    // This ELF is linked at the fixture base, so Ghidra keeps that base.
     expect(await readFile(seeds, "utf8")).toBe(
       [
         "0x100000200\tfunction\tGame.Player$$.ctor",
@@ -1698,14 +1684,12 @@ cliTest(
 
     const makeBinary = (kind: "vector" | "array", rank = 1) => {
       const bytes = createIl2cppBinaryFixture();
-      // Type record 0 is the returned type; slot 3 is the fixture's `int`.
       const typeRecord = 0x980;
       const intType = FIXTURE_BINARY_BASE + 0x9b0n;
       if (kind === "vector") {
         bytes.writeBigUInt64LE(intType, typeRecord);
         return bytes;
       }
-      // ARRAY points to Il2CppArrayType: element pointer, then rank byte.
       const arrayType = 0xb00;
       bytes.writeBigUInt64LE(
         FIXTURE_BINARY_BASE + BigInt(arrayType),

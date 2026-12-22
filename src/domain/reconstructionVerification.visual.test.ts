@@ -23,7 +23,6 @@ const browserProvider = {
   version: "2",
 } as const;
 
-// The first two 1x1 images encode the same RGBA pixel with different compression.
 const beforePng =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAEElEQVR4AQEFAPr/AAAAAP4BAwD/dUi/yAAAAABJRU5ErkJggg==";
 const samePng =
@@ -33,7 +32,6 @@ const differentPng =
 const widerPng =
   "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR42mNgYGD4B8IABf0B/aLhVnkAAAAASUVORK5CYII=";
 
-// This PNG's IDAT zlib stream requests a preset dictionary.
 const dictionaryPng =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAEUlEQVR4uwwXAwhjYGBg+AcAAQMA/7BXXg0AAAAASUVORK5CYII=";
 const unverifiedDocument = "The captured document could not be verified.";
@@ -566,7 +564,6 @@ describe("visual reconstruction coverage and corroboration", () => {
     expect(claim?.limitations).toContain(
       "Retained screenshot pixels do not corroborate the recorded comparison.",
     );
-    // Regions recorded without their settings cannot be replayed.
     const base = comparison(before, after, "different");
     const unsettled = createEvidence(
       unknownTarget("not-observed"),

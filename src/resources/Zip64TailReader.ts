@@ -18,7 +18,6 @@ import {
   zipEndUsesSingleVolume,
 } from "../domain/zipEndOfCentralDirectory.js";
 
-/** Let zip.js consume an optional, consistent ZIP64 tail without moving bytes. */
 export class Zip64TailReader extends Reader<Reader<unknown>> {
   #initPromise: Promise<void> | undefined;
   #sentinel: number | undefined;
@@ -43,12 +42,18 @@ export class Zip64TailReader extends Reader<Reader<unknown>> {
   async #initialize(): Promise<void> {
     await this.source.init?.();
     this.size = this.source.size;
-    const tailAt = Math.max(
+    const fullTailAt = Math.max(
       0,
       this.size - ZIP_EOCD_BYTES - ZIP_MAX_COMMENT_BYTES,
     );
-    const tail = await this.source.readUint8Array(tailAt, this.size - tailAt);
-    const classic = zipEndOfCentralDirectoryCandidates(tail).next().value;
+    let tailAt = Math.max(0, this.size - ZIP_EOCD_BYTES - ZIP64_LOCATOR.bytes);
+    let tail = await this.source.readUint8Array(tailAt, this.size - tailAt);
+    let classic = zipEndOfCentralDirectoryCandidates(tail).next().value;
+    if (classic === undefined && fullTailAt < tailAt) {
+      tailAt = fullTailAt;
+      tail = await this.source.readUint8Array(tailAt, this.size - tailAt);
+      classic = zipEndOfCentralDirectoryCandidates(tail).next().value;
+    }
     const limits = ZIP_CLASSIC_DIRECTORY_LIMITS;
     if (
       classic === undefined ||
@@ -59,10 +64,16 @@ export class Zip64TailReader extends Reader<Reader<unknown>> {
     const endAt = tailAt + classic.offset;
     const locatorAt = endAt - ZIP64_LOCATOR.bytes;
     if (locatorAt < 0) return;
-    const locator = readZip64Locator(
-      await this.#binary(locatorAt, ZIP64_LOCATOR.bytes),
-      0,
-    );
+    const locatorOffset = locatorAt - tailAt;
+    const locatorReader =
+      locatorOffset < 0
+        ? await this.#binary(locatorAt, ZIP64_LOCATOR.bytes)
+        : new BinaryReader(
+            Buffer.from(tail.buffer, tail.byteOffset, tail.byteLength),
+            true,
+            "zip",
+          );
+    const locator = readZip64Locator(locatorReader, Math.max(0, locatorOffset));
     if (
       locator === undefined ||
       !zip64LocatorUsesSingleVolume(locator) ||
@@ -96,8 +107,6 @@ export class Zip64TailReader extends Reader<Reader<unknown>> {
       ).ok
     )
       return;
-    // Only the library's read view receives the equivalent ZIP64 sentinel.
-    // The source, directory records, member offsets and member bytes stay intact.
     this.#sentinel = endAt + 16;
   }
 

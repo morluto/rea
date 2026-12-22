@@ -3,7 +3,6 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { completeEvidenceClient } from "./complete-evidence.mjs";
 
-/** Set up a verifier connection and retain only the trailing child diagnostics. */
 export function createGhidraVerifierMcpSession(entrypoint, env, name) {
   const transport = new StdioClientTransport({
     command: process.execPath,
@@ -19,7 +18,6 @@ export function createGhidraVerifierMcpSession(entrypoint, env, name) {
   return { client, transport, readStderr: () => stderr };
 }
 
-/** Bind verifier calls to the SDK client and the selected request budget. */
 export function createGhidraVerifierMcpOperations(client, requestOptions) {
   const callTool = (request) => client.callTool(request, requestOptions);
   return {
@@ -34,7 +32,6 @@ export function createGhidraVerifierMcpOperations(client, requestOptions) {
   };
 }
 
-/** Reopen the saved Ghidra target and require the same procedure inventory. */
 export async function assertReplay(call, path, snapshotPath, procedures) {
   await call("open_binary", {
     path,

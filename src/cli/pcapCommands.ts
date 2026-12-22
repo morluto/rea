@@ -15,7 +15,6 @@ import {
 import type { CliInstance } from "./types.js";
 import { PRODUCER_LIMITS_HELP } from "./producerLimitsOption.js";
 
-/** Expose the same explicit pcap requests through one-shot CLI commands. */
 export const registerPcapCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -25,7 +24,6 @@ export const registerPcapCommands = (
   ),
 ): void => {
   const pcap = createPcapAnalysisService(provider);
-  // Each command releases the shared provider's tools when it finishes.
   const service = bindProviderInspection(pcap, provider);
   registerContractCommand(
     cli,

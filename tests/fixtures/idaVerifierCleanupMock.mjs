@@ -6,7 +6,6 @@ const dossier = {
   procedure: { body: { available: false } },
 };
 
-/** Shared stand-in state for the IDA verifier cleanup driver. */
 export const idaCleanupState = {
   failClose: false,
   events: [],

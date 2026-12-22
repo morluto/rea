@@ -13,6 +13,7 @@ import { pathToFileURL } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
+import { npmInvocation } from "../../../scripts/lib/npm-invocation.mjs";
 import { execFileOutput } from "../../../src/process/ExecFileOutput.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { copyScriptsWithImports } from "../../support/scriptImportClosure.js";
@@ -52,7 +53,6 @@ const commit = (root: string, message: string) =>
 const fixture = async () => {
   const root = await createTestTempDirectory("rea-development-tests-");
   await mkdir(join(root, "src"));
-  // The runner spawns the exact-test and exclusive-lock scripts.
   await copyScriptsWithImports(
     [
       "scripts/run-development-tests.mjs",
@@ -69,9 +69,6 @@ const fixture = async () => {
   );
   await writeFile(join(root, "package.json"), '{"type":"module"}\n');
   await writeFile(join(root, ".gitignore"), "node_modules\nselected.txt\n");
-  // Disable Vitest's disk module cache in nested fixture configs; root/node_modules
-  // symlinks the parent workspace's node_modules, so a lockfile mismatch would
-  // otherwise clear the parent runner's node_modules/.vitest-cache mid-run.
   await writeFile(
     join(root, "vitest.config.mjs"),
     'export default { test: { fsModuleCache: false, projects: [{ test: { name: "domain", fsModuleCache: false, include: ["src/**/*.test.ts"] } }] } };\n',
@@ -87,8 +84,6 @@ const fixture = async () => {
   return root;
 };
 
-// Assertions read the child's plain-text summary. An inherited color setting
-// styled the counts in the CI lane; NO_COLOR takes precedence over FORCE_COLOR.
 const testCommand = (root: string, ...arguments_: string[]) =>
   run(
     root,
@@ -97,7 +92,83 @@ const testCommand = (root: string, ...arguments_: string[]) =>
     { ...process.env, NO_COLOR: "1" },
   );
 
+const tracedTestCommand = (root: string, ...arguments_: string[]) =>
+  run(
+    root,
+    process.execPath,
+    ["scripts/run-development-tests.mjs", ...arguments_],
+    { ...process.env, GIT_TRACE: "1" },
+  );
+
 describe("development test runner comparison base", () => {
+  it("forwards the comparison base and dry run through check:changed", async () => {
+    const root = await fixture();
+    const base = (await git(root, "rev-parse", "HEAD")).stdout.trim();
+    await git(root, "branch", "comparison");
+    await writeFile(join(root, "src/value.ts"), "export const value = 2;\n");
+    await git(root, "add", "src/value.ts");
+    await commit(root, "change dependency");
+    const { scripts }: { scripts: Record<string, string> } = JSON.parse(
+      await readFile("package.json", "utf8"),
+    );
+    await writeFile(
+      join(root, "package.json"),
+      JSON.stringify({
+        type: "module",
+        scripts: {
+          "check:changed": scripts["check:changed"],
+          "test:changed": scripts["test:changed"],
+          "check:fast": "node fast-check.mjs",
+        },
+      }),
+    );
+    await writeFile(
+      join(root, "fast-check.mjs"),
+      'import { writeFileSync } from "node:fs"; writeFileSync("checked.txt", "ran");',
+    );
+
+    const npm = npmInvocation(
+      [
+        "--silent",
+        "run",
+        "check:changed",
+        "--",
+        "--base",
+        "comparison",
+        "--dry-run",
+      ],
+      process.env,
+    );
+    const { stdout } = await run(root, npm.command, npm.arguments);
+    expect(JSON.parse(stdout)).toMatchObject({
+      base: "comparison",
+      baseCommit: base,
+      dryRun: true,
+      vitestArguments: expect.arrayContaining([`--changed=${base}`]),
+    });
+    expect(await readFile(join(root, "checked.txt"), "utf8")).toBe("ran");
+    await expect(lstat(join(root, "selected.txt"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
+  it("keeps Git diagnostics out of the changed-test revision", async () => {
+    const root = await fixture();
+    const head = (await git(root, "rev-parse", "HEAD")).stdout.trim();
+    const plan = await tracedTestCommand(
+      root,
+      "changed",
+      "--base",
+      "HEAD",
+      "--dry-run",
+    );
+    expect(JSON.parse(plan.stdout)).toMatchObject({
+      baseCommit: head,
+      vitestArguments: expect.arrayContaining([`--changed=${head}`]),
+    });
+    expect(plan.stderr).toContain("merge-base");
+  });
+
   it("tells a shallow checkout to deepen history when the base ref exists", async () => {
     const upstream = await fixture();
     const ancestor = (await git(upstream, "rev-parse", "HEAD")).stdout.trim();
@@ -135,7 +206,7 @@ describe("development test runner comparison base", () => {
       git(root, "rev-parse", "--verify", "origin/main"),
     ).resolves.toBeDefined();
     await expect(
-      testCommand(root, "changed", "--dry-run"),
+      tracedTestCommand(root, "changed", "--dry-run"),
     ).rejects.toMatchObject({
       code: 1,
       stderr: expect.stringContaining(

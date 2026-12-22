@@ -148,7 +148,6 @@ describe("raw-binary admission", () => {
     "rejects unaligned %s entries before provider selection",
     (architecture) => {
       for (const entryPoint of ["0x8000001", "0x8000002", "0x8000003"]) {
-        // An odd 32-bit ARM entry also suggests the M-profile inputs.
         const thumbHint =
           architecture === "arm" && BigInt(entryPoint) % 2n !== 0n;
         expect(
@@ -359,9 +358,6 @@ describe("raw-binary admission results", () => {
   // list back reproduces ccc75843c2abfca5…).
   const ADMISSION_GRID_SHA256 =
     "d29b0575d17a09ac26c2fde9cb35bf7513c5825b20ffd20c220656128f5d9486";
-  // The pairing grid also covers esp-flash-image (#8228); its other 16 rows
-  // still hash to d6f88becd's b6447afda4012589…. The four esp8266-image rows
-  // repeat esp-flash-image's; without them the grid hashes to d181949998c9ec53….
   const PAIRING_GRID_SHA256 =
     "a26d5c49eefdc641524c0f031351778c00c1d367022ffaf40514560507ad9bbb";
   const architectures = [
@@ -608,7 +604,6 @@ describe.each(ARCHITECTURE_VARIANT_NAMES)(
   (variant) => {
     const { architecture, isaMode } = ARCHITECTURE_VARIANTS[variant];
 
-    // A code fragment that starts at its entry passes that address as its base.
     it("admits an even Thumb entry that generic ARM would refuse", () => {
       expect(
         admitRawBinary({
@@ -685,7 +680,6 @@ describe.each(ARCHITECTURE_VARIANT_NAMES)(
 
     it("reads Reset from the vector table at the base", () => {
       const read = derived({ baseAddress: "0x08000000", fileBytes: 0x200 });
-      // Words 0 and 1: the initial stack pointer and Reset.
       expect(read).toMatchObject({ fileOffset: 0, byteLength: 8 });
       expect(read.admit(vectorWords(0x20005000, 0x080001c5))).toEqual({
         ok: true,
@@ -753,7 +747,6 @@ describe.each(ARCHITECTURE_VARIANT_NAMES)(
     });
 
     it.each([
-      // The Reset slot, then each code address and where it falls.
       [0x080001c4, ["0x8000004"]],
       [0x090001c5, ["0x90001c4", "0x8000000..0x80001ff"]],
       [0x07ffff01, ["0x7ffff00", "0x8000000..0x80001ff"]],
@@ -775,14 +768,11 @@ describe.each(ARCHITECTURE_VARIANT_NAMES)(
           },
         },
       });
-      // No single input is to blame for the words read.
       expect(result).not.toHaveProperty(["error", "field"]);
     });
 
     it.each([
-      // The table, then the VTOR alignment, the mapped image or the Reset slot.
       ["0x8000002", 0x200, ["0x8000002", "128"]],
-      // Naming the Reset slot instead of the table would read NMI as Reset.
       ["0x8000004", 0x200, ["0x8000004", "128"]],
       ["0x8000200", 0x200, ["0x8000200", "0x8000000..0x80001ff"]],
       ["0x7ffff80", 0x200, ["0x7ffff80", "0x8000000..0x80001ff"]],
@@ -806,7 +796,6 @@ describe.each(ARCHITECTURE_VARIANT_NAMES)(
             constraint: "load_selection_rejected",
           },
         });
-        // A named table is the input to move; no base moves one at offset 0.
         if (result.ok) return;
         expect(result.error.field).toBe(
           vectorTableAddress === undefined ? undefined : "vector_table_address",
@@ -932,13 +921,11 @@ describe("raw load identity", () => {
   });
 
   it("keeps identity across spellings and provenance", () => {
-    // Base spelling, and an explicit vector table at the default location.
     expect(reset(undefined, "0x8000000")).toEqual(reset());
     expect(reset("0x08000000")).toEqual(reset());
   });
 
   it("separates vector tables with the same Reset word", () => {
-    // Their initial stack pointers can differ, and results report them.
     expect(reset("0x08000100")).toEqual({
       ...reset(),
       vector_table_address: "0x8000100",
@@ -958,8 +945,6 @@ describe("raw load identity", () => {
     ).toBe(true);
   });
 
-  // Session identity covers the reported basis; coordinate identity does not
-  // (see GhidraRawProfileDigest.test.ts).
   it("separates a caller-named entry from Reset at the same address", () => {
     const selected = rawLoadIdentity(
       admittedRawLoad({

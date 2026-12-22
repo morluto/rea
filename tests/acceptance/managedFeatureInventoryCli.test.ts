@@ -71,7 +71,6 @@ fileInspectionTest(
       coverage: { status: "complete" },
     });
 
-    // Two enum members, three argument sites and one GUID share the limit.
     for (const rows of [2, 5]) {
       const result = await cliInventory(rows);
       expect(result.exitCode).toBe(1);

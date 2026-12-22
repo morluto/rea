@@ -14,9 +14,7 @@ import { absoluteLocalPathStringSchema } from "../localPath.js";
 const uint = z.number().int().min(0).max(0xffffffff);
 const range = z.strictObject({ offset: uint, bytes: uint });
 
-/** Hard ceiling on the caller-selected input read budget. */
 export const MAX_INSPECT_PE_CERTIFICATE_FILE_BYTES = 536870912;
-/** Hard ceiling on concatenated WIN_CERTIFICATE entries. */
 export const MAX_INSPECT_PE_CERTIFICATE_ENTRIES = 64;
 
 const entryBudget = {
@@ -38,7 +36,6 @@ export const PE_CERTIFICATE_TYPES = [
 ] as const;
 export type PeCertificateType = (typeof PE_CERTIFICATE_TYPES)[number];
 
-/** Map WIN_CERTIFICATE wCertificateType to a named kind; unknown stays unknown. */
 export const peCertificateTypeName = (type: number): PeCertificateType => {
   switch (type) {
     case 0x0001:
@@ -54,7 +51,6 @@ export const peCertificateTypeName = (type: number): PeCertificateType => {
   }
 };
 
-/** Complete bounded inspection of one PE Authenticode certificate table. */
 export const inspectPeCertificatesInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to a PE image",
@@ -80,7 +76,6 @@ const distinguishedNameSchema = z.strictObject({
       oid: z.string(),
       oid_name: z.string().nullable(),
       value: z.string(),
-      // Older retained Evidence omitted RDN grouping.
       rdn_index: uint.optional(),
     }),
   ),
@@ -113,7 +108,6 @@ const signerInfoSchema = z.strictObject({
     .regex(/^[0-9a-f]*$/)
     .nullable(),
   authenticated_attributes: z.boolean(),
-  // Null means the signer has no unsigned attributes; an array lists them.
   unsigned_attribute_oids: z.array(z.string()).nullable(),
 });
 
@@ -140,7 +134,6 @@ const certificateEntrySchema = z.strictObject({
   pkcs7: pkcs7Schema.nullable(),
 });
 
-/** Observed IMAGE_DIRECTORY_ENTRY_SECURITY table; absence is null, not unsigned-everywhere. */
 export const peCertificatesSchema = z.strictObject({
   artifact: artifactReportSourceSchema(uint),
   format: z.enum(["pe32", "pe32-plus"]),
@@ -158,7 +151,6 @@ export const peCertificatesSchema = z.strictObject({
     examined_entries: uint,
     certificates: uint,
   }),
-  /** Evidence saved before this field existed omits it. */
   header_anomalies: peHeaderAnomaliesSchema.optional(),
   limitations: z.array(z.string()),
 });

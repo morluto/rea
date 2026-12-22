@@ -223,7 +223,6 @@ cliTest(
           initial_url: `${browser.allowedOrigin}/app?caller=retained#details`,
         },
       });
-      // The observation names the page it was armed on.
       expect(evidence.subject).toEqual({
         identity: {
           kind: "url",
@@ -406,7 +405,6 @@ it("observes a page through a browser socket and records the endpoint redacted",
     expect(
       JSON.stringify(session.evidenceById(evidence.evidence_id)),
     ).not.toContain(browser.browserWebSocketUrl);
-    // The socket that answered discovery carries the target session.
     expect(
       browser.commands
         .slice(commandsBefore, commandsBefore + 3)

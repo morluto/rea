@@ -9,7 +9,10 @@ import {
   DEFAULT_ANDROID_SUPER_IMAGE_READER_LIMITS,
   type AndroidSuperImageReaderLimits,
 } from "../artifactReaderLimits.js";
-import { readAndroidSuperImage } from "./androidSuperImage.js";
+import {
+  hasAndroidSuperGeometry,
+  readAndroidSuperImage,
+} from "./androidSuperImage.js";
 
 const read = (bytes: Buffer, limits?: AndroidSuperImageReaderLimits) =>
   readAndroidSuperImage(
@@ -428,6 +431,18 @@ describe("Android super image metadata", () => {
     });
   });
 
+  it("recognizes a raw geometry cut after its magic so the reader reports truncated", async () => {
+    const bytes = Buffer.alloc(4096 + 4);
+    bytes.writeUInt32LE(0x616c4467, 4096);
+    expect(hasAndroidSuperGeometry(bytes)).toBe(true);
+    expect(await read(bytes)).toMatchObject({
+      ok: false,
+      error: {
+        failure: { kind: "truncated", field: "geometry", offset: 4096 },
+      },
+    });
+  });
+
   it("reports a truncated metadata-only template as a typed failure", async () => {
     expect(
       await read(androidSuperFixture("template").subarray(0, 4400)),
@@ -738,7 +753,6 @@ describe("Android super image metadata", () => {
     const extent = 4096 + 256 + 104;
     bytes.writeUInt32LE(1, extent + 8);
     bytes.writeBigUInt64LE(0n, extent + 12);
-    // AOSP accounts for physical bytes on disk when enforcing a group cap.
     bytes.writeBigUInt64LE(4096n, 4096 + 256 + 176 + 40);
     rehashSuperMetadata(bytes, 4096);
     expect(await read(bytes)).toMatchObject({

@@ -10,7 +10,6 @@ import {
 import type { GhidraSessionInfo } from "./GhidraSessionValues.js";
 import { GhidraAdmissionError } from "./GhidraAdmissionError.js";
 
-/** Inputs needed to complete the post-connection bridge handshake. */
 export interface GhidraStartupHandshakeOptions {
   readonly deadline: ProviderStartupDeadline;
   readonly request: (
@@ -24,7 +23,6 @@ export interface GhidraStartupHandshakeOptions {
   readonly failure: GhidraSessionFailureFactory;
 }
 
-/** Capture one startup deadline observation for every phase that times out. */
 export const ghidraStartupTimeout = (
   deadline: ProviderStartupDeadline,
   failure: GhidraSessionFailureFactory,
@@ -39,7 +37,6 @@ export const ghidraStartupTimeout = (
     : error.withDiagnostics({ ...error.diagnostics, elapsed_ms: elapsedMs });
 };
 
-/** Ping and validate the bridge after its socket is attached. */
 export async function completeGhidraStartupHandshake(
   options: GhidraStartupHandshakeOptions,
 ): Promise<Result<GhidraSessionInfo, GhidraSessionError>> {
@@ -71,9 +68,9 @@ export async function completeGhidraStartupHandshake(
         { remoteCode: failure.remoteCode },
       );
       return err(
-        failure.cleanupFailure === undefined
-          ? admitted
-          : admitted.withCleanupFailure(failure.cleanupFailure),
+        failure.cleanupIncomplete
+          ? admitted.withCleanupFailure(failure)
+          : admitted,
       );
     }
     return err(failure);

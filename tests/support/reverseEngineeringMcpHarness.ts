@@ -19,10 +19,6 @@ export const invokeWithLiveSignal = (
 ): Promise<unknown> =>
   handler(input, { mcpReq: { signal: new AbortController().signal } });
 
-/**
- * A server that keeps each registered handler for direct invocation, with
- * the delivery the shared binding loop reads.
- */
 export const createReverseEngineeringMcpHarness = (): {
   server: EvidenceMcpServer;
   handler: (name: string) => RegisteredHandler;
@@ -48,7 +44,6 @@ export const createReverseEngineeringMcpHarness = (): {
   };
 };
 
-/** Bind objdump and Rizin through the shared table, as composition does. */
 export const registerReverseEngineeringTools = (
   server: EvidenceMcpServer,
   service: ReverseEngineeringToolOptions["service"],

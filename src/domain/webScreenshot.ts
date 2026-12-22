@@ -21,7 +21,6 @@ import {
 import { browserVersionSchema } from "./browserObservationSchemas.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 
-/** Self-verifying inline PNG artifact for CLI/MCP parity. */
 export const webScreenshotArtifactSchema = z
   .object({
     sha256: z.string().regex(/^[a-f0-9]{64}$/u),
@@ -57,7 +56,6 @@ export type CaptureWebScreenshotInput = z.infer<
   typeof captureWebScreenshotInputSchema
 >;
 
-/** Screenshot observation with embedded immutable artifact bytes. */
 export const webScreenshotSchema = z.object({
   browser: browserVersionSchema,
   target: z.object({
@@ -71,11 +69,6 @@ export const webScreenshotSchema = z.object({
     height: z.int().min(1),
   }),
   artifact: webScreenshotArtifactSchema,
-  /**
-   * The REA-local companion file named by a `file:` page URL, hashed after capture.
-   * This does not prove the browser uses the same filesystem or loaded these bytes. Absent from
-   * screenshots of HTTP(S) pages and from those recorded before it existed.
-   */
   document_file: z
     .object({
       path: z.string().min(1),
@@ -91,24 +84,19 @@ export const webScreenshotSchema = z.object({
 });
 export type WebScreenshot = z.infer<typeof webScreenshotSchema>;
 
-/** Changed-region grouping used when a caller names none. */
 export const DEFAULT_REGION_CELL_PIXELS = 16;
 export const DEFAULT_MAX_REGIONS = 32;
 
-/** Input for local pixel comparison of two screenshot artifacts. */
 export const compareWebScreenshotsInputSchema = z.strictObject({
   before: webScreenshotArtifactSchema,
   after: webScreenshotArtifactSchema,
   channel_threshold: z.int().min(0).max(255).default(0),
-  /** Side of the square cells that group changed pixels into regions. */
   region_cell_pixels: z
     .int()
     .min(4)
     .max(256)
     .default(DEFAULT_REGION_CELL_PIXELS),
-  /** Most changed regions returned; the rest are counted as omitted. */
   max_regions: z.int().min(1).max(1024).default(DEFAULT_MAX_REGIONS),
-  /** Also return a PNG with changed pixels in red. */
   include_diff_image: z.boolean().default(false),
   max_region_pixel_visits: screenshotRegionPixelVisitBudgetSchema.describe(
     "Maximum additional pixel comparisons across selected regions. Overlaps count independently. Defaults to 67108864; raise this per-call budget or select fewer/smaller regions after a work refusal.",
@@ -123,7 +111,6 @@ export type CompareWebScreenshotsInput = z.infer<
   typeof compareWebScreenshotsInputSchema
 >;
 
-/** Bounding box of one group of changed pixels, in pixels from the top left. */
 export const webScreenshotChangedRegionSchema = z.object({
   x: z.int().min(0),
   y: z.int().min(0),
@@ -132,7 +119,6 @@ export const webScreenshotChangedRegionSchema = z.object({
   changed_pixels: z.int().min(1),
 });
 
-/** Changed regions, largest box first, with a count of those not returned. */
 export const webScreenshotChangedRegionsSchema = z
   .object({
     cell_pixels: z.int().min(1),
@@ -147,7 +133,6 @@ export type WebScreenshotChangedRegions = z.infer<
   typeof webScreenshotChangedRegionsSchema
 >;
 
-/** Value-only visual difference metrics; no OCR or image mutation. */
 const webScreenshotDiffContextShape = {
   before: z.object({
     width: z.int().min(1),
@@ -161,9 +146,6 @@ const webScreenshotDiffContextShape = {
   limitations: z.array(z.string()),
 };
 
-// Historical results omit spatial fields. Preserve that omission rather than
-// inventing null bounds (whose meaning depends on the comparison status).
-// Current producers always emit bounds; per-region results have no legacy form.
 export const webScreenshotDiffSchema = z
   .discriminatedUnion("status", [
     z.object({
@@ -225,7 +207,6 @@ export const webScreenshotDiffSchema = z
   });
 export type WebScreenshotDiff = z.infer<typeof webScreenshotDiffSchema>;
 
-/** Create a content-addressed PNG artifact from captured bytes. */
 export const createWebScreenshotArtifact = (
   bytes: Buffer,
 ): WebScreenshotArtifact => {
@@ -238,7 +219,6 @@ export const createWebScreenshotArtifact = (
   });
 };
 
-/** Strict canonical base64 decoder used before digest validation. */
 export const decodeCanonicalBase64 = (value: string): Buffer | undefined => {
   if (value.length === 0 || value.length % 4 !== 0) return undefined;
   const decoded = Buffer.from(value, "base64");

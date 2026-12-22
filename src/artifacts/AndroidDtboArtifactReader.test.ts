@@ -17,6 +17,8 @@ import {
 } from "../../tests/fixtures/androidDtbo.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { AndroidDtboArtifactReader } from "./AndroidDtboArtifactReader.js";
+import { classifyArtifactBytesAtPath } from "../../tests/fixtures/artifactClassification.js";
+import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
 
 const writeTempImage = (bytes: Buffer, name = "dtbo.img"): Promise<string> =>
   createTestTempFile("rea-android-dtbo-reader-", name, bytes);
@@ -39,6 +41,25 @@ async function collectClosed(
 }
 
 describe("AndroidDtboArtifactReader", () => {
+  it("reports a DTBO magic prefix cut before its final byte as truncated", async () => {
+    const bytes = Buffer.from([0xd7, 0xb7, 0xab]);
+    expect(classifyArtifactBytesAtPath("dtbo.img", bytes)).toEqual({
+      kind: "container",
+      format: "android-dtbo",
+    });
+    const path = await writeTempImage(bytes, "cut-dtbo.img");
+    await expect(scanCanonicalArtifactInventory(path)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "android-dtbo",
+        offset: 0,
+        field: "magic",
+        extent: { availableBytes: 3, requiredBytes: 32 },
+      },
+    });
+  });
+
   it("lists and extracts valid v0 DTBO FDT entries with complete coverage", async () => {
     const fixture = sampleAndroidDtboV0();
     const imagePath = await writeTempImage(fixture.image);
@@ -249,7 +270,6 @@ describe("AndroidDtboArtifactReader", () => {
   });
 
   it("charges every row of a shared payload against expanded_bytes", async () => {
-    // Three rows naming one 64-byte payload declare 192 readable bytes.
     const rows = 3;
     const payloadAt = 32 + rows * 32;
     const image = Buffer.alloc(payloadAt + 64);

@@ -42,7 +42,7 @@ it("does not attribute addresses on NXDOMAIN (nonzero RCODE)", () => {
   const answer = rr(query, 1, address);
   const bytes = Buffer.concat([
     word(1),
-    word(0x8183), // QR=1, RCODE=3 (NXDOMAIN)
+    word(0x8183),
     word(1),
     word(1),
     word(0),
@@ -68,7 +68,7 @@ it("does not attribute addresses on non-QUERY opcode", () => {
   const answer = rr(query, 1, address);
   const bytes = Buffer.concat([
     word(1),
-    word(0x9180), // QR=1, OPCODE=2 (STATUS)
+    word(0x9180),
     word(1),
     word(1),
     word(0),
@@ -90,7 +90,7 @@ it("does not attribute addresses when EDNS OPT extended RCODE is nonzero (BADVER
   const query = label("612e62", "6578616d706c65");
   const answer = rr(query, 1, address);
   const optTtl = Buffer.alloc(4);
-  optTtl.writeUInt32BE(1 << 24); // extended RCODE = 1 -> full RCODE = 16 (BADVERS)
+  optTtl.writeUInt32BE(1 << 24);
   const opt = Buffer.concat([
     Buffer.from([0]),
     word(41),
@@ -100,7 +100,7 @@ it("does not attribute addresses when EDNS OPT extended RCODE is nonzero (BADVER
   ]);
   const bytes = Buffer.concat([
     word(1),
-    word(0x8180), // QR=1, RD=1, header RCODE=0
+    word(0x8180),
     word(1),
     word(1),
     word(0),
@@ -136,7 +136,7 @@ it("does not let a second OPT record clear an earlier extended RCODE", () => {
   };
   const bytes = Buffer.concat([
     word(1),
-    word(0x8180), // QR=1, RD=1, header RCODE=0
+    word(0x8180),
     word(1),
     word(1),
     word(0),
@@ -161,7 +161,7 @@ it("preserves both nonzero RCODE rejection and TC truncation reasons", () => {
   const answer = rr(query, 1, address);
   const bytes = Buffer.concat([
     word(1),
-    word(0x8383), // QR=1, TC=1, RD=1, RCODE=3 (NXDOMAIN)
+    word(0x8383),
     word(1),
     word(1),
     word(0),
@@ -516,8 +516,6 @@ it("retains multiple question identities without assigning ambiguous response ow
   expect(facts.unattributed).toEqual(["192.0.2.9"]);
 });
 
-// Real official Wireshark 4.4.19 output on offline UDP 53/5353/5355 frames.
-// Child names remain dns.* while protocol trees/raw bytes use family names.
 it("parses recorded DNS, mDNS and LLMNR trees with protocol-specific class semantics", async () => {
   const packets = JSON.parse(
     await readFile(

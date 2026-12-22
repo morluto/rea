@@ -64,10 +64,11 @@ no-overwrite CLI delivery. It checks the target and project files for changes.
 - `ReaComputedCallCoverageProbe.java` decodes source-owned x86-64 calls
   through a writable slot, a register and a direct target, injects only the
   slot call's recorded `COMPUTED_CALL` target, and reads callees through the
-  production bridge. The recorded target stays an observed callee while callee
-  coverage is `partial` and names the call site; the targetless call stays
-  `partial` without that candidate limitation, and the direct call stays
-  `complete`. The `ghidra-bridge-sources` CI job runs it; the bytes are never
+  production bridge. The slot case reports `complete` coverage of the recorded
+  target. Callee discovery stays `unknown` and names the site. The targetless
+  call has `partial` coverage and the direct call has `complete` coverage.
+  Incoming coverage can also be complete with unknown caller discovery.
+  The `ghidra-bridge-sources` CI job runs it. The bytes are never
   executed. It does not establish which references Ghidra's own analysis
   records for other slot shapes.
 - `ReaParameterListProbe.java` decompiles source-owned x86-64 functions, two
@@ -191,9 +192,11 @@ callback fixture also proves that an unresolved targetless flow is not silently
 promoted to a direct callee. Every target runs in a separate owned project and
 must leave no process, socket, project, or runtime root after close.
 
-`relative-switch-signed.S` covers signed halfword offsets, the CBZ zero-entry
-route, and selector biases of 0, 2 and 10 in the AArch64 jump-table lane. The
-nonzero biases exercise overlapping and disjoint typed label/index ranges. REA
+`relative-switch-signed.S` models the AOSP RenderScript dispatch reported in
+[issue #487](https://github.com/morluto/rea/issues/487#issuecomment-6087737312).
+The AArch64 jump-table lane checks signed halfword offsets, the CBZ zero-entry
+route, and selector biases of 0, 2 and 10. The nonzero biases exercise
+overlapping and disjoint typed label/index ranges. REA
 retains Ghidra's typed labels when the compared selector has an earlier register
 definition; additional labels remain unknown until their relationship to the
 typed switch selector can be proved. The oracle rejects extra numeric labels

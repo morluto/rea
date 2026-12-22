@@ -14,8 +14,6 @@ import { FileStringsService } from "./FileStringsService.js";
 it("decodes strings that span short physical reads at their file offsets", async () => {
   const root = await createTestTempDirectory("rea-file-strings-short-reads-");
   const path = join(root, "bytes");
-  // Each string straddles a 7-byte read boundary somewhere, and the
-  // multi-byte UTF-8 and UTF-16 units are split across reads.
   const bytes = Buffer.concat([
     Buffer.from([0xff, 0xfe, 0x00]),
     Buffer.from("prefix-€-text", "utf8"),

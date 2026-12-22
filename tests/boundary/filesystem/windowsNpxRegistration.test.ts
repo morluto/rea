@@ -23,7 +23,6 @@ import { npmCmdShim } from "../../fixtures/npmCmdShim.js";
 import { registrationEnvironment } from "../../support/cli/registrationEnvironment.js";
 import { processTest } from "../../support/process/processFixture.js";
 
-// These writer tests model setup running from REA's actual entrypoint, not Vitest's worker.
 vi.mock(
   "../../../src/process/CurrentEntrypointPath.js",
   async (importOriginal) => {

@@ -30,8 +30,6 @@ import { openGhidraVerifierWorkspace } from "./lib/ghidra-verifier-workspace.mjs
 import { requireLaneToolchain } from "../tests/conformance/ghidra/fixture-toolchain.mjs";
 import { completeEvidenceCliArguments } from "./lib/complete-evidence.mjs";
 
-// Optional cross-target lane for ET_REL objects. No tool acquisition, no
-// linking and no target execution.
 if (process.argv.length > 2)
   throw new Error(
     "Usage: node scripts/verify-real-ghidra-mips-relocatable.mjs",
@@ -43,20 +41,17 @@ if (!["linux", "darwin"].includes(process.platform))
 const installation = await requireVerifierGhidraInstallation(process.env);
 const entrypoint = fileURLToPath(new URL("./rea.mjs", import.meta.url));
 const run = createVerifierRun();
-// Refuse a host without the fixture toolchain before allocating anything.
 await requireLaneToolchain("mips-relocatable");
 const { workspaceFixture, workspace, env } = await openGhidraVerifierWorkspace(
   "rea-mips-rel-proof-",
   installation,
   run.run_id,
 );
-// The public CLI launch uses this command owner. A timeout stops its process group.
 const commands = await createVerifierCommands();
 const commandInterruption = bindVerifierCommandInterruption(commands);
 const execOwned = commandInterruption.exec;
 const { untilInterrupted, throwIfInterrupted } = commandInterruption;
 
-/** Load every relocated word through the public read_bytes operation. */
 async function loadedWords(call, independent, segments, byteOrder) {
   const words = new Map();
   for (const relocation of independent.relocations) {
@@ -175,7 +170,6 @@ async function verifyFixture(byteOrder, kernelModule) {
       named("rea_mips_rel_far"),
     ])
       assert.ok(callees.includes(callee), `Missing direct call to ${callee}`);
-    // Ghidra lists the external function and its EXTERNAL-block thunk.
     assert.ok(
       procedures.some(
         (item) =>
@@ -193,8 +187,6 @@ async function verifyFixture(byteOrder, kernelModule) {
       "rea_mips_rel_external",
     ])
       assert.ok(dossier.pseudocode.includes(name), `Pseudocode lost ${name}`);
-    // powf's float prototype comes from Ghidra's C library archive; soft-float
-    // builds pass 1.5f/2.5f in $a0/$a1, hard-float builds in $f12/$f14.
     const scaled = functionDossierSchema.parse(
       await call("analyze_function", {
         procedure: named("rea_mips_rel_scaled"),
@@ -235,7 +227,6 @@ async function verifyFixture(byteOrder, kernelModule) {
       "Soft-float prototype must cover the archive-typed external in module builds",
     );
     await assertReplay(call, fixture.path, snapshotPath, procedures);
-    // Same public operation through CLI, not a private injected provider.
     const cli = await execOwned(
       process.execPath,
       [

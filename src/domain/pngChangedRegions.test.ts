@@ -2,7 +2,6 @@ import { expect, it } from "vitest";
 import { ChangedRegionGrid } from "./pngChangedRegions.js";
 
 it("keeps only the largest regions and counts the rest", () => {
-  // Isolated boxes of varying size on a 4-pixel grid, two cells apart.
   const grid = new ChangedRegionGrid(4096, 64, 4);
   const sizes = [3, 1, 4, 2, 4, 1, 3, 2, 1, 4];
   sizes.forEach((size, index) => {

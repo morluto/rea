@@ -374,8 +374,6 @@ it("keeps cancellation authoritative while an over-budget clock request is pendi
       return onEvent.call(this, (event) => {
         listener(event);
         if (cdpFrameEvent(event)?.facts.loaderId === "oversized-before-clock")
-          // All subscribers finish synchronously before this microtask, including
-          // the timeline owner that admits or rejects the received payload.
           queueMicrotask(() => received.arrive());
       });
     });

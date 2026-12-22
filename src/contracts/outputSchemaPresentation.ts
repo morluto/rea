@@ -15,30 +15,16 @@ import {
   schemaSubschemas,
 } from "./jsonSchemaKeywords.js";
 
-// Listed output schemas keep the canonical structure; SDK clients compile
-// them, so every pattern is re-emitted in the portable grammar. A pattern
-// without an exact portable form widens its site, and enclosing `not`, `if`,
-// `oneOf` and references that depend on that site keep only widening. Input
-// schemas take the advertised dialect projection instead, which owns their
-// patterns.
-
 type SchemaNormalization = {
   readonly schema: unknown;
   readonly changed: boolean;
 };
 
-// Draft-07 ignores the siblings of a reference, so relaxing one removes them.
 const hasReference = (schema: Readonly<Record<string, unknown>>): boolean =>
   ["$ref", "$dynamicRef", "$recursiveRef"].some(
     (keyword) => typeof schema[keyword] === "string",
   );
 
-/** One projection owns actual rewrite sites and their scoped validation dependencies. */
-/**
- * Keywords normalization may remove or rename: a widened `not` or `if` is
- * dropped with its branches, a widened `oneOf` becomes `anyOf`, and lost
- * evaluation drops `unevaluatedProperties` and `unevaluatedItems`.
- */
 const REMOVABLE_KEYWORDS = new Set([
   "oneOf",
   "not",
@@ -49,7 +35,6 @@ const REMOVABLE_KEYWORDS = new Set([
   "unevaluatedItems",
 ]);
 
-/** Keywords a relaxed draft-07 reference keeps; its other siblings go. */
 const DRAFT07_REDUCED_REFERENCE_KEYS = new Set([
   "$id",
   "$schema",
@@ -70,8 +55,6 @@ const throughRemovableLocation = (
 ): boolean => {
   let value = root;
   for (const [index, step] of schemaPointerSteps(path).entries()) {
-    // Relaxing a draft-07 reference removes its ignored siblings, including
-    // literal-valued ones such as `const`.
     if (
       draft07 &&
       step.kind !== "entry" &&
@@ -107,7 +90,6 @@ const normalizationContext = (root: Readonly<Record<string, unknown>>) => {
     schema: Readonly<Record<string, unknown>>;
     scope: JsonSchemaScope | undefined;
   }[] = [];
-  // Literal payloads are not rewritten, even when a reference evaluates them.
   while (pending.length > 0) {
     const entry = pending.pop()!;
     if (!isObject(entry.schema)) continue;
@@ -164,7 +146,6 @@ const normalizationContext = (root: Readonly<Record<string, unknown>>) => {
       typeof schema.pattern === "string"
         ? projectPortablePattern(schema.pattern)
         : undefined;
-    // Re-emitting an exact pattern affects a reference into untouched literal data only.
     const patternChanged =
       projection !== undefined &&
       (projection.kind !== "exact" ||
@@ -191,10 +172,6 @@ const normalizationContext = (root: Readonly<Record<string, unknown>>) => {
         )
           fact.opaqueReference = dependency;
       } else if (target.kind !== "unresolved") {
-        // Named anchors and pointers into removable locations are not
-        // followed by this owner. Relax them when normalizing so a widened or
-        // moved target cannot make a negation stricter or leave a dangling
-        // reference.
         fact.opaqueReference = fact;
         markChanged(fact);
       } else untracked.push(fact);
@@ -231,9 +208,6 @@ const normalizationContext = (root: Readonly<Record<string, unknown>>) => {
           factAt(child, scope)?.evaluationDependents.add(fact);
       }
   }
-  // Dynamic targets depend on the evaluation path, and an unresolved target
-  // may be an embedded resource this owner rewrote. Neither is followed, so
-  // once anything widens, relax them like named anchors.
   if (changed.length > 0)
     for (const fact of untracked) {
       fact.opaqueReference = fact;
@@ -329,9 +303,6 @@ const normalizeAdvertisedSchema = (
   }
 
   if (typeof node.pattern === "string") {
-    // Clients refuse the complete tools request over one pattern their regex
-    // engine cannot compile. A widened or omitted pattern marks this site
-    // changed, so enclosing `not`, `if` and `oneOf` keep only widening.
     const projected = projectPortablePattern(node.pattern);
     if (projected.kind === "unexpressible") delete node.pattern;
     else node.pattern = projected.pattern;
@@ -341,7 +312,6 @@ const normalizeAdvertisedSchema = (
     ? normalize(value.not)
     : undefined;
   if (negated?.changed) {
-    // Widening a predicate under `not` narrows the containing schema.
     delete node.not;
   } else if (negated !== undefined) {
     node.not = negated.schema;
@@ -357,7 +327,6 @@ const normalizeAdvertisedSchema = (
     ? normalize(value.else)
     : undefined;
   if (conditional?.changed) {
-    // Changing the predicate can route canonical-valid inputs into a rejecting branch.
     delete node.if;
     delete node.then;
     delete node.else;
@@ -378,8 +347,6 @@ const normalizeAdvertisedSchema = (
     const schemas = normalized.map((result) => result.schema);
     const branchesChanged = normalized.some((result) => result.changed);
     if (combinator === "oneOf" && branchesChanged) {
-      // `anyOf` retains branch guidance without allowing widened branches to
-      // reject inputs that were accepted by exactly one canonical branch.
       delete node.oneOf;
       if (Array.isArray(node.anyOf)) {
         const existingAllOf = Array.isArray(node.allOf) ? node.allOf : [];
@@ -397,8 +364,6 @@ const normalizeAdvertisedSchema = (
     delete node.unevaluatedItems;
   }
   if (owner.reduceReference(value, scope)) {
-    // The target is also caller literal data. Keep that data intact and relax
-    // this affected reference rather than copy or mutate its executable view.
     if (scope?.dialect === "draft-07") {
       for (const key of Object.keys(node))
         if (!DRAFT07_REDUCED_REFERENCE_KEYS.has(key)) delete node[key];
@@ -417,10 +382,6 @@ const normalizeAdvertisedSchema = (
   return { schema: node, changed };
 };
 
-/**
- * Present an output schema with portable patterns. SDK clients compile every
- * listed output schema; literals stay, since no model reads them.
- */
 export const presentOutputJsonSchema = (
   root: Record<string, unknown>,
 ): Record<string, unknown> => {
@@ -431,7 +392,6 @@ export const presentOutputJsonSchema = (
     if (projection.kind !== "exact") widened = true;
     else if (projection.pattern !== pattern) rewritten = true;
   }
-  // Exact re-emission leaves dependent schemas intact. Widening needs dependency analysis.
   if (hasLiteralReference(root) || widened)
     return normalizeAdvertisedSchema(root).schema as Record<string, unknown>;
   return rewritten
@@ -439,7 +399,6 @@ export const presentOutputJsonSchema = (
     : root;
 };
 
-/** A reference into literal data needs dependency analysis, not in-place rewriting. */
 const hasLiteralReference = (root: Record<string, unknown>): boolean => {
   const pending: unknown[] = [root];
   const visited = new WeakSet<object>();
@@ -463,7 +422,6 @@ const hasLiteralReference = (root: Record<string, unknown>): boolean => {
   return false;
 };
 
-/** Copy schema positions, replacing each pattern with its exact portable form. */
 const replaceExactPatterns = (schema: unknown): unknown => {
   if (!isObject(schema)) return schema;
   const rebuilt = mapSchemaChildren(

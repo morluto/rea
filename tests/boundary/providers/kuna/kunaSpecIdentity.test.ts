@@ -44,7 +44,6 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
 const idleLease = () => new AnalysisCleanupLease(async () => undefined, []);
 
-/** Direct reads use the configured function timeout. Production passes its own clock. */
 const specRead = (
   options: Omit<KunaSpecIdentityOptions, "operation" | "deadline" | "budget">,
 ): KunaSpecIdentityOptions => {
@@ -537,8 +536,6 @@ it("charges spec scan time against the child deadline", async () => {
   );
   const client = open();
   expect((await client.execute("health", {})).ok).toBe(true);
-  // The child's granted timeout is observed directly, so load can only make
-  // it smaller; the wide budget keeps a slow scan from refusing the spawn.
   const budgetMs = 2_000;
   const scanMs = 300;
   const original = StableFileHash.hashStableFile;
@@ -565,7 +562,6 @@ it("charges spec scan time against the child deadline", async () => {
     );
     expect(listed.ok).toBe(true);
     expect(granted).toHaveLength(1);
-    // Timers never fire early by more than a millisecond.
     expect(granted[0]).toBeLessThanOrEqual(budgetMs - scanMs + 1);
     expect(granted[0]).toBeGreaterThan(0);
     expect(
@@ -757,9 +753,6 @@ it("keeps a spec-file close failure on the timeout that stopped the read", async
   const client = open();
   expect((await client.execute("health", {})).ok).toBe(true);
   const callsBefore = (await fakeKunaCalls(kuna)).length;
-  // The close blocks until the scan's own deadline fires, so the timeout
-  // always lands while the spec descriptor is open. The test-owned release
-  // ends that wait in teardown even if the deadline never fires.
   let scanSignal: AbortSignal | undefined;
   let releaseClose: () => void = () => undefined;
   const closeReleased = new Promise<void>((resolve) => {
@@ -807,7 +800,6 @@ it("keeps a spec-file close failure on the timeout that stopped the read", async
     hash.mockRestore();
     close.mockRestore();
   }
-  // Closing the client retries the retained descriptor and clears the report.
   expect((await client.close()).ok).toBe(true);
   expect(failure?.cleanupIncomplete).toBe(false);
 });
@@ -983,12 +975,10 @@ it("keeps a launch's spec-directory close failure on the command scope", async (
   } finally {
     close.mockRestore();
   }
-  // The command scope retries the retained handle when the client closes.
   expect((await client.close()).ok).toBe(true);
   expect(failure?.cleanupIncomplete).toBe(false);
 });
 
-/** Fail the next directory close after really closing it, so a retry succeeds. */
 const failNextDirectoryClose = (duringClose?: () => void) => {
   const close = vi
     .spyOn(OwnedDirectoryHandle.prototype, "close")
@@ -1008,7 +998,6 @@ it("keeps a cancelled directory listing's cancellation beside its failed close",
   await writeFile(join(specs, "x.sla"), "spec");
   const caller = new AbortController();
   const originalRead = Dir.prototype.read as (this: Dir) => Promise<unknown>;
-  // The caller cancels while the listing is open; the loop observes it next.
   const read = vi.spyOn(Dir.prototype, "read").mockImplementationOnce(function (
     this: Dir,
   ) {
@@ -1052,8 +1041,6 @@ it("reports a deadline-stopped directory listing as a timeout beside its failed 
   await mkdir(specs);
   await writeFile(join(specs, "x.sla"), "spec");
   const originalRead = Dir.prototype.read as (this: Dir) => Promise<unknown>;
-  // The 50 ms scan deadline fires while this read is still pending, so the
-  // listing loop observes it on its next check.
   const read = vi
     .spyOn(Dir.prototype, "read")
     .mockImplementationOnce(async function (this: Dir) {
@@ -1102,7 +1089,6 @@ it("keeps a cancellation that arrives while a finished listing closes", async ()
   await mkdir(specs);
   await writeFile(join(specs, "x.sla"), "spec");
   const caller = new AbortController();
-  // Enumeration finished; the caller cancels while the close is pending.
   const close = failNextDirectoryClose(() => caller.abort());
   const retained: AnalysisCleanupLease[] = [];
   let thrown: unknown;
@@ -1140,7 +1126,6 @@ it("keeps the deadline that stopped a listing when the caller cancels during its
   await writeFile(join(specs, "x.sla"), "spec");
   const caller = new AbortController();
   const originalRead = Dir.prototype.read as (this: Dir) => Promise<unknown>;
-  // The 50 ms scan deadline stops the listing first.
   const read = vi
     .spyOn(Dir.prototype, "read")
     .mockImplementationOnce(async function (this: Dir) {
@@ -1244,8 +1229,6 @@ it("keeps a listing read failure when the deadline arrives during its close", as
     .mockImplementationOnce(async () => {
       throw listingFailed;
     });
-  // The 50 ms scan deadline fires while close is pending. It did not stop
-  // the read, so the close failure must keep the listing error.
   const close = vi
     .spyOn(OwnedDirectoryHandle.prototype, "close")
     .mockImplementationOnce(async function (this: OwnedDirectoryHandle) {

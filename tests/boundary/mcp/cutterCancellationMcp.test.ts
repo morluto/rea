@@ -19,7 +19,6 @@ import { cutterMcpServer } from "../../fixtures/debuggerMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
-// CutterBridgeClient's per-probe request deadline.
 const CUTTER_REQUEST_DEADLINE_MS = 25_000;
 
 it("propagates MCP cancellation into an active Cutter command", async () => {
@@ -86,7 +85,6 @@ it("propagates MCP cancellation into an active Cutter command", async () => {
 });
 
 it("shares one cleanup proof across concurrent Cutter MCP commands without BinarySession", async () => {
-  // Later confirmations wait on the same held proof without arriving first.
   const cleanupProof = phaseGate();
   let confirmations = 0;
   let dispatches = 0;
@@ -230,7 +228,6 @@ it("cancels active discovery sockets, stops queued probes and recovers on the sa
     await expect(request).rejects.toThrow("selected discovery cancellation");
     await expect.poll(() => settled).toBe(true);
     await expect.poll(() => sockets.size).toBe(0);
-    // Probes the abort missed would still close at their own request deadline.
     expect(performance.now() - requested).toBeLessThan(
       CUTTER_REQUEST_DEADLINE_MS,
     );

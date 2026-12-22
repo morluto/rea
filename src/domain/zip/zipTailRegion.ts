@@ -18,14 +18,12 @@ import {
 } from "./zipCentralHeader.js";
 import { ZIP_EXTRA_FIELD, lastZipExtraField } from "./zipExtraFields.js";
 
-/** What the end-of-directory structures leave unexplained after the records. */
 export interface ZipTailAccount {
   readonly unaccountedBytes: number;
   readonly unaccountedRanges: number;
   readonly firstUnaccountedOffset: number | undefined;
 }
 
-/** Directory facts the listing reader established, against which the tail is checked. */
 export interface ZipTailFacts {
   readonly directoryOffset: number;
   readonly directoryLength: number;
@@ -43,17 +41,10 @@ type Interval = readonly [number, number];
 const EOCD_SIGNATURE = 0x06054b50;
 const DIGITAL_SIGNATURE = 0x05054b50;
 const WINDOW_BYTES = 64 * 1024;
-// Retain at most one scan window's worth of ZIP64 locator candidates.
 const ZIP64_RECORD_CACHE_ENTRIES = Math.floor(
   WINDOW_BYTES / ZIP64_LOCATOR.bytes,
 );
 
-/**
- * Account for every byte after the central directory records: an optional
- * digital signature record, ZIP64 end record and locator, the classic end
- * record and its comment. Undefined when those structures cannot be
- * established consistently with the directory the listing came from.
- */
 export const accountZipTailRegion = async (
   facts: ZipTailFacts,
   read: ReadRange,

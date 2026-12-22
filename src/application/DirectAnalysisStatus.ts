@@ -20,7 +20,6 @@ import {
   resolveMcpOutputSchemaProfile,
 } from "../contracts/mcpSchemaPresentation.js";
 
-/** Read target-free provider status and operation availability. */
 export const runSessionStatus = async (
   dependencies: Pick<
     DirectAnalysisDependencies,

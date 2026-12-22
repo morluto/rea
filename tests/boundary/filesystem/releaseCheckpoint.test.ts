@@ -1,4 +1,5 @@
-import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { cpSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, expect, it } from "vitest";
@@ -176,7 +177,7 @@ async function fixture(
 ) {
   const seed = await releaseSeed(options.versioning);
   const directory = await createTestTempDirectory("rea-release-ancestry-");
-  await cp(seed.directory, directory, { recursive: true, dereference: true });
+  cpSync(seed.directory, directory, { recursive: true, dereference: true });
   if (options.mergePullRequest) {
     await git(directory, ["switch", "-c", "change/contracts"]);
   }
@@ -1292,7 +1293,6 @@ it.skipIf(process.platform === "win32").each([
           RELEASE_PHASE: "publish",
           RELEASE_BRANCH: "release/6.0.0",
           SOURCE_SHA: sourceSha,
-          // Keep the reviewed candidate valid so only the provenance guard can reject it.
           GITHUB_SHA: mismatch ? f.sourceSha : sourceSha,
           NEXT_RELEASE_ACTION_MARKER: marker,
         },

@@ -17,7 +17,6 @@ interface McpStatement {
   readonly file: string;
 }
 
-/** `mcp.use` statements; OpenCode drops statements that fail validation. */
 const mcpStatements = (
   document: Record<string, unknown>,
   file: string,
@@ -32,7 +31,6 @@ const mcpStatements = (
         const { action, resource, effect } = statement;
         if (typeof resource !== "string") return [];
         if (effect !== "allow" && effect !== "deny") return [];
-        // Releases before 2.2.3 wrote MCP rules as prefixed integration rules.
         const named =
           action === "mcp.use"
             ? resource
@@ -45,7 +43,6 @@ const mcpStatements = (
   );
 };
 
-/** Match the whole name using bounded state per name character. */
 const matches = (
   pattern: string,
   name: string,
@@ -61,7 +58,6 @@ const matches = (
   for (let offset = 0; offset < pattern.length; offset++) {
     const character = pattern[offset] === "\\" ? "/" : pattern[offset];
     if (character === "*") {
-      // A star can preserve a match or extend it to every following position.
       for (let index = 1; index < positions.length; index++)
         if (positions[index - 1] === 1) positions[index] = 1;
       continue;
@@ -78,21 +74,12 @@ const matches = (
   return positions[name.length] === 1;
 };
 
-/**
- * Why OpenCode would not load REA's server. Policies from higher authority are
- * evaluated later and the last match wins, so user files come first and system
- * and managed files after them. Project and Console policies are not read; a
- * project cannot lift a deny from these files.
- */
 export const readOpenCodePolicyBlock = async (
   client: SetupClient,
   platform: NodeJS.Platform,
   resources: ArtifactResourceScope | undefined,
 ): Promise<Result<string | undefined, ClientConfigurationFileError>> => {
   const statements: McpStatement[] = [];
-  // OpenCode evaluates ordinary file policies in reverse load order. Managed
-  // policies are moved ahead of them by the loader, in reverse, so their
-  // original order determines the final authority.
   for (const path of (client.configPaths ?? [client.configPath]).toReversed()) {
     const read = await readConfigurationFile(path, "opencode", resources);
     if (!read.ok) return read;

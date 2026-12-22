@@ -93,7 +93,6 @@ const qwenWorkspaceTrusted = async (
       ),
     ]);
   try {
-    // Qwen's persisted file reader accepts JSONC.
     const config = parseQwenTrust(trust.value);
     const locations = await variants(directory);
     let winningDepth = -1;
@@ -143,7 +142,6 @@ const exclusionPattern = (pattern: string): boolean => {
   return new RegExp(`^${expression}$`, "u").test(key);
 };
 
-/** Workspace aliases keep the physical file's owner and the native approval gate. */
 const readQwenWorkspaceLayer = async (
   path: string,
   layers: readonly Layer[],

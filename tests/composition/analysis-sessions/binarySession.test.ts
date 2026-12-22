@@ -52,7 +52,6 @@ const client = (fail = false): AnalysisClient => ({
   close: () => Promise.resolve(resultOk(null)),
 });
 
-/** Open a target and run one address_name query, asserting both succeed. */
 const openAndExecuteAddressName = async (
   session: BinarySession,
   target: string,
@@ -62,7 +61,6 @@ const openAndExecuteAddressName = async (
   expect((await session.execute("address_name", parameters)).ok).toBe(true);
 };
 
-/** Shared network-reachability unknown input at one severity. */
 const networkReachabilityUnknown = (
   severity: "medium" | "high",
 ): RecordUnknownInput => ({
@@ -80,7 +78,6 @@ const networkReachabilityUnknown = (
   relationships: [],
 });
 
-/** Record the shared network-reachability unknown, asserting success. */
 const recordNetworkReachabilityUnknown = (
   session: BinarySession,
   severity: "medium" | "high",
@@ -795,7 +792,6 @@ describe("Evidence display metadata refresh", () => {
         expect(replay.value.result).toEqual(initial.value.result);
         expect(replay.value.subject?.path).toBe(target);
         expect(calls).toEqual(callsAfterInitialRead);
-        // Import follows the same display-refresh path without poisoning the session.
         expect(
           session.importAnalysisSnapshot({
             ...baseline.value,
@@ -1451,7 +1447,6 @@ describe("typed unavailability without dispatching", () => {
     const session = createTestBinarySession(() => client());
     expect((await session.execute("binary_overview", {})).ok).toBe(false);
     expect((await session.open(first)).ok).toBe(true);
-    // The call has been admitted but has not resumed after the transition wait.
     const admitted = session.execute("binary_overview", {});
     const closing = session.close();
     expect((await admitted).ok).toBe(true);
@@ -1634,7 +1629,6 @@ describe("active client replacement", () => {
     const reopening = session.openResolvedTarget(preview.value, {
       signal: controller.signal,
     });
-    // The resolved route needs no I/O; one event-loop turn lets it reach the drain.
     await new Promise<void>((resolve) => setImmediate(resolve));
     controller.abort();
     const switching = session.open(second);
@@ -1695,7 +1689,6 @@ describe("cancellation during profile resolution", () => {
           cause: failure,
         },
       });
-      // Allow Node to report any rejection abandoned by the cancellation path.
       await new Promise<void>((resolve) => setImmediate(resolve));
       expect(session.activeTarget()).toBeUndefined();
     } finally {
@@ -1941,7 +1934,6 @@ it("requires explicit close before an external mutation of an active Ghidra sess
     (_value, error) => error,
   );
   if (result.ok) throw new Error("external mutation was admitted");
-  // A session precondition, not unreadable provider output.
   expect(projectAnalysisError(result.error)).toMatchObject({
     code: "capability_unavailable",
     remediation: { action: expect.stringContaining("call close_binary") },

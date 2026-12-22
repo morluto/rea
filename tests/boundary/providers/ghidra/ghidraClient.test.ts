@@ -129,10 +129,6 @@ const preExitedProcessLauncher = (options: {
 };
 
 const clients: GhidraClient[] = [];
-/**
- * The `hang_tools` bridge never answers a cancel, so these cases only wait
- * out the grace before the fallback; the floor keeps that wait short.
- */
 const UNANSWERED_GRACE: GhidraCancelGrace = { graceMs: 100, source: "setting" };
 
 const clientFor = (
@@ -669,8 +665,6 @@ it("joins a snapshot read before closing its descriptor and runtime", async () =
   await snapshotRead.reached(pending, "target snapshot read");
   const closing = client.close();
   await childClosed;
-  // Cross the event-loop phase after the owned child closed, rather than
-  // guessing shutdown progress from an elapsed dispatch delay.
   await new Promise<void>((resolve) => setImmediate(resolve));
   expect(captured?.fd).toBeGreaterThanOrEqual(0);
   const root = launcher.runtimeRoots[0];
@@ -740,7 +734,6 @@ it.each(
         this: FileHandle,
         ...args: Parameters<FileHandle["read"]>
       ) {
-        // Fulfill a real short read, then abort before the next checkpoint.
         const result = await Reflect.apply(originalRead, this, [
           args[0],
           0,
@@ -916,7 +909,6 @@ describe("GhidraClient captured source snapshot", () => {
     });
     const started = await client.start();
     if (!started.ok) throw started.error;
-    // Observe the admitted private snapshot even if the original path changes.
     await writeFile(source, "changed original");
     const allocate = Buffer.allocUnsafe;
     const allocations = vi.spyOn(Buffer, "allocUnsafe");
@@ -1162,7 +1154,6 @@ describe("GhidraClient", () => {
       },
     });
     if (started.ok) {
-      // Capability identity is an exact set; bridge declaration order is not a contract.
       expect(new Set(started.value.capabilities)).toEqual(
         new Set(expectedCapabilities),
       );
@@ -1554,7 +1545,6 @@ it("cancels a retry waiter without taking ownership of startup cleanup", async (
   try {
     await retryLaunch.reached(first, "retried Ghidra launch");
     firstController.abort();
-    // The retry starts after the shared owner has observed the final departure.
     await startupAborted;
 
     const retryController = new AbortController();
@@ -1683,7 +1673,6 @@ it("returns an elapsed startup again until its deadline changes or the client cl
     ok: false,
     error: { kind: "timeout", timeoutMs: 30 },
   });
-  // The same target, profile and deadline would run it out again.
   const repeated = await client.start();
   expect(launch).toHaveBeenCalledTimes(1);
   expect(repeated).toEqual(first);
@@ -1729,15 +1718,12 @@ it("forgets an elapsed startup that a close interrupted during its cleanup", asy
   const client = clientFor(launcher, { startupTimeoutMs: 200 });
   const pending = client.start();
   await elapsedCleanup.reached(pending, "elapsed startup cleanup");
-  // The deadline already decided this startup; close lands during cleanup.
   const closing = client.close();
   elapsedCleanup.release();
   const elapsed = await pending;
   expect(elapsed).toMatchObject({ ok: false, error: { kind: "timeout" } });
   await expect(closing).resolves.toEqual({ ok: true, value: null });
 
-  // The close is the caller's retry: the next start launches again instead
-  // of returning the failure the interrupted cleanup could have recorded.
   const retry = await client.start();
   if (elapsed.ok || retry.ok) throw new Error("Expected startup failures");
   expect(retry.error).not.toBe(elapsed.error);
@@ -1797,7 +1783,6 @@ describe("GhidraClient runtime removal failures", () => {
       const client = clientFor(launcher, { cancelGrace: UNANSWERED_GRACE });
       await expect(client.start()).resolves.toMatchObject({ ok: true });
       const runtimeRoot = launcher.runtimeRoots[0] ?? "";
-      // Without write permission its entries cannot be removed.
       await chmod(runtimeRoot, 0o500);
       try {
         if (stage === "close") {
@@ -2134,8 +2119,6 @@ describe("GhidraClient process output drain before startup failure", () => {
     const { launcher, finishOutput } = preExitedProcessLauncher({
       output: oomeOutput,
       closeOutput: true,
-      // Output closes 700 ms after launch: after the 400 ms startup deadline
-      // whenever launch beat it, and inside the 1 s finalize budget.
       outputDelayMs: 700,
     });
     onTestFinished(finishOutput);
@@ -2600,8 +2583,6 @@ it.each([null, "caller stopped", new Error("caller stopped")])(
       },
     });
     expect(launcher.requests).not.toContain("list_procedures");
-    // The bridge was asked to stop the decompile and never answered, so the
-    // session closed once the grace period elapsed.
     expect(launcher.requests).toContain("cancel");
     expect(await waitForExit(launcher.processes[0])).toBe(true);
     await expectRemoved(launcher.runtimeRoots[0]);
@@ -2884,8 +2865,6 @@ it.each(["search_procedures", "search_strings"] as const)(
 
 describe("GhidraClient reply ceiling", () => {
   it("refuses an invalid reply seed but still shuts down under the admitted ceiling", async () => {
-    // Cleanup must not depend on the current settings: a seed refused after
-    // startup would otherwise refuse the shutdown request before writing it.
     let seedRefused = false;
     const refusal = new ConfigurationError(
       "invalid bridge.max_reply_bytes seed",
@@ -3046,8 +3025,6 @@ describe("GhidraClient active request interruption", () => {
       expect(result.error.cancellation?.reason).toBe(reason);
       expect(result.error.cleanupFailure).toBeUndefined();
       await expect(queued).resolves.toMatchObject({ ok: true });
-      // The fixture answers the cancelled request twice; the late copy is
-      // ignored and the same process serves the next request.
       await expect(client.callTool("list_segments", {})).resolves.toMatchObject(
         { ok: true },
       );

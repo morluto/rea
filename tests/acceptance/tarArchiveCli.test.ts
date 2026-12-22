@@ -70,7 +70,6 @@ cliTest(
       tarMembers([{ name: "a.txt", data: "a" }]),
       Buffer.alloc(512),
     ]);
-    // The ustar magic stays, so the refusal names the tar header fault.
     bytes[148] = 0x39;
     await writeFile(source, bytes);
     const inspected = await cli.run({

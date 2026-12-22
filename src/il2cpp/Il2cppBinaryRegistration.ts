@@ -33,7 +33,6 @@ const hasLegacyMachoFixups = (image: NativeImage): boolean =>
   image.machoPointerFixups.kind !== "none";
 
 interface FastRawOverlay {
-  /** Monotonic O(1)-amortized check whether `[relStart, relStart + width)` overlaps an ELF write. */
   readonly hasWrite: (relStart: number, width: number) => boolean;
 }
 
@@ -109,7 +108,6 @@ const matchesAddressLane = (
   return filter.lo32.has(readUint32At(bytes, offset, true));
 };
 
-/** Index candidates by untouched bytes; exceeding the budget throws a typed capacity refusal. */
 const unresolvedPointerMatcher = (
   image: NativeImage,
   candidates: Iterable<bigint>,
@@ -183,10 +181,6 @@ interface NameTrie {
   readonly owners: number[];
 }
 
-/** Reverse byte matching permits C-string suffix sharing. Only a module's
- * declared pointer later establishes which exact candidate it actually names.
- * No decoding/alphabet guess or per-name binary rescan is needed.
- */
 function* nameAddresses(
   image: NativeImage,
   names: readonly string[],
@@ -271,7 +265,6 @@ function* nameAddresses(
   return found;
 }
 
-/** Method count per image from its contiguous type-definition range. */
 function* imageMethodCounts(
   metadata: Il2cppMetadataDecoded,
 ): Generator<void, number[]> {
@@ -288,10 +281,6 @@ function* imageMethodCounts(
   return counts;
 }
 
-/**
- * Find Il2CppCodeGenModule records: a moduleName pointer to an image name
- * followed by methodPointerCount equal to that image's method count.
- */
 export function* findModules(
   image: NativeImage,
   metadata: Il2cppMetadataDecoded,
@@ -371,8 +360,6 @@ export function* findModules(
         }
       }
       if (unresolvedLegacy) continue;
-      // Non-ELF images retain their stored bytes. Nominate before decoding so
-      // unrelated partial fixups do not invalidate the module search.
       if (image.elfPointerOverlay === undefined && !names.has(raw)) continue;
       const target =
         elfSlot === undefined
@@ -450,11 +437,6 @@ export function* findModules(
   });
 }
 
-/**
- * Find the CodeRegistration codeGenModulesCount/codeGenModules pair: a count
- * equal to the image count followed by a pointer to an array holding exactly
- * the located module records.
- */
 export function* findCodeRegistration(
   image: NativeImage,
   modules: readonly Il2cppCodeGenModule[],
@@ -478,7 +460,6 @@ export function* findCodeRegistration(
         readUint32At(rawBytes, mapping.offset + at, true) !== expectedCount
       )
         continue;
-      // The count owns four bytes; the following four only align its pointer.
       const field = mapping.address + BigInt(at);
       const count = readUInt32(image, field);
       if (count !== "unknown" && count !== modules.length) continue;
@@ -521,7 +502,6 @@ export function* findCodeRegistration(
           "A possible CodeRegistration has unresolved candidate fields",
         );
       if (viable && seen.size === modules.length) {
-        // Exact load aliases can visit one virtual registration field twice.
         if (matchedFields.has(field)) continue;
         matchedFields.add(field);
         if (matches.length !== 0)
@@ -554,18 +534,6 @@ export function* findCodeRegistration(
   return matches[0]!;
 }
 
-/**
- * Some builds keep no static CodeRegistration: the compiler folded the module
- * array and its count into the one loop that walks it, so no data word points
- * at the array. Seen on x86-64 (a Unity 2023.2 Linux GameAssembly.so) and on
- * arm64 (a Unity 2022.3 macOS Master/LTO GameAssembly.dylib). Find every
- * pointer array that lists exactly the located modules, then require exactly
- * one of them to be the target of an address-forming instruction in an
- * executable range: on x86-64 a RIP-relative `lea`/`mov` (REX.W 8D/8B with a
- * disp32 operand), on arm64 an `adrp` immediately followed by an `add` of its
- * page offset to the same register. Anything else stays
- * code-registration-not-found.
- */
 function* findModuleArrayByCode(
   image: NativeImage,
   expected: ReadonlySet<bigint>,
@@ -687,7 +655,6 @@ function* findModuleArrayByCode(
       lastPosition.set(value, at);
       if (at - runStart === (expected.size - 1) * 8) {
         arrays.add(mapping.address + BigInt(runStart));
-        // Retain overlapping windows; at most one position per expected module.
         if (arrays.size > maxModuleArrayCandidates)
           throw new Il2cppBinaryFormatFailure(
             "native-index-capacity",
@@ -722,10 +689,10 @@ function* ripRelativeReferences(
       const end = Math.min(mapping.offset + mapping.size, bytes.length) - 7;
       for (let at = startAt; at <= end; at++) {
         if ((at & 0xffff) === 0) yield;
-        if ((bytes[at]! & 0xfb) !== 0x48) continue; // REX.W, optionally REX.R
+        if ((bytes[at]! & 0xfb) !== 0x48) continue;
         const opcode = bytes[at + 1]!;
         if (opcode !== 0x8d && opcode !== 0x8b) continue;
-        if ((bytes[at + 2]! & 0xc7) !== 0x05) continue; // mod 00, rm 101: RIP + disp32
+        if ((bytes[at + 2]! & 0xc7) !== 0x05) continue;
         const next = mapping.address + BigInt(at - mapping.offset + 7);
         const target = next + BigInt(image.stored.i32(at + 3));
         if (arrays.has(target)) referenced.add(target);
@@ -739,10 +706,10 @@ function* ripRelativeReferences(
       const prefix = loaded ? readUInt32(image, address) : image.stored.u32(at);
       if (typeof prefix !== "number") continue;
       const rex = prefix & 0xff;
-      if ((rex & 0xfb) !== 0x48) continue; // REX.W, optionally REX.R
+      if ((rex & 0xfb) !== 0x48) continue;
       const opcode = (prefix >>> 8) & 0xff;
       if (opcode !== 0x8d && opcode !== 0x8b) continue;
-      if (((prefix >>> 16) & 0xc7) !== 0x05) continue; // mod 00, rm 101: RIP + disp32
+      if (((prefix >>> 16) & 0xc7) !== 0x05) continue;
       const next = mapping.address + BigInt(at - mapping.offset + 7);
       const displacement = loaded
         ? readUInt32(image, address + 3n)
@@ -755,13 +722,6 @@ function* ripRelativeReferences(
   return referenced;
 }
 
-/**
- * arm64 instructions are 4-byte aligned words, so only aligned addresses are
- * decoded. `adrp xd, page` forms the 4 KiB page of pc plus a signed 21-bit
- * page delta; the next word must be `add xd, xd, #imm12` (64-bit, unshifted),
- * which adds the offset within that page. Pairs split by other instructions or
- * loads through `ldr` are not followed.
- */
 function* arm64PageReferences(
   image: NativeImage,
   arrays: ReadonlySet<bigint>,
@@ -787,7 +747,6 @@ function* arm64PageReferences(
           continue;
         const adrp = image.stored.u32(offset);
         const register = adrp & 0x1f;
-        // Register 31 is xzr for ADRP and sp for ADD, so no address is formed.
         if (register === 31) continue;
         const add = image.stored.u32(offset + 4);
         if ((add & 0x1f) !== register || ((add >>> 5) & 0x1f) !== register)
@@ -817,7 +776,6 @@ function* arm64PageReferences(
       if (typeof add !== "number") continue;
       if ((add & 0xffc00000) >>> 0 !== 0x91000000) continue;
       const register = adrp & 0x1f;
-      // Register 31 is xzr for ADRP and sp for ADD, so no address is formed.
       if (register === 31) continue;
       if ((add & 0x1f) !== register || ((add >>> 5) & 0x1f) !== register)
         continue;
@@ -832,14 +790,6 @@ function* arm64PageReferences(
   return referenced;
 }
 
-/**
- * Find MetadataRegistration by its two TypeDefinitionIndex-sized counts:
- * fieldOffsetsCount and typeDefinitionsSizesCount (words 10 and 12) both equal
- * the metadata type-definition count and are followed by mapped pointers.
- * typesCount and types are words 6 and 7. Counts are int32 in 8-byte slots.
- * Linking reads only the type table, so when no static registration matches on
- * x86-64 or arm64 the table is inferred from code instead (field null).
- */
 export function* findMetadataRegistration(
   image: NativeImage,
   typeDefinitions: number,
@@ -854,16 +804,12 @@ export function* findMetadataRegistration(
 > {
   const matches: { field: bigint; count: number; types: bigint }[] = [];
   const matchedFields = new Set<bigint>();
-  // A record whose two counts match is static evidence even when its other
-  // fields are unusable; code is then not asked to stand in for it.
   let countsMatched = false;
   const rawBytes = image.stored.bytes;
   const overlayForMapping = createFastRawOverlay(image, rawBytes);
   for (const mapping of image.container.mappings) {
     const start = Number((8n - (mapping.address % 8n)) % 8n);
     const fastRaw = overlayForMapping(mapping);
-    // The fields used below end at byte 112. The full 128-byte registration
-    // must still have loader coverage, including any declared zero-fill tail.
     for (let at = start; at + 112 <= mapping.size; at += 8) {
       if ((at & 0xffff) < 8) yield;
       if (fastRaw !== null && !fastRaw.hasWrite(at + 80, 20)) {
@@ -892,7 +838,6 @@ export function* findMetadataRegistration(
         types === null ||
         fieldOffsets === null ||
         typeSizes === null ||
-        // A table bound in another loaded object is not this registration's.
         types === "imported" ||
         fieldOffsets === "imported" ||
         typeSizes === "imported" ||
@@ -916,7 +861,6 @@ export function* findMetadataRegistration(
           "A possible MetadataRegistration has unresolved candidate fields",
         );
       const field = mapping.address + BigInt(at + 48);
-      // Exact load aliases can visit one virtual registration field twice.
       if (matchedFields.has(field)) continue;
       matchedFields.add(field);
       if (matches.length !== 0)
@@ -958,18 +902,6 @@ export function* findMetadataRegistration(
   return matches[0]!;
 }
 
-/**
- * An inlined MetadataRegistration leaves the Il2CppType pointer table loaded
- * directly by code. Candidates are maximal runs of pointers to Il2CppType-shaped
- * records (a defined Il2CppTypeEnum kind; class and value-type data below the
- * metadata type-definition count) long enough for every type index the
- * metadata references. Exactly one such run may exist in the image, it must
- * end inside its mapping, and code must load its start with the same
- * instruction forms as the module-array fallback; anything else fails closed.
- * The run length becomes the count: never below what the metadata needs, but
- * not an observed typesCount.
- */
-/** Il2CppTypeEnum values 0x01 to 0x1e; 0x17 and 0x1a are unassigned. */
 const isDefinedTypeKind = (kind: number) =>
   kind >= 1 && kind <= IL2CPP_TYPE_KIND_MAX && kind !== 0x17 && kind !== 0x1a;
 
@@ -979,10 +911,6 @@ function* findTypeTableByCode(
   requiredTypes: number,
 ): Generator<void, { readonly count: number; readonly types: bigint } | null> {
   const { container } = image;
-  // Nomination and loader-aware confirmation share the image's mapping index.
-  // Most words are not record addresses; reject those without the throwing
-  // lookup. Starts are sorted, and reach[i] is the furthest end among the
-  // first i + 1 mappings, so one binary search finds a possible container.
   const spans = container.mappings
     .filter((mapping) => mapping.size > 0)
     .map((mapping) => ({
@@ -1017,18 +945,11 @@ function* findTypeTableByCode(
     try {
       return image.fileMappings.offset(address, 12);
     } catch (cause) {
-      // Unmapped, zero-filled or ambiguously mapped records are not types.
       if (cause instanceof BinaryFormatFailure) return -1;
       throw cause;
     }
   };
-  // A run that touches either end of its mapping may continue in a
-  // neighbouring one, so its length and start are unknown; it still counts as
-  // a candidate but cannot be chosen.
   const runs = new Map<bigint, number | null>();
-  // A slot the loader binds or leaves unresolved has no known value, so a
-  // run it bounds has an unknown extent whatever its placeholder holds.
-  // The same holds for a record's kind word and its definition index.
   const recordState = (target: bigint): "type" | "other" | "unknown" => {
     if (target === 0n || (target & 7n) !== 0n) return "other";
     if (recordOffset(target) < 0) return "other";
@@ -1044,8 +965,6 @@ function* findTypeTableByCode(
       ? "type"
       : "other";
   };
-  // A word whose slot or record the loader leaves unknown bounds a run with
-  // an unknown extent.
   const unresolved = (address: bigint) => {
     const slot = readSlot(image, address);
     return (
@@ -1164,8 +1083,6 @@ function* findTypeTableByCode(
           mapping.address + BigInt(runStart),
           endUnknown || startUnknown ? null : (at - runStart) / 8,
         );
-        // Another long-enough run could be the real table while code loads
-        // only this one, so a second candidate fails closed at once.
         if (runs.size > 1) return null;
       }
       runStart = -1;

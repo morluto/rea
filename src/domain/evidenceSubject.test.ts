@@ -16,8 +16,6 @@ const digest = "a".repeat(64);
 
 describe("persisted observation subject declarations", () => {
   it("keeps Evidence and cache admission aligned for every format and architecture", () => {
-    // A snapshot entry commits to its Evidence record's subject, so cache
-    // admission parses the Evidence subject declaration itself.
     expect(snapshotSubject).toBe(evidenceSubject);
     for (const format of evidenceSubjectFormatSchema.options) {
       for (const architecture of [

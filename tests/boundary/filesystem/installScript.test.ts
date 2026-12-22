@@ -20,9 +20,6 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const execFileAsync = promisify(execFile);
 
-// install.sh:fail_node_version emits this recovery block verbatim. The fake
-// `uname` in createFixture reports `x86_64` / `Linux`, so the host labels
-// resolve to `linux/x64`.
 const UNSUPPORTED_NODE_RECOVERY_LINUX_X64 =
   "REA installation failed: Node.js 20.0.0 is unsupported.\n" +
   "\n" +
@@ -74,11 +71,12 @@ describe("installer Node.js admission", () => {
 });
 
 describe("curl installer scenarios", () => {
-  it("installs only the environment-selected REA CLI without a terminal", async () => {
+  it("installs the environment-selected REA CLI without curl or a terminal", async () => {
     const fixture = await createFixture();
+    await rm(join(fixture.bin, "curl"));
     const result = await runInstaller(fixture, [], {
       REA_VERSION: "0.3.0",
-      FAKE_CURL_FAIL: "1",
+      PATH: fixture.bin,
     });
     expect(result.stdout).toContain("REA 0.3.0 is installed");
     expect(result.stdout).toContain("Run ");
@@ -87,6 +85,21 @@ describe("curl installer scenarios", () => {
     );
     expect(await readFile(fixture.reaLog, "utf8")).toBe("--version\n");
     expect(await readdir(fixture.temporary)).toEqual([]);
+  });
+
+  it("plans an explicit pinned version without curl or an npm install", async () => {
+    const fixture = await createFixture();
+    await rm(join(fixture.bin, "curl"));
+    const result = await runInstaller(
+      fixture,
+      ["--version", "0.3.0", "--dry-run"],
+      { PATH: fixture.bin },
+    );
+    expect(result.stdout).toContain("rea-agents@0.3.0");
+    expect(result.stdout).toContain("no changes made");
+    await expect(readFile(fixture.npmLog, "utf8")).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   });
 
   it("plans the latest REA release without invoking npm", async () => {
@@ -102,7 +115,6 @@ describe("curl installer scenarios", () => {
     });
   });
 
-  // Keep each distinct failure route while checking its reason and recovery.
   it.each([
     [
       "unsupported Node",
@@ -179,21 +191,38 @@ describe("curl installer scenarios", () => {
     },
   );
 
-  it("reports exact recovery when curl is missing", async () => {
+  it("requires curl only for latest release lookup and does not invoke npm", async () => {
     const fixture = await createFixture();
     await rm(join(fixture.bin, "curl"));
     await expect(
-      runInstaller(fixture, ["--version", "0.3.0"], {
-        PATH: fixture.bin,
-      }),
+      runInstaller(fixture, [], { PATH: fixture.bin }),
     ).rejects.toMatchObject({
       stderr:
-        "REA installation failed: curl is required. Install curl, then rerun this installer.\n",
+        "REA installation failed: curl is required to look up the latest REA release. Install curl or pass --version VERSION, then retry.\n",
+    });
+    await expect(readFile(fixture.npmLog, "utf8")).rejects.toMatchObject({
+      code: "ENOENT",
     });
   });
 });
 
 describe("installer reported version", () => {
+  it.each(["0.3. 0", "0.3.\n0"])(
+    "rejects a split version from the installed command: %j",
+    async (version) => {
+      const fixture = await createFixture();
+      await expect(
+        runInstaller(fixture, ["--version", "0.3.0"], {
+          FAKE_REA_VERSION: version,
+        }),
+      ).rejects.toMatchObject({
+        stderr: expect.stringContaining(
+          "installed REA version could not be read",
+        ),
+      });
+    },
+  );
+
   it("rejects an empty version from a successful installed command", async () => {
     const fixture = await createFixture();
     await expect(
@@ -206,10 +235,6 @@ describe("installer reported version", () => {
 });
 
 describe("installer PATH report", () => {
-  // Both cases run with a fixture-only PATH: a host `rea` in /usr/bin or /bin
-  // would otherwise satisfy the installer's `command -v rea` and the fixture
-  // would stop deciding the outcome. The fixture bin carries every command
-  // install.sh resolves.
   it("reports the unreachable installed command and its directory", async () => {
     const fixture = await createFixture();
     const result = await runInstaller(
@@ -378,10 +403,6 @@ describe(
     tags: ["long-running"],
   },
   () => {
-    // Every prefix of the script, from the empty download to the full file, as
-    // `curl ... | bash -s -- --dry-run` would see it. Covers the preamble (a
-    // cut right after `set` would print every shell variable), the body, and
-    // the final invocation (a cut right after `main` would drop the flags).
     it("runs nothing and prints nothing until the closing brace arrives", async () => {
       const source = await readFile(join(process.cwd(), "install.sh"));
       expect(source.subarray(0, 14).toString()).toBe("#!/bin/bash\n{\n");
@@ -437,6 +458,21 @@ describe(
 );
 
 describe("Linux user-prefix installer", () => {
+  it.each([undefined, "", "relative-home"])(
+    "rejects HOME=%j before planning an unintended installation",
+    async (HOME) => {
+      const fixture = await createFixture();
+      await expect(
+        runInstaller(fixture, ["--version", "0.3.0", "--dry-run"], { HOME }),
+      ).rejects.toMatchObject({
+        stderr: expect.stringContaining("Set HOME to the absolute path"),
+      });
+      await expect(readFile(fixture.npmLog, "utf8")).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    },
+  );
+
   it("prints a runnable setup command when the home path contains spaces", async () => {
     const fixture = await createFixture();
     const result = await runInstaller(
@@ -491,6 +527,22 @@ describe("Linux user-prefix installer", () => {
 });
 
 describe("native macOS installer", () => {
+  it.each(["", "relative", "/prefix\n/second"])(
+    "rejects an unusable Darwin npm prefix before installation: %j",
+    async (prefix) => {
+      const fixture = await createFixture();
+      await expect(
+        runInstaller(fixture, ["--version", "0.3.0", "--dry-run"], {
+          FAKE_PLATFORM: "Darwin",
+          FAKE_NPM_PREFIX: prefix,
+        }),
+      ).rejects.toMatchObject({
+        stderr: expect.stringContaining("npm global prefix could not be read"),
+      });
+      expect(await readFile(fixture.npmLog, "utf8")).toBe("prefix --global\n");
+    },
+  );
+
   it("installs on Darwin with an empty prefix argument array", async () => {
     const fixture = await createFixture();
     const result = await runInstaller(fixture, ["--version", "0.3.0"], {
@@ -696,9 +748,6 @@ printf '%s\n' "$*" >> "$FAKE_REA_LOG"
 exit 0
 `,
     ),
-    // Point at the command the host actually has: `chmod` and `cp` live in
-    // /usr/bin on Linux but in /bin on macOS, so a fixed /usr/bin target leaves
-    // a dangling link there and the fixture stops deciding the outcome.
     ...(await Promise.all(
       ["chmod", "cp", "dirname", "mkdir", "tr"].map(async (command) => {
         const target = await hostExecutable(command);
@@ -713,17 +762,9 @@ exit 0
   return { home, bin, temporary, npmLog, reaLog, installerStderrLog };
 };
 
-/**
- * Absolute path of one command the fixture must carry, resolved against the
- * host PATH first and the standard binary directories second. macOS and Linux
- * disagree about which of them holds `chmod`, `cp`, `mkdir` and `dirname`.
- */
 const hostExecutable = async (command: string): Promise<string | undefined> => {
   const directories = [
     ...new Set([
-      // A relative PATH entry resolves against the test runner's cwd, and a
-      // fixture symlink to it would later resolve against the home directory
-      // the installer runs in, so only absolute entries can be linked.
       ...(process.env.PATH ?? "")
         .split(delimiter)
         .filter((entry) => entry.length > 0 && isAbsolute(entry)),
@@ -746,7 +787,6 @@ const executable = async (path: string, source: string): Promise<void> => {
   await chmod(path, 0o755);
 };
 
-/** Fixture-owned installer environment shared by the exec, pipe and PTY runs. */
 const installerEnvironment = (
   fixture: InstallerFixture,
 ): Record<string, string> => ({
@@ -762,17 +802,13 @@ const installerEnvironment = (
 const runInstaller = async (
   fixture: InstallerFixture,
   args: readonly string[] = [],
-  overrides: Readonly<Record<string, string>> = {},
+  overrides: Readonly<NodeJS.ProcessEnv> = {},
   script = join(process.cwd(), "install.sh"),
 ): Promise<{ readonly stdout: string; readonly stderr: string }> =>
   execFileAsync("/bin/bash", [script, ...args], {
     env: { ...installerEnvironment(fixture), ...overrides },
   });
 
-/**
- * Run the installer as `curl ... | bash -s -- ARGS` does: source on stdin.
- * The environment is minimal and does not inherit the test runner's.
- */
 const runPipedInstaller = async (
   fixture: InstallerFixture,
   source: Uint8Array,

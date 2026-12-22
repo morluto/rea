@@ -93,7 +93,6 @@ const input = (
   overrides: Partial<InspectPacketFieldsInput> = {},
 ): InspectPacketFieldsInput => inspectPacketFieldsInputSchema.parse(overrides);
 
-/** Records cache operations in order so close/drain ordering is observable. */
 const createSpyCache = () => {
   const inner = createFieldGlossaryCache();
   const ops: string[] = [];
@@ -136,7 +135,6 @@ const makeProvider = (
     spawn: OwnedProviderProcessSpawnOptions,
   ): Promise<SpawnedOwnedProviderProcess> => {
     const args = spawn.arguments ?? [];
-    // Limiter admission probes run without the prlimit `--` terminator.
     if (!args.includes("--"))
       return spawnFake(
         args.includes("--help")
@@ -217,15 +215,11 @@ const expectFieldPage = (
   expect(report.output_window).toEqual(outputWindow);
 };
 
-/** Fake tshark + limiter executables and the bytes the artifact reader returns. */
 const createFixtures = async () => {
   const directory = await mkdtemp(join(tmpdir(), "rea-tshark-test-"));
   const fakeTshark = join(directory, "tshark");
   await writeFile(fakeTshark, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   await chmod(fakeTshark, 0o755);
-  // The limiter is never executed — the injected launcher owns every spawn —
-  // but the provider resolves and checks it, so it must be a real executable
-  // fixture instead of the host's /usr/bin/prlimit.
   const fakePrlimit = join(directory, "prlimit");
   await writeFile(fakePrlimit, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   await chmod(fakePrlimit, 0o755);
@@ -316,9 +310,6 @@ describe("TsharkCaptureProvider field glossary cache", () => {
       input({ kind: "fields", limit: 1, offset: 1 }),
     );
     if (!second.ok) throw new Error(`second page failed: ${second.error}`);
-    // The glossary dump ran once (second page is a cache hit), but the
-    // plugin probe ran during both requests, so both reports keep its
-    // stderr instead of dropping it.
     expect(calls).toEqual({ version: 2, fields: 1, plugins: 2 });
     expect(
       (first.value.result as unknown as FieldPageReport).tool
@@ -400,7 +391,6 @@ describe("TsharkCaptureProvider field glossary cache", () => {
       input({ kind: "fields", limit: 2, offset: 2 }),
     );
     if (!second.ok) throw new Error(`second page failed: ${second.error}`);
-    // Nothing was retained, so the second page pays a fresh dump.
     expect(setup.calls.fields).toBe(2);
   });
 

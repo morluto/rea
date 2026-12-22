@@ -134,7 +134,6 @@ it.each([
       await consumerGate.reached(pending, "selected JSON items consumer");
       if (phase === "after EOF") {
         await eof.reached(pending, "JSON descriptor EOF");
-        // The zero-byte descriptor read resumes its generator before cancellation.
         await new Promise<void>((resolve) => setImmediate(resolve));
       }
       expect(eofObserved).toBe(phase === "after EOF");
@@ -142,8 +141,6 @@ it.each([
         controller.abort(reason);
         expect(observedStream.stream?.destroyed).toBe(true);
       } else {
-        // Observe a real consumer error after pipeline's own error listeners,
-        // then cancel while that same pipeline is settling the failure.
         if (observedStream.stream === undefined)
           throw new Error("Missing JSON stream");
         observedStream.stream.on("error", () => controller.abort(reason));
@@ -182,9 +179,6 @@ it.each([
   },
 );
 
-// These cases retain the real Node rejection and add a controlled independent
-// input failure. They do not claim Node preserves a consumer failure that it
-// omits after cancellation wins the stream race.
 it.each([
   "consumer",
   "foreign cancellation",

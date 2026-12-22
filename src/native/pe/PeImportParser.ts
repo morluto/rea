@@ -40,7 +40,6 @@ const PE_IMPORT_DIRECTORY = 1;
 const PE_DELAY_IMPORT_DIRECTORY = 13;
 const DELAY_DESCRIPTOR_BYTES = 32;
 const MAXIMUM_NAME_BYTES = 4096;
-/** Table entries decoded between event-loop yields and cancellation checks. */
 const ENTRIES_PER_YIELD = 1024;
 const ORDINAL_FLAG32 = 0x80000000n;
 const ORDINAL_FLAG64 = 0x8000000000000000n;
@@ -58,11 +57,9 @@ const PE_LIMITATIONS = [
   "Bound import snapshots, the import address table as loaded, and export-forward resolution in another DLL remain unobserved.",
 ];
 
-/** The parser-owned allowances an image can exhaust. */
 export const PE_IMPORT_LIMITS = ["dlls", "functions", "retained_text"] as const;
 export type PeImportLimit = (typeof PE_IMPORT_LIMITS)[number];
 
-/** Consumers read the exhausted allowance with `binaryResourceAllowance`. */
 const peImportLimit = (
   limit: PeImportLimit,
   allowance: number,
@@ -118,7 +115,6 @@ const coverage = (
 });
 
 const WINDOW_READ_BYTES = 4096;
-// The lookup table, address table, and names can occupy different file ranges.
 const RETAINED_WINDOWS = 3;
 
 interface PeImportReader {
@@ -198,7 +194,6 @@ const createHandlePeImportReader = (
   };
 };
 
-/** Read import and delay-load directories positionally, yielding between batches of entries. */
 export const parsePeImportsFromHandle = async (
   source: PrefixedByteSource,
   artifact: Artifact,
@@ -285,8 +280,6 @@ export const parsePeImportsFromHandle = async (
         "malformed",
         `Import name at RVA ${hex(rva)} is empty`,
       );
-    // CString decoding may span physically discontiguous sections. A pefile
-    // hash is only justified when its single-section read sees the whole name.
     if (mappingCompatibility) {
       try {
         const size = raw.length + 1;
@@ -369,8 +362,6 @@ export const parsePeImportsFromHandle = async (
       }
       const hintNameRva = Number(thunk);
       try {
-        // The two-byte hint and the separately mapped name may occupy adjacent
-        // RVA sections with different file translations.
         const hintAt = map(hintNameRva, 2);
         const hint = await reader.u16(hintAt);
         const name = await cString(hintNameRva + 2);
@@ -395,9 +386,6 @@ export const parsePeImportsFromHandle = async (
     return functions;
   };
 
-  // pefile counts every ILT and IAT thunk iteration against one image-wide cap
-  // and silently truncates tables past it. Replay that count (reading IAT
-  // entries only until the cap) to know when its import hash covers a prefix.
   let pefileThunkReads = 0;
   let pefileTruncatedDescriptor: number | null = null;
   const pefileTableWalk = async (
@@ -470,7 +458,6 @@ export const parsePeImportsFromHandle = async (
     const directoryIndex = standard
       ? PE_IMPORT_DIRECTORY
       : PE_DELAY_IMPORT_DIRECTORY;
-    // The loader reads to the null terminator even when the declared size ends first.
     const firstPastSize = Math.floor(directory.size / width);
     return (index: number, rva: number): number | null => {
       if (index === firstPastSize)

@@ -25,13 +25,11 @@ import { GhidraFixtureLauncher } from "./ghidraClient.fixture.js";
 
 type Mode = ConstructorParameters<typeof GhidraFixtureLauncher>[0];
 
-/** Real provider, client, process capture and projection; only the JVM is simulated. */
 const failedOperation = async (
   mode: Mode,
   options: {
     readonly startupTimeoutMs?: number;
     readonly readMemoryCgroup?: GhidraClientOptions["readMemoryCgroup"];
-    /** Complete one operation first so the session is known to have run. */
     readonly afterSuccess?: boolean;
   } = {},
 ) => {
@@ -189,8 +187,6 @@ describe.skipIf(process.platform === "win32")(
       });
       expect(projected.code).toBe("provider_timeout");
       expect(projected.message).toContain("a memory cause cannot be ruled out");
-      // Incomplete output adds no heap advice beyond the ordinary timeout
-      // guidance, which states the launch's heap without diagnosing it.
       expect(projected.remediation.action).toBe(
         ghidraStartupTimeoutGuidance(4_000, "fresh-import", {
           value: "4G",
@@ -249,7 +245,6 @@ describe.skipIf(process.platform === "win32")(
       let reads = 0;
       const projected = await failedOperation("sigkill_tools", {
         readMemoryCgroup: async ({ retainFailedClose }) => {
-          // The post-kill sample leaves an owner pending for session cleanup.
           if (reads === 1) retainFailedClose("/proc/self/cgroup", stuck);
           return { path: "/", oomKills: reads++, memoryMax: 3_221_225_472 };
         },

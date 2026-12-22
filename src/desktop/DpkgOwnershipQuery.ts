@@ -1,7 +1,6 @@
 import { parseDpkgOwners } from "../domain/desktop/linuxPackages.js";
 import type { QueryRunner } from "./HostQuery.js";
 
-/** dpkg may return owner rows and exit 1 when only some requested paths match. */
 export const queryDpkgOwnership = async (
   runQuery: QueryRunner,
   paths: readonly string[],

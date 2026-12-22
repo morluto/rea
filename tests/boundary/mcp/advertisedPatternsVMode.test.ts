@@ -16,10 +16,6 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 
-// Pattern portability across every profile is owned by
-// advertisedDialect.test.ts. This file keeps the composed canonical base64
-// constraint's safe advertisement after portable re-emission.
-
 const advertised = (pattern: RegExp): string => {
   const projection = projectPortablePattern(pattern.source);
   if (projection.kind === "unexpressible")
@@ -27,8 +23,6 @@ const advertised = (pattern: RegExp): string => {
   return projection.pattern;
 };
 
-// Only schema-valued positions are walked: an `examples`, `default`, `const`
-// or `enum` value is instance data, even when it is shaped like a schema.
 const collectCanonicalBase64Leaves = (
   value: unknown,
   leaves: Record<string, unknown>[],
@@ -97,8 +91,6 @@ it("advertises base64 without rejecting valid inputs or overflowing V8", async (
   const tools = await listAdvertisedTools();
   const patterns: string[] = [];
   const canonicalBase64Leaves: Record<string, unknown>[] = [];
-  // tools/list omits output schemas by default; a validating client checks
-  // replies against the canonical output contract, which carries the pattern.
   for (const tool of tools)
     for (const schema of [tool.inputSchema, canonicalOutputSchema(tool.name)]) {
       patterns.push(

@@ -16,7 +16,6 @@ const requests = [
   { specifier: "@scope#entry/pkg", plainName: "@scope/pkg", exports: true },
 ] as const;
 
-// Windows cannot materialize the question-mark directories in this fixture.
 cliTest.skipIf(process.platform === "win32").for(["CLI", "stdio MCP"] as const)(
   "keeps ESM root URL suffixes out of dependency filesystem lookup through %s",
   async (surface, { cli }) => {

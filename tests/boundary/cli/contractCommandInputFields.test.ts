@@ -46,15 +46,12 @@ it("keeps a branch-only default out of the branch the caller selects", async () 
   const execute = commandPayload(registered);
   for (const options of [{}, { action: "render" }])
     await execute({ args: {}, options: parse(options) });
-  // The selected branch applies its own default when it parses the input.
   expect(received).toEqual([{ action: "list" }, { action: "render" }]);
 });
 
 it("hands a whole-input handler the contract's parse, or its refusal, without parsing again", async () => {
   const cli = createCommandCli();
   const received: unknown[] = [];
-  // Counts evaluations of the whole contract schema; argv option parsing
-  // checks field schemas only.
   let wholeParses = 0;
   const inputSchema = z
     .object({
@@ -75,7 +72,6 @@ it("hands a whole-input handler the contract's parse, or its refusal, without pa
     { command: "admitted-probe", description: "Admitted probe" },
     async (_input, context) => {
       const admitted = admittedContractInput(context);
-      // A second read reuses the first parse.
       expect(admittedContractInput(context)).toBe(admitted);
       received.push(admitted.ok ? admitted.value : "refused");
       return admitted.ok ? {} : { refused: admitted.error.issues.length };
@@ -86,7 +82,6 @@ it("hands a whole-input handler the contract's parse, or its refusal, without pa
     pino({ enabled: false }),
     { name: "unread_probe", inputSchema },
     { command: "unread-probe", description: "Unread probe" },
-    // Like inspectWithService, this handler leaves parsing to its service.
     async () => ({}),
   );
   const command = (name: string) => {
@@ -102,19 +97,15 @@ it("hands a whole-input handler the contract's parse, or its refusal, without pa
   try {
     await admittedProbe({ name: "ok" });
     expect(wholeParses).toBe(1);
-    // A contract rule over the whole input, checked after argv parsing,
-    // reaches the handler as a refusal it reports in its own shape.
     await expect(admittedProbe({ name: "blocked" })).resolves.toEqual({
       refused: 1,
     });
     expect(wholeParses).toBe(2);
-    // Admission does not parse for a handler that never reads the parse.
     await unreadProbe({ name: "ok" });
     expect(wholeParses).toBe(2);
   } finally {
     process.exitCode = exitCode;
   }
-  // The parse applied the contract default the raw input did not carry.
   expect(received).toEqual([{ name: "ok", limit: 5 }, "refused"]);
 });
 
@@ -145,7 +136,6 @@ it("hands a JSON-document handler the contract's parse of its document, once, on
     },
     async (_document, context) => {
       const admitted = admittedContractInput(context);
-      // A second read reuses the first parse.
       expect(admittedContractInput(context)).toBe(admitted);
       received.push(admitted.ok ? admitted.value : "refused");
       return admitted.ok ? {} : { refused: admitted.error.issues.length };
@@ -160,7 +150,6 @@ it("hands a JSON-document handler the contract's parse of its document, once, on
       description: "Unread document probe",
       document: "Probe",
     },
-    // A handler whose document is not the whole input never parses it here.
     async () => ({}),
   );
   const command = (name: string) => {

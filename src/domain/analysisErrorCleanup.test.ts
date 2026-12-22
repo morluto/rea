@@ -115,13 +115,11 @@ it("reads completion through nested compositions from the releasing owner only",
     ["owned-worker"],
     {},
   ).bindCleanupDependencies([inner]);
-  // Cleanup state is not writable state of an error value.
   expect(Reflect.set(outer, "cleanupIncomplete", false)).toBe(false);
   expect(outer.cleanupIncomplete).toBe(true);
   releaseOwnedCleanup(owner);
   expect(outer.cleanupIncomplete).toBe(false);
   expect(inner.cleanupIncomplete).toBe(false);
-  // Completion is monotonic: a later binding cannot reopen it.
   outer.bindCleanupDependencies([
     new ProviderCleanupError("fixture", ["later"], {}),
   ]);
@@ -661,8 +659,6 @@ it("follows an existing owner's release via withInheritedCleanupOwnership", () =
 });
 
 it("reports a capability refusal as retryable once its cleanup settles", () => {
-  // The refusal is retryable only after the bound cleanup owner releases, so the
-  // flag has to follow the live cleanup state rather than the build-time one.
   const error = new AnalysisCapabilityUnavailableError(
     "ghidra",
     "inspect",

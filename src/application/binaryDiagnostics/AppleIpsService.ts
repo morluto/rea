@@ -15,7 +15,6 @@ import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_apple_ips";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
 export class AppleIpsService extends BinaryDiagnosticService<AppleIpsPort> {
   inspect(
     rawInput: unknown,

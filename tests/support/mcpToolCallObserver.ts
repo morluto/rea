@@ -14,58 +14,31 @@ import { ErrorEvidenceTransport } from "../../src/server/ErrorEvidenceTransport.
 import { McpToolRequest } from "../../src/server/McpToolRequest.js";
 import { phaseArrival, phaseGate } from "./lifecycleHarness.js";
 
-/** The server message a call is held at, until the test releases it. */
 export type HeldToolCallMessage =
   | {
-      /** Only record the call; nothing is held. */
       readonly kind: "none";
     }
   | {
-      /** Hold after the matching `notifications/progress` reached the client. */
       readonly kind: "progress";
       readonly matches: (message: string) => boolean;
     }
   | {
-      /** Hold the first reply frame before it is physically sent. */
       readonly kind: "reply";
     };
 
-/** One JSON-RPC response written for the observed call. */
 export type ObservedReplyFrame = JSONRPCResultResponse | JSONRPCErrorResponse;
 
 export interface ObservedToolCall {
-  /** Resolves with the held progress text, or "reply", once the hold is entered. */
   reached(operation: Promise<unknown>, boundary: string): Promise<string>;
-  /**
-   * Resolves once the client's `notifications/cancelled` for this call was
-   * handed to the server. Follow it with `client.ping()`: in-memory messages
-   * are ordered, so the ping reply shows the server processed the abort.
-   */
   cancelled(operation: Promise<unknown>, boundary: string): Promise<void>;
-  /** Resolves once the server physically sent a result or error frame for this call. */
   replySent(operation: Promise<unknown>, boundary: string): Promise<void>;
-  /**
-   * Resolves once the server is done with this call: its tool handler
-   * returned, the SDK decided whether to reply, and any reply it handed to
-   * REA's transport finished writing. Assert on `replies` after this.
-   */
   settled(operation: Promise<unknown>, boundary: string): Promise<void>;
-  /** Progress texts delivered to the client for this call, held one included. */
   readonly progress: readonly string[];
-  /** Result or error frames the server physically sent for this call. */
   readonly replies: readonly ObservedReplyFrame[];
-  /** Let the held message continue. */
   release(): void;
-  /** Release, then restore the transport spy; call from `finally`. */
   restore(): void;
 }
 
-/**
- * Observe one `tools/call` below the SDK's transport wrapper, optionally
- * holding the server at a chosen message. The call is identified by its tool
- * name, so concurrent calls and other tools are left alone. Release in a
- * `finally` before the spy is restored: `restore` does both.
- */
 export const observeToolCall = (
   tool: string,
   held: HeldToolCallMessage,
@@ -171,7 +144,6 @@ export const observeToolCall = (
     replySent: (operation, boundary) => reply.reached(operation, boundary),
     settled: async (operation, boundary) => {
       await handled.reached(operation, boundary);
-      // The SDK's reply decision follows the handler without I/O.
       await setImmediate();
       await Promise.all(writes);
     },

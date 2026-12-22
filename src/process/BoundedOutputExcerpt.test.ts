@@ -177,3 +177,16 @@ it("grows head storage geometrically across one-byte writes", () => {
   expect(growth).toBeLessThanOrEqual(1 + Math.log2(count));
   expect(sample.text).toBe("x".repeat(count));
 });
+
+it("decodes a head-only snapshot without joining buffers", () => {
+  const excerpt = new BoundedOutputExcerpt(16);
+  excerpt.append(Buffer.from("a🙂"));
+  const join = vi.spyOn(Buffer, "concat");
+  try {
+    const text = excerpt.text;
+    expect(join).not.toHaveBeenCalled();
+    expect(text).toBe("a🙂");
+  } finally {
+    join.mockRestore();
+  }
+});

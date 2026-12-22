@@ -23,9 +23,6 @@ describe("PE certificate stable filesystem boundary", () => {
     );
   });
 
-  // The certificate table body is the target's own structure: a header that
-  // declares less than itself is malformed bytes, not a selection error, and
-  // the refusal names the exact snapshot it read.
   it("refuses a malformed certificate table body as the target's fault", async () => {
     const root = await createTestTempDirectory("rea-pe-cert-body-");
     const path = join(root, "signed.exe");

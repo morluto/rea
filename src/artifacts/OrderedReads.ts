@@ -2,15 +2,6 @@ type Settled<Value> =
   | { readonly ok: true; readonly value: Value }
   | { readonly ok: false; readonly error: unknown };
 
-/**
- * Overlap independent reads with an enumeration while consuming their results
- * in enumeration order. `read` returns undefined for items it skips. At most
- * `width` reads are in flight. A failure is reported as a one-at-a-time loop
- * would report it: an earlier item's read or consume failure wins over a
- * later read failure or an enumeration failure. Every started read settles
- * before this returns or throws, and an enumeration left early is closed as
- * `for await` would close it.
- */
 export const consumeWithOrderedReads = async <Item, Value>(
   items: AsyncIterable<Item>,
   width: number,

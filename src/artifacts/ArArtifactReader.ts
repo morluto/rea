@@ -7,19 +7,19 @@ import {
   AR_HEADER_BYTES,
   AR_MAGIC,
   arArchiveKind,
-  readArHeader,
-  AR_SYMBOL_NAMES,
-  arInlineName,
+  readArMember,
+  AR_BSD_SYMBOL_NAMES,
+  COFF_EC_INDEX,
   ArNameTable,
   type ArMetadata,
 } from "../domain/arFormat.js";
-import { decodeUtf8PreservingBomOrNull } from "../domain/strictUtf8.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
   absoluteArtifactPathBasename,
   ArtifactReaderFailure,
   artifactReaderLimitFailure,
   malformedArtifact,
+  truncatedArtifact,
   normalizeArtifactPath,
   withoutCurrentDirectoryPrefix,
   type ArtifactEntry,
@@ -33,12 +33,6 @@ import {
   type PositionalArtifactEntries,
 } from "./PositionalArtifactReader.js";
 
-/**
- * Logical path for a recorded member name. An absolute name, such as the
- * `C:\build\decode.obj` that lib.exe records for an absolute object path,
- * names a build-host location rather than archive structure, so it keeps only
- * its last component, as `llvm-ar x` does; source_path keeps the full name.
- */
 const logicalMemberPath = (name: string): string | null => {
   try {
     return normalizeArtifactPath(
@@ -50,6 +44,9 @@ const logicalMemberPath = (name: string): string | null => {
     return null;
   }
 };
+
+const AR_HEADER_WINDOW_BYTES = 16 * 1024;
+const AR_HEADER_PREFETCH_GAP_BYTES = 2 * 1024;
 
 export class ArArtifactReader extends PositionalArtifactReader<
   ArMetadata,
@@ -84,6 +81,20 @@ export class ArArtifactReader extends PositionalArtifactReader<
     const entries: ArtifactEntry[] = [];
     const limitations: string[] = [];
     let offset = AR_MAGIC.length;
+    let nearPreviousHeader = false;
+    let headerWindow:
+      | { readonly offset: number; readonly bytes: Buffer }
+      | undefined;
+    const readFromWindow = (
+      position: number,
+      length: number,
+    ): Buffer | undefined => {
+      if (headerWindow === undefined) return undefined;
+      const start = position - headerWindow.offset;
+      return start >= 0 && length <= headerWindow.bytes.length - start
+        ? headerWindow.bytes.subarray(start, start + length)
+        : undefined;
+    };
     let headers = 0;
     let symbolTables = 0;
     let leadingCoffLinkerMembers = 0;
@@ -100,6 +111,11 @@ export class ArArtifactReader extends PositionalArtifactReader<
     };
     let unsafeNames = 0;
     let absoluteNames = 0;
+    let misplacedNameTables = 0;
+    let thinSecondLinkers = 0;
+    let seenOrdinaryMember = false;
+    let firstSymbolName: string | undefined;
+    let seenEcIndex = false;
     let nameTable: ArNameTable | undefined;
     if (archiveKind === "thin")
       limitations.push(
@@ -112,77 +128,83 @@ export class ArArtifactReader extends PositionalArtifactReader<
         limit("header_count", headers + 1);
         break;
       }
-      const bytes = await readPrefix(offset, AR_HEADER_BYTES);
-      // As in LLVM's Archive.cpp, the optional EC index follows a leading
-      // "/" or "/SYM64/" table, a second "/" linker member and, when
-      // present, the long-name table.
+      if (
+        nearPreviousHeader &&
+        readFromWindow(offset, AR_HEADER_BYTES) === undefined
+      )
+        headerWindow = {
+          offset,
+          bytes: await readPrefix(offset, AR_HEADER_WINDOW_BYTES),
+        };
       const allowCoffEcIndex =
         archiveKind === "regular" &&
         leadingCoffLinkerMembers === 2 &&
         (headers === 2 || (headers === 3 && nameTable !== undefined));
-      const parsed = readArHeader(bytes, archiveKind, allowCoffEcIndex);
-      if (!parsed.ok) {
-        limitations.push(
-          `Invalid or truncated ar header at byte ${String(offset)}.`,
-        );
+      const step = await readArMember(
+        async (position, length) =>
+          readFromWindow(position, length) ?? (await read(position, length)),
+        fileSize,
+        offset,
+        {
+          archiveKind,
+          allowCoffEcIndex,
+          nameTable,
+          maxNameBytes: this.limits.name_bytes,
+        },
+      );
+      if (!step.ok) {
+        if (step.error.kind === "name-limit")
+          limit("name_bytes", step.error.required);
+        else if (
+          step.error.kind === "inline-name-bounds" &&
+          step.error.length <= step.error.available
+        )
+          limit("name_bytes", step.error.length);
+        else if (step.error.kind === "truncated-header") {
+          terminalFailure = truncatedArtifact(
+            this.format,
+            `ar member header at byte ${String(offset)} needs ${String(AR_HEADER_BYTES)} bytes; the file holds ${String(fileSize - offset)}.`,
+            {
+              offset,
+              field: "header",
+              availableBytes: fileSize - offset,
+              requiredBytes: AR_HEADER_BYTES,
+            },
+          );
+          limitations.push(terminalFailure.message);
+        } else
+          limitations.push(
+            step.error.kind === "header"
+              ? `Invalid or truncated ar header at byte ${String(offset)}.`
+              : `Invalid or unsupported BSD ar name at byte ${String(offset)}.`,
+          );
         break;
       }
       headers += 1;
 
-      const header = parsed.value;
+      const { header, dataOffset, dataSize: memberBytes } = step.value;
       const { name, size } = header;
       const isNameTable = name.kind === "gnu-table";
-      let dataOffset = offset + AR_HEADER_BYTES;
-      let memberBytes = size;
-      let sourcePath: string | null;
-      if (name.kind === "bsd-inline") {
-        const nameBytes = name.length;
-        if (
-          archiveKind === "thin" ||
-          nameBytes > Math.min(size, fileSize - dataOffset)
-        ) {
-          limitations.push(
-            `Invalid or unsupported BSD ar name at byte ${String(offset)}.`,
-          );
-          break;
-        }
-        if (nameBytes > this.limits.name_bytes) {
-          limit("name_bytes", nameBytes);
-          break;
-        }
-        const raw = arInlineName(await read(dataOffset, nameBytes));
-        sourcePath = raw === null ? null : decodeUtf8PreservingBomOrNull(raw);
-        dataOffset += nameBytes;
-        memberBytes -= nameBytes;
-      } else if (name.kind === "gnu-reference") {
-        const resolved =
-          nameTable === undefined
-            ? undefined
-            : nameTable.resolve(name.offset, this.limits.name_bytes);
-        if (
-          resolved !== undefined &&
-          !resolved.ok &&
-          resolved.error.kind === "limit"
-        ) {
-          limit("name_bytes", resolved.error.required);
-          break;
-        }
-        sourcePath = resolved?.ok
-          ? decodeUtf8PreservingBomOrNull(resolved.value)
-          : null;
-      } else {
-        sourcePath =
-          name.kind === "gnu-table"
-            ? "//"
-            : decodeUtf8PreservingBomOrNull(Buffer.from(name.value, "latin1"));
-      }
-      if (sourcePath?.includes("\0")) sourcePath = null;
+      const sourcePath = step.value.name.ok ? step.value.name.value : null;
 
+      const symbolName =
+        name.kind === "symbol-table"
+          ? name.value
+          : name.kind === "bsd-inline" &&
+              sourcePath !== null &&
+              AR_BSD_SYMBOL_NAMES.has(sourcePath)
+            ? sourcePath
+            : undefined;
       const isSymbolTable =
-        name.kind === "symbol-table" ||
-        (name.kind === "bsd-inline" &&
-          sourcePath !== null &&
-          AR_SYMBOL_NAMES.has(sourcePath));
+        symbolName !== undefined &&
+        !(archiveKind === "thin" && AR_BSD_SYMBOL_NAMES.has(symbolName)) &&
+        !seenOrdinaryMember &&
+        (symbolName === COFF_EC_INDEX ||
+          (nameTable === undefined &&
+            (symbolTables === 0 ||
+              (symbolTables === 1 &&
+                symbolName === "/" &&
+                (firstSymbolName === "/" || firstSymbolName === "/SYM64/")))));
       const external = archiveKind === "thin" && !isNameTable && !isSymbolTable;
       const storedBytes = external ? 0 : size;
       const next = offset + AR_HEADER_BYTES + storedBytes + (storedBytes % 2);
@@ -195,8 +217,20 @@ export class ArArtifactReader extends PositionalArtifactReader<
           limit("name_table_bytes", size);
           break;
         }
+        if (
+          seenOrdinaryMember ||
+          seenEcIndex ||
+          nameTable !== undefined ||
+          (firstSymbolName !== undefined &&
+            AR_BSD_SYMBOL_NAMES.has(firstSymbolName))
+        )
+          misplacedNameTables += 1;
         nameTable = new ArNameTable(await read(dataOffset, size));
       } else if (isSymbolTable) {
+        if (archiveKind === "thin" && symbolTables === 1)
+          thinSecondLinkers += 1;
+        if (symbolName === COFF_EC_INDEX) seenEcIndex = true;
+        firstSymbolName ??= symbolName;
         symbolTables += 1;
         if (
           headers <= 2 &&
@@ -205,6 +239,7 @@ export class ArArtifactReader extends PositionalArtifactReader<
         )
           leadingCoffLinkerMembers += 1;
       } else {
+        seenOrdinaryMember = true;
         const path =
           sourcePath === null
             ? null
@@ -256,6 +291,7 @@ export class ArArtifactReader extends PositionalArtifactReader<
           });
         }
       }
+      nearPreviousHeader = next - offset <= AR_HEADER_PREFETCH_GAP_BYTES;
       offset = next;
     }
     if (absoluteNames > 0)
@@ -266,13 +302,26 @@ export class ArArtifactReader extends PositionalArtifactReader<
       limitations.push(
         `${String(unsafeNames)} ar member name(s) could not be decoded or represented as safe paths.`,
       );
+    if (misplacedNameTables > 0)
+      limitations.push(
+        `${String(misplacedNameTables)} ar name table(s) appear outside the leading table sequence; their bytes were available for name resolution but not inventoried as members.`,
+      );
+    if (thinSecondLinkers > 0)
+      limitations.push(
+        `${String(thinSecondLinkers)} second ar linker member(s) in a thin archive were treated as stored symbol tables; thin archives define one stored index, so following member offsets are uncertain.`,
+      );
 
     return {
       entries,
       ...(terminalFailure === undefined ? {} : { terminalFailure }),
       coverage: {
         status:
-          offset === fileSize && unsafeNames === 0 ? "complete" : "unknown",
+          offset === fileSize &&
+          unsafeNames === 0 &&
+          misplacedNameTables === 0 &&
+          thinSecondLinkers === 0
+            ? "complete"
+            : "unknown",
         limitations,
       },
       formatMetadata: {

@@ -49,7 +49,6 @@ const withStageFault = async (
     nativeClose = file.close.bind(file);
     let closing = false;
     vi.spyOn(file, "close").mockImplementation(async () => {
-      // FileHandle.close also closes its read stream, which may reenter close.
       if (closing) return nativeClose?.();
       events.push("close");
       if (

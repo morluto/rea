@@ -50,7 +50,6 @@ it("bounds each phase separately, so a heartbeat cannot suppress another phase",
       message: phase,
     });
   };
-  // A heartbeat every second, and a workflow update 1 ms after one of them.
   await report("hopper_request", 0);
   await report("hopper_request", 1000);
   await report("decompile_all", 1001);
@@ -65,7 +64,6 @@ it("bounds each phase separately, so a heartbeat cannot suppress another phase",
   ]);
 });
 
-/** A clock and timer queue the test advances by hand. */
 const manualTime = () => {
   let now = 0;
   const timers: { at: number; run: () => void; cancelled: boolean }[] = [];
@@ -129,12 +127,10 @@ it("bounds a stream's alternating phases together and flushes its newest update"
   await item("static a.js", 10);
   await item("parse b.js", 20);
   await item("semantic b.js", 30);
-  // b.js stalls in its semantic stage: the window's end shows that, not a.js.
   time.advance(1000);
   expect(sent).toEqual(["parse a.js@0#1", "semantic b.js@1000#2"]);
   await item("parse c.js", 1500);
   time.advance(2000);
-  // d.js arrives inside the window c.js's flush opened, so it waits too.
   await item("parse d.js", 2100);
   time.advance(3000);
   expect(sent).toEqual([
@@ -150,7 +146,6 @@ it("opens the next stream window when a late flush is written", async () => {
   const { sent, item } = streamedReporter(time);
   await item("parse a.js", 0);
   await item("parse b.js", 10);
-  // The flush was due at 1000 ms but a busy process runs it at 1990 ms.
   time.advance(1990);
   await item("parse c.js", 2000);
   time.advance(2990);

@@ -25,8 +25,6 @@ it.each([256, 4096, 65536])(
     const bytes = Buffer.alloc(3 * 65536 + 256);
     const selectedOffset = 3;
     const fullBlockBytes = 2 * 65536;
-    // The selected blocks are uniform over all 256 values. The zero-filled
-    // prefix and suffix make file-wide entropy distinct from window entropy.
     const values = Buffer.from(Array.from({ length: 256 }, (_, byte) => byte));
     bytes.fill(values, selectedOffset, selectedOffset + fullBlockBytes);
     await writeFile(path, bytes);
@@ -97,8 +95,6 @@ it.each([256, 4096, 65536])(
       expect(report.artifact).toEqual({ path, bytes: bytes.length, sha256 });
       expect(fileIdentity(result.value.subject).sha256).toBe(sha256);
       expect(result.value.confidence).toBe("observed");
-      // Even with 3,571-byte short reads, finer report resolution does not
-      // require hundreds of asynchronous reads of this 193 KiB file.
       expect(shortReads).toBeGreaterThan(0);
       expect(reads).toBeLessThan(100);
     } finally {
@@ -106,6 +102,47 @@ it.each([256, 4096, 65536])(
     }
   },
 );
+
+it("batches reads on both sides of a one-byte entropy window", async () => {
+  const offset = 5 * 65_536;
+  const bytes = Buffer.alloc(2 * offset + 1, 0x61);
+  const path = await createTestTempFile(
+    "rea-entropy-read-size-",
+    "bytes",
+    bytes,
+  );
+  const reads = new Map<number, number>();
+  const service = new ByteEntropyService({
+    stat,
+    open: async (...args) => {
+      const file = await open(...args);
+      const read = file.read.bind(file);
+      Object.defineProperty(file, "read", {
+        value: (
+          buffer: Buffer,
+          bufferOffset: number,
+          length: number,
+          position: number,
+        ) => {
+          reads.set(position, length);
+          return read(buffer, bufferOffset, length, position);
+        },
+      });
+      return file;
+    },
+  });
+  try {
+    const result = await service.inspect({ path, offset, length: 1 });
+    if (!result.ok) throw result.error;
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    expect(fileIdentity(result.value.subject).sha256).toBe(sha256);
+    expect(reads.get(0)).toBeGreaterThan(65_536);
+    expect(reads.get(offset)).toBe(1);
+    expect(reads.get(offset + 1)).toBeGreaterThan(65_536);
+  } finally {
+    await service.close();
+  }
+});
 
 it("rejects missing files, non-files and windows beyond EOF, but accepts empty windows", async () => {
   const root = await createTestTempDirectory("rea-entropy-input-");
@@ -165,7 +202,6 @@ it.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
           ],
         });
         const projected = projectAnalysisError(result.error);
-        // The path is well formed, so the schema cannot correct it.
         expect(projected.recovery).toBeUndefined();
         expect(projected).toMatchObject({
           code: "invalid_request",
@@ -460,7 +496,6 @@ it("names length when no block_size admits the window", () => {
     default_value: 32_768 * 65536 + 1,
     applies_at: "next_call",
   });
-  // The reported maximum is the window this call's block_size admits.
   expect(
     byteEntropyWindowLimit(4096, 3 * 1024 ** 3, 3 * 1024 ** 3).maximum,
   ).toBe(32_768 * 4096);
@@ -626,8 +661,6 @@ it("reads an admitted file even when Windows casing lookup is unavailable", asyn
   const root = await createTestTempDirectory("rea-entropy-casing-unavailable-");
   const path = join(root, "readable.bin");
   await writeFile(path, Buffer.from([1, 2, 3, 4]));
-  // The injected descriptor represents a readable share while the optional
-  // host spelling lookup has no path on this filesystem.
   const selected = join(root, "share-selection.bin");
   const service = new ByteEntropyService(
     {

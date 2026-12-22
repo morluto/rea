@@ -15,7 +15,6 @@ import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_nuget_nupkg";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
 export class NugetNupkgService extends ArtifactProviderService<NugetNupkgPort> {
   inspect(
     rawInput: unknown,

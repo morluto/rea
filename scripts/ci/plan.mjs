@@ -1,7 +1,10 @@
 import { appendFileSync, writeFileSync } from "node:fs";
 
-import { gitRepository, planChanges } from "./change-plan.mjs";
+import { planChanges } from "./change-plan.mjs";
+import { gitRepository } from "./git-repository.mjs";
 import { CI_FLAGS as flags, testShardJob } from "./scopes.mjs";
+import { summaryTextLine } from "./summary-text.mjs";
+import { linuxX64TestShards } from "./test-selection.mjs";
 
 const plan = planChanges(
   {
@@ -12,12 +15,20 @@ const plan = planChanges(
     scheduleFast: process.env.CI_SCHEDULE_FAST === "true",
     base: process.env.BASE_SHA,
     head: process.env.HEAD_SHA,
+    commentMerge: process.env.CI_COMMENT_MERGE,
     baselineReason: process.env.BASELINE_REASON,
   },
   gitRepository(),
 );
-const { tier, matrix, reasons, testSelection, testShards, typedLintFiles } =
-  plan;
+const {
+  tier,
+  matrix,
+  reasons,
+  testSelection,
+  testShards,
+  typedLintFiles,
+  windowsTestFiles,
+} = plan;
 // Candidate files are diagnostic only. Keep them out of the active selection
 // output shared by every test job and by the required gate.
 const { shadowFiles, ...activeSelection } = testSelection;
@@ -51,10 +62,31 @@ if (process.env.GITHUB_OUTPUT)
       tier,
       matrix: JSON.stringify(matrix),
       test_selection: JSON.stringify(activeSelection),
-      confirm_apple_tests: plan.confirmAppleTests,
+      windows_test_candidates: windowsTestFiles.length
+        ? JSON.stringify({
+            version: activeSelection.version,
+            mode: "selected",
+            reason: "Affected Windows test candidates",
+            files: windowsTestFiles,
+            shards: 1,
+          })
+        : "",
+      confirm_apple_tests: plan.appleTestFiles.length > 0,
+      apple_test_selection: plan.appleTestFiles.length
+        ? JSON.stringify({
+            version: activeSelection.version,
+            mode: "selected",
+            reason: "Tests that may be gated to macOS",
+            files: plan.appleTestFiles,
+            shards: 1,
+          })
+        : "",
+      apple_suites: JSON.stringify(plan.appleSuites),
+      advertised_schema_checks: plan.advertisedSchemaChecks,
       test_shadow: recordedShadow,
       test_mode: testSelection.mode,
       test_shards: JSON.stringify(testShards),
+      test_x64_shards: JSON.stringify(linuxX64TestShards(tier, testSelection)),
       test_shard_job: testShardJob(
         process.env.GITHUB_EVENT_NAME,
         tier,
@@ -68,6 +100,6 @@ if (process.env.GITHUB_OUTPUT)
 if (process.env.GITHUB_STEP_SUMMARY)
   appendFileSync(
     process.env.GITHUB_STEP_SUMMARY,
-    `### Selected CI lanes (${tier})\n\n${flags.filter((flag) => selected[flag]).join(", ") || "Formatting only"}\n\n${reasons.join("\n\n")}\n\nPortable tests (${testSelection.mode}): ${testSelection.reason}\n`,
+    `### Selected CI lanes (${tier})\n\n${flags.filter((flag) => selected[flag]).join(", ") || "Formatting only"}\n\n${reasons.map(summaryTextLine).join("\n\n")}\n\nPortable tests (${testSelection.mode}): ${summaryTextLine(testSelection.reason)}\n`,
   );
 console.log(JSON.stringify({ ...plan, testSelection: activeSelection }));

@@ -85,8 +85,6 @@ it.each(["complete", "unknown"] as const)(
       createJavaScriptSemanticGraphProjection(),
       async () => {},
     );
-    // The nearest package.json owns a source's scope even when its bytes are
-    // unavailable, so the root type must not reach nested/main.js.
     expect(Object.fromEntries(observed)).toEqual({
       "main.js": "module",
       "missing/main.js": status === "complete" ? "module" : "unknown",

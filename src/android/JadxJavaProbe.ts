@@ -47,7 +47,6 @@ export interface JadxJavaProbeOptions {
   readonly resourceOwner: RetainedResourceScope;
   readonly signal?: AbortSignal | undefined;
   readonly operation?: string;
-  /** The Android operation owns this deadline; the probe also has its own bound. */
   readonly operationDeadline?: {
     readonly signal: AbortSignal;
     readonly timeoutMs: number;
@@ -59,7 +58,6 @@ export interface JadxJavaProbeOptions {
 }
 
 export interface JadxJavaProbeRefusal {
-  /** Actual preparation record; retained without changing timeout or fallback policy. */
   readonly inspectionFailure?: ProcessInspectionFailure;
   readonly code:
     | "runtime_missing"
@@ -106,10 +104,8 @@ const projectRefusal = (
   );
 };
 
-// Without this the JVM leaves hsperfdata_<user> in the caller's temp directory.
 export const JADX_JVM_BASE_ARGUMENTS = ["-XX:-UsePerfData"] as const;
 
-/** Interpret one complete module listing before joining final cleanup. */
 export const inspectJadxJava = async (
   java: string,
   environment: Readonly<Record<string, string | undefined>>,
@@ -145,7 +141,6 @@ export const inspectJadxJava = async (
               : { launcher: options.launcher }),
           },
         );
-        // runOwnedCommand observes every completed run before it resolves.
         if (observed === undefined)
           throw invariantViolation(
             "Java probe completed without an observation",
@@ -236,13 +231,11 @@ export const inspectJadxJava = async (
         } else if (cause instanceof AnalysisError) {
           primary = cause;
         } else if (cause instanceof InternalInvariantError) {
-          // A REA defect says nothing about the selected Java runtime.
           primary = new ProviderAdapterError("jadx", operation, {
             cause,
             ...(output === undefined ? {} : { capturedOutput: output }),
           });
         } else if (hostConstraint !== undefined) {
-          // The host, not the selected Java runtime, refused this launch.
           primary = classifyLaunchFailure(hostConstraint, {
             providerId: "jadx",
             operation,
@@ -285,7 +278,6 @@ export const inspectJadxJava = async (
   }
 };
 
-/** A launch the host refused for capacity or argument size, not the runtime's fault. */
 const hostLaunchConstraint = (
   command: Pick<OwnedCommandFailure, "processError"> | undefined,
   cause: unknown,

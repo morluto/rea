@@ -16,13 +16,10 @@ import {
 } from "../environment/environmentStateWriteValues.js";
 import { ENTRY_BYTES, textBytes } from "./webNetworkRouteTemplates.js";
 
-/** Fewest repeats, across the capture, that show a member minted on every response rather than changed once. */
 const MINIMUM_REPEATS = 2;
 
-/** The paths whose repeated reads showed each member minted anew, so only views of those paths leave it out. */
 export type MintedMembers = ReadonlyMap<string, ReadonlySet<string>>;
 
-/** A body's top-level members whose value looks minted: a UUID or a clock reading. */
 const mintedValues = (
   body: JsonValue | undefined,
 ): Map<string, string> | undefined => {
@@ -59,7 +56,6 @@ const tally = (
   else entry.same += 1;
 };
 
-/** The successful GET reads that repeat their line with no write between, as line, earlier and later read: only those can show a member minted, so only those are parsed. */
 const repeatPairs = (
   input: Pick<
     Parameters<typeof perResponseMembers>[0],
@@ -83,7 +79,6 @@ const repeatPairs = (
   return pairs;
 };
 
-/** The members minted per path: differing on every repeat there, and across the capture on enough repeats and never the same. */
 const mintedOf = (
   byPath: ReadonlyMap<string, Repeats>,
   byName: ReadonlyMap<string, Repeats>,
@@ -99,13 +94,7 @@ const mintedOf = (
   return minted;
 };
 
-/**
- * Per path, the top-level members each response mints: a UUID or clock that differs on every repeat of that path's
- * successful GET lines with no write between, where the member also differed on at least two repeats in the
- * capture and never stayed the same. Each body is read once; only its minted-looking values are kept.
- */
 export const perResponseMembers = (input: {
-  /** Records in timeline order. */
   readonly records: readonly StateRecordFacts[];
   readonly withBody: <T>(
     ordinal: number,
@@ -116,12 +105,10 @@ export const perResponseMembers = (input: {
     later: StateRecordFacts,
   ) => boolean;
   readonly retain: (bytes: number) => void;
-  /** Mark the retained bytes; the returned call releases the scan's line memory. */
   readonly checkpoint: () => () => void;
 }): MintedMembers => {
   const release = input.checkpoint();
   const pairs = repeatPairs(input);
-  // Each read is parsed once: a line's later read is kept for the next pair of that line.
   const parsed = new Map<
     string,
     { ordinal: number; values: Map<string, string> | undefined }
@@ -143,7 +130,6 @@ export const perResponseMembers = (input: {
     if (before === undefined || after === undefined) continue;
     const path = normalizedPath(record.path);
     for (const name of new Set([...before.keys(), ...after.keys()])) {
-      // A member minted-looking on one side only is not minted on every response.
       const was = before.get(name);
       const now = after.get(name);
       const differ = was !== undefined && now !== undefined && was !== now;
@@ -165,7 +151,6 @@ export const perResponseMembers = (input: {
   return minted;
 };
 
-/** Only members proved minted on every concrete path this shared view answers may be masked in its envelope. */
 export const mintedFor = (
   minted: MintedMembers,
   records: readonly Pick<StateRecordFacts, "path">[],
@@ -183,11 +168,9 @@ export const mintedFor = (
   return common ?? new Set();
 };
 
-/** The first member a pointer names, which holds the entity rather than the envelope. */
 const pointerRoot = (pointer: string): string =>
   unescapeJsonPointerToken(pointer.slice(1).split("/")[0]!);
 
-/** Of these names, the top-level members a body carries outside the entity at `pointer`, or anywhere in a document (no pointer); none when the entity is the whole body. */
 export const envelopeMembers = (
   body: JsonValue | undefined,
   names: ReadonlySet<string>,
@@ -200,7 +183,6 @@ export const envelopeMembers = (
     .sort(compare);
 };
 
-/** The body with the named top-level members set to null, so values each response mints do not decide a comparison. */
 export const withoutMembers = (
   body: JsonValue,
   names: readonly string[] | undefined,
@@ -211,7 +193,6 @@ export const withoutMembers = (
   return copy;
 };
 
-/** An item recording's envelope without its entity and minted members, and those members. */
 export const mintedEnvelope = (
   body: JsonValue,
   pointer: string,
@@ -227,7 +208,6 @@ export const mintedEnvelope = (
   };
 };
 
-/** The view member naming the minted members it leaves out, charged as retained output; none when there are none. */
 export const declaredMembers = (
   members: readonly string[] | undefined,
   retain: (bytes: number) => void,

@@ -38,6 +38,8 @@ const admit = (
 ) =>
   prepareLinuxLimiter({
     environment: { REA_TSHARK_PRLIMIT_COMMAND: limiter },
+    configurationKey: "REA_TSHARK_PRLIMIT_COMMAND",
+    subject: "processing capture bytes",
     resources,
     probe,
     operation: "inspect_packet_capture",
@@ -194,6 +196,8 @@ it("leaves an unclosed kernel-limit descriptor to the caller's cleanup owner", a
   await expect(
     prepareLinuxLimiter({
       environment: { REA_TSHARK_PRLIMIT_COMMAND: limiter },
+      configurationKey: "REA_TSHARK_PRLIMIT_COMMAND",
+      subject: "processing capture bytes",
       resources: {
         readLimits: () => Promise.reject(failure),
       } as unknown as ArtifactAnalysisResources,
@@ -240,7 +244,6 @@ it("rejects the wrong limiter banner and retains its output", async () => {
   ).rejects.toMatchObject({
     _tag: "AnalysisCapabilityUnavailableError",
     capturedOutput: output.capturedOutput,
-    // The limiter owns the repair; readiness keeps it over Wireshark advice.
     remediationAction: expect.stringMatching(
       /REA_TSHARK_PRLIMIT_COMMAND.*\/usr\/bin\/prlimit.*absolute.*executable.*util-linux prlimit/iu,
     ) as unknown,

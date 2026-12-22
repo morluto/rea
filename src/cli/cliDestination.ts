@@ -2,11 +2,6 @@ import { Writable } from "node:stream";
 
 import type { CliServeOptions } from "./types.js";
 
-/**
- * Where one invocation writes its result document. A callback owns captured
- * output and keeps the process terminal's presentation; otherwise the process
- * owns stdout directly.
- */
 export const cliResultDestination = (
   stdout: CliServeOptions["stdout"],
 ): Writable => {

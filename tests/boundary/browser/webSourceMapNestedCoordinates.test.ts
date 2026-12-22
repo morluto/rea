@@ -98,7 +98,6 @@ it("joins nested generated coordinates to exact declarations across section boun
       },
     ],
   });
-  // Ordered tuples of line, column, retained declaration, name and source.
   expect(
     result.items[0]?.mappings.map(
       ({
@@ -121,7 +120,6 @@ it("joins nested generated coordinates to exact declarations across section boun
 it("rejects overlaps at declared section starts and inherited stops", async () => {
   const beforeNested = section(0, 0, leaf("a.ts", "AAAA,QAAQ"));
   const maps = [
-    // The next declared start applies even when its own first child starts later.
     indexed(beforeNested, section(0, 5, indexed(section(0, 6, leaf("b.ts"))))),
     indexed(beforeNested, section(0, 5, indexed())),
     indexed(

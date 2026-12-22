@@ -34,7 +34,6 @@ import { deadlineParameterLimit } from "../../../src/domain/analysisResourceLimi
 import { analysisParameterLimitSchema } from "../../../src/domain/analysisSettingDefinitions.js";
 import { silentLogger } from "../../../src/logger.js";
 
-/** These managed commands inspect one target; none composes Evidence. */
 const unusedManagedEvidence = (): never => {
   throw new Error("No managed comparison runs in this test");
 };
@@ -414,7 +413,6 @@ it.each([
   },
   {
     flags: ["--json", "--filter-output", "checks[0].name", "--token-count"],
-    // Nested selections retain their path and array shape in JSON output.
     expected: String(estimateTokenCount('{"checks":[{"name":"provider"}]}\n')),
   },
   {
@@ -429,11 +427,8 @@ it.each([
       "checks[0].name",
       "--token-count",
     ],
-    // The envelope around the selection; the whole report is over 100.
     expected: "<60",
   },
-  // A selection that omits the health signal, or selects nothing (an
-  // audit-wide report has no scope_checks), must not read as success.
   {
     flags: ["--json", "--full-output", "--filter-output", "scope_checks"],
     expected: { ok: false },
@@ -457,8 +452,6 @@ it.each([
         () => "completedReport",
       )
     ).trim();
-    // The selection replaces the report; its detail reaches output only when
-    // the selection includes it.
     if (selectsDetail !== true) expect(text).not.toContain("x".repeat(400));
     if (expected.toString().startsWith("<"))
       expect(Number(text)).toBeLessThan(Number(String(expected).slice(1)));
@@ -575,8 +568,6 @@ describe("logger classification handoff", () => {
         expect(envelope).toMatchObject(
           ok ? { ok: true, data: document } : { ok: false, error: document },
         );
-        // Only the failed invocation owns partial Evidence. On success the
-        // same nested fields are captured data, not recorded CLI controls.
         expect(envelope.meta.cli_controls).toEqual(
           ok ? undefined : { worker_timeout_ms: "--worker-timeout-ms" },
         );
@@ -689,7 +680,6 @@ describe("full-output token counts", () => {
           return readText();
         };
         const document = await render(false);
-        // JSONL counts each emitted line independently, including metadata.
         const expected = flags.includes("jsonl")
           ? document
               .split("\n")
@@ -785,7 +775,6 @@ describe("CLI result output surface", () => {
         callback();
       },
     });
-    // A terminal destination exercises the indented encoding past the limit.
     Object.defineProperty(destination, "isTTY", { value: true });
     const argv = ["inspect-managed-members", "fixture.dll", "--json"];
     const output = createCliResultOutput(
@@ -853,8 +842,6 @@ describe("CLI result output surface", () => {
             allowance_kind: "output",
           },
           reported_limits: {
-            // Token counting uses the compact pipe encoding, unlike the
-            // terminal digest above. Count leaves, separators and framing.
             formatted_characters:
               count * encodedLeaf.length +
               (count - 1) +
@@ -919,4 +906,20 @@ it("refreshes the operation lookup after registering another command", () => {
     },
   );
   expect(lookup()).toBe("rea fixture-late-operation");
+});
+
+it("rejects JSON delivery when the output closes without a write acknowledgement", async () => {
+  const destination = new Writable({
+    write() {
+      this.destroy();
+    },
+  });
+  const result = writeJsonOutput({ ok: true }, destination);
+  const outcome = await Promise.race([
+    result.catch((cause: unknown) => cause),
+    new Promise<string>((resolve) => setImmediate(resolve, "pending")),
+  ]);
+  expect(outcome).toBeInstanceOf(Error);
+  expect(destination.listenerCount("error")).toBe(0);
+  expect(destination.listenerCount("close")).toBe(0);
 });

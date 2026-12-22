@@ -3,6 +3,7 @@ import { PRODUCT_IDENTITY } from "../identity.js";
 
 import type { CliGlobalArguments } from "../cliBuiltinArguments.js";
 import {
+  CLI_SINGLE_REPORT_FORMATS,
   readCliOutputArguments,
   structuredOutputRequested,
 } from "./cliOutput.js";
@@ -13,7 +14,8 @@ import type { CliInstance } from "./types.js";
 
 type ServeOptions = NonNullable<Parameters<CliInstance["serve"]>[1]>;
 
-/** Named MCP commands shared by completion and unknown-command guidance. */
+export const MCP_ADD_GLOBAL_OPTIONS = { formats: CLI_SINGLE_REPORT_FORMATS };
+
 export const MCP_SUBCOMMANDS = new Map([
   [
     "add",
@@ -21,12 +23,12 @@ export const MCP_SUBCOMMANDS = new Map([
       description: "Register as MCP server",
       alias: { command: "c" },
       options: mcpRegistrationOptionsSchema,
+      globalOptions: MCP_ADD_GLOBAL_OPTIONS,
     },
   ],
   ["doctor", { description: "Validate MCP server startup and tool listing" }],
 ]);
 
-/** Global documents take precedence over an unknown MCP subcommand. */
 const PRECEDING_BUILTIN_FLAGS: ReadonlySet<string> = new Set([
   "--incur-update-check",
   "--update",
@@ -35,7 +37,6 @@ const PRECEDING_BUILTIN_FLAGS: ReadonlySet<string> = new Set([
   "--mcp",
 ]);
 
-/** Whether this invocation targets `rea mcp add` rather than global discovery. */
 export const isMcpRegistrationCommand = (
   global: CliGlobalArguments,
 ): boolean => {
@@ -47,10 +48,6 @@ export const isMcpRegistrationCommand = (
   return true;
 };
 
-/**
- * Report an unknown MCP subcommand through REA's diagnostic renderer, retaining
- * caller arguments for suggestions and explicit sensitive-value declarations.
- */
 export const reportUnknownMcpSubcommand = (
   name: string,
   global: CliGlobalArguments,
@@ -63,11 +60,8 @@ export const reportUnknownMcpSubcommand = (
   const outputValues = new Set(global.outputValues.map(({ index }) => index));
   if (
     entry !== "mcp" ||
-    // An empty token shows group help.
     !subcommand ||
     MCP_SUBCOMMANDS.has(subcommand) ||
-    // Global documents precede the MCP subcommand branch. An
-    // output flag's value is data, even when it is spelled like a builtin.
     arguments_.some(
       (token, index) =>
         !outputValues.has(index) && PRECEDING_BUILTIN_FLAGS.has(token),
@@ -75,10 +69,7 @@ export const reportUnknownMcpSubcommand = (
   )
     return false;
   const output = readCliOutputArguments(global);
-  // The invocation boundary owns invalid output controls.
   if (!output.validation.ok) return false;
-  // Preserve the existing explicit-format prefix policy and the default
-  // dispatcher's edit-distance ranking while moving both replies to one owner.
   const suggestion = output.formatExplicit
     ? [...MCP_SUBCOMMANDS.keys()].find((candidate) =>
         candidate.startsWith(subcommand.toLowerCase()),
@@ -110,7 +101,6 @@ export const reportUnknownMcpSubcommand = (
       stdoutIsTerminal,
     ),
   );
-  // Set the exit code rather than exiting, so piped stdout drains first.
   if (options.exit !== undefined) options.exit(1);
   else process.exitCode = 1;
   return true;

@@ -8,12 +8,19 @@ import { join } from "node:path";
 
 import { describe, expect, it, onTestFinished } from "vitest";
 
+import { jvmFixtureExecution } from "../../fixtures/jvmExecution.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const MARKER = "REA_TEST_RESOLVED ";
-// Dependencies and composition modules used by one command family; startup
-// must not resolve them just to register the complete command catalog.
+const BROWSER_COMPOSITION = {
+  name: "browser-composition",
+  path: "/dist/composition/browserObservation.js",
+};
+const BUNDLED_BROWSER_COMPOSITION = {
+  ...BROWSER_COMPOSITION,
+  bundledSource: true,
+};
 const DEFERRED_IMPORTS = [
   {
     name: "inspect-byte-entropy",
@@ -161,7 +168,6 @@ const HEAVY_SHARED_MODULES = [
   ...DEFERRED_IMPORTS,
 ] as const;
 
-// Report each resolved deferred package on stderr without changing resolution.
 interface ImportMarker {
   readonly name: string;
   readonly path: string;
@@ -252,6 +258,12 @@ describe("CLI startup imports", () => {
         ),
       ),
     ).resolves.toContain("environment-export");
+    await expect(
+      resolvedPackages(
+        evaluate('await import("./dist/composition/browserObservation.js");'),
+        [BROWSER_COMPOSITION],
+      ),
+    ).resolves.toContain("browser-composition");
     const missingBrowser = join(
       await createTestTempDirectory("rea-startup-browser-"),
       "missing-browser",
@@ -356,6 +368,10 @@ describe("CLI startup imports", () => {
         symbol: /export \{[^}]*\badmitOneShotOperation\b/u,
         bundledSource: true,
       },
+      {
+        ...BUNDLED_BROWSER_COMPOSITION,
+        symbol: /export \{[^}]*\bcreateBrowserObservationProvider\b/u,
+      },
     ];
     const entries = controls.map(({ symbol }) => {
       const chunk = chunks.find(({ source }) => symbol.test(source));
@@ -422,6 +438,17 @@ describe("CLI startup imports", () => {
 });
 
 describe("CLI one-shot command imports", () => {
+  it("keeps the live browser out of offline comparison and observation discovery", async () => {
+    const imports = [BUNDLED_BROWSER_COMPOSITION];
+    for (const name of ["compare-web-screenshots", "inspect-web-page"])
+      await expect(
+        resolvedPackages(
+          ["scripts/rea.mjs", name, "--schema", "--json"],
+          imports,
+        ),
+      ).resolves.toEqual(new Set());
+  });
+
   it("does not load artifact comparison for inventory discovery", async () => {
     const imports = [
       {
@@ -526,6 +553,79 @@ describe("CLI one-shot command imports", () => {
       ]),
     );
   });
+});
+
+describe("JVM export startup imports", () => {
+  it.each(["explicit", "automatic"])(
+    "delivers an %s JVM summary without loading the full view service",
+    async (mode) => {
+      const root = await createTestTempDirectory("rea-jvm-startup-");
+      const fixture = join(root, "execution.json");
+      const input = {
+        path: join(root, "probe.jar"),
+        output_directory: join(root, "sources"),
+        classpath: [],
+      };
+      const explicit = mode === "explicit";
+      await writeFile(
+        fixture,
+        JSON.stringify(
+          jvmFixtureExecution(
+            { operation: "decompile_jvm_artifact", input },
+            explicit ? "ok" : "observed warning\n".repeat(3000),
+          ),
+        ),
+      );
+      const argv = [
+        "decompile-jvm-artifact",
+        input.path,
+        input.output_directory,
+        ...(explicit ? ["--detail", "summary"] : []),
+        "--evidence_output",
+        join(root, "retained.json"),
+        "--json",
+      ];
+      const loaded = await resolvedPackages(
+        evaluate(`
+          import assert from "node:assert/strict";
+          import { readFile } from "node:fs/promises";
+          import { createCliShell } from "./dist/cli/cliShell.js";
+          import { registerJvmCommands } from "./dist/cli/jvmCommands.js";
+          import { silentLogger } from "./dist/logger.js";
+          const execution = JSON.parse(await readFile(${JSON.stringify(fixture)}, "utf8"));
+          const cli = createCliShell({ selectedEnvironment: { NO_UPDATE_NOTIFIER: "1" }, registrations: [] });
+          registerJvmCommands(cli, silentLogger, {}, {
+            inspectAvailability: async () => ({ status: "available", code: null, reason: null, diagnostics: {} }),
+            execute: async () => execution,
+            close: async () => {},
+          });
+          let text = "";
+          await cli.serve(${JSON.stringify(argv)}, {
+            stdout: (chunk) => { text += chunk; },
+            exit: (code) => assert.equal(code, 0),
+          });
+          const { summary, delivery } = JSON.parse(text);
+          assert.equal(summary.normalized_result.parent_operation, "decompile_jvm_artifact");
+          assert.equal(summary.normalized_result.summary.source_count, 1);
+          assert.equal(delivery?.kind, ${explicit ? "undefined" : '"agent-budget-summary"'});
+        `),
+        [
+          {
+            name: "jvm-source-view",
+            path: "/dist/domain/analysisView/jvmSourceView.js",
+          },
+          {
+            name: "analysis-views",
+            path: "/dist/domain/analysisView/analysisView.js",
+          },
+          ...HEAVY_SHARED_MODULES,
+        ],
+      );
+      expect(loaded).toContain("jvm-source-view");
+      expect(loaded).not.toContain("analysis-view-service");
+      expect(loaded).not.toContain("analysis-views");
+    },
+  );
 });
 
 describe("Bundled heavy startup controls", () => {
@@ -645,7 +745,13 @@ describe("Bundled heavy startup controls", () => {
         Promise.all([
           inspectCommands.exec(
             process.execPath,
-            ["scripts/rea.mjs", "inspect-artifact", leftDir, "--json"],
+            [
+              `--import=${createResolutionHook(HEAVY_SHARED_MODULES)}`,
+              "scripts/rea.mjs",
+              "inspect-artifact",
+              leftDir,
+              "--json",
+            ],
             {
               cwd: process.cwd(),
               maxBuffer: 16 * 1_024 * 1_024,
@@ -664,16 +770,12 @@ describe("Bundled heavy startup controls", () => {
         ]),
       [() => inspectCommands.close()],
     );
+    expect(resolvedMarkers(leftOut.stderr)).not.toContain(
+      "analysis-view-service",
+    );
     await writeFile(leftEvidence, leftOut.stdout);
     await writeFile(rightEvidence, rightOut.stdout);
 
-    const inspectResolved = await resolvedPackages(
-      ["scripts/rea.mjs", "inspect-artifact", leftDir, "--json"],
-      HEAVY_SHARED_MODULES,
-    );
-    expect(inspectResolved).not.toContain("analysis-view-service");
-
-    // Exercise resolveEvidenceSource -> resolveArtifactComparisonEvidence on non-summary files.
     const compareInput = join(dir, "compare.json");
     await writeFile(
       compareInput,

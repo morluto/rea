@@ -6,17 +6,12 @@ const heapObservation = vi.hoisted(() => ({
   remainingBytes: 320 * 1024 * 1024,
 }));
 
-// Give the parent a stable 64 MiB result envelope after its transfer reserve.
-// The child analyzer remains a real separately owned Node process with its
-// normal heap and real transfer files/descriptors.
 vi.mock("node:v8", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:v8")>();
   return {
     ...actual,
     getHeapStatistics: () => {
       const snapshot = actual.getHeapStatistics();
-      // A separate later memoryUsage() read can observe a collection. Keep the
-      // limit and usage in this earlier snapshot consistent with each other.
       const used = snapshot.used_heap_size + heapObservation.reclaimedBytes;
       return {
         ...snapshot,
@@ -141,8 +136,6 @@ it("keeps parent-budget recovery when capacity is exhausted after a static check
       { nodes: 100, unknowns: 100 },
       undefined,
       async (phase) => {
-        // A smaller live parent envelope after the request was admitted still
-        // permits decoding this tiny checkpoint, but leaves no result capacity.
         if (phase === "static")
           heapObservation.remainingBytes = 128 * 1024 * 1024;
       },

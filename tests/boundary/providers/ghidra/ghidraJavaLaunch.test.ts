@@ -331,7 +331,6 @@ describe.skipIf(process.platform === "win32")(
       expect(
         analysisArguments[0]?.filter((argument) => argument.startsWith("-Xmx")),
       ).toEqual(["-Xmx128M", "-Xmx1G"]);
-      // LaunchSupport's environment supplies GHIDRA_MAXMEM in this fixture.
       expect(launched.value.configuredMaxHeap).toEqual({
         value: "1G",
         source: "GHIDRA_MAXMEM",

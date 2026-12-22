@@ -1,6 +1,7 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import {
+  packPluginPlatforms,
   pluginPackageMetadata,
   pluginPlatformPackages,
 } from "../../../scripts/lib/plugin-package.mjs";
@@ -51,7 +52,6 @@ it("preserves locked runtime facts and optional dependencies without mutating so
   expect(source).toEqual(before);
   // @ts-expect-error The projected manifest declares no prepare script.
   expect(packed.packageJson.scripts?.prepare).toBeUndefined();
-  // An installed package never runs prepare, so npm need not ask to allow it.
   expect(packed.packageJson).toEqual({
     name: "rea-agents",
     version: "6.8.0",
@@ -178,7 +178,6 @@ const platformLock = () => ({
       },
     } as Record<string, unknown>,
     "node_modules/xz-win32-x64": xzBinary("win32", "win digest"),
-    // A development copy of another version is hoisted; the runtime one nests.
     "node_modules/xz/node_modules/xz-linux-x64": xzBinary(
       "linux",
       "linux digest",
@@ -214,6 +213,61 @@ it("bundles supported-host binaries of every runtime native dependency, not only
       integrity: "linux digest",
     },
   ]);
+});
+
+it("packs missing platform versions once and matches every lock path by identity", async () => {
+  const packages = pluginPlatformPackages(platformLock());
+  const archives = packages.map(({ name, version, integrity }) => ({
+    name,
+    version,
+    integrity,
+    filename: `${name}-${version}.tgz`,
+  }));
+  const execNpm = vi.fn(async () => ({
+    stdout: JSON.stringify(archives.toReversed()),
+    stderr: "",
+  }));
+  const duplicate = {
+    ...packages[0]!,
+    path: `node_modules/other/${packages[0]!.path}`,
+  };
+  const missing = [...packages, duplicate];
+  await expect(packPluginPlatforms([], "packs", { execNpm })).resolves.toEqual(
+    [],
+  );
+  expect(execNpm).not.toHaveBeenCalled();
+  await expect(
+    packPluginPlatforms(missing, "packs", { execNpm }),
+  ).resolves.toEqual(
+    missing.map(({ name, path, version }) => ({
+      path,
+      filename: `${name}-${version}.tgz`,
+    })),
+  );
+  expect(execNpm).toHaveBeenCalledExactlyOnceWith(
+    [
+      "pack",
+      "--ignore-scripts",
+      "--json",
+      "--pack-destination",
+      "packs",
+      ...packages.map(({ name, version }) => `${name}@${version}`),
+    ],
+    { cwd: "packs" },
+  );
+  await expect(
+    packPluginPlatforms(
+      [...packages, { ...duplicate, integrity: "different digest" }],
+      "packs",
+      { execNpm },
+    ),
+  ).rejects.toThrow("Plugin platform archive differs from the lock");
+  for (const filename of [archives[0]!.filename, ""]) {
+    archives[1]!.filename = filename;
+    await expect(
+      packPluginPlatforms(missing, "packs", { execNpm }),
+    ).rejects.toThrow("one distinct archive");
+  }
 });
 
 it("refuses a supported-host binary the lock cannot pin", () => {

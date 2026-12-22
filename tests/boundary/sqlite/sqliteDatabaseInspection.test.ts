@@ -384,10 +384,6 @@ it.each(["inventory", "selected_table", "database"] as const)(
 it.each(["inventory", "selected_table", "database"] as const)(
   "reads the documented sqlite_master spelling in %s scope",
   async (schema_scope) => {
-    // "Alternative Names" in the schema-table documentation: `sqlite_master` works anywhere,
-    // while the two `sqlite_temp_*` spellings only resolve for the TEMP database. PRAGMA
-    // inventory lists the catalog under its canonical spelling only, so the row source has to
-    // resolve the alias before its exact-name lookup.
     const path = await createDatabase(
       "CREATE TABLE records(id INTEGER); INSERT INTO records VALUES (1);",
     );
@@ -408,7 +404,6 @@ it.each(["inventory", "selected_table", "database"] as const)(
         ],
       ],
     });
-    // The catalog still has no self-row: the alias does not invent a declaration.
     expect(result.schema.tables).not.toEqual(
       expect.arrayContaining([
         expect.objectContaining({ name: "sqlite_master" }),
@@ -420,7 +415,6 @@ it.each(["inventory", "selected_table", "database"] as const)(
 it.each(["sqlite_temp_schema", "sqlite_temp_master", "SQLITE_MASTER"] as const)(
   "still refuses the spelling %s that does not resolve in this schema",
   async (table) => {
-    // The TEMP-only spellings and a case variant are not the documented anywhere-alias.
     const path = await createDatabase("CREATE TABLE records(id INTEGER);");
     expect(() => inspectFixture(path, { table })).toThrowError(
       expect.objectContaining({
@@ -552,6 +546,37 @@ it.each(["UTF-16le", "UTF-16be"])(
   },
 );
 
+it.each([
+  { sampleBytes: 1024, count: 2048 },
+  { sampleBytes: 1024 * 1024, count: 2 },
+])(
+  "counts JSON escapes across $count selected rows with $sampleBytes text bytes each",
+  async ({ sampleBytes, count }) => {
+    const path = await createDatabase(`
+      CREATE TABLE records(payload TEXT);
+      WITH RECURSIVE
+        entries(id) AS (
+          VALUES(1) UNION ALL SELECT id + 1 FROM entries WHERE id < ${String(count)}
+        ),
+        sample(value) AS (
+          SELECT replace(hex(zeroblob(${String(sampleBytes)})), '00', char(1))
+        )
+      INSERT INTO records SELECT value FROM entries CROSS JOIN sample;
+    `);
+    const selected = { table: "records" };
+    const single = inspectFixture(path, { ...selected, row_limit: 1 }).rows;
+    expect(single).toMatchObject({ returned_rows: 1, truncated: true });
+    const cell = single?.values[0]?.[0];
+    if (cell?.type !== "text")
+      throw new Error("Expected the escaped text cell");
+    expect(cell.value.length).toBe(sampleBytes);
+    expect(cell.value.charCodeAt(0)).toBe(1);
+    expect(() =>
+      inspectFixture(path, { ...selected, row_limit: count }),
+    ).toThrowError(expect.objectContaining({ reason: "output-limit" }));
+  },
+);
+
 it("rejects the combined representation of individually small generated cells", async () => {
   const columns = Array.from(
     { length: 6 },
@@ -577,8 +602,6 @@ it("attributes compile and row evaluation errors to each failing generated colum
   const workspace = await createTestWorkspace("rea-sqlite-evaluation-");
   onTestFinished(() => removeTestWorkspace(workspace.root));
   const path = workspace.path("private.db");
-  // Writable schema plants an expression that fails only for the second
-  // stored row; virtual cells are not stored, so record layout is unchanged.
   const producer = new DatabaseSync(path, { defensive: false });
   try {
     producer.function("application_digest", { deterministic: true }, (value) =>
@@ -621,12 +644,10 @@ it("attributes compile and row evaluation errors to each failing generated colum
     message: `${prefix}"field": malformed JSON`,
     readableColumns: ["id"],
   });
-  // With no readable selection left, stored columns remain available without evaluation.
   expect(failure({ columns: ["digest"] })).toMatchObject({
     message: `${prefix}"digest": unknown function: application_digest()`,
     readableColumns: ["id", "payload", "stored_digest"],
   });
-  // Only sampled rows are evaluated, and stored or built-in generated cells are read.
   expect(
     inspectFixture(path, {
       table: "t",
@@ -654,7 +675,6 @@ const createApplicationDatabase = async (
   const path = workspace.path("private.db");
   const producer = new DatabaseSync(path);
   try {
-    // The producing application supplies a function REA's connection lacks.
     producer.function("application_digest", { deterministic: true }, (value) =>
       String(value),
     );
@@ -722,7 +742,6 @@ it("recommends stored columns outside an inventory-scope selection without decod
       readableColumns: ["id", "payload"],
     }),
   );
-  // The recommended stored columns are themselves selectable in the same scope.
   expect(
     inspectFixture(path, {
       table: "t",
@@ -787,8 +806,6 @@ it("pages a rowid table in rowid order without repeating or dropping rows", asyn
     truncated: false,
     next_row_offset: null,
   });
-  // Reading every page once must reproduce the table exactly: asserting only
-  // counts and offsets would pass even if a page repeated the first rows.
   expect(
     [first, second, last].flatMap((page) =>
       (page.rows?.values ?? []).map(rowValues),
@@ -820,15 +837,11 @@ it("orders by a free rowid spelling when a virtual generated column shadows one"
     columns: ["name"],
     row_limit: 20,
   });
-  // Rowid order is insertion order, which the generated expression reverses.
   expect(result.rows).toMatchObject({ order: "rowid" });
   expect(result.rows?.values.map(rowValues)).toEqual([["b"], ["a"]]);
 });
 
 it("does not decode an unselected malformed primary-key name on a rowid table", async () => {
-  // `key` is the declared primary key, but a rowid table orders by an alias, so
-  // its name never reaches ORDER BY. A selection that omits it must stay
-  // readable even when the stored name is not valid UTF-8.
   const path = await createApplicationDatabase(
     `CREATE TABLE wide("key" INTEGER PRIMARY KEY, label TEXT);
      INSERT INTO wide("key", label) VALUES (1, 'a'), (2, 'b');`,
@@ -857,7 +870,6 @@ it("orders a WITHOUT ROWID table by its primary key, including DESC direction an
     INSERT INTO ordered VALUES (1, 'b'), (3, 'a'), (2, 'c'), (3, 'd');`);
   const result = inspectFixture(path, { table: "ordered", row_limit: 20 });
   expect(result.rows).toMatchObject({ order: "primary_key", truncated: false });
-  // k DESC, then label in its declared NOCASE order for equal keys.
   expect(result.rows?.values.map(rowValues)).toEqual([
     ["3", "a"],
     ["3", "d"],
@@ -867,22 +879,15 @@ it("orders a WITHOUT ROWID table by its primary key, including DESC direction an
 });
 
 it("keeps repeated primary-key terms in the order the index states them", async () => {
-  // PRIMARY KEY(a COLLATE BINARY, a COLLATE NOCASE DESC) is a valid composite
-  // key; collapsing the two terms to one column would advertise a unique order
-  // the key does not establish and read the offset window out of order.
   const path = await createDatabase(`
     CREATE TABLE repeated(a TEXT, PRIMARY KEY(a COLLATE BINARY, a COLLATE NOCASE DESC)) WITHOUT ROWID;
     INSERT INTO repeated VALUES ('A'), ('a'), ('B');`);
   const result = inspectFixture(path, { table: "repeated", row_limit: 20 });
   expect(result.rows).toMatchObject({ order: "primary_key" });
-  // BINARY order over the whole key: A (65), B (66), then a (97). Dropping the
-  // first term would sort by NOCASE DESC instead and put B first.
   expect(result.rows?.values.map(rowValues)).toEqual([["A"], ["B"], ["a"]]);
 });
 
 it("orders by the first rowid spelling the table leaves unshadowed", async () => {
-  // Declaring `rowid` makes that spelling resolve to the stored column, so
-  // ORDER BY rowid would sort by a non-unique value instead of the row id.
   const path =
     await createDatabase(`CREATE TABLE shadowed(rowid TEXT, value TEXT);
     INSERT INTO shadowed(rowid, value) VALUES ('z', 'first'), ('a', 'second'), ('z', 'third');`);
@@ -902,8 +907,6 @@ it("orders by the first rowid spelling the table leaves unshadowed", async () =>
     row_limit: 2,
     row_offset: first.rows?.next_row_offset ?? 0,
   });
-  // The page continues in insertion order rather than re-sorting by the text
-  // column that shadows `rowid`.
   expect(second.rows?.values.map(rowValues)).toEqual([["z", "third"]]);
 });
 
@@ -1292,8 +1295,6 @@ describe("SQLite lenient text decoder isolation across cells", () => {
         const index = raw.indexOf(needle);
         expect(index).toBeGreaterThanOrEqual(0);
         expect(raw.indexOf(needle, index + 1)).toBe(-1);
-        // Shrink `first` from 4 bytes ('AB') to 3 odd bytes while expanding
-        // `pad` from a 2-byte to a 3-byte integer so the record size holds.
         raw[index + 2] = 0x13;
         raw[index + 3] = 0x03;
         await writeFile(path, raw);

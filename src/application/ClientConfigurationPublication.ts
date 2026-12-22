@@ -25,7 +25,6 @@ import {
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Facts captured where a configuration write operation failed. */
 export interface ClientConfigurationWriteProblem {
   readonly kind: "write";
   readonly operation:
@@ -40,10 +39,8 @@ export interface ClientConfigurationWriteProblem {
   readonly requestedOwnership?: { readonly uid: number; readonly gid: number };
 }
 
-/** The selected path lost its admission before publication. */
 export class ClientConfigurationPathError extends ConfigurationError {}
 
-/** Preserve the operation and original cause before publication cleanup runs. */
 export class ClientConfigurationWriteError extends Error {
   readonly _tag = "ClientConfigurationWriteError";
   readonly problem: ClientConfigurationWriteProblem;
@@ -71,15 +68,12 @@ export class ClientConfigurationWriteError extends Error {
   }
 }
 
-/** The original read owner's selection, before merging and preparing a backup. */
 export interface ClientConfigurationSelection {
   readonly requestedPath: string;
   readonly state: Stats | undefined;
-  /** Required by fx's trusted private profile. */
   readonly requiredMode?: 0o600;
 }
 
-/** The exact staged file retained through publication, verification and recovery. */
 export class ClientConfigurationPublication {
   private constructor(
     readonly path: string,
@@ -96,8 +90,6 @@ export class ClientConfigurationPublication {
     selection?: ClientConfigurationSelection,
   ): Promise<ClientConfigurationPublication> {
     const parent = await realpath(dirname(path));
-    // Retain the transaction owner's directory requirement through final-file
-    // publication rather than allowing basename/join to select a regular file.
     const destination =
       join(parent, basename(path)) + (path.endsWith(sep) ? sep : "");
     const input = await selectedConfiguration(destination, previous);
@@ -155,7 +147,6 @@ export class ClientConfigurationPublication {
       if (!(await publicationPathMatchesSelection(destination, input)))
         throw new RegularFileChangedError(destination);
       if (input === undefined) {
-        // An exclusive link cannot overwrite a file created after absence was checked.
         try {
           await link(stagedPath, destination);
         } catch (cause: unknown) {
@@ -169,7 +160,6 @@ export class ClientConfigurationPublication {
           throw cause;
         }
       } else {
-        // The destination is explicit: rename never follows its final symlink.
         await rename(stagedPath, destination);
         staging.recordPublishedRename();
       }
@@ -186,7 +176,6 @@ export class ClientConfigurationPublication {
     }
   }
 
-  /** Keep all publication resources owned through the complete operation. */
   async verify<Value>(operation: () => Promise<Value>): Promise<Value> {
     const result = await this.verifyResult(async () => ok(await operation()));
     if (!result.ok) throw result.error;
@@ -225,7 +214,6 @@ export class ClientConfigurationPublication {
       throw new RegularFileChangedError(this.path);
   }
 
-  /** State checks do not exclude a concurrent writer to the same inode. */
   async restore(original: string | undefined): Promise<void> {
     const handle = this.owner.handle;
     const before = await handle.stat();
@@ -314,10 +302,6 @@ const assertRequestedConfigurationPath = async (
       `Client configuration path could not be safely verified: ${requestedPath}`,
     );
   if (resolve(current) === resolve(path)) return;
-  // `path` is the canonical file selected for this transaction. A later
-  // retarget of a parent-directory alias keeps that file. A configuration
-  // symlink that now names another target, or a path whose parent is already
-  // canonical, still conflicts.
   if (await isParentAliasRetarget(requestedPath, path, current)) return;
   throw new RegularFileChangedError(path);
 };

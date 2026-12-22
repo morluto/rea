@@ -1,6 +1,11 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, expect } from "vitest";
+import { fromBinary, toBinary } from "@bufbuild/protobuf";
+import {
+  FileDescriptorProtoSchema,
+  FileDescriptorSetSchema,
+} from "@bufbuild/protobuf/wkt";
 import { toolContract } from "../../src/contracts/toolContracts.js";
 import { protobufDescriptorsSchema } from "../../src/domain/managed/protobufDescriptors.js";
 import { isRecord } from "../../src/kernel/isRecord.js";
@@ -8,7 +13,9 @@ import { expectCliMcpEvidenceParity } from "../fixtures/cliMcpEvidenceParity.js"
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import {
   assembly,
+  assemblyWithDescriptors,
   descriptor,
+  namedDescriptor,
   splitBase64,
 } from "../fixtures/protobufAssembly.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
@@ -79,7 +86,6 @@ fileInspectionTest(
       unit: "bytes",
     });
     expect(limit).not.toHaveProperty("cli_flag");
-    // The CLI exposes the option in both the limit and recovery guidance.
     expect(result.json).toEqual({
       ...error,
       details: { ...error.details, limit: { ...limit, cli_flag: flag } },
@@ -87,3 +93,57 @@ fileInspectionTest(
     });
   },
 );
+
+for (const conflict of [false, true])
+  fileInspectionTest(
+    `retains descriptor bytes through CLI and MCP with same-name conflict ${String(conflict)}`,
+    async ({ client }) => {
+      const first = namedDescriptor("shared.proto", "First");
+      const second = conflict
+        ? namedDescriptor("shared.proto", "Other")
+        : Buffer.from(first);
+      const independent = namedDescriptor("independent.proto", "Independent");
+      const path = join(
+        await createTestTempDirectory("rea-protobuf-duplicates-"),
+        "Duplicates.dll",
+      );
+      await writeFile(
+        path,
+        assemblyWithDescriptors([first, second, independent]),
+      );
+      const cli = await runCli([command, path, "--json"]);
+      expect(cli.exitCode, cli.stderr).toBe(0);
+      const reply = await callStructured(client, operation, { path });
+      expectCliMcpEvidenceParity(cli.json, reply, path);
+      const report = completeEvidenceSchema.parse(reply).normalized_result;
+      expect(report.coverage).toEqual({
+        status: conflict ? "partial" : "complete",
+        static_constructors: 1,
+        decode_sites: 3,
+      });
+      expect(report.descriptors.map(({ file }) => file)).toEqual([
+        "shared.proto",
+        "independent.proto",
+      ]);
+      expect(report.descriptors[0]?.message_types).toEqual(["First"]);
+      const set = fromBinary(
+        FileDescriptorSetSchema,
+        Buffer.from(report.descriptor_set!.base64, "base64"),
+      );
+      for (const [index, bytes] of [first, independent].entries())
+        expect(
+          Buffer.from(
+            toBinary(FileDescriptorProtoSchema, set.file[index]!),
+          ).equals(bytes),
+        ).toBe(true);
+      expect(report.rejected).toEqual([]);
+      expect(report.limitations).toEqual([
+        "1 descriptor(s) repeat an earlier file name; only the first is listed.",
+        ...(conflict
+          ? [
+              "1 descriptor(s) repeat an earlier file name with different bytes; only the first is listed.",
+            ]
+          : []),
+      ]);
+    },
+  );

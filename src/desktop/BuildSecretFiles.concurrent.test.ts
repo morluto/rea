@@ -11,10 +11,8 @@ import {
   type PhaseGate,
 } from "../../tests/support/lifecycleHarness.js";
 
-// A made-up value, never a real credential.
 const FIRST = "e-Plum7-Kite-Throwaway-42";
 
-/** The next secret file opened to be written holds this gate once its bytes are due. */
 const hold = vi.hoisted(() => ({
   next: undefined as PhaseGate | undefined,
 }));

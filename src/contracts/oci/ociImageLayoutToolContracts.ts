@@ -10,7 +10,6 @@ import {
 import type { ToolContract } from "../toolContractTypes.js";
 import { evidenceEffects, toolContractMetadata } from "../toolEffects.js";
 
-/** Static OCI image-layout inspection is independent of a registry and of image execution. */
 export const OCI_IMAGE_LAYOUT_TOOL_CONTRACTS = [
   {
     name: "inspect_oci_image_layout",

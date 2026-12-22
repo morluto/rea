@@ -516,13 +516,11 @@ export const environmentStateFields = {
   ),
 };
 
-/** State extraction and coverage share the same budget and template-rule policy. */
 export const createEnvironmentStateAccumulator = (view: {
   readonly template_rules: z.output<typeof templateRulesSchema>;
 }): EnvironmentStateAccumulator =>
   new EnvironmentStateAccumulator(undefined, view.template_rules);
 
-/** Extract the init state a capture's reads observed and each read tool's render plan; types and identity are inferences. */
 export const projectEnvironmentStateView = (
   parent: AnalysisViewParent,
   view: z.output<typeof environmentStateViewRequestSchema>,

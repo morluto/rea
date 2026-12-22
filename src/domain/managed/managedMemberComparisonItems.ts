@@ -57,7 +57,6 @@ interface ComparisonItemContext {
   readonly rightFieldAccessesByCaller: FieldAccessesByCaller;
 }
 
-/** Unpaired member names in one inventory. */
 interface UnpairedNames {
   readonly undecoded: ReadonlySet<string>;
   readonly unresolved: ReadonlySet<string>;
@@ -161,7 +160,6 @@ const methodDimensions = (
       exceptionTargetUnknown: exceptionTargets.unknown,
     };
   if (!callTargets.sameShape) dimensions.push("call-shape");
-  // The decoded fingerprint omits switch targets and is not exact CIL identity.
   if (
     left.body.il_sha256 !== right.body.il_sha256 ||
     left.body.normalized_il_sha256 !== right.body.normalized_il_sha256
@@ -283,7 +281,6 @@ const referenceAnchors = (
       anchor.operand_kind === kind,
   );
 
-/** Join each edge to its instruction site, then compare aligned instructions. */
 const compareReferenceTargets = <Edge extends ReferenceEdge>(
   left: Method,
   right: Method,
@@ -345,8 +342,6 @@ const compareReferenceTargets = <Edge extends ReferenceEdge>(
         changed = true;
       continue;
     }
-    // Same-artifact token equality requires both producers to establish the
-    // referenced row. Missing/historical facts or malformed operands stay unknown.
     if (
       sameArtifact &&
       leftTarget.target_row_resolved === true &&
@@ -453,16 +448,6 @@ function* oneSidedItems<
   }
 }
 
-/**
- * Why a one-sided member's absence from the other inventory was not
- * observed: that inventory is incomplete, the member's own signature was not
- * decoded, so no shape round could seek a changed counterpart, or the other
- * inventory has an unpaired (one-sided or ambiguous) same-named member whose
- * signature was not decoded, which may be this member with a changed
- * signature. A decoded signature that names a type REA could not name, while
- * the comparison otherwise keys resolved signatures, is compared by raw bytes
- * that name types by build-local row, so it is treated the same way.
- */
 const absenceLimitations = (
   member: Method | Field,
   identity: string,
@@ -532,12 +517,10 @@ const absenceLimitations = (
     : []),
 ];
 
-/** A known signature form whose type operands still compare by raw bytes. */
 const unresolved = (member: Method | Field): boolean =>
   member.signature.kind !== "unknown" &&
   member.signature.resolved_sha256 === null;
 
-/** Exact bytes retain a pair without establishing a valid or resolved signature. */
 const pairedSignatureLimitations = (
   left: Method | Field,
   right: Method | Field,
@@ -558,10 +541,6 @@ const pairedSignatureLimitations = (
     : [];
 };
 
-/**
- * Declared names of unpaired members whose signature was not decoded: one-sided
- * members and candidates of ambiguous groups, which also remain unpaired.
- */
 interface Unpaired<Member extends Method | Field = Method | Field> {
   readonly item: Member;
   readonly identity: string;
@@ -598,10 +577,6 @@ const undecodedOneSidedNames = (members: UnpairedSources) => {
   };
 };
 
-/**
- * Name only evidence shared by the whole group. Exact-signature ambiguities
- * include both declared-identity collisions and unresolved signature choices.
- */
 const ambiguityLimitation = (
   members: "methods" | "fields",
   basis: MethodItem["match"]["basis"],
@@ -632,7 +607,6 @@ const ambiguityLimitation = (
               "Multiple managed fields share the same signature; REA did not guess a token remap.",
             );
 
-/** Local signature bytes prove identity only without metadata or declaring-context dependencies. */
 const compareLocalSignatures = (
   left: Method,
   right: Method,
@@ -641,7 +615,6 @@ const compareLocalSignatures = (
   const leftPresent = left.body.local_var_sig_token !== null;
   const rightPresent = right.body.local_var_sig_token !== null;
   if (!leftPresent || !rightPresent) return { changed: false, unknown: false };
-  // The same method row of the same authenticated artifact names the same source bytes.
   if (sameArtifact && left.token === right.token)
     return { changed: false, unknown: false };
   const a = left.body.local_var_signature;

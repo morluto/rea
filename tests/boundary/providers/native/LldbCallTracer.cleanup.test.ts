@@ -148,7 +148,6 @@ it.skipIf(process.platform === "win32")(
       const root = runtimeRoot(trace.error);
       await expect(access(root)).resolves.toBeUndefined();
       if (ownedPid === undefined) throw new Error("Expected owned process PID");
-      // The partial observation names the selected target and its process.
       expect(trace.error.partialObservation).toMatchObject({
         kind: "native-call-observation",
         target: { path: "/fixture/target" },
@@ -269,8 +268,6 @@ it.skipIf(process.platform === "win32")(
 it.skipIf(process.platform === "win32")(
   "counts a killed target that its parent has not reaped yet as terminated",
   async () => {
-    // The shell replaces itself with a parent that never waits, like a
-    // debugserver that has not reaped its killed debuggee yet.
     const parent = spawn(
       "/bin/sh",
       ["-c", "sleep 60 & echo $!; exec sleep 60"],
@@ -299,7 +296,6 @@ it.skipIf(process.platform === "win32")(
         if (trace.ok) throw new Error("Expected a missing tracer result");
         expect(trace.error).not.toBeInstanceOf(ProviderCleanupError);
         expect(trace.error.message).not.toContain("SIGKILL");
-        // The PID still answers kill(pid, 0), but its start identity has exited.
         expect(() => process.kill(pid, 0)).not.toThrow();
         expect(await observeProcessStartIdentity(pid)).toBeUndefined();
         expect((await client.close()).ok).toBe(true);
@@ -307,8 +303,6 @@ it.skipIf(process.platform === "win32")(
         await client.close();
       }
     } finally {
-      // The unreaped parent still holds its process group, so this stops the
-      // background target too even when setup failed before the tracer ran.
       if (parent.exitCode === null && parent.signalCode === null)
         process.kill(-parent.pid!, "SIGKILL");
       await stopChild(parent);

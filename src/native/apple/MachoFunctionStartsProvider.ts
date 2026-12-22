@@ -37,7 +37,6 @@ const FILE_CEILING = {
   bytes: MACHO_FUNCTION_STARTS_FILE_CEILING_BYTES,
 } as const;
 
-/** Portable Mach-O function-start reader over one bounded, identity-checked regular file. */
 export class MachoFunctionStartsProvider implements MachoFunctionStartsPort {
   readonly identity = MACHO_FUNCTION_STARTS_PROVIDER;
   readonly #resources = new ArtifactResourceScope();

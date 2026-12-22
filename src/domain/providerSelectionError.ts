@@ -5,7 +5,6 @@ import {
   type AnalysisErrorOptions,
 } from "./analysisErrorBase.js";
 
-/** Stable failure classes for target-bound deep-provider selection. */
 export type ProviderSelectionFailureReason =
   | "unknown_provider"
   | "provider_unavailable"
@@ -13,28 +12,23 @@ export type ProviderSelectionFailureReason =
   | "ambiguous"
   | "invalid_options";
 
-/** Which observation produced a rejection; availability says nothing about the target. */
 export type ProviderRejectionOrigin = "availability" | "target";
 
-/** One actionable candidate rejection retained in caller diagnostics. */
 export interface ProviderSelectionRejection {
   readonly providerId: string;
   readonly origin: ProviderRejectionOrigin;
   readonly code: string;
   readonly reason: string;
-  /** The readiness owner's repair; target-support refusals carry none. */
   readonly remediation?: string;
   readonly diagnostics: Readonly<Record<string, JsonValue>>;
 }
 
-/** Complete typed context for one failed deep-provider selection. */
 export interface ProviderSelectionErrorOptions extends Pick<
   AnalysisErrorOptions,
   "cause" | "diagnostics" | "partialObservation"
 > {
   readonly capturedOutput?: AnalysisCapturedOutput | undefined;
   readonly userMessage?: string;
-  /** Recovery known to the provider that refused the target, when it has one. */
   readonly remediationAction?: string;
   readonly operation?: string;
   readonly reason: ProviderSelectionFailureReason;
@@ -43,7 +37,6 @@ export interface ProviderSelectionErrorOptions extends Pick<
   readonly rejections?: readonly ProviderSelectionRejection[];
 }
 
-/** No configured provider can satisfy a requested operation or target binding. */
 export class ProviderSelectionError extends AnalysisError {
   readonly _tag = "ProviderSelectionError";
   readonly operation: string;
@@ -89,10 +82,6 @@ const providerSelectionDiagnostic = (
   return `Analysis provider selection failed (${options.reason}) for ${options.requestedProviderId}; candidates: ${candidates}`;
 };
 
-/**
- * A concrete selection refused by its provider's readiness is repaired by
- * that provider's own instruction, not by generic selection advice.
- */
 const requestedProviderRepair = (
   options: ProviderSelectionErrorOptions,
 ): string | undefined =>
@@ -104,11 +93,6 @@ const requestedProviderRepair = (
       )?.remediation
     : undefined;
 
-/**
- * With no provider requested and none ready, the next step is one of the
- * providers this host can run, set up with the person's agreement. Providers
- * that cannot run on this host are not offered.
- */
 const noReadyProviderRecovery = (
   options: ProviderSelectionErrorOptions,
 ): string | undefined => {
@@ -146,11 +130,9 @@ const noReadyProviderRecovery = (
   return `${choices} ${WITHOUT_PROVIDER}`;
 };
 
-/** What static inspection still offers when no deep provider is ready. */
 const WITHOUT_PROVIDER =
   "Without a provider, open_binary and inspect_artifact still identify the file and inspect packaged applications (Electron, .NET, Python, Bun, Deno).";
 
-/** True when every recorded rejection describes availability, not target support. */
 const providerAvailabilityOnly = (
   rejections: readonly ProviderSelectionRejection[] | undefined,
 ): boolean =>

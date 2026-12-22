@@ -1114,7 +1114,6 @@ it("isolates concurrent target sessions on one shared browser socket when a shor
   trackBrowser(browser);
   const provider = new CdpBrowserProvider();
   const controller = new AbortController();
-  // Both peers stay held until the shorter screenshot call has detached.
   const observationHeld = phaseGate();
   const inspectionHeld = phaseGate();
   const releasePeers = () => {
@@ -1194,8 +1193,6 @@ it("isolates concurrent target sessions on one shared browser socket when a shor
         timestamp: 41,
       },
     });
-    // Round-trip over the shared WebSocket so both queued server frames are
-    // processed in FIFO order before releasing the held peer operations.
     const barrier = await provider.listTargets(
       listBrowserTargetsInputSchema.parse({
         cdp_endpoint: browser.browserWebSocketUrl,
@@ -1281,8 +1278,6 @@ it("reuses canonical browser sockets and keeps host and case-sensitive path iden
     ]),
   );
   const connect = CdpConnection.connect.bind(CdpConnection);
-  // Route the normalized identities to separate loopback listeners. This also
-  // lets the IPv6 identity be checked on hosts without IPv6 sockets.
   const dial = vi
     .spyOn(CdpConnection, "connect")
     .mockImplementation((url, ...rest) => {

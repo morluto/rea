@@ -1,9 +1,3 @@
-/**
- * Build a stripped C++ ELF and compare complete FDE ranges with readelf.
- * Require its linker-produced .eh_frame_hdr to agree with those ranges.
- * Not part of the default check. Exits non-zero when the host has no ELF
- * C++ compiler or no readelf.
- */
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -11,17 +5,8 @@ import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { VerifierFixture, onceConfirmed } from "./lib/verifier-fixture.mjs";
 
-/**
- * Every probe, compiler driver and inspection runs as an owned process tree,
- * so a timeout or close also stops the children a driver starts. Close it
- * before removing the compiled outputs.
- */
 const commands = await createVerifierCommands();
 
-/**
- * Ctrl-C or SIGTERM aborts the running command instead of ending Node, so the
- * owned process trees and the compiled outputs are still cleaned up below.
- */
 const interruption = new AbortController();
 const interrupt = (signal) =>
   interruption.abort(
@@ -38,13 +23,11 @@ const run = (command, args, timeout) =>
   });
 
 const available = async (command) => {
-  // zig has no --version flag; it reports through the `version` subcommand.
   const probe = command === "zig" ? ["version"] : ["--version"];
   try {
     await run(command, probe, 30000);
     return true;
   } catch (failure) {
-    // An absent tool or a failing probe means the candidate is unavailable.
     if (failure?.code === "ENOENT" || typeof failure?.code === "number")
       return false;
     throw failure;
@@ -121,8 +104,6 @@ const stripCopy = async (stripper, input, output) => {
   await run(stripper, stripArguments(stripper, input, output), 30000);
 };
 
-// llvm-readelf has no --debug-dump=frames; llvm-dwarfdump --eh-frame prints
-// `pc=<start>...<end>` FDE ranges under an `.eh_frame contents:` head.
 const frameDump = async (readelf, path) =>
   (
     await run(
@@ -152,7 +133,6 @@ const ehFrameRanges = async (readelf, path) => {
       /pc=(0x[0-9a-fA-F]+|[0-9a-fA-F]+)\.{2,3}(0x[0-9a-fA-F]+|[0-9a-fA-F]+)/u.exec(
         line,
       );
-    // readelf and llvm-dwarfdump print bare hex; BigInt needs the 0x prefix.
     if (match !== null) {
       const hex = (value) =>
         BigInt(value.startsWith("0x") ? value : `0x${value}`);
@@ -199,8 +179,6 @@ const inspectedRanges = async (path) => {
   }
 };
 
-// The root holds every compiled image. The fixture removes it only after the
-// owned commands have settled, and keeps it when their cleanup failed.
 const closeCommands = onceConfirmed(() => commands.close());
 let rootFixture;
 let root;
@@ -265,7 +243,5 @@ await withVerifierCleanup(async () => {
     process.off("SIGTERM", interrupt);
   },
 ]);
-// A signal that lands outside a command, such as during the final rm, is still
-// a failed run. An earlier failure already left through the rejection above.
 if (interruption.signal.aborted) throw interruption.signal.reason;
 if (unavailable) process.exitCode = 1;

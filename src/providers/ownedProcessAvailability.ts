@@ -31,7 +31,6 @@ import {
   retainProcessInspectionCleanup,
 } from "./OwnedCommandCleanup.js";
 
-// Provider adapters re-attribute capability errors and keep the original as cause.
 const prerequisiteRefusal = (
   cause: unknown,
 ): LinuxOwnedProcessPrerequisiteError | undefined => {
@@ -49,10 +48,6 @@ const prerequisiteRefusal = (
   return undefined;
 };
 
-/**
- * The provider's command never started because owned-process preparation
- * failed first. `ownedProcessPrerequisiteAvailability` recognizes this shape.
- */
 export const ownershipPreparationError = (
   providerId: string,
   operation: string,
@@ -81,8 +76,6 @@ const preparationDiagnostics = (
     : { compiler_outcome: jsonValueSchema.parse(darwin.compilerOutcome) }),
 });
 
-// Recognize only failures attributed to owned-process preparation. Cancellation
-// and failed cleanup remain errors so their owner and completion are not lost.
 const darwinPrerequisiteRefusal = (
   cause: unknown,
 ):
@@ -119,7 +112,6 @@ const darwinPrerequisiteRefusal = (
     : undefined;
 };
 
-/** Keep package repair separate from compiler recovery and evidence. */
 export const darwinOwnershipPrerequisite = (cause: unknown) => {
   const refusal = darwinPrerequisiteRefusal(cause);
   if (refusal === undefined) return undefined;
@@ -143,10 +135,6 @@ export const darwinOwnershipPrerequisite = (cause: unknown) => {
   };
 };
 
-/**
- * Refusal facts a provider's availability keeps: why admission failed and
- * which `ps` ran (see `LinuxOwnedProcessPrerequisiteError`).
- */
 const PREREQUISITE_DIAGNOSTIC_KEYS = [
   "admission_code",
   "system_code",
@@ -154,7 +142,6 @@ const PREREQUISITE_DIAGNOSTIC_KEYS = [
   "ps_source",
 ] as const;
 
-/** A host prerequisite gap is the probed provider's unavailability, not a probe failure. */
 export const ownedProcessPrerequisiteAvailability = (
   cause: unknown,
 ): ProviderAvailability | undefined => {
@@ -191,7 +178,6 @@ export const ownedProcessPrerequisiteAvailability = (
   };
 };
 
-/** Check the worker's actual admission prerequisites without launching an analysis. */
 export const inspectOwnedProcessPrerequisites = async (
   host: HostPlatform,
   resources: ArtifactResourceScope,
@@ -201,8 +187,6 @@ export const inspectOwnedProcessPrerequisites = async (
   if (host.platform === "win32") {
     const loaded = systemWindowsNativeAuthority(host);
     if (loaded.available) {
-      // The JavaScript worker exchanges frames over stdin and stages source
-      // bytes in its owned runtime, even for a single source file.
       const failure =
         windowsProcessControlFailure(loaded.authority, {
           protocolStdin: true,

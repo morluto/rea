@@ -569,7 +569,6 @@ it("reports truncated target instructions and native callers", async () => {
 });
 
 it("counts UTF-8 JSON bytes on compact pages and shared expanded references against the retention budget", async () => {
-  // Each 4-byte emoji takes 4 UTF-8 JSON bytes while keeping JS string length smaller.
   const utf8Caller = { ...caller, name: "😀".repeat(200_000) };
   const refs = Array.from({ length: 6 }, (_, index) => ({
     ...compactEdge,
@@ -596,7 +595,6 @@ it("counts UTF-8 JSON bytes on compact pages and shared expanded references agai
       ),
     ),
   );
-  // Page fits (~800 KB < 4 MiB), while 6 expanded copies (~4.8 MB > 4 MiB) exceed retention.
   const result = await reconcileHopperCallers(
     { callTool } as unknown as HopperClient,
     "procedure_references",
@@ -618,7 +616,6 @@ it("counts UTF-8 JSON bytes on compact pages and shared expanded references agai
     },
   });
 
-  // Also verify page-level retention stops before exceeding HOPPER_CALLER_SCAN_RETENTION_BYTES.
   const hugePageCaller = { ...caller, name: "😀".repeat(1_100_000) };
   const pageOverCall = vi.fn().mockImplementation((method: string) =>
     Promise.resolve(

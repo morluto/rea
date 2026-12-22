@@ -948,7 +948,6 @@ it.each([
 ])(
   "bounds a $innermost extension at container level $depth",
   ({ depth, innermost, accepted }) => {
-    // The root and log objects are the first two levels.
     const enclosing = depth - 3;
     const text = `{"log":{"version":"1.2","creator":{"name":"fixture","version":"1"},"entries":[],"_extension":${"[".repeat(enclosing)}${innermost}${"]".repeat(enclosing)}}}`;
     if (accepted) expect(decodeHarCapture(text, []).total_records).toBe(0);
@@ -1006,7 +1005,6 @@ it("ignores one leading byte-order mark, as HAR 1.2 requires of readers", () => 
   const body = Buffer.from(text, "utf8");
   const marked = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), body]);
   expect(decodeCaptureText(marked, "HAR")).toBe(text);
-  // A second mark is content, not an encoding signature.
   expect(() =>
     decodeHarCapture(
       decodeCaptureText(
@@ -1050,7 +1048,6 @@ it.each([
     );
     expect(text).toContain(`${key}${literal}`);
     const record = decodeHarCapture(text, []).records[0];
-    // The exact producer lexeme is retained, and the published value stays unknown.
     expect(record?.numeric_literals).toContainEqual({
       pointer,
       producer_type: "json-number",

@@ -14,7 +14,6 @@ import {
   observeGhidraEndpoint,
 } from "./GhidraTransport.js";
 
-/** Stable listeners attached for the lifetime of one bridge socket. */
 interface GhidraSocketHandlers {
   readonly data: (chunk: Buffer) => void;
   readonly end: () => void;
@@ -22,7 +21,6 @@ interface GhidraSocketHandlers {
   readonly close: () => void;
 }
 
-/** Inputs needed to poll and attach one authenticated bridge socket. */
 export interface GhidraSocketConnectOptions {
   readonly endpoint: GhidraEndpoint;
   readonly resourceScope: ArtifactResourceScope;
@@ -33,7 +31,6 @@ export interface GhidraSocketConnectOptions {
   readonly handlers: GhidraSocketHandlers;
 }
 
-/** Attach raw bridge listeners and return an idempotent detach callback. */
 const attachGhidraSocket = (
   socket: Socket,
   handlers: GhidraSocketHandlers,
@@ -50,7 +47,6 @@ const attachGhidraSocket = (
   };
 };
 
-/** Poll the endpoint and attach the first ready bridge socket. */
 export const connectGhidraSocket = async (
   options: GhidraSocketConnectOptions,
 ): Promise<

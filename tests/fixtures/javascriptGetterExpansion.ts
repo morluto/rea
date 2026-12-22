@@ -1,4 +1,3 @@
-/** Dynamic receiver keys enumerate permutations of these getter names. */
 export const getterExpansionSource = (count = 10): string => `
   const shared = { value: 1 };
   class Request {

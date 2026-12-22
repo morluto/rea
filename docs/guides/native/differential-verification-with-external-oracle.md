@@ -56,8 +56,10 @@ sha256sum /usr/bin/wc /usr/bin/ls
 Compare those hashes with the archived targets below. A different binary is
 a different target; the reported results do not transfer to it.
 
-Then obtain REA's composed overview (Linux x64, Ghidra 12.1.4), observed
-2026-11-13 on the hashes above:
+Then obtain REA's composed overview on the hashes above. The author observed
+the following on Linux x64 with Ghidra 12.1.4 on 2026-11-13. Current REA admits
+Ghidra 12.x (>=12.2) and rejects 12.1.4, so use a supported installation for a
+fresh run; the results below remain the historical report:
 
 ```sh
 rea analyze /usr/bin/wc --provider ghidra --detail complete --json

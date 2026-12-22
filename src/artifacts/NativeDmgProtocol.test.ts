@@ -27,8 +27,6 @@ it.skipIf(process.platform === "win32").each([false, true])(
         "Directory contains an entry name that is not valid UTF-8.",
       ],
     };
-    // APFS rejects invalid UTF-8 basenames at creation. Inject the directory
-    // owner's completed observation while retaining its real entry traversal.
     const entries = DirectoryArtifactReader.prototype.entries;
     const traversal = vi
       .spyOn(DirectoryArtifactReader.prototype, "entries")
@@ -206,7 +204,6 @@ it("reports an hdiutil retained while the reader closes, after its own cleanup c
       stderr: "hdiutil: verify failed - image not recognized",
       exitCode: 1,
     }),
-    // Nothing is retained before close; a command run during close is.
     close: async () => {
       closes += 1;
       if (closes === 2) throw retained;
@@ -221,7 +218,6 @@ it("reports an hdiutil retained while the reader closes, after its own cleanup c
     })(),
   ).rejects.toMatchObject({
     reason: "unsupported",
-    // hdiutil's verdict carries its facts, so it projects as a target failure.
     parseFailure: { kind: "unsupported", format: "dmg" },
   });
   const refused = await reader.close().catch((cause: unknown) => cause);

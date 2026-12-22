@@ -1,16 +1,3 @@
-/**
- * Decode the signer structures inside an APK Signature Scheme v2/v3/v3.1 block
- * value. Each scheme value is a little-endian, uint32-length-prefixed sequence
- * of signers; a signer carries length-prefixed signed-data (digests, X.509
- * certificate DER, and — for v3/v3.1 — min/max SDK and additional attributes
- * including the proof-of-rotation lineage).
- *
- * This frames the structure and exposes digests (by signature-algorithm id),
- * certificate DER, SDK bounds, and additional attributes. Certificate facts and
- * digest recomputation are layered on top. Dependency-free and bounded: a short
- * or inconsistent length is a `malformed-signer` error, and a count past a
- * resource admission cap is a distinct typed parse limit.
- */
 import { BinaryReader } from "../binaryContainer.js";
 import { decodeLimit, type ParseFailureError } from "../parseFailure.js";
 import { type Result, err, ok } from "../result.js";
@@ -25,7 +12,6 @@ interface ApkMalformedSigner {
 export type ApkSchemeError = ApkMalformedSigner | ParseFailureError<"limit">;
 
 export interface ApkSignerDigest {
-  /** APK signature-algorithm id (e.g. 0x0103 = RSA-PKCS1 SHA-256). */
   readonly algorithmId: number;
   readonly digest: Uint8Array;
   readonly uninterpretedBytes: number;
@@ -43,7 +29,6 @@ export interface ApkSignerSignature {
 }
 
 export interface ApkSigner {
-  /** X.509 certificate DER blobs; the first is the signing certificate. */
   readonly certificates: readonly Uint8Array[];
   readonly digests: readonly ApkSignerDigest[];
   readonly signatures: readonly ApkSignerSignature[];
@@ -55,25 +40,13 @@ export interface ApkSigner {
   readonly attributes: readonly ApkSignerAttribute[];
 }
 
-/** Additional-attribute id carrying the v3 proof-of-rotation lineage. */
 export const PROOF_OF_ROTATION_ATTR_ID = 0x3ba06f8c;
 
-/** Generic cap on digests/certificates/attributes in one signer. */
 const MAX_ELEMENTS = 4096;
-/**
- * Resource admission for signer fan-out, including per-signer X.509 work.
- * This is not an APK format maximum; excess records return a capacity error.
- */
 const MAX_SIGNERS = 32;
-/**
- * Resource admission for lineage fan-out before certificate materialisation.
- * This is not a format maximum; longer declared chains are refused explicitly.
- */
 const MAX_LINEAGE_NODES = 32;
-/** The only proof-of-rotation lineage encoding version apksig accepts. */
 const LINEAGE_VERSION = 1;
 
-/** Sequential little-endian reader over a byte range; every read is bounds-checked. */
 class LeReader {
   offset = 0;
   private readonly reader: BinaryReader;
@@ -89,7 +62,6 @@ class LeReader {
     this.offset += 4;
     return v;
   }
-  /** A uint32-length-prefixed chunk; returns a view over its bytes, or null if oob. */
   lenChunk(): Uint8Array | null {
     const length = this.u32();
     if (length === null || length > this.remaining) return null;
@@ -115,7 +87,6 @@ const schemeLimit = (
     ),
   );
 
-/** Split a length-prefixed sequence into its length-prefixed elements. */
 const elements = (
   seq: Uint8Array | null,
   what: string,
@@ -173,7 +144,6 @@ const decodeAttributes = (
   return ok(attributes);
 };
 
-/** Decode one signer's signed-data chunk (v3/v3.1 carry min/max SDK before attributes). */
 const decodeSignedData = (
   signedData: Uint8Array,
   version: ApkSchemeVersion,
@@ -215,7 +185,6 @@ const decodeSignedData = (
   });
 };
 
-/** Own all signer framing, including the unsigned copy of v3 SDK bounds. */
 const decodeSigner = (
   chunk: Uint8Array,
   version: ApkSchemeVersion,
@@ -259,7 +228,6 @@ export interface ApkDecodedScheme {
   readonly uninterpretedBytes: number;
 }
 
-/** Decode every signer in a v2/v3/v3.1 scheme block value. */
 export const decodeSigners = (
   value: Uint8Array,
   version: ApkSchemeVersion,
@@ -279,25 +247,11 @@ export const decodeSigners = (
   return ok({ signers, uninterpretedBytes: reader.remaining });
 };
 
-/** One node of a v3 proof-of-rotation lineage (oldest first). */
 export interface ApkLineageNode {
-  /** X.509 certificate DER of the signer at this level. */
   readonly certificate: Uint8Array;
-  /**
-   * Capability flags RETAINED by this node's own certificate after the
-   * rotation (installed data, shared UID, permission, rollback, auth) — the
-   * per-certificate flags Android keeps in SigningDetails.pastSigningCertificates.
-   */
   readonly flags: number;
 }
 
-/**
- * Decode the v3 proof-of-rotation attribute value (apksig
- * V3SigningCertificateLineage): `u32 version` (must be 1) then length-prefixed
- * nodes, each `lp(signedData{ lp(certificate), u32 sigAlgorithm }) | u32 flags |
- * u32 sigAlgorithm | lp(signature)`. Node signatures are NOT verified: this is
- * the lineage the APK declares.
- */
 export const decodeRotationLineage = (
   value: Uint8Array,
   version: Exclude<ApkSchemeVersion, "v2">,
@@ -330,12 +284,6 @@ export const decodeRotationLineage = (
   return ok(nodes);
 };
 
-/**
- * Decode the stamp certificate from a source-stamp block value (apksig
- * V1/V2 SourceStampVerifier): `lp(stampData)`, where `stampData` begins with
- * `lp(certificate DER)` followed by the signed digests and signatures. The
- * stamp signatures are NOT verified: this is the certificate the APK declares.
- */
 export const decodeSourceStampCertificate = (
   value: Uint8Array,
 ): Result<Uint8Array, ApkMalformedSigner> => {
@@ -347,21 +295,20 @@ export const decodeSourceStampCertificate = (
   return ok(certificate);
 };
 
-/** Map a signature-algorithm id to the content-digest algorithm it uses. */
 export const contentDigestAlgorithm = (
   algorithmId: number,
 ): "sha256" | "sha512" | "verity-sha256" | null => {
   switch (algorithmId) {
-    case 0x0101: // RSASSA-PSS SHA2-256
-    case 0x0103: // RSASSA-PKCS1-v1_5 SHA2-256
+    case 0x0101:
+    case 0x0103:
     case 0x0201: // ECDSA SHA2-256
     case 0x0301: // DSA SHA2-256
       return "sha256";
-    case 0x0102: // RSASSA-PSS SHA2-512
-    case 0x0104: // RSASSA-PKCS1-v1_5 SHA2-512
+    case 0x0102:
+    case 0x0104:
     case 0x0202: // ECDSA SHA2-512
       return "sha512";
-    case 0x0421: // RSASSA-PKCS1-v1_5 SHA2-256 over the verity tree
+    case 0x0421:
     case 0x0423: // ECDSA SHA2-256 over the verity tree
     case 0x0425: // DSA SHA2-256 over the verity tree
       return "verity-sha256";

@@ -1,29 +1,21 @@
 import { crc32, deflateRawSync } from "node:zlib";
 
-/** One archive member; the overrides let a test frame what a real writer would not. */
 export interface ZipMember {
   readonly name: string;
   readonly data?: string | Uint8Array;
-  /** 0 stores, 8 deflates; another method stores the data under that number. */
   readonly method?: number;
   readonly declaredSize?: number;
   readonly crc?: number;
-  /** General purpose flags; bit 0 marks the member encrypted. */
   readonly flags?: number;
-  /** "Version made by": its high byte names the host, 0 for MS-DOS and 3 for Unix. */
   readonly madeBy?: number;
-  /** External attributes; a slash-ended name gets the MS-DOS directory bit. */
   readonly external?: number;
   readonly centralExtra?: Uint8Array;
-  /** Keep a local record without listing it in the central directory. */
   readonly listed?: boolean;
-  /** A contradictory central size, without changing the local record. */
   readonly centralCompressedSize?: number;
 }
 
 const UTF8_NAME = 0x800;
 
-/** A version-1 Info-ZIP Unicode Path claim bound to the stored filename bytes. */
 export const unicodePathExtra = (
   name: string | Uint8Array,
   path: string | Uint8Array,
@@ -41,7 +33,6 @@ export const unicodePathExtra = (
   return field;
 };
 
-/** A zip archive of the members in order, framed from the PKWARE APPNOTE records. */
 export const zipArchive = (members: readonly ZipMember[]): Buffer => {
   const locals: Buffer[] = [];
   const centrals: Buffer[] = [];
@@ -67,7 +58,7 @@ export const zipArchive = (members: readonly ZipMember[]): Buffer => {
     local.writeUInt16LE(20, 4);
     local.writeUInt16LE(fields.flags, 6);
     local.writeUInt16LE(fields.method, 8);
-    local.writeUInt16LE(0x5021, 12); // 2020-01-01, DOS date.
+    local.writeUInt16LE(0x5021, 12);
     local.writeUInt32LE(fields.crc, 14);
     local.writeUInt32LE(fields.compressed, 18);
     local.writeUInt32LE(fields.size, 22);
@@ -104,7 +95,6 @@ export const zipArchive = (members: readonly ZipMember[]): Buffer => {
   const directory = Buffer.concat(centrals);
   const end = Buffer.alloc(22);
   end.writeUInt32LE(0x06054b50, 0);
-  // Past 65,535 members the 16-bit counts wrap, as writers without Zip64 leave them.
   end.writeUInt16LE(listed & 0xffff, 8);
   end.writeUInt16LE(listed & 0xffff, 10);
   end.writeUInt32LE(directory.length, 12);
@@ -112,7 +102,6 @@ export const zipArchive = (members: readonly ZipMember[]): Buffer => {
   return Buffer.concat([...locals, directory, end]);
 };
 
-/** A minimal OpenDocument text: the stored `mimetype` first, then its content and manifest, then any other members. */
 export const odtArchive = (
   paragraph: string,
   others: readonly ZipMember[] = [],
@@ -141,7 +130,6 @@ export const odtArchive = (
 const ZIP64_END_BYTES = 56;
 const ZIP64_LOCATOR_BYTES = 20;
 
-/** An archive of `count` empty stored entries named `e/0`, `e/1` and so on, written straight into one buffer. */
 export const emptyEntriesArchive = (count: number): Buffer => {
   const names = Array.from({ length: count }, (_, index) =>
     Buffer.from(`e/${String(index)}`),
@@ -208,11 +196,6 @@ const zip64Ending = (
   return ending;
 };
 
-/**
- * The same archive ended by Zip64 records: a Zip64 end record and its locator,
- * and a classic one that defers to them, or with `sentinels` false keeps its
- * own counts, size and offset, as a writer may when they fit.
- */
 export const withZip64End = (
   archive: Buffer,
   sentinels = true,

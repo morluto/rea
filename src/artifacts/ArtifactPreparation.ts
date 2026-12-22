@@ -1,6 +1,6 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { artifactReadCancelledBy } from "../resources/index.js";
 
-/** Share one preparation while allowing another caller to retry its cancellation. */
 export class ArtifactPreparation {
   #pending:
     | {
@@ -29,7 +29,7 @@ export class ArtifactPreparation {
         if (this.#pending === pending) this.#pending = undefined;
         if (
           pending.signal !== signal &&
-          signal?.aborted !== true &&
+          !isAborted(signal) &&
           artifactReadCancelledBy(cause, pending.signal)
         ) {
           this.assertOpen(signal);

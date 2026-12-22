@@ -3,26 +3,25 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-// Record which registrar defines each top-level CLI command. Run after `tsc`
-// and before bundling, so the record comes from the same compiled registration
-// table that one-shot commands load from.
 const compiled = resolve(dirname(fileURLToPath(import.meta.url)), "../dist");
 const read = (name) => import(pathToFileURL(join(compiled, name)).href);
 const [
   { CLI_COMMAND_REGISTRATIONS, CLI_REGISTRATION_ORDER },
   { createCliShell },
   { createDirectAnalysis },
-  { cliCommands },
+  { cliCommand, cliCommands },
+  { cliOptionValueFlags },
 ] = await Promise.all([
   read("cli/cliCommandRegistrations.js"),
   read("cli/cliShell.js"),
   read("composition/directAnalysis.js"),
   read("cli/commandRegistry.js"),
+  read("cli/argvParser.js"),
 ]);
 
-// Registration is independent of the host account and user configuration.
 const home = await mkdtemp(join(tmpdir(), "rea-cli-commands-"));
 const recorded = {};
+let cli;
 try {
   const registrations = await Promise.all(
     CLI_REGISTRATION_ORDER.map(async (id) => {
@@ -43,7 +42,7 @@ try {
       };
     }),
   );
-  createCliShell({
+  cli = createCliShell({
     selectedEnvironment: {
       PATH: process.env.PATH,
       HOME: home,
@@ -63,8 +62,16 @@ if (Object.keys(recorded).length === 0)
 const sorted = Object.fromEntries(
   Object.entries(recorded).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
 );
+const valueFlags = Object.fromEntries(
+  Object.keys(sorted)
+    .map((name) => [
+      name,
+      cliOptionValueFlags(cliCommand(cli, name).definition),
+    ])
+    .filter(([, flags]) => flags.length > 0),
+);
 await writeFile(
   join(compiled, "recordedCliCommandRegistrations.js"),
-  `/** Recorded from the compiled CLI registration table by scripts/record-cli-commands.mjs; do not edit. */\nexport const RECORDED_CLI_COMMAND_REGISTRATIONS = Object.freeze(${JSON.stringify(sorted)});\n`,
+  `/** Recorded from the compiled CLI registration table by scripts/record-cli-commands.mjs; do not edit. */\nexport const RECORDED_CLI_COMMAND_REGISTRATIONS = Object.freeze(${JSON.stringify(sorted)});\nexport const RECORDED_CLI_OPTION_VALUE_FLAGS = Object.freeze(${JSON.stringify(valueFlags)});\n`,
   "utf8",
 );

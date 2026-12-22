@@ -19,8 +19,6 @@ const preparationBudget =
   process.platform === "darwin" ? resolveSwiftcCompileTimeoutMs() : 0;
 
 async function prepareController(controller: string) {
-  // The verifier loads its production-owned TypeScript source graph at runtime.
-  // Keep that graph in the isolated controller so imports cannot drift from a hand-maintained list.
   await mkdir(join(controller, "scripts"), { recursive: true });
   await copyFile(
     "scripts/verify-release-artifact.mjs",
@@ -37,8 +35,6 @@ async function prepareController(controller: string) {
     recursive: true,
     filter: (source) => !/\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(source),
   });
-  // These scripts execute as this package, including its private runtime
-  // imports. Copy the owning manifest instead of reconstructing its resolver.
   await copyFile("package.json", join(controller, "package.json"));
   await symlink(
     resolve("node_modules"),
@@ -47,7 +43,6 @@ async function prepareController(controller: string) {
   );
 }
 
-// Release rehearsal runs on Linux; the npm process adapter is also exercised on macOS.
 processTest.skipIf(process.platform === "win32")(
   "fails without declared runtime, then rehearses an installed tarball and rejects catalog drift",
   { timeout: Math.min(2_147_483_647, 3 * preparationBudget + 210_000) },
@@ -164,8 +159,6 @@ if (process.argv[2] === "mcp") {
         status: "verified",
         descendants: [],
       });
-    // Repack with one omitted canonical tool; the real protocol still succeeds,
-    // so only the independent release catalog assertion can reject this artifact.
     snapshot.tools.tools.pop();
     await writeFile(
       join(candidate, "scripts/reply.json"),

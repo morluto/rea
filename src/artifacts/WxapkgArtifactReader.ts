@@ -1,5 +1,6 @@
 import { readerCoverageFromLimitations } from "./ArtifactTraversalObservation.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
+import { Budget } from "../domain/budget.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import type { FileHandle } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
@@ -44,7 +45,6 @@ type WxapkgEntry = ArtifactEntry & {
   >;
 };
 
-/** One descriptor, one admitted member table and bounded raw-range member reads. */
 export class WxapkgArtifactReader implements ArtifactReader {
   readonly format = "wxapkg" as const;
   readonly #scope = new ArtifactResourceScope();
@@ -61,8 +61,7 @@ export class WxapkgArtifactReader implements ArtifactReader {
   );
   #header: WxapkgMetadata | undefined;
   #coverageLimitations: readonly string[] = [];
-  #remainingReadOperations = 0;
-  #admittedReadOperations = 0;
+  #readOperations = new Budget(0);
   #closing = false;
 
   constructor(
@@ -129,10 +128,7 @@ export class WxapkgArtifactReader implements ArtifactReader {
         owned,
         "wxapkg entry does not match its owning inventory",
       );
-      // Every logical open spends the work budget, including empty members
-      // whose streams perform only the carrier checks below.
       this.#reserveMemberRead();
-      // Validate carrier freshness before handing out member bytes.
       const { handle } = await this.#source.read(signal);
       this.#assertOpen(signal);
       return this.#streams.open(signal, (active) =>
@@ -196,14 +192,12 @@ export class WxapkgArtifactReader implements ArtifactReader {
       if (index % 256 === 0) await setImmediate();
       this.#assertOpen(signal);
       const member = members[index]!;
-      // Overlapping member ranges are valid; each declared path causes a read.
       declaredBytes += BigInt(member.size);
       if (declaredBytes > BigInt(budget))
         throw artifactReaderLimitFailure(
           "artifact_limits.expanded_bytes",
           budget,
           "bytes",
-          // Later members are not counted, so the total is a lower bound.
           undefined,
           "memory",
         );
@@ -216,7 +210,6 @@ export class WxapkgArtifactReader implements ArtifactReader {
         compressedSize: null,
         executable: false,
         encrypted: false,
-        // Member offsets are absolute carrier positions.
         byteOffset: member.offset,
         declaredIntegrity: null,
         unpacked: false,
@@ -230,15 +223,12 @@ export class WxapkgArtifactReader implements ArtifactReader {
         },
       });
     }
-    // Header, table and per-chunk member reads; a small-reader floor applies.
     const admittedReadOperations =
       4 *
       Math.max(
         1024,
         members.length + Math.ceil(Number(declaredBytes) / CHUNK_BYTES),
       );
-    // Unused index bytes, gaps between members and bytes after the last
-    // member are all unaccounted.
     const unaccounted = unaccountedBytes(rowsEnd, initial.size, members);
     await this.#source.read(signal);
     this.#assertOpen(signal);
@@ -250,8 +240,7 @@ export class WxapkgArtifactReader implements ArtifactReader {
         : [
             `${String(unaccounted.bytes)} byte(s) in ${String(unaccounted.ranges)} range(s), the first at offset ${String(unaccounted.firstOffset)}, lie outside the member table and every member and were not exposed as entries.`,
           ];
-    this.#admittedReadOperations = admittedReadOperations;
-    this.#remainingReadOperations = admittedReadOperations;
+    this.#readOperations = new Budget(admittedReadOperations);
   }
 
   async *#memberChunks(
@@ -285,16 +274,15 @@ export class WxapkgArtifactReader implements ArtifactReader {
   }
 
   #reserveMemberRead(): void {
-    if (this.#remainingReadOperations <= 0)
+    if (!this.#readOperations.tryCharge(1))
       throw artifactFixedLimitFailure(
         {
           name: "The wxapkg directory-and-chunk I/O work allowance",
           kind: "parser",
-          limit: this.#admittedReadOperations,
+          limit: this.#readOperations.maximum,
           unit: "operations",
         },
-        `The wxapkg members need more than ${String(this.#admittedReadOperations)} directory-and-chunk read operations.`,
+        `The wxapkg members need more than ${String(this.#readOperations.maximum)} directory-and-chunk read operations.`,
       );
-    this.#remainingReadOperations--;
   }
 }

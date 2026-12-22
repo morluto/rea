@@ -17,7 +17,6 @@ afterEach(async () => {
   for (const root of roots.splice(0))
     await rm(root, { recursive: true, force: true });
 });
-/** Native GUI decompilation changes the active view; headless tools never do. */
 const guiNavigatingTool = (mode: "attached" | "headless", name: string) =>
   mode === "attached" && name === "decompile";
 

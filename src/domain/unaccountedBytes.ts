@@ -1,16 +1,9 @@
-/** File bytes that no parsed structure or member extent accounts for. */
 export interface UnaccountedBytes {
   readonly bytes: number;
   readonly ranges: number;
-  /** Start of the first unaccounted range; null when every byte is accounted. */
   readonly firstOffset: number | null;
 }
 
-/**
- * Bytes in `[start, end)` that no extent covers. Extents may overlap, so their
- * union is measured. Gaps before, between and after extents are all
- * unaccounted; empty extents cover nothing.
- */
 export const unaccountedBytes = (
   start: number,
   end: number,

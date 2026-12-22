@@ -9,10 +9,8 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { lazyLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 
-/** One stdio MCP session for the file; each test analyzes its own directory. */
 const builtinMcp = lazyLocalToolsMcp();
 
-/** The public CLI with complete Evidence; a nonzero exit fails the test. */
 const analyze = async (cli: TestCli, root: string) => {
   const result = await cli.run({
     arguments: ["analyze-javascript-application", root, "--json"],

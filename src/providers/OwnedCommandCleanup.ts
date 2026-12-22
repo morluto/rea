@@ -31,16 +31,11 @@ import {
 } from "../process/ProviderOutcome.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Transfer exact helper and command cleanup capabilities to the caller's scope. */
 export const retainOwnedCommandCleanup = (
   cause: unknown,
   resourceOwner: RetainedResourceScope,
   providerId: string,
   operation: string,
-  /**
-   * Output of a run that completed, for a caller whose command cleanup error
-   * is the primary report; a secondary cleanup leaves output to its primary.
-   */
   completed?: { readonly capturedOutput: AnalysisCapturedOutput },
 ): readonly AnalysisError[] => {
   const commandFailure =
@@ -68,7 +63,6 @@ export const retainOwnedCommandCleanup = (
           { cause: preparation, operation },
         );
     cleanups.push(cleanup);
-    // An observed cleanup failure without a transferred owner remains unresolved.
     if (owner === undefined) continue;
     const lease = new AnalysisCleanupLease(() => owner.close(), cleanup);
     lease.bindCleanupError(cleanup);
@@ -142,7 +136,6 @@ export const retainOwnedCommandCleanup = (
   return cleanups;
 };
 
-/** A cancellation keeps its exact inspection record without exposing machine observations. */
 class ProcessInspectionAnalysisCancelledError extends AnalysisCancelledError {
   constructor(
     operation: string,
@@ -208,11 +201,6 @@ export const processInspectionCancellationError = (
   return undefined;
 };
 
-/**
- * Transfer helper and command cleanup owners to an artifact scope, which
- * retries them before its next operation and on close. Returns the unresolved
- * cleanup failures, each bound to its retained owner.
- */
 export const retainArtifactCommandCleanup = (
   cause: unknown,
   resources: ArtifactResourceScope,
@@ -235,7 +223,6 @@ export const retainArtifactCommandCleanup = (
     completed,
   );
 
-/** Bind explicit inspection owners to an artifact scope while preserving the caller's primary. */
 export const retainProcessInspectionCleanup = (
   cause: unknown,
   primary: AnalysisError,
@@ -248,7 +235,6 @@ export const retainProcessInspectionCleanup = (
   return bindProcessInspectionCancellations(cause, primary, operation);
 };
 
-/** Project a command failure and adopt its unresolved cleanup exactly once. */
 export const projectArtifactCommandFailure = (
   cause: unknown,
   resources: ArtifactResourceScope,
@@ -257,7 +243,6 @@ export const projectArtifactCommandFailure = (
 ): unknown => {
   if (cause instanceof AnalysisError) return cause;
   const outcome = providerOutcomeOf(cause);
-  // A command that exited 0 failed only because its cleanup is unproven.
   if (
     outcome?.kind === "exited" &&
     outcome.exitCode === 0 &&
@@ -285,7 +270,6 @@ export const projectArtifactCommandFailure = (
     : retainProcessInspectionCleanup(cause, primary, resources, operation);
 };
 
-/** Project recorded cancellation facts without adopting cleanup a second time. */
 export const bindProcessInspectionCancellations = (
   cause: unknown,
   primary: AnalysisError,

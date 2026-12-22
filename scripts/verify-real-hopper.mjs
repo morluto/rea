@@ -53,8 +53,6 @@ import { snapshotHopperRuntime } from "./lib/real-hopper-cleanup.mjs";
 import { verifyLinuxHopperOwnerExit } from "./lib/real-hopper-owner-exit.mjs";
 import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 const verifierRun = createVerifierRun();
-// ps and any later host commands share one owner, created before a tool or
-// workspace exists. A failed workspace allocation still closes the owner.
 const commands = await createVerifierCommands();
 const workspaceFixture = await VerifierFixture.open({
   prefix: "rea-real-hopper-",

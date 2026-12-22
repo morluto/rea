@@ -2,7 +2,6 @@ import { addAbortListener } from "node:events";
 import { ProcessAdmissionError } from "./ProcessAdmissionError.js";
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 
-/** Validate a bounded wait before its caller transfers operation ownership. */
 export const validatePendingOperationTimeout = (
   timeoutMs: number | undefined,
 ): void => {
@@ -15,7 +14,6 @@ export const validatePendingOperationTimeout = (
     throw new RangeError("Invalid pending operation timeout");
 };
 
-/** Timeout and cancellation projections for one correlated operation. */
 export type PendingOperationOptions<Value> = {
   readonly signal?: AbortSignal;
   readonly cancelledValue: () => Value;
@@ -31,26 +29,17 @@ interface PendingOperation<Value> {
   readonly listener: Disposable | undefined;
 }
 
-/**
- * Correlates event-driven provider replies with bounded waits.
- *
- * The registry owns optional request timers and cancellation listeners.
- * Settling, timing out, cancelling, or failing removes these before resolution.
- */
 export class PendingOperations<Key, Value> {
   readonly #pending = new Map<Key, PendingOperation<Value>>();
 
-  /** Number of currently correlated operations. */
   get size(): number {
     return this.#pending.size;
   }
 
-  /** Return whether an operation key is awaiting a protocol reply. */
   has(key: Key): boolean {
     return this.#pending.has(key);
   }
 
-  /** Register one unique operation key and await its reply or cancellation. */
   wait(key: Key, options: PendingOperationOptions<Value>): Promise<Value> {
     if (this.#pending.has(key))
       throw new ProcessAdmissionError("duplicate_key");
@@ -81,14 +70,11 @@ export class PendingOperations<Key, Value> {
     });
   }
 
-  /** Settle one correlated reply; returns false for late or unknown keys. */
   settle(key: Key, value: Value): boolean {
     return this.#finish(key, () => value);
   }
 
-  /** Fail every active operation while releasing all timers and listeners. */
   failAll(valueFor: (key: Key) => Value): void {
-    // Projection can register a retry or replace a sibling under the same key.
     const batch = Array.from(this.#pending);
     for (const [key, entry] of batch)
       if (this.#pending.get(key) === entry)

@@ -312,7 +312,6 @@ it.each([undefined, new AnalysisOutputError("write", "hook output failed")])(
         rejection === undefined ? ["close hook"] : [],
       );
       await scope.close();
-      // An opaque rejection never supplied a release claim for this report.
       expect(error.cleanupIncomplete).toBe(true);
     } finally {
       denied = false;
@@ -950,7 +949,6 @@ it("tracks diagnostic work outside admission and joins it before a cleanup retry
   );
   const tracked = phaseGate();
   let lateReleases = 0;
-  // A pending owner neither delays nor fails tracked work.
   const sample = scope.track(async () => {
     await tracked.hold();
     scope.retain(
@@ -974,7 +972,6 @@ it("tracks diagnostic work outside admission and joins it before a cleanup retry
     tracked.release();
     await expect(sample).resolves.toBe("sample");
     await retry;
-    // The drain joined the tracked work, so the owner it retained was retried.
     expect(lateReleases).toBe(1);
     expect(scope.cleanupResources).toEqual([]);
   } finally {
@@ -1003,7 +1000,6 @@ it("joins diagnostic work admitted while a cleanup retry releases an earlier own
   let sample: Promise<string> | undefined;
   try {
     await earlierRelease.reached(retry, "earlier release");
-    // Admitted after the drain already found no active work.
     sample = scope.track(async () => {
       await tracked.hold();
       scope.retain(

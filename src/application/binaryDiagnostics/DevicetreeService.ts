@@ -13,7 +13,6 @@ import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_devicetree";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
 export class DevicetreeService extends BinaryDiagnosticService<DevicetreePort> {
   inspect(
     rawInput: unknown,

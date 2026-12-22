@@ -132,9 +132,6 @@ it.each(["..", ".", "", "a/../b", "a/b", "a\0b"])(
   },
 );
 
-/** Listing failures name the member, then the archive that holds it. The
- * reader may report the canonical spelling of a temporary directory, which can
- * contain spaces, so only the archive name is matched exactly. */
 const inArchive = (message: string, path: string) =>
   expect.stringMatching(
     new RegExp(
@@ -277,7 +274,6 @@ it("retains inventory facts for members with unreadable packed offsets", async (
       { size: 0, offset, executable: true, integrity },
     ]),
   );
-  // A coerced "01" would point at the end of this real payload.
   const bytes = Buffer.concat([
     asarHeaderBytes(JSON.stringify({ files })),
     Buffer.from("x"),
@@ -306,10 +302,6 @@ it("retains inventory facts for members with unreadable packed offsets", async (
   }
 });
 
-/**
- * A member whose range cannot be read exposes none of its declared bytes, so
- * coverage counts them as unaccounted even though the member stays listed.
- */
 it.each([
   { name: "readable members", second: { size: 4, offset: "4" }, gap: false },
   {
@@ -355,7 +347,6 @@ const invalidSize = (declared: string) =>
 const unretainedSize =
   "ASAR entry declares a numeric size outside the safe-integer range; its exact source value was not retained.";
 
-// Header spellings, so values JSON.parse rounds or overflows stay exact here.
 const invalidSizes = [
   ["-1000", invalidSize("size -1000")],
   ["1.5", invalidSize("size 1.5")],
@@ -385,7 +376,6 @@ const invalidSizes = [
 ] as const;
 
 it("keeps invalid ASAR sizes unavailable while reading valid packed siblings", async () => {
-  // Figma Desktop ships .codesign with size -1000 and the empty-input digest.
   const empty = createHash("sha256").update("").digest("hex");
   const payload = Buffer.from("console.log(1);\n");
   const digest = createHash("sha256").update(payload).digest("hex");
@@ -484,7 +474,6 @@ it("reads unpacked members and lists directories whose declared size is invalid"
   const inventory = await inventoryArtifact(path);
   const occurrence = (name: string) =>
     inventory.occurrences.find((row) => row.logical_path === name);
-  // Unpacked bytes come from the companion file, not a packed range.
   expect(occurrence("companion")).toMatchObject({
     declared_size: null,
     unpacked: true,
@@ -650,7 +639,6 @@ it("retains uninterpreted integrity declarations through packed and unpacked inv
         expect((await readFile(join(outputRoot, name))).equals(payload)).toBe(
           true,
         );
-        // Each written file keeps its own occurrence's limitations.
         expect(
           extracted.artifacts.find(
             ({ relative_path }) => relative_path === name,

@@ -389,8 +389,6 @@ it.skipIf(process.platform !== "win32")(
     await symlink(actual, linked, "junction");
     const calls: string[] = [];
     const fixture = createCacheProvider([]);
-    // This fixture accepts the alias to isolate cache behavior after admission.
-    // The real Ghidra verifier checks that a junction itself is rejected.
     const { client, session } = await connect(
       withGhidraFixtureIdentity({
         ...fixture,

@@ -11,7 +11,6 @@ const MINUTE_MS = 60_000;
 const pad = (value: number, width: number): string =>
   String(value).padStart(width, "0");
 
-/** Whether a parsed clock fits a learned format without widening it or learning a new spelling. */
 export const matchesClockFormat = (
   format: ClockFormat,
   reading: ClockReading | undefined,
@@ -39,11 +38,6 @@ const widenedTrimmedFormat = (
   trimmed: true,
 });
 
-/**
- * The format that spells both a format's values and another clock value: the format itself, or a trimmed one when the
- * two differ only in how many fraction digits they show and neither ends a fraction in a zero. `exemplar` is the value
- * the format was learned from, which shows whether its own width is fixed.
- */
 export const fittedClockFormat = (
   format: ClockFormat,
   value: JsonValue | undefined,
@@ -67,7 +61,6 @@ export const fittedClockFormat = (
     : undefined;
 };
 
-/** Whether a value spells a clock as an ISO format does with a fraction ending in a zero, which no trimmed spelling shows. */
 export const showsFixedWidth = (
   format: ClockFormat,
   value: JsonValue | undefined,
@@ -83,7 +76,6 @@ export const showsFixedWidth = (
   );
 };
 
-/** Keep the first value showing each field as an ISO clock at a fixed width, which no trimmed spelling of the field may contradict. */
 export const noteFixedWidths = (
   seen: Map<string, JsonValue>,
   fields: Readonly<Record<string, JsonValue>>,
@@ -99,7 +91,6 @@ export const noteFixedWidths = (
   }
 };
 
-/** A clock format trimmed as a sibling's is, when it is spelled alike and its own value does not show a fixed width. */
 export const trimmedLike = (
   format: ClockFormat,
   trimmed: ClockFormat,
@@ -118,7 +109,6 @@ export const trimmedLike = (
     : format;
 };
 
-/** Calendar digits a composed string spells a clock in: date and time run together, or a date. */
 export type ClockPattern =
   | "YYYYMMDDhhmmss"
   | "YYYYMMDD"
@@ -132,7 +122,6 @@ export const CLOCK_PATTERNS: readonly ClockPattern[] = [
   "YYYY/MM/DD",
 ];
 
-/** A clock value's wall clock in its own zone, in a calendar pattern; undefined when it is not a clock. */
 export const clockDigits = (
   value: JsonValue | undefined,
   pattern: ClockPattern,

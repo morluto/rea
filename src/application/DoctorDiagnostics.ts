@@ -35,7 +35,6 @@ import {
 import type { HopperSetupSupport } from "./LinuxHopper.js";
 import { settleConcurrent } from "./settleConcurrent.js";
 
-/** Ordered environment diagnostics consumed by the Doctor report assembler. */
 export interface DoctorDiagnostics {
   readonly checks: readonly DoctorCheck[];
   readonly hopperPath?: string;
@@ -44,7 +43,6 @@ export interface DoctorDiagnostics {
   readonly providerInspections?: readonly DoctorProviderInspection[];
 }
 
-/** Collect host, provider, and optional-target diagnostics without mutation. */
 export const collectDoctorDiagnostics = async (
   target: string | undefined,
   host: DoctorHost,
@@ -130,7 +128,6 @@ const collectProviderDiagnostics = async (
     configuration,
   );
   if (timeout !== undefined) checks.push(timeout);
-  // Process admission still describes the original terminal invocation.
   checks.push(...runtimeConfigurationChecks(host));
   if (hopperVersionCheck !== undefined) checks.push(hopperVersionCheck);
   if (providerInspections !== undefined)
@@ -237,7 +234,6 @@ const staticSetting = (
   return { [name]: { value, source } };
 };
 
-/** Runtime support follows the shared rule, which judges Bun by its Node.js compatibility. */
 export const nodeCheck = ({
   runtime,
 }: Pick<DoctorHost, "runtime">): DoctorCheck => {
@@ -262,7 +258,6 @@ interface HostObservation {
   readonly hopper: HopperSetupSupport;
 }
 
-/** Client settings can change provider paths, but all checks share one host. */
 const observeHost = async (host: DoctorHost): Promise<HostObservation> => {
   const macosVersion =
     host.platform === "darwin" ? await host.macosVersion() : undefined;
@@ -342,10 +337,6 @@ const firstExecutable = async (
   return undefined;
 };
 
-/**
- * The Hopper provider refuses this host whatever launcher is configured, so
- * doctor names the providers that can run here instead of Hopper setup.
- */
 const unsupportedHopperHostCheck = (
   host: DoctorProviderProbeHost,
 ): DoctorCheck => {
@@ -374,10 +365,6 @@ const hopperCheck = (
     },
   );
 
-/**
- * Only offer the installer where setup can use it. Other providers own
- * their own host checks and installation guidance.
- */
 const hopperRemediation = (
   host: DoctorProviderProbeHost,
   support: HopperSetupSupport,
@@ -415,11 +402,6 @@ const optionalHopperStartupTimeoutCheck = (
   );
 };
 
-/**
- * Project every native-analysis admission failure except the Hopper timeout,
- * which already has its own check. Provider scopes include engine settings.
- * Settings that block process start are marked for every doctor scope.
- */
 const runtimeConfigurationChecks = (
   host: DoctorHost,
 ): readonly DoctorCheck[] => {
@@ -507,7 +489,6 @@ const optionalHopperDemoCheck = async (
   if (host.platform === "linux") return host.linuxDemoRuntimeCheck();
   if (host.platform !== "darwin" || host.macHopperPythonCheck === undefined)
     return undefined;
-  // The probe would fall back to another HOME or developer directory.
   const unresolved = firstUnresolvedSetting(
     configuration,
     () => MAC_HOPPER_PYTHON_SETTINGS,

@@ -21,11 +21,6 @@ import {
   type AnalysisResultWithSources,
 } from "./investigation/recordEvidenceSources.js";
 
-/**
- * Preserve the provider's observations when presenting a validated function
- * dossier. Parameters are the provider input only: adapters separate delivery
- * options such as MCP detail before calling.
- */
 export const executeFunctionAnalysisEvidence = async (
   analysis: AnalysisOperationPort,
   parameters: Readonly<Record<string, JsonValue>>,

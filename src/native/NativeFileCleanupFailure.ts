@@ -10,7 +10,6 @@ import { cancelledBy, carriedReason } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 
-/** Retain a failed native file close alongside the producer's physical outcome. */
 export const projectNativeFileCleanupFailure = (
   cause: unknown,
   options: {
