@@ -524,6 +524,21 @@ async function recordRun(config, summary, output, independent) {
   );
 }
 
+export async function releaseObservedCleanup(observation) {
+  const owners = observation === null ? [] : retainedCleanupOwners(observation);
+  if (owners.length === 0) return;
+  const summary = { failures: [] };
+  const record = await settleRetainedCleanup(
+    { round: 0, backend: "self-test", owners },
+    summary,
+  );
+  assert.equal(
+    record.status,
+    "closed",
+    summary.failures.map((failure) => failure.failure).join("; "),
+  );
+}
+
 export async function verifyArchivedPages(observation) {
   const { parseEvidence } = await import("../../dist/domain/evidence.js");
   const read = (record) =>
@@ -1320,13 +1335,15 @@ async function selfTest() {
   const stalledDirectory = await mkdtemp(
     join(tmpdir(), "rea-droidasc-stalled-"),
   );
+  let stopped = null;
+  let outcome = null;
   try {
     const stalledWorker = join(stalledDirectory, "stalled.mjs");
     await writeFile(
       stalledWorker,
       'process.on("SIGTERM", () => {});\nsetTimeout(() => process.exit(0), 8000);\nsetInterval(() => {}, 1000);\n',
     );
-    const stopped = await measuredWorker(
+    stopped = await measuredWorker(
       {
         max_output_bytes: 1048576,
         max_rss_mib: 4096,
@@ -1344,9 +1361,43 @@ async function selfTest() {
       /No benchmark resource stop/u,
       "A stopped round reports why it stopped, not a missing result",
     );
-  } finally {
-    await rm(stalledDirectory, { recursive: true, force: true });
+  } catch (error) {
+    outcome = error;
   }
+  try {
+    await releaseObservedCleanup(stopped);
+  } catch (cleanup) {
+    await rm(stalledDirectory, { recursive: true, force: true });
+    throw outcome === null ? cleanup : new AggregateError([outcome, cleanup]);
+  }
+  await rm(stalledDirectory, { recursive: true, force: true });
+  if (outcome !== null) throw outcome;
+  const unfinished = {};
+  Object.defineProperty(unfinished, "sampler_owner", {
+    value: { close: async () => {} },
+    enumerable: false,
+  });
+  await releaseObservedCleanup(unfinished);
+  await releaseObservedCleanup(null);
+  const incomplete = {};
+  Object.defineProperty(incomplete, "cleanup_owner", {
+    value: { stop: async () => ({ status: "incomplete", reason: "busy" }) },
+    enumerable: false,
+  });
+  await assert.rejects(
+    releaseObservedCleanup(incomplete),
+    /remains incomplete/u,
+  );
+  const throwing = {};
+  Object.defineProperty(throwing, "cleanup_owner", {
+    value: {
+      stop: async () => {
+        throw new Error("stop failed");
+      },
+    },
+    enumerable: false,
+  });
+  await assert.rejects(releaseObservedCleanup(throwing), /cleanup failed/u);
   process.stdout.write("benchmark self-test passed\n");
 }
 
