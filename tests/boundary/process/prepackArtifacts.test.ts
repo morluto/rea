@@ -51,7 +51,7 @@ it("rejects incomplete artifacts when repacking without source", async () => {
   expect(missingLauncher.stderr).toContain("rea.mjs");
 });
 
-it("prints the compiled version without importing the one-shot CLI", async () => {
+it("uses the compiled version only for an unqualified bare version request", async () => {
   const root = await createTestTempDirectory("rea-bare-version-");
   await mkdir(join(root, "scripts/lib"), { recursive: true });
   const runtime = join(root, "dist/cli-runtime");
@@ -80,12 +80,27 @@ it("prints the compiled version without importing the one-shot CLI", async () =>
   const env = { ...process.env };
   delete env.COMPLETE;
   delete env.REA_LOG_LEVEL;
-  const result = spawnSync(process.execPath, ["scripts/rea.mjs", "--version"], {
-    cwd: root,
-    encoding: "utf8",
-    env,
-  });
-  expect(result.status).toBe(0);
-  expect(result.stdout).toBe("1.2.3\n");
-  expect(result.stderr).toBe("");
+  const version = (extra: Record<string, string> = {}) => {
+    const result = spawnSync(
+      process.execPath,
+      ["scripts/rea.mjs", "--version"],
+      {
+        cwd: root,
+        encoding: "utf8",
+        env: { ...env, ...extra },
+      },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toBe("");
+    return result.stdout;
+  };
+  expect(version()).toBe("1.2.3\n");
+  await writeFile(
+    join(runtime, "cliOneShot.js"),
+    'export const runOneShotCli = () => process.stdout.write("one-shot\\n");',
+  );
+  expect(version({ COMPLETE: "bash" })).toBe("one-shot\n");
+  expect(version({ REA_LOG_LEVEL: "invalid" })).toBe("one-shot\n");
+  await rm(join(root, "dist/generatedPackageMetadata.js"));
+  expect(version()).toBe("one-shot\n");
 });
