@@ -488,6 +488,7 @@ test("admits explicit member counts without reading an invalid artifact.member_c
         bun: { module_count: 2 },
         dotnet_bundle: { entry_count: 2 },
         node_sea: { asset_count: 2 },
+        vpk: { entry_count: 2 },
         deno: { vfs_entries: 2 },
         zip: { member_count: 2 },
         ar: { header_count: 2 },

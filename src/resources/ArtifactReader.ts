@@ -233,6 +233,7 @@ export interface ArtifactReader {
     | "n64-rom"
     | "psx-exe"
     | "godot-pck"
+    | "vpk"
     | "unityfs"
     | "wxapkg"
     | "tar"

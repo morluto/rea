@@ -1,0 +1,175 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+import { readArtifactEntries } from "../../tests/fixtures/artifactEntries.js";
+import {
+  inventoryArtifact,
+  materializeArtifactInventory,
+  scanCanonicalArtifactInventory,
+} from "../../tests/fixtures/artifactInventory.js";
+import {
+  createTestTempDirectory,
+  createTestTempFile,
+} from "../../tests/fixtures/temporaryDirectory.js";
+import { DEFAULT_VPK_READER_LIMITS } from "../domain/artifactReaderLimits.js";
+import { VPK_FIXTURE_ENTRIES, vpk } from "../domain/vpk.fixture.js";
+import { VpkArtifactReader } from "./VpkArtifactReader.js";
+
+const LOCAL = VPK_FIXTURE_ENTRIES.filter(
+  (entry) => entry.archive === undefined,
+);
+
+const write = (bytes: Buffer): Promise<string> =>
+  createTestTempFile("rea-vpk-", "pak01_dir.vpk", bytes);
+
+describe("VPK reader", () => {
+  it("serves members stored in the tree, the data section or both", async () => {
+    const result = await readArtifactEntries(
+      new VpkArtifactReader(await write(vpk(LOCAL))),
+    );
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+    expect(
+      Object.fromEntries(
+        [...result.contents].map(([path, bytes]) => [
+          path,
+          bytes.toString("latin1"),
+        ]),
+      ),
+    ).toEqual({
+      "scripts/items/readme.txt": "embedded text",
+      "materials/wall.vmt": "LightmappedGeneric",
+      "materials/wall.vtf": "VTF\0pixels",
+      LICENSE: "MIT",
+    });
+  });
+
+  it("lists members of companion archives without claiming their bytes", async () => {
+    const graph = await inventoryArtifact(await write(vpk()));
+    expect(graph.manifest.root_format).toBe("vpk");
+    expect(graph.coverage.status).toBe("unknown");
+    const row = (path: string) =>
+      graph.occurrences.find((candidate) => candidate.logical_path === path);
+    expect(row(".")?.format_metadata).toMatchObject({
+      kind: "vpk",
+      format_version: 2,
+      entry_count: 5,
+      archive_entry_count: 1,
+      archive_indexes: [3],
+    });
+    expect(row("models/crate.mdl")).toMatchObject({
+      hash_status: "unavailable",
+      source_location: null,
+      declared_size: 104,
+      limitations: [expect.stringContaining("_003.vpk")],
+    });
+    expect(row("materials/wall.vtf")).toMatchObject({
+      hash_status: "verified",
+      source_location: { length: 4 },
+      limitations: [expect.stringContaining("preload")],
+    });
+  });
+
+  it("extracts a member joined from two ranges", async () => {
+    const path = await write(vpk());
+    const snapshot = await scanCanonicalArtifactInventory(path);
+    const output = join(await createTestTempDirectory("rea-vpk-out-"), "out");
+    await materializeArtifactInventory(
+      {
+        inputPath: path,
+        inputFormat: "vpk",
+        outputRoot: output,
+        occurrenceIds: snapshot.occurrences
+          .filter((entry) => entry.logical_path === "materials/wall.vtf")
+          .map((entry) => entry.occurrence_id),
+        environment: process.env,
+        integrityPolicy: "fail",
+      },
+      path,
+      snapshot,
+    );
+    expect(
+      (await readFile(join(output, "materials/wall.vtf"))).toString("latin1"),
+    ).toBe("VTF\0pixels");
+  });
+
+  it("keeps other members when one runs past the end of the file", async () => {
+    const image = vpk(
+      [
+        {
+          extension: "txt",
+          directory: " ",
+          name: "whole",
+          data: Buffer.from("ok"),
+        },
+        {
+          extension: "txt",
+          directory: " ",
+          name: "cut",
+          data: Buffer.from("gone"),
+        },
+      ],
+      { version: 1 },
+    );
+    const graph = await inventoryArtifact(
+      await write(image.subarray(0, image.length - 2)),
+    );
+    expect(
+      graph.occurrences
+        .filter((row) => row.logical_path !== ".")
+        .map((row) => [row.logical_path, row.hash_status]),
+    ).toEqual([
+      ["cut.txt", "unavailable"],
+      ["whole.txt", "verified"],
+    ]);
+    expect(graph.coverage.status).toBe("unknown");
+  });
+
+  it("reports size and tree disagreements", async () => {
+    const image = Buffer.concat([
+      vpk(LOCAL, { trailingTreeBytes: 5 }),
+      Buffer.from("x"),
+    ]);
+    const { coverage } = await readArtifactEntries(
+      new VpkArtifactReader(await write(image)),
+    );
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          expect.stringContaining(`the file has ${String(image.length)}`),
+          expect.stringContaining("The directory tree ends after"),
+        ],
+      },
+    ]);
+  });
+
+  it.each([
+    [
+      { ...DEFAULT_VPK_READER_LIMITS, tree_bytes: 16 },
+      undefined,
+      "artifact_limits.vpk.tree_bytes",
+    ],
+    [
+      { ...DEFAULT_VPK_READER_LIMITS, entry_count: 2 },
+      undefined,
+      "artifact_limits.vpk.entry_count",
+    ],
+    [DEFAULT_VPK_READER_LIMITS, 8, "artifact_limits.expanded_bytes"],
+  ] as const)(
+    "names the limit that refused the package",
+    async (limits, expanded, parameter) => {
+      await expect(
+        readArtifactEntries(
+          new VpkArtifactReader(
+            await write(vpk()),
+            undefined,
+            limits,
+            expanded,
+          ),
+        ),
+      ).rejects.toMatchObject({ reason: "limit", readerLimit: { parameter } });
+    },
+  );
+});

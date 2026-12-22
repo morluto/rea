@@ -270,6 +270,8 @@ const PATH_SCOPES = {
     "src/domain/n64Rom*.ts",
     "src/artifacts/PsxExeArtifactReader*.ts",
     "src/domain/psxExe*.ts",
+    "src/artifacts/VpkArtifactReader*.ts",
+    "src/domain/vpk*.ts",
     "src/artifacts/RomfsArtifactReader*.ts",
     "src/domain/firmware/romfs*.ts",
     "docs/guides/firmware/romfs-images.md",

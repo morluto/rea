@@ -1,4 +1,3 @@
-import { isAborted } from "../domain/analysisErrorCore.js";
 import type { Readable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 
@@ -52,18 +51,11 @@ import {
   ArtifactEntryContentUnavailable,
   artifactReaderLimitFailure,
   artifactParseFailure,
-  artifactReadCancelledBy,
   type ArtifactReaderFailure,
 } from "../resources/index.js";
-import {
-  createExactArtifactRead,
-  readArtifactFileBytes,
-} from "./ArtifactFileRange.js";
-import {
-  decodedArtifactMemberSource,
-  type ArtifactMemberLifecycle,
-  type DecodedMemberReadState,
-} from "./OwnedArtifactStream.js";
+import { createExactArtifactRead } from "./ArtifactFileRange.js";
+import type { ArtifactMemberLifecycle } from "./OwnedArtifactStream.js";
+import { separatedMemberSource } from "./separatedMemberSource.js";
 import {
   PositionalArtifactReader,
   type PositionalArtifactEntries,
@@ -141,45 +133,15 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
   ): Readable | undefined {
     const extents = separatedExtents.get(entry);
     if (extents === undefined) return undefined;
-    return decodedArtifactMemberSource(member, (onStateChange) =>
-      this.#readExtents(extents, carrier, member, onStateChange),
+    return separatedMemberSource(
+      "iso9660",
+      extents.map(({ dataOffset, dataLength }) => ({
+        offset: dataOffset,
+        length: dataLength,
+      })),
+      carrier,
+      member,
     );
-  }
-
-  async *#readExtents(
-    extents: readonly Iso9660Extent[],
-    { handle, initial }: StableRegularFileDescriptor,
-    { signal, cancellationFailure }: ArtifactMemberLifecycle,
-    onStateChange: (state: DecodedMemberReadState) => void,
-  ): AsyncIterable<Buffer> {
-    for (const extent of extents) {
-      const end = extent.dataOffset + extent.dataLength;
-      for (let offset = extent.dataOffset; offset < end;) {
-        const length = Math.min(64 * 1024, end - offset);
-        onStateChange("pending");
-        let chunk: Buffer;
-        try {
-          if (isAborted(signal)) throw cancellationFailure(signal.reason);
-          chunk = await readArtifactFileBytes(
-            "iso9660",
-            handle,
-            offset,
-            length,
-            initial.size,
-            signal,
-          );
-          onStateChange("idle");
-        } catch (cause: unknown) {
-          onStateChange("failed");
-          if (artifactReadCancelledBy(cause, signal))
-            throw cancellationFailure(signal.reason);
-          throw cause;
-        }
-        if (isAborted(signal)) throw cancellationFailure(signal.reason);
-        offset += chunk.length;
-        yield chunk;
-      }
-    }
   }
 
   protected override async prepareEntries(

@@ -44,6 +44,7 @@ import { hasGameBoyRomSignature } from "./gameBoyRomHeader.js";
 import { gbaRomRecognition } from "./gbaRomHeader.js";
 import { n64RomRecognition } from "./n64Rom.js";
 import { psxExeRecognition } from "./psxExe.js";
+import { hasVpkHeader } from "./vpk.js";
 import { hasLuaBytecodeHeader } from "./luaBytecode.js";
 import { hasNdsHeader } from "./ndsRom.js";
 import {
@@ -243,6 +244,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasGodotPckHeader(prefix) || endsInsideGodotPckMagic(prefix, fileSize)
       ? { state: "recognized", format: "godot-pck" }
       : undefined,
+  when("vpk", hasVpkHeader),
   ({ prefix, fileSize }) =>
     hasUnityFsHeader(prefix) ||
     (fileSize < UNITYFS_SIGNATURE.length && hasUnityFsHeaderPrefix(prefix))

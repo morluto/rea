@@ -31,6 +31,10 @@ import {
   psxExeMetadataSchema,
 } from "./formatMetadata/psxExeMetadata.js";
 import {
+  vpkEntryMetadataSchema,
+  vpkMetadataSchema,
+} from "./formatMetadata/vpkMetadata.js";
+import {
   macosPkgEntryMetadataSchema,
   macosPkgMetadataSchema,
 } from "./formatMetadata/macosPkgMetadata.js";
@@ -248,6 +252,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   n64RomEntryMetadataSchema,
   psxExeMetadataSchema,
   psxExeEntryMetadataSchema,
+  vpkMetadataSchema,
+  vpkEntryMetadataSchema,
 ]);
 export type ArtifactFormatMetadata = z.infer<
   typeof artifactFormatMetadataSchema
@@ -284,6 +290,8 @@ const declarationsByKind: {
     "Its fields come from the pack's own bytes, which content comparison covers.",
   "godot-pck-entry":
     "index and declared_offset are layout; flags and md5_status repeat occurrence facts; source_path spells Godot's lookup path in a version-dependent way. docs/godot-pck.md gives the evidence.",
+  vpk: "Its fields come from the package's own bytes, which content comparison covers.",
+  "vpk-entry": declaredFields("declared_crc32"),
   unityfs:
     "Its fields come from the bundle's own bytes, which content comparison covers.",
   "unityfs-entry": declaredFields("source_path", "flags"),

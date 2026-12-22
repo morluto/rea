@@ -1,0 +1,213 @@
+import type { Readable } from "node:stream";
+import { setImmediate } from "node:timers/promises";
+
+import {
+  DEFAULT_VPK_READER_LIMITS,
+  type VpkReaderLimits,
+} from "../domain/artifactReaderLimits.js";
+import { ParseFailureError } from "../domain/parseFailure.js";
+import {
+  VPK_FORMAT,
+  VPK_V2_HEADER_BYTES,
+  parseVpkHeader,
+  vpkEntries,
+  vpkSizeLimitation,
+  type VpkEntry,
+  type VpkRange,
+} from "../domain/vpk.js";
+import type { VpkMetadata } from "../domain/formatMetadata/vpkMetadata.js";
+import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
+import {
+  ArtifactEntryContentUnavailable,
+  artifactParseFailure,
+  artifactReaderLimitFailure,
+  type ArtifactEntry,
+  type ArtifactReaderFailure,
+} from "../resources/index.js";
+import { admitRepeatedStoredRanges } from "./artifactExpansionAdmission.js";
+import { createExactArtifactRead } from "./ArtifactFileRange.js";
+import type { ArtifactMemberLifecycle } from "./OwnedArtifactStream.js";
+import {
+  PositionalArtifactReader,
+  type PositionalArtifactEntries,
+} from "./PositionalArtifactReader.js";
+import { separatedMemberSource } from "./separatedMemberSource.js";
+
+type VpkArtifactEntry = ArtifactEntry & { readonly declaredSize: number };
+
+const SPLIT_LIMITATION =
+  "The member joins preload bytes in the directory tree with bytes in the data section; source_location covers only the preload bytes.";
+
+const companionName = (index: number): string =>
+  `_${String(index).padStart(3, "0")}.vpk`;
+
+export class VpkArtifactReader extends PositionalArtifactReader<
+  VpkMetadata,
+  VpkArtifactEntry
+> {
+  override readonly format = VPK_FORMAT;
+  readonly #unavailable = new Map<string, string>();
+  readonly #split = new Map<string, readonly VpkRange[]>();
+
+  constructor(
+    path: string,
+    admitted?: StableRegularFileDescriptor,
+    private readonly limits: VpkReaderLimits = DEFAULT_VPK_READER_LIMITS,
+    private readonly expandedBytes?: number,
+  ) {
+    super(path, "VPK", admitted);
+  }
+
+  protected override contentRefusal(
+    entry: VpkArtifactEntry,
+  ): ArtifactReaderFailure | undefined {
+    const limitation = this.#unavailable.get(entry.adapterKey);
+    return limitation === undefined
+      ? super.contentRefusal(entry)
+      : new ArtifactEntryContentUnavailable(
+          `VPK member bytes are not in this file: ${entry.path}`,
+          limitation,
+        );
+  }
+
+  protected override entrySource(
+    entry: VpkArtifactEntry,
+    carrier: StableRegularFileDescriptor,
+    member: ArtifactMemberLifecycle,
+  ): Readable | undefined {
+    const ranges = this.#split.get(entry.adapterKey);
+    return ranges === undefined
+      ? undefined
+      : separatedMemberSource(this.format, ranges, carrier, member);
+  }
+
+  protected override async prepareEntries(
+    signal?: AbortSignal,
+  ): Promise<PositionalArtifactEntries<VpkMetadata, VpkArtifactEntry>> {
+    this.#unavailable.clear();
+    this.#split.clear();
+    const { handle, initial } = await this.verifyCarrier(signal);
+    const fileSize = initial.size;
+    try {
+      const read = createExactArtifactRead(
+        this.format,
+        handle,
+        fileSize,
+        signal,
+      );
+      const header = parseVpkHeader(
+        await read(0, Math.min(fileSize, VPK_V2_HEADER_BYTES)),
+        fileSize,
+      );
+      if (header.treeBytes > this.limits.tree_bytes)
+        throw artifactReaderLimitFailure(
+          "artifact_limits.vpk.tree_bytes",
+          this.limits.tree_bytes,
+          "bytes",
+          header.treeBytes,
+          "memory",
+        );
+      const tree = await read(header.headerBytes, header.treeBytes);
+      const entries: VpkArtifactEntry[] = [];
+      const archives = new Set<number>();
+      let archiveEntries = 0;
+      const parsed = vpkEntries(tree, header);
+      let next = parsed.next();
+      for (; !next.done; next = parsed.next()) {
+        if (entries.length % 1024 === 0) {
+          await setImmediate();
+          this.assertOpen(signal);
+        }
+        if (entries.length >= this.limits.entry_count)
+          throw artifactReaderLimitFailure(
+            "artifact_limits.vpk.entry_count",
+            this.limits.entry_count,
+            "count",
+            entries.length + 1,
+            "memory",
+          );
+        const { metadata } = next.value;
+        if (metadata.storage === "archive" && metadata.archive_index !== null) {
+          archiveEntries += 1;
+          archives.add(metadata.archive_index);
+        }
+        entries.push(this.#entry(next.value, fileSize));
+      }
+      admitRepeatedStoredRanges(
+        entries.flatMap((entry) =>
+          this.#unavailable.has(entry.adapterKey) ? [] : [entry.declaredSize],
+        ),
+        fileSize,
+        this.expandedBytes,
+      );
+      const limitations = [
+        vpkSizeLimitation(header, fileSize),
+        next.value === header.treeBytes
+          ? undefined
+          : `The directory tree ends after ${String(next.value)} of its ${String(header.treeBytes)} declared bytes.`,
+        archiveEntries === 0
+          ? undefined
+          : `${String(archiveEntries)} of ${String(entries.length)} members store bytes in ${String(archives.size)} numbered companion archives, which are not opened.`,
+        this.#unavailable.size === archiveEntries
+          ? undefined
+          : `${String(this.#unavailable.size - archiveEntries)} members extend past the end of the file.`,
+      ].filter((limitation) => limitation !== undefined);
+      return {
+        entries,
+        coverage: {
+          status: limitations.length === 0 ? "complete" : "unknown",
+          limitations,
+        },
+        formatMetadata: {
+          kind: "vpk",
+          format_version: header.version,
+          file_bytes: fileSize,
+          header_bytes: header.headerBytes,
+          tree_bytes: header.treeBytes,
+          sections: header.sections,
+          entry_count: entries.length,
+          archive_entry_count: archiveEntries,
+          archive_indexes: [...archives].sort((left, right) => left - right),
+        },
+      };
+    } catch (cause: unknown) {
+      if (cause instanceof ParseFailureError)
+        throw artifactParseFailure(cause, signal);
+      throw cause;
+    }
+  }
+
+  #entry(
+    { path, bytes, ranges, metadata }: VpkEntry,
+    fileSize: number,
+  ): VpkArtifactEntry {
+    const adapterKey = `${this.format}:${String(metadata.index)}`;
+    const limitation =
+      ranges === null
+        ? `The member's data is in companion archive ${companionName(metadata.archive_index ?? 0)}, which is not opened; ${String(metadata.preload_bytes)} preload bytes are in this file.`
+        : ranges.some((range) => range.offset + range.length > fileSize)
+          ? "The member's data extends past the end of the file."
+          : undefined;
+    if (limitation !== undefined) this.#unavailable.set(adapterKey, limitation);
+    else if (ranges !== null && ranges.length > 1)
+      this.#split.set(adapterKey, ranges);
+    const first = limitation === undefined ? ranges?.[0] : undefined;
+    return {
+      path,
+      kind: "file",
+      declaredSize: bytes,
+      compressedSize: null,
+      executable: false,
+      encrypted: false,
+      byteOffset: first?.offset ?? null,
+      ...(this.#split.has(adapterKey) && first !== undefined
+        ? { byteLength: first.length }
+        : {}),
+      declaredIntegrity: null,
+      unpacked: false,
+      limitations: this.#split.has(adapterKey) ? [SPLIT_LIMITATION] : [],
+      adapterKey,
+      formatMetadata: metadata,
+    };
+  }
+}

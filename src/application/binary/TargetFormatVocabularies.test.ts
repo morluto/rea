@@ -110,6 +110,7 @@ const TARGETS: TargetFixtures = {
   "n64-rom": { ...archive, format: "n64-rom" },
   "psx-exe": { ...archive, format: "psx-exe" },
   "godot-pck": { ...archive, format: "godot-pck" },
+  vpk: { ...archive, format: "vpk" },
   unityfs: { ...archive, format: "unityfs" },
   wxapkg: { ...archive, format: "wxapkg" },
   tar: { ...archive, format: "tar" },
