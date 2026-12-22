@@ -15,10 +15,13 @@ const parse = (image: Buffer) => {
     header.headerBytes + header.treeBytes,
   );
   const entries: VpkEntry[] = [];
-  const parsed = vpkEntries(tree, header);
+  let pathBytes = 0;
+  const parsed = vpkEntries(tree, header, (bytes) => {
+    pathBytes += bytes;
+  });
   let next = parsed.next();
   for (; !next.done; next = parsed.next()) entries.push(next.value);
-  return { header, entries, consumed: next.value };
+  return { header, entries, consumed: next.value, pathBytes };
 };
 
 const recognize = (bytes: Buffer) =>
@@ -89,6 +92,19 @@ describe("VPK directory", () => {
   it("reads a space as an absent file name", () => {
     const { entries } = parse(one({ extension: "gitignore", name: " " }));
     expect(entries.map(({ path }) => path)).toEqual(["d/.gitignore"]);
+  });
+
+  it("charges the UTF-8 bytes of every full path", () => {
+    const { entries, pathBytes } = parse(
+      vpk([
+        ...VPK_FIXTURE_ENTRIES,
+        { extension: "txt", directory: "sprach/größe", name: "ä" },
+        { extension: "gitignore", directory: " ", name: " " },
+      ]),
+    );
+    expect(pathBytes).toBe(
+      entries.reduce((sum, { path }) => sum + Buffer.byteLength(path), 0),
+    );
   });
 
   it("refuses an entry with neither name nor extension", () => {

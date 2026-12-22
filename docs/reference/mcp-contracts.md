@@ -2553,7 +2553,7 @@ ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
 (`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), SWF binary data (`swf-binary-data`), Unix ar members (`ar-entry`),
 .NET resource set entries (`dotnet-resources-entry`), .NET assembly manifest resources (`dotnet-assembly-resource`),
 MetaTrader program resources (`mql-program-entry`), Lua bytecode prototypes
-(`lua-bytecode-entry`), Amiga Hunk entries (`amiga-hunk-entry`) and tar members (`tar-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;
+(`lua-bytecode-entry`), Amiga Hunk entries (`amiga-hunk-entry`), Valve VPK members (`vpk-entry`) and tar members (`tar-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;
 each format's guide names the compared fields. Two JARs compare the stored
 UTF-8 lookup name (`stored_name`), even if ZIP display names agree. An
 undecodable name stays unknown. The JAR root records

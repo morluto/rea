@@ -38,13 +38,17 @@ inventoried as an unknown file.
 `artifact_limits.vpk.tree_bytes` (default 64 MiB) bounds the directory tree
 before it is read. `artifact_limits.vpk.entry_count` (default 100000) bounds
 listed members and follows the `artifact.member_count` setting when omitted.
+`artifact_limits.vpk.path_bytes` (default 64 MiB) bounds the UTF-8 bytes of all
+full member paths. The tree stores a directory name once, but each member's path
+repeats it, so a small tree can expand to far more path text.
 Members stored in this file count toward `artifact_limits.expanded_bytes`.
 
 ## Limitations
 
 - Declared CRC32 values and the version 2 MD5 and signature sections are not
   checked.
-- A member that extends past the end of the file is listed without bytes.
+- A member that extends past the end of the file, or past the data section a
+  version 2 header declares, is listed without bytes.
 - A version 2 size that disagrees with the file, or a tree that ends before its
   declared size, is reported as a limitation.
 - Maps, materials, models and compiled resources inside a package are not

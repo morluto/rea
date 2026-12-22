@@ -126,6 +126,71 @@ describe("VPK reader", () => {
     expect(graph.coverage.status).toBe("unknown");
   });
 
+  it("does not serve bytes past the declared data section", async () => {
+    const image = vpk(
+      [
+        {
+          extension: "txt",
+          directory: " ",
+          name: "whole",
+          data: Buffer.from("data"),
+        },
+        {
+          extension: "txt",
+          directory: " ",
+          name: "past",
+          preload: Buffer.from("pre"),
+          data: Buffer.from("tail"),
+          dataOffset: 6,
+        },
+      ],
+      { version: 2 },
+    );
+    const graph = await inventoryArtifact(await write(image));
+    expect(
+      graph.occurrences
+        .filter((row) => row.logical_path !== ".")
+        .map((row) => [row.logical_path, row.hash_status, row.limitations]),
+    ).toEqual([
+      [
+        "past.txt",
+        "unavailable",
+        [
+          expect.stringContaining(
+            "ends at byte 10 of a data section the header declares as 8 bytes",
+          ),
+        ],
+      ],
+      ["whole.txt", "verified", []],
+    ]);
+    expect(graph.coverage.status).toBe("unknown");
+    expect(graph.limitations).toContainEqual(
+      expect.stringContaining(
+        "1 members extend past the end of the data section or the file.",
+      ),
+    );
+  });
+
+  it("refuses a small tree whose shared directory expands past the path limit", async () => {
+    const image = vpk(
+      Array.from({ length: 2000 }, (_, index) => ({
+        extension: "txt",
+        directory: "d".repeat(64 * 1024),
+        name: String(index),
+      })),
+    );
+    expect(image.length).toBeLessThan(200 * 1024);
+    await expect(
+      readArtifactEntries(new VpkArtifactReader(await write(image))),
+    ).rejects.toMatchObject({
+      reason: "limit",
+      readerLimit: {
+        parameter: "artifact_limits.vpk.path_bytes",
+        effective_value: DEFAULT_VPK_READER_LIMITS.path_bytes,
+      },
+    });
+  });
+
   it("reports size and tree disagreements", async () => {
     const image = Buffer.concat([
       vpk(LOCAL, { trailingTreeBytes: 5 }),
@@ -155,6 +220,11 @@ describe("VPK reader", () => {
       { ...DEFAULT_VPK_READER_LIMITS, entry_count: 2 },
       undefined,
       "artifact_limits.vpk.entry_count",
+    ],
+    [
+      { ...DEFAULT_VPK_READER_LIMITS, path_bytes: 30 },
+      undefined,
+      "artifact_limits.vpk.path_bytes",
     ],
     [DEFAULT_VPK_READER_LIMITS, 8, "artifact_limits.expanded_bytes"],
   ] as const)(

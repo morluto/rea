@@ -90,10 +90,12 @@ export type GodotReaderLimits = z.output<typeof godotReaderLimitsSchema>;
 export const DEFAULT_VPK_READER_LIMITS = {
   tree_bytes: 64 * 1024 * 1024,
   entry_count: DEFAULT_ARTIFACT_MEMBER_COUNT,
+  path_bytes: 64 * 1024 * 1024,
 };
 export const vpkReaderLimitsSchema = z.strictObject({
   tree_bytes: representedBytes,
   entry_count: count,
+  path_bytes: bytes,
 });
 export type VpkReaderLimits = z.output<typeof vpkReaderLimitsSchema>;
 
@@ -370,10 +372,11 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .strictObject({
       tree_bytes: vpkReaderLimitsSchema.shape.tree_bytes.exactOptional(),
       entry_count: vpkReaderLimitsSchema.shape.entry_count.exactOptional(),
+      path_bytes: vpkReaderLimitsSchema.shape.path_bytes.exactOptional(),
     })
     .exactOptional()
     .describe(
-      `Valve VPK admission; omitted fields use ${JSON.stringify(DEFAULT_VPK_READER_LIMITS)}. Tree bytes bound the directory tree before it is read; the entry count bounds listed members.`,
+      `Valve VPK admission; omitted fields use ${JSON.stringify(DEFAULT_VPK_READER_LIMITS)}. Tree bytes bound the directory tree before it is read; the entry count bounds listed members; path bytes bound the full member paths, which repeat shared directory names, before they are built.`,
     ),
   android_vbmeta: z
     .strictObject({

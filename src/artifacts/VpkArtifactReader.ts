@@ -5,14 +5,17 @@ import {
   DEFAULT_VPK_READER_LIMITS,
   type VpkReaderLimits,
 } from "../domain/artifactReaderLimits.js";
+import { Budget } from "../domain/budget.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import {
   VPK_FORMAT,
   VPK_V2_HEADER_BYTES,
   parseVpkHeader,
+  vpkDataLimitation,
   vpkEntries,
   vpkSizeLimitation,
   type VpkEntry,
+  type VpkHeader,
   type VpkRange,
 } from "../domain/vpk.js";
 import type { VpkMetadata } from "../domain/formatMetadata/vpkMetadata.js";
@@ -111,7 +114,18 @@ export class VpkArtifactReader extends PositionalArtifactReader<
       const entries: VpkArtifactEntry[] = [];
       const archives = new Set<number>();
       let archiveEntries = 0;
-      const parsed = vpkEntries(tree, header);
+      const pathBytes = new Budget(this.limits.path_bytes);
+      const parsed = vpkEntries(tree, header, (bytes) => {
+        pathBytes.charge(bytes, () =>
+          artifactReaderLimitFailure(
+            "artifact_limits.vpk.path_bytes",
+            this.limits.path_bytes,
+            "bytes",
+            pathBytes.used + bytes,
+            "memory",
+          ),
+        );
+      });
       let next = parsed.next();
       for (; !next.done; next = parsed.next()) {
         if (entries.length % 1024 === 0) {
@@ -131,7 +145,7 @@ export class VpkArtifactReader extends PositionalArtifactReader<
           archiveEntries += 1;
           archives.add(metadata.archive_index);
         }
-        entries.push(this.#entry(next.value, fileSize));
+        entries.push(this.#entry(next.value, header, fileSize));
       }
       admitRepeatedStoredRanges(
         entries.flatMap((entry) =>
@@ -150,7 +164,7 @@ export class VpkArtifactReader extends PositionalArtifactReader<
           : `${String(archiveEntries)} of ${String(entries.length)} members store bytes in ${String(archives.size)} numbered companion archives, which are not opened.`,
         this.#unavailable.size === archiveEntries
           ? undefined
-          : `${String(this.#unavailable.size - archiveEntries)} members extend past the end of the file.`,
+          : `${String(this.#unavailable.size - archiveEntries)} members extend past the end of the data section or the file.`,
       ].filter((limitation) => limitation !== undefined);
       return {
         entries,
@@ -178,16 +192,16 @@ export class VpkArtifactReader extends PositionalArtifactReader<
   }
 
   #entry(
-    { path, bytes, ranges, metadata }: VpkEntry,
+    entry: VpkEntry,
+    header: VpkHeader,
     fileSize: number,
   ): VpkArtifactEntry {
+    const { path, bytes, ranges, metadata } = entry;
     const adapterKey = `${this.format}:${String(metadata.index)}`;
     const limitation =
       ranges === null
         ? `The member's data is in companion archive ${companionName(metadata.archive_index ?? 0)}, which is not opened; ${String(metadata.preload_bytes)} preload bytes are in this file.`
-        : ranges.some((range) => range.offset + range.length > fileSize)
-          ? "The member's data extends past the end of the file."
-          : undefined;
+        : vpkDataLimitation(entry, header, fileSize);
     if (limitation !== undefined) this.#unavailable.set(adapterKey, limitation);
     else if (ranges !== null && ranges.length > 1)
       this.#split.set(adapterKey, ranges);

@@ -118,6 +118,24 @@ export const vpkSizeLimitation = (
     : `The version 2 header declares ${String(declared)} bytes; the file has ${String(fileSize)}.`;
 };
 
+export const vpkDataLimitation = (
+  { ranges, metadata }: Pick<VpkEntry, "ranges" | "metadata">,
+  { sections }: VpkHeader,
+  fileSize: number,
+): string | undefined => {
+  if (ranges === null) return undefined;
+  const end = metadata.data_offset + metadata.data_bytes;
+  if (
+    metadata.data_bytes > 0 &&
+    sections !== null &&
+    end > sections.file_data_bytes
+  )
+    return `The member's data ends at byte ${String(end)} of a data section the header declares as ${String(sections.file_data_bytes)} bytes.`;
+  return ranges.some((range) => range.offset + range.length > fileSize)
+    ? "The member's data extends past the end of the file."
+    : undefined;
+};
+
 export interface VpkRange {
   readonly offset: number;
   readonly length: number;
@@ -133,11 +151,14 @@ export interface VpkEntry {
 export const vpkEntries = function* (
   tree: Uint8Array,
   header: VpkHeader,
+  admitPath: (bytes: number) => void,
 ): Generator<VpkEntry, number> {
   const reader = readerOf(tree);
   const base = header.headerBytes;
   let cursor = 0;
-  const text = (field: string): string => {
+  const text = (
+    field: string,
+  ): { readonly value: string; readonly bytes: number } => {
     const end = tree.indexOf(0, cursor);
     if (end < 0)
       throw malformedInput(
@@ -152,20 +173,21 @@ export const vpkEntries = function* (
         `The ${field} at offset ${hex(base + cursor)} is not UTF-8.`,
         { offset: base + cursor, field },
       );
+    const bytes = end - cursor;
     cursor = end + 1;
-    return value;
+    return { value, bytes };
   };
   let index = 0;
   for (;;) {
     const extension = text("extension");
-    if (extension === "") return cursor;
+    if (extension.value === "") return cursor;
     for (;;) {
       const directory = text("directory");
-      if (directory === "") break;
+      if (directory.value === "") break;
       for (;;) {
         const nameOffset = base + cursor;
         const name = text("file name");
-        if (name === "") break;
+        if (name.value === "") break;
         if (tree.length - cursor < VPK_ENTRY_BYTES)
           throw malformedInput(
             VPK_FORMAT,
@@ -192,7 +214,15 @@ export const vpkEntries = function* (
           );
         const preload = { offset: base + cursor, length: preloadBytes };
         cursor += preloadBytes;
-        const file = `${name === VPK_ABSENT_NAME ? "" : name}${extension === VPK_ABSENT_NAME ? "" : `.${extension}`}`;
+        const named = name.value !== VPK_ABSENT_NAME;
+        const extended = extension.value !== VPK_ABSENT_NAME;
+        const nested = directory.value !== VPK_ABSENT_NAME;
+        admitPath(
+          (named ? name.bytes : 0) +
+            (extended ? extension.bytes + 1 : 0) +
+            (nested ? directory.bytes + 1 : 0),
+        );
+        const file = `${named ? name.value : ""}${extended ? `.${extension.value}` : ""}`;
         if (file === "")
           throw malformedInput(
             VPK_FORMAT,
@@ -213,7 +243,7 @@ export const vpkEntries = function* (
                 ? "data-section"
                 : "tree-and-data-section";
         yield {
-          path: directory === VPK_ABSENT_NAME ? file : `${directory}/${file}`,
+          path: nested ? `${directory.value}/${file}` : file,
           bytes: preloadBytes + dataBytes,
           ranges:
             storage === "archive"
