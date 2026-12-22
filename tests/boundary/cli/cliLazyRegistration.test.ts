@@ -294,7 +294,8 @@ const llmsCommandRows = (stdout: string): readonly string[] =>
   stdout.split("\n").filter((line) => line.startsWith("| `rea "));
 
 const assertRootIndex = (stdout: string): void => {
-  expect(llmsCommandRows(stdout).length).toBeGreaterThan(1);
+  expect(stdout).toContain("`rea inspect-keyed-archive <path> [archive]`");
+  expect(stdout).toContain("`rea demangle-swift <path> <symbols...>`");
 };
 
 const LAZY_DISCOVERY_CASES: readonly LazyDiscoveryCase[] = [
@@ -367,11 +368,6 @@ const COMPLETE_CLI_DISCOVERY_CASES: readonly LazyDiscoveryCase[] = [
   {
     label: "MCP --llms",
     arguments: ["mcp", "--llms"],
-    assertOutput: assertRootIndex,
-  },
-  {
-    label: "root --llms",
-    arguments: ["--llms"],
     assertOutput: assertRootIndex,
   },
   {
@@ -490,15 +486,30 @@ describe("lazy CLI discovery", () => {
   );
 
   processTest.for([
-    { label: "bare rea", args: [] },
-    { label: "--help", args: ["--help"] },
-    { label: "-h", args: ["-h"] },
+    { label: "bare rea", args: [], assertOutput: assertRootHelp },
+    { label: "--help", args: ["--help"], assertOutput: assertRootHelp },
+    { label: "-h", args: ["-h"], assertOutput: assertRootHelp },
+    { label: "--llms", args: ["--llms"], assertOutput: assertRootIndex },
+    {
+      label: "index token count",
+      args: ["--token-count", "--llms"],
+      assertOutput: (stdout: string) => {
+        expect(stdout).toMatch(/^[1-9]\d*\n$/);
+      },
+    },
+    {
+      label: "index token window",
+      args: ["--llms", "--token-offset", "20", "--token-limit=40"],
+      assertOutput: (stdout: string) => {
+        expect(stdout).toContain("[truncated: showing tokens 20–60 of ");
+      },
+    },
   ])(
     "uses recorded rows for $label and falls back to the full CLI when absent",
-    async ({ args }, { processes }) => {
+    async ({ args, assertOutput }, { processes }) => {
       const home = await createTestTempDirectory("rea-root-help-");
       const expected = await serveInProcessCli(createCli(ENVIRONMENT), args);
-      assertRootHelp(expected.stdout);
+      assertOutput(expected.stdout);
       const run = (recording?: Readonly<Record<string, string>>) =>
         runMonitoredDiscoveryCli(processes, args, {
           home,

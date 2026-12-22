@@ -1,5 +1,6 @@
 export interface RecordedCliRootCommand {
   readonly name: string;
+  readonly positionalArguments?: string | undefined;
   readonly description?: string | undefined;
 }
 

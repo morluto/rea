@@ -24,6 +24,7 @@ import {
   commandSchemaDocument,
   formatLlmsFull,
   formatLlmsIndex,
+  llmsIndexCommand,
   llmsManifest,
 } from "./commandManifests.js";
 import { cliCommands, type CliCommandEntry } from "./commandRegistry.js";
@@ -84,7 +85,7 @@ const completionsHint = (name: string): string => {
     .join("\n")}`;
 };
 
-export const rootHelpCommands = (cli: CliInstance): readonly HelpCommandRow[] =>
+const rootHelpCommands = (cli: CliInstance): readonly HelpCommandRow[] =>
   cliCommands(cli).map(({ name, definition }) => ({
     name,
     description: definition.description,
@@ -93,12 +94,29 @@ export const rootHelpCommands = (cli: CliInstance): readonly HelpCommandRow[] =>
 const rootPage = (cli: CliInstance): string =>
   formatRootHelp(cli.name, rootHelpCommands(cli));
 
-export const recordedRootHelp = (): string | undefined => {
+export const recordedRootPage = (
+  global: CliGlobalArguments,
+  stdoutIsTerminal: boolean,
+): string | undefined => {
   const commands = recordedCliRootCommands();
-  return commands === undefined
-    ? undefined
-    : formatRootHelp(PRODUCT_IDENTITY.cliBinary, commands) + "\n";
+  if (commands === undefined) return undefined;
+  const name = PRODUCT_IDENTITY.cliBinary;
+  const page = global.flags.has("--llms")
+    ? markupAnswer(
+        formatLlmsIndex(
+          name,
+          commands.toSorted(byCommandName),
+          CLI_DESCRIPTION,
+        ),
+      )
+    : answer(formatRootHelp(name, commands));
+  return presentDiscoveryAnswer(page, global, stdoutIsTerminal);
 };
+
+const byCommandName = (
+  left: { readonly name: string },
+  right: { readonly name: string },
+): number => left.name.localeCompare(right.name);
 
 const formatRootHelp = (
   name: string,
@@ -107,9 +125,7 @@ const formatRootHelp = (
   formatCommandListHelp(name, {
     version: PRODUCT_IDENTITY.packageVersion,
     description: CLI_DESCRIPTION,
-    commands: commands.toSorted((left, right) =>
-      left.name.localeCompare(right.name),
-    ),
+    commands: commands.toSorted(byCommandName),
     globalOptions: {
       ...commandGlobalOptions,
       root: {
@@ -213,9 +229,7 @@ const presentDiscoveryAnswer = (
 };
 
 const sortedCommands = (cli: CliInstance): readonly CliCommandEntry[] =>
-  [...cliCommands(cli)].sort((left, right) =>
-    left.name.localeCompare(right.name),
-  );
+  cliCommands(cli).toSorted(byCommandName);
 
 const llmsAnswer = (
   cli: CliInstance,
@@ -233,7 +247,11 @@ const llmsAnswer = (
     return markupAnswer(
       full
         ? formatLlmsFull(cli.name, commands)
-        : formatLlmsIndex(cli.name, commands, CLI_DESCRIPTION),
+        : formatLlmsIndex(
+            cli.name,
+            commands.map(llmsIndexCommand),
+            CLI_DESCRIPTION,
+          ),
     );
   return documentAnswer(
     llmsManifest(commands, CLI_CUSTOM_GLOBAL_OPTIONS, full),
