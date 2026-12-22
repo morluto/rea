@@ -1991,6 +1991,7 @@
 * **ci:** give the Windows application typecheck four CPUs ([#20640](https://github.com/morluto/rea/issues/20640)) ([49a9f0a](https://github.com/morluto/rea/commit/49a9f0ac201e35fa95264fc425f3e8299709c794))
 * **ci:** hash the update fixture archive once per verification ([#21648](https://github.com/morluto/rea/issues/21648)) ([5b475fd](https://github.com/morluto/rea/commit/5b475fdabe452afb633b74165ce2b5f34f84dd8e))
 * **ci:** index workflow runs before classifying PR health ([#20854](https://github.com/morluto/rea/issues/20854)) ([fe91ec5](https://github.com/morluto/rea/commit/fe91ec5c94bdd74b66f787316d7410dfdf179fca))
+* **ci:** leave V8 builder caches out of coverage shards ([#23377](https://github.com/morluto/rea/issues/23377)) ([6ddf47f](https://github.com/morluto/rea/commit/6ddf47fbb53cb9981363c69495dba2d2c8ef478a))
 * **ci:** merge coverage maps one shard at a time ([#23312](https://github.com/morluto/rea/issues/23312)) ([16bf4e5](https://github.com/morluto/rea/commit/16bf4e54ea05f5d04e5789b5029df99969a0c2f7))
 * **ci:** merge portable test reports on Linux ARM64 ([#20170](https://github.com/morluto/rea/issues/20170)) ([657c664](https://github.com/morluto/rea/commit/657c664d366e1ac13b61a5d45832237bac626ca8))
 * **ci:** name the local tarball during package rehearsal ([#23371](https://github.com/morluto/rea/issues/23371)) ([2bc272c](https://github.com/morluto/rea/commit/2bc272c2baf83bf3777f3c78a2a3fd8e664d2507))
