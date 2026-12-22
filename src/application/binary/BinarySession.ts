@@ -1032,7 +1032,8 @@ export class BinarySession
       !closed.ok &&
       retry !== undefined &&
       closed.error.cleanupIncomplete &&
-      this.#retainsCloseCleanup()
+      this.#retainsCloseCleanup() &&
+      (this.#pendingCleanup?.run.client.unsavedCloseReport?.() ?? null) === null
     ) {
       closed.error.bindCleanupRetry(retry);
       this.#lastCloseCleanupFailure = closed.error;
@@ -1314,6 +1315,7 @@ export class BinarySession
       router: this.#providerRouter,
       runtimeUnavailability: this.#runtimeAvailability.entries,
       runId: run?.runId,
+      sessionResets: client?.sessionResets?.() ?? [],
       runtimeLineageSnapshots: client?.runtimeLineageSnapshots?.() ?? [],
       requestActivitySnapshots: client?.requestActivitySnapshots?.() ?? [],
       providerOperationHealth: client?.operationHealthSnapshot?.() ?? null,

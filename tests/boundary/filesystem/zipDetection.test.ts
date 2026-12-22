@@ -356,13 +356,30 @@ describe("DEX-bearing ZIP package admission", () => {
   };
 
   it.each([
-    { name: "scrcpy-server", entries: ["classes.dex"] },
-    { name: "server.zip", entries: ["classes2.dex", "readme.txt"] },
-    { name: "runtime.jar", entries: ["AndroidManifest.xml"] },
-    { name: "payload.apex", entries: ["classes.dex", "AndroidManifest.xml"] },
+    { name: "scrcpy-server", entries: ["classes.dex"], inventoryFormat: "zip" },
+    {
+      name: "dex.aar",
+      entries: ["AndroidManifest.xml", "classes2.dex"],
+      inventoryFormat: "zip",
+    },
+    {
+      name: "server.zip",
+      entries: ["classes2.dex", "readme.txt"],
+      inventoryFormat: "zip",
+    },
+    {
+      name: "runtime.jar",
+      entries: ["AndroidManifest.xml"],
+      inventoryFormat: "jar",
+    },
+    {
+      name: "payload.apex",
+      entries: ["classes.dex", "AndroidManifest.xml"],
+      inventoryFormat: "zip",
+    },
   ])(
     "admits $name as an APK from root central-directory entries",
-    async ({ name, entries }) => {
+    async ({ name, entries, inventoryFormat }) => {
       const root = await createTestTempDirectory("rea-dex-zip-admit-");
       const path = join(root, name);
       await writeFile(path, await dexZip(entries));
@@ -370,7 +387,7 @@ describe("DEX-bearing ZIP package admission", () => {
         ok: true,
         value: { kind: "archive", format: "apk" },
       });
-      expect(await fixtureFileFormat(path)).toBe("zip");
+      expect(await fixtureFileFormat(path)).toBe(inventoryFormat);
     },
   );
 
@@ -455,6 +472,8 @@ describe("DEX-bearing ZIP package admission", () => {
       entries: ["src/classes.dex", "lib/AndroidManifest.xml"],
     },
     { name: "bundle.aab", entries: ["classes.dex", "AndroidManifest.xml"] },
+    { name: "library.aar", entries: ["AndroidManifest.xml", "classes.jar"] },
+    { name: "resources.AAR", entries: ["AndroidManifest.xml"] },
     { name: "App.ipa", entries: ["classes.dex"] },
   ])("keeps $name out of the APK family", async ({ name, entries }) => {
     const root = await createTestTempDirectory("rea-dex-zip-reject-");
@@ -545,6 +564,30 @@ describe("raw disk image signatures", () => {
     );
   };
 
+  it("reports a GPT header cut after its signature as truncated", async () => {
+    const root = await createTestTempDirectory("rea-raw-dmg-gpt-truncated-");
+    const path = join(root, "cut.dmg");
+    await writeFile(
+      path,
+      rawImage((bytes) => bytes.write("EFI PART", 512, "ascii"), 512 + 8),
+    );
+    await expect(inventoryArtifact(path)).rejects.toMatchObject({
+      reason: "truncated",
+      message: expect.stringContaining("GPT header requires 92 bytes"),
+      parseFailure: {
+        kind: "truncated",
+        format: "dmg",
+        extent: { availableBytes: 8, requiredBytes: 92 },
+      },
+    });
+    await expect(parseBinaryTarget(path)).resolves.toMatchObject({
+      ok: false,
+      error: {
+        reason: "truncated GPT header: 8 bytes available, at least 92 required",
+      },
+    });
+  });
+
   it.each([
     {
       layout: "a GUID partition table without a protective MBR",
@@ -621,8 +664,8 @@ describe("raw disk image signatures", () => {
       bytes: rawImage((bytes) => volumeHeader(bytes, "H+", 5)),
     },
     {
-      blob: "an HFS+ signature cut off before its version",
-      bytes: rawImage((bytes) => bytes.write("H+", 1024, "ascii"), 1026),
+      blob: "only the first byte of an HFS signature",
+      bytes: rawImage((bytes) => bytes.write("H", 1024, "ascii"), 1025),
     },
     {
       blob: "text",

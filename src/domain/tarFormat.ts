@@ -186,19 +186,24 @@ export const hasTarHeader = (prefix: Uint8Array): boolean =>
   prefix.length >= TAR_BLOCK_BYTES &&
   parseTarHeaderBlock(prefix.subarray(0, TAR_BLOCK_BYTES)).state === "header";
 
+const GZIP_RESERVED_HEADER_FLAGS = 0xe0;
 const GZIP_TAR_PROBE_INPUT_BYTES = 2048;
 const GZIP_TAR_PROBE_OUTPUT_BYTES = 4 * 1024 * 1024;
 
 // Keep the same ceiling as a member with a maximal RFC 1952 XLEN.
 const MAX_GZIP_TAR_PROBE_BYTES = 12 + 0xffff + GZIP_TAR_PROBE_INPUT_BYTES;
 
-/**
- * Bytes of an RFC 1952 member header, including FEXTRA, FNAME, FCOMMENT and
- * FHCRC, or `undefined` when the prefix ends inside it.
- */
-const gzipHeaderBytes = (prefix: Uint8Array): number | undefined => {
-  if (prefix.length < 10) return undefined;
+const gzipMemberFlags = (prefix: Uint8Array): number | undefined => {
+  if (prefix.length < 10 || !hasGzipMagic(prefix)) return undefined;
   const flags = prefix[3]!;
+  return (flags & GZIP_RESERVED_HEADER_FLAGS) === 0 ? flags : undefined;
+};
+
+const gzipHeaderBytes = (
+  prefix: Uint8Array,
+  flags = gzipMemberFlags(prefix),
+): number | undefined => {
+  if (flags === undefined) return undefined;
   let at = 10;
   if ((flags & 0x4) !== 0) {
     if (prefix.length < at + 2) return undefined;
@@ -216,10 +221,11 @@ const gzipHeaderBytes = (prefix: Uint8Array): number | undefined => {
 
 /** Grow the probe only when optional RFC 1952 framing needs more bytes. */
 export const gzipTarProbePrefixBytes = (prefix: Uint8Array): number => {
-  if (prefix.length < 12 || !hasGzipMagic(prefix)) return 0;
-  const flags = prefix[3]!;
+  if (prefix.length < 12) return 0;
+  const flags = gzipMemberFlags(prefix);
+  if (flags === undefined) return 0;
   if ((flags & 0x18) !== 0) {
-    const header = gzipHeaderBytes(prefix);
+    const header = gzipHeaderBytes(prefix, flags);
     return header === undefined
       ? MAX_GZIP_TAR_PROBE_BYTES
       : Math.min(header + GZIP_TAR_PROBE_INPUT_BYTES, MAX_GZIP_TAR_PROBE_BYTES);
@@ -232,7 +238,6 @@ export const gzipTarProbePrefixBytes = (prefix: Uint8Array): number => {
 const GZIP_MEMBER_TRAILER_BYTES = 8;
 
 export const hasGzipTarPrefix = (prefix: Uint8Array): boolean => {
-  if (!hasGzipMagic(prefix)) return false;
   try {
     const first = gzipHeaderBytes(prefix);
     if (first === undefined) return false;
@@ -253,7 +258,6 @@ export const hasGzipTarPrefix = (prefix: Uint8Array): boolean => {
       produced += buffer.length;
       if (engine.bytesWritten >= data.length) break;
       offset += header + engine.bytesWritten + GZIP_MEMBER_TRAILER_BYTES;
-      if (!hasGzipMagic(window.subarray(offset))) break;
     }
     return hasTarHeader(Buffer.concat(inflated, produced));
   } catch {
@@ -380,7 +384,7 @@ export const parsePaxRecords = (
     records.set(keyword, text);
     if (utf8) latin1.delete(keyword);
     else latin1.add(keyword);
-    binary ||= keyword === "hdrcharset" && text === "BINARY";
+    if (keyword === "hdrcharset") binary = text === "BINARY";
   });
   if (error !== undefined) return { reason: error.reason };
   if (invalidValue) return { reason: "pax record value is not UTF-8" };

@@ -57,6 +57,19 @@ it.each([
   "rows.filter(<T extends { name: string }>({ name }: T): boolean => name === wanted).at(0)",
   "rows.filter((row): boolean => row.name === wanted).at(0)",
   "rows.filter(({ name }): name is string => name === wanted)[0]",
+  "rows.find((row) => { return row.name === wanted; })",
+  "rows.filter((row): row is Row => { return row.name === wanted; }).at(0)",
+  "rows.filter(({ type }) => { return type === wanted; }).shift()",
+  "rows.find((row) => row.name! === wanted)",
+  "rows.find((row) => wanted === row.name!)",
+  "rows.find((row) => row!.name === wanted)",
+  "rows.find((row) => row?.name! === wanted)",
+  "rows.filter(({ type }) => type! === wanted).at(0)",
+  "Object.entries(LIMIT_CONTROLS).find(([name]) => name === boundary)?.[1] ?? []",
+  "rows.find(([name]) => name === wanted)",
+  "rows.find(([name]) => wanted === name)",
+  "rows.filter(([tag]) => tag === wanted)[0]",
+  "rows.filter(([type]) => wanted === type).at(0)",
 ])("counts the first-match lookup %j", (source) => {
   expect(countKeyedFirstMatches(source)).toBe(1);
 });
@@ -93,6 +106,18 @@ it.each([
   "rows.filter((row) => row?.name === wanted).at(-1)",
   "rows.find((row): boolean => row.name !== wanted)",
   "rows.filter((row): boolean => row.name === wanted)",
+  "rows.find((row) => { return row.valid; })",
+  "rows.filter((row) => { return row.name === wanted; })",
+  "rows.find((row) => { return\nrow.name === wanted; })",
+  "rows.find((row) => { row.name === wanted; })",
+  "rows.find((row) => row.name! !== wanted)",
+  "rows.find((row) => row.name! == wanted)",
+  "rows.find((row) => row.valid! === wanted)",
+  "rows.find(([name]) => name !== wanted)",
+  "rows.find(([name]) => value === wanted)",
+  "rows.find(([name]) => wanted === name.length)",
+  "rows.find(([label]) => label === wanted)",
+  "rows.find(([...name]) => name === wanted)",
 ])("does not count %j", (source) => {
   expect(countKeyedFirstMatches(source)).toBe(0);
 });

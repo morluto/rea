@@ -123,7 +123,7 @@ describe("call graph and call path selector errors over MCP", () => {
           return err(
             projectSessionError(
               "procedure_address",
-              new GhidraSessionError(
+              GhidraSessionError.create(
                 "remote",
                 `Unknown Ghidra procedure name or address: ${selector}`,
                 { remote_code: "procedure_not_found" },

@@ -398,6 +398,17 @@ export const walkTar = async (
       }
       const dataOffset = stream.position;
       if (extension) {
+        if (
+          (typeflag === TAR_TYPEFLAGS.paxLocal && local !== undefined) ||
+          (typeflag === TAR_TYPEFLAGS.gnuLongName && longName !== undefined) ||
+          (typeflag === TAR_TYPEFLAGS.gnuLongLink && longLink !== undefined)
+        ) {
+          stopMalformedMember(
+            headerOffset,
+            "per-file extension follows another of the same type before its member",
+          );
+          break;
+        }
         if (declaredSize > BigInt(limits.extended_header_bytes))
           throw extendedHeaderLimit(limits, declaredSize);
         const data = await stream.read(size, signal);
@@ -447,7 +458,6 @@ export const walkTar = async (
               globalLinkIsLatin1 = pax.latin1.includes("linkpath");
             limitations.push(...latin1);
           } else {
-            retained.refund(chargedLocalLimitations);
             chargedLocalLimitations = latin1Bytes;
             local = pax.records;
             localLinkIsLatin1 = pax.latin1.includes("linkpath");

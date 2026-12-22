@@ -88,11 +88,23 @@ export class MqlProgramArtifactReader extends PositionalArtifactReader<MqlProgra
     );
     admitArtifactExpansion(declaredBytes, expansionBudget);
     let remainingScan = expansionBudget;
-    let nonzeroBytes = 0;
-    let firstNonzero: number | undefined;
-    let uncheckedBytes = 0;
-    let firstUnchecked: number | undefined;
-    for (const range of layout.unclaimedRanges) {
+    const places = [
+      "outside the MQL resource slots",
+      "in MQL resource slot padding",
+    ] as const;
+    const scanned = places.map(() => ({
+      nonzeroBytes: 0,
+      firstNonzero: undefined as number | undefined,
+      uncheckedBytes: 0,
+      firstUnchecked: undefined as number | undefined,
+    }));
+    const ranges = [
+      ...layout.unclaimedRanges.map((range) => ({ ...range, place: 0 })),
+      ...layout.slotPaddingRanges.map((range) => ({ ...range, place: 1 })),
+    ].sort((left, right) => left.offset - right.offset);
+    for (const range of ranges) {
+      const stats = scanned[range.place];
+      if (stats === undefined) continue;
       let cursor = range.offset;
       const end = cursor + range.length;
       while (cursor < end && remainingScan > 0) {
@@ -103,27 +115,31 @@ export class MqlProgramArtifactReader extends PositionalArtifactReader<MqlProgra
         this.assertOpen(signal);
         for (let index = 0; index < chunk.length; index += 1) {
           if (chunk[index] !== 0) {
-            nonzeroBytes += 1;
-            firstNonzero ??= cursor + index;
+            stats.nonzeroBytes += 1;
+            stats.firstNonzero ??= cursor + index;
           }
         }
         cursor += chunk.length;
         remainingScan -= chunk.length;
       }
       if (cursor < end) {
-        uncheckedBytes += end - cursor;
-        firstUnchecked ??= cursor;
+        stats.uncheckedBytes += end - cursor;
+        stats.firstUnchecked ??= cursor;
       }
     }
     const limitations = [...layout.limitations];
-    if (nonzeroBytes > 0)
-      limitations.push(
-        `${String(nonzeroBytes)} non-NUL byte(s) outside the MQL resource slots, the first at offset ${String(firstNonzero)}, were not exposed as entries.`,
-      );
-    if (uncheckedBytes > 0)
-      limitations.push(
-        `${String(uncheckedBytes)} byte(s) outside the MQL resource slots, the first at offset ${String(firstUnchecked)}, were not checked because the optional scan exhausted artifact_limits.expanded_bytes.`,
-      );
+    places.forEach((place, index) => {
+      const stats = scanned[index];
+      if (stats === undefined) return;
+      if (stats.nonzeroBytes > 0)
+        limitations.push(
+          `${String(stats.nonzeroBytes)} non-NUL byte(s) ${place}, the first at offset ${String(stats.firstNonzero)}, were not exposed as entries.`,
+        );
+      if (stats.uncheckedBytes > 0)
+        limitations.push(
+          `${String(stats.uncheckedBytes)} byte(s) ${place}, the first at offset ${String(stats.firstUnchecked)}, were not checked because the optional scan exhausted artifact_limits.expanded_bytes.`,
+        );
+    });
     return {
       entries: layout.regions.map((region) =>
         positionalRegionEntry(region, "mql-program", region.metadata, [

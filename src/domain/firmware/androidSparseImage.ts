@@ -6,7 +6,7 @@ import {
   type ParseFailureError,
 } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
-import { BinaryReader } from "../binaryContainer.js";
+import { BinaryReader, matchesMagic } from "../binaryContainer.js";
 
 export const ANDROID_SPARSE_MAGIC = 0xed26ff3a;
 export const ANDROID_SPARSE_MAJOR_VERSION = 1;
@@ -147,21 +147,38 @@ const fields = (bytes: Uint8Array): BinaryReader =>
 const hexBytes = (bytes: Uint8Array): string =>
   Buffer.from(bytes.subarray(0, UNDECODED_HEX_BYTES)).toString("hex");
 
+const ANDROID_SPARSE_SIGNATURE = Buffer.alloc(4);
+ANDROID_SPARSE_SIGNATURE.writeUInt32LE(ANDROID_SPARSE_MAGIC);
+const CUT_ANDROID_SPARSE_SIGNATURE = ANDROID_SPARSE_SIGNATURE.subarray(0, -1);
+
 export const hasAndroidSparseImageMagic = (prefix: Uint8Array): boolean =>
-  prefix.length >= 4 && fields(prefix).u32(0) === ANDROID_SPARSE_MAGIC;
+  matchesMagic(prefix, ANDROID_SPARSE_SIGNATURE);
+
+export const hasTruncatedAndroidSparseImageMagic = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean =>
+  fileSize === CUT_ANDROID_SPARSE_SIGNATURE.length &&
+  prefix.byteLength === fileSize &&
+  matchesMagic(prefix, CUT_ANDROID_SPARSE_SIGNATURE);
 
 export const recognizeAndroidSparseImage = (
   prefix: Uint8Array,
+  fileSize = prefix.length,
 ): AndroidSparseImageRecognition | undefined => {
-  if (!hasAndroidSparseImageMagic(prefix)) return undefined;
-  if (prefix.length < 6) return { state: "recognized" };
-  const major = fields(prefix).u16(4);
-  return major === ANDROID_SPARSE_MAJOR_VERSION
+  if (hasAndroidSparseImageMagic(prefix)) {
+    if (prefix.length < 6) return { state: "recognized" };
+    const major = fields(prefix).u16(4);
+    return major === ANDROID_SPARSE_MAJOR_VERSION
+      ? { state: "recognized" }
+      : {
+          state: "refused",
+          reason: androidSparseUnsupportedMajor(major),
+        };
+  }
+  return hasTruncatedAndroidSparseImageMagic(prefix, fileSize)
     ? { state: "recognized" }
-    : {
-        state: "refused",
-        reason: androidSparseUnsupportedMajor(major),
-      };
+    : undefined;
 };
 
 const expandedCeiling = (required: bigint): AndroidSparseImageParseError =>
@@ -189,7 +206,10 @@ export const parseAndroidSparseFileHeader = (
   bytes: Uint8Array,
   fileSize: number,
 ): Result<AndroidSparseHeader, AndroidSparseImageParseError> => {
-  const recognition = recognizeAndroidSparseImage(bytes.subarray(0, fileSize));
+  const recognition = recognizeAndroidSparseImage(
+    bytes.subarray(0, fileSize),
+    fileSize,
+  );
   if (recognition === undefined)
     return malformed("magic is not 0xed26ff3a", 0, "magic");
   if (recognition.state === "refused")

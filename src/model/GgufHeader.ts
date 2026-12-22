@@ -285,7 +285,7 @@ export class GgufHeader {
     metadata: ModelMetadata[];
     tensors: LocatedModelTensor[];
     limitations: string[];
-    unindexed_trailing_bytes: number | null;
+    unindexed_bytes: number | null;
   }> {
     const truncatedHeader = (): never => {
       throw truncatedInput(
@@ -302,6 +302,7 @@ export class GgufHeader {
       );
     };
     if (this.reader.size < VERSION_FIELD_END) truncatedHeader();
+    await this.reader.take(4);
     const versionBytes = await this.reader.take(4);
     const littleVersion = new BinaryReader(versionBytes, true, "gguf").u32(0);
     const bigVersion = new BinaryReader(versionBytes, false, "gguf").u32(0);
@@ -512,24 +513,39 @@ export class GgufHeader {
       storage_validation:
         tensor.byte_length === null ? "unknown" : "consistent",
     }));
-    const intervals = completeTensors
-      .filter((row) => row.byte_length !== null)
-      .sort((a, b) => a.file_offset - b.file_offset);
+    const intervals = [...completeTensors].sort(
+      (a, b) => a.file_offset - b.file_offset,
+    );
     let end = tensor_data_offset;
-    for (const row of intervals) {
-      if (row.file_offset < end && row.byte_length !== 0)
-        rejectModel(`Overlapping tensor byte ranges at ${row.name}`);
-      end = Math.max(end, row.file_offset + (row.byte_length ?? 0));
-    }
-    const measured = completeTensors.every((row) => row.byte_length !== null);
-    const tail = this.reader.size - end;
-    const padding =
-      (alignment - ((end - tensor_data_offset) % alignment)) % alignment;
-    const unindexed = tail === padding ? 0 : tail;
-    if (measured && unindexed > 0)
+    let unindexed = 0;
+    let accounted = true;
+    const accountGap = (next: number, where: string): void => {
+      const gap = next - end;
+      const padding =
+        (alignment - ((end - tensor_data_offset) % alignment)) % alignment;
+      if (!accounted || gap <= 0 || gap === padding) return;
+      unindexed += gap;
       note(
-        `${String(unindexed)} unindexed byte(s) after the last declared GGUF extent, starting at offset ${String(end)}, were not decoded.`,
+        `${String(gap)} unindexed byte(s) ${where}, starting at offset ${String(end)}, were not decoded.`,
       );
+    };
+    for (const [index, row] of intervals.entries()) {
+      if (
+        row.byte_length !== null &&
+        row.file_offset < end &&
+        row.byte_length !== 0
+      )
+        rejectModel(`Overlapping tensor byte ranges at ${row.name}`);
+      accountGap(
+        row.file_offset,
+        index === 0
+          ? "before the first declared GGUF extent"
+          : "between declared GGUF extents",
+      );
+      if (row.byte_length === null) accounted = false;
+      else end = Math.max(end, row.file_offset + row.byte_length);
+    }
+    accountGap(this.reader.size, "after the last declared GGUF extent");
     return {
       version,
       byte_order: this.#little ? "little" : "big",
@@ -538,7 +554,7 @@ export class GgufHeader {
       metadata,
       tensors: completeTensors,
       limitations: [...limitations],
-      unindexed_trailing_bytes: measured ? unindexed : null,
+      unindexed_bytes: accounted ? unindexed : null,
     };
   }
 }

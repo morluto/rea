@@ -34,45 +34,62 @@ const isPunct = (token, text) => token?.kind === "punct" && token.text === text;
 
 const endsArgument = (token) => isPunct(token, ",") || isPunct(token, ")");
 
-const assertedOptionsEnd = (source, tokens, objectClose) => {
+const optionsLiteralEndsArgument = (source, tokens, start) => {
   let parens = 0;
-  for (let index = objectClose + 1; index < tokens.length; index += 1) {
-    const token = tokens[index];
+  let close = start;
+  for (; close < tokens.length; close += 1) {
+    const token = tokens[close];
     if (isPunct(token, "(")) parens += 1;
     if (!isPunct(token, ")")) continue;
-    if (parens > 0) {
-      parens -= 1;
-      continue;
-    }
-    const suffix = source.slice(tokens[objectClose].start + 1, token.start + 1);
-    const prefix = "checkOptions({}";
-    try {
-      const stripped = stripTypeScriptTypes(prefix + suffix);
-      const { tokens: remainder } = tokenize(stripped.slice(prefix.length));
-      return endsArgument(remainder[0]);
-    } catch {
-      return false;
-    }
+    if (parens === 0) break;
+    parens -= 1;
   }
-  return false;
+  if (close === tokens.length) return false;
+  const text = source.slice(tokens[start].start, tokens[close].start + 1);
+  const prefix = "checkOptions(";
+  try {
+    const { tokens: shape } = tokenize(
+      stripTypeScriptTypes(prefix + text).slice(prefix.length),
+    );
+    let open = 0;
+    while (isPunct(shape[open], "(")) open += 1;
+    if (!isPunct(shape[open], "{")) return false;
+    let at = open + 1;
+    for (let depth = 1; at < shape.length && depth > 0; at += 1) {
+      if (shape[at]?.kind !== "punct") continue;
+      if (shape[at].text === "{") depth += 1;
+      else if (shape[at].text === "}") depth -= 1;
+    }
+    for (let wrapper = 0; wrapper < open; wrapper += 1, at += 1)
+      if (!isPunct(shape[at], ")")) return false;
+    return endsArgument(shape[at]);
+  } catch {
+    return false;
+  }
 };
 
 const callNamesValidator = (source, tokens, open) => {
   const closers = [];
   let inOptions = false;
+  let optionsStart = 0;
+  let optionsObject = 0;
   let argumentObject = false;
+  let objectDepth = 0;
   let named = false;
   for (let index = open; index < tokens.length; index += 1) {
     const token = tokens[index];
     if (closers.length === 1 && isPunct(token, ",")) {
       if (inOptions) return false;
       inOptions = true;
+      optionsStart = index + 1;
+      optionsObject = optionsStart;
+      while (isPunct(tokens[optionsObject], "(")) optionsObject += 1;
       continue;
     }
     if (token.kind === "punct" && OPENERS.has(token.text)) {
-      if (closers.length === 1 && token.text === "{") {
-        const before = tokens[index - 1];
-        argumentObject = inOptions && isPunct(before, ",");
+      if (index === optionsObject && token.text === "{") {
+        argumentObject = true;
+        objectDepth = closers.length + 1;
         named = false;
       }
       closers.push(OPENERS.get(token.text));
@@ -82,22 +99,26 @@ const callNamesValidator = (source, tokens, open) => {
       closers.pop();
       if (closers.length === 0) return false;
       if (
-        closers.length === 1 &&
         token.text === "}" &&
         argumentObject &&
-        named
+        closers.length === objectDepth - 1
       ) {
-        const next = tokens[index + 1];
-        if (endsArgument(next)) return true;
         if (
-          next?.kind === "id" &&
-          (next.text === "as" || next.text === "satisfies")
+          named &&
+          ((closers.length === 1 && endsArgument(tokens[index + 1])) ||
+            optionsLiteralEndsArgument(source, tokens, optionsStart))
         )
-          return assertedOptionsEnd(source, tokens, index);
+          return true;
+        argumentObject = false;
       }
       continue;
     }
-    if (closers.length !== 2 || closers[1] !== "}" || !argumentObject) continue;
+    if (
+      closers.length !== objectDepth ||
+      closers.at(-1) !== "}" ||
+      !argumentObject
+    )
+      continue;
     const before = tokens[index - 1];
     const after = tokens[index + 1];
     if (

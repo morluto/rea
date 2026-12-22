@@ -104,6 +104,7 @@ export type AvailabilityPolicy = {
   readonly adbAnalysisAvailability?: ProviderAvailability;
   readonly apktoolAnalysisAvailability?: ProviderAvailability;
   readonly jebAnalysisAvailability?: JebAnalysisAvailability;
+  readonly jvmAnalysisAvailability?: ProviderAvailability;
   readonly javascriptRecoveryEnabled?: boolean;
   readonly webModuleResolutionEnabled?: boolean;
   readonly browserObservationEnabled?: boolean;
@@ -585,6 +586,13 @@ const workflowAvailabilityFor = (
           remediation: capability.reason,
         };
   }
+  if (kind === "jvm-provider")
+    return name === "inspect_jvm_decompiler"
+      ? { reason: "available", remediation: null }
+      : ownerProbeAvailability(
+          policy.jvmAnalysisAvailability,
+          "Provide a local Vineflower executable on PATH or set REA_VINEFLOWER_COMMAND to its absolute path. Check it with inspect_jvm_decompiler.",
+        );
   if (name === "trace_web_module_imports")
     return webModuleImportAvailability(policy);
   if (name === "inspect_wasm_artifact")

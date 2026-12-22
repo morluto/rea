@@ -866,6 +866,42 @@ it("refuses a non-ZIP file without claiming a package inventory", async () => {
   });
 });
 
+it.each(["P", "PK", "PK\x03", "PK\x05"])(
+  "reports a VS Code extension cut inside %j as a truncated ZIP signature header",
+  async (signature) => {
+    const bytes = Buffer.from(signature, "latin1");
+    const failure: unknown = await parseVsixPackage(
+      bytes,
+      artifactOf(bytes),
+      defaults,
+    ).catch((cause: unknown) => cause);
+    expect(failure).toMatchObject({
+      constructor: ParseFailureError,
+      failure: {
+        kind: "truncated",
+        format: "vsix-package",
+        detail: "VS Code extension ends inside its four-byte ZIP signature.",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: bytes.length, requiredBytes: 4 },
+      },
+    });
+  },
+);
+
+it("keeps a longer file beginning with a ZIP signature prefix unrecognized as a VSIX package", async () => {
+  const bytes = Buffer.from("PK example");
+  const failure: unknown = await parseVsixPackage(
+    bytes,
+    artifactOf(bytes),
+    defaults,
+  ).catch((cause: unknown) => cause);
+  expect(failure).toMatchObject({
+    constructor: ParseFailureError,
+    failure: { kind: "unrecognized", format: "vsix-package" },
+  });
+});
+
 it.each([
   new Error("controlled opaque decoder failure"),
   { failure: "opaque" },

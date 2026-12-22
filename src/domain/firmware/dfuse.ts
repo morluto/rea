@@ -63,15 +63,23 @@ const hasDfuSeSignature = (bytes: Uint8Array): boolean =>
 export const hasDfuSePrefix = (prefix: Uint8Array): boolean =>
   hasDfuSeSignature(prefix) && prefix[SIGNATURE.length] === DFUSE_VERSION;
 
+const isCutDfuSeSignature = (prefix: Uint8Array, fileBytes: number): boolean =>
+  fileBytes > 0 &&
+  fileBytes < SIGNATURE.length &&
+  prefix.length === fileBytes &&
+  SIGNATURE.slice(0, fileBytes).every((byte, index) => prefix[index] === byte);
+
 const truncatedDfuSeExtent = (
   prefix: Uint8Array,
   fileBytes: number,
 ): number | undefined => {
   if (fileBytes < MINIMUM_BYTES) {
     const recognized =
-      fileBytes === SIGNATURE.length
-        ? hasDfuSeSignature(prefix)
-        : fileBytes > SIGNATURE.length && hasDfuSePrefix(prefix);
+      fileBytes < SIGNATURE.length
+        ? isCutDfuSeSignature(prefix, fileBytes)
+        : fileBytes === SIGNATURE.length
+          ? hasDfuSeSignature(prefix)
+          : hasDfuSePrefix(prefix);
     return recognized ? MINIMUM_BYTES : undefined;
   }
   if (prefix.length < PREFIX_BYTES || !hasDfuSePrefix(prefix)) return undefined;

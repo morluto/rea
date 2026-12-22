@@ -274,10 +274,10 @@ progress notifications continue meanwhile. Given `screenshot` with a
 `region`, `format` or `quality`, REA then takes one with them, a `region`
 cropping that frame rather than capturing the screen again. The result holds
 `computer_id`, agentenv's `sandbox_id`, the environment name or bundle folder,
-`extra_packages`, what the request named beside the app for the export to
-install too (an archive install's `extra_packages` or a `.deb`'s
-`dependencies`, empty otherwise), and the screenshot's frame as structured
-content beside its image.
+and `extra_packages`. The list comes from the request's `extra_packages` for
+an archive, AppImage, or tarball, or from `dependencies` for a local package
+file. It is empty for a repository or bundle source. The result includes
+the screenshot frame as structured content beside its image.
 
 A failed start returns the last 16 KiB of the helper's stderr, where a failing
 build prints its error, and its exit status; a cancelled one stops the helper,

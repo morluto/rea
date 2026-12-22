@@ -70,6 +70,7 @@ jobs:
       qualification_run_id: ${{ steps.qualification.outputs.run_id }}
       code: ${{ steps.plan.outputs.code }}
       comment_merge: ${{ steps.comments.outputs.merge }}
+      comment_base: ${{ steps.comment_baseline.outputs.base }}
       build_cache: >-
         ${{ steps.plan.outputs.runtime == 'true' ||
            steps.plan.outputs.package == 'true' ||
@@ -140,6 +141,7 @@ jobs:
             /.nvmrc
             /scripts/ci/
             /scripts/lib/
+            /scripts/verify/source-tokens.mjs
             ${{ github.event_name == 'pull_request' && env.CI_FULL != 'true' && env.PR_CLASSIFIER_INPUTS || '' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -177,6 +179,17 @@ jobs:
           CI_REPOSITORY: ${{ github.repository }}
           CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           CI_BASELINE_EVENT: schedule
+        run: node scripts/ci/baseline.mjs
+      - name: Find the last successful push for comment checks
+        id: comment_baseline
+        if: github.event_name == 'push' && inputs.source_sha == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.sha }}
+          CI_REPOSITORY: ${{ github.repository }}
+          CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          CI_BASELINE_EVENT: push
+          CI_PUSH_BEFORE: ${{ github.event.before }}
         run: node scripts/ci/baseline.mjs
       - name: Prepare parser for TypeScript line deletions
         id: comments
@@ -233,20 +246,20 @@ jobs:
         run: test "${CHANGES_RESULT}" = "success"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+          fetch-depth: ${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && inputs.source_sha == '')) && 2 || 1 }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
-      - name: Validate source architecture before dependency installation
-        if: needs.changes.outputs.code == 'true' || needs.changes.outputs.comment_merge != ''
-        run: node scripts/verify/architecture-guards.mjs
       - name: Cache npm package downloads
         id: npm-cache
         uses: ./.github/actions/npm-cache
         with:
           save: "true"
       - run: npm ci
+      - name: Validate source architecture
+        if: needs.changes.outputs.code == 'true' || needs.changes.outputs.comment_merge != ''
+        run: node scripts/verify/architecture-guards.mjs
       - name: Reject new source commentary
         if: github.event_name == 'pull_request'
         env:
@@ -254,6 +267,24 @@ jobs:
         run: |
           test "$(git rev-parse HEAD^2)" = "${PR_HEAD:?}"
           npm run lint:comments -- --staged HEAD^1
+      - name: Check source comments landed on main
+        if: github.event_name == 'push' && inputs.source_sha == ''
+        env:
+          PUSH_BASE: ${{ github.event.before }}
+          CHECKED_BASE: ${{ needs.changes.outputs.comment_base }}
+        run: |
+          check_comments_since() {
+            if ! git cat-file -e "$1^{commit}" 2>/dev/null; then
+              git fetch --no-tags --depth=1 origin "$1"
+            fi
+            npm run lint:comments -- --staged "$1"
+          }
+          check_comments_since "${PUSH_BASE:?}"
+          if [[ -z "$CHECKED_BASE" ]]; then
+            echo "::warning::No verified earlier push. Only the current push was checked for comments."
+          elif [[ "$CHECKED_BASE" != "$PUSH_BASE" ]]; then
+            check_comments_since "$CHECKED_BASE"
+          fi
       - name: Restore static task cache
         if: needs.changes.outputs.code == 'true'
         id: static-cache
@@ -344,6 +375,8 @@ jobs:
           CI_STATIC_CONTEXT_SCRIPT: check:ci:deep:tasks
         run: npm run ci:static-context
       - name: Run deep static checks
+        env:
+          GOMEMLIMIT: "3GiB"
         run: npm run check:ci:deep:job
       - name: Save validated deep static task cache
         if: >-
@@ -403,7 +436,7 @@ jobs:
       - name: Run source tests without waiting for build
         id: source
         timeout-minutes: 13
-        run: npm run test:fast -- --reporter=default --reporter=blob
+        run: npm run test:fast -- --reporter=default --reporter=./scripts/ci/coverage-blob-reporter.mjs
         env:
           VITEST_BLOB_LABEL: source
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -461,7 +494,7 @@ jobs:
         if: needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full'
         run: >-
           node scripts/ci/test-group.mjs fast-built "${MATRIX_SHARD}"
-          --reporter=default --reporter=blob --reporter=./scripts/ci/test-progress-reporter.mjs
+          --reporter=default --reporter=./scripts/ci/coverage-blob-reporter.mjs --reporter=./scripts/ci/test-progress-reporter.mjs
         env:
           MATRIX_SHARD: ${{ matrix.shard }}
           VITEST_BLOB_LABEL: built-${{ strategy.job-index }}
@@ -480,7 +513,7 @@ jobs:
       - name: Run the tests this pull request affects
         id: selected
         if: needs.changes.outputs.test_mode == 'selected'
-        run: node scripts/ci/test-group.mjs selected "${MATRIX_SHARD}" --reporter=default --reporter=blob
+        run: node scripts/ci/test-group.mjs selected "${MATRIX_SHARD}" --reporter=default --reporter=./scripts/ci/coverage-blob-reporter.mjs
         env:
           MATRIX_SHARD: ${{ matrix.shard }}
           CI_TEST_SELECTION: ${{ needs.changes.outputs.test_selection }}
@@ -491,6 +524,7 @@ jobs:
           steps.built.outcome == 'failure' || steps.selected.outcome == 'failure')
         with:
           name: vitest-report-built-${{ strategy.job-index }}
+          compression-level: &report-compression ${{ needs.changes.outputs.tier == 'full' && 4 || 6 }}
           path: .vitest/blob/*
           include-hidden-files: true
           if-no-files-found: error
@@ -628,6 +662,7 @@ jobs:
           CI_REPOSITORY_ID: ${{ github.repository_id }}
           CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           CI_TIMING_TIER: ${{ needs.changes.outputs.tier }}
+          CI_TEST_MODE: ${{ needs.changes.outputs.test_mode }}
         run: node scripts/ci/test-history.mjs
       - name: Download previous timing report
         if: fromJSON(steps.history.outputs.run-ids || '[]')[0] != null
@@ -689,6 +724,7 @@ jobs:
           name: rea-build-cache
           overwrite: true
           path: .cache/ci-build-cache/
+          compression-level: 0
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
@@ -786,10 +822,9 @@ jobs:
           npm run test:ci:merge --
           --coverage.reportsDirectory=coverage
           --coverage.reporter=text
-          --coverage.reporter=json-summary
-          --coverage.reporter=lcov
-          --reporter=dot
-          --reporter=junit
+          --coverage.reporter="$PWD/scripts/ci/coverage-files-reporter.mjs"
+          --reporter=minimal --silent=false
+          --reporter=./scripts/ci/junit-reporter.mjs
           --reporter=json
           --reporter=./scripts/ci/test-timing-reporter.mjs
           --outputFile.junit=test-results.xml
@@ -801,8 +836,8 @@ jobs:
           needs.changes.outputs.tier == 'fast'
         run: >-
           npm exec -- vitest --merge-reports
-          --reporter=dot
-          --reporter=junit
+          --reporter=minimal --silent=false
+          --reporter=./scripts/ci/junit-reporter.mjs
           --reporter=json
           --reporter=./scripts/ci/test-timing-reporter.mjs
           --outputFile.junit=test-results.xml
@@ -838,6 +873,7 @@ jobs:
         if: needs.changes.outputs.code == 'true' && !cancelled() && hashFiles('test-results.json') != ''
         with:
           name: test-results
+          compression-level: *report-compression
           overwrite: true
           path: |
             test-results.xml
@@ -1038,6 +1074,7 @@ jobs:
         with:
           name: verified-release-package
           path: .cache/verified-package/
+          compression-level: 0
           include-hidden-files: true
           if-no-files-found: error
           overwrite: true
@@ -1219,6 +1256,8 @@ jobs:
         run: node scripts/verify-windows-native-inspection.mjs
       - name: Run curated Windows capability tests
         if: matrix.suite == 'capabilities' && needs.changes.outputs.package == 'true'
+        env:
+          REA_CI_WINDOWS_CURATED: "1"
         run: >-
           npx vitest run --coverage.enabled=false
           --reporter=default --reporter=./scripts/ci/test-timing-reporter.mjs
@@ -1298,7 +1337,7 @@ jobs:
         env:
           CI_TEST_SELECTION: ${{ needs.build.outputs.windows_test_selection }}
         run: >-
-          node scripts/ci/test-group.mjs selected 1/1
+          node scripts/ci/test-group.mjs windows-selected 1/1
           --reporter=default --reporter=./scripts/ci/test-timing-reporter.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.suite == 'capabilities' && needs.changes.outputs.test_mode == 'selected'

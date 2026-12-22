@@ -12,7 +12,19 @@ export interface SourceComment {
   readonly text: string;
   readonly end: number;
 }
+export function quotedSourceText(
+  source: string,
+  token: SourceToken,
+): string | undefined;
 export function isMemberAccess(token: SourceToken | undefined): boolean;
+export function callReceiverEnd(
+  tokens: readonly SourceToken[],
+  open: number,
+): number | undefined;
+export function opensCallArguments(
+  tokens: readonly SourceToken[],
+  open: number,
+): boolean;
 export function afterTypeArguments(
   tokens: readonly SourceToken[],
   start: number,

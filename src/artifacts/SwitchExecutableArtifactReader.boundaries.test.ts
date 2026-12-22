@@ -113,11 +113,51 @@ it("lists a truncated segment with a limitation and refuses its content", async 
     expect(data?.limitations.join(" ")).toContain("truncated");
     expect(data?.formatMetadata).toMatchObject({ hash_status: "unavailable" });
     expect(coverage?.status).toBe("unknown");
-    await expect(reader.open(data!)).rejects.toThrow(/truncated/u);
+    const failure = await reader.open(data!).catch((cause: unknown) => cause);
+    expect(failure).toBeInstanceOf(ArtifactEntryContentUnavailable);
+    expect((failure as Error).cause).toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "nso",
+        field: "data",
+        offset: data!.byteOffset,
+        extent: {
+          availableBytes: data!.compressedSize! - 3,
+          requiredBytes: data!.compressedSize,
+        },
+      },
+    });
     const rodata = entries.find((entry) => entry.path === "rodata.bin");
     expect((await buffer(await reader.open(rodata!))).toString()).toBe(
       "read-only data segment",
     );
+  } finally {
+    await reader.close();
+  }
+});
+
+it("reports zero available bytes when an NSO segment starts beyond EOF", async () => {
+  const bytes = buildNso({ truncateBy: 15 });
+  const reader = new SwitchExecutableArtifactReader(
+    await fixture(bytes),
+    "nso",
+  );
+  try {
+    const { entries } = await collect(reader);
+    const data = entries.find((entry) => entry.path === "data.bin");
+    expect(data?.byteOffset).toBe(bytes.length + 1);
+    await expect(reader.open(data!)).rejects.toMatchObject({
+      cause: {
+        reason: "truncated",
+        parseFailure: {
+          kind: "truncated",
+          format: "nso",
+          field: "data",
+          extent: { availableBytes: 0, requiredBytes: 14 },
+        },
+      },
+    });
   } finally {
     await reader.close();
   }

@@ -37,6 +37,7 @@ export class McpToolRequest {
   deliverySelection?: {
     readonly detail: unknown;
     readonly pageable: boolean;
+    readonly isViewReaderEnabled?: () => boolean;
     readonly record?: EvidenceWriter["recordEvidence"] | undefined;
   };
   #handlerStarted = false;

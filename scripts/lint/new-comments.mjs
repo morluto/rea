@@ -21,9 +21,18 @@ const reasonMarkers = [
 const languages = new Map(
   [
     ["javascript", "js jsx mjs cjs ts tsx mts cts"],
+    ["html", "html htm"],
     ["yaml", "yaml yml"],
+    ["toml", "toml"],
     ["python", "py pyi"],
-    ["c", "c"],
+    ["ruby", "rb"],
+    ["shellscript", "sh bash"],
+    ["powershell", "ps1"],
+    ["bat", "cmd bat"],
+    ["css", "css"],
+    ["c", "c S ld"],
+    ["go", "go"],
+    ["solidity", "sol"],
     ["cpp", "h cc cpp cxx hh hpp hxx"],
     ["objective-c", "m mm"],
     ["csharp", "cs"],
@@ -34,12 +43,18 @@ const languages = new Map(
   ),
 );
 
+const languageFor = (path) => {
+  if (/^\.husky\/[a-z-]+$/u.test(path)) return "shellscript";
+  if (path.endsWith(".html.tmpl")) return "html";
+  return languages.get(extname(path));
+};
+
 const isSource = (path) =>
   path !== undefined &&
   !path.startsWith("third_party/") &&
   path !== "src/generatedPackageMetadata.ts" &&
   path !== "src/domain/managed/wpfBamlKnownTypes.ts" &&
-  languages.has(extname(path));
+  languageFor(path) !== undefined;
 
 function requiredJSDoc(path, text) {
   if (!text.startsWith("/**") || !text.includes("@")) return false;
@@ -53,7 +68,7 @@ function requiredJSDoc(path, text) {
   const [doc] = ts.getJSDocCommentsAndTags(owner);
   if (!doc || !ts.isJSDoc(doc) || doc.comment || !doc.tags?.length)
     return false;
-  const javascript = /\.[cm]?jsx?$/u.test(path);
+  const javascript = /\.[cm]?jsx?$/u.test(path) || languageFor(path) === "html";
   const hasProse = (node) => {
     if (ts.isJSDocTag(node)) {
       if (node.comment) return true;
@@ -79,13 +94,65 @@ function requiredJSDoc(path, text) {
   return !hasProse(doc);
 }
 
-const required = (path, language, text, before, line) => {
+function rubyMagicComment(text, before, line, inHeader) {
+  if (!text.startsWith("#")) return false;
+  const body = text.slice(1).trim();
+  const modeline = body.startsWith("-*-") && body.endsWith("-*-");
+  const directives = modeline
+    ? body.slice(3, -3).trim().replace(/;$/u, "").split(";")
+    : [body];
+  return directives.every((part) => {
+    const directive = part.trim();
+    if (modeline && /^(?:mode:\s*)?ruby$/iu.test(directive)) return true;
+    if (
+      inHeader &&
+      line <= 2 &&
+      /^(?:en)?coding[:=]\s*[-\w.]+$/iu.test(directive)
+    )
+      return true;
+    const match = /^([\w-]+):\s*("?)(\w+)\2$/u.exec(directive);
+    if (!match) return false;
+    const name = match[1].toLowerCase().replaceAll("-", "_");
+    const value = match[3].toLowerCase();
+    if (name === "shareable_constant_value")
+      return (
+        !before.trim() &&
+        /^(?:none|literal|experimental_copy|experimental_everything)$/u.test(
+          value,
+        )
+      );
+    return (
+      (name === "warn_indent" ||
+        (inHeader && name === "frozen_string_literal")) &&
+      (value === "true" || value === "false")
+    );
+  });
+}
+
+function requiredHeader(path, text) {
+  return (
+    text.startsWith("#!") ||
+    (path === "bridge/ghidra/ReaGhidraBridge.java" &&
+      text === "// @category REA") ||
+    (/^tests\/conformance\/ghidra\/Rea\w+Probe\.java$/u.test(path) &&
+      text === "//@category REA Verification")
+  );
+}
+
+function required(path, language, text, { before, line, inHeader }) {
   if (
-    /^(?:#|\/[/*]+!?|[ \t]*\*)\s*(?:SPDX-License-Identifier:|@license\b|Copyright (?:\(c\) |© )?\d{4})/imu.test(
+    /^(?:<!--|<?#|\/[/*]+!?|[ \t]*\*|@?rem\b|::)\s*(?:SPDX-License-Identifier:|@license\b|Copyright (?:\(c\) |© )?\d{4})/imu.test(
       text,
     )
   )
     return true;
+  if (language === "html")
+    return (
+      text === "<!-- prettier-ignore -->" ||
+      /^<!-- website:(?:theme|sharing|languages|header|footer|contributors):(?:start|end) -->$/u.test(
+        text,
+      )
+    );
   if (language === "yaml")
     return (
       (/^\s*(?:-\s+)?uses:\s+\S+@[0-9a-f]{40}\s+$/iu.test(before) &&
@@ -94,9 +161,22 @@ const required = (path, language, text, before, line) => {
         text,
       )
     );
+  if (line === 1 && !before && requiredHeader(path, text)) return true;
+  if (language === "ruby")
+    return rubyMagicComment(text, before, line, inHeader);
+  if (language === "go")
+    return /^(?:\/\/go:\w+|\/\/\s*\+build\s|\/\/line\s|\/\*line\s|\/\/nolint\b)/u.test(
+      text,
+    );
+  if (language === "shellscript")
+    return /^#\s*shellcheck\s+[\w-]+=/u.test(text);
+  if (language === "powershell") return /^#requires\s+-\w/iu.test(text);
+  if (language === "css")
+    return /^\/\*\s*(?:stylelint-(?:disable|enable)\b|#\s*sourceMappingURL=)/u.test(
+      text,
+    );
   if (language === "python")
     return (
-      (line === 1 && !before && text.startsWith("#!")) ||
       (line <= 2 &&
         !before.trim() &&
         /^#.*?coding[:=]\s*[-\w.]+/u.test(text)) ||
@@ -104,19 +184,14 @@ const required = (path, language, text, before, line) => {
         text,
       )
     );
-  if (
-    line === 1 &&
-    !before &&
-    ((path === "bridge/ghidra/ReaGhidraBridge.java" &&
-      text === "// @category REA") ||
-      (/^tests\/conformance\/ghidra\/Rea\w+Probe\.java$/u.test(path) &&
-        text === "//@category REA Verification"))
-  )
-    return true;
   if (language !== "javascript")
     return /^(?:\/\/|\/\*)\s*(?:NOLINT(?:NEXTLINE|BEGIN|END)?\b|clang-format (?:on|off)\b|swiftlint:|swift-tools-version:)/u.test(
       text,
     );
+  return requiredJavaScript(path, text);
+}
+
+function requiredJavaScript(path, text) {
   if (text === "/** @alias */") return true;
   if (path.endsWith(".test.ts") && text === "// @module-tag long-running")
     return true;
@@ -130,7 +205,7 @@ const required = (path, language, text, before, line) => {
     );
   }
   return requiredJSDoc(path, text);
-};
+}
 
 function* yamlComments(token) {
   if (!token || typeof token !== "object") return;
@@ -141,18 +216,45 @@ function* yamlComments(token) {
   for (const child of Object.values(token)) yield* yamlComments(child);
 }
 
-function* grammarComments(grammar, source) {
+function batchCommentStart(line, tokens) {
+  let commandStart = 0;
+  for (const { startIndex, endIndex, scopes } of tokens) {
+    if (scopes.includes("keyword.operator.conditional.batchfile"))
+      commandStart = endIndex;
+    if (
+      !scopes.includes("keyword.command.rem.batchfile") &&
+      !scopes.includes("comment.line.colon.batchfile")
+    )
+      continue;
+    const prefix = line.slice(commandStart, startIndex);
+    if (/^\s*@?$/u.test(prefix))
+      return startIndex - (prefix.endsWith("@") ? 1 : 0);
+  }
+}
+
+function* grammarComments(grammar, source, language) {
   let state = null;
-  let offset = 0;
+  let nextLine = 0;
   let block;
   for (const line of source.split("\n")) {
+    const offset = nextLine;
+    nextLine += line.length + 1;
     const { tokens, ruleStack } = grammar.tokenizeLine(line, state);
     state = ruleStack;
+    if (language === "bat") {
+      const start = batchCommentStart(line, tokens);
+      if (start !== undefined)
+        yield { start: offset + start, end: offset + line.length };
+      continue;
+    }
     for (const { startIndex, endIndex, scopes } of tokens) {
       if (
         scopes.some((scope) => scope.startsWith("string.regexp.")) ||
-        !scopes.some((scope) =>
-          scope.startsWith("punctuation.definition.comment."),
+        !scopes.some(
+          (scope) =>
+            scope.startsWith("punctuation.definition.comment.") ||
+            (language === "solidity" &&
+              (scope === "comment.line" || scope === "comment.block")),
         )
       )
         continue;
@@ -163,20 +265,78 @@ function* grammarComments(grammar, source) {
           yield { start, end: offset + line.length };
           break;
         }
-        if (!marker.startsWith("/*")) continue;
+        if (
+          !marker.startsWith("/*") &&
+          !marker.startsWith("<#") &&
+          marker !== "=begin"
+        )
+          continue;
         block = start;
       }
-      if (marker.endsWith("*/")) {
+      if (marker.endsWith("*/") || marker.endsWith("#>") || marker === "=end") {
         yield { start: block, end: offset + endIndex };
         block = undefined;
       }
     }
-    offset += line.length + 1;
   }
   if (block !== undefined) yield { start: block, end: source.length };
 }
 
+function* htmlNodes(parent) {
+  for (const node of parent.childNodes ?? []) {
+    yield node;
+    yield* htmlNodes(node.content ?? node);
+  }
+}
+
+function embeddedLanguage(node) {
+  if (node.tagName !== "script" && node.tagName !== "style") return;
+  const type = node.attrs
+    .find((attr) => attr.name === "type")
+    ?.value.trim()
+    .toLowerCase();
+  if (node.tagName === "style")
+    return !type || type === "text/css" ? "css" : undefined;
+  if (node.attrs.some((attr) => attr.name === "src")) return;
+  if (
+    !type ||
+    type === "module" ||
+    /^(?:(?:application|text)\/(?:x-)?(?:java|ecma)script|text\/(?:javascript1\.[0-5]|jscript|livescript))$/u.test(
+      type,
+    )
+  )
+    return "javascript";
+}
+
+async function htmlComments(path, source) {
+  const { parseFragment } = await import("parse5");
+  const fragment = parseFragment(source, {
+    sourceCodeLocationInfo: true,
+    scriptingEnabled: false,
+  });
+  const result = [];
+  for (const node of htmlNodes(fragment)) {
+    const loc = node.sourceCodeLocation;
+    if (node.nodeName === "#comment") {
+      result.push({ start: loc.startOffset, end: loc.endOffset });
+      continue;
+    }
+    const language = embeddedLanguage(node);
+    if (!language || !node.childNodes.length) continue;
+    const start = loc.startTag.endOffset;
+    const body = source.slice(start, loc.endTag?.startOffset ?? loc.endOffset);
+    for (const range of await comments(path, language, body))
+      result.push({
+        start: start + range.start,
+        end: start + range.end,
+        language,
+      });
+  }
+  return result.sort((a, b) => a.start - b.start);
+}
+
 async function comments(path, language, source) {
+  if (language === "html") return htmlComments(path, source);
   if (language === "yaml") return yamlComments([...new Parser().parse(source)]);
   if (language !== "javascript") {
     const { getSingletonHighlighter } = await import("shiki");
@@ -184,7 +344,7 @@ async function comments(path, language, source) {
       langs: [language],
       themes: [],
     });
-    return grammarComments(highlighter.getLanguage(language), source);
+    return grammarComments(highlighter.getLanguage(language), source, language);
   }
   return parse(source, {
     sourceFilename: path,
@@ -201,11 +361,19 @@ async function comments(path, language, source) {
 
 async function prose(path, source) {
   source = source.replace(/\r\n?/gu, "\n");
-  const language = languages.get(extname(path));
+  const language = languageFor(path);
   const result = [];
   let line = 1;
   let lineStart = 0;
-  for (const { start, end } of await comments(path, language, source)) {
+  let inHeader = language === "ruby";
+  let previousEnd = 0;
+  for (const { start, end, language: syntax = language } of await comments(
+    path,
+    language,
+    source,
+  )) {
+    if (inHeader && source.slice(previousEnd, start).trim()) inHeader = false;
+    previousEnd = end;
     while (lineStart <= start) {
       const next = source.indexOf("\n", lineStart);
       if (next < 0 || next >= start) break;
@@ -214,7 +382,7 @@ async function prose(path, source) {
     }
     const text = source.slice(start, end);
     const before = source.slice(lineStart, start);
-    if (required(path, language, text, before, line)) continue;
+    if (required(path, syntax, text, { before, line, inHeader })) continue;
     const newline = source.indexOf("\n", end);
     const after = source.slice(end, newline < 0 ? undefined : newline);
     const kind = before.trim() || after.trim() ? "inline" : "standalone";
@@ -250,19 +418,18 @@ if (args[0] === "--audit") {
   const changes = [...repo.changedSources(base, staged)].filter(([path]) =>
     isSource(path),
   );
-  const previous = repo.readFiles(
-    base,
-    changes.map(([, path]) => path).filter(isSource),
-  );
-  const index = staged
-    ? repo.readIndex(changes.map(([path]) => path))
-    : undefined;
-  for (const [path, oldPath] of changes) {
+  const ids = new Set();
+  for (const [, { oldPath, oldId, newId }] of changes) {
+    if (isSource(oldPath)) ids.add(oldId);
+    if (staged) ids.add(newId);
+  }
+  const blobs = repo.readChangedBlobs([...ids], staged);
+  for (const [path, { oldPath, oldId, newId }] of changes) {
     if (!staged && !lstatSync(path).isFile()) continue;
-    const source = staged ? index.get(path) : readFileSync(path, "utf8");
+    const source = staged ? blobs.get(newId) : readFileSync(path, "utf8");
     const remaining = new Map();
-    if (previous.has(oldPath)) {
-      for (const { key } of await prose(oldPath, previous.get(oldPath)))
+    if (isSource(oldPath)) {
+      for (const { key } of await prose(oldPath, blobs.get(oldId)))
         remaining.set(key, (remaining.get(key) ?? 0) + 1);
     }
     for (const { key, kind, line, column } of await prose(path, source)) {

@@ -29,17 +29,28 @@ with a value of `null` because REA does not resolve workspace inheritance.
 
 | fact               | meaning                                                                                                                       |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| `dependency_key`   | identity that survives later edits to the same declaration                                                                    |
+| `dependency_key`   | identity of the table pointer and manifest key                                                                                |
 | `dependency_id`    | source-scoped identity, including the manifest digest                                                                         |
 | `name` / `alias`   | package name and the manifest key when it was renamed                                                                         |
 | `source`           | `registry`, `git`, `path`, `workspace` or `unknown`                                                                           |
-| `source_detail`    | path, Git URL with `rev`/`tag`/`branch`, or the registry name                                                                 |
-| `registry`         | the alternate registry named beside any source, or `null`                                                                     |
+| `source_detail`    | path, Git URL with `rev`/`tag`/`branch`, or the `registry` value                                                              |
+| `registry`         | the alternate registry name or index URL declared beside any source, or `null`                                                |
 | `optional`         | `true` only for an explicit `optional = true`, otherwise `false`                                                              |
 | `default_features` | the declared boolean, or `null` when invalid or unsupported. When omitted, `null` for `workspace = true` and `true` otherwise |
 | `declared_by`      | `package` or `workspace`                                                                                                      |
 | `target`           | the `cfg(...)` or target triple from the containing table                                                                     |
 | `source_pointer`   | JSON Pointer into the parsed manifest                                                                                         |
+
+`cargo package` replaces a dependency's `registry` name with a
+`registry-index` URL, because the name exists only in the author's Cargo
+configuration. REA reports that URL in `registry`, without a user name or
+password written before the host. A packaged manifest with
+`registry-index = "https://example.test/index"` therefore yields
+`registry: "https://example.test/index"`, while the author's original yields
+the name. `registry: null` means that neither key holds a string. Cargo refuses
+a dependency that declares both keys, unless it sets `workspace = true`. REA
+keeps the name and reports `invalid-dependency-declaration` for the refused
+form.
 
 [Cargo](https://doc.rust-lang.org/cargo/reference/workspaces.html#the-dependencies-table)
 allows a member to inherit a dependency with `workspace = true, optional = true`,
@@ -64,6 +75,20 @@ target-specific tables. REA keeps the declarations and records an
 Earlier editions can still use the underscore spellings; an inherited or
 unknown package edition does not establish that the spelling is invalid.
 
+The report always spells the dependency field `default_features`. In
+`Cargo.toml`, use `default-features`. For example, an entry in the package's
+`[dependencies]` table with
+`version = "1"` and only the legacy `default_features = false` yields
+`false` in edition 2021. It yields `null` in edition 2024 or when
+`edition.workspace = true`. Check `diagnostics` at the dependency's
+`source_pointer` to distinguish an unsupported spelling from an unknown
+edition. If both spellings appear, the hyphenated value takes precedence
+even when the legacy key triggers `invalid-dependency-declaration`.
+
+For `[workspace.dependencies]`, REA does not apply the root package's
+edition to this spelling. The same legacy declaration returns `false`
+without an edition warning even when the root package uses edition 2024.
+
 `source_coverage` states what was not examined (`lockfile`, `resolution`,
 `workspace_member_manifests`) and its `status` is `partial` whenever a
 diagnostic was recorded.
@@ -75,11 +100,86 @@ partial. For example, if `[dependencies]` declares `helper = "1"` and
 still describes the registry declaration. Read the override in the supplied
 `Cargo.toml` before drawing conclusions about the dependency's source.
 
-## Select a useful answer
+## Check a dependency diagnostic against the inventory
+
+An `invalid-dependency-declaration` diagnostic can refer to a retained
+row or a skipped one. Match its `source_pointer` against the dependency
+rows and read the message before interpreting defaults.
+
+For example, inspect this manifest with `inspect_cargo_manifest`.
+
+```toml
+[package]
+name = "demo"
+
+[dependencies]
+serde = { version = "1", optional = "yes", features = 7 }
+```
+
+REA retains the row because it can identify the source. The row reports
+`optional: false` and `features: []`, the same values as if both fields
+were omitted. The diagnostic at `/dependencies/serde` identifies the two
+invalid fields and `source_coverage.status` is `partial`.
+
+Replacing the declaration with `serde = { optional = true }` gives the
+same diagnostic code at the same pointer, but there is no dependency
+row. The message identifies the missing source.
+
+## Compare declarations across revisions
+
+First match the manifests by project and path. Two unrelated packages can
+both declare `json` under `[dependencies]` and produce the same
+`dependency_key`. Use that key to match rows within the selected manifest,
+then compare `name`, `alias`, `requirement`, `source`, `source_detail`,
+`registry`, `features`, `optional` and `default_features`. For a Git
+dependency, changing only `rev` changes `source_detail` even when the key,
+package name and version requirement stay the same.
+
+For example, start with `json = { package = "serde_json", version = "1" }`.
+
+- Changing only a comment changes the manifest digest and `dependency_id`
+  while leaving the dependency declaration unchanged.
+- Replacing `serde_json` with another package keeps `dependency_key` because
+  the declaration still occupies `/dependencies/json`.
+- Renaming the key from `json` to `data` changes `dependency_key` even if
+  both declarations name `serde_json`.
+
+### Comparing Git URLs and local paths
+
+Check `source` before comparing `source_detail`. For example, consider
+these two dependencies in the same package.
+
+```toml
+[dependencies]
+tool = { git = "https://alice@example.test/tool", tag = "v1" }
+local = { path = "//build@cache/helper", version = "1" }
+```
+
+The Git row reports `https://example.test/tool tag=v1`. Changing only
+`alice` to `bob` changes the manifest digest and `dependency_id` but leaves
+`source_detail` unchanged. Check the original manifest if the account
+matters. The path row preserves `//build@cache/helper` verbatim, including
+the text before `@`. Review local paths before sharing the inventory.
+
+## Inspect a manifest over MCP
+
+Call `inspect_cargo_manifest` with the absolute local path to the manifest.
+A relative path returns `invalid_request`.
 
 ```json
-{ "path": "/artifacts/Cargo.toml" }
+{
+  "name": "inspect_cargo_manifest",
+  "arguments": { "path": "/artifacts/Cargo.toml" }
+}
 ```
+
+In `normalized_result.dependencies`, use `source_pointer` to distinguish
+declarations with the same name. For example, a single manifest can contain
+both `serde = { workspace = true }` under `[dependencies]` and
+`serde = "1.0.200"` under `[workspace.dependencies]`. The row at
+`/dependencies/serde` has `source: "workspace"` and `requirement: null`.
+The row at `/workspace/dependencies/serde` has `source: "registry"` and
+`requirement: "1.0.200"`. Keep both rows when comparing declarations.
 
 `max_file_bytes` defaults to and is capped at 32 MiB. Retained facts are bounded
 by a separate 32 MiB allowance, so a manifest large enough to parse can still be

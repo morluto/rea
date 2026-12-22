@@ -93,6 +93,42 @@ cliTest(
 );
 
 cliTest(
+  "reports the alternate registry of a dependency in a packaged manifest",
+  async () => {
+    const root = await createTestTempDirectory("rea-cargo-packaged-");
+    const path = join(root, "Cargo.toml");
+    await writeFile(
+      path,
+      `[package]
+edition = "2021"
+name = "demo"
+version = "0.1.0"
+
+[dependencies.helper]
+version = "1"
+registry-index = "https://example.test/index"
+`,
+    );
+    const { call } = await connectLocalToolsMcp({
+      REA_MCP_TOOL_FAMILIES: "application,session",
+    });
+    const response = await call("inspect_cargo_manifest", { path });
+    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    const report = cargoManifestSchema.parse(
+      parseEvidence(response.structuredContent).normalized_result,
+    );
+    expect(report.dependencies).toMatchObject([
+      {
+        name: "helper",
+        source: "registry",
+        registry: "https://example.test/index",
+      },
+    ]);
+    expect(report.diagnostics).toEqual([]);
+  },
+);
+
+cliTest(
   "reports optional workspace dependencies without rejecting member opt-ins",
   async () => {
     const root = await createTestTempDirectory("rea-cargo-optional-");

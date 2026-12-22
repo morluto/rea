@@ -8,6 +8,16 @@ export const hasUnityFsHeader = (bytes: Uint8Array): boolean =>
     UNITYFS_SIGNATURE,
   );
 
+const UNITYFS_SIGNATURE_PREFIX = Buffer.from("UnityFS", "latin1");
+
+export const hasUnityFsHeaderPrefix = (bytes: Uint8Array): boolean =>
+  bytes.length >= UNITYFS_SIGNATURE_PREFIX.length &&
+  Buffer.from(
+    bytes.buffer,
+    bytes.byteOffset,
+    UNITYFS_SIGNATURE_PREFIX.length,
+  ).equals(UNITYFS_SIGNATURE_PREFIX);
+
 export const UNITYFS_FLAG_COMPRESSION_MASK = 0x3f;
 export const UNITYFS_FLAG_BLOCKS_INFO_AT_END = 0x80;
 const UNITYFS_FLAG_PADDING_OR_LEGACY_ENCRYPTION = 0x200;
@@ -128,6 +138,13 @@ export type UnityFsHeaderObservation =
 export const observeUnityFsHeader = (
   bytes: Uint8Array,
 ): UnityFsHeaderObservation | undefined => {
+  if (bytes.length < UNITYFS_SIGNATURE.length && hasUnityFsHeaderPrefix(bytes))
+    return {
+      state: "truncated",
+      availableBytes: bytes.length,
+      requiredBytes: UNITYFS_SIGNATURE.length,
+      lowerBound: false,
+    };
   if (!hasUnityFsHeader(bytes)) return undefined;
   let cursor = UNITYFS_VERSION_STRINGS_OFFSET;
   const readString = (

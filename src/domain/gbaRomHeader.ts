@@ -106,9 +106,7 @@ export const hasGbaRomHeader = (prefix: Uint8Array): boolean =>
   (logoMatches(prefix) ||
     gbaComplementCheck(prefix) === prefix[GBA_FIELD.complement]);
 
-export type GbaRomClaim =
-  | { readonly state: "recognized" }
-  | { readonly state: "refused"; readonly reason: string };
+export type GbaRomClaim = { readonly state: "recognized" };
 
 export const gbaRomRecognition = (
   prefix: Uint8Array,
@@ -116,10 +114,7 @@ export const gbaRomRecognition = (
 ): GbaRomClaim | undefined => {
   if (fileSize < GBA_HEADER_BYTES)
     return hasGbaEntry(prefix) || logoMatches(prefix)
-      ? {
-          state: "refused",
-          reason: `GBA cartridge header ends at ${hex(GBA_HEADER_BYTES, 2)}; the file ends at offset ${hex(fileSize, 2)}`,
-        }
+      ? { state: "recognized" }
       : undefined;
   return hasGbaRomHeader(prefix) ? { state: "recognized" } : undefined;
 };

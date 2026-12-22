@@ -51,7 +51,7 @@ import { analysisInputErrorFromIssues } from "../../domain/inputIssueProjection.
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   admitInvestigationAuthentication,
-  admitInvestigationRetention,
+  investigationRetentionRefusal,
   investigationMaximumRepresentationBytes,
   investigationValueBytes,
   type InvestigationRetentionPolicy,
@@ -768,53 +768,30 @@ export class EvidenceLedger {
     records: ReadonlyMap<string, Evidence>,
     unknowns: readonly ResidualUnknown[] = [],
   ): Result<RetentionChanges, AnalysisError> {
-    let delta = 0;
-    const recordBytes = new Map<string, number>();
-    for (const id of records.keys()) {
-      const previousBytes = this.#recordBytes.get(id);
-      if (previousBytes !== undefined)
-        delta -= LEDGER_ENTRY_BYTES + previousBytes;
-    }
-    for (const record of records.values()) {
-      const remaining = this.#retained.remaining - delta;
-      const bytes = investigationValueBytes(
-        record,
-        remaining - LEDGER_ENTRY_BYTES,
-      );
-      delta += LEDGER_ENTRY_BYTES + bytes;
-      const admitted = admitInvestigationRetention(
-        operation,
-        this.#retained.used,
-        delta,
-        this.#retained.maximum,
-      );
-      if (!admitted.ok) return admitted;
-      recordBytes.set(record.evidence_id, bytes);
-    }
-    const newHeads = new Set<string>();
-    for (const unknown of unknowns) {
-      const key = unknownRevisionKey(unknown);
-      const indexBytes = LEDGER_ENTRY_BYTES + 64 + key.length * 2;
-      const headBytes =
-        this.#unknownHeads.has(unknown.unknown_id) ||
-        newHeads.has(unknown.unknown_id)
-          ? 0
-          : LEDGER_ENTRY_BYTES;
-      newHeads.add(unknown.unknown_id);
-      const remaining = this.#retained.remaining - delta;
-      delta +=
-        indexBytes +
-        headBytes +
-        investigationValueBytes(unknown, remaining - indexBytes - headBytes);
-      const admitted = admitInvestigationRetention(
-        operation,
-        this.#retained.used,
-        delta,
-        this.#retained.maximum,
-      );
-      if (!admitted.ok) return admitted;
-    }
-    return ok({ deltaBytes: delta, recordBytes });
+    const changes = measureRetentionChanges(records, unknowns, {
+      remainingBytes: this.#retained.remaining,
+      previousRecordBytes: (id) => this.#recordBytes.get(id),
+      hasUnknownHead: (id) => this.#unknownHeads.has(id),
+    });
+    if (changes.fits)
+      return ok({
+        deltaBytes: changes.deltaBytes,
+        recordBytes: changes.recordBytes,
+      });
+    return err(
+      investigationRetentionRefusal(operation, {
+        retainedBytes: this.#retained.used,
+        deltaBytes: changes.deltaBytes,
+        maximumBytes: this.#retained.maximum,
+        fitsEmptyInvestigation:
+          this.#retained.used > 0 &&
+          measureRetentionChanges(records, unknowns, {
+            remainingBytes: this.#retained.maximum,
+            previousRecordBytes: () => undefined,
+            hasUnknownHead: () => false,
+          }).fits,
+      }),
+    );
   }
 
   #commitAccounting(changes: RetentionChanges, bundle?: EvidenceBundle): void {
@@ -833,6 +810,62 @@ export class EvidenceLedger {
 }
 
 const LEDGER_ENTRY_BYTES = 256;
+
+interface RetentionBaseline {
+  readonly remainingBytes: number;
+  readonly previousRecordBytes: (id: string) => number | undefined;
+  readonly hasUnknownHead: (id: string) => boolean;
+}
+
+type MeasuredRetentionChanges =
+  | (RetentionChanges & { readonly fits: true })
+  | { readonly fits: false; readonly deltaBytes: number };
+
+const measureRetentionChanges = (
+  records: ReadonlyMap<string, Evidence>,
+  unknowns: readonly ResidualUnknown[],
+  baseline: RetentionBaseline,
+): MeasuredRetentionChanges => {
+  let delta = 0;
+  const recordBytes = new Map<string, number>();
+  for (const id of records.keys()) {
+    const previousBytes = baseline.previousRecordBytes(id);
+    if (previousBytes !== undefined)
+      delta -= LEDGER_ENTRY_BYTES + previousBytes;
+  }
+  for (const record of records.values()) {
+    const bytes = investigationValueBytes(
+      record,
+      baseline.remainingBytes - delta - LEDGER_ENTRY_BYTES,
+    );
+    delta += LEDGER_ENTRY_BYTES + bytes;
+    if (delta > baseline.remainingBytes)
+      return { fits: false, deltaBytes: delta };
+    recordBytes.set(record.evidence_id, bytes);
+  }
+  const newHeads = new Set<string>();
+  for (const unknown of unknowns) {
+    const key = unknownRevisionKey(unknown);
+    const indexBytes = LEDGER_ENTRY_BYTES + 64 + key.length * 2;
+    const headBytes =
+      baseline.hasUnknownHead(unknown.unknown_id) ||
+      newHeads.has(unknown.unknown_id)
+        ? 0
+        : LEDGER_ENTRY_BYTES;
+    newHeads.add(unknown.unknown_id);
+    delta +=
+      indexBytes +
+      headBytes +
+      investigationValueBytes(
+        unknown,
+        baseline.remainingBytes - delta - indexBytes - headBytes,
+      );
+    if (delta > baseline.remainingBytes)
+      return { fits: false, deltaBytes: delta };
+  }
+  return { fits: true, deltaBytes: delta, recordBytes };
+};
+
 const mutationOperation = (unknown: ResidualUnknown): string =>
   unknown.revision === 1 ? "record_unknown" : "update_unknown";
 

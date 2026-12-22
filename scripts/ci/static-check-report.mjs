@@ -3,8 +3,11 @@ import { statSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { availableParallelism } from "node:os";
-import { dirname, isAbsolute, join, normalize, relative, sep } from "node:path";
+import { dirname, isAbsolute, join, normalize, sep } from "node:path";
+import { parseArgs } from "node:util";
 import { z } from "zod";
+
+import { duplicateReportPath } from "./duplicate-report-path.mjs";
 
 const require = createRequire(import.meta.url);
 const mode = process.argv[2];
@@ -85,13 +88,71 @@ const parseChangedLintFiles = () => {
   return files;
 };
 
+const oxlintOptionTypes = {
+  help: { type: "boolean", short: "h" },
+  version: { type: "boolean", short: "V" },
+  config: { type: "string", short: "c" },
+  allow: { type: "string", short: "A" },
+  deny: { type: "string", short: "D" },
+  warn: { type: "string", short: "W" },
+  format: { type: "string", short: "f" },
+  debug: { type: "string" },
+};
+const informationFlags = new Set([
+  "--help",
+  "-h",
+  "--version",
+  "-V",
+  "--rules",
+  "--print-config",
+]);
+const duplicateInformationFlags = new Set([
+  "--help",
+  "-h",
+  "--version",
+  "-V",
+  "--list",
+  "--semantic-models",
+  "--debug",
+]);
+
 try {
-  await mkdir(reportRoot, { recursive: true });
+  const lintWithArguments = mode === "lint" || mode === "typed-lint";
+  const separator = extraArguments.indexOf("--");
+  const options =
+    separator < 0 ? extraArguments : extraArguments.slice(0, separator);
+  const paths = separator < 0 ? [] : extraArguments.slice(separator);
+  const { values } = lintWithArguments
+    ? parseArgs({ args: options, options: oxlintOptionTypes, strict: false })
+    : { values: {} };
+  const informationQuery =
+    lintWithArguments &&
+    (options.some((argument) => informationFlags.has(argument)) ||
+      values.help !== undefined ||
+      values.version !== undefined ||
+      (typeof values.debug === "string" &&
+        values.debug.split(",").includes("files")));
+  const duplicateInformationQuery =
+    mode === "duplicates" &&
+    options.some((argument) => duplicateInformationFlags.has(argument));
+  if (!informationQuery && !duplicateInformationQuery)
+    await mkdir(reportRoot, { recursive: true });
   const changed = mode === "typed-lint-changed";
+  const typeAwareFlags =
+    changed || (mode === "typed-lint" && values["type-aware"] !== true)
+      ? ["--type-aware"]
+      : [];
   const typedReportPath = join(reportRoot, "typed-oxlint.json");
   if (changed) await rm(typedReportPath, { force: true });
   const changedFiles = changed ? parseChangedLintFiles() : null;
-  if (changedFiles?.length === 0) {
+  if (informationQuery) {
+    const result = run("oxlint", "bin/oxlint", [
+      ...typeAwareFlags,
+      ...extraArguments,
+    ]);
+    process.stdout.write(result.stdout);
+    process.exitCode = result.status;
+  } else if (changedFiles?.length === 0) {
     console.log("Typed lint: 0 changed files to check.");
   } else if (mode === "lint" || mode === "typed-lint" || changed) {
     const typed = mode !== "lint";
@@ -104,10 +165,6 @@ try {
       console.log(
         "Changed file list exceeds the CI output limit. Running full typed lint.",
       );
-    const hasExplicitThreads = extraArguments.some(
-      (argument) =>
-        argument === "--threads" || argument.startsWith("--threads="),
-    );
     const configuredThreads = Number(process.env.REA_OXLINT_THREADS);
     const defaultUntypedThreads = Math.min(
       process.env.GITHUB_ACTIONS === "true" ? 4 : 2,
@@ -121,14 +178,13 @@ try {
       "oxlint",
       "bin/oxlint",
       [
-        ...(typed
-          ? ["--type-aware", "--threads", "1"]
-          : hasExplicitThreads
-            ? []
-            : ["--threads", String(untypedThreads)]),
-        ...(changed ? [] : extraArguments),
-        "--format",
-        "json",
+        ...typeAwareFlags,
+        ...(values.threads === undefined
+          ? ["--threads", typed ? "1" : String(untypedThreads)]
+          : []),
+        ...(changed ? [] : options),
+        ...(values.format === "json" ? [] : ["--format", "json"]),
+        ...(changed ? [] : paths),
         ...(changedFiles === null
           ? []
           : [
@@ -192,6 +248,10 @@ try {
       `Full diagnostics: ${reportPath}${typed ? "" : "; npm run lint:details"}`,
     );
     process.exitCode = result.status;
+  } else if (duplicateInformationQuery) {
+    const result = run("jscpd", "run-jscpd.js", extraArguments);
+    process.stdout.write(result.stdout);
+    process.exitCode = result.status;
   } else if (mode === "duplicates") {
     const output = join(reportRoot, "jscpd");
     const reportPath = join(output, "jscpd-report.json");
@@ -199,7 +259,7 @@ try {
     const result = run("jscpd", "run-jscpd.js", [
       "src/",
       "tests/",
-      ...extraArguments,
+      ...options,
       "--reporters",
       "json",
       "--output",
@@ -207,6 +267,7 @@ try {
       "--no-colors",
       "--no-tips",
       "--absolute",
+      ...paths,
     ]);
     if (result.stdout) process.stdout.write(result.stdout);
     const report = duplicateReport.parse(
@@ -214,7 +275,7 @@ try {
     );
     for (const clone of report.duplicates)
       for (const file of [clone.firstFile, clone.secondFile])
-        file.name = relative(process.cwd(), file.name).split(sep).join("/");
+        file.name = duplicateReportPath(process.cwd(), file.name);
     report.reaCheck = { exitCode: result.status };
     await writeFile(reportPath, JSON.stringify(report, null, 2));
     const { sources, clones, percentage } = report.statistics.total;

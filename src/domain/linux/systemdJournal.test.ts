@@ -53,11 +53,19 @@ const decodeAll = (bytes: Buffer, objectHeaderStart = 0, chunkSize = 64) => {
 };
 
 describe("hasSystemdJournalHeader", () => {
-  it("recognizes the 8-byte LPKSHHRH signature and rejects shorter or mismatched prefixes", () => {
-    expect(hasSystemdJournalHeader(MAGIC)).toBe(true);
-    expect(hasSystemdJournalHeader(makeJournalHeader())).toBe(true);
-    expect(hasSystemdJournalHeader(MAGIC.subarray(0, 7))).toBe(false);
-    expect(hasSystemdJournalHeader(Buffer.from("NOTJRNAL", "ascii"))).toBe(
+  it("recognizes the 8-byte LPKSHHRH signature or a whole file cut inside it and rejects mismatched prefixes", () => {
+    const header = makeJournalHeader();
+    expect(hasSystemdJournalHeader(MAGIC, MAGIC.length)).toBe(true);
+    expect(hasSystemdJournalHeader(header, header.length)).toBe(true);
+    expect(hasSystemdJournalHeader(MAGIC.subarray(0, 7), 7)).toBe(true);
+    expect(hasSystemdJournalHeader(MAGIC.subarray(0, 7), HEADER_SIZE)).toBe(
+      false,
+    );
+    expect(hasSystemdJournalHeader(Buffer.alloc(0), 0)).toBe(false);
+    expect(hasSystemdJournalHeader(Buffer.from("LPKX", "latin1"), 4)).toBe(
+      false,
+    );
+    expect(hasSystemdJournalHeader(Buffer.from("NOTJRNAL", "ascii"), 8)).toBe(
       false,
     );
   });
@@ -74,6 +82,19 @@ describe("createJournalDecoder", () => {
   it("rejects input without a valid journal signature", () => {
     const result = decodeAll(Buffer.alloc(HEADER_SIZE, 0x41));
     expect(result.ok).toBe(false);
+  });
+
+  it("reports header bytes beyond the modeled journal header as uninterpreted", () => {
+    const header = Buffer.alloc(280, 0);
+    makeJournalHeader({ headerSize: 280n }).copy(header);
+    header.writeBigUInt64LE(0x123456789abcdefn, 272);
+    const result = decodeAll(header);
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.metadata.header.header_size).toBe(280);
+    expect(result.value.metadata.header.unread_fields).toEqual([]);
+    expect(result.value.limitations).toContain(
+      "the header declares 280 bytes; 8 byte(s) after the modeled 272-byte header were not interpreted",
+    );
   });
 
   it("reports a file shorter than the 208-byte header with its byte extent", () => {

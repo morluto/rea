@@ -215,7 +215,40 @@ UEFI operations accept up to 128 MiB per image, with a shared limit of 100,000
 structural records. Artifact inventory applies the same ceiling to volume
 candidates, block maps, extension entries, and FFS headers. Inventory reports
 unknown coverage when a volume exceeds the readable range, metadata conflicts
-with the bytes, the file walk meets an unparsed suffix, or a scan limit is reached.
+with the bytes, the file walk meets an unparsed suffix, a scan limit is reached,
+or non-erased bytes lie outside every located firmware volume. Uniformly erased
+(`0xff` or `0x00`) ranges outside the volumes keep complete coverage.
+
+An `unknown-region-0x1000` limitation identifies the start of an omitted
+range. For example, suppose a 4096-byte volume is followed by 4096 bytes
+of `0xff` except for one byte at `0x1080`. The inventory reports the entire
+4096-byte suffix starting at `0x1000`. The volume and its readable FFS
+files remain listed. Inspect that range in the original image to locate
+the non-erased bytes.
+
+To investigate a possible second volume, run
+`rea inspect-uefi-firmware ./flash.bin --json` and find the suffix in
+`normalized_result.unknown_regions`. The `_FVH` signature starts 40 bytes
+into a volume header. After a mapped 4096-byte volume, compare these
+suffixes at offset 4096.
+
+| Bytes after the volume           | `classification` |
+| -------------------------------- | ---------------- |
+| A single `_`                     | `no-fv-magic`    |
+| 40 zero bytes followed by `_`    | `truncated`      |
+| 40 zero bytes followed by `_FV`  | `truncated`      |
+| 40 zero bytes followed by `_FVX` | `no-fv-magic`    |
+
+In the first case the implied header would start inside the mapped
+volume. In the middle cases the capture ends inside a possible signature.
+Recover the missing bytes before counting another volume.
+
+An aligned first volume can also declare 4096 bytes in a capture
+that ends after 68 bytes. If the header is plausible, artifact inventory
+can still identify `uefi` and report `coverage.status` as `unknown`. Check
+`limitations` for the declared and observed lengths. Acquire the missing
+bytes before concluding that the volume contains no files.
+
 The nesting depth defaults to 3 for firmware and 2 for NVAR. Decoding is limited to 64 MiB per stream and 128 MiB across one operation.
 An admitted operation has a 60-second deadline covering input, parsing,
 decoding, and staging. Owned cleanup can continue past the deadline. Extraction
@@ -248,7 +281,10 @@ Capability discovery recommends `REA_BINWALK_COMMAND` for missing inspection
 and `REA_UNBLOB_COMMAND` for missing extraction. Configuring the other engine
 does not enable the unavailable operation.
 Both require util-linux `prlimit`, normally `/usr/bin/prlimit`; override its
-absolute path with `REA_FIRMWARE_PRLIMIT_COMMAND` if needed. `rea doctor` does
+absolute path with `REA_FIRMWARE_PRLIMIT_COMMAND` if needed. Each request admits
+the limiter only when its `--version` reports `<name> from util-linux <version>`
+and its `--help` lists `--as`, `--fsize`, `--cpu` and `--core`; otherwise the
+request is refused as a capability gap before the engine runs. `rea doctor` does
 not currently inspect firmware readiness. Engine selection/version checks run
 when the firmware operation is requested; successful general doctor checks do
 not establish firmware tool or external-extractor availability.
@@ -627,6 +663,11 @@ of their range in the selected image. A capture that ends inside or before a
 mapped range retains the primary metadata and marks that range as truncated.
 Partition and extent record offsets locate the declarations in the selected
 metadata copy.
+
+A raw image that is longer than the first block device its metadata declares
+leaves inventory coverage unknown. A limitation names the extra byte count and
+the offset where they start. REA does not examine those bytes, and the
+partitions stay listed.
 
 The per-call `artifact_limits.android_super_image` policy defaults to four
 slots, 2 MiB of declared metadata reservation, and 8,192 table records

@@ -367,6 +367,21 @@ it("stops folding wheel headers at malformed lines and resumes at the next field
   );
 });
 
+it("compares expanded wheel tags without losing their original spelling", async () => {
+  const tags = ["py2-NONE-Any", "Py3-none-ANY", "py3-none-any"];
+  const bytes = await pythonWheelFixture({
+    members: {
+      [`${DIST_INFO}/WHEEL`]: `Wheel-Version: 1.0\n${tags.map((tag) => `Tag: ${tag}\n`).join("")}`,
+    },
+  });
+  const report = await parse(bytes, {
+    path: "/artifacts/demo_pkg-1.2.3-PY2.py3-None-any.whl",
+  });
+  expect(report.filename?.python_tags).toEqual(["PY2", "py3"]);
+  expect(report.wheel?.tags).toEqual(tags);
+  expect(report.limitations).not.toContain(WHEEL_LIMITATIONS.tagMismatch);
+});
+
 it("reports file name tags that differ from WHEEL and a name that is not a wheel's", async () => {
   const bytes = await pythonWheelFixture();
   const mismatched = await parse(bytes, {
@@ -589,6 +604,55 @@ it("refuses bytes that are not a ZIP as another format", async () => {
     constructor: ParseFailureError,
     failure: { kind: "unrecognized" },
   });
+});
+
+it.each(["P", "PK", "PK\x03", "PK\x07"])(
+  "reports a ZIP signature cut inside %j as a truncated header",
+  async (signature) => {
+    const bytes = Buffer.from(signature, "latin1");
+    const failure: unknown = await parse(bytes).catch(
+      (cause: unknown) => cause,
+    );
+    expect(failure).toMatchObject({
+      constructor: ParseFailureError,
+      failure: {
+        kind: "truncated",
+        format: "python-wheel",
+        detail: "Python wheel ends inside its four-byte ZIP signature.",
+        offset: 0,
+        field: "header",
+        extent: {
+          availableBytes: bytes.length,
+          requiredBytes: 4,
+        },
+      },
+    });
+  },
+);
+
+it("keeps a short retained prefix of a longer file unrecognized", async () => {
+  const bytes = Buffer.from("PK example");
+  const failure: unknown = await parsePythonWheel(
+    bufferByteSource(bytes, 2),
+    fixtureArtifact(defaults.path, bytes),
+    defaults,
+  ).catch((cause: unknown) => cause);
+  expect(failure).toMatchObject({
+    constructor: ParseFailureError,
+    failure: { kind: "unrecognized", format: "python-wheel" },
+  });
+});
+
+it("keeps a non-ZIP short prefix unrecognized", async () => {
+  for (const bytes of [Buffer.from("PKX"), Buffer.from("XY")]) {
+    const failure: unknown = await parse(bytes).catch(
+      (cause: unknown) => cause,
+    );
+    expect(failure).toMatchObject({
+      constructor: ParseFailureError,
+      failure: { kind: "unrecognized", format: "python-wheel" },
+    });
+  }
 });
 
 it("reports unknown coverage when the central directory leaves bytes unaccounted", async () => {

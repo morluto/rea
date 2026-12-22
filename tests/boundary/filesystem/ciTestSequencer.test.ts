@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 
 import { fc, it } from "@fast-check/vitest";
 import { describe, expect } from "vitest";
+import { createVitest } from "vitest/node";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -12,7 +13,36 @@ import {
   readTestDurations,
   readTestHistory,
   scheduleWall,
+  WindowsCuratedSequencer,
 } from "../../ciTestSequencer.js";
+
+it("starts isolated Windows projects earlier without crossing sequence groups", async () => {
+  const root = await createTestTempDirectory("rea-ci-windows-order-");
+  await writeFile(join(root, "sample.test.ts"), "");
+  const vitest = await createVitest({
+    root,
+    config: false,
+    watch: false,
+    projects: [
+      { test: { name: "process-boundary", sequence: { groupOrder: 1 } } },
+      { test: { name: "cli-boundary", isolate: false } },
+      { test: { name: "process-global" } },
+      { test: { name: "boundary" } },
+    ],
+  });
+  try {
+    const files = await vitest.globTestSpecifications();
+    const ordered = await new WindowsCuratedSequencer(vitest).sort(files);
+    expect(ordered.map((file) => file.project.name)).toEqual([
+      "boundary",
+      "process-global",
+      "cli-boundary",
+      "process-boundary",
+    ]);
+  } finally {
+    await vitest.close();
+  }
+});
 
 describe("CI test history", () => {
   it("uses median file costs across trusted reports with partial samples", async () => {
@@ -299,4 +329,21 @@ it("retains duration order when packing serial tests first only ties", () => {
     { item: "serial", key: "serial", duration: 99, groupOrder: 1 },
   ];
   expect(allocateByDuration(items, 2)).toEqual([["parallel"], ["serial"]]);
+});
+
+it("preserves shard choices across mixed groups with partially occupied lanes", () => {
+  const entries = Array.from({ length: 12 }, (_, i) => ({
+    item: i,
+    key: String(i),
+    duration: 12 - i,
+    groupOrder: i % 3,
+    laneWidth: 1 + (i % 3),
+  }));
+  const expected = [
+    [0, 4, 7],
+    [3, 1, 10],
+    [6, 9, 2, 5, 8, 11],
+  ];
+  expect(allocateByDuration(entries, 3)).toEqual(expected);
+  expect(allocateByDuration(entries.toReversed(), 3)).toEqual(expected);
 });

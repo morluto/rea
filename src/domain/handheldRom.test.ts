@@ -212,7 +212,7 @@ describe("Game Boy cartridge header", () => {
     );
   });
 
-  it("refuses a header cut short with the offset where the file ends", () => {
+  it("recognizes a header cut after its logo so parsing reports the truncated extent", () => {
     const rom = gameBoyRom().subarray(0, 0x140);
     expect(() => parseGb(rom)).toThrow(
       expect.objectContaining({
@@ -224,10 +224,14 @@ describe("Game Boy cartridge header", () => {
       }),
     );
     expect(recognize(rom)).toMatchObject({
-      state: "refused",
+      state: "recognized",
       format: "game-boy-rom",
-      reason: expect.stringContaining("file ends at offset 0x140"),
     });
+    expect(recognize(gameBoyRom().subarray(0, 0x11c))).toMatchObject({
+      state: "recognized",
+      format: "game-boy-rom",
+    });
+    expect(recognize(gameBoyRom().subarray(0, 0x11b))).toBeUndefined();
   });
 
   it("recognizes by the logo and ignores a header without it", () => {
@@ -352,7 +356,7 @@ describe("Game Boy Advance cartridge header", () => {
     expect(image.limitations[0]).toContain("not an ARM branch");
   });
 
-  it("refuses a header cut short with the offset where the file ends", () => {
+  it("recognizes a header cut after its logo so parsing reports the truncated extent", () => {
     const rom = gbaRom().subarray(0, 0xb0);
     expect(() => parseGbaRom(rom, rom.length)).toThrow(
       expect.objectContaining({
@@ -364,19 +368,16 @@ describe("Game Boy Advance cartridge header", () => {
       }),
     );
     expect(recognize(rom)).toMatchObject({
-      state: "refused",
+      state: "recognized",
       format: "gba-rom",
-      reason: expect.stringContaining("file ends at offset 0xb0"),
     });
     expect(recognize(gbaRom().subarray(0, 0xa0))).toMatchObject({
-      state: "refused",
+      state: "recognized",
       format: "gba-rom",
-      reason: expect.stringContaining("file ends at offset 0xa0"),
     });
     expect(recognize(gbaRom().subarray(0, 0xb1))).toMatchObject({
-      state: "refused",
+      state: "recognized",
       format: "gba-rom",
-      reason: expect.stringContaining("file ends at offset 0xb1"),
     });
     expect(recognize(gbaRom().subarray(0, 0x9f))).toBeUndefined();
     expect(
@@ -384,9 +385,8 @@ describe("Game Boy Advance cartridge header", () => {
     ).toBeUndefined();
     const checkable = gbaRom().subarray(0, 0xb8);
     expect(recognize(checkable)).toMatchObject({
-      state: "refused",
+      state: "recognized",
       format: "gba-rom",
-      reason: expect.stringContaining("file ends at offset 0xb8"),
     });
   });
 
