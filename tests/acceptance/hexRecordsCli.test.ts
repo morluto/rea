@@ -180,13 +180,16 @@ cliTest.for(cases)(
       ]);
       const programProbe = inspection.next_probes[1];
       expect(programProbe?.rationale).toContain(
-        "ask the caller to confirm the architecture variant and vector table address",
+        "Ask the caller which device the file is for if unknown",
       );
       expect(programProbe?.rationale).toContain(
-        "provider_id ghidra, format intel-hex-program, architecture arm, and the confirmed architecture_variant",
+        "provider_id ghidra, format intel-hex-program, architecture arm, and that architecture_variant",
       );
       expect(programProbe?.rationale).toContain(
         "explicit vector_table_address and omit base_address and entry_point",
+      );
+      expect(programProbe?.rationale).toMatch(
+        /address is unknown, try 0x8000000\. REA refuses/u,
       );
       expect(programProbe?.rationale).toMatch(
         /inspect_native_load_image.*Reset.*entry\.address/u,

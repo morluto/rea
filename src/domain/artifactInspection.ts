@@ -30,6 +30,7 @@ import {
   isStandaloneArtifactFormat,
   type StandaloneArtifactFormat,
 } from "./artifactFormatRecognition.js";
+import { boundedList } from "./boundedList.js";
 import { uniqueSorted } from "./canonicalOrdering.js";
 import { jarLookup } from "./java/jarClassSelection.js";
 import { isZipJvmArchiveFormat } from "./zipPackageFormat.js";
@@ -517,6 +518,36 @@ const cargoManifestProbe = (
   };
 };
 
+const INTEL_HEX_PROGRAM_SUGGESTED_TABLES = 3;
+
+const alignedVectorPrefixes = (
+  inventory: ArtifactInventoryResult,
+): readonly { readonly address: number; readonly startsRegion: boolean }[] =>
+  inventory.occurrences.flatMap(({ format_metadata: region }) => {
+    if (region?.kind !== "hex-record-region") return [];
+    const { start_address: start, end_address: end } = region;
+    const address =
+      Math.ceil(start / ARM_M_PROFILE_TABLE_ALIGNMENT_BYTES) *
+      ARM_M_PROFILE_TABLE_ALIGNMENT_BYTES;
+    return address + ARM_M_PROFILE_VECTOR_PREFIX_BYTES - 1 <= end
+      ? [{ address, startsRegion: address === start }]
+      : [];
+  });
+
+const vectorTableSuggestion = (
+  tables: ReturnType<typeof alignedVectorPrefixes>,
+): string => {
+  const { items, omitted } = boundedList(
+    tables.filter(({ startsRegion }) => startsRegion),
+    INTEL_HEX_PROGRAM_SUGGESTED_TABLES,
+  );
+  const starts = items.map(({ address }) => offsetText(address));
+  const rest = omitted === 0 ? "" : `, then ${String(omitted)} later starts`;
+  return starts.length === 0
+    ? ""
+    : `The table is often at the start of a region. If its address is unknown, try ${starts.join(", then ")}${rest}. REA refuses an address whose Reset word does not lead to an instruction in the file. `;
+};
+
 const intelHexProgramProbes = (
   inventory: ArtifactInventoryResult,
 ): ArtifactInspectionResult["next_probes"] => {
@@ -530,23 +561,17 @@ const intelHexProgramProbes = (
   )
     return [];
 
-  const alignment = ARM_M_PROFILE_TABLE_ALIGNMENT_BYTES;
-  const canBackVectorPrefix = inventory.occurrences.some(
-    ({ format_metadata }) => {
-      if (format_metadata?.kind !== "hex-record-region") return false;
-      const { start_address, end_address } = format_metadata;
-      const aligned = Math.ceil(start_address / alignment) * alignment;
-      return aligned + ARM_M_PROFILE_VECTOR_PREFIX_BYTES - 1 <= end_address;
-    },
-  );
-  return canBackVectorPrefix
+  const tables = alignedVectorPrefixes(inventory);
+  return tables.length > 0
     ? [
         {
           operation: "open_binary",
           rationale:
-            "To follow Cortex-M startup across regions with Ghidra 12.2 on Linux, ask the caller to confirm the architecture variant and vector table address if unknown. " +
-            "If they choose Ghidra, open the original file with provider_id ghidra, format intel-hex-program, architecture arm, and the confirmed architecture_variant. " +
-            "Supply an explicit vector_table_address and omit base_address and entry_point. Use inspect_native_load_image to check the mapping and find where Reset starts (entry.address) for that table.",
+            "To follow Cortex-M startup across regions with Ghidra 12.2 on Linux, find the architecture variant from the device's chip. Ask the caller which device the file is for if unknown. " +
+            "If they choose Ghidra, open the original file with provider_id ghidra, format intel-hex-program, architecture arm, and that architecture_variant. " +
+            "Supply an explicit vector_table_address and omit base_address and entry_point. " +
+            vectorTableSuggestion(tables) +
+            "Use inspect_native_load_image to check the mapping and find where Reset starts (entry.address) for that table.",
           authority: "native-analysis-provider",
         },
       ]

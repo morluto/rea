@@ -100,8 +100,10 @@ complete Intel HEX file as one static program with Ghidra 12.2 on Linux.
 The import supports up to 1024 initialized regions with flat addressing,
 using unextended data or type `04` bases.
 
-Confirm the Cortex-M variant and the exact vector table address. Ask the
-caller when either input or the provider choice is unknown. Call `open_binary`
+Take the Cortex-M variant from the device's chip. Ask the caller which device the
+file is for, or which provider to use, when either is unknown. If you do not know
+the exact vector table address, try the start of each region, lowest first. Call
+`open_binary`
 on the original file with `provider_id: "ghidra"`, `format: "intel-hex-program"`,
 `architecture: "arm"`, the confirmed `architecture_variant`, and an explicit
 `vector_table_address` as a 32-bit hexadecimal address aligned to 128 bytes.
