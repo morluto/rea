@@ -37,6 +37,7 @@ export const ghidraEspAppLimitations = ({
   chip,
   image_end,
   image_limitations,
+  layout_limitations,
   partition_size,
   slot_length,
 }: EspAppProgram): string[] => [
@@ -48,6 +49,7 @@ export const ghidraEspAppLimitations = ({
     : [
         `The dump captures ${slot_length} of ${partition_size} partition bytes. Verification covers the image through app offset ${image_end}.`,
       ]),
+  ...layout_limitations,
   ...image_limitations,
 ];
 

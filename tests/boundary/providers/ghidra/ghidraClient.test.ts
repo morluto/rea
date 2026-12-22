@@ -281,6 +281,7 @@ it.each(["matching", "mismatched", "cancelled"] as const)(
         slot_length: slotLength,
         partition_size: slotLength,
         image_end: 56,
+        layout_limitations: [],
         image_limitations: [],
         chip: { target: "esp32c3", isa: "riscv", source: "header" },
         entry: 0x4038_0000,

@@ -56,6 +56,7 @@ const target = (secondSlot = false): EspAppTarget => {
       slot_length: 0x10000,
       partition_size: 0x10000,
       image_end: 0x80,
+      layout_limitations: [],
       image_limitations: [],
       chip: { target: "esp32c3", isa: "riscv", source: "ESP-IDF v6.1" },
       entry: 0x40380002,
@@ -446,12 +447,13 @@ it("recovers the selected occurrence in an unsupported-host or configured-projec
   });
 });
 
-it("keeps what the image inventory left open beside a verified map", () => {
+it("keeps what the flash inventory left open beside a verified map", () => {
   const selected = target();
   const notes = [
     ESP_IMAGE_LIMITATIONS.declaredPages("esp32c6", 0x1_0000, 0x4220_0000),
     ESP_IMAGE_LIMITATIONS.undescribedTrailing(16, 1, 0x80),
   ];
+  const layoutNotes = ["The partition table is rejected."];
   const result = expectResultValue(
     attestGhidraEspAppLoadImage(
       {
@@ -460,6 +462,7 @@ it("keeps what the image inventory left open beside a verified map", () => {
           ...selected.espApp,
           mmu_page_bytes: 0x1_0000,
           partition_size: 0x2_0000,
+          layout_limitations: layoutNotes,
           image_limitations: notes,
         },
       },
@@ -471,6 +474,7 @@ it("keeps what the image inventory left open beside a verified map", () => {
     app: { mmu_page_bytes: 0x1_0000 },
     limitations: expect.arrayContaining([
       expect.stringMatching(/65536 of 131072 partition bytes/u),
+      ...layoutNotes,
       ...notes,
     ]),
   });

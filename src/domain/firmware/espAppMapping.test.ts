@@ -106,6 +106,7 @@ it("binds identical slot data to distinct occurrences and coordinates", async ()
         slot_length: slotSize,
         partition_size: slotSize,
         image_end: app.length,
+        layout_limitations: [],
         image_limitations: [],
         chip: { target: "esp32c3", isa: "riscv" },
         entry: code.address,
@@ -212,6 +213,90 @@ it("maps the current image in a slot that still holds bytes of a larger update",
       `after the ESP image, in 1 range(s) from offset 0x${(app.length + 32).toString(16)}`,
     ),
   ]);
+});
+
+const nvs = { label: "nvs", type: 1, subtype: 2, offset: 0x9000, size: 0x4000 };
+const ota = {
+  label: "ota_0",
+  type: 0,
+  subtype: 0x10,
+  offset: secondSlot,
+  size: slotSize,
+};
+const beyondDump = {
+  label: "spiffs",
+  type: 1,
+  subtype: 0x82,
+  offset: 0x4_0000,
+  size: slotSize,
+};
+
+it.each([
+  {
+    name: "none for a confirmed layout with a partition outside the dump",
+    dump: {
+      table: partitionTable([nvs, ota, beyondDump]),
+      bootloader: { at: 0, bytes: app },
+    },
+    selection: {},
+    expected: [],
+  },
+  {
+    name: "a rejected table and an assumed dump start",
+    dump: { table: partitionTable([nvs, ota], { md5: "corrupt" }) },
+    selection: {},
+    expected: [/dump starts at flash 0x0/u, /MD5 .* rejects the table/u],
+  },
+  {
+    name: "a table found by scanning",
+    dump: {
+      table: partitionTable([ota]),
+      tableAt: 0xa000,
+      bootloader: { at: 0, bytes: app },
+    },
+    selection: {},
+    expected: [/0xa000 was found by scanning/u],
+  },
+  {
+    name: "an image that contradicts the supplied dump start",
+    dump: {
+      table: partitionTable([nvs, ota]),
+      bootloader: { at: 0x1000, bytes: app },
+    },
+    selection: { flashOffset: 0, partitionTableOffset: 0x8000 },
+    expected: [/image is at flash 0x1000, but its ROM loads .* 0x0/u],
+  },
+  {
+    name: "a partition that overlaps the selected slot",
+    dump: {
+      table: partitionTable([
+        nvs,
+        ota,
+        { ...beyondDump, offset: secondSlot + 0x8000 },
+      ]),
+      bootloader: { at: 0, bytes: app },
+    },
+    selection: {},
+    expected: [/spiffs\.bin .* overlaps partitions\/ota_0\.bin/u],
+  },
+])("carries layout caveats: $name", async ({ dump, selection, expected }) => {
+  const path = await createTestTempFile(
+    "rea-esp-app-layout-",
+    "flash.bin",
+    espFlashDump({
+      size: secondSlot + slotSize,
+      parts: [{ at: secondSlot, bytes: app }],
+      ...dump,
+    }),
+  );
+  const inventory = await inventoryArtifact(path, {
+    espFlashSelection: selection,
+  });
+  const selected = selectOta(inventory);
+  if (!selected.ok) throw new Error(selected.error.message);
+  const { layout_limitations: carried } = selected.value;
+  expect(carried).toEqual(expected.map((text) => expect.stringMatching(text)));
+  expect(inventory.limitations).toEqual(expect.arrayContaining(carried));
 });
 
 it("refuses a changed image and an occurrence that is not an app partition", async () => {

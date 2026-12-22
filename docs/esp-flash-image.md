@@ -315,6 +315,10 @@ verified image and reports where the other bytes start.
 Before the first answer, REA compares the segments, bytes, dump offsets and
 entry that Ghidra imported with the selected app. A mismatch stops the open.
 
+A valid app can still sit in a doubtful layout, such as a table that fails its
+MD5 check or a dump start that nothing confirms. These notes appear in
+`app.layout_limitations` and in the limitations of later results.
+
 These points stay unknown or are analysis choices:
 
 - The running slot, peripheral values, ROM contents and boot path are unknown.

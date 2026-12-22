@@ -48,6 +48,7 @@ export const espAppMappingSchema = z.strictObject({
   slot_length: offset,
   image_end: offset,
   partition_size: offset,
+  layout_limitations: z.array(z.string()),
   image_limitations: z.array(z.string()),
   chip: espImageMetadataSchema.shape.chip
     .unwrap()
@@ -325,6 +326,7 @@ const mapPartition = (
     slot_length: location.length,
     image_end: imageEnd,
     partition_size: partition.size,
+    layout_limitations: [...root.limitations],
     image_limitations: [...facts.limitations],
     chip,
     ...(pageBytes === undefined ? {} : { mmu_page_bytes: pageBytes }),

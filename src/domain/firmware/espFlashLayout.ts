@@ -67,6 +67,7 @@ export interface EspFlashPlan {
         readonly records: readonly EspOtaRecordPlan[];
       }
     | undefined;
+  readonly placementLimitations: readonly string[];
   readonly limitations: readonly string[];
 }
 
@@ -154,7 +155,8 @@ const otadataPlan = (
 };
 
 export const planEspFlashLayout = (input: EspFlashPlanInput): EspFlashPlan => {
-  const limitations: string[] = [...input.table.limitations];
+  const placementLimitations: string[] = [...input.table.limitations];
+  const limitations: string[] = [];
   const regions: EspFlashRegion[] = [];
   const tableEnd = input.tableAddress + ESP_PARTITION_TABLE_SECTOR_BYTES;
   const { bootloader } = input;
@@ -170,7 +172,7 @@ export const planEspFlashLayout = (input: EspFlashPlanInput): EspFlashPlan => {
         }),
       );
     else
-      limitations.push(
+      placementLimitations.push(
         `The partition table at ${offsetText(input.tableAddress)} does not follow the bootloader at ${offsetText(bootloader.flashAddress)}; the bootloader region is not described.`,
       );
   }
@@ -194,7 +196,7 @@ export const planEspFlashLayout = (input: EspFlashPlanInput): EspFlashPlan => {
     });
     const name = partitionName(part);
     if (part.offset < tableEnd && espPrimaryLayoutRole(part) === undefined)
-      limitations.push(
+      placementLimitations.push(
         `Partition ${name} at ${offsetText(part.offset)} starts before the end of the partition table at ${offsetText(tableEnd)}; gen_esp32part.py rejects such a table.`,
       );
     if (placed.availability === "empty")
@@ -216,7 +218,7 @@ export const planEspFlashLayout = (input: EspFlashPlanInput): EspFlashPlan => {
     if (placed.availability === "empty" || placed.fileOffset >= 0)
       regions.push(placed);
   }
-  limitations.push(...overlaps(regions));
+  placementLimitations.push(...overlaps(regions));
   const boot = espBootPartitions(input.table.partitions);
   limitations.push(...boot.limitations);
   return {
@@ -228,7 +230,8 @@ export const planEspFlashLayout = (input: EspFlashPlanInput): EspFlashPlan => {
       boot.otadata === undefined
         ? undefined
         : otadataPlan(input, boot.otadata, limitations),
-    limitations,
+    placementLimitations,
+    limitations: [...placementLimitations, ...limitations],
   };
 };
 

@@ -483,6 +483,7 @@ it("retains the chosen ESP slot in a summary and its dump offsets in paged regio
       slot_length: 0x20000,
       partition_size: 0x20000,
       image_end: 0x50,
+      layout_limitations: [],
       image_limitations: [],
       chip: { target: "esp32c3", isa: "riscv", source: "ESP-IDF v6.1" },
     },

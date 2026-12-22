@@ -28,6 +28,7 @@ export const espAppTargetFixture = (
       slot_length: 0x10000,
       partition_size: 0x10000,
       image_end: 80,
+      layout_limitations: [],
       image_limitations: [],
       chip: { target: "esp32c3", isa: "riscv", source: "image-header" },
       entry: 0x40380000,
