@@ -6,7 +6,10 @@ import { readUint32At } from "../binaryContainer.js";
 import { boundedList, describeBoundedList } from "../boundedList.js";
 import type { SilabsGblMetadata } from "../formatMetadata/firmwareMetadata.js";
 import { err, ok, type Result } from "../result.js";
-import { isCortexMSramPointer } from "./cortexMStackPointer.js";
+import {
+  CORTEX_M_VECTOR_TABLE_ALIGNMENT,
+  isCortexMSramPointer,
+} from "./cortexMStackPointer.js";
 import {
   createBufferedRegionDecoder,
   type RegionDecodeFailure,
@@ -279,7 +282,7 @@ const parseSilabsGbl = (
   const endOffset = end.offset + TAG_HEADER_BYTES + END_BODY_BYTES;
   const trailing = bytes.subarray(endOffset);
   const paddingOnly = trailing.every((byte) => byte === 0xff || byte === 0);
-  const encrypted = (type & TYPE_ENCRYPTED) !== 0 || walk.encryptedBytes > 0;
+  const encrypted = (type & TYPE_ENCRYPTED) !== 0 || walk.holdsEncryptionTag;
   const listed = boundedList(
     tags.map((tag, index) => ({
       index,
@@ -461,7 +464,11 @@ const regionOf = (
 const vectorTableOf = (
   region: ProgramRegion,
 ): SilabsGblEntry["vectorTable"] => {
-  if (region.bytes.length < 8) return null;
+  if (
+    region.bytes.length < 8 ||
+    region.address % CORTEX_M_VECTOR_TABLE_ALIGNMENT !== 0
+  )
+    return null;
   const initialStackPointer = readUint32At(region.bytes, 0, true);
   const resetHandler = readUint32At(region.bytes, 4, true);
   const resetCode = resetHandler - 1;
@@ -504,6 +511,7 @@ class TagWalk {
   bootloaderVersion: number | null = null;
   secureElementVersion: number | null = null;
   encryptedBytes = 0;
+  holdsEncryptionTag = false;
   unknownTags = 0;
   deltas = 0;
 
@@ -541,7 +549,11 @@ class TagWalk {
         this.#stored("secure-element-upgrade", tag, 8, null);
         return undefined;
       }
+      case TAG.encryptionInit:
+        this.holdsEncryptionTag = true;
+        return undefined;
       case TAG.encryptedData:
+        this.holdsEncryptionTag = true;
         this.encryptedBytes += tag.body.length;
         return undefined;
       default:

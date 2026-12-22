@@ -175,12 +175,12 @@ describe("Silicon Labs GBL regions", () => {
   });
 
   it("records a vector table only when the first words fit one in the region", () => {
-    const vector = (stack: number, reset: number) => {
+    const vector = (stack: number, reset: number, address = 0x4000) => {
       const data = Buffer.alloc(32);
       data.writeUInt32LE(stack, 0);
       data.writeUInt32LE(reset, 4);
       return image({
-        tags: [{ id: GBL_TAG.eraseProgram, words: [0x4000], data }],
+        tags: [{ id: GBL_TAG.eraseProgram, words: [address], data }],
       }).entries[0]?.vectorTable;
     };
     expect(vector(0x2000_1008, 0x4011)).toEqual({
@@ -191,6 +191,7 @@ describe("Silicon Labs GBL regions", () => {
     expect(vector(0x2000_1008, 0x4021)).toBeNull();
     expect(vector(0x2000_1008, 0)).toBeNull();
     expect(vector(0x6000_0000, 0x4011)).toBeNull();
+    expect(vector(0x2000_1008, 0x4015, 0x4004)).toBeNull();
   });
 
   it("joins up to the end of the erased page and no further", () => {
@@ -269,6 +270,18 @@ describe("Silicon Labs GBL regions", () => {
     expect(decoded.limitations).toEqual([
       expect.stringContaining("AES-CCM encryption. 5 encrypted byte(s)"),
     ]);
+  });
+
+  it.each([
+    ["an encryption-init tag", GBL_TAG.encryptionInit, new Uint8Array(16)],
+    ["an empty encrypted-data tag", GBL_TAG.encryptedData, new Uint8Array(0)],
+  ])("trusts %s over a clear type bit", (_label, id, data) => {
+    const decoded = image({ type: 0, tags: [{ id, data }] });
+    expect(decoded.metadata).toMatchObject({
+      encrypted: true,
+      encrypted_bytes: 0,
+    });
+    expect(decoded.complete).toBe(false);
   });
 
   it("reports unencrypted content in a GBL that declares encryption", () => {
