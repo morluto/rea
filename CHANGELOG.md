@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show `rea --help` and `rea -h` faster by reading the command list recorded during the build.
+
 - Decode inline `data:` source maps in web bundle analysis without fetching them, and report only `data:` for them in passive script inventory. [#23275](https://github.com/morluto/rea/pull/23275). Thanks @sx4im.
 
 - Compare normalized function text faster when many qualified symbols share the same suffix.
