@@ -24,7 +24,11 @@ import {
 } from "./javascriptSemanticModuleSourceCache.js";
 
 import { BUILTIN_RESOURCE_METHODS } from "./javascriptBuiltinResourceMethods.js";
-import { javaScriptRuntimeContext } from "./javascriptSourceParser.js";
+import {
+  COMMONJS_WRAPPER_PARAMETERS,
+  javaScriptRuntimeContext,
+  javaScriptStrictnessAt,
+} from "./javascriptSourceParser.js";
 import type { JavaScriptModuleOrigin } from "./javascriptSemanticIr.js";
 import {
   resolveSemanticBindingState,
@@ -63,7 +67,7 @@ import {
   ambientPathOrMemberMayHaveChanged,
   bindingHasUnmodeledMemberValues,
   opaqueCodeMayRebindBinding,
-  opaqueCodeMayWriteAmbientNameAt,
+  opaqueCodeMayWriteNameAt,
   semanticEffectMayPrecede,
   semanticMemberWriteSources,
 } from "./javascriptSemanticEffectLog.js";
@@ -335,6 +339,21 @@ type SourceRelativeCreateRequireBase =
   | { readonly kind: "source-file" }
   | { readonly kind: "source-relative-file"; readonly path: string };
 
+const FILENAME_ARGUMENT_PATH = [
+  "global",
+  "arguments",
+  String(COMMONJS_WRAPPER_PARAMETERS.indexOf("__filename")),
+];
+
+const commonJsFilenameMayHaveChangedAt = (
+  read: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+): boolean =>
+  ambientBindingMayObserveWriteAt(state, read, "__filename") ||
+  opaqueCodeMayWriteNameAt(state, read, "__filename") ||
+  (javaScriptStrictnessAt(state.program, state.parentsByNode) !== "strict" &&
+    ambientPathMayObserveAt(state, read, FILENAME_ARGUMENT_PATH, "contents"));
+
 const sourceRelativeCreateRequireBaseAt = (
   value: t.Node | undefined,
   state: JavaScriptSemanticAnalysisState,
@@ -346,8 +365,7 @@ const sourceRelativeCreateRequireBaseAt = (
     (t.isIdentifier(base, { name: "__filename" }) &&
       javaScriptRuntimeContext(state.program) === "commonjs" &&
       isUnmodifiedGlobalReference(base, state, "__filename") &&
-      !ambientBindingMayObserveWriteAt(state, base, "__filename") &&
-      !opaqueCodeMayWriteAmbientNameAt(state, base, "__filename"))
+      !commonJsFilenameMayHaveChangedAt(base, state))
   )
     return { kind: "source-file" };
   if (!t.isNewExpression(value) || value.arguments.length !== 2)

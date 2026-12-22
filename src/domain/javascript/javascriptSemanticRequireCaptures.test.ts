@@ -126,34 +126,79 @@ it.each([
   },
 );
 
-const filenameEval = `eval("__filename='/elsewhere/main.cjs'");`;
+const linksFilenameDependency = (
+  directive: string,
+  before: string,
+  after: string,
+) =>
+  analyzeCommonJsStaticFixture(
+    `${directive}const{createRequire}=require('node:module');${before}const load=createRequire(__filename);${after}load('./dep.cjs');`,
+  ).references.some(({ specifier }) => specifier === "./dep.cjs");
+
+const elsewhere = "'/elsewhere/main.cjs'";
+const filenameEval = `eval("__filename=${elsewhere}");`;
+const assignArguments = `Object.assign(arguments,{3:${elsewhere}});`;
 
 it.each([
-  ["before capture", "", filenameEval, "", false],
+  ["a direct eval", "", filenameEval],
+  ["a direct eval in a strict wrapper", "'use strict';", filenameEval],
   [
-    "before capture in a strict wrapper",
-    "'use strict';",
-    filenameEval,
+    "a direct eval on a redeclared filename",
     "",
-    false,
+    `var __filename;${filenameEval}`,
   ],
-  ["after capture", "", "", filenameEval, true],
+  ["Object.assign on arguments", "", assignArguments],
   [
-    "on a local filename",
+    "Object.assign on an arguments alias",
+    "",
+    `const a=arguments;Object.assign(a,{3:${elsewhere}});`,
+  ],
+  [
+    "Object.assign on arguments in an arrow",
+    "",
+    `(()=>{${assignArguments}})();`,
+  ],
+  [
+    "Object.assign with a redeclared filename",
+    "",
+    `var __filename;${assignArguments}`,
+  ],
+  ["Reflect.set on arguments", "", `Reflect.set(arguments,3,${elsewhere});`],
+  ["arguments passed to unknown code", "", "mutate(arguments);"],
+])(
+  "does not link createRequire(__filename) after %s",
+  (_label, directive, before) => {
+    expect(linksFilenameDependency(directive, before, "")).toBe(false);
+  },
+);
+
+it.each([
+  ["a direct eval after capture", "", "", filenameEval],
+  [
+    "a direct eval on a local filename",
     "",
     `(function(__filename){${filenameEval}})();`,
     "",
-    true,
   ],
+  ["a redeclared filename", "", "var __filename;", ""],
+  ["Object.assign after capture", "", "", assignArguments],
+  [
+    "Object.assign on arguments in a strict wrapper",
+    "'use strict';",
+    assignArguments,
+    "",
+  ],
+  [
+    "Object.assign on the arguments of an inner function",
+    "",
+    `(function(){${assignArguments}})();`,
+    "",
+  ],
+  ["a read of arguments", "", "console.log(arguments.length);", ""],
 ])(
-  "anchors createRequire(__filename) with a direct eval write %s",
-  (_label, directive, before, after, anchored) => {
-    const { references } = analyzeCommonJsStaticFixture(
-      `${directive}const{createRequire}=require('node:module');${before}const load=createRequire(__filename);${after}load('./dep.cjs');`,
-    );
-    expect(references.some(({ specifier }) => specifier === "./dep.cjs")).toBe(
-      anchored,
-    );
+  "still links createRequire(__filename) with %s",
+  (_label, directive, before, after) => {
+    expect(linksFilenameDependency(directive, before, after)).toBe(true);
   },
 );
 
