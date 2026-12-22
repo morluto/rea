@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   admitsCanonicalPathSyntax,
+  decodeInlineDataUrl,
   hasScheme,
   looksExternal,
   percentDecodeUrlPath,
@@ -62,4 +63,44 @@ it.each([
   ["./%00.js", null],
 ])("preserves URL path decoding for %j", (input, expected) => {
   expect(percentDecodeUrlPath(input)).toBe(expected);
+});
+
+describe("inline data URLs", () => {
+  it("decodes percent-encoded and forgiving base64 bodies", () => {
+    expect(decodeInlineDataUrl("data:,hello%20world", 100)).toEqual({
+      kind: "decoded",
+      bytes: Buffer.from("hello world"),
+    });
+    expect(decodeInlineDataUrl("data:;base64,SGVs bG8=", 100)).toEqual({
+      kind: "decoded",
+      bytes: Buffer.from("Hello"),
+    });
+    expect(decodeInlineDataUrl("data:;base64,SGVsbG8", 100)).toEqual({
+      kind: "decoded",
+      bytes: Buffer.from("Hello"),
+    });
+    expect(
+      decodeInlineDataUrl("data:application/json; base64,SGVsbG8=", 100),
+    ).toEqual({ kind: "decoded", bytes: Buffer.from("Hello") });
+    expect(
+      decodeInlineDataUrl("data:application/json;base64 ,SGVsbG8=", 100),
+    ).toEqual({ kind: "decoded", bytes: Buffer.from("Hello") });
+  });
+
+  it("refuses oversized bodies and reports malformed ones", () => {
+    expect(
+      decodeInlineDataUrl(`data:;base64,${"QUJD".repeat(100)}`, 10),
+    ).toEqual({
+      kind: "too_large",
+    });
+    expect(decodeInlineDataUrl("data:,123456", 5)).toEqual({
+      kind: "too_large",
+    });
+    expect(decodeInlineDataUrl("data:;base64,%%%", 100)).toEqual({
+      kind: "invalid",
+    });
+    expect(decodeInlineDataUrl("data:no-comma", 100)).toEqual({
+      kind: "no_data",
+    });
+  });
 });
