@@ -207,8 +207,8 @@ export class ArArtifactReader extends PositionalArtifactReader<
                 (firstSymbolName === "/" || firstSymbolName === "/SYM64/")))));
       const external = archiveKind === "thin" && !isNameTable && !isSymbolTable;
       const storedBytes = external ? 0 : size;
-      const next = offset + AR_HEADER_BYTES + storedBytes + (storedBytes % 2);
-      if (next > fileSize) {
+      const memberEnd = offset + AR_HEADER_BYTES + storedBytes;
+      if (memberEnd > fileSize) {
         limitations.push(`Truncated ar member at byte ${String(offset)}.`);
         break;
       }
@@ -290,6 +290,13 @@ export class ArArtifactReader extends PositionalArtifactReader<
             },
           });
         }
+      }
+      const next = memberEnd + (storedBytes % 2);
+      if (next > fileSize) {
+        limitations.push(
+          `The ar member at byte ${String(offset)} is missing its final padding byte at byte ${String(memberEnd)}.`,
+        );
+        break;
       }
       nearPreviousHeader = next - offset <= AR_HEADER_PREFETCH_GAP_BYTES;
       offset = next;

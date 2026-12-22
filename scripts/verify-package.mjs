@@ -20,6 +20,7 @@ import { verifyRepositorySkill } from "./verify-repository-skill.mjs";
 import { verifyManaged } from "./verify-package-managed.mjs";
 import { verifyUnknownProvider } from "./verify-package-unknown-provider.mjs";
 import { createPackageVerifierCommands } from "./lib/verify-package-commands.mjs";
+import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 import { completeVerifierRun, createVerifierRun } from "./lib/verifier-run.mjs";
 import {
@@ -94,8 +95,9 @@ await withVerifierCleanup(async () => {
   repositorySkill = await runStage("repository skill", () =>
     verifyRepositorySkill({ commands, root, workspace }),
   );
-  const { tarball, installSpec } = await runStage("package archive", () =>
-    verifyPackagePack({ commands, root, workspace }),
+  const { tarball, installSpec, extractedCli } = await runStage(
+    "package archive",
+    () => verifyPackagePack({ commands, root, workspace, extractPlugin: true }),
   );
   const environmentData = await runStage("package environment", () =>
     verifyPackageEnvironment({
@@ -165,21 +167,20 @@ await withVerifierCleanup(async () => {
         environment: cliEnvironment,
       }),
   );
-  const { artifactArchive } = await runStage("artifact and Electron CLI", () =>
-    verifyPackageArtifactAndElectron({
-      commands,
-      cli,
-      workspace,
-      environment: cliEnvironment,
-    }),
-  );
-  await runStage("managed analysis CLI", () =>
-    verifyManaged({
-      commands,
-      cli,
-      workspace,
-      environment: cliEnvironment,
-    }),
+  const installed = { commands, cli, workspace, environment: cliEnvironment };
+  let artifactArchive;
+  await runSettledConcurrent(
+    [
+      async () => {
+        const artifact = await runStage("artifact and Electron CLI", () =>
+          verifyPackageArtifactAndElectron(installed),
+        );
+        artifactArchive = artifact.artifactArchive;
+      },
+      () => runStage("managed analysis CLI", () => verifyManaged(installed)),
+    ],
+    2,
+    (check) => check(),
   );
   await runStage("unknown provider CLI", () =>
     verifyUnknownProvider({
@@ -229,13 +230,10 @@ await withVerifierCleanup(async () => {
       root,
     }),
   );
-  const extractedDirectory = join(workspace, "extracted-plugin");
-  await mkdir(extractedDirectory);
-  await commands.exec("tar", ["-xzf", tarball, "-C", extractedDirectory]);
   await runStage("extracted plugin MCP tools and evidence", () =>
     verifyPackageMcp({
       commands,
-      cli: join(extractedDirectory, "package", "scripts", "rea.mjs"),
+      cli: extractedCli,
       environment: environmentData.environment,
       evidenceRoot,
       artifactArchive,
