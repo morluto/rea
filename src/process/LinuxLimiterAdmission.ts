@@ -75,7 +75,7 @@ export const readLimiterProbeOutput = (
         },
       },
     );
-  return { stdout: output.stdout.text, capturedOutput };
+  return { stdout: capturedOutput.stdout, capturedOutput };
 };
 
 const limiterProbeFailure = (
