@@ -5,7 +5,10 @@ import { isAbsolute, sep } from "node:path";
 
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
-import { posixPathCandidates } from "./executableSearch.js";
+import {
+  posixPathCandidates,
+  windowsPathCandidates,
+} from "./executableSearch.js";
 import { fileDeadline } from "./FileDeadline.js";
 import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 
@@ -112,6 +115,7 @@ export const lookupExecutable = async (
       searchPath,
       readCwd,
       located,
+      platform,
     )) {
       if (candidate === undefined)
         return { status: "no-working-directory", cause: unnamed.cause };
@@ -172,6 +176,7 @@ function* searchCandidates(
   searchPath: string | undefined,
   readCwd: () => string,
   located: (path: string) => string,
+  platform: NodeJS.Platform,
 ): Generator<
   | {
       readonly candidate: string;
@@ -190,6 +195,24 @@ function* searchCandidates(
     } catch (cause) {
       yield { candidate: undefined, entry: command, unnamed: { cause } };
     }
+    return;
+  }
+  if (platform === "win32") {
+    let workingDirectory: string;
+    try {
+      workingDirectory = readCwd();
+    } catch (cause) {
+      yield { candidate: undefined, entry: "", unnamed: { cause } };
+      return;
+    }
+    const search = windowsPathCandidates(
+      command,
+      { PATH: searchPath ?? "" },
+      { cwd: workingDirectory },
+    );
+    if (!search.ok) return;
+    for (const { path } of search.value)
+      yield { candidate: path, entry: path };
     return;
   }
   for (const { path, entry, unresolved } of posixPathCandidates(
