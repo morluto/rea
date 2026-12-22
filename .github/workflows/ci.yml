@@ -819,7 +819,7 @@ jobs:
           --coverage.reportsDirectory=coverage
           --coverage.reporter=text
           --coverage.reporter="$PWD/scripts/ci/coverage-files-reporter.mjs"
-          --reporter=dot
+          --reporter=minimal --silent=false
           --reporter=./scripts/ci/junit-reporter.mjs
           --reporter=json
           --reporter=./scripts/ci/test-timing-reporter.mjs
@@ -832,7 +832,7 @@ jobs:
           needs.changes.outputs.tier == 'fast'
         run: >-
           npm exec -- vitest --merge-reports
-          --reporter=dot
+          --reporter=minimal --silent=false
           --reporter=./scripts/ci/junit-reporter.mjs
           --reporter=json
           --reporter=./scripts/ci/test-timing-reporter.mjs
