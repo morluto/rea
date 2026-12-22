@@ -1,8 +1,4 @@
-import {
-  cancelledBy,
-  isAborted,
-  AnalysisCancelledError,
-} from "../domain/analysisErrorCore.js";
+import { cancelledBy, isAborted } from "../domain/analysisErrorCore.js";
 import {
   ArtifactResourceScope,
   bindArtifactFileCleanup,
@@ -15,6 +11,7 @@ import type {
   AnalysisClient,
   AnalysisProviderBoundClientFactory,
   AnalysisProviderInspectionOptions,
+  AnalysisProviderReadinessSnapshot,
   AnalysisProfileResolutionOptions,
   AnalysisProviderCandidate,
   ProviderAvailability,
@@ -43,7 +40,11 @@ import {
 } from "./BinaryNinjaProviderCapabilities.js";
 import { BinaryNinjaSessionClient } from "./BinaryNinjaSessionClient.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import { ProviderRegistrationCache } from "../providers/ReadProviderRegistration.js";
+import {
+  ProviderRegistrationCache,
+  registrationDiagnostics,
+  registrationFailure,
+} from "../providers/ReadProviderRegistration.js";
 
 export class BinaryNinjaProvider implements AnalysisProviderCandidate {
   readonly #ownedResources = new ArtifactResourceScope();
@@ -89,29 +90,26 @@ export class BinaryNinjaProvider implements AnalysisProviderCandidate {
   async inspectAvailability(
     options?: AnalysisProviderInspectionOptions,
   ): Promise<ProviderAvailability> {
+    return (await this.inspectReadinessSnapshot(options)).availability;
+  }
+
+  async inspectReadinessSnapshot(
+    options?: AnalysisProviderInspectionOptions,
+  ): Promise<AnalysisProviderReadinessSnapshot> {
     const config = await this.#configuration(options);
-    return config.ok
-      ? {
-          status: "available",
-          code: null,
-          reason: null,
-          diagnostics: {
-            configured: true,
-            transport: "http",
-            live_connection_probed: false,
-          },
-        }
-      : {
-          status: "unavailable",
-          code:
-            this.config.binaryNinjaMcpConfigPath === undefined
-              ? "not_configured"
-              : "open_options_invalid",
-          reason: config.error.message,
-          remediation:
-            "Set REA_BINARY_NINJA_MCP_CONFIG to a readable JSON registration with the Binary Ninja GUI MCP URL and optional Authorization header. Correct any reported registration error; see docs/providers/binary-ninja.md.",
-          diagnostics: { configured: false, live_connection_probed: false },
-        };
+    const capabilities = this.capabilities();
+    const path = this.config.binaryNinjaMcpConfigPath;
+    if (!config.ok)
+      return registrationFailure(capabilities, path, config.error);
+    return {
+      availability: {
+        status: "available",
+        code: null,
+        reason: null,
+        diagnostics: { ...registrationDiagnostics(path), transport: "http" },
+      },
+      capabilities,
+    };
   }
 
   inspectTargetSupport(target: BinaryTarget): ProviderTargetSupport {

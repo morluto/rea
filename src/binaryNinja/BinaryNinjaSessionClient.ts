@@ -522,21 +522,20 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
       signal,
     );
     const views = await this.#targetViews(item.openItem, signal);
-    if (bound !== undefined) {
-      if (views.active && views.active !== this.#lastSelection)
-        this.#previousActiveView = views.active;
-      if (
-        item.openItem === bound.openItem &&
-        sameBinaryNinjaHostPath(item.path, bound.path) &&
-        views.raw === bound.raw &&
-        views.analysis === bound.analysis.handle &&
-        views.viewType === bound.analysis.viewType
-      )
-        return;
-    }
     if (this.#previousActiveView === undefined)
       this.#previousActiveView =
         (await this.#activeView(signal))?.handle ?? null;
+    else if (views.active && views.active !== this.#lastSelection)
+      this.#previousActiveView = views.active;
+    if (
+      bound !== undefined &&
+      item.openItem === bound.openItem &&
+      sameBinaryNinjaHostPath(item.path, bound.path) &&
+      views.raw === bound.raw &&
+      views.analysis === bound.analysis.handle &&
+      views.viewType === bound.analysis.viewType
+    )
+      return;
     const selected = await this.#setActive(views.analysis, signal);
     if (
       selected.binaryView.openItem !== item.openItem ||

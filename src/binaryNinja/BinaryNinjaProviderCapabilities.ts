@@ -12,6 +12,7 @@ export const BINARY_NINJA_PROVIDER_IDENTITY = Object.freeze({
 });
 
 export const BINARY_NINJA_OPERATIONS = Object.freeze([
+  "list_names",
   "list_procedures",
   "search_procedures",
   "list_strings",

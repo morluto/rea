@@ -8,7 +8,12 @@ import {
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
 import { AnalysisCleanupLease } from "../resources/index.js";
 import type { ProviderInspectionScope } from "../ports/ProviderInspectionScope.js";
-import type { RetainedResourceScope } from "../ports/AnalysisProvider.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import type {
+  AnalysisProviderReadinessSnapshot,
+  ProviderAvailability,
+  RetainedResourceScope,
+} from "../ports/AnalysisProvider.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { safeParseUtf8Json } from "../domain/safeJson.js";
@@ -25,6 +30,48 @@ import {
 } from "../filesystem/RegularFile.js";
 
 const MAXIMUM_REGISTRATION_BYTES = 65_536;
+
+export const registrationDiagnostics = (path: string | undefined) => ({
+  configured: path !== undefined,
+  registration_path: path ?? null,
+  live_connection_probed: false,
+});
+
+export const unavailableRegistration = (
+  capabilities: AnalysisProviderReadinessSnapshot["capabilities"],
+  availability: Extract<ProviderAvailability, { status: "unavailable" }>,
+): AnalysisProviderReadinessSnapshot => ({
+  availability,
+  capabilities: capabilities.map((capability) =>
+    capability.available
+      ? {
+          ...capability,
+          available: false as const,
+          reason: availability.reason,
+          availabilityCode: availability.code,
+          remediation: availability.remediation,
+        }
+      : capability,
+  ),
+});
+
+export const registrationFailure = (
+  capabilities: AnalysisProviderReadinessSnapshot["capabilities"],
+  path: string | undefined,
+  error: ConfigurationError,
+): AnalysisProviderReadinessSnapshot => {
+  const failure = projectAnalysisError(error);
+  return unavailableRegistration(capabilities, {
+    status: "unavailable",
+    code: path === undefined ? "not_configured" : "open_options_invalid",
+    reason: failure.message,
+    remediation: failure.remediation.action,
+    diagnostics: {
+      ...registrationDiagnostics(path),
+      configuration_details: failure.details ?? null,
+    },
+  });
+};
 
 export class ProviderRegistrationCache<Value> {
   readonly #reads = new WeakMap<

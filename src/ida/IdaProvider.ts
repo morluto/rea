@@ -16,7 +16,6 @@ import type {
 } from "../domain/binaryTargetTypes.js";
 import { err, ok } from "../domain/result.js";
 import { cancelledBy, isAborted } from "../domain/analysisErrorCore.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type {
   AnalysisClient,
   AnalysisProviderBoundClientFactory,
@@ -53,7 +52,12 @@ import {
   type IdaAdmission,
 } from "./IdaAdmission.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import { ProviderRegistrationCache } from "../providers/ReadProviderRegistration.js";
+import {
+  ProviderRegistrationCache,
+  registrationDiagnostics,
+  registrationFailure,
+  unavailableRegistration,
+} from "../providers/ReadProviderRegistration.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 const IDA_ARCHITECTURES = {
@@ -195,47 +199,15 @@ export class IdaProvider implements AnalysisProviderCandidate {
           this.#regexLimitation(),
         )
       : this.capabilities();
-    const registrationDiagnostics = {
-      configured: this.config.idaMcpConfigPath !== undefined,
-      registration_path: this.config.idaMcpConfigPath ?? null,
-      live_connection_probed: false,
-    };
-    const unavailable = (
-      availability: Extract<ProviderAvailability, { status: "unavailable" }>,
-    ): AnalysisProviderReadinessSnapshot => ({
-      availability,
-      capabilities: capabilities.map((capability) =>
-        capability.available
-          ? {
-              ...capability,
-              available: false as const,
-              reason: availability.reason,
-              availabilityCode: availability.code,
-              remediation: availability.remediation,
-            }
-          : capability,
-      ),
-    });
-    if (!config.ok) {
-      const failure = projectAnalysisError(config.error);
-      return unavailable({
-        status: "unavailable",
-        code:
-          this.config.idaMcpConfigPath === undefined
-            ? "not_configured"
-            : "open_options_invalid",
-        reason: failure.message,
-        remediation: failure.remediation.action,
-        diagnostics: {
-          ...registrationDiagnostics,
-          configuration_details: failure.details ?? null,
-        },
-      });
-    }
+    const path = this.config.idaMcpConfigPath;
+    if (!config.ok)
+      return registrationFailure(capabilities, path, config.error);
+    const diagnostics = registrationDiagnostics(path);
     const admission = await admitIdaConfiguration(config.value);
     if (!admission.admitted)
-      return unavailable(
-        idaRefusalAvailability(admission, registrationDiagnostics),
+      return unavailableRegistration(
+        capabilities,
+        idaRefusalAvailability(admission, diagnostics),
       );
     return {
       availability: {
@@ -243,7 +215,7 @@ export class IdaProvider implements AnalysisProviderCandidate {
         code: null,
         reason: null,
         diagnostics: {
-          ...registrationDiagnostics,
+          ...diagnostics,
           mode: config.value.mode,
           transport: "command" in config.value ? "stdio" : "http",
         },
@@ -466,7 +438,7 @@ const readIdaConfigurationNotConfigured = () =>
 
 const idaRefusalAvailability = (
   admission: Extract<IdaAdmission, { readonly admitted: false }>,
-  registrationDiagnostics: Readonly<Record<string, unknown>>,
+  diagnostics: Readonly<Record<string, unknown>>,
 ): Extract<ProviderAvailability, { status: "unavailable" }> => {
   const { refusal } = admission;
   switch (refusal.kind) {
@@ -477,7 +449,7 @@ const idaRefusalAvailability = (
         reason: refusal.privacy.reason,
         remediation: refusal.privacy.remediation,
         diagnostics: {
-          ...registrationDiagnostics,
+          ...diagnostics,
           mode: "headless",
           private_workspace_available: false,
           windows_native_failure: { stage: refusal.privacy.failureStage },
@@ -490,7 +462,7 @@ const idaRefusalAvailability = (
         reason: refusal.reason,
         remediation: IDA_WORKSPACE_ROOT_REMEDIATION,
         diagnostics: {
-          ...registrationDiagnostics,
+          ...diagnostics,
           mode: "headless",
           workspace_root: admission.workspaceRoot ?? null,
           private_workspace_available: false,

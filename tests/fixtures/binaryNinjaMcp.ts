@@ -565,7 +565,7 @@ export class RecordingBinaryNinjaMcp implements BinaryNinjaMcpConnection {
     },
     bn_symbol_list: (name, args) => {
       this.#requireActive(name);
-      const query = String(args.query).toLowerCase();
+      const query = String(args.query ?? "").toLowerCase();
       return this.#rows(
         name,
         args,

@@ -69,7 +69,12 @@ const [
   { functionDossierSchema },
   { readBinaryNinjaConfiguration },
   { createBinaryNinjaMcpConnection },
-  { binaryNinjaAddressSchema, binaryNinjaActiveViewSchema },
+  {
+    binaryNinjaAddressSchema,
+    binaryNinjaActiveViewSchema,
+    parseBinaryNinjaDocument,
+    parseBinaryNinjaTable,
+  },
 ] = await Promise.all([
   importBuilt("contracts/toolContracts.js"),
   importBuilt("domain/evidence.js"),
@@ -226,6 +231,7 @@ const mcp = async (cliDossier) => {
     assert.deepEqual(dossier.assembly, cliDossier.assembly);
     for (const [name, args] of [
       ["list_procedures", {}],
+      ["list_names", {}],
       ["list_strings", {}],
       ["list_documents", {}],
       ["procedure_address", { procedure: dossier.procedure.address }],
@@ -257,6 +263,12 @@ const mcp = async (cliDossier) => {
             ),
             `${name} omitted the resolved procedure.`,
           );
+          break;
+        case "list_names":
+          for (const row of value) {
+            binaryNinjaAddressSchema.parse(row.address);
+            assert.equal(typeof row.value, "string");
+          }
           break;
         case "list_documents":
           assert.deepEqual(value, [admission.result.path]);
@@ -389,11 +401,14 @@ const callSites = async (call, address) => {
   );
   const sites = new Set();
   for (const observation of report.observations.at(-1).raw_result.observations)
-    if (observation.tool === "bn_function_callers")
-      for (const match of observation.result.text.matchAll(
-        /^\| (0x[0-9a-f]+) \|/gimu,
-      ))
-        sites.add(binaryNinjaAddressSchema.parse(match[1]));
+    if (observation.tool === "bn_function_callers") {
+      const document = parseBinaryNinjaDocument(
+        observation.result.text,
+        observation.tool,
+      );
+      for (const row of parseBinaryNinjaTable(document, observation.tool))
+        sites.add(binaryNinjaAddressSchema.parse(row.Callsite));
+    }
   assert.ok(callers.length === 0 || sites.size > 0);
   return sites;
 };

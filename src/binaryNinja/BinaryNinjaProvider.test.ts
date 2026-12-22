@@ -118,12 +118,26 @@ it("reports malformed headers as unavailable and observes a repaired registratio
     headers: { Authorization: "Bearer private-token\ninvalid" },
   });
   const candidate = provider(path);
-  const availability = await candidate.inspectAvailability();
+  const { availability, capabilities } =
+    await candidate.inspectReadinessSnapshot();
   expect(availability).toMatchObject({
     status: "unavailable",
     code: "open_options_invalid",
     remediation: expect.stringContaining("REA_BINARY_NINJA_MCP_CONFIG"),
+    diagnostics: {
+      configured: true,
+      registration_path: path,
+      configuration_details: {
+        settings: [{ setting: "REA_BINARY_NINJA_MCP_CONFIG" }],
+      },
+    },
   });
+  expect(capabilities.length).toBeGreaterThan(0);
+  for (const capability of capabilities)
+    expect(capability).toMatchObject({
+      available: false,
+      availabilityCode: "open_options_invalid",
+    });
   expect(JSON.stringify(availability)).not.toContain("private-token");
   expect(await candidate.resolveAnalysisProfile(pe(false))).toMatchObject({
     ok: false,
@@ -136,7 +150,9 @@ it("reports malformed headers as unavailable and observes a repaired registratio
       headers: { Authorization: " Bearer repaired " },
     }),
   );
-  expect((await candidate.inspectAvailability()).status).toBe("available");
+  const repaired = await candidate.inspectReadinessSnapshot();
+  expect(repaired.availability.status).toBe("available");
+  expect(repaired.capabilities.every(({ available }) => available)).toBe(true);
 });
 
 describe("Binary Ninja provider", () => {

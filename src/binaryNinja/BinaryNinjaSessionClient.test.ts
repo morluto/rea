@@ -229,7 +229,7 @@ describe("Binary Ninja target binding", () => {
   });
 
   it.each(["completed", "failed"])(
-    "preserves a GUI switch during a %s final Raw read",
+    "preserves a GUI switch during a %s final Raw read across retry and close",
     async (mode) => {
       const { client, producer } = await fixture();
       producer.active = "view_2";
@@ -253,6 +253,8 @@ describe("Binary Ninja target binding", () => {
           ok: false,
           error: { _tag: "AnalysisProtocolError" },
         });
+        expect(producer.active).toBe("user-selection");
+        expect((await value(client, "list_procedures")).result).toHaveLength(2);
       } finally {
         await client.close();
       }
@@ -317,7 +319,7 @@ describe("Binary Ninja target binding", () => {
     } finally {
       expect((await client.close()).ok).toBe(true);
     }
-    expect(producer.active).toBe("view_2");
+    expect(producer.active).toBe("reopened");
   });
 
   it("keeps a digest mismatch when the caller cancels during view restoration", async () => {

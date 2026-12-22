@@ -48,14 +48,21 @@ export interface BinaryNinjaMcpConnection {
 }
 
 export class BinaryNinjaToolError extends AnalysisProtocolError {
+  readonly functionNotFound: boolean;
+
   constructor(
-    readonly tool: string,
-    readonly code: string,
-    readonly reason: string,
+    name: string,
+    errorCode: string,
+    message: string,
+    redact: (text: string) => string = (text) => text,
   ) {
+    const tool = redact(name);
+    const code = redact(errorCode);
+    const reason = redact(message);
     super(`Binary Ninja ${tool} failed with ${code}: ${reason}`, {
       diagnostics: { tool, error_code: code, reason },
     });
+    this.functionNotFound = errorCode === "function_not_found";
   }
 }
 
@@ -112,9 +119,10 @@ export const decodeBinaryNinjaToolResult = (
     const parsed = binaryNinjaToolErrorSchema.safeParse(error);
     throw parsed.success
       ? new BinaryNinjaToolError(
-          redact(tool),
-          redact(parsed.data.errorCode),
-          redact(parsed.data.errorMessage),
+          tool,
+          parsed.data.errorCode,
+          parsed.data.errorMessage,
+          redact,
         )
       : new AnalysisProtocolError(
           `Binary Ninja ${tool} failed without a machine-readable error code.`,

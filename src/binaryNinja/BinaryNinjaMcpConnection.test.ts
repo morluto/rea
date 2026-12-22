@@ -173,7 +173,9 @@ describe("Binary Ninja MCP connection", () => {
       .call("bn_function_info", { function: "0x1" })
       .catch((cause: unknown) => cause);
     expect(failure).toBeInstanceOf(BinaryNinjaToolError);
-    expect(failure).toMatchObject({ code: "function_not_found" });
+    expect(failure).toMatchObject({
+      diagnostics: { error_code: "function_not_found" },
+    });
     expect(
       seen.every(({ authorization }) => authorization === `Bearer ${TOKEN}`),
     ).toBe(true);

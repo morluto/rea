@@ -1,3 +1,4 @@
+import { selectNativeSymbol } from "../domain/native/nativeSymbolSelector.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import { z } from "zod";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
@@ -402,10 +403,7 @@ export class BinaryNinjaOperationRunner {
           function: address,
         });
       } catch (cause: unknown) {
-        if (
-          cause instanceof BinaryNinjaToolError &&
-          cause.code === "function_not_found"
-        )
+        if (cause instanceof BinaryNinjaToolError && cause.functionNotFound)
           return undefined;
         throw cause;
       }
@@ -429,7 +427,7 @@ export class BinaryNinjaOperationRunner {
     return matches[0];
   }
 
-  private async symbolAt(address: string): Promise<string | undefined> {
+  private async symbolsAt(address: string) {
     const tool = "bn_symbol_list_at";
     const document = await this.document(tool, { address });
     const symbols = parseBinaryNinjaTable(document, tool);
@@ -438,7 +436,29 @@ export class BinaryNinjaOperationRunner {
         throw new AnalysisProtocolError(
           "Binary Ninja returned a symbol at a different address.",
         );
-    return symbols.find((symbol) => symbol.name)?.name;
+    return symbols;
+  }
+
+  private async names(filter: { address?: string; query?: string }) {
+    const rows =
+      filter.address === undefined
+        ? await this.table(
+            "bn_symbol_list",
+            filter.query === undefined ? {} : { query: filter.query },
+          )
+        : await this.symbolsAt(filter.address);
+    return rows.flatMap(({ symbol, name, fullName, type }) => {
+      const address = binaryNinjaAddressSchema.parse(symbol);
+      const role =
+        type === "ImportAddressSymbol"
+          ? { import_role: "slot" as const }
+          : type === "ExternalSymbol"
+            ? { import_role: "placeholder" as const }
+            : {};
+      return [...new Set([name, fullName])].flatMap((value) =>
+        value ? [{ address, value, ...role }] : [],
+      );
+    });
   }
 
   private async callerSymbol(
@@ -447,27 +467,17 @@ export class BinaryNinjaOperationRunner {
   ): Promise<string | undefined> {
     if (isHexAddress(query)) {
       const address = binaryNinjaAddressSchema.parse(query);
-      return (await this.symbolAt(address)) === undefined ? undefined : address;
+      return (await this.names({ address }))[0]?.address;
     }
-    const symbols = (await this.table("bn_symbol_list", { query })).filter(
-      ({ name, fullName }) => name === query || fullName === query,
-    );
-    const hasImportSlot = symbols.some(
-      ({ type }) => type === "ImportAddressSymbol",
-    );
-    const matches = new Set(
-      symbols
-        .filter(({ type }) => !hasImportSlot || type !== "ExternalSymbol")
-        .map(({ symbol }) => binaryNinjaAddressSchema.parse(symbol)),
-    );
-    if (matches.size > 1)
+    const match = selectNativeSymbol(await this.names({ query }), query);
+    if (match.status === "ambiguous")
       throw this.procedureLookupFailure(
         query,
         requestedBy,
         "Several Binary Ninja symbols share this name",
-        [...matches],
+        match.candidates.map(({ address }) => address),
       );
-    return matches.values().next().value;
+    return match.status === "resolved" ? match.address : undefined;
   }
 
   async strings(
@@ -789,7 +799,7 @@ export class BinaryNinjaOperationRunner {
       if (references.length > 0) continue;
       const address = binaryNinjaAddressSchema.parse(row["Callee Address"]);
       if (result.entries.has(address) || unnamed.has(address)) continue;
-      const name = await this.symbolAt(address);
+      const name = (await this.names({ address }))[0]?.value;
       if (name === undefined) unnamed.add(address);
       else result.entries.set(address, { address, name });
     }
@@ -862,6 +872,12 @@ export class BinaryNinjaOperationRunner {
       if (operation === "list_procedures") return items;
       return this.search(operation, parameters, items);
     }
+    if (operation === "list_names")
+      return this.names(
+        parameters.address === undefined
+          ? {}
+          : { address: binaryNinjaAddressSchema.parse(parameters.address) },
+      );
     if (operation === "list_strings") {
       const address =
         parameters.address === undefined
