@@ -2,9 +2,22 @@ import { beforeEach, expect, it, vi } from "vitest";
 
 import { findWindowsExecutable } from "./WindowsExecutable.js";
 
-const lookup = vi.hoisted(() => ({ stat: vi.fn() }));
-vi.mock("node:fs/promises", () => ({ stat: lookup.stat }));
-beforeEach(() => lookup.stat.mockReset());
+const lookup = vi.hoisted(() => ({
+  stat: vi.fn(),
+  lstat: vi.fn(),
+  readlink: vi.fn(),
+}));
+vi.mock("node:fs/promises", () => ({
+  stat: lookup.stat,
+  lstat: lookup.lstat,
+  readlink: lookup.readlink,
+}));
+beforeEach(() => {
+  lookup.stat.mockReset();
+  lookup.lstat.mockReset();
+  lookup.readlink.mockReset();
+  lookup.lstat.mockResolvedValue({ isSymbolicLink: () => false });
+});
 const options = () => ({
   signal: new AbortController().signal,
   cwd: "C:\\project",
@@ -54,6 +67,100 @@ it("retains the failed candidate and cause rather than selecting a later executa
       cause,
     },
   });
+});
+
+it("skips a Microsoft Store alias and selects a later executable", async () => {
+  const alias =
+    "C:\\Users\\saim\\AppData\\Local\\Microsoft\\WindowsApps\\python.EXE";
+  const cause = Object.assign(new Error("denied"), { code: "EACCES" });
+  lookup.stat.mockImplementation(async (path: string) => {
+    if (path === alias) throw cause;
+    return { isFile: () => path === "D:\\Python\\python.EXE" };
+  });
+  lookup.lstat.mockResolvedValue({ isSymbolicLink: () => true });
+  lookup.readlink.mockResolvedValue(
+    "D:\\WindowsApps\\PythonSoftwareFoundation.Python.3.13\\python.exe",
+  );
+  expect(
+    await findWindowsExecutable(
+      "python",
+      {
+        PATH: "C:\\Users\\saim\\AppData\\Local\\Microsoft\\WindowsApps;D:\\Python",
+        PATHEXT: ".EXE",
+      },
+      options(),
+    ),
+  ).toEqual({ ok: true, value: "D:\\Python\\python.EXE" });
+  expect(lookup.lstat).toHaveBeenCalledWith(alias);
+  expect(lookup.readlink).toHaveBeenCalledWith(alias);
+});
+
+it("retains a Microsoft Store alias when it is the only match", async () => {
+  const alias =
+    "C:\\Users\\saim\\AppData\\Local\\Microsoft\\WindowsApps\\pwsh.EXE";
+  const target =
+    "C:\\Program Files\\WindowsApps\\Microsoft.PowerShell\\pwsh.exe";
+  const cause = Object.assign(new Error("denied"), { code: "EACCES" });
+  lookup.stat.mockRejectedValue(cause);
+  lookup.lstat.mockResolvedValue({ isSymbolicLink: () => true });
+  lookup.readlink.mockResolvedValue(target);
+  expect(
+    await findWindowsExecutable(
+      "pwsh",
+      {
+        PATH: "C:\\Users\\saim\\AppData\\Local\\Microsoft\\WindowsApps",
+        PATHEXT: ".EXE",
+      },
+      options(),
+    ),
+  ).toEqual({
+    ok: false,
+    error: { kind: "store_alias", path: alias, target, cause },
+  });
+});
+
+it("retains an access denial for a link outside WindowsApps", async () => {
+  const cause = Object.assign(new Error("denied"), { code: "EACCES" });
+  lookup.stat
+    .mockRejectedValueOnce(cause)
+    .mockResolvedValue({ isFile: () => true });
+  lookup.lstat.mockResolvedValue({ isSymbolicLink: () => true });
+  lookup.readlink.mockResolvedValue("C:\\tools\\real\\adb.exe");
+  expect(
+    await findWindowsExecutable(
+      "adb",
+      { PATH: "C:\\tools;D:\\tools", PATHEXT: ".EXE" },
+      options(),
+    ),
+  ).toEqual({
+    ok: false,
+    error: {
+      kind: "inspection",
+      path: "C:\\tools\\adb.EXE",
+      code: "EACCES",
+      cause,
+    },
+  });
+});
+
+it("reports interruption while checking a denied candidate", async () => {
+  const controller = new AbortController();
+  const cause = Object.assign(new Error("denied"), { code: "EACCES" });
+  lookup.stat.mockRejectedValue(cause);
+  lookup.lstat.mockImplementation(async () => {
+    controller.abort();
+    return new Promise(() => undefined);
+  });
+  expect(
+    await findWindowsExecutable(
+      "python",
+      {
+        PATH: "C:\\Users\\saim\\AppData\\Local\\Microsoft\\WindowsApps",
+        PATHEXT: ".EXE",
+      },
+      { signal: controller.signal, cwd: "C:\\project" },
+    ),
+  ).toEqual({ ok: false, error: { kind: "interrupted" } });
 });
 
 it.each([true, false])(
