@@ -599,6 +599,129 @@ from_registry = { version = "2", registry = "internal" }
     });
   });
 
+  it("keeps the registry index that cargo package writes in place of a registry name", () => {
+    const value = required(
+      parse(`
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2021"
+build = false
+autolib = false
+
+[lib]
+name = "demo"
+path = "src/lib.rs"
+
+[dependencies.helper]
+version = "1"
+registry-index = "https://example.test/index"
+
+[dependencies.sparse]
+version = "2"
+registry-index = "sparse+https://user:token@example.test/index/"
+
+[dependencies.local]
+path = "../local"
+version = "3"
+registry-index = "https://example.test/index"
+
+[dependencies.public]
+version = "4"
+`),
+    );
+    expect(
+      value.dependencies.map(({ name, source, source_detail, registry }) => ({
+        name,
+        source,
+        source_detail,
+        registry,
+      })),
+    ).toEqual([
+      {
+        name: "helper",
+        source: "registry",
+        source_detail: "https://example.test/index",
+        registry: "https://example.test/index",
+      },
+      {
+        name: "sparse",
+        source: "registry",
+        source_detail: "sparse+https://example.test/index/",
+        registry: "sparse+https://example.test/index/",
+      },
+      {
+        name: "local",
+        source: "path",
+        source_detail: "../local",
+        registry: "https://example.test/index",
+      },
+      {
+        name: "public",
+        source: "registry",
+        source_detail: null,
+        registry: null,
+      },
+    ]);
+    expect(value.diagnostics).toEqual([]);
+    expect(value.source_coverage.status).toBe("complete-within-scope");
+  });
+
+  it.each([
+    [
+      'registry = "internal", registry-index = "https://example.test/index"',
+      "internal",
+      "registry and registry-index are both declared",
+    ],
+    ["registry-index = 7", null, "registry-index is not a string"],
+    ["registry = 7", null, "registry is not a string"],
+    [
+      'registry = 7, registry-index = "https://example.test/index"',
+      "https://example.test/index",
+      "registry is not a string",
+    ],
+  ])(
+    "diagnoses a registry source Cargo refuses: %s",
+    (fields, registry, message) => {
+      const value = required(
+        parse(`
+[package]
+name = "demo"
+
+[dependencies]
+helper = { version = "1", ${fields} }
+`),
+      );
+      expect(value.dependencies).toMatchObject([
+        { name: "helper", source: "registry", registry },
+      ]);
+      expect(value.diagnostics).toMatchObject([
+        {
+          code: "invalid-dependency-declaration",
+          source_pointer: "/dependencies/helper",
+          message: expect.stringContaining(message),
+        },
+      ]);
+      expect(value.source_coverage.status).toBe("partial");
+    },
+  );
+
+  it("accepts both registry keys beside workspace = true, as Cargo does", () => {
+    const value = required(
+      parse(`
+[package]
+name = "demo"
+
+[dependencies]
+helper = { workspace = true, registry = "internal", registry-index = "https://example.test/index" }
+`),
+    );
+    expect(value.dependencies).toMatchObject([
+      { name: "helper", source: "workspace", registry: "internal" },
+    ]);
+    expect(value.diagnostics).toEqual([]);
+  });
+
   it("leaves an inherited default-features unstated instead of enabled", () => {
     const value = required(
       parse(`

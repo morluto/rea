@@ -49,7 +49,7 @@ const installCliRuntime = async (
     ),
     workspace.write(
       "dist/recordedCliCommandRegistrations.js",
-      "export const RECORDED_CLI_COMMAND_REGISTRATIONS = undefined;\nexport const RECORDED_CLI_OPTION_VALUE_FLAGS = undefined;\n",
+      "export const RECORDED_CLI_COMMAND_REGISTRATIONS = undefined;\nexport const RECORDED_CLI_OPTION_VALUE_FLAGS = undefined;\nexport const recordedCliRootCommands = () => undefined;\n",
     ),
   ]);
 };

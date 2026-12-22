@@ -1851,7 +1851,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
     def test_interrupted_refresh_reports_retained_stage(self):
         for during_cleanup in (False, True):
             with self.subTest(during_cleanup=during_cleanup), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
+                root = Path(directory).resolve()
                 snapshot = root / "website/public/contributors/people.json"
                 snapshot.parent.mkdir(parents=True)
                 snapshot.write_bytes(b"old snapshot")
@@ -2521,7 +2521,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         for command in ("sync", "serve"):
             for after_publish in (False, True):
                 with self.subTest(command=command, after_publish=after_publish), tempfile.TemporaryDirectory() as directory:
-                    root = Path(directory)
+                    root = Path(directory).resolve()
                     site = root / "website/public"
                     site.mkdir(parents=True)
                     first, last = site / "a.html", site / "z.html"
@@ -7260,16 +7260,37 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertIn('data-translation-fallback="true"', (site / "zh-CN/examples/dino-lab/index.html").read_text())
             self.assertNotIn('data-translation-fallback="true"', (site / "zh-CN/faq/index.html").read_text())
 
-    def test_all_readme_editions_preserve_code_targets_downloads_and_reciprocal_routes(self):
+    def test_reading_pages_preserve_evidence_routes_theme_and_script_loading(self):
         site = ROOT / "website/_site"
         english_pages = reading_pages(ROOT / "website/public")
+        self.assertTrue(english_pages)
+
+        def check_theme_and_scripts(path, doc):
+            with self.subTest(page=str(path.relative_to(ROOT)), check="theme and scripts"):
+                colors = [node for node in doc.nodes if node.tag == "meta" and node.attrs.get("name") == "theme-color"]
+                self.assertEqual(len(colors), 1)
+                self.assertEqual(colors[0].attrs.get("content"), "#0b0e11")
+                self.assertNotIn("media", colors[0].attrs)
+                scripts = [node for node in doc.nodes if node.tag == "script"]
+                for node in scripts:
+                    if node.attrs.get("src"):
+                        self.assertTrue("defer" in node.attrs or "async" in node.attrs or node.attrs.get("type") == "module")
+                stylesheet = next(node for node in doc.nodes if node.tag == "link" and node.attrs.get("rel") == "stylesheet")
+                self.assertTrue(any(node.start < stylesheet.start and "src" not in node.attrs and "type" not in node.attrs for node in scripts))
+                toggle = [node for node in doc.nodes if "data-theme-toggle" in node.attrs]
+                self.assertEqual(len(toggle), 1)
+                self.assertEqual(toggle[0].tag, "button")
+                self.assertNotIn("hidden", toggle[0].attrs)
+
         def evidence(document):
             return sorted(document.source[node.start:node.end] for node in document.nodes if node.tag in {"pre", "code", "kbd"} or node.attrs.get("translate") == "no")
 
         inventory = languages(ROOT)
         for original in english_pages:
             relative = original.relative_to(ROOT / "website/public")
-            original_evidence = evidence(Document(original.read_text()))
+            authored = Document(original.read_text())
+            check_theme_and_scripts(original, authored)
+            original_evidence = evidence(authored)
             english = VERIFY.HtmlReferences()
             english.feed((site / relative).read_text())
             for language in inventory:
@@ -7277,6 +7298,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 path = site / relative if code == "en" else site / code / relative
                 with self.subTest(language=code, page=str(relative)):
                     translated = Document(path.read_text())
+                    check_theme_and_scripts(path, translated)
                     self.assertEqual(original_evidence, evidence(translated))
                     parser = VERIFY.HtmlReferences()
                     parser.feed(translated.source)
@@ -7306,31 +7328,6 @@ class WebsiteTranslationChecks(unittest.TestCase):
         arabic = VERIFY.HtmlReferences()
         arabic.feed((site / "ar/faq/index.html").read_text())
         self.assertEqual(arabic.lang, "ar")
-
-    def test_reading_pages_set_the_initial_theme_and_defer_external_scripts(self):
-        site = ROOT / "website/_site"
-        english_pages = reading_pages(ROOT / "website/public")
-        self.assertTrue(english_pages)
-        editions = [site if language["code"] == "en" else site / language["code"] for language in languages(ROOT)]
-        for original in english_pages:
-            relative = original.relative_to(ROOT / "website/public")
-            for path in [original, *(edition / relative for edition in editions)]:
-                with self.subTest(page=str(path.relative_to(ROOT))):
-                    doc = Document(path.read_text())
-                    colors = [node for node in doc.nodes if node.tag == "meta" and node.attrs.get("name") == "theme-color"]
-                    self.assertEqual(len(colors), 1)
-                    self.assertEqual(colors[0].attrs.get("content"), "#0b0e11")
-                    self.assertNotIn("media", colors[0].attrs)
-                    scripts = [node for node in doc.nodes if node.tag == "script"]
-                    for node in scripts:
-                        if node.attrs.get("src"):
-                            self.assertTrue("defer" in node.attrs or "async" in node.attrs or node.attrs.get("type") == "module")
-                    stylesheet = next(node for node in doc.nodes if node.tag == "link" and node.attrs.get("rel") == "stylesheet")
-                    self.assertTrue(any(node.start < stylesheet.start and "src" not in node.attrs and "type" not in node.attrs for node in scripts))
-                    toggle = [node for node in doc.nodes if "data-theme-toggle" in node.attrs]
-                    self.assertEqual(len(toggle), 1)
-                    self.assertEqual(toggle[0].tag, "button")
-                    self.assertNotIn("hidden", toggle[0].attrs)
 
 
 if __name__ == "__main__":

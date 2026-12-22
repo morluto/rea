@@ -48,6 +48,8 @@ When removing a note, check its claim against the owner and callers. If it descr
 
 Run `npm run lint:comments -- --audit [path]` to locate existing prose in JavaScript, TypeScript, YAML, TOML, Python, Ruby, Go, Solidity, C, C++, Objective-C, C#, Java, Swift, shell scripts, Husky hooks, PowerShell, Windows batch files and CSS. The guard also checks C-style comments in preprocessed assembly (`.S`) and linker scripts (`.ld`). Check plain assembly (`.s`) using the source dialect.
 
+The guard checks HTML pages and `.html.tmpl` templates, including inline JavaScript and CSS. Preserve website region markers, formatter directives and visible code samples. Edit shared markup in `website/templates/` and run `python3 scripts/website.py sync`.
+
 Keep shebangs, version tags on pinned GitHub Actions, Ghidra script category headers, Ruby magic comments, Go build constraints and tool directives such as `# noqa`, `# shellcheck` and `#Requires`. Preserve literal data in strings, heredocs and YAML block scalars.
 
 `npm run lint:comments` checks local changes against HEAD. Pre-commit checks the index and PR CI compares the tested merge with its first parent. On a push to `main`, CI checks the landed tree against the previous tip. If an earlier push missed CI, it also compares against the last verified successful push to catch comments still present. A warning indicates when only the current push could be checked.
