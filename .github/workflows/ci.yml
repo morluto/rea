@@ -869,6 +869,7 @@ jobs:
         if: needs.changes.outputs.code == 'true' && !cancelled() && hashFiles('test-results.json') != ''
         with:
           name: test-results
+          compression-level: ${{ needs.changes.outputs.tier == 'full' && 4 || 6 }}
           overwrite: true
           path: |
             test-results.xml
