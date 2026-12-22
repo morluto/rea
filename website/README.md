@@ -212,6 +212,14 @@ describe its recorded investigation; update them only when repeating that work.
 Navigation and assets use relative paths, so the same files work at the local
 root and a GitHub Pages project path such as `/rea/`.
 
+### Link to a filtered contributor directory
+
+Add `?contributor=USERNAME` to a Contributors page URL to open the directory
+with that search applied. For example, use
+<https://rea.tools/contributors/?contributor=vincentkoc>. The shared filter is kept when switching the page language.
+Visitors can edit or clear the filter without changing the link. The query
+works on localized editions and when previewing under `/rea/`.
+
 ### Update contributors
 
 `public/contributors/people.json` is a dated snapshot of the repository's public

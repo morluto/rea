@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Report nonzero bytes hidden in universal Mach-O slice alignment padding instead of claiming complete coverage. [#23405](https://github.com/morluto/rea/issues/23405).
+
+- Report bytes after an Android super template's metadata as unknown coverage while keeping the listed partitions. [#23406](https://github.com/morluto/rea/issues/23406). Thanks @PCTEJA.
+
 - Show suggestions and help faster when you mistype a top-level `rea` command.
 
 - Print Markdown and structured `rea --llms` indexes faster using command details recorded during the build.
@@ -28,12 +32,16 @@
 
 - Keep the next page cursor, continuation flag and match count in CSV and TSV export metadata. [#23129](https://github.com/morluto/rea/pull/23129). Thanks @Plastic-time.
 
+- Keep the text, data and relocations of a compressed bFLT executable when bytes follow its gzip stream, and report those bytes instead of joining a second stream or skipping zero padding. [#23338](https://github.com/morluto/rea/pull/23338). Thanks @Plastic-time.
+
 - Preserve spaces in YAML fields that contain only blank lines. [#22860](https://github.com/morluto/rea/pull/22860). Thanks @Plastic-time.
 
 - Reject a doubled opening bracket in a single `--filter-output` index before running the command. [#22827](https://github.com/morluto/rea/pull/22827). Thanks @Plastic-time.
 - Preserve leading zeros in string counters when replaying recorded creates and updates. [#22851](https://github.com/morluto/rea/pull/22851). Thanks @Plastic-time.
 
 - Recommend JSON when a CSV or TSV discovery request fails, since `rea mcp add --schema` also rejects JSON Lines. [#22906](https://github.com/morluto/rea/pull/22906). Thanks @Plastic-time.
+
+- Report the capabilities that Gradle variants offer and dependencies request, so requests for different variants of one module stay distinct. Reject malformed capability lists and bound them with `report_limits.capabilities`. [#23339](https://github.com/morluto/rea/pull/23339). Thanks @Plastic-time.
 
 - Preserve emoji and single-space lines in long double-quoted YAML output. [#22779](https://github.com/morluto/rea/pull/22779). Thanks @Plastic-time.
 
