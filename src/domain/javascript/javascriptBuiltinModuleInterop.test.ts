@@ -572,6 +572,33 @@ describe("Unproven builtin module interop", () => {
     },
   );
 
+  it.each(NAMESPACE_HELPERS)(
+    "keeps settlement when %s copies an own then method",
+    (_name, helper, wrap) => {
+      const count = (before: string, after = "") =>
+        spawns(`${helper}
+          async function read() {
+            const promise = import("child_process");
+            ${before}
+            const cp = await ${wrap}(promise);
+            ${after}
+            cp.default.spawn = other;
+            require("child_process").spawn("tool");
+          }
+          read();`);
+      const then =
+        "function (resolve) { delete this.default.then; resolve(this.default); }";
+      expect(count("")).toBe(1);
+      expect(count("promise.unrelated = true;")).toBe(1);
+      expect(count(`promise.then = ${then};`)).toBe(0);
+      expect(
+        count(`Object.defineProperty(promise, "then", {value: ${then}});`),
+      ).toBe(0);
+      expect(count("patch(promise);")).toBe(0);
+      expect(count("", `promise.then = ${then};`)).toBe(1);
+    },
+  );
+
   it.each(["__importDefault", "__importStar"])(
     "settles the marked promise selected by an inline expression passed to %s",
     (convert) => {

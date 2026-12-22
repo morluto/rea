@@ -1127,16 +1127,11 @@ export const createSemanticModuleInterop = (
     }
   };
 
-  const inputMayBeMarked = (input: t.Node, call: t.Node): boolean => {
-    if (
-      intrinsicPrototypeMemberMayHaveChanged(
-        state,
-        "Promise",
-        "__esModule",
-        call,
-      )
-    )
-      return true;
+  const inputSlotMayBeSet = (
+    input: t.Node,
+    call: t.Node,
+    slot: string,
+  ): boolean => {
     let { root, members } = electronMemberPath(input);
     while (t.isSequenceExpression(root)) {
       const last = root.expressions.at(-1);
@@ -1167,16 +1162,11 @@ export const createSemanticModuleInterop = (
         at: root,
         ...(freshInScope ? { freshWithinActivation: true as const } : {}),
       };
-      const effects = memberSlotEffects(
-        binding,
-        reference,
-        ["__esModule"],
-        read,
-      );
+      const effects = memberSlotEffects(binding, reference, [slot], read);
       const inherited = memberSlotEffects(
         binding,
         reference,
-        ["__proto__", "__esModule"],
+        ["__proto__", slot],
         read,
       );
       const escapesBeforeConversion = (
@@ -1213,6 +1203,14 @@ export const createSemanticModuleInterop = (
     return false;
   };
 
+  const inputMayBeMarked = (input: t.Node, call: t.Node): boolean =>
+    intrinsicPrototypeMemberMayHaveChanged(
+      state,
+      "Promise",
+      "__esModule",
+      call,
+    ) || inputSlotMayBeSet(input, call, "__esModule");
+
   const conversion = (node: t.Node) => {
     const converted = provenCall(node);
     return converted !== undefined && readsNativeIntrinsics(converted, node)
@@ -1227,7 +1225,7 @@ export const createSemanticModuleInterop = (
   ) => {
     const converted = conversion(node);
     if (converted === undefined) return undefined;
-    const { input, identity, returnsMarkedInput } = converted;
+    const { input, identity, defaultOnly, returnsMarkedInput } = converted;
     const [selected] = path;
     const dynamic = selected === null || typeof selected === "object";
     return [
@@ -1241,6 +1239,8 @@ export const createSemanticModuleInterop = (
           identity ||
           (awaitsResult &&
             (intrinsicPrototypeMemberMayHaveChanged(state, "Promise", "then") ||
+              (!defaultOnly &&
+                inputSlotMayBeSet(input, converted.call, "then")) ||
               (returnsMarkedInput && inputMayBeMarked(input, converted.call)))),
       },
     ];
