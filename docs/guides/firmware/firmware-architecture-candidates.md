@@ -135,7 +135,8 @@ Each candidate includes `raw_binary_support`:
   by `open_binary_arguments` (`x86`, `x86_64`, little-endian A32 `arm` from
   ARM-state opcode censuses, Cortex-M vector-table `arm` with a derived
   `base_address` and `architecture_variant_required: true`, little-endian
-  `arm64`, `6502`, and big-endian `m68k`; `EM_ARM` / `arm` `uImage` container
+  `arm64`, `6502`, big-endian `m68k`, and little-endian 32-bit RISC-V as
+  `riscv32`; `EM_ARM` / `arm` `uImage` container
   headers keep `isa_mode: "unknown"` because they do not distinguish ARM-state
   from Thumb-state code, and Thumb opcode matches without a vector table leave
   the ARM profile and load addresses unresolved);

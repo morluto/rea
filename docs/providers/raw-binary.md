@@ -345,8 +345,18 @@ address from the device's documentation or a linker map. REA does not check it.
 Ghidra's `RISCV:LE:32:default` language decodes the integer, multiply, atomic,
 floating-point and compressed instructions. The file does not say which of these
 the chip has, so an instruction that the chip would refuse can still decode.
-Vendor extensions stay undefined. 64-bit RISC-V is not selectable, and its code
-decodes wrongly here because the two widths reuse compressed opcodes.
+Vendor instructions have no modeled effect: some decode as placeholders, and the
+rest don't decode. 64-bit RISC-V is not selectable, and its code decodes wrongly
+here because the two widths reuse compressed opcodes.
+
+The file doesn't state its calling convention either. Ghidra's compiler model
+assumes `ilp32d`, which passes floating-point values in floating-point registers.
+Most small chips have no such registers and use `ilp32`, so in their code
+floating-point arguments and results can appear in the wrong place, and so can
+an integer argument that follows one. Functions that take and return only
+integers and pointers aren't affected. REA corrects this for an
+[ELF that declares its convention](ghidra-riscv.md#calling-conventions), not for
+a raw image.
 
 A raw image has no symbols, so expect fewer functions than from an ELF of the
 same build. Code reached only through interrupt tables or stored pointers can be

@@ -89,6 +89,20 @@ describe("raw-binary variant Ghidra binding", () => {
   it("keeps the generic ARM decoder when no variant is named", () => {
     expect(ghidraRawBinaryLanguage("arm").languageId).toBe("ARM:LE:32:v7");
   });
+  it.each([
+    ["riscv32", true],
+    ["arm", false],
+    ["8051", false],
+  ] as const)(
+    "warns that the %s calling convention is assumed: %s",
+    (architecture, warns) => {
+      const limitations = ghidraRawBinaryLimitations(
+        rawLoadAtEntry("0x1000"),
+        ghidraRawBinaryLanguage(architecture),
+      );
+      expect(limitations.some((text) => text.includes("ilp32d"))).toBe(warns);
+    },
+  );
   it.each(ARCHITECTURE_VARIANT_NAMES)(
     "reports Ghidra's low-overhead-loop flow only for armv8.1-m.main: %s",
     (variant) => {

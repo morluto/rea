@@ -1293,8 +1293,9 @@ refusals. ESP8266 images are never detected: when the user says the file is
 one, pass `format: "esp8266-image"` to `open_binary`; root
 `format_metadata` (`esp8266-image`) holds the 8-byte `header`, `checksum` and
 `undescribed_trailing`, and its segments are always `unknown`. Flash-encrypted
-images are not recognized. Segments are not disassembled, and RISC-V or Xtensa segments
-cannot be opened as raw-binary. See
+images are not recognized. Segments are not disassembled. An extracted RISC-V
+segment that starts with code opens as raw `riscv32` at its `load_addr`, without
+the other segments; Xtensa segments cannot be opened as raw-binary. See
 [ESP images](https://github.com/morluto/rea/blob/main/docs/esp-image.md).
 
 ## ESP flash images
