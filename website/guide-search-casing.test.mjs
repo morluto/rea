@@ -47,6 +47,8 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
           path: "/tr/guides/setup/",
           sections: [
             ["Расчёт стереопанорамы звука", "example"],
+            ["Ρύθμιση και ενημερώσεις", "greek-setup"],
+            ["Χρησιμοποιήστε το REA από τερματικό", "terminal"],
             ["IDA kurulumu", "ida"],
             ["২. একটি কোডিং এজেন্ট বেছে নিন", "choose-agent"],
             ["2. CSV কোথায় লেখা হয় জিজ্ঞাসা করুন", "ask"],
@@ -111,6 +113,22 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
     assert.match(list.children[0].children[0].textContent, /^Расчёт /);
   }
   assert.deepEqual(await lookup("расчеты"), []);
+  assert.deepEqual(await lookup("ρυθμιση"), []);
+  document.documentElement.lang = "el";
+  for (const query of [
+    "ρυθμιση",
+    "ρύθμιση",
+    "ΡΥΘΜΙΣΗ",
+    "ενημερωσεισ",
+    "ενημερωσεις",
+  ]) {
+    assert.deepEqual(await lookup(query), ["#greek-setup"], query);
+    assert.match(list.children[0].children[0].textContent, /^Ρύθμιση /);
+  }
+  assert.deepEqual(await lookup("ρυθμισεις"), []);
+  assert.deepEqual(await lookup("ρυθμισεισ"), []);
+  assert.deepEqual(await lookup("χρησ"), ["#terminal"]);
+  assert.deepEqual(await lookup("ΧΡΗΣ"), ["#terminal"]);
   document.documentElement.lang = "bn";
   for (const step of ["2.", "২.", "２."]) {
     assert.deepEqual(await lookup(step), ["#choose-agent", "#ask"]);
