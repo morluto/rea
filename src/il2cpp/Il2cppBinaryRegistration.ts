@@ -826,6 +826,7 @@ export function* findMetadataRegistration(
       const sizeCount = readUInt32(image, address + 96n);
       if (sizeCount !== "unknown" && sizeCount !== typeDefinitions) continue;
       if (
+        image.elfPointerOverlay !== undefined &&
         fieldCount === "unknown" &&
         sizeCount === "unknown" &&
         readSlot(image, address + 80n) === "imported" &&
