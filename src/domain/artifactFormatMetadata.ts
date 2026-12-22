@@ -27,6 +27,10 @@ import {
   gbaRomMetadataSchema,
 } from "./formatMetadata/handheldRomMetadata.js";
 import {
+  gameMakerDataEntryMetadataSchema,
+  gameMakerDataMetadataSchema,
+} from "./formatMetadata/gameMakerDataMetadata.js";
+import {
   psxExeEntryMetadataSchema,
   psxExeMetadataSchema,
 } from "./formatMetadata/psxExeMetadata.js";
@@ -246,6 +250,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   gbaRomEntryMetadataSchema,
   n64RomMetadataSchema,
   n64RomEntryMetadataSchema,
+  gameMakerDataMetadataSchema,
+  gameMakerDataEntryMetadataSchema,
   psxExeMetadataSchema,
   psxExeEntryMetadataSchema,
 ]);
@@ -284,6 +290,10 @@ const declarationsByKind: {
     "Its fields come from the pack's own bytes, which content comparison covers.",
   "godot-pck-entry":
     "index and declared_offset are layout; flags and md5_status repeat occurrence facts; source_path spells Godot's lookup path in a version-dependent way. docs/godot-pck.md gives the evidence.",
+  "gamemaker-data":
+    "Its fields come from the GEN8 and STRG chunks, whose bytes content comparison covers.",
+  "gamemaker-data-entry":
+    "name repeats the member path; index and declared_bytes are layout. Content comparison covers its bytes.",
   unityfs:
     "Its fields come from the bundle's own bytes, which content comparison covers.",
   "unityfs-entry": declaredFields("source_path", "flags"),

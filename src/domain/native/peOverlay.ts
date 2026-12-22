@@ -63,6 +63,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "zip",
   "godot-pck",
   "unityfs",
+  "gamemaker-data",
   "wxapkg",
   "uimage",
   "mcuboot",

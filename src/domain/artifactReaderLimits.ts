@@ -87,6 +87,18 @@ export const godotReaderLimitsSchema = z.strictObject({
 });
 export type GodotReaderLimits = z.output<typeof godotReaderLimitsSchema>;
 
+export const DEFAULT_GAMEMAKER_READER_LIMITS = {
+  chunk_count: 1024,
+  string_bytes: 64 * 1024,
+};
+export const gameMakerReaderLimitsSchema = z.strictObject({
+  chunk_count: count,
+  string_bytes: representedBytes,
+});
+export type GameMakerReaderLimits = z.output<
+  typeof gameMakerReaderLimitsSchema
+>;
+
 export const DEFAULT_ANDROID_VBMETA_READER_LIMITS = {
   authentication_block_bytes: 64 * 1024,
   auxiliary_block_bytes: 2 * 1024 * 1024,
@@ -356,6 +368,17 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `Godot directory representation admission; omitted fields use ${JSON.stringify(DEFAULT_GODOT_READER_LIMITS)}. Applies before path allocation and again to retained metadata.`,
     ),
+  gamemaker: z
+    .strictObject({
+      chunk_count:
+        gameMakerReaderLimitsSchema.shape.chunk_count.exactOptional(),
+      string_bytes:
+        gameMakerReaderLimitsSchema.shape.string_bytes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `GameMaker data admission; omitted fields use ${JSON.stringify(DEFAULT_GAMEMAKER_READER_LIMITS)}. The chunk count bounds the FORM walk; string bytes bound each name read from the STRG chunk.`,
+    ),
   android_vbmeta: z
     .strictObject({
       authentication_block_bytes:
@@ -559,6 +582,7 @@ const readerLimitGroups = {
   dotnet_bundle: dotnetBundleReaderLimitsSchema,
   node_sea: nodeSeaReaderLimitsSchema,
   godot: godotReaderLimitsSchema,
+  gamemaker: gameMakerReaderLimitsSchema,
   android_vbmeta: androidVbmetaReaderLimitsSchema,
   android_sparse_image: androidSparseImageReaderLimitsSchema,
   android_super_image: androidSuperImageReaderLimitsSchema,
@@ -586,6 +610,7 @@ export type ArtifactReaderLimits = z.output<
 
 export const artifactReaderLimitsSchema =
   resolvedArtifactReaderLimitsSchema.extend({
+    gamemaker: gameMakerReaderLimitsSchema.exactOptional(),
     android_vbmeta: androidVbmetaReaderLimitsSchema.exactOptional(),
     android_sparse_image: androidSparseImageReaderLimitsSchema.exactOptional(),
     android_super_image: androidSuperImageReaderLimitsSchema.exactOptional(),
@@ -630,6 +655,7 @@ export const resolveArtifactReaderLimits = (
     ...selected?.node_sea,
   },
   godot: { ...DEFAULT_GODOT_READER_LIMITS, ...selected?.godot },
+  gamemaker: { ...DEFAULT_GAMEMAKER_READER_LIMITS, ...selected?.gamemaker },
   android_vbmeta: {
     ...DEFAULT_ANDROID_VBMETA_READER_LIMITS,
     ...selected?.android_vbmeta,

@@ -1,0 +1,146 @@
+import { describe, expect, it } from "vitest";
+
+import { readArtifactEntries } from "../../tests/fixtures/artifactEntries.js";
+import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
+import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
+import { DEFAULT_GAMEMAKER_READER_LIMITS } from "../domain/artifactReaderLimits.js";
+import { recognizeArtifactFormat } from "../domain/artifactFormatRecognition.js";
+import { gameMakerDataMetadataSchema } from "../domain/formatMetadata/gameMakerDataMetadata.js";
+import {
+  gameMakerData,
+  type GameMakerDataFixtureOptions,
+} from "../domain/gameMakerData.fixture.js";
+import { GameMakerDataArtifactReader } from "./GameMakerDataArtifactReader.js";
+
+const write = (bytes: Buffer): Promise<string> =>
+  createTestTempFile("rea-gamemaker-", "data.win", bytes);
+
+const read = async (bytes: Buffer) =>
+  readArtifactEntries(new GameMakerDataArtifactReader(await write(bytes)));
+
+const limitationsOf = async (bytes: Buffer): Promise<readonly string[]> => {
+  const { coverage } = await read(bytes);
+  expect(coverage[0]?.status).toBe("unknown");
+  return coverage[0]?.limitations ?? [];
+};
+
+describe("GameMaker data reader", () => {
+  it("reports GEN8 facts, names and every chunk", async () => {
+    const image = gameMakerData();
+    const result = await read(image);
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+    expect(gameMakerDataMetadataSchema.parse(result.metadata)).toEqual({
+      kind: "gamemaker-data",
+      file_bytes: image.length,
+      form_bytes: image.length - 8,
+      chunk_count: 3,
+      bytecode_version: 17,
+      debugger_disabled: true,
+      file_name: "runner",
+      configuration: "Default",
+      name: "test_game",
+      display_name: "Test Gäme",
+      game_id: 0x1234_5678,
+      version: { major: 2, minor: 3, release: 7, build: 476 },
+      window: { width: 640, height: 480 },
+      info_flags: 0x811,
+      timestamp: "1600000000",
+      steam_app_id: -1,
+      string_count: 4,
+    });
+    expect([...result.contents.keys()]).toEqual([
+      "GEN8.bin",
+      "STRG.bin",
+      "CODE.bin",
+    ]);
+    expect([...(result.contents.get("CODE.bin") ?? [])]).toEqual([1, 2, 3, 4]);
+    expect(
+      result.contents.get("GEN8.bin")?.equals(image.subarray(16, 16 + 0x80)),
+    ).toBe(true);
+  });
+
+  it("recognizes FORM only when GEN8 is its first chunk", async () => {
+    const recognize = (prefix: Buffer) =>
+      recognizeArtifactFormat({
+        prefix,
+        fileSize: prefix.length,
+        espFlashLayout: false,
+      });
+    const image = gameMakerData();
+    expect(recognize(image)).toMatchObject({ format: "gamemaker-data" });
+    expect(await parseBinaryTarget(await write(image))).toMatchObject({
+      ok: true,
+      value: { kind: "archive", format: "gamemaker-data" },
+    });
+    image.write("AIFF", 8, "latin1");
+    expect(recognize(image)).toBeUndefined();
+  });
+
+  it("clips the last chunk of a cut file", async () => {
+    const image = gameMakerData();
+    const cut = image.subarray(0, image.length - 3);
+    expect([...((await read(cut)).contents.get("CODE.bin") ?? [])]).toEqual([
+      1,
+    ]);
+    expect(await limitationsOf(cut)).toEqual([
+      expect.stringContaining("the file ends at offset"),
+      expect.stringContaining("The chunk CODE declares 4 bytes"),
+    ]);
+  });
+
+  it("names bytes after the FORM chunk", async () => {
+    expect(
+      await limitationsOf(Buffer.concat([gameMakerData(), Buffer.alloc(5)])),
+    ).toEqual([expect.stringContaining("The 5 bytes after the FORM chunk")]);
+  });
+
+  it.each<[string, GameMakerDataFixtureOptions, string]>([
+    ["outside STRG", { displayNamePointer: 0x20 }, "outside the STRG chunk"],
+    ["not UTF-8", { displayName: Buffer.from([0xff, 0xfe]) }, "is not UTF-8"],
+    [
+      "too long",
+      { displayName: Buffer.alloc(65 * 1024, 0x61) },
+      "artifact_limits.gamemaker.string_bytes",
+    ],
+  ])("keeps the other facts when a name is %s", async (_, options, reason) => {
+    const image = gameMakerData(options);
+    expect((await read(image)).metadata).toMatchObject({
+      name: "test_game",
+      display_name: null,
+    });
+    expect(await limitationsOf(image)).toEqual([
+      expect.stringContaining(reason),
+    ]);
+  });
+
+  it.each<[string, GameMakerDataFixtureOptions]>([
+    ["a repeated chunk", { extraChunks: [["CODE", Buffer.alloc(0)]] }],
+    ["an invalid chunk name", { extraChunks: [["a\0\0\0", Buffer.alloc(0)]] }],
+  ])("refuses %s", async (_, options) => {
+    await expect(read(gameMakerData(options))).rejects.toMatchObject({
+      parseFailure: { kind: "malformed", field: "chunk-name" },
+    });
+  });
+
+  it("refuses a GEN8 chunk cut short", async () => {
+    await expect(read(gameMakerData().subarray(0, 60))).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: { field: "GEN8" },
+    });
+  });
+
+  it("names the chunk-count limit", async () => {
+    await expect(
+      readArtifactEntries(
+        new GameMakerDataArtifactReader(
+          await write(gameMakerData()),
+          undefined,
+          { ...DEFAULT_GAMEMAKER_READER_LIMITS, chunk_count: 2 },
+        ),
+      ),
+    ).rejects.toMatchObject({
+      reason: "limit",
+      readerLimit: { parameter: "artifact_limits.gamemaker.chunk_count" },
+    });
+  });
+});

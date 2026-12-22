@@ -18,6 +18,7 @@ import { luaBytecodeChunk } from "../../../../src/domain/luaBytecode.fixture.js"
 import { megaDriveRom } from "../../../../src/domain/megaDriveRom.fixture.js";
 import { mqlProgram } from "../../../../src/domain/mqlProgram.fixture.js";
 import { n64RomImage } from "../../../../src/domain/n64Rom.fixture.js";
+import { gameMakerData } from "../../../../src/domain/gameMakerData.fixture.js";
 import { psxExe } from "../../../../src/domain/psxExe.fixture.js";
 import { windowsShortcutBytes } from "../../../fixtures/binaryDiagnostics/windowsShortcut.js";
 import { prefetchFixture } from "../../../../src/artifacts/windows/Prefetch.fixture.js";
@@ -504,6 +505,32 @@ it("inventories a Nintendo 64 ROM in any byte order as n64-rom", async () => {
     source_order: "v64",
     decoded: true,
   });
+});
+
+it("inventories GameMaker data chunks through the public artifact route", async () => {
+  const directory = await createTestTempDirectory("rea-gamemaker-");
+  const path = await writeBytes("data.win", () => gameMakerData())(directory);
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+
+  expect(inspection.subject.root_format).toBe("gamemaker-data");
+  const inventory = inspection.substeps[0]?.evidence.normalized_result;
+  expect(
+    inventory?.occurrences.find((row) => row.logical_path === ".")
+      ?.format_metadata,
+  ).toMatchObject({ kind: "gamemaker-data", name: "test_game" });
+  expect(inventory?.occurrences.map((row) => row.logical_path).sort()).toEqual([
+    ".",
+    "CODE.bin",
+    "GEN8.bin",
+    "STRG.bin",
+  ]);
 });
 
 it("inventories a PS-X EXE as psx-exe without executing it", async () => {
