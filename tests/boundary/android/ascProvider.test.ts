@@ -71,6 +71,12 @@ if (interrupted) { result.complete = false; result.error = {kind:"cancelled",mes
 if (mode === "interrupted-wrong-identity") result.input.sha256 = "${"d".repeat(64)}";
 if (mode === "output-limit") process.stdout.write("x".repeat(16384));
 else if (mode === "stall") {writeFileSync(${JSON.stringify(marker)},"started");setInterval(()=>{},1000);}
+else if (mode === "sigterm-report" || mode === "sigterm-ignore") {
+  const interruptedReport = {...result, complete:false, error:{kind:"cancelled",message:"Cancelled; retained evidence is partial."}};
+  if (mode === "sigterm-ignore") process.on("SIGTERM", () => {});
+  else process.on("SIGTERM", () => process.stdout.write(JSON.stringify(interruptedReport), () => process.exit(130)));
+  writeFileSync(${JSON.stringify(marker)},"started");setInterval(()=>{},1000);
+}
 else if (interrupted) {const text=JSON.stringify(result);process.stdout.write(mode === "interrupted-invalid" ? text.slice(0, Math.floor(text.length / 2)) : text, () => writeFileSync(${JSON.stringify(marker)},"started"));setInterval(()=>{},1000);}
 else {process.stdout.write(JSON.stringify(result));process.exitCode=result.complete?0:1;}
 `,
@@ -990,3 +996,64 @@ it("exposes the retained interrupted report through the MCP error result", async
     await harness.close();
   }
 });
+
+it.each([
+  {
+    mode: "sigterm-report",
+    timeout: "1000",
+    cancel: false,
+    tag: "AnalysisTimeoutError",
+    partial: true,
+  },
+  {
+    mode: "sigterm-report",
+    timeout: undefined,
+    cancel: true,
+    tag: "AnalysisCancelledError",
+    partial: true,
+  },
+  {
+    mode: "sigterm-ignore",
+    timeout: "1000",
+    cancel: false,
+    tag: "AnalysisTimeoutError",
+    partial: false,
+  },
+])(
+  "gives the worker the SIGTERM grace period before forced cleanup, $mode cancel=$cancel",
+  async ({ mode, timeout, cancel, tag, partial }) => {
+    const settings =
+      timeout === undefined ? {} : { REA_ASC_OPERATION_TIMEOUT_MS: timeout };
+    const { service, apk, marker, launches } = await fixture(mode, settings);
+    const controller = new AbortController();
+    const startedAt = Date.now();
+    const pending = service.execute(
+      "search_android_classes",
+      { path: apk, query: "Target" },
+      { signal: controller.signal },
+    );
+    await expect
+      .poll(() => readFile(marker, "utf8").catch(() => ""))
+      .toBe("started");
+    if (cancel) controller.abort({ request: "cancel ASC" });
+    const result = await pending;
+    if (result.ok) throw new Error("Expected an interrupted search");
+    expect(result.error).toMatchObject({ _tag: tag });
+    if (partial)
+      expect(result.error.partialObservation).toMatchObject({
+        raw_result: {
+          complete: false,
+          error: { kind: "cancelled" },
+          classes: [
+            { descriptor: "Lfixture/Target;" },
+            { descriptor: "Lfixture/Target;" },
+          ],
+        },
+      });
+    else expect(result.error.partialObservation).toBeUndefined();
+    expect(Date.now() - startedAt).toBeLessThan(15_000);
+    expect(() => process.kill(-launches[0]!.pid!, 0)).toThrowError(
+      expect.objectContaining({ code: "ESRCH" }),
+    );
+  },
+);

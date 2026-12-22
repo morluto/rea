@@ -405,6 +405,7 @@ export class AscProvider implements AndroidAnalysisPort {
           timeoutMs: Math.max(1, deadline.remainingMs()),
           diagnosticBytes: configuration.maxOutputBytes,
           acceptNonZeroExit: true,
+          termination: { signal: "SIGTERM", graceMs: 5_000 },
           observeCompleted: (snapshot) => {
             try {
               const raw = parseAscOutput(snapshot, operation);
