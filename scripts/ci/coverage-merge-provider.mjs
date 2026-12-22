@@ -17,13 +17,20 @@ const hitMaps = [
 
 function matchingCounts(left, right, branch) {
   if (!branch) return Number.isSafeInteger(left) && Number.isSafeInteger(right);
-  return (
-    Array.isArray(left) &&
-    Array.isArray(right) &&
-    left.length === right.length &&
-    left.every(Number.isSafeInteger) &&
-    right.every(Number.isSafeInteger)
-  );
+  if (
+    !Array.isArray(left) ||
+    !Array.isArray(right) ||
+    left.length !== right.length
+  )
+    return false;
+  for (let i = 0; i < left.length; i++) {
+    if (
+      (!Number.isSafeInteger(left[i]) && i in left) ||
+      (!Number.isSafeInteger(right[i]) && i in right)
+    )
+      return false;
+  }
+  return true;
 }
 
 function recordRange(range, firstByLine, additionalRanges) {
@@ -82,17 +89,17 @@ function alignedIds(merged, map, counters, { firstPair, packed, counterIds }) {
     const current = merged[hits];
     const previousLocations = merged[locations];
     const nextLocations = map[locations];
-    const keys = counterIds(current);
-    if (keys.length !== (packed ? next.length : Object.keys(next).length))
-      return;
+    const keys = counterIds(
+      current,
+      previousLocations,
+      nextLocations,
+      packed ? next.length : Object.keys(next).length,
+    );
+    if (!keys) return;
     ids[hits] = keys;
-    for (const key of keys) {
-      if (
-        !nextLocations[key] ||
-        previousLocations[key] !== nextLocations[key] ||
-        !matchingCounts(current[key], next[key], hits === "b")
-      )
-        return;
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      if (!matchingCounts(current[key], next[key], hits === "b")) return;
     }
     if (
       firstPair &&
@@ -198,14 +205,20 @@ const locationPacking = new Map([
 ]);
 
 function createCoverageMerger(coverage) {
-  const idsByTable = new WeakMap();
-  const counterIds = (table) => {
-    const cached = idsByTable.get(table);
-    if (cached) return cached;
-    const keys = Object.keys(table).map((key, index) =>
-      key === String(index) ? index : key,
-    );
-    if (typeof table === "object") idsByTable.set(table, keys);
+  const alignmentByTable = new WeakMap();
+  const counterIds = (table, current, next, size) => {
+    const cached = alignmentByTable.get(table);
+    if (cached && current === next && cached.locations === current)
+      return cached.keys.length === size ? cached.keys : undefined;
+    const keys = Object.keys(table);
+    if (keys.length !== size) return;
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i] === String(i) ? i : keys[i];
+      if (!next[key] || current[key] !== next[key]) return;
+      keys[i] = key;
+    }
+    if (current === next && typeof table === "object")
+      alignmentByTable.set(table, { locations: current, keys });
     return keys;
   };
   let previous;
