@@ -51,6 +51,8 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
             ["क्या यह क़ानूनी है?", "legal"],
             ["खबर पढ़ें", "news"],
             ["कागज जोड़ें", "document"],
+            ["Ρύθμιση και ενημερώσεις", "greek-setup"],
+            ["Χρησιμοποιήστε το REA από τερματικό", "terminal"],
             ["IDA kurulumu", "ida"],
             ["২. একটি কোডিং এজেন্ট বেছে নিন", "choose-agent"],
             ["2. CSV কোথায় লেখা হয় জিজ্ঞাসা করুন", "ask"],
@@ -70,6 +72,9 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
             ["الإعداد والتحديثات", "arabic-setup"],
             ["الأسئلة الشائعة عن REA.", "arabic-faq"],
             ["Bilgisayarınızı hazırlayın", "computer"],
+            ["Configuración y actualizaciones", "es-config"],
+            ["Año de publicación", "es-year"],
+            ["Pingüino", "es-penguin"],
           ],
         },
       ],
@@ -127,6 +132,22 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
   for (const query of ["साफ्टवेयर", "पढें", "जोडें"]) {
     assert.deepEqual(await lookup(query), []);
   }
+  assert.deepEqual(await lookup("ρυθμιση"), []);
+  document.documentElement.lang = "el";
+  for (const query of [
+    "ρυθμιση",
+    "ρύθμιση",
+    "ΡΥΘΜΙΣΗ",
+    "ενημερωσεισ",
+    "ενημερωσεις",
+  ]) {
+    assert.deepEqual(await lookup(query), ["#greek-setup"], query);
+    assert.match(list.children[0].children[0].textContent, /^Ρύθμιση /);
+  }
+  assert.deepEqual(await lookup("ρυθμισεις"), []);
+  assert.deepEqual(await lookup("ρυθμισεισ"), []);
+  assert.deepEqual(await lookup("χρησ"), ["#terminal"]);
+  assert.deepEqual(await lookup("ΧΡΗΣ"), ["#terminal"]);
   document.documentElement.lang = "bn";
   for (const step of ["2.", "২.", "２."]) {
     assert.deepEqual(await lookup(step), ["#choose-agent", "#ask"]);
@@ -150,7 +171,14 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
   document.documentElement.lang = "fa-IR";
   assert.deepEqual(await lookup("پيكربندي"), ["#setup"]);
   assert.deepEqual(await lookup("کتاب"), ["#book"]);
+  document.documentElement.lang = "es-MX";
+  assert.deepEqual(await lookup("CONFIGURACION"), ["#es-config"]);
+  assert.deepEqual(await lookup("ano"), []);
+  assert.deepEqual(await lookup("año"), ["#es-year"]);
+  assert.deepEqual(await lookup("pinguino"), []);
+  assert.deepEqual(await lookup("pingüino"), ["#es-penguin"]);
   document.documentElement.lang = "fr";
+  assert.deepEqual(await lookup("configuracion"), []);
   assert.deepEqual(await lookup("Exporter?"), ["#browser-fr"]);
   assert.deepEqual(await lookup("Exporter ?"), ["#browser-fr"]);
   document.documentElement.lang = "ar";

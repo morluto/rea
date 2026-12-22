@@ -1,0 +1,136 @@
+function validRange(startLine, startColumn, endLine, endColumn) {
+  return (
+    Number.isSafeInteger(startLine) &&
+    Number.isSafeInteger(startColumn) &&
+    Number.isSafeInteger(endLine) &&
+    (endColumn === null ||
+      endColumn === Infinity ||
+      Number.isSafeInteger(endColumn))
+  );
+}
+
+function pack(range, lines) {
+  if (!range || typeof range !== "object" || Array.isArray(range)) return;
+  const { start, end } = range;
+  if (
+    !validRange(start?.line, start?.column, end?.line, end?.column) ||
+    Object.keys(range).length !== 2 ||
+    Object.keys(start).length !== 2 ||
+    Object.keys(end).length !== 2
+  )
+    return range;
+  const offset = start.line - lines.previous;
+  const span = end.line - start.line;
+  if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(span))
+    return range;
+  lines.previous = start.line;
+  return [offset, start.column, span, end.column];
+}
+
+function unpack(range, lines) {
+  if (!Array.isArray(range))
+    return range && typeof range === "object" ? range : undefined;
+  let [startLine, startColumn, endLine, endColumn] = range;
+  if (
+    range.length !== 4 ||
+    !validRange(startLine, startColumn, endLine, endColumn)
+  )
+    return;
+  if (lines) {
+    startLine += lines.previous;
+    endLine += startLine;
+    if (!Number.isSafeInteger(startLine) || !Number.isSafeInteger(endLine))
+      return;
+    lines.previous = startLine;
+  }
+  return {
+    start: { line: startLine, column: startColumn },
+    end: { line: endLine, column: endColumn },
+  };
+}
+
+const functionKeys = ["name", "decl", "loc", "line"];
+const branchKeys = ["loc", "type", "locations", "line"];
+
+function canOmitLine(row, loc, expectedKeys) {
+  if (!Array.isArray(loc) || row.line !== row.loc.start.line) return false;
+  const keys = Object.keys(row);
+  if (keys.length !== expectedKeys.length) return false;
+  for (let i = 0; i < keys.length; i++) {
+    if (keys[i] !== expectedKeys[i]) return false;
+  }
+  return true;
+}
+
+function validRow(row, format) {
+  return (
+    format === "rows" &&
+    row.length === 3 &&
+    typeof row[0] === "string" &&
+    Array.isArray(row[2])
+  );
+}
+
+function functionRow(row, convert, format) {
+  const packed = Array.isArray(row);
+  if (packed && !validRow(row, format)) return;
+  const decl = convert(packed ? row[1] : row?.decl);
+  const loc = convert(packed ? row[2] : row?.loc);
+  if (!decl || !loc) return;
+  if (packed) return { name: row[0], decl, loc, line: loc.start.line };
+  if (
+    format === "pack" &&
+    typeof row.name === "string" &&
+    canOmitLine(row, loc, functionKeys)
+  )
+    return [row.name, decl, loc];
+  return { ...row, decl, loc };
+}
+
+function branchRow(row, convert, format) {
+  const packed = Array.isArray(row);
+  if (packed && !validRow(row, format)) return;
+  const loc = convert(packed ? row[2] : row?.loc);
+  const entries = packed ? row[1] : row?.locations;
+  if (!loc || !Array.isArray(entries)) return;
+  const locations = entries.map(convert);
+  if (locations.includes(undefined)) return;
+  if (packed) return { loc, type: row[0], locations, line: loc.start.line };
+  if (
+    format === "pack" &&
+    typeof row.type === "string" &&
+    canOmitLine(row, loc, branchKeys)
+  )
+    return [row.type, locations, loc];
+  return { ...row, loc, locations };
+}
+
+function transform([statements, functions, branches], convert, format) {
+  for (let i = 0; i < statements.length; ++i) {
+    const value = convert(statements[i]);
+    if (!value) return false;
+    statements[i] = value;
+  }
+  for (let i = 0; i < functions.length; ++i) {
+    const value = functionRow(functions[i], convert, format);
+    if (!value) return false;
+    functions[i] = value;
+  }
+  for (let i = 0; i < branches.length; ++i) {
+    const value = branchRow(branches[i], convert, format);
+    if (!value) return false;
+    branches[i] = value;
+  }
+  return true;
+}
+
+export function packRanges(tables) {
+  const lines = { previous: 0 };
+  return transform(tables, (range) => pack(range, lines), "pack");
+}
+
+export function unpackRanges(tables, format) {
+  const lines =
+    format === "deltas" || format === "rows" ? { previous: 0 } : undefined;
+  return transform(tables, (range) => unpack(range, lines), format);
+}

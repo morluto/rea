@@ -177,6 +177,16 @@ const gradleObjects = (
     );
   });
 
+const gradleCapabilities = (value: unknown, field: string) =>
+  gradleObjects(value, field).map((capability) => ({
+    group: gradleStringField(capability.group, `${field}.group`),
+    name: gradleStringField(capability.name, `${field}.name`),
+    version:
+      capability.version === null
+        ? null
+        : gradleStringField(capability.version, `${field}.version`),
+  }));
+
 const gradleVersionOf = (
   value: unknown,
 ): NonNullable<MavenGradleDependency["gradle_version"]> => {
@@ -468,6 +478,15 @@ const parseGradleDependency = <
     bom_import: false,
     platform,
     ...(category === null ? {} : { requested_category: category }),
+    ...(origin === "variant-constraints" ||
+    value.requestedCapabilities === undefined
+      ? {}
+      : {
+          requested_capabilities: gradleCapabilities(
+            value.requestedCapabilities,
+            "requestedCapabilities",
+          ),
+        }),
   };
 };
 
@@ -554,7 +573,15 @@ const parseGradle = (source: string, limits: MavenGradleReportLimits) => {
   admit("dependency_rows", limits.dependency_rows, rowCount);
   let exclusions = 0;
   let rejectedVersions = 0;
-  for (const { rows } of variants)
+  let capabilities = 0;
+  for (const { variant, rows } of variants) {
+    capabilities += gradleArray(variant.capabilities, "capabilities").length;
+    for (const row of rows[0])
+      if (isRecord(row))
+        capabilities += gradleArray(
+          row.requestedCapabilities,
+          "requestedCapabilities",
+        ).length;
     for (const collection of rows)
       for (const row of collection) {
         if (!isRecord(row)) continue;
@@ -565,7 +592,9 @@ const parseGradle = (source: string, limits: MavenGradleReportLimits) => {
             "version.rejects",
           ).length;
       }
+  }
   admit("exclusions", limits.exclusions, exclusions);
+  admit("capabilities", limits.capabilities, capabilities);
   admit("rejected_versions", limits.rejected_versions, rejectedVersions);
   const dependencies: MavenGradleDependency<"variant-dependencies">[] = [];
   const dependency_management: MavenGradleDependency<"variant-constraints">[] =
@@ -635,6 +664,14 @@ const parseGradle = (source: string, limits: MavenGradleReportLimits) => {
       name,
       category,
       usage,
+      ...(variant.capabilities === undefined
+        ? {}
+        : {
+            capabilities: gradleCapabilities(
+              variant.capabilities,
+              "capabilities",
+            ),
+          }),
       available_at:
         available === null
           ? null

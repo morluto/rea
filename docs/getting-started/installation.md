@@ -1538,6 +1538,9 @@ JDKs (PATH launchers, plus `/Library/Java/JavaVirtualMachines`,
 `~/Library/Java/JavaVirtualMachines` and Homebrew on macOS, or `/usr/lib/jvm` on
 Linux). It names those that pass every Java admission check in the remediation
 and in the check's `details.compatible_jdks`. It does not change `JAVA_HOME`.
+When Java does not answer within 15 seconds, its version is unknown rather than
+unsuitable: the remediation is to try again when the computer is less busy, and
+doctor does not look for other JDKs.
 
 On Windows, configure the existing installation in PowerShell:
 
@@ -1954,6 +1957,17 @@ in the project root; when omitted it defaults to the selected target's filename.
 Paths, globs and command flags are not program names. The matching `.rep`
 directory must be present; restore `.grez` archives with Ghidra first.
 
+When a Ghidra launch setting is invalid, such as a project path that is not a
+`.gpr` marker, REA still starts and its other tools work. This covers
+`GHIDRA_INSTALL_DIR`, `JAVA_HOME` and the `REA_GHIDRA_*` project, checkpoint,
+import and analysis settings. REA applies none of them until the invalid one is
+corrected: Ghidra is unavailable with `open_options_invalid`, never a fresh
+import in place of the selected project. `binary_session`, an explicit Ghidra
+request and `rea doctor` name the setting. Automatic selection can still use
+another ready engine; each result's `provider_selection` then records that Ghidra
+was refused. Correct the setting and restart REA. Invalid settings shared by the
+whole server still stop startup.
+
 Ghidra opens a project only for the user recorded as its owner, and a project
 copied from another user account or machine keeps that owner. REA reports this
 refusal as `configuration_invalid` for `REA_GHIDRA_PROJECT_PATH` and names the
@@ -2213,7 +2227,11 @@ REA clears `_JAVA_OPTIONS`, `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, and
 `GHIDRA_HEADLESS_JAVA_OPTIONS`. Custom flags injected through these variables
 are not supported configuration. On Windows, REA replaces `JDK_JAVA_OPTIONS`
 with its own isolated home/temp settings and `-XX:-UsePerfData`; on Linux and
-macOS it supplies isolated paths directly to Java. Use the supported heap
+macOS it supplies isolated paths directly to Java. For an identified HotSpot
+VM on Linux or macOS, REA also passes `-XX:-UsePerfData` to the launch helpers
+and the analysis JVM. This keeps Java from leaving shared performance files
+outside the temporary directory. JVM monitoring tools that rely on these
+files cannot use them for these processes. Use the supported heap
 settings above instead of adding a second `-Xmx` through an injection variable.
 
 The Linux/macOS launch sets `-XX:ParallelGCThreads=2` and
@@ -2250,7 +2268,7 @@ the environment that starts REA when a busy host needs longer. Restart REA to
 apply a change; the next ownership-helper compile uses the new value. A
 timeout names that effective deadline.
 On macOS, the Java prerequisite probe waits for this independently bounded
-preparation before starting its five-second command deadline. Caller cancellation
+preparation before starting its 15-second command deadline. Caller cancellation
 still interrupts preparation, and failed helper cleanup remains owned for retry.
 Linux process-table preparation remains inside the command deadline.
 Other rejection values retain their primitive value or an explicit type.
