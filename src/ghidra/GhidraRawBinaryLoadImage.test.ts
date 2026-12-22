@@ -40,7 +40,12 @@ describe("raw-binary Ghidra language binding", () => {
       defaultAddressSpace: "CODE",
     });
   });
-  it("maps the four admitted families to little-endian generic languages", () => {
+  it("maps the admitted little-endian families to generic languages", () => {
+    expect(ghidraRawBinaryLanguage("riscv32")).toEqual({
+      languageId: "RISCV:LE:32:default",
+      compilerSpecId: "gcc",
+      defaultAddressSpace: "ram",
+    });
     expect(ghidraRawBinaryLanguage("x86")).toEqual({
       languageId: "x86:LE:32:default",
       compilerSpecId: "gcc",

@@ -566,6 +566,24 @@ export const buildRawBinarySuggestion = (options: {
     };
   }
 
+  if (cpuFamily === "riscv" && byteOrder !== "big" && wordSize !== 64) {
+    const isRiscv32 = byteOrder === "little" && wordSize === 32;
+    return {
+      admitted_today: isRiscv32,
+      open_binary_arguments: isRiscv32
+        ? {
+            format: "raw-binary",
+            architecture: "riscv32",
+            entry_point_required: true,
+          }
+        : null,
+      rizin_decoder_hint: rizinHint,
+      note: isRiscv32
+        ? "open_binary admits raw-binary riscv32 when the file starts with code and the caller supplies an even entry_point. Extract the code from a container first."
+        : "open_binary admits little-endian 32-bit RISC-V only, as raw-binary riscv32; confirm the word size and byte order before opening.",
+    };
+  }
+
   if (cpuFamily === "m68k" && byteOrder !== "little") {
     const isBig = byteOrder === "big";
     return {

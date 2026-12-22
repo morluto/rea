@@ -258,63 +258,66 @@ describe("raw-binary 32-bit x86 and 64-bit address boundary checks", () => {
   });
 });
 
-describe("m68k raw-binary admission", () => {
-  it("admits even m68k entries up to the 32-bit address boundary", () => {
-    for (const [entryPoint, fileBytes] of [
-      ["0x0", 8],
-      ["0x1000", 8],
-      ["0xfffffffe", 2],
-    ] as const) {
-      const result = admitRawBinary({
-        architecture: "m68k",
-        entryPoint,
-        fileBytes,
-      });
-      if (!result.ok) throw new Error(result.error.reason);
-      expect(result.value).toEqual({
-        architecture: "m68k",
-        load: {
-          baseAddress: entryPoint,
+describe.each(["m68k", "riscv32"] as const)(
+  "%s raw-binary admission",
+  (family) => {
+    it("admits even entries up to the 32-bit address boundary", () => {
+      for (const [entryPoint, fileBytes] of [
+        ["0x0", 8],
+        ["0x1000", 8],
+        ["0xfffffffe", 2],
+      ] as const) {
+        const result = admitRawBinary({
+          architecture: family,
           entryPoint,
-          entrySource: { kind: "caller" },
-        },
-      });
-    }
-  });
-  it.each(["0x1", "0x1001", "0x1003", "0xffffffff"])(
-    "rejects the odd m68k entry %s before provider selection",
-    (entryPoint) => {
-      expect(
-        admitRawBinary({ architecture: "m68k", entryPoint, fileBytes: 2 }),
-      ).toEqual({
-        ok: false,
-        error: {
-          reason: `raw-binary m68k entry_point ${entryPoint} must be 2-byte aligned`,
-          constraint: "load_selection_rejected",
-          field: "entry_point",
-        },
-      });
-    },
-  );
-  it.each([
-    ["0x100000000", 2],
-    ["0xfffffffe", 4],
-  ])(
-    "rejects an m68k mapping at %s with %i bytes that exceeds 32 bits",
-    (entryPoint, fileBytes) => {
-      expect(
-        admitRawBinary({ architecture: "m68k", entryPoint, fileBytes }),
-      ).toEqual({
-        ok: false,
-        error: {
-          reason: `raw-binary mapping from ${entryPoint} must fit in the m68k address width`,
-          constraint: "load_selection_rejected",
-          field: "entry_point",
-        },
-      });
-    },
-  );
-});
+          fileBytes,
+        });
+        if (!result.ok) throw new Error(result.error.reason);
+        expect(result.value).toEqual({
+          architecture: family,
+          load: {
+            baseAddress: entryPoint,
+            entryPoint,
+            entrySource: { kind: "caller" },
+          },
+        });
+      }
+    });
+    it.each(["0x1", "0x1001", "0x1003", "0xffffffff"])(
+      "rejects the odd entry %s before provider selection",
+      (entryPoint) => {
+        expect(
+          admitRawBinary({ architecture: family, entryPoint, fileBytes: 2 }),
+        ).toEqual({
+          ok: false,
+          error: {
+            reason: `raw-binary ${family} entry_point ${entryPoint} must be 2-byte aligned`,
+            constraint: "load_selection_rejected",
+            field: "entry_point",
+          },
+        });
+      },
+    );
+    it.each([
+      ["0x100000000", 2],
+      ["0xfffffffe", 4],
+    ])(
+      "rejects a mapping at %s with %i bytes that exceeds 32 bits",
+      (entryPoint, fileBytes) => {
+        expect(
+          admitRawBinary({ architecture: family, entryPoint, fileBytes }),
+        ).toEqual({
+          ok: false,
+          error: {
+            reason: `raw-binary mapping from ${entryPoint} must fit in the ${family} address width`,
+            constraint: "load_selection_rejected",
+            field: "entry_point",
+          },
+        });
+      },
+    );
+  },
+);
 
 describe("raw-binary selection pairing", () => {
   it("requires architecture and entry with format=raw-binary", () => {
@@ -357,7 +360,7 @@ describe("raw-binary admission results", () => {
   // after raw 8051 joined the refusal's family list (substituting the old
   // list back reproduces ccc75843c2abfca5…).
   const ADMISSION_GRID_SHA256 =
-    "d29b0575d17a09ac26c2fde9cb35bf7513c5825b20ffd20c220656128f5d9486";
+    "49a205c7b4c21d827bf0ff312c2d4e778ce66feffae9798a8cf6e940a3c67396";
   const PAIRING_GRID_SHA256 =
     "a26d5c49eefdc641524c0f031351778c00c1d367022ffaf40514560507ad9bbb";
   const architectures = [
@@ -454,7 +457,7 @@ describe("raw-binary admission results", () => {
 });
 
 describe("raw-binary base address admission", () => {
-  it.each(["x86", "arm", "m68k", "6502", "8051"] as const)(
+  it.each(["x86", "arm", "m68k", "6502", "8051", "riscv32"] as const)(
     "refuses a %s base_address without architecture_variant",
     (architecture) => {
       expect(

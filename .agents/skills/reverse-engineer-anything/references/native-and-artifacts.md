@@ -1111,7 +1111,7 @@ RISC-V `csrr*`, Xtensa `rsr`/`wsr`, MIPS `mfc0`/`mtc0`, x86 `in`/`out` and
 
 For other headerless images (embedded firmware without ELF/Mach-O/PE/MZ
 headers), open with `format: "raw-binary"`, `architecture` (`x86`, `x86_64`,
-`arm`, `arm64`, `6502`, `m68k`, or `8051`), and `entry_point` (`0x` hex). File offset 0 is mapped at
+`arm`, `arm64`, `6502`, `m68k`, `8051`, or `riscv32`), and `entry_point` (`0x` hex). File offset 0 is mapped at
 that address. Hopper and IDA refuse this interpretation; Ghidra uses
 `BinaryLoader` with a generic language: big-endian for `m68k` and `8051`,
 little-endian otherwise. For a Cortex-M dump, add `architecture_variant` (`armv6-m`,
@@ -1132,7 +1132,10 @@ with an even `entry_point` at the chosen base. The raw lane does not read a
 Hunk header or a vector table. A Mega Drive or Genesis ROM is a container:
 `inspect_artifact` reads its header, and an `.smd` dump is de-interleaved to
 `program.bin`. Open that file as raw-binary `m68k` with `entry_point` set to
-`rom.bus_start`, the 24-bit ROM start, usually `0x0`. `8051` maps one image of at most 64 KiB into `CODE` (`8051:BE:16:default`);
+`rom.bus_start`, the 24-bit ROM start, usually `0x0`. `riscv32` is headerless
+32-bit RISC-V firmware that starts with code, such as a GD32VF103 image at
+`0x08000000` or a BL602 image at `0x23000000`; prefer an ELF of the same build,
+which names more functions. `8051` maps one image of at most 64 KiB into `CODE` (`8051:BE:16:default`);
 split a banked image into bank files and open each at its code address (`0x0`
 for complete 64 KiB banks, the window address for paged banks). The entry byte
 must decode as an instruction. Bank-switch thunks and Keil `?C?CCASE` switch
