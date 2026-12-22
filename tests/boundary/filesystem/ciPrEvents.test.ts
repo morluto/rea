@@ -1,11 +1,16 @@
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   executeWorkflowFixture,
   workflowFixtureEnvironment,
+  workflowGit,
 } from "../../support/workflowGit.js";
 
 async function workflow(name: string) {
@@ -68,7 +73,10 @@ it("refreshes title validation on edits without checking out PR code or cancelli
   expect(title.on.pull_request).toMatchObject({
     types: ["opened", "synchronize", "reopened", "edited"],
   });
-  expect(title.permissions).toEqual({});
+  expect(title.on.pull_request_review).toEqual({
+    types: ["submitted", "dismissed"],
+  });
+  expect(title.permissions).toEqual({ "pull-requests": "read" });
   expect(title.concurrency?.group).not.toBe(
     (await workflow("ci.yml")).concurrency?.group,
   );
@@ -77,9 +85,9 @@ it("refreshes title validation on edits without checking out PR code or cancelli
   expect(jobs[0]?.name).toBe("Conventional PR title");
   expect(jobs[0]?.if).toBeUndefined();
   const steps = jobs[0]?.steps ?? [];
-  expect(steps).toHaveLength(1);
+  expect(steps).toHaveLength(2);
+  expect(steps.every((step) => step.uses === undefined)).toBe(true);
   expect(steps[0]?.if).toBeUndefined();
-  expect(steps[0]?.uses).toBeUndefined();
   expect(steps[0]?.env).toEqual({
     PR_TITLE: "${{ github.event.pull_request.title }}",
   });
@@ -105,6 +113,83 @@ it("refreshes title validation on edits without checking out PR code or cancelli
   expect((await workflow("ci.yml")).jobs["pr-title"]).toBeUndefined();
 });
 
+it("requires an independent writer to approve the current fork revision", async ({
+  onTestFinished,
+}) => {
+  const title = await workflow("pr-title.yml");
+  const step = title.jobs["pr-title"]?.steps?.[1];
+  expect(step?.if).toBe(
+    "github.event.pull_request.head.repo.id != github.event.repository.id",
+  );
+  const command = z.string().parse(step?.run);
+  const eventPath = join(
+    await createTestTempDirectory("pr-approval-"),
+    "event.json",
+  );
+  await writeFile(
+    eventPath,
+    JSON.stringify({
+      pull_request: { number: 12, user: { id: 20 }, head: { sha: "current" } },
+    }),
+  );
+  const approval = {
+    state: "APPROVED",
+    commit_id: "current",
+    user: { id: 21, type: "User", login: "reviewer" },
+  };
+  let reviews: (typeof approval)[] = [];
+  let permission = "write";
+  const server = createServer((request, response) => {
+    response.setHeader("Content-Type", "application/json");
+    switch (request.url) {
+      case "/repos/test/fixture/pulls/12/reviews?per_page=100&page=1":
+        response.end(JSON.stringify(reviews));
+        break;
+      case "/repos/test/fixture/collaborators/reviewer/permission":
+        response.end(JSON.stringify({ permission }));
+        break;
+      default:
+        response.writeHead(404).end();
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  onTestFinished(
+    () => new Promise<void>((resolve) => server.close(() => resolve())),
+  );
+  const address = z.object({ port: z.number() }).parse(server.address());
+  const run = () =>
+    executeWorkflowFixture("bash", ["-c", command], {
+      env: workflowFixtureEnvironment({
+        GH_TOKEN: "fixture",
+        GITHUB_API_URL: `http://127.0.0.1:${address.port}`,
+        GITHUB_EVENT_PATH: eventPath,
+        GITHUB_REPOSITORY: "test/fixture",
+      }),
+    });
+
+  for (const unapproved of [
+    [],
+    [{ ...approval, commit_id: "old" }],
+    [{ ...approval, user: { ...approval.user, id: 20 } }],
+    [approval, { ...approval, state: "DISMISSED" }],
+    [approval, { ...approval, state: "CHANGES_REQUESTED" }],
+  ]) {
+    reviews = unapproved;
+    await expect(run()).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining(
+        "must approve the current fork PR commit",
+      ),
+    });
+  }
+  reviews = [approval];
+  permission = "read";
+  await expect(run()).rejects.toMatchObject({ code: 1 });
+  permission = "write";
+  reviews.push({ ...approval, state: "COMMENTED" });
+  await expect(run()).resolves.toMatchObject({ stderr: "" });
+});
+
 it("qualifies only ci:full label additions at the caller's merge revision", async () => {
   const full = await workflow("ci-full-pr.yml");
   expect(full.on.pull_request).toMatchObject({ types: ["labeled"] });
@@ -127,9 +212,21 @@ it("checks new comments against the tested merge parent before restoring the sta
   const checkout = steps.find((step) =>
     step.uses?.startsWith("actions/checkout@"),
   );
-  expect(checkout?.with?.["fetch-depth"]).toBe(
-    "${{ github.event_name == 'pull_request' && 2 || 1 }}",
-  );
+  const depth = z.string().parse(checkout?.with?.["fetch-depth"]);
+  for (const [event, source, expected] of [
+    ["pull_request", "", 2],
+    ["push", "", 2],
+    ["push", "release", 1],
+    ["schedule", "", 1],
+  ] as const) {
+    const context = {
+      github: { event_name: event },
+      inputs: { source_sha: source },
+    };
+    expect(
+      runInNewContext(depth.slice(3, -2), context, { timeout: 1_000 }),
+    ).toBe(expected);
+  }
   const lintIndex = steps.findIndex((step) =>
     step.run?.includes("lint:comments"),
   );
@@ -143,6 +240,74 @@ it("checks new comments against the tested merge parent before restoring the sta
   expect(steps.findIndex((step) => step.id === "static-cache")).toBeGreaterThan(
     lintIndex,
   );
+});
+
+it("checks the whole push and comments carried over from a cancelled push", async () => {
+  const { jobs } = await workflow("ci.yml");
+  const steps = jobs.static!.steps!;
+  const index = steps.findIndex((step) => step.env?.PUSH_BASE);
+  const step = steps[index];
+  expect(step).toMatchObject({
+    if: "github.event_name == 'push' && inputs.source_sha == ''",
+    env: { PUSH_BASE: "${{ github.event.before }}" },
+  });
+  expect(steps.findIndex((item) => item.id === "static-cache")).toBeGreaterThan(
+    index,
+  );
+  const origin = await createTestTempDirectory("rea-comment-origin-");
+  const checkout = await createTestTempDirectory("rea-comment-checkout-");
+  await workflowGit(origin, ["init", "-q", "--template="]);
+  const commit = async (source: string) => {
+    await writeFile(join(origin, "inventory.mjs"), source);
+    await workflowGit(origin, ["add", "."]);
+    await workflowGit(origin, ["commit", "-qm", "update inventory"]);
+    return workflowGit(origin, ["rev-parse", "HEAD"]);
+  };
+  const before = await commit("export const n = 1;\n");
+  const parent = await commit("export const n = 1; // note\n");
+  await commit("export const n = 2; // note\n");
+  await workflowGit(checkout, ["init", "-q", "--template="]);
+  await workflowGit(checkout, [
+    "remote",
+    "add",
+    "origin",
+    pathToFileURL(origin).href,
+  ]);
+  await workflowGit(checkout, ["fetch", "--depth=2", "origin", "HEAD"]);
+  await workflowGit(checkout, ["checkout", "--detach", "FETCH_HEAD"]);
+  const run = (base: string, checked = "") =>
+    executeWorkflowFixture("bash", ["-ec", z.string().parse(step?.run)], {
+      env: workflowFixtureEnvironment({
+        GIT_DIR: join(checkout, ".git"),
+        GIT_WORK_TREE: checkout,
+        PUSH_BASE: base,
+        CHECKED_BASE: checked,
+      }),
+    });
+  expect((await run(parent, parent)).stdout).not.toContain("::warning::");
+  expect((await run(parent)).stdout).toContain("::warning::");
+  const failure = {
+    code: 1,
+    stderr: expect.stringContaining("inventory.mjs:1:21: new inline comment"),
+  };
+  await expect(run(parent, before)).rejects.toMatchObject(failure);
+  await expect(run(before)).rejects.toMatchObject(failure);
+  expect(step?.env?.CHECKED_BASE).toBe(
+    "${{ needs.changes.outputs.comment_base }}",
+  );
+  expect(jobs.changes!.outputs).toMatchObject({
+    comment_base: "${{ steps.comment_baseline.outputs.base }}",
+  });
+  expect(
+    jobs.changes!.steps!.find(({ id }) => id === "comment_baseline"),
+  ).toMatchObject({
+    if: step?.if,
+    env: {
+      CI_PUSH_BEFORE: "${{ github.event.before }}",
+      CI_BASELINE_EVENT: "push",
+    },
+    run: "node scripts/ci/baseline.mjs",
+  });
 });
 
 it("checks out test sources only for fast PRs and history only for revision comparisons", async () => {

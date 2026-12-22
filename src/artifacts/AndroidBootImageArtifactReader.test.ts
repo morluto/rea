@@ -48,6 +48,29 @@ it("classifies boot and vendor_boot bytes by content, not by suffix", () => {
   );
 });
 
+it.each(["ANDROID", "VNDRBOO"])(
+  "reports a %s signature prefix cut before the final byte as truncated",
+  async (magic) => {
+    const bytes = Buffer.from(magic, "latin1");
+    expect(classifyArtifactBytesAtPath("boot.img", bytes)).toEqual({
+      kind: "container",
+      format: "android-boot-image",
+    });
+    const path = await writeCarrier("cut-signature.img", bytes);
+    await expect(scanCanonicalArtifactInventory(path)).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        kind: "truncated",
+        format: "android-boot-image",
+        detail: "header is truncated: 7 bytes available, at least 8 required",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: 7, requiredBytes: 8 },
+      },
+    });
+  },
+);
+
 it("inventories and extracts a v0 image", async () => {
   const kernel = Buffer.from("kernel-bytes");
   const ramdisk = Buffer.from("ramdisk-bytes");
@@ -254,9 +277,9 @@ it("keeps canonically equivalent ramdisk names distinct after normalization", as
 it("records an AVB footer without treating it as a child", async () => {
   const image = buildBootImage({ version: 3, cmdline: "console=tty0" });
   const path = await writeCarrier("avb.img", appendAvbFooter(image));
-  const root = (await scanCanonicalArtifactInventory(path)).occurrences.find(
-    (row) => row.logical_path === ".",
-  );
+  const snapshot = await scanCanonicalArtifactInventory(path);
+  expect(snapshot.coverage.status).toBe("complete");
+  const root = snapshot.occurrences.find((row) => row.logical_path === ".");
   expect(root?.format_metadata).toMatchObject({
     avb_footer_present: true,
     avb_footer_size: 64,
@@ -271,14 +294,74 @@ it("records an AVB footer without treating it as a child", async () => {
     "trailing.img",
     Buffer.concat([image, Buffer.alloc(64)]),
   );
-  const trailing = (
-    await scanCanonicalArtifactInventory(unrecognized)
-  ).occurrences.find((row) => row.logical_path === ".");
+  const trailingSnapshot = await scanCanonicalArtifactInventory(unrecognized);
+  expect(trailingSnapshot.coverage.status).toBe("unknown");
+  expect(trailingSnapshot.limitations.join(" ")).toContain(
+    "64 trailing bytes follow the boot image and were not decoded as an AVB footer.",
+  );
+  const trailing = trailingSnapshot.occurrences.find(
+    (row) => row.logical_path === ".",
+  );
   expect(trailing?.format_metadata).toMatchObject({
     avb_footer_present: false,
     avb_footer_size: null,
   });
 });
+
+it.each([
+  {
+    name: "a boot image with fewer than 64 trailing bytes",
+    image: () => buildBootImage({ version: 0, kernel: Buffer.from("kernel") }),
+    trailing: Buffer.alloc(10, 0xaa),
+    limitation:
+      "10 trailing bytes follow the boot image and are shorter than a 64-byte AVB footer.",
+  },
+  {
+    name: "a boot image with 128 non-AVB trailing bytes",
+    image: () => buildBootImage({ version: 0, kernel: Buffer.from("kernel") }),
+    trailing: Buffer.alloc(128, 0xaa),
+    limitation:
+      "128 trailing bytes follow the boot image and were not decoded as an AVB footer.",
+  },
+  {
+    name: "a vendor boot image with fewer than 64 trailing bytes",
+    image: () =>
+      buildVendorBootImage({
+        version: 4,
+        ramdisks: [{ name: "platform", type: 1, bytes: Buffer.from("ram") }],
+      }),
+    trailing: Buffer.alloc(16, 0xbb),
+    limitation:
+      "16 trailing bytes follow the boot image and are shorter than a 64-byte AVB footer.",
+  },
+  {
+    name: "a vendor boot image with 64 non-AVB trailing bytes",
+    image: () =>
+      buildVendorBootImage({
+        version: 4,
+        ramdisks: [{ name: "platform", type: 1, bytes: Buffer.from("ram") }],
+      }),
+    trailing: Buffer.alloc(64, 0xbb),
+    limitation:
+      "64 trailing bytes follow the boot image and were not decoded as an AVB footer.",
+  },
+])(
+  "marks coverage unknown for $name",
+  async ({ image, trailing, limitation }) => {
+    const clean = image();
+    const cleanPath = await writeCarrier("clean.img", clean);
+    expect(
+      (await scanCanonicalArtifactInventory(cleanPath)).coverage.status,
+    ).toBe("complete");
+    const trailingPath = await writeCarrier(
+      "trailing-bytes.img",
+      Buffer.concat([clean, trailing]),
+    );
+    const snapshot = await scanCanonicalArtifactInventory(trailingPath);
+    expect(snapshot.coverage.status).toBe("unknown");
+    expect(snapshot.limitations.join(" ")).toContain(limitation);
+  },
+);
 
 it("inventories an image whose final page padding is absent", async () => {
   const kernel = Buffer.from("kernel-bytes");

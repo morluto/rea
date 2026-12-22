@@ -43,6 +43,8 @@ it("only parses flow for the returned page of address-matched edits", () => {
   const parse = vi.spyOn(nativeValueFlowMetadataSchema, "safeParse");
   try {
     expect(selectEvidenceRecords(bundle, filters).matching_records).toBe(2);
+    const padded = { procedure_address: "space:0x010" };
+    expect(selectEvidenceRecords(bundle, padded).matching_records).toBe(0);
     expect(inspectEvidenceLinks(bundle, filters).matching_records).toBe(2);
     expect(parse).not.toHaveBeenCalled();
     const page = summarizeEvidenceBundle(bundle, filters, {

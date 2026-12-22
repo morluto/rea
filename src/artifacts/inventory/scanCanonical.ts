@@ -1,3 +1,4 @@
+import type { JvmClassMetadata } from "../../domain/formatMetadata/jvmClassMetadata.js";
 import { isAborted } from "../../domain/analysisErrorCore.js";
 import type { ArtifactInventoryPartialObservation } from "../../domain/artifactPartialObservation.js";
 import type { ArtifactInventorySnapshot } from "../../domain/artifactInventorySnapshot.js";
@@ -158,6 +159,7 @@ const scanCanonical = async <T = undefined>(
     readerAdmission,
     rootNativeFacts,
     recognitionLimitations,
+    jvmClass,
   } = await classifyAndHashRootForInventory(
     path,
     metadata.isDirectory(),
@@ -202,7 +204,7 @@ const scanCanonical = async <T = undefined>(
           };
     const {
       rootDigest: treeDigest,
-      terminalLimit,
+      terminalFailure,
       readerResources,
       ...scan
     } = await scanReader(
@@ -226,12 +228,13 @@ const scanCanonical = async <T = undefined>(
         reader,
         signal: options.signal,
         recognitionLimitations,
+        jvmClass,
         treeDigest,
       },
-      terminalLimit,
+      terminalFailure,
     );
     snapshotBuilt = true;
-    if (terminalLimit === undefined) {
+    if (terminalFailure === undefined) {
       let consumed = undefined as T;
       if (memberConsumer !== undefined) {
         const { consume: consumeMembers, boundEntries } = memberConsumer;
@@ -329,7 +332,7 @@ const scanCanonical = async <T = undefined>(
       );
       outcome = {
         kind: "failed",
-        cause: terminalLimit.retainPartialObservation(evidence),
+        cause: terminalFailure.retainPartialObservation(evidence),
       };
     }
   } catch (cause: unknown) {
@@ -542,9 +545,10 @@ const cleanupInventoryOwners = async <T>({
 
 interface SnapshotBuildInput extends Omit<
   Awaited<ReturnType<typeof scanReader>>,
-  "rootDigest" | "terminalLimit" | "readerResources"
+  "rootDigest" | "terminalFailure" | "readerResources"
 > {
   readonly recognitionLimitations?: readonly string[] | undefined;
+  readonly jvmClass?: JvmClassMetadata | undefined;
   readonly resourceScope: ArtifactInventoryOptions["resourceScope"];
   readonly path: string;
   readonly metadata: Stats;
@@ -558,7 +562,7 @@ interface SnapshotBuildInput extends Omit<
 
 const buildInventorySnapshot = async (
   input: SnapshotBuildInput,
-  terminalLimit?: ArtifactReaderFailure,
+  terminalFailure?: ArtifactReaderFailure,
 ): Promise<ArtifactInventorySnapshot> => {
   const { path, metadata, rootFormat, rootDigest, rootSource, reader, signal } =
     input;
@@ -567,6 +571,7 @@ const buildInventorySnapshot = async (
     digest: rootDigest,
     occurrences: input.occurrences,
     treeDigest: input.treeDigest,
+    observedClassFormat: rootFormat === "jvm-class" ? rootFormat : undefined,
   });
   input.nodes.set(rootNode.artifact_id, rootNode);
   rekeyOccurrences(rootNode.artifact_id, input.occurrences);
@@ -575,7 +580,7 @@ const buildInventorySnapshot = async (
     executable: hostExecutableMarking(path, metadata),
     format: rootFormat,
     path,
-    formatMetadata: reader?.formatMetadata?.(),
+    formatMetadata: input.jvmClass ?? reader?.formatMetadata?.(),
   });
   rootOccurrence.limitations.push(...(input.recognitionLimitations ?? []));
   for (const occurrence of input.occurrences)
@@ -634,12 +639,12 @@ const buildInventorySnapshot = async (
       signal,
     );
   } catch (cause: unknown) {
-    if (terminalLimit === undefined) throw cause;
+    if (terminalFailure === undefined) throw cause;
     const failure =
       cause instanceof ArtifactReaderFailure
         ? cause
         : new ArtifactReaderFailure("io", errorMessage(cause), { cause });
-    throw failure.retainSecondaryFailure(terminalLimit);
+    throw failure.retainSecondaryFailure(terminalFailure);
   }
 
   const graphSha256 = artifactGraphDigest({

@@ -184,12 +184,21 @@ it("distinguishes an unset command from an invalid one", async () => {
   });
 });
 
-it.each([{ REA_KUNA_COMMAND: "/opt/kuna/kuna" }, {}])(
+test.each([{ REA_KUNA_COMMAND: "/opt/kuna/kuna" }, {}])(
   "declares Windows hosts unsupported before touching the command (%o)",
   async (environment) => {
     expect(
       await inspectKunaInstallation(environment, { platform: "win32" }),
-    ).toMatchObject({ ok: false, error: { code: "unsupported_host" } });
+    ).toMatchObject({
+      ok: false,
+      error: {
+        code: "unsupported_host",
+        reason:
+          "The Kuna provider runs only on Linux and macOS hosts; this host is win32. REA has not verified that it can own and stop Kuna's process tree on this host.",
+        remediation:
+          "Use Linux or macOS for the Kuna provider, or run REA and Kuna inside WSL2 on Windows; see docs/kuna-provider.md#windows-with-wsl2.",
+      },
+    });
   },
 );
 

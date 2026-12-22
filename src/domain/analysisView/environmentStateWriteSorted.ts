@@ -119,9 +119,13 @@ export class SortedArrays {
     }
   }
 
+  isRetired(tool: string): boolean {
+    return this.#retired.has(tool);
+  }
+
   view(view: StateView): StateView {
     if (view.shape !== "item" && view.shape !== "list") return view;
-    if (this.#retired.has(view.tool))
+    if (this.isRetired(view.tool))
       return {
         tool: view.tool,
         shape: "recorded",

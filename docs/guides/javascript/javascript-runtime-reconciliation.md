@@ -32,8 +32,9 @@ not establish loaded-script coverage; see [Electron observation](electron-observ
    beneath the analyzed input root; relocated files, ASAR projections, caches,
    and asset roots need explicit mappings.
 
-The MCP input has this shape; the `analysis` and `runtime_observations` values
-are complete Evidence objects, not only evidence IDs:
+The example below uses complete Evidence objects in place of the placeholder
+strings. In MCP, [retained references](javascript-runtime-observation.md#static-correlation)
+from the same session also work.
 
 ```json
 {
@@ -66,12 +67,19 @@ origins, broaden Electron roots, read files, or authorize source-map access;
 they are caller-declared inference inputs applied only to already-authorized
 locations.
 
-The one-shot CLI accepts either a JSON file path or the same JSON inline. A
-file avoids the operating system's command-line size limit for realistic
-Evidence records:
+The one-shot CLI accepts a JSON file path or inline JSON. When assembling
+a file, use `--detail complete` for the static analysis. With the default
+delivery budget, a larger graph can produce a summary and bundle receipt.
+Passing that wrapper as `static_layers[0].analysis` returns `invalid_request`.
+
+For example, given complete observation Evidence in `runtime.json`, use
+`jq` to embed both records without putting their contents on the command line:
 
 ```bash
-rea reconcile-javascript-runtime reconciliation-input.json --json
+rea analyze-javascript-application ./app --detail complete --json > graph.json &&
+  jq -n --slurpfile graph graph.json --slurpfile runtime runtime.json \
+    '{static_layers: [{role: "application", analysis: $graph[0]}], runtime_observations: [$runtime[0]]}' > reconciliation-input.json &&
+  rea reconcile-javascript-runtime reconciliation-input.json --json
 ```
 
 For a repeatable local check from operator-provided paths, build first and run:
@@ -96,6 +104,14 @@ nodes. REA evaluates compatible static candidates conservatively:
 V8 Inspector targets whose protocol type is `node` use JavaScript asset/module
 candidates for their verified entry location. A target-only correspondence does
 not mark that script loaded; load-state evidence requires a script observation.
+
+For example, observe a Node target waiting at `--inspect-brk` before
+the entry script runs. Even with `summary.runtime_scripts` above zero,
+`summary.static_loaded` can be zero. Check `normalized_result.reconciliations`
+for a `matched` row with `entity_kind: "script"` for the entry asset.
+A `matched` row with `entity_kind: "target"` alone identifies the entry
+location. To observe the running script, start the same example with
+`--inspect` and reconcile a fresh observation.
 
 1. A captured-source SHA-256 plus one matching mapped location yields
    a content-and-location match.
@@ -145,6 +161,15 @@ classification:
   unknown even when another prefix in the same static layer was observed.
   Nodes beneath a mapped artifact prefix also stay unknown when a runtime
   script or worker under that mapping has no artifact path.
+
+Before attributing a `loaded` asset to a particular build, check the
+corresponding `script` row in `normalized_result.reconciliations`. For
+example, capture a Node process with `observe-javascript-runtime`, then
+replace `main.mjs` at the same path before static analysis. The new asset
+can still appear as `loaded` in `static_load_states`. A row with
+`basis: "artifact-path"`, `reason: "unique-location-match"` and
+`confidence: "medium"` establishes only the path correspondence. The
+Inspector observation does not establish which file contents ran.
 
 Script inventory completeness remains a separate reported fact. Unavailable,
 truncated, or attach-limited worker inventory prevents negative code-presence

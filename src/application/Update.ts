@@ -91,6 +91,8 @@ export type UpdateResult = (
     }
 ) & { readonly cleanupFailure?: string };
 
+export const GLOBAL_NPM_OPTIONS = ["--global", "--workspaces=false"] as const;
+
 export const updateInstallCommand = (
   installation: UpdateInstallation,
   version: string,
@@ -102,7 +104,7 @@ export const updateInstallCommand = (
       return [
         "npm",
         "install",
-        "--global",
+        ...GLOBAL_NPM_OPTIONS,
         "--ignore-scripts",
         "--prefix",
         installation.prefix,

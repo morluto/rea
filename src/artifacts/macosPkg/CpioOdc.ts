@@ -22,6 +22,7 @@ import {
 import { err, ok, type Result } from "../../domain/result.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 import { observedSymlinkTarget } from "../../domain/symlinkTarget.js";
+import { reportedSystemCode } from "../../kernel/reportedSystemCode.js";
 import { isZlibOutputLimitError } from "./XarInflate.js";
 
 export const CPIO_ODC_MAGIC = "070707";
@@ -32,6 +33,10 @@ export const GZIP_MAGIC = Buffer.from([0x1f, 0x8b]);
 const CPIO_ODC_MAGIC_BYTES = Buffer.from(CPIO_ODC_MAGIC);
 const hasOdcMagic = (bytes: Buffer): boolean =>
   bytes.subarray(0, CPIO_ODC_MAGIC_BYTES.length).equals(CPIO_ODC_MAGIC_BYTES);
+const endsInsideMagic = (bytes: Buffer, magic: Buffer): boolean =>
+  bytes.length > 0 &&
+  bytes.length < magic.length &&
+  magic.subarray(0, bytes.length).equals(bytes);
 
 const S_IFMT = 0o170000;
 const S_IFDIR = 0o040000;
@@ -57,9 +62,13 @@ export type PayloadCompression = (typeof CPIO_COMPRESSIONS)[number];
 export const detectPayloadCompression = (bytes: Buffer): PayloadCompression => {
   if (bytes.length >= 4 && bytes.subarray(0, 4).equals(PBZX_MAGIC))
     return "pbzx";
-  if (bytes.length >= 2 && bytes.subarray(0, 2).equals(GZIP_MAGIC))
+  if (
+    bytes.subarray(0, GZIP_MAGIC.length).equals(GZIP_MAGIC) ||
+    endsInsideMagic(bytes, GZIP_MAGIC)
+  )
     return "gzip-cpio-odc";
-  if (hasOdcMagic(bytes)) return "cpio-odc";
+  if (hasOdcMagic(bytes) || endsInsideMagic(bytes, CPIO_ODC_MAGIC_BYTES))
+    return "cpio-odc";
   return "unsupported";
 };
 
@@ -492,6 +501,14 @@ const gunzipBounded = (
             maximum: limit,
           },
           "gzip",
+        ),
+      );
+    if (reportedSystemCode(cause) === "Z_BUF_ERROR")
+      return err(
+        truncatedInput(
+          MACOS_PKG_FORMAT,
+          "gzip payload is truncated before the gzip stream ends",
+          { field: "gzip", cause },
         ),
       );
     return err(

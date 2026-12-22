@@ -249,6 +249,18 @@ describe("Nintendo 64 ROM domain", () => {
     });
   });
 
+  it("names destination code Z as Europe", () => {
+    const image = n64RomImage();
+    image.normalized[0x3e] = 0x5a;
+    const encoded = Buffer.from(swapN64Bytes(image.normalized, "z64"));
+    const { metadata } = parseN64Rom(encoded, encoded.length);
+    expect(metadata).toMatchObject({
+      destination_byte: 0x5a,
+      destination_code: "Z",
+      destination_name: "Europe",
+    });
+  });
+
   it("matches the checksum's closed form on an all-zero window", () => {
     const window = new Uint8Array(N64_CHECKSUM_END);
     const times = (a: number, b: number): number => Math.imul(a, b) >>> 0;
@@ -426,7 +438,14 @@ describe("Nintendo 64 ROM domain", () => {
     expect(
       n64RomRecognition(encoded.subarray(0, 4), encoded.length),
     ).toBeUndefined();
-    expect(n64RomRecognition(encoded.subarray(0, 32), 32)).toBeUndefined();
+    expect(n64RomRecognition(encoded.subarray(0, 4), 4)).toEqual({
+      state: "recognized",
+    });
+    expect(n64RomRecognition(encoded.subarray(0, 4), -1)).toBeUndefined();
+    expect(n64RomRecognition(encoded.subarray(0, 4), 4.5)).toBeUndefined();
+    expect(n64RomRecognition(encoded.subarray(0, 32), 32)).toEqual({
+      state: "recognized",
+    });
     const odd = Buffer.concat([encoded, Buffer.from([0])]);
     expect(n64RomRecognition(odd, odd.length)).toEqual({
       state: "recognized",
