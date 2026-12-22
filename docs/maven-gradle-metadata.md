@@ -11,8 +11,9 @@ rea inspect-maven-gradle-metadata /absolute/path/to/pom.xml --json
 rea inspect-maven-gradle-metadata /absolute/path/to/demo-1.2.3.module --json
 ```
 
-The CLI resolves relative paths against the caller's working directory. MCP
-requires an absolute filesystem path and preserves that exact selection:
+The CLI resolves relative paths against the caller's working directory; MCP requires
+an absolute filesystem path. See the shared [caller-selected paths](reference/mcp-contracts.md#caller-selected-paths) contract for
+the recorded selection:
 
 ```json
 {
