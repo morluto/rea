@@ -509,20 +509,31 @@ export const fatSliceOverlapReason = (
 ): string =>
   `Mach-O slices ${overlap[0].index} and ${overlap[1].index} overlap.`;
 
-export const fatUnaccountedBytes = (
+type FatPlacedSlice = {
+  readonly offset: number;
+  readonly size: number;
+  readonly alignmentExponent: number | null;
+};
+
+export interface FatAlignmentPaddingRange {
+  readonly offset: number;
+  readonly size: number;
+}
+
+export const fatByteAccounting = (
   tableEnd: number | undefined,
   fileSize: number,
-  slices: readonly {
-    readonly offset: number;
-    readonly size: number;
-    readonly alignmentExponent: number | null;
-  }[],
-): UnaccountedBytes => {
+  slices: readonly FatPlacedSlice[],
+): {
+  readonly unaccounted: UnaccountedBytes;
+  readonly padding: readonly FatAlignmentPaddingRange[];
+} => {
   const ordered = [...slices].sort((a, b) => a.offset - b.offset);
   let reach = tableEnd ?? ordered[0]?.offset ?? fileSize;
   let bytes = 0;
   let ranges = 0;
   let firstOffset: number | null = null;
+  const padding: FatAlignmentPaddingRange[] = [];
   const gapUntil = (start: number, end: number): void => {
     if (end <= start) return;
     bytes += end - start;
@@ -531,11 +542,15 @@ export const fatUnaccountedBytes = (
   };
   for (const slice of ordered) {
     const alignment = 2 ** (slice.alignmentExponent ?? 0);
-    gapUntil(Math.ceil(reach / alignment) * alignment, slice.offset);
+    const alignedStart = Math.ceil(reach / alignment) * alignment;
+    const paddingEnd = Math.min(slice.offset, alignedStart, fileSize);
+    if (paddingEnd > reach)
+      padding.push({ offset: reach, size: paddingEnd - reach });
+    gapUntil(alignedStart, slice.offset);
     reach = Math.max(reach, slice.offset + slice.size);
   }
   gapUntil(reach, fileSize);
-  return { bytes, ranges, firstOffset };
+  return { unaccounted: { bytes, ranges, firstOffset }, padding };
 };
 
 export const validateFatSlice = (
