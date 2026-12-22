@@ -3993,6 +3993,7 @@
 * **artifact:** compare Bun standalone graph metadata across CLI and MCP ([#20044](https://github.com/morluto/rea/issues/20044)) ([def8584](https://github.com/morluto/rea/commit/def85848b095c0cb771410ed2fd839cc95aa3a6f))
 * **artifact:** compare Deno standalone metadata across CLI and MCP ([#19963](https://github.com/morluto/rea/issues/19963)) ([28433b1](https://github.com/morluto/rea/commit/28433b194a60a87b9df36d44ab8cd77ad548caf5))
 * **artifact:** compare UnityFS coverage and metadata across adapters ([#20233](https://github.com/morluto/rea/issues/20233)) ([13605fc](https://github.com/morluto/rea/commit/13605fcc0980e5bd4685041fda60b6a3bcedc976))
+* **artifacts:** assert when readers must yield no entries ([#23426](https://github.com/morluto/rea/issues/23426)) ([95aa9df](https://github.com/morluto/rea/commit/95aa9df904e9bb65b169c4630fae454f0190f84c))
 * **artifacts:** compare Android DTBO Evidence across CLI and MCP ([#19436](https://github.com/morluto/rea/issues/19436)) ([1bde98e](https://github.com/morluto/rea/commit/1bde98e507d430aa6ad51c65eab398c65b1be708))
 * **artifacts:** compare Android sparse image Evidence across CLI and MCP ([#19476](https://github.com/morluto/rea/issues/19476)) ([a589771](https://github.com/morluto/rea/commit/a589771887ea1ad3d596bbc404a83f7ce38e3b11))
 * **artifacts:** compare ARM slice Evidence across CLI and MCP ([#19920](https://github.com/morluto/rea/issues/19920)) ([04a21c5](https://github.com/morluto/rea/commit/04a21c5c73efd00c89421c1f7d3091fbfc66923f))
