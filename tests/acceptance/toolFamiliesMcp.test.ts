@@ -1,3 +1,4 @@
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import {
@@ -5,6 +6,7 @@ import {
   toolContract,
 } from "../../src/contracts/toolContracts.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
+import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
 it.each([
   { outputProfile: "off", scope: "session", runtimeTools: [] },
@@ -51,3 +53,46 @@ it.each([
     ).rejects.toThrow(/disabled/u);
   },
 );
+
+it("serves unrelated tools and refuses Ghidra when its project setting is invalid", async () => {
+  const root = await createTestTempDirectory("rea-ghidra-config-");
+  const path = join(root, "target.elf");
+  const elf = Buffer.alloc(64);
+  elf.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]);
+  elf.writeUInt16LE(2, 16);
+  elf.writeUInt16LE(62, 18);
+  elf.writeUInt32LE(1, 20);
+  elf.writeUInt16LE(64, 52);
+  await writeFile(path, elf);
+  const { call } = await connectLocalToolsMcp({
+    REA_MCP_TOOL_FAMILIES: "session",
+    REA_GHIDRA_PROJECT_PATH: join(root, "packed.gzf"),
+  });
+
+  const status = toolContract("binary_session").outputSchema.parse(
+    (await call("binary_session", {})).structuredContent,
+  ).result;
+  expect(
+    status.analysis_provider_candidates.find(
+      ({ provider }) => provider.id === "ghidra",
+    )?.availability,
+  ).toMatchObject({
+    status: "unavailable",
+    code: "open_options_invalid",
+    reason: expect.stringContaining("REA_GHIDRA_PROJECT_PATH"),
+  });
+
+  const refused = await call("open_binary", { path, provider_id: "ghidra" });
+  expect(refused.isError).toBe(true);
+  const [content] = refused.content;
+  if (content?.type !== "text") throw new Error("Expected an error body");
+  expect(JSON.parse(content.text)).toMatchObject({
+    error: {
+      code: "provider_unavailable",
+      retry_class: "change_first",
+      remediation: {
+        action: expect.stringContaining("REA_GHIDRA_PROJECT_PATH"),
+      },
+    },
+  });
+});

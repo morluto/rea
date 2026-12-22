@@ -36,7 +36,11 @@ path or directory is reported as `not_configured`, a missing file as
 `REA_EVM_PRLIMIT_COMMAND`; denied access asks for execute permission and
 filesystem access. The original admission or system code stays in diagnostics.
 An available filesystem probe does not verify the selected tool's version or
-util-linux compatibility, and REA does not substitute another command.
+util-linux compatibility. Each `inspect_evm_interface` request does: it admits
+the limiter only when its `--version` reports `<name> from util-linux <version>`
+and its `--help` lists `--as`, `--fsize`, `--cpu` and `--core`, and otherwise
+refuses the request as a capability gap before the worker runs. REA does not
+substitute another command.
 
 ## Evidence semantics
 

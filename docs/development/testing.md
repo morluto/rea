@@ -314,7 +314,9 @@ then full typed lint sequentially after cached work. Fast PR Static checks
 report typed diagnostics for changed JavaScript and TypeScript files. They use
 full typed lint if the changed file list exceeds the CI output budget. Typed
 lint builds the project type graph in both modes. Its default Go settings are
-`GOMAXPROCS=1` and `GOMEMLIMIT=1024MiB`; caller-selected settings take precedence.
+`GOMAXPROCS=1` and `GOMEMLIMIT=1024MiB`. Caller-selected settings take precedence.
+The deep static CI step sets `GOMEMLIMIT=3GiB` to reduce garbage collection
+while checking the full repository. Fast CI and local checks keep the defaults.
 One Go worker reuses checker caches across the file queue without changing the
 file inventory or TypeScript project scope. The Go memory target is soft and
 does not cap the complete process family's memory; measure the full invocation
@@ -586,6 +588,13 @@ retains both failures and the original failure as its cause.
 `applicationWorkflowCli.test.ts` keeps one compiled CLI process for its JSON
 commands, including a non-zero status whose stdout is still a JSON document,
 and closes that process after the file.
+
+The package verifier shares a temporary Node compile cache across fresh
+installed CLI processes from discovery through setup and uninstall. Installation,
+update, MCP startup measurements and extracted plugin checks keep their original
+environments. The verifier respects an explicit `NODE_COMPILE_CACHE` and skips
+its own cache when `NODE_V8_COVERAGE` is set or `NODE_DISABLE_COMPILE_CACHE=1`.
+Workspace cleanup removes the temporary cache after the processes exit.
 
 The Apple artifact verifier step shares a job-temporary bytecode cache among
 its fresh CLI/MCP children via `REA_ARTIFACT_NODE_COMPILE_CACHE`. The artifact

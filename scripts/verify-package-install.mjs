@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
 
 export async function verifyPackageInstall({
-  tarball,
+  installSpec,
   prefix,
   workspace,
   environment,
@@ -44,7 +44,7 @@ export async function verifyPackageInstall({
         "--install-strategy=nested",
         "--prefix",
         prefix,
-        tarball,
+        installSpec,
       ],
       { env: environment },
     );
@@ -73,7 +73,7 @@ export async function verifyPackageInstall({
         "--no-fund",
         "--prefix",
         noOptionalPrefix,
-        tarball,
+        installSpec,
       ],
       { env: environment },
     );
