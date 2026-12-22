@@ -1913,6 +1913,41 @@ it("writes each Vite graph once and keeps diagnostics for projects sharing it", 
   );
 });
 
+it("closes HTML and LCOV outputs and retains both failures", async () => {
+  const { createContext } = await import("@vitest/istanbul-lib-report");
+  const { default: coverage } =
+    await import("../../../scripts/ci/coverage-merge-provider.mjs");
+  const { default: Reporter } =
+    await import("../../../scripts/ci/coverage-files-reporter.mjs");
+  const provider = await coverage.getProvider();
+  const context = createContext({ coverageMap: provider.createCoverageMap() });
+  const writeFailure = new Error("HTML write failed");
+  const closeFailure = new Error("LCOV close failed");
+  const closed: string[] = [];
+  const writeFile = (name: string) => ({
+    write() {
+      if (name === "index.html") throw writeFailure;
+    },
+    println() {},
+    close() {
+      closed.push(name);
+      if (name === "lcov.info") throw closeFailure;
+    },
+  });
+  Object.defineProperty(context, "writer", {
+    value: { writeFile, writerForDir: () => ({ writeFile, copyFile() {} }) },
+  });
+
+  expect(() => new Reporter({}).execute(context)).toThrow(
+    expect.objectContaining({ errors: [writeFailure, closeFailure] }),
+  );
+  expect(closed.toSorted()).toEqual([
+    "coverage-summary.json",
+    "index.html",
+    "lcov.info",
+  ]);
+});
+
 it("merges coverage from complementary CI shards and enforces global thresholds", async () => {
   const root = await createTestTempDirectory("rea-ci-coverage-");
   const vitest = fileURLToPath(
