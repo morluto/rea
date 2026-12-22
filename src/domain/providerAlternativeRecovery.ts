@@ -41,5 +41,5 @@ export const intelHexProgramRecovery = (): string => {
   const provider =
     spelling.providerSelection?.("ghidra") ?? 'provider "ghidra"';
   const control = (field: string) => spelling.control(field, "open_binary");
-  return `This Intel HEX file was opened as a set of address regions. If it holds an ARM Cortex-M program, reopen the original file using ${provider}, ${control("format")} "intel-hex-program", ${control("architecture")} "arm", the chip's ${control("architecture_variant")} and the program's ${control("vector_table_address")}. To list the regions and find the vector table, use ${spelling.call("inspect_artifact")} on the original file.`;
+  return `This Intel HEX file was opened as a set of address regions. If it holds an ARM Cortex-M program, reopen the original file using ${provider}, ${control("format")} "intel-hex-program", ${control("architecture")} "arm", the chip's ${control("architecture_variant")} and the program's ${control("vector_table_address")}. To list the regions and find the vector table, give ${spelling.call("inspect_artifact")} the path of the original file.`;
 };

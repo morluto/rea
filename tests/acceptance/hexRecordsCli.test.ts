@@ -444,7 +444,7 @@ cliTest.runIf(process.platform === "linux")(
         retry_class: "change_first",
         remediation: {
           action: expect.stringMatching(
-            /--provider ghidra, --target-format "intel-hex-program", --architecture "arm".*--architecture-variant.*--vector-table-address.*inspect-artifact/u,
+            /--provider ghidra, --target-format "intel-hex-program", --architecture "arm".*--architecture-variant.*--vector-table-address.*inspect-artifact.*path/u,
           ),
         },
         details: { selection_reason: "target_unsupported" },
@@ -452,7 +452,7 @@ cliTest.runIf(process.platform === "linux")(
     }
     const call = await cli.sharedMcpCall!();
     const action = expect.stringMatching(
-      /provider_id "ghidra", format "intel-hex-program", architecture "arm".*architecture_variant.*vector_table_address.*inspect_artifact/u,
+      /provider_id "ghidra", format "intel-hex-program", architecture "arm".*architecture_variant.*vector_table_address.*inspect_artifact.*path/u,
     ) as unknown;
     const refusal = {
       error: {
@@ -467,6 +467,7 @@ cliTest.runIf(process.platform === "linux")(
         await call("open_binary", { path, provider_id: "ghidra" }),
       ),
     ).toMatchObject(refusal);
+    await callOk(call, "inspect_artifact", { path });
     await callOk(call, "open_binary", { path });
     try {
       expect(
