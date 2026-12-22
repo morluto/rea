@@ -724,7 +724,14 @@ it("keeps a Godot pack whose content holds ustar at 257 without a valid tar head
   expect(recognize(pack)).toMatchObject(recognizedFormat("godot-pck"));
 });
 
-it.each(["EX-report.txt", "EX5notes.txt", "GDPC.txt", "UnityFS", "-rom1fs-"])(
+it.each([
+  "EX-report.txt",
+  "EX5notes.txt",
+  "GDPC.txt",
+  "UnityFS",
+  "-rom1fs-",
+  "XBEH-notes.txt",
+])(
   "recognizes a tar whose first member name %s spells another format's magic",
   (name) => {
     const block = tarHeader({ name, zeroMetadata: true }, 0);
