@@ -194,7 +194,9 @@ it("requires the selected chip and occurrence and refuses stale selections befor
     error: {
       constraint: "load_selection_rejected",
       field: "occurrence_id",
-      remediationAction: expect.stringContaining("inspect_artifact"),
+      remediationAction: expect.stringMatching(
+        /open_binary .* format esp-flash-image .* then run inspect_artifact/u,
+      ),
       related: { parameters: expect.arrayContaining(["occurrence_id"]) },
     },
   });

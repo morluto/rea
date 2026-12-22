@@ -81,14 +81,14 @@ export const resolveEspAppProgram = async (
                     constraint: "load_selection_rejected",
                     field: "occurrence_id",
                     remediationAction:
-                      "Run inspect_artifact on this dump with format esp-flash-image and the same flash offsets. Use the chosen app partition's occurrence_id.",
+                      "Use open_binary on this dump with format esp-flash-image and the same flash offsets, then run inspect_artifact. Use the chosen app partition's occurrence_id.",
                     related: {
                       parameters: [
                         "occurrence_id",
                         "flash_offset",
                         "partition_table_offset",
                       ],
-                      operations: ["inspect_artifact"],
+                      operations: ["open_binary", "inspect_artifact"],
                     },
                   }
                 : {
