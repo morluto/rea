@@ -222,7 +222,9 @@ const artifactTypeSchema = z
   .string()
   .min(1)
   .exactOptional()
-  .describe("Declared artifactType; absent when the document omits it");
+  .describe(
+    "Declared artifactType; absent when omitted, blank or rejected in findings",
+  );
 
 const descriptorSchema = z.strictObject({
   media_type: z.string().min(1),

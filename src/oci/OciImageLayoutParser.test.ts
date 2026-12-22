@@ -441,6 +441,10 @@ it("reports partial coverage when a referenced layer is a directory", async () =
   expect(
     report.blobs.find((entry) => entry.digest === written.layerDigest),
   ).toMatchObject({ kind: "other", present: false, hashed: false });
+  expect(report.images[0]?.layers[0]).toMatchObject({
+    digest: written.layerDigest,
+    present: false,
+  });
   expect(report.coverage.status).toBe("partial");
 });
 
@@ -1713,6 +1717,10 @@ it("keeps blobs unknown under a present subject with an unsupported digest", asy
   };
   await writeFile(indexPath, `${JSON.stringify(index)}\n`);
   const report = await inspectLayout(root);
+  expect(report.indexes[0]?.subject).toMatchObject({
+    digest: `sha1:${hex}`,
+    present: true,
+  });
   expect(
     report.findings.some((finding) => finding.kind === "unreferenced_blob"),
   ).toBe(false);
@@ -1720,6 +1728,35 @@ it("keeps blobs unknown under a present subject with an unsupported digest", asy
     report.blobs.find((entry) => entry.digest === child)?.referenced,
   ).toBeNull();
   expect(report.coverage.status).not.toBe("complete");
+});
+
+it("keeps a declared subject whose blob directory is linked and unexamined", async () => {
+  const root = await createTestTempDirectory("rea-oci-linked-subject-");
+  await writeOciImageLayoutFixture(root);
+  const hex = "c".repeat(128);
+  const elsewhere = join(root, "elsewhere");
+  await mkdir(elsewhere);
+  await writeFile(join(elsewhere, hex), "{}");
+  await symlink(
+    elsewhere,
+    join(root, "blobs", "sha512"),
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  const { indexPath, index } = await readFixtureIndex(root);
+  const subject = {
+    mediaType: "application/vnd.oci.image.manifest.v1+json",
+    digest: `sha512:${hex}`,
+    size: 2,
+  };
+  await writeFile(indexPath, `${JSON.stringify({ ...index, subject })}\n`);
+  const report = await inspectLayout(root);
+  expect(report.indexes[0]?.subject).toEqual({
+    media_type: subject.mediaType,
+    digest: subject.digest,
+    size: subject.size,
+    present: false,
+  });
+  expect(report.coverage.status).toBe("partial");
 });
 
 it("does not report a subject that is absent from the layout", async () => {

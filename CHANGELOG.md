@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Report what an OCI signature or SBOM manifest contains and which image it is attached to, instead of listing it as an image with no details. Thanks @Plastic-time.
+- Report the artifact type and subject that an OCI manifest or index declares, so an attached signature or SBOM names its content and the image it belongs to. Thanks @Plastic-time.
 
 - Report non-NUL bytes hidden in MQL resource slot padding as unknown inventory coverage instead of complete. [#23409](https://github.com/morluto/rea/issues/23409).
 

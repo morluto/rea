@@ -102,16 +102,21 @@ carries `history` (`created`, `created_by`, `empty_layer`, `comment`) and
 
 Signatures, SBOMs and other files attached to an image are stored as
 manifests too, so they also appear in `images`, usually with an empty config
-and no `architecture`. Such a manifest or index can declare two more fields,
-which REA reports only when they are present:
+and no `architecture`. Such a manifest or index can declare two more fields.
+REA reports each one only when the document declares a usable value:
 
 - `artifact_type`: what the content is, such as `application/spdx+json`.
 - `subject`: the manifest or index it is attached to, with `media_type`,
   `digest`, `size` and `present`.
 
 For example, an SBOM row with `subject.digest` equal to another row's `digest`
-describes that image. `present: false` means the layout does not hold the
-subject, which the OCI specification allows, so it adds no finding.
+describes that image. `present: false` means REA found no regular file for the
+subject at its blob path. A layout may leave the subject out, so a plain absence
+adds no finding; a directory or symlink at that path does.
+
+Older artifacts can lack `artifactType` and name their type only in the config
+descriptor's media type. A row without these fields is therefore not proof of
+an ordinary image.
 
 Check the config descriptor's media type when `architecture` and `os`
 are both `null`. A complete inventory can include a config blob that
