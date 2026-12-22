@@ -24,7 +24,6 @@ import {
 } from "./analysisViewCoverage.js";
 import {
   ANALYSIS_VIEW_PAGE_BYTES,
-  analysisViewPageTooLarge,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import {
@@ -281,11 +280,12 @@ export const projectBatchDecompileView = createReportProjector(
   ["summary", "batch-decompile"],
   "batch_decompile Evidence supports summary and batch-decompile views of items or pseudocode.",
   (parent, view: SummaryAnalysisView | BatchDecompileViewRequest, batch) => {
-    const sharedFor = (unknownIdentity: number) => ({
+    const sharedFor = (unknownIdentity: number, pageOmission?: string) => ({
       ...viewParentIdentity(parent, OPERATION),
       artifact: parent.artifact ?? null,
       limitations: boundedViewLimitations(parent),
       unknowns: boundedViewMessages([], parent.evidenceId, "unknowns", [
+        ...(pageOmission === undefined ? [] : [pageOmission]),
         ...(unknownIdentity === 0
           ? []
           : [
@@ -304,15 +304,23 @@ export const projectBatchDecompileView = createReportProjector(
       ]),
     });
     const context = batchContext(parent, batch);
-    if (view.kind === "summary") {
+    const summaryFor = (pageOmission?: string) => {
       const summary = summarizeBatch(batch.items);
-      const shared = sharedFor(summary.procedures.unknown_identity);
-      return completeSummaryView(shared, view, {
-        ...context,
-        ...summary,
-        limitation_count: new Set(parent.limitations).size,
-      });
-    }
+      const shared = sharedFor(
+        summary.procedures.unknown_identity,
+        pageOmission,
+      );
+      return completeSummaryView(
+        shared,
+        { kind: "summary" },
+        {
+          ...context,
+          ...summary,
+          limitation_count: new Set(parent.limitations).size,
+        },
+      );
+    };
+    if (view.kind === "summary") return summaryFor();
     let unknownIdentity = 0;
     for (const { procedure } of batch.items)
       if (procedure.status === "unknown") unknownIdentity++;
@@ -392,14 +400,8 @@ export const projectBatchDecompileView = createReportProjector(
       result.item.text.length <= 2 &&
       viewPageBytesWithDigest(result) > ANALYSIS_VIEW_PAGE_BYTES
     )
-      return analysisViewPageTooLarge(
-        parent.evidenceId,
-        "The batch pseudocode metadata and minimum text page exceed the analysis-view byte allowance.",
-        {
-          collection: view.collection,
-          narrowing:
-            "Read or export the parent Evidence to recover the complete pseudocode and procedure identity.",
-        },
+      return summaryFor(
+        `This batch summary replaces the pseudocode page for item ${String(view.index)} because its metadata fills the analysis-view byte allowance. Read or export the parent Evidence to recover the complete pseudocode and procedure identity. To page Evidence JSON, use the same source with view kind evidence-json.`,
       );
     return ok(result);
   },

@@ -5,7 +5,6 @@ import { scenarioCaptureFixture } from "../../../tests/fixtures/browserScenarioC
 import { evmInterfaceFixture } from "../../../tests/fixtures/evm/interface.js";
 import { emptyPcapCaptureFields } from "../../../tests/fixtures/pcap/emptyPcapCaptureFields.js";
 import { wasmArtifactFixture } from "../../../tests/fixtures/wasm/artifact.js";
-import { projectAnalysisError } from "../analysisErrorProjection.js";
 import {
   ANALYSIS_EVIDENCE_PREDICATE,
   createEvidence,
@@ -681,7 +680,7 @@ it("bounds batch-decompile pseudocode pages within ANALYSIS_VIEW_PAGE_BYTES", ()
 });
 
 it.each([0, 2])(
-  "refuses batch pseudocode when the metadata cannot fit at offset %i",
+  "summarizes the batch when pseudocode metadata cannot fit at offset %i",
   (offset) => {
     const parent = batchParent("😀", "x".repeat(ANALYSIS_VIEW_PAGE_BYTES));
     const result = projectAnalysisView(parent, {
@@ -691,25 +690,20 @@ it.each([0, 2])(
       offset,
       limit: 2,
     });
-    if (result.ok)
-      throw new Error(
-        `Expected a page refusal, received ${String(Buffer.byteLength(JSON.stringify(result.value)))} bytes.`,
-      );
-    expect(projectAnalysisError(result.error)).toMatchObject({
-      code: "resource_constraint",
-      details: {
-        reported_limits: {
-          parent_evidence_id: PARENT_ID,
-          collection: "pseudocode",
-          limit_bytes: ANALYSIS_VIEW_PAGE_BYTES,
-        },
-        refusal: {
-          kind: "fixed_ceiling",
-          narrowing: expect.stringContaining(
-            "Read or export the parent Evidence",
-          ),
-        },
+    if (!result.ok) throw result.error;
+    expect(result.value).toMatchObject({
+      kind: "summary",
+      view: { kind: "summary" },
+      parent_evidence_id: PARENT_ID,
+      summary: {
+        pseudocode: { code_units: 2, largest: { index: 0, code_units: 2 } },
       },
+      unknowns: expect.arrayContaining([
+        expect.stringContaining("Read or export the parent Evidence"),
+      ]),
     });
+    expect(Buffer.byteLength(JSON.stringify(result.value))).toBeLessThanOrEqual(
+      ANALYSIS_VIEW_PAGE_BYTES,
+    );
   },
 );
