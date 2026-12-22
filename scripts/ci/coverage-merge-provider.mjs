@@ -120,7 +120,8 @@ function decodeLocations(raw, packed) {
       !Array.isArray(statements) ||
       !Array.isArray(functions) ||
       !Array.isArray(branches) ||
-      (packed === "ranges" && !unpackRanges([statements, functions, branches]))
+      (packed !== "tables" &&
+        !unpackRanges([statements, functions, branches], packed))
     )
       throw new Error("Invalid coverage locations");
     maps[name] = {
@@ -168,6 +169,7 @@ function readLocations(previous, encoded, packedMaps) {
 const locationPacking = new Map([
   ["v5:", "tables"],
   ["v6:", "ranges"],
+  ["v7:", "deltas"],
 ]);
 
 function createCoverageMerger(coverage) {
