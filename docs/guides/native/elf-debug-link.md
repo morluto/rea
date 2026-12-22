@@ -11,8 +11,9 @@ rea inspect-elf-debug-link /absolute/path/to/program --json
 rea inspect-elf-debug-link /absolute/path/to/program --candidate-path /absolute/path/to/program.debug --json
 ```
 
-The CLI resolves relative paths against the caller's working directory. MCP
-requires absolute filesystem paths and preserves those exact selections:
+The CLI resolves relative paths against the caller's working directory; MCP requires
+absolute filesystem paths. The shared [caller-selected paths](../../reference/mcp-contracts.md#caller-selected-paths)
+contract records the exact selections:
 
 ```json
 {
