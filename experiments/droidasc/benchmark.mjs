@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { accessSync, constants as fsConstants, statSync } from "node:fs";
-import { writeFile, mkdir, stat } from "node:fs/promises";
-import os from "node:os";
+import { writeFile, mkdir, stat, mkdtemp, rm } from "node:fs/promises";
+import os, { tmpdir } from "node:os";
 import { dirname, isAbsolute, resolve, join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
@@ -528,7 +528,7 @@ export async function verifyArchivedPages(observation) {
   const { parseEvidence } = await import("../../dist/domain/evidence.js");
   const read = (record) =>
     parseEvidence(JSON.parse(JSON.stringify(record))).normalized_result;
-  for (const value of observation.result.results) {
+  for (const value of observation.result?.results ?? []) {
     if (!value.ok) continue;
     const archived = [value.value, ...value.later_pages].map(read);
     const ordered = archived.flatMap((result) => result.matches);
@@ -1312,6 +1312,41 @@ async function selfTest() {
     }),
     "abc123",
   );
+  await verifyArchivedPages({ result: null });
+  await verifyArchivedPages({ result: { results: [] } });
+  await verifyArchivedPages({
+    result: { results: [{ ok: false, error: {} }] },
+  });
+  const stalledDirectory = await mkdtemp(
+    join(tmpdir(), "rea-droidasc-stalled-"),
+  );
+  try {
+    const stalledWorker = join(stalledDirectory, "stalled.mjs");
+    await writeFile(
+      stalledWorker,
+      'process.on("SIGTERM", () => {});\nsetTimeout(() => process.exit(0), 8000);\nsetInterval(() => {}, 1000);\n',
+    );
+    const stopped = await measuredWorker(
+      {
+        max_output_bytes: 1048576,
+        max_rss_mib: 4096,
+        sample_interval_ms: 25,
+        timeout_ms: 500,
+      },
+      stalledWorker,
+      stalledDirectory,
+    );
+    assert.equal(stopped.result, null);
+    assert.equal(stopped.guard, "worker-wall-time-budget");
+    await verifyArchivedPages(stopped);
+    assert.throws(
+      () => checkedResult(stopped, "x", []),
+      /No benchmark resource stop/u,
+      "A stopped round reports why it stopped, not a missing result",
+    );
+  } finally {
+    await rm(stalledDirectory, { recursive: true, force: true });
+  }
   process.stdout.write("benchmark self-test passed\n");
 }
 
