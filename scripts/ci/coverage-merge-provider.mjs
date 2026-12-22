@@ -32,7 +32,7 @@ function hasCanonicalLocations(hits, map, keys) {
   const ranges = new Set();
   const names = new Set();
   for (const [index, id] of keys.entries()) {
-    if (id !== String(index)) return false;
+    if (id !== index) return false;
     const entry = map[id];
     let range = entry;
     if (hits === "f") {
@@ -57,7 +57,7 @@ function hasCanonicalLocations(hits, map, keys) {
   return true;
 }
 
-function alignedIds(merged, map, counters, { firstPair, packed }) {
+function alignedIds(merged, map, counters, { firstPair, packed, counterIds }) {
   const ids = {};
   for (const [hits, locations] of hitMaps) {
     const next = counters[hits];
@@ -65,7 +65,7 @@ function alignedIds(merged, map, counters, { firstPair, packed }) {
     const current = merged[hits];
     const previousLocations = merged[locations];
     const nextLocations = map[locations];
-    const keys = Object.keys(current);
+    const keys = counterIds(current);
     if (keys.length !== (packed ? next.length : Object.keys(next).length))
       return;
     ids[hits] = keys;
@@ -137,13 +137,17 @@ function decodeLocations(raw, packed) {
   return maps;
 }
 
-function mergeFile(target, map, counts, { compact, firstPair }) {
+function mergeFile(target, map, counts, { compact, firstPair, counterIds }) {
   const packed = compact && Array.isArray(counts);
   if (packed && (counts.length !== 3 || !counts.every(Array.isArray)))
     throw new Error("Invalid coverage counters");
   const hits = packed ? { s: counts[0], f: counts[1], b: counts[2] } : counts;
   if (target && !target.all && !map.all && !target.bT && !map.bT) {
-    const ids = alignedIds(target, map, hits, { firstPair, packed });
+    const ids = alignedIds(target, map, hits, {
+      firstPair,
+      packed,
+      counterIds,
+    });
     if (ids) {
       addHits(target, hits, ids);
       return;
@@ -176,6 +180,16 @@ const locationPacking = new Map([
 ]);
 
 function createCoverageMerger(coverage) {
+  const idsByTable = new WeakMap();
+  const counterIds = (table) => {
+    const cached = idsByTable.get(table);
+    if (cached) return cached;
+    const keys = Object.keys(table).map((key, index) =>
+      key === String(index) ? index : key,
+    );
+    if (typeof table === "object") idsByTable.set(table, keys);
+    return keys;
+  };
   let previous;
   return (report) => {
     if (typeof report !== "string") return coverage.merge(report);
@@ -215,7 +229,7 @@ function createCoverageMerger(coverage) {
         ? coverage.toJSON()
         : undefined;
     const pending = Object.create(null);
-    const options = { compact, firstPair: previous.merged === 1 };
+    const options = { compact, firstPair: previous.merged === 1, counterIds };
     for (const name of names) {
       const target = targets?.[name]?.toJSON();
       const file = mergeFile(target, previous.maps[name], files[name], options);
