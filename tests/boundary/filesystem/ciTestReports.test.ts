@@ -254,6 +254,12 @@ it("collects either fast test group while keeping full reports tied to full shar
   const full = steps.find(
     (step) => step.name === "Merge coverage, JUnit, and timing reports",
   );
+  expect(fast?.run).toContain(
+    "node node_modules/vitest/vitest.mjs --merge-reports",
+  );
+  expect(full?.run).toContain(
+    "node --run test:ci:merge -- --coverage.reportsDirectory=coverage",
+  );
   for (const tier of ["fast", "full"]) {
     for (const shard of ["success", "failure", "cancelled", "skipped", ""]) {
       for (const source of ["success", "failure", "cancelled", "skipped", ""]) {
