@@ -394,6 +394,20 @@ it("requires portable report validation even when the timing report is missing",
   }
 });
 
+it("uses lighter compression only for the full coverage archive", async () => {
+  const { steps } = (await workflow()).test;
+  const results = steps.find((step) => step.with?.name === "test-results");
+  const level = z.string().parse(results?.with?.["compression-level"]);
+  for (const [tier, expected] of [
+    ["fast", 6],
+    ["full", 4],
+  ] as const) {
+    expect(
+      conditionValue(level, { needs: { changes: { outputs: { tier } } } }),
+    ).toBe(expected);
+  }
+});
+
 it("keeps diagnostics available after a failed merge when results exist", async () => {
   const { steps } = (await workflow()).test;
   const diagnosis = steps.find((step) => step.with?.name === "test-results");
