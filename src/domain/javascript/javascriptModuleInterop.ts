@@ -1059,9 +1059,13 @@ export const createSemanticModuleInterop = (
     let reference = root;
     let binding = resolveSemanticBindingState(state, root, root.name);
     while (binding !== undefined) {
+      const effects = memberSlotEffects(binding, reference, path, { at: node });
       if (
-        memberSlotEffects(binding, reference, path, { at: node }).writes
-          .length > 0
+        effects.writes.length > 0 ||
+        effects.escapeMayPrecede(
+          (effect) =>
+            effect.receiverEscape !== true && effect.path.length < path.length,
+        )
       )
         return false;
       const alias = aliasTargets.get(binding.bindingId);

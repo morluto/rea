@@ -931,6 +931,41 @@ describe("Unproven builtin module interop", () => {
         },
       ]);
       expect(origins("cp.default = undefined;", "")).toEqual([]);
+      expect(origins("patch(cp);", "")).toEqual([]);
+      expect(origins("", "patch(cp);")).toEqual([
+        {
+          specifier: "child_process",
+          importedPath: [],
+          resolutionMode: "require",
+        },
+      ]);
+    },
+  );
+
+  it.each(NAMESPACE_HELPERS)(
+    "checks wrapper escapes before publishing a %s member",
+    (_name, helper, wrap) => {
+      const origins = (read: string, before: string, after = "") =>
+        analyzeCommonJsSemanticFixture(
+          `${helper} const ns = ${wrap}(require("child_process"));
+           ${before} const saved = ${read}; ${after} module.exports = saved;`,
+        ).bindings.find(({ name }) => name === "saved")?.provenance.origins;
+      for (const read of ["ns.default", "ns.spawn", "ns.default.spawn"]) {
+        const importedPath = read === "ns.default" ? [] : ["spawn"];
+        const origin = [
+          {
+            specifier: "child_process",
+            importedPath,
+            resolutionMode: "require",
+          },
+        ];
+        expect(origins(read, "")).toEqual(origin);
+        expect(origins(read, "patch(ns);")).toEqual([]);
+        expect(origins(read, "const alias = ns; patch(alias);")).toEqual([]);
+        expect(origins(read, "", "patch(ns);")).toEqual(origin);
+        expect(origins(read, 'ns.default.spawn("tool");')).toEqual(origin);
+        expect(origins(read, 'ns.hasOwnProperty("spawn");')).toEqual(origin);
+      }
     },
   );
 
