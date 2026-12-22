@@ -94,8 +94,9 @@ await withVerifierCleanup(async () => {
   repositorySkill = await runStage("repository skill", () =>
     verifyRepositorySkill({ commands, root, workspace }),
   );
-  const { tarball, installSpec } = await runStage("package archive", () =>
-    verifyPackagePack({ commands, root, workspace }),
+  const { tarball, installSpec, extractedCli } = await runStage(
+    "package archive",
+    () => verifyPackagePack({ commands, root, workspace, extractPlugin: true }),
   );
   const environmentData = await runStage("package environment", () =>
     verifyPackageEnvironment({
@@ -229,13 +230,10 @@ await withVerifierCleanup(async () => {
       root,
     }),
   );
-  const extractedDirectory = join(workspace, "extracted-plugin");
-  await mkdir(extractedDirectory);
-  await commands.exec("tar", ["-xzf", tarball, "-C", extractedDirectory]);
   await runStage("extracted plugin MCP tools and evidence", () =>
     verifyPackageMcp({
       commands,
-      cli: join(extractedDirectory, "package", "scripts", "rea.mjs"),
+      cli: extractedCli,
       environment: environmentData.environment,
       evidenceRoot,
       artifactArchive,
