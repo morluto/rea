@@ -32,7 +32,24 @@ function packLocations(map) {
   return tables && packRanges(tables) ? [map.path, ...tables] : map;
 }
 
+function blobProjects(projects) {
+  const servers = new Set();
+  return projects.map((project) => {
+    if (servers.has(project.vite))
+      return Object.create(project, { vite: { value: { environments: {} } } });
+    servers.add(project.vite);
+    return project;
+  });
+}
+
 export default class CoverageBlobReporter extends ReportersMap.blob {
+  onInit(ctx) {
+    super.onInit(
+      Object.create(ctx, {
+        projects: { get: () => blobProjects(ctx.projects) },
+      }),
+    );
+  }
   onCoverage(coverage) {
     const files = coverage.toJSON();
     const counters = Object.create(null);
@@ -47,6 +64,6 @@ export default class CoverageBlobReporter extends ReportersMap.blob {
         .sort()
         .map((name) => [name, locations[name]]),
     );
-    super.onCoverage(`v6:${encode(maps)}:${encode(counters)}`);
+    super.onCoverage(`v7:${encode(maps)}:${encode(counters)}`);
   }
 }

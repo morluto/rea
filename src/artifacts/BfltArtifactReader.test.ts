@@ -164,6 +164,41 @@ it.each([0x01, 0x05, 0x09])(
   },
 );
 
+it.each([
+  { name: "zero padding", tail: Buffer.alloc(16), flags: 0x05, text: null },
+  {
+    name: "erased flash",
+    tail: Buffer.alloc(16, 0xff),
+    flags: 0x09,
+    text: { offset: 0, length: 80 },
+  },
+])(
+  "keeps segments and reports $name after a compressed body",
+  async ({ tail, flags, text }) => {
+    const body = bfltFile({ text: TEXT, data: DATA, relocations: [0], flags });
+    const snapshot = await scanCanonicalArtifactInventory(
+      await createTestTempFile(
+        "rea-bflt-tail-",
+        "app.flt",
+        Buffer.concat([body, tail]),
+      ),
+    );
+    expect(
+      snapshot.occurrences
+        .filter((row) => row.logical_path !== ".")
+        .map((row) => [row.logical_path, row.source_location]),
+    ).toEqual([
+      ["data.bin", null],
+      ["relocations.bin", null],
+      ["text.bin", text],
+    ]);
+    expect(snapshot.coverage.status).toBe("unknown");
+    expect(snapshot.limitations).toContain(
+      `16 unmapped byte(s) at offset 0x${body.length.toString(16)} in the file are not exposed as entries.`,
+    );
+  },
+);
+
 it("reports a header cut short after its magic as truncated", async () => {
   const bytes = bfltFile().subarray(0, 40);
   const reader = new BfltArtifactReader(

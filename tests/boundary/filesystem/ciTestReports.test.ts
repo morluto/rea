@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
+import { promisify, stripVTControlCharacters } from "node:util";
 import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 
 import { expect, it } from "vitest";
@@ -1495,7 +1495,7 @@ it("shares coverage locations across file orders and refreshes changed locations
     reporter.onCoverage(map);
     const report = z.string().parse(reporter.coverage);
     const [, locations, hits] = z
-      .tuple([z.literal("v6"), z.string(), z.string()])
+      .tuple([z.literal("v7"), z.string(), z.string()])
       .parse(report.split(":"));
     const decode = (value: string) =>
       zstdDecompressSync(Buffer.from(value, "base64")).toString();
@@ -1508,6 +1508,7 @@ it("shares coverage locations across file orders and refreshes changed locations
       .parse(JSON.parse(decode(locations)));
     const maps: Record<string, unknown> = {};
     const tables: Record<string, unknown> = {};
+    const absolute: Record<string, unknown> = {};
     const original = Object.fromEntries(
       map.files().map((name) => {
         const { s, f, b, path, statementMap, fnMap, branchMap } = map
@@ -1521,9 +1522,15 @@ it("shares coverage locations across file orders and refreshes changed locations
           Object.values(branchMap),
         ];
         const { start, end } = statementMap[0]!;
-        expect(packed[name]).toEqual([
+        absolute[name] = [
           path,
           [[start.line, start.column, end.line, end.column]],
+          [],
+          [],
+        ];
+        expect(packed[name]).toEqual([
+          path,
+          [[start.line, start.column, end.line - start.line, end.column]],
           [],
           [],
         ]);
@@ -1547,7 +1554,20 @@ it("shares coverage locations across file orders and refreshes changed locations
       zstdCompressSync(JSON.stringify(tables)).toString("base64") +
       ":" +
       hits;
-    return { report, locations, v2: "v2:" + v2.toString("base64"), v3, v4, v5 };
+    const v6 =
+      "v6:" +
+      zstdCompressSync(JSON.stringify(absolute)).toString("base64") +
+      ":" +
+      hits;
+    return {
+      report,
+      locations,
+      v2: "v2:" + v2.toString("base64"),
+      v3,
+      v4,
+      v5,
+      v6,
+    };
   };
   const first = files(1, 2);
   const second = files(1, 3, true);
@@ -1573,6 +1593,7 @@ it("shares coverage locations across file orders and refreshes changed locations
     );
   };
   await provider.mergeReports([backward.report, forward.report, moved.report]);
+  await provider.mergeReports([backward.v6, forward.report, moved.v6]);
   await provider.mergeReports([backward.v5, forward.report, moved.v5]);
   await provider.mergeReports([backward.v4, forward.report, moved.v4]);
   await provider.mergeReports([backward.v3, forward.report, moved.v3]);
@@ -1580,7 +1601,7 @@ it("shares coverage locations across file orders and refreshes changed locations
   const legacy = zstdCompressSync(JSON.stringify(second)).toString("base64");
   await provider.mergeReports([first, legacy, moved.report]);
   expect(results).toEqual([
-    ...Array(5).fill([{ 9: 33 }, { 1: 5, 2: 7 }]),
+    ...Array(6).fill([{ 9: 33 }, { 1: 5, 2: 7 }]),
     [{ 1: 5, 2: 7 }, { 9: 33 }],
   ]);
 });
@@ -1599,14 +1620,56 @@ it("preserves open-ended, omitted and annotated positions across the coverage JS
       { ...loc, skip: true },
     ],
   };
-  const tables = [[loc], [{ decl: loc, loc }], [branch]];
+  const legacy = [
+    [
+      [1, 2, 3, null],
+      [9, 1, 10, 5],
+    ],
+    [],
+    [],
+  ];
+  expect(unpackRanges(legacy, "ranges")).toBe(true);
+  expect(legacy[0]).toEqual([
+    { start: loc.start, end: { line: 3, column: null } },
+    { start: { line: 9, column: 1 }, end: { line: 10, column: 5 } },
+  ]);
+  const later = { start: { line: 9, column: 1 }, end: { line: 10, column: 5 } };
+  const tables = [[loc, later], [{ decl: loc, loc }], [branch]];
   const expected = JSON.stringify(tables);
   expect(packRanges(tables)).toBe(true);
   const packed = JSON.parse(JSON.stringify(tables));
-  expect(packed[0]).toEqual([[1, 2, 3, null]]);
+  expect(packed[0]).toEqual([
+    [1, 2, 2, null],
+    [8, 1, 1, 5],
+  ]);
+  expect(packed[1]).toEqual([{ decl: [-8, 2, 2, null], loc: [0, 2, 2, null] }]);
   expect(branch.loc).toBe(loc);
-  expect(unpackRanges(packed)).toBe(true);
+  expect(unpackRanges(packed, "deltas")).toBe(true);
   expect(JSON.stringify(packed)).toBe(expected);
+});
+
+it("preserves extreme coverage lines without rounding and rejects overflowing deltas", async () => {
+  const { packRanges, unpackRanges } =
+    await import("../../../scripts/ci/coverage-ranges.mjs");
+  const line = (n: number) => ({
+    start: { line: n, column: 0 },
+    end: { line: n, column: 1 },
+  });
+  const max = Number.MAX_SAFE_INTEGER;
+  const statements = [line(max), line(-max), line(max - 1)];
+  const tables = [statements, [], []];
+  const original = JSON.stringify(tables);
+  expect(packRanges(tables)).toBe(true);
+  expect(statements).toEqual([[max, 0, 0, 1], line(-max), [-1, 0, 0, 1]]);
+  expect(unpackRanges(tables, "deltas")).toBe(true);
+  expect(JSON.stringify(tables)).toBe(original);
+  const overflowStart = [
+    [max, 0, 0, 1],
+    [1, 0, 0, 1],
+  ];
+  const overflowEnd = [[max, 0, 1, 1]];
+  for (const rows of [overflowStart, overflowEnd])
+    expect(unpackRanges([rows, [], []], "deltas")).toBe(false);
 });
 
 it("matches Istanbul for repeated hits and files that need location merging", async () => {
@@ -1758,6 +1821,96 @@ it("stops at invalid coverage before loading another shard", async () => {
   await expect(
     provider.mergeReports(["v2:" + mismatched.toString("base64")]),
   ).rejects.toThrow("Mismatched coverage files");
+});
+
+it("writes each Vite graph once and keeps diagnostics for projects sharing it", async () => {
+  const root = await createTestTempDirectory("rea-shared-graph-");
+  const vitest = fileURLToPath(
+    new URL("../../../node_modules/vitest/vitest.mjs", import.meta.url),
+  );
+  const reporter = fileURLToPath(
+    new URL("../../../scripts/ci/coverage-blob-reporter.mjs", import.meta.url),
+  );
+  const projects = ["first", "second", "separate"].map((name) => ({
+    extends: true,
+    ...(name === "separate"
+      ? { resolve: { alias: { demo: "isolated" } } }
+      : {}),
+    test: { name, globals: true, include: [name + ".test.js"] },
+  }));
+  await writeFile(
+    join(root, "vitest.config.mjs"),
+    `export default { test: { fsModuleCache: false, maxWorkers: 1, projects: ${JSON.stringify(projects)} } };`,
+  );
+  for (const { test } of projects)
+    await writeFile(
+      join(root, test.include[0]!),
+      test.name === "second"
+        ? 'import { fail } from "./helper.js"; it("second", fail);'
+        : `it("${test.name}", () => expect(true).toBe(true));`,
+    );
+  await writeFile(
+    join(root, "helper.js"),
+    'export function fail() { throw new Error("shared graph failure"); }',
+  );
+  const run = (...args: string[]) =>
+    execute(process.execPath, [vitest, ...args], {
+      cwd: root,
+      env: { ...process.env, VITEST_BLOB_LABEL: "shared" },
+      timeout: runningTestDeadline(),
+    });
+  await expect(run("run", `--reporter=${reporter}`)).rejects.toMatchObject({
+    code: 1,
+  });
+  const entries = z
+    .array(z.unknown())
+    .parse(
+      JSON.parse(
+        await readFile(join(root, ".vitest/blob/blob-shared.json"), "utf8"),
+      ),
+    );
+  const records = entries.filter(
+    (entry) => typeof entry === "object" && entry !== null,
+  );
+  expect(
+    records.filter((entry) => Object.hasOwn(entry, "external")),
+  ).toHaveLength(3);
+  expect(records.filter((entry) => Object.hasOwn(entry, "ssr"))).toHaveLength(
+    2,
+  );
+  await writeFile(
+    join(root, "inspect.mjs"),
+    `import { writeFileSync } from "node:fs";
+    import { basename } from "node:path";
+    export default class {
+      onInit(ctx) {
+        const files = ctx.projects.map(project => {
+          const graph = project.vite.environments.ssr.moduleGraph;
+          const names = new Set(Array.from(graph.idToModuleMap.keys(), id => basename(id)));
+          return [project.name, ["helper.js", "separate.test.js"].filter(name => names.has(name))];
+        });
+        writeFileSync("graphs.json", JSON.stringify(Object.fromEntries(files)));
+      }
+    }`,
+  );
+  const failure = await run(
+    "--merge-reports",
+    "--reporter=default",
+    "--reporter=./inspect.mjs",
+  ).catch((cause: unknown) => cause);
+  const { stderr } = z
+    .object({ code: z.literal(1), stderr: z.string() })
+    .parse(failure);
+  expect(stripVTControlCharacters(stderr)).toMatch(
+    /shared graph failure[\s\S]*helper\.js:1:\d+/u,
+  );
+  expect(JSON.parse(await readFile(join(root, "graphs.json"), "utf8"))).toEqual(
+    {
+      first: ["helper.js"],
+      second: ["helper.js"],
+      separate: ["separate.test.js"],
+    },
+  );
 });
 
 it("merges coverage from complementary CI shards and enforces global thresholds", async () => {

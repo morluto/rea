@@ -40,8 +40,15 @@ const malformedElfMagic: TargetFailureCase = {
 
 const truncatedMzHeader: TargetFailureCase = {
   name: "mz-magic-only",
-  kind: "malformed",
+  kind: "truncated",
   bytes: () => Buffer.from("MZ"),
+  facts: {
+    format: "native-binary",
+    field: "header",
+    offset: 0,
+    available_bytes: 2,
+    required_bytes: 28,
+  },
   identity: true,
 };
 
