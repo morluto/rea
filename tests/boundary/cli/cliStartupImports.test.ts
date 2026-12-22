@@ -313,6 +313,12 @@ describe("CLI startup imports", () => {
       ).resolves.toEqual(new Set());
     }
     await expect(
+      resolvedPackages(
+        ["scripts/rea.mjs", "inspect-artifact", "--help"],
+        rootImports,
+      ),
+    ).resolves.toContain("artifact-commands");
+    await expect(
       resolvedPackages(evaluate('await import("./dist/cli.js");')),
     ).resolves.toEqual(new Set());
   });
