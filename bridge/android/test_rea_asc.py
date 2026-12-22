@@ -469,6 +469,28 @@ class DirectoryBudgetTests(unittest.TestCase):
                 probe.admit_directory(io.BytesIO(data), len(data), 0)
         self.assertEqual(rejected.exception.kind, 'input')
 
+    def test_zip64_locator_is_read_at_its_file_position_under_a_long_comment(self):
+        entries, size, offset = probe.directory_record(io.BytesIO(self.data), len(self.data))
+        end_at = self.data.rfind(b'PK\x05\x06')
+        body = self.data[:end_at]
+        record = b'PK\x06\x06' + struct.pack('<QHHIIQQQQ', 44, 45, 45, 0, 0, entries, entries, size, offset)
+        locator = b'PK\x06\x07' + struct.pack('<IQI', 0, len(body), 1)
+        end = bytearray(self.data[end_at:end_at + 22])
+        for comment in (b'c' * 65535, b'c' * 65400):
+            with self.subTest(comment=len(comment)):
+                struct.pack_into('<H', end, 20, len(comment))
+                zip64 = body + record + locator + bytes(end) + comment
+                self.assertGreater(len(zip64), 22 + 65535)
+                with zipfile.ZipFile(io.BytesIO(zip64)) as archive:
+                    self.assertEqual(len(archive.infolist()), 3)
+                    expected_start = archive.start_dir
+                self.assertEqual(probe.directory_record(io.BytesIO(zip64), len(zip64))[2], expected_start)
+                with patch.object(probe, 'MIN_METADATA_BUDGET', probe.ENTRY_OVERHEAD):
+                    with self.assertRaises(probe.ProbeError) as rejected:
+                        probe.admit_directory(io.BytesIO(zip64), len(zip64), 0)
+                    self.assertEqual(rejected.exception.kind, 'capacity')
+                self.assertEqual(probe.admit_directory(io.BytesIO(zip64), len(zip64), 10 ** 6), 3)
+
     def test_signature_in_the_last_bytes_without_a_full_record_is_an_input_error(self):
         end_at = self.data.rfind(b'PK\x05\x06')
         for cut in (10, 21):

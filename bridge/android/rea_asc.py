@@ -174,8 +174,12 @@ def directory_record(source, file_size):
     entries, size, offset = fields[3], fields[4], fields[5]
     end_position = file_size - (len(data) - start)
     record_start = end_position
-    if start >= 20 and data[start - 20:start - 16] == b'PK\x06\x07':
-        located = struct.unpack_from('<Q', data, start - 12)[0]
+    locator = b''
+    if end_position >= 20:
+        source.seek(end_position - 20)
+        locator = source.read(20)
+    if locator[:4] == b'PK\x06\x07':
+        located = struct.unpack_from('<Q', locator, 8)[0]
         expected = end_position - 20 - 56
         if located > expected:
             raise ProbeError('input', 'Corrupt zip64 end of central directory locator.')
