@@ -110,6 +110,7 @@ export class SquirrelSetupArtifactReader implements ArtifactReader {
         source,
         this.expandedBytes,
         this.memberCount,
+        undefined,
         { offset: payload.offset, bytes: payload.bytes },
       );
       this.#opened = zip;

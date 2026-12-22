@@ -1,0 +1,239 @@
+import { constants } from "node:buffer";
+import { createRequire } from "node:module";
+import { zstdDecompressSync } from "node:zlib";
+
+import v8 from "@vitest/coverage-v8";
+import { BaseCoverageProvider } from "vitest/node";
+
+const { unpackRanges } = createRequire(import.meta.url)(
+  "./coverage-ranges.mjs",
+);
+
+const hitMaps = [
+  ["s", "statementMap"],
+  ["f", "fnMap"],
+  ["b", "branchMap"],
+];
+
+function matchingCounts(left, right, branch) {
+  if (!branch) return Number.isSafeInteger(left) && Number.isSafeInteger(right);
+  return (
+    Array.isArray(left) &&
+    Array.isArray(right) &&
+    left.length === right.length &&
+    left.every(Number.isSafeInteger) &&
+    right.every(Number.isSafeInteger)
+  );
+}
+
+function hasCanonicalLocations(hits, map, keys) {
+  if (Array.isArray(map) || Object.keys(map).length !== keys.length)
+    return false;
+  const ranges = new Set();
+  const names = new Set();
+  for (const [index, id] of keys.entries()) {
+    if (id !== String(index)) return false;
+    const entry = map[id];
+    let range = entry;
+    if (hits === "f") {
+      if (typeof entry.name !== "string" || names.has(entry.name)) return false;
+      names.add(entry.name);
+      range = entry.loc;
+    } else if (hits === "b") {
+      range = entry.locations?.[0];
+    }
+    const { start, end } = range ?? {};
+    if (
+      !Number.isSafeInteger(start?.line) ||
+      !Number.isSafeInteger(start?.column) ||
+      !Number.isSafeInteger(end?.line) ||
+      (end.column !== null && !Number.isSafeInteger(end.column))
+    )
+      return false;
+    const key = `${start.line}:${start.column}-${end.line}:${end.column}`;
+    if (ranges.has(key)) return false;
+    ranges.add(key);
+  }
+  return true;
+}
+
+function alignedIds(merged, map, counters, { firstPair, packed }) {
+  const ids = {};
+  for (const [hits, locations] of hitMaps) {
+    const next = counters[hits];
+    if (!next || typeof next !== "object") return;
+    const keys = Object.keys(merged[hits]);
+    if (keys.length !== (packed ? next.length : Object.keys(next).length))
+      return;
+    ids[hits] = keys;
+    for (const key of keys) {
+      if (
+        !map[locations][key] ||
+        merged[locations][key] !== map[locations][key] ||
+        !matchingCounts(merged[hits][key], next[key], hits === "b")
+      )
+        return;
+    }
+    if (
+      firstPair &&
+      (merged[locations] !== map[locations] ||
+        Array.isArray(merged[hits]) ||
+        (!packed && Array.isArray(next)) ||
+        !hasCanonicalLocations(hits, map[locations], keys))
+    )
+      return;
+  }
+  return ids;
+}
+
+function addHits(merged, file, ids) {
+  for (const key of ids.s) merged.s[key] += file.s[key];
+  for (const key of ids.f) merged.f[key] += file.f[key];
+  for (const key of ids.b) {
+    const counts = file.b[key];
+    for (let i = 0; i < counts.length; i++) merged.b[key][i] += counts[i];
+  }
+}
+
+function decode(encoded, maxOutputLength = constants.MAX_STRING_LENGTH) {
+  return zstdDecompressSync(Buffer.from(encoded, "base64"), {
+    maxOutputLength,
+  });
+}
+
+function expand(values) {
+  const counts = {};
+  for (let i = 0; i < values.length; i++) counts[i] = values[i];
+  return counts;
+}
+
+function decodeLocations(raw, packed) {
+  const maps = JSON.parse(raw.toString());
+  if (!packed) return maps;
+  for (const name of Object.keys(maps)) {
+    const map = maps[name];
+    if (!Array.isArray(map)) continue;
+    const [path, statements, functions, branches] = map;
+    if (
+      map.length !== 4 ||
+      typeof path !== "string" ||
+      !Array.isArray(statements) ||
+      !Array.isArray(functions) ||
+      !Array.isArray(branches) ||
+      (packed !== "tables" &&
+        !unpackRanges([statements, functions, branches], packed))
+    )
+      throw new Error("Invalid coverage locations");
+    maps[name] = {
+      path,
+      statementMap: expand(statements),
+      fnMap: expand(functions),
+      branchMap: expand(branches),
+    };
+  }
+  return maps;
+}
+
+function mergeFile(target, map, counts, { compact, firstPair }) {
+  const packed = compact && Array.isArray(counts);
+  if (packed && (counts.length !== 3 || !counts.every(Array.isArray)))
+    throw new Error("Invalid coverage counters");
+  const hits = packed ? { s: counts[0], f: counts[1], b: counts[2] } : counts;
+  if (target && !target.all && !map.all && !target.bT && !map.bT) {
+    const ids = alignedIds(target, map, hits, { firstPair, packed });
+    if (ids) {
+      addHits(target, hits, ids);
+      return;
+    }
+  }
+  const { meta, ...locations } = map;
+  const { s, f, b } = hits;
+  return packed
+    ? { ...locations, s: expand(s), f: expand(f), b: expand(b), meta }
+    : { ...locations, s, f, b, meta };
+}
+
+function readLocations(previous, encoded, packedMaps) {
+  if (encoded === previous?.encoded && packedMaps === previous.packedMaps)
+    return previous;
+  const raw = decode(encoded);
+  return {
+    encoded,
+    packedMaps,
+    maps: decodeLocations(raw, packedMaps),
+    remaining: constants.MAX_STRING_LENGTH - raw.length - 1,
+    merged: 0,
+  };
+}
+
+const locationPacking = new Map([
+  ["v5:", "tables"],
+  ["v6:", "ranges"],
+  ["v7:", "deltas"],
+]);
+
+function createCoverageMerger(coverage) {
+  let previous;
+  return (report) => {
+    if (typeof report !== "string") return coverage.merge(report);
+    let files;
+    const prefix = report.slice(0, 3);
+    const packedMaps = locationPacking.get(prefix);
+    const compact = packedMaps !== undefined || prefix === "v4:";
+    if (compact || prefix === "v3:") {
+      const end = report.indexOf(":", 3);
+      if (end < 0) throw new Error("Missing coverage counters");
+      const encoded = report.slice(3, end);
+      previous = readLocations(previous, encoded, packedMaps);
+      files = JSON.parse(
+        decode(report.slice(end + 1), previous.remaining).toString(),
+      );
+    } else if (prefix === "v2:") {
+      const bytes = decode(report.slice(3));
+      const end = bytes.indexOf("\n");
+      if (end < 0) throw new Error("Missing coverage counters");
+      const raw = bytes.subarray(0, end);
+      if (!previous?.raw?.equals(raw)) {
+        previous = { raw, maps: JSON.parse(raw.toString()), merged: 0 };
+      }
+      files = JSON.parse(bytes.toString("utf8", end + 1));
+    } else {
+      return coverage.merge(JSON.parse(decode(report).toString()));
+    }
+    const names = Object.keys(files);
+    if (
+      names.length !== Object.keys(previous.maps).length ||
+      names.some((name) => !Object.hasOwn(previous.maps, name))
+    )
+      throw new Error("Mismatched coverage files");
+    const targets =
+      previous.merged > 0 &&
+      names.every((name) => previous.maps[name].path === name)
+        ? coverage.toJSON()
+        : undefined;
+    const pending = Object.create(null);
+    const options = { compact, firstPair: previous.merged === 1 };
+    for (const name of names) {
+      const target = targets?.[name]?.toJSON();
+      const file = mergeFile(target, previous.maps[name], files[name], options);
+      if (file) pending[name] = file;
+    }
+    coverage.merge(pending);
+    previous.merged++;
+  };
+}
+
+export default {
+  async getProvider() {
+    const provider = await v8.getProvider();
+    if (!(provider instanceof BaseCoverageProvider))
+      throw new Error("Vitest V8 coverage merging is unavailable");
+    provider.mergeReports = async (reports) => {
+      const coverage = provider.createCoverageMap();
+      const mergeReport = createCoverageMerger(coverage);
+      for (const report of reports) mergeReport(report);
+      await provider.generateReports(coverage, true);
+    };
+    return provider;
+  },
+};

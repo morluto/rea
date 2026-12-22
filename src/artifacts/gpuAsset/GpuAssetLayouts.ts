@@ -99,7 +99,7 @@ const DDS_STORAGE_UNITS = new Map<number | string, DdsStorageUnit>([
   ...storageUnits(dxgiRange(5, 8), 1, 1, 12),
   ...storageUnits(dxgiRange(9, 22), 1, 1, 8),
   ...storageUnits([...dxgiRange(23, 47), 67, ...dxgiRange(87, 93)], 1, 1, 4),
-  ...storageUnits([...dxgiRange(48, 59), 85, 86, 115], 1, 1, 2),
+  ...storageUnits([...dxgiRange(48, 59), 85, 86, 115, 191], 1, 1, 2),
   ...storageUnits(dxgiRange(60, 65), 1, 1, 1),
   [66, { width: 8, height: 1, bytes: 1 }],
   ...storageUnits([68, 69, "RGBG", "GRGB"], 2, 1, 4),
@@ -629,11 +629,19 @@ const KTX2_LEVEL_ALIGNMENTS: readonly (readonly [number, number])[] = [
   [184, 16],
 ];
 
+const KTX2_ASTC_SFLOAT_FORMATS = { first: 1000066000, last: 1000066013 };
+const ASTC_BLOCK_BYTES = 16;
+
 const ktx2LevelAlignment = async (
   vkFormat: number,
   dfd: { readonly offset: number; readonly length: number },
   read: AssetRead,
 ): Promise<number | undefined> => {
+  if (
+    vkFormat >= KTX2_ASTC_SFLOAT_FORMATS.first &&
+    vkFormat <= KTX2_ASTC_SFLOAT_FORMATS.last
+  )
+    return ASTC_BLOCK_BYTES;
   if (vkFormat !== 0)
     return KTX2_LEVEL_ALIGNMENTS.find(([highest]) => vkFormat <= highest)?.[1];
   const sizeWordBytes = 4;

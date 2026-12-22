@@ -187,6 +187,32 @@ it("forwards build arguments and preserves real type errors and exit status", as
   );
 });
 
+it.each(["--build", "-B"])(
+  "emits with the launcher in %s mode",
+  async (flag) => {
+    const root = await createTestTempDirectory("rea-typescript-build-mode-");
+    await writeFile(
+      join(root, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: { outDir: "output", types: [] },
+        files: ["input.ts"],
+      }),
+    );
+    await writeFile(
+      join(root, "input.ts"),
+      "export const value: number = 1;\n",
+    );
+
+    const result = execute(launcher, [flag, root, "--pretty", "false"]);
+
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(await readFile(join(root, "output/input.js"), "utf8")).toContain(
+      "value = 1",
+    );
+  },
+);
+
 it("preserves type errors when the launcher is invoked through a linked checkout", async () => {
   const root = await createTestTempDirectory("rea-typescript-link-");
   const linked = join(root, "linked checkout");

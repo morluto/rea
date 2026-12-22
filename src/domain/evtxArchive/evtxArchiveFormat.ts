@@ -1,10 +1,25 @@
-export const hasEvtxHeader = (bytes: Uint8Array): boolean =>
-  bytes.length >= 8 &&
-  bytes[0] === 0x45 &&
-  bytes[1] === 0x6c &&
-  bytes[2] === 0x66 &&
-  bytes[3] === 0x46 &&
-  bytes[4] === 0x69 &&
-  bytes[5] === 0x6c &&
-  bytes[6] === 0x65 &&
-  bytes[7] === 0;
+const EVTX_SIGNATURE = Uint8Array.of(
+  0x45,
+  0x6c,
+  0x66,
+  0x46,
+  0x69,
+  0x6c,
+  0x65,
+  0x00,
+);
+
+export const EVTX_FILE_HEADER_BYTES = 128;
+
+const CUT_SIGNATURE_MIN_BYTES = 4;
+
+export const hasEvtxHeader = (bytes: Uint8Array, fileSize: number): boolean => {
+  const length = Math.min(fileSize, EVTX_SIGNATURE.length);
+  return (
+    length >= CUT_SIGNATURE_MIN_BYTES &&
+    bytes.length >= length &&
+    EVTX_SIGNATURE.subarray(0, length).every(
+      (byte, index) => bytes[index] === byte,
+    )
+  );
+};

@@ -1,4 +1,6 @@
 import { isRecord } from "../kernel/isRecord.js";
+import { err, ok, type Result } from "./result.js";
+import type { TruncatedExtent } from "./targetFailure.js";
 
 type SourceMapRecord = Readonly<Record<string, unknown>>;
 
@@ -31,11 +33,20 @@ export type SourceMapSectionList =
  * Keep the original text for artifact identity and Evidence provenance.
  * https://tc39.es/ecma426/#sec-fetchsourcemap
  */
-export const sourceMapJsonText = (text: string): string => {
+export const readSourceMapEnvelope = (
+  text: string,
+): Result<string, TruncatedExtent> => {
   const withoutBom = text.replace(/^\uFEFF/u, "");
-  if (!withoutBom.startsWith(")]}'")) return withoutBom;
+  if (!withoutBom.startsWith(")]}'")) return ok(withoutBom);
   const newline = withoutBom.search(/[\r\n]/u);
-  return newline === -1 ? "" : withoutBom.slice(newline);
+  if (newline !== -1) return ok(withoutBom.slice(newline));
+  const availableBytes = Buffer.byteLength(text, "utf8");
+  return err({ availableBytes, requiredBytes: availableBytes + 1 });
+};
+
+export const sourceMapJsonText = (text: string): string => {
+  const envelope = readSourceMapEnvelope(text);
+  return envelope.ok ? envelope.value : "";
 };
 
 export const classifySourceMapSection = (

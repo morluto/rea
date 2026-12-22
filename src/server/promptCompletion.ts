@@ -1,10 +1,7 @@
 import { isAborted } from "../domain/analysisErrorCore.js";
 import { z } from "zod";
 
-import {
-  compareUtf16Strings,
-  uniqueSorted,
-} from "../domain/canonicalOrdering.js";
+import { uniqueSorted } from "../domain/canonicalOrdering.js";
 import type { Evidence } from "../domain/evidence.js";
 import { cachedImmutableJsonIndex } from "../domain/immutableJson.js";
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -44,7 +41,7 @@ export const createPromptCompletionSource = (
   session?: BinarySessionPort,
 ): PromptCompletionSource => ({
   async complete(kind, value, context) {
-    const prefix = normalize(value);
+    const prefix = value === "" ? "" : normalize(value);
     if (kind === "evidence" || kind === "capture")
       return evidenceIdCandidates(kind, session, prefix);
     if (kind === "unknown")
@@ -57,10 +54,11 @@ export const createPromptCompletionSource = (
       session,
       context,
     );
+    const prefixIsAscii = isAscii(prefix);
     const matches = candidates.filter(
       (candidate) =>
         candidate.length > 0 &&
-        (prefix === "" || normalize(candidate).startsWith(prefix)),
+        matchesCompletionPrefix(candidate, prefix, prefixIsAscii),
     );
     return uniqueSorted(matches);
   },
@@ -197,7 +195,7 @@ const evidenceIdCandidates = (
     )
       matches.push(record.evidence_id);
   }
-  return matches.sort(compareUtf16Strings);
+  return matches.sort();
 };
 
 const inventoryCandidates = (
@@ -217,7 +215,7 @@ const inventoryCandidates = (
     for (const id of readIds(evidence))
       if (id.startsWith(prefix)) matches.add(id);
   }
-  return [...matches].sort(compareUtf16Strings);
+  return [...matches].sort();
 };
 
 const inventoryIdReader = (kind: "manifest" | "occurrence") => {
@@ -238,6 +236,33 @@ const inventoryIdReader = (kind: "manifest" | "occurrence") => {
 const inventoryIds = {
   manifest: inventoryIdReader("manifest"),
   occurrence: inventoryIdReader("occurrence"),
+};
+
+const asciiPrefixMatches = (candidate: string, prefix: string): boolean => {
+  if (prefix.length > candidate.length) return false;
+  for (let index = 0; index < prefix.length; index += 1) {
+    let code = candidate.charCodeAt(index);
+    if (code >= 0x41 && code <= 0x5a) code += 0x20;
+    if (code !== prefix.charCodeAt(index)) return false;
+  }
+  return true;
+};
+
+const isAscii = (value: string): boolean => {
+  for (let index = 0; index < value.length; index += 1)
+    if (value.charCodeAt(index) > 0x7f) return false;
+  return true;
+};
+
+const matchesCompletionPrefix = (
+  candidate: string,
+  prefix: string,
+  prefixIsAscii: boolean,
+): boolean => {
+  if (prefix === "") return true;
+  return prefixIsAscii && isAscii(candidate)
+    ? asciiPrefixMatches(candidate, prefix)
+    : normalize(candidate).startsWith(prefix);
 };
 
 const normalize = (value: string): string =>

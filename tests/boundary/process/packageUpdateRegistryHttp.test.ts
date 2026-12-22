@@ -1,3 +1,4 @@
+import { hash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { request, type IncomingHttpHeaders } from "node:http";
 import { join } from "node:path";
@@ -144,6 +145,11 @@ it.each([
     expect(JSON.parse(reply.body) as unknown).toMatchObject({
       name: "rea-agents",
       "dist-tags": { latest: "6.0.0" },
+      versions: {
+        "6.0.0": {
+          dist: { integrity: `sha512-${hash("sha512", "archive", "base64")}` },
+        },
+      },
     });
   else expect(reply.body).toBe(body);
 });

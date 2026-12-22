@@ -5,7 +5,7 @@ import {
   hasJvmClassHeader,
   isJvmClassFile,
   MAX_JVM_CLASS_IDENTITY_BYTES,
-} from "../domain/apple/jvmClassFile.js";
+} from "../domain/java/jvmClassFile.js";
 import {
   classifyFatContainerIdentity,
   readFatContainerHeader,

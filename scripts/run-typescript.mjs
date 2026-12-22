@@ -60,13 +60,14 @@ const main = async () => {
     if (process.platform === "win32" && limit) process.env.GOMAXPROCS = limit;
   }
   const args = process.argv.slice(2);
+  const buildMode = /^(?:--build|-b)$/iu.test(args[0] ?? "");
   const defaults = [
     ["--checkers", String(Math.min(2, availableParallelism()))],
-    ...(compiler.name === "tsrs" ? [["--maxMemory", "3G"]] : []),
+    ...(compiler.name === "tsrs" && !buildMode ? [["--maxMemory", "3G"]] : []),
   ].flatMap(([option, value]) =>
     args.includes(option) ? [] : [option, value],
   );
-  process.argv.splice(2, 0, ...defaults);
+  process.argv.splice(buildMode ? 3 : 2, 0, ...defaults);
   await import(pathToFileURL(compiler.launcher).href);
 };
 
