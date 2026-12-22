@@ -17,6 +17,7 @@ const validator = fileURLToPath(
 );
 type Fixture = Awaited<ReturnType<typeof createFixture>>;
 type FixtureOptions = {
+  archive?: string;
   override?: Record<string, string | number>;
   manifestContents?: string;
   writeManifest?: boolean;
@@ -150,6 +151,7 @@ async function expectFailure(
 }
 
 async function createFixture({
+  archive = "verified tarball fixture",
   override = {},
   manifestContents,
   writeManifest = true,
@@ -171,7 +173,6 @@ async function createFixture({
   const sourceSha = await workflowGit(directory, ["rev-parse", "HEAD"]);
   const artifactDirectory = join(directory, ".cache", "verified-package");
   await mkdir(artifactDirectory, { recursive: true });
-  const archive = "verified tarball fixture";
   await writeFile(join(artifactDirectory, "package.tgz"), archive);
   const manifest = {
     schemaVersion: 2,
@@ -278,14 +279,19 @@ await prepareNpmPublication(async (url) => {
 
 it.each([
   { version: "1.2.3", tag: "latest", published: "false" },
-  { version: "1.2.3-rc.1", tag: "next", published: "true" },
+  {
+    version: "1.2.3-rc.1",
+    tag: "next",
+    published: "true",
+    archive: "a".repeat(1024 * 1024) + "short final read",
+  },
 ])(
   "prepares $tag publication without installed dependencies (already published: $published)",
-  async ({ version, tag, published }) => {
-    const fixture = await createFixture({ version, tag });
+  async ({ published, ...options }) => {
+    const fixture = await createFixture(options);
     await preparePublication(fixture, published);
     expect(await readFile(fixture.output, "utf8")).toBe(
-      `tag=${tag}\npublished=${published}\n`,
+      `tag=${options.tag}\npublished=${published}\n`,
     );
   },
 );
