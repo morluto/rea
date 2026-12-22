@@ -231,7 +231,7 @@ const referencedDefaultOwners = (
     const steps = schemaPointerSteps(target.path);
     const last = steps.at(-1);
     if (last?.kind !== "value" || last.keyword !== "default") continue;
-    let owner: unknown = scope.root;
+    let owner: unknown = (target.scope ?? scope).root;
     for (const key of target.path.slice(0, steps.length - 1)) {
       if (owner === null || typeof owner !== "object") break;
       owner = Reflect.get(owner, key);
