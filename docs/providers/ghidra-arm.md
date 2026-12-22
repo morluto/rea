@@ -10,13 +10,13 @@ REA preserves ELF class, byte order, `e_type`, raw `e_flags`, a validated
 `PT_INTERP` declaration when present, and inspected `.ARM.attributes`.
 The supported little-endian ELF32 shapes are:
 
-| ELF shape                                                  | Ghidra import language                       |
-| ---------------------------------------------------------- | -------------------------------------------- |
-| EABI5 hard-float ARMv7-A `ET_EXEC`                         | Pinned `ARM:LE:32:v7`, default compiler spec |
-| EABI5 hard-float ARMv7-A `ET_DYN` with `PT_INTERP`         | Header-selected                              |
-| EABI5 soft-float ARMv5TE or ARMv5TEJ, no Application profile, `ET_EXEC` or `ET_DYN` with `PT_INTERP` | Header-selected |
-| EABI5 soft-float ARMv7-A, `ET_EXEC` or `ET_DYN` with `PT_INTERP` | Header-selected |
-| EABI4 `ET_EXEC`                                            | Header-selected                              |
+| ELF shape                                                                                            | Ghidra import language                       |
+| ---------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| EABI5 hard-float ARMv7-A `ET_EXEC`                                                                   | Pinned `ARM:LE:32:v7`, default compiler spec |
+| EABI5 hard-float ARMv7-A `ET_DYN` with `PT_INTERP`                                                   | Header-selected                              |
+| EABI5 soft-float ARMv5TE or ARMv5TEJ, no Application profile, `ET_EXEC` or `ET_DYN` with `PT_INTERP` | Header-selected                              |
+| EABI5 soft-float ARMv7-A, `ET_EXEC` or `ET_DYN` with `PT_INTERP`                                     | Header-selected                              |
+| EABI4 `ET_EXEC`                                                                                      | Header-selected                              |
 
 The ARMv7-A cases require the ARMv7 Application profile. The soft-float
 ARMv5TE and ARMv5TEJ row requires no `Tag_CPU_arch_profile` declaration or the
@@ -24,10 +24,10 @@ NUL `Not Applicable` profile. The soft-float flag also covers builds that use
 VFP instructions but pass floating-point values in integer registers
 (`-mfloat-abi=softfp`).
 
-ARMv7-A images may declare hardware divide (`Tag_DIV_use=2`) and the
-virtualization extensions (`Tag_Virtualization_use`), as compilers do for
-Cortex-A7 and Cortex-A15. Both Ghidra languages above decode those
-instructions. Outside ARMv7-A these declarations still require separate
+EABI5 ARMv7-A images may declare hardware divide (`Tag_DIV_use=2`) and the
+TrustZone and virtualization extensions (`Tag_Virtualization_use` 1 to 3), as
+compilers do for Cortex-A7 and Cortex-A15. Both Ghidra languages above decode
+those instructions. Elsewhere these declarations still require separate
 verification, as does nonzero `Tag_T2EE_use` everywhere. Big-endian
 and BE8 images, relocatable objects, `ET_DYN` without `PT_INTERP`, and
 conflicting float ABI flags are refused. An unexamined attributes declaration

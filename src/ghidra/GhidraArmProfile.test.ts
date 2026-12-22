@@ -145,10 +145,7 @@ describe("bounded Ghidra ARM admission", () => {
   );
 
   it.each<[string, Partial<ArmElfMetadata>]>([
-    [
-      "EABI4 ET_EXEC",
-      { flags: 0x04000000, cpuArch: null, cpuArchProfile: null },
-    ],
+    ["EABI4 ET_EXEC", { flags: 0x04000000 }],
     [
       "soft-float ARMv5TE ET_EXEC",
       { flags: 0x05000200, cpuArch: 4, cpuArchProfile: null },
@@ -249,6 +246,11 @@ describe("bounded Ghidra ARM admission", () => {
         extensions: [{ tag: 68, value: 3 }],
       },
       "Tag_Virtualization_use=3",
+    ],
+    [{ extensions: [{ tag: 68, value: 4 }] }, "Tag_Virtualization_use=4"],
+    [
+      { flags: 0x05000200, extensions: [{ tag: 68, value: 127 }] },
+      "Tag_Virtualization_use=127",
     ],
     [{ extensions: [{ tag: 66, value: 1 }] }, "Tag_T2EE_use=1"],
   ] satisfies [Partial<ArmElfMetadata>, string][])(

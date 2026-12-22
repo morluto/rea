@@ -24,6 +24,7 @@ const headerSelectedLane = "elf32-le-header-selected";
 const TAG_DIV_USE = 44;
 const TAG_T2EE_USE = 66;
 const TAG_VIRTUALIZATION_USE = 68;
+const VIRTUALIZATION_TRUSTZONE_AND_HYPERVISOR = 3;
 
 const ARM_CPU_ARCH_PROFILE_NAMES: Readonly<Record<string, string>> = {
   R: "the Realtime profile",
@@ -155,16 +156,20 @@ const selectArmLane = (
         `This Ghidra ARM lane admits the ARMv7 Application profile only, and this image declares ${armCpuArchProfileName(metadata.cpuArchProfile)}; the verified build covers armv7-a.`,
       );
   }
+  const verifiedExtensions = armv7a && eabiVersion === EF_ARM_EABI_VER5;
   const extension = metadata.extensions?.find(
     ({ tag, value }) =>
       (tag === TAG_T2EE_USE && value !== 0) ||
-      (!armv7a &&
-        ((tag === TAG_DIV_USE && value === 2) ||
-          (tag === TAG_VIRTUALIZATION_USE && value !== 0))),
+      (tag === TAG_DIV_USE && value === 2 && !verifiedExtensions) ||
+      (tag === TAG_VIRTUALIZATION_USE &&
+        value !== 0 &&
+        !(
+          verifiedExtensions && value <= VIRTUALIZATION_TRUSTZONE_AND_HYPERVISOR
+        )),
   );
   if (extension !== undefined)
     return err(
-      `Ghidra ARM analysis requires separate verification for ThumbEE, and for hardware divide and virtualization extensions outside ARMv7-A. This image declares ${extension.tag === TAG_DIV_USE ? "Tag_DIV_use" : extension.tag === TAG_T2EE_USE ? "Tag_T2EE_use" : "Tag_Virtualization_use"}=${extension.value}.`,
+      `Ghidra ARM analysis requires separate verification for ThumbEE, and for hardware divide and virtualization extensions outside EABI5 ARMv7-A. This image declares ${extension.tag === TAG_DIV_USE ? "Tag_DIV_use" : extension.tag === TAG_T2EE_USE ? "Tag_T2EE_use" : "Tag_Virtualization_use"}=${extension.value}.`,
     );
   return ok(fixedAddress && !compatibility ? pinnedLane : headerSelectedLane);
 };
